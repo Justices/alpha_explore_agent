@@ -553,13 +553,18 @@ function runtimeTasks(){
    (safetyFacts?" · "+esc(safetyFacts):"")+
    (launchState.child_pid?" · Agent PID "+esc(launchState.child_pid):"")+
    (launchState.process_state==="EXIT_VERIFIED"?" · 本地退出已核验":"")+
-   (launchState.platform_state==="NOT_VERIFIED"?" · 平台完成状态未独立核验":"")+
+   (launchState.platform_state==="LOCAL_PENDING_INTENTS"?" · 本地待核对 Simulation "+esc(launchState.platform_pending_count??0)+" 项":
+     launchState.platform_state==="NOT_VERIFIED"?" · 平台完成状态未独立核验":"")+
+   (launchState.platform_scan_complete===false?" · 本地证据扫描不完整":"")+
    ((running||launchState.status==="execution_unknown")&&launchState.launch_id&&!launchState.stop_requested&&
       !String(launchState.workflow||"").endsWith("_recovery")&&
       !String(launchState.workflow||"").endsWith("_plan")
       ?button(running?"终止研究":"请求旧任务安全停止","stop-research",launchState.launch_id):"")+
    (launchState.status==="execution_unknown"&&launchState.launch_id
       ?button("确认旧任务已结束","acknowledge-interrupted",launchState.launch_id,"quiet"):"")+'</p>'+
+   ((launchState.platform_pending_refs||[]).length?
+      '<details><summary>本地待核对回执（整个状态目录，不代表平台仍在运行）</summary><pre class="detail">'+
+      esc(launchState.platform_pending_refs.map(row=>row.status+" · "+row.ref).join("\n"))+'</pre></details>':"")+
    '<div class="details"><div><h3>执行日志</h3><pre class="detail" id="launch-events" aria-label="执行日志" '+
    'style="max-height:22rem;overflow:auto;margin:0">'+esc(launchEvents())+'</pre></div></div>':"";
  const config=agentStatus?.research_config;
