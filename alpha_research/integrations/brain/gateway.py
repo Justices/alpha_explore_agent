@@ -32,7 +32,8 @@ WHITELIST = {
     "get_simulation_settings_schema",
     "get_datasets", "get_dataset_details", "get_datafields", "get_operators",
     "set_case", "validate_simulation_settings", "simulate_batch", "simulate_canary_once", "simulate_super",
-    "resume_simulation_batch", "audit_alphas", "check_local_self_correlation",
+    "resume_simulation_batch", "simulation_slots", "enqueue_regular_batch",
+    "collect_simulation_job", "audit_alphas", "check_local_self_correlation",
     "get_alpha_details", "get_alpha_pnl", "get_alpha_yearly_stats",
     "check_correlation", "get_user_alphas",
 }
@@ -97,6 +98,11 @@ class Gateway:
             raise GatewayError("research catalog source Alpha needs pinned scope")
         self.proc = None
         self.auth_info = None
+
+    @property
+    def supports_deferred_simulations(self):
+        return (not self.read_only and not self.orchestration_guarded
+                and self.research_catalog_scope is None)
 
     def start(self) -> dict:
         # A second start must never abandon a running BRAIN session/child.
