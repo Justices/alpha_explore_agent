@@ -211,6 +211,7 @@ def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
                 or not isinstance(receipt.get("alpha_id"), str)
                 or not receipt["alpha_id"]
                 or response_rows[0].get("alpha_id") != receipt.get("alpha_id")
+                or not valid_single_readback(rows)
                 or _digest(response_rows[0]) != _digest(receipt)):
             raise ValueError("READ_BACK response and receipt do not agree")
     else:
@@ -222,8 +223,7 @@ def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
         result = gateway.call("resume_simulation_batch", case_key=run_id,
                               run_id=run_id, batch_id=batch_id, label=label)
         rows = result.get("results") if isinstance(result, dict) else None
-        if (not isinstance(rows, list) or len(rows) != 1
-                or not isinstance(rows[0], dict) or not rows[0].get("alpha_id")):
+        if not valid_single_readback(rows):
             raise ValueError("platform recovery did not return one complete Alpha readback")
         response_path = path.with_name(f"{run_id}_{batch_id}_recovered_response.json")
         receipt_path = path.with_name(f"{run_id}_{batch_id}_recovered_readback.json")
