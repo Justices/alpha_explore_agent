@@ -1,15 +1,26 @@
 """Offline catalog selection contracts, no BRAIN login."""
 import unittest
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from workbench.platform_catalog import PlatformCatalog
 
 
 class PlatformCatalogTests(unittest.TestCase):
     def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
         service = Mock()
+        service.state_root = Path(temp.name)
         service.closing.is_set.return_value = False
+        self.service = service
         self.catalog = PlatformCatalog(service)
         self.runtime = Mock()
+        self.runtime._account_namespace.return_value = "a" * 64
+        self.runtime.client.base_url = "https://api.worldquantbrain.com"
+        self.runtime._catalog_snapshot_path.return_value = service.state_root / "missing.json"
         self.runtime.dispatch.return_value = {"instrument_options": [
             {"InstrumentType": "EQUITY", "Region": "USA", "Delay": 1, "Universe": ["TOP3000", "TOP1000"]},
             {"InstrumentType": "EQUITY", "Region": "CHN", "Delay": 1, "Universe": ["TOP2000"]},
@@ -48,3 +59,62 @@ class PlatformCatalogTests(unittest.TestCase):
         self.runtime._paginate.side_effect = RuntimeError("fixture unavailable")
         with self.assertRaises(RuntimeError):
             self.catalog.datasets("USA", 1, "TOP3000")
+
+    def test_restart_reads_files_and_preserves_fetched_time(self):
+        first = self.catalog.datasets("USA", 1, "TOP3000")
+        self.runtime.dispatch.reset_mock()
+        self.runtime._paginate.reset_mock()
+        second = PlatformCatalog(self.service).datasets("USA", 1, "TOP3000")
+        self.assertEqual(first, second)
+        self.runtime.dispatch.assert_not_called()
+        self.runtime._paginate.assert_not_called()
+
+    def test_expired_and_corrupt_files_refresh(self):
+        self.catalog.settings()
+        path = next(self.catalog.root.rglob("settings-*.json"))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        from workbench.platform_catalog import _digest
+        record["fetched_at"] = (datetime.now(timezone.utc) - timedelta(days=7, seconds=1)).isoformat()
+        record["sha256"] = _digest({k: record[k] for k in ("value", "fetched_at", "identity")})
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.runtime.dispatch.reset_mock()
+        self.catalog.settings()
+        self.runtime.dispatch.assert_called_once()
+        path.write_text("{invalid", encoding="utf-8")
+        self.runtime.dispatch.reset_mock()
+        self.catalog.settings()
+        self.runtime.dispatch.assert_called_once()
+
+    def test_refresh_and_account_isolation(self):
+        self.catalog.settings()
+        self.runtime.dispatch.reset_mock()
+        self.catalog.settings(refresh=True)
+        self.runtime.dispatch.assert_called_once()
+        self.runtime.dispatch.reset_mock()
+        self.runtime._account_namespace.return_value = "b" * 64
+        self.catalog.settings()
+        self.runtime.dispatch.assert_called_once()
+        self.assertEqual(len(list(self.catalog.root.rglob("settings-*.json"))), 2)
+
+    def test_reuse_existing_snapshot_without_rewriting(self):
+        path = self.service.state_root / "existing.json"
+        path.write_text("original bytes", encoding="utf-8")
+        self.runtime._catalog_snapshot_path.return_value = path
+        observed = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        self.runtime._cached_catalog.return_value = (
+            {"metadata": {"fetched_at": observed},
+             "rows": [{"id": "a", "category": "analyst"}]}, "digest", None)
+        result = self.catalog.datasets("USA", 1, "TOP3000")
+        self.assertEqual(result["observed_at"], observed)
+        self.runtime._paginate.assert_not_called()
+        self.assertEqual(path.read_text(encoding="utf-8"), "original bytes")
+
+    def test_refresh_failure_does_not_overwrite_valid_file(self):
+        self.catalog.settings()
+        path = next(self.catalog.root.rglob("settings-*.json"))
+        original = path.read_bytes()
+        self.runtime.dispatch.side_effect = RuntimeError("offline")
+        with self.assertRaises(RuntimeError):
+            self.catalog.settings(refresh=True)
+        self.assertEqual(path.read_bytes(), original)
+        self.catalog.settings()

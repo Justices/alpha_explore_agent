@@ -70,8 +70,14 @@ Region determines Universe; Region + Universe determine available categories;
 Category filters the dataset list. Dataset checkboxes support search and multiple
 selection. An empty Universe or Category is an unconstrained scope; an empty
 Dataset selection means automatic exploration. No static list is substituted
-when a platform read fails. The workbench briefly caches successful reads
-(120 seconds); the refresh action fetches again. On launch, the server validates
+when a platform read fails. The workbench persists successful reads for seven days under
+`state/platform/workbench-catalog/<account namespace>/<origin hash>/`.
+It reads valid files before contacting BRAIN, across service restarts.
+On a missing dataset cache it first tries the existing account-validated
+`knowledge/datasets/<region>/<delay>/<universe>.json` research snapshot,
+preserving its original fetch time and never changing research evidence.
+The refresh action bypasses the workbench cache; expired, damaged or mismatched
+files are not served, and a failed fetch does not overwrite valid files. On launch, the server validates
 scope and selected dataset IDs against the platform-backed catalog, before
 creating a research task. Detailed scope admission remains in the research CLI.
 
@@ -90,3 +96,9 @@ research conditions. The manual record form serializes multiple selections
 into its existing comma-separated storage format; saving a record does not
 start a simulation or reserve slots. Standalone HTML retains explicitly labeled
 offline manual entry. Existing locked research records remain unchanged.
+
+Cache entries store original UTC fetch time, complete payload, account and query
+identity and integrity checksum. Category filtering is local to the full
+Region/Delay/Universe dataset list; changing categories does not fetch it again.
+No credential secret is stored in a catalog cache. Seven-day TTL is measured
+from platform fetch, not from reading the file or restarting the service.

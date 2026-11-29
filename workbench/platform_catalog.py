@@ -1,34 +1,147 @@
 """Read-only platform-backed workbench catalog; uses the shared BRAIN session."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
 from threading import RLock
-from time import monotonic
+from alpha_research.state.store import atomic_write_json
 from alpha_research.integrations.brain.runtime import PlatformRuntime, PlatformError
 from alpha_research.integrations.brain.service import SharedClient
 from alpha_research.workflows.regular.scope import dataset_category, category_matches
 
 
+CATALOG_TTL = timedelta(days=7)
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
 class PlatformCatalog:
-    def __init__(self, service, ttl=120):
+    """Account-scoped, durable read-through cache, independent of case receipts.
+
+    The workbench may reuse a valid research snapshot, but never rewrites it:
+    an active research case can depend on its exact checksum.
+    """
+    def __init__(self, service):
         self.service = service
-        self.ttl = ttl
         self.lock = RLock()
-        self.cache = {}
+        self.root = Path(service.state_root) / "platform" / "workbench-catalog"
+
+    @staticmethod
+    def _valid_time(observed):
+        try:
+            value = datetime.fromisoformat(observed)
+            if value.utcoffset() is None:
+                return False
+            age = datetime.now(timezone.utc) - value
+            return timedelta(0) <= age < CATALOG_TTL
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    @staticmethod
+    def _valid_value(key, value):
+        if key[0] == "settings":
+            return (isinstance(value, list) and bool(value)
+                    and all(isinstance(row, dict)
+                            and isinstance(row.get("region"), str) and row["region"]
+                            and type(row.get("delay")) is int and row["delay"] in (0, 1)
+                            and isinstance(row.get("universes"), list)
+                            and all(isinstance(u, str) and u for u in row["universes"])
+                            for row in value))
+        if key[0] == "datasets":
+            return (isinstance(value, list)
+                    and all(isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+                            for row in value)
+                    and len({row["id"] for row in value}) == len(value))
+        if key[0] == "dataset-detail":
+            return (isinstance(value, dict) and value.get("id") == key[1]
+                    and isinstance(dataset_category(value.get("category")), str)
+                    and bool(dataset_category(value.get("category"))))
+        return False
+
+    def _cache_path(self, account, origin, key):
+        # HMAC account namespace comes from the runtime, never raw credentials.
+        # Hash query keys to avoid path traversal and ambiguous filenames.
+        return self.root / account / _digest(origin)[:16] / (key[0] + "-" + _digest(list(key)) + ".json")
+
+    def _file_value(self, path, identity, key):
+        try:
+            if path.is_symlink():
+                return None
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(record, dict) or record.get("schema_version") != 1
+                    or record.get("identity") != identity or record.get("complete") is not True
+                    or not self._valid_time(record.get("fetched_at"))
+                    or not self._valid_value(key, record.get("value"))
+                    or record.get("sha256") != _digest({"value": record["value"],
+                                                       "fetched_at": record["fetched_at"],
+                                                       "identity": identity})):
+                return None
+            return record["value"], record["fetched_at"]
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            return None
+
+    def _existing_dataset_snapshot(self, runtime, key):
+        if key[0] != "datasets":
+            return None
+        _, region, delay, universe = key
+        scope = runtime._scope({"region": region, "delay": delay, "universe": universe})
+        relative = Path("catalogs", scope["region"], str(scope["delay"]), scope["universe"], "datasets.json")
+        path = runtime._catalog_snapshot_path(relative)
+        if not path.is_file() or path.is_symlink():
+            return None
+        expected = {"region": region, "delay": delay, "universe": universe,
+                    "instrument_type": "EQUITY", "source": runtime.client.base_url + "/data-sets"}
+        snapshot, _, _ = runtime._cached_catalog(path, expected, "rows")
+        if snapshot is None:
+            return None
+        observed = snapshot["metadata"]["fetched_at"]
+        if self._valid_time(observed) and self._valid_value(key, snapshot["rows"]):
+            return snapshot["rows"], observed
+        return None
 
     def _read(self, key, load, refresh=False):
         with self.lock:
             if self.service.closing.is_set():
                 raise PlatformError("shared runtime closing")
-            old = self.cache.get(key)
-            if not refresh and old and monotonic() - old[0] < self.ttl:
-                return old[1], old[2]
             runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
             try:
-                value = load(runtime)
+                account = runtime._account_namespace()
+                origin = runtime.client.base_url
+                if (not isinstance(account, str) or len(account) != 64
+                        or any(ch not in "0123456789abcdef" for ch in account)
+                        or not isinstance(origin, str) or not origin):
+                    raise PlatformError("catalog account identity unavailable")
+                identity = {"account_namespace": account, "origin": origin, "query": list(key)}
+                path = self._cache_path(account, origin, key)
+                if not refresh:
+                    cached = self._file_value(path, identity, key)
+                    if cached is not None:
+                        return cached
+                    # Reuse existing seven-day research catalog files without
+                    # touching their timestamps or invalidating case evidence.
+                    cached = self._existing_dataset_snapshot(runtime, key)
+                else:
+                    cached = None
+                if cached is None:
+                    value = load(runtime)
+                    observed = datetime.now(timezone.utc).isoformat()
+                else:
+                    value, observed = cached
+                if not self._valid_value(key, value):
+                    raise PlatformError("platform catalog response invalid or incomplete")
+                if path.is_symlink() or any(parent.is_symlink() for parent in path.parents
+                                            if parent == self.root or self.root in parent.parents):
+                    raise PlatformError("catalog cache path is symlinked")
+                atomic_write_json(path, {"schema_version": 1, "identity": identity,
+                                         "complete": True, "fetched_at": observed, "value": value,
+                                         "sha256": _digest({"value": value, "fetched_at": observed,
+                                                            "identity": identity})})
+                return value, observed
             finally:
                 runtime.close()
-            observed = datetime.now(timezone.utc).isoformat()
-            self.cache[key] = (monotonic(), value, observed)
-            return value, observed
 
     def settings(self, refresh=False):
         def load(runtime):
@@ -57,13 +170,13 @@ class PlatformCatalog:
     def datasets(self, region, delay=1, universe=None, category=None, refresh=False):
         if not isinstance(region, str) or not region or type(delay) is not int or delay != 1:
             raise ValueError("Regular 数据目录需要有效 Region 与 Delay 1")
-        scopes = self.settings(refresh)["scopes"]
+        scopes = self.settings()["scopes"]
         universes = sorted({v for row in scopes if row["region"] == region and row["delay"] == delay
                             for v in row["universes"]})
         if not universes or (universe is not None and universe not in universes):
             raise ValueError("Region / Universe 不属于平台有效范围")
         requested = [universe] if universe is not None else universes
-        datasets, categories, times, uncategorized = {}, {}, [], set()
+        datasets, categories, times, uncategorized, details = {}, {}, [], set(), {}
         for current in requested:
             def load(runtime, current=current):
                 return runtime._paginate("/data-sets", runtime._scope(
@@ -80,7 +193,9 @@ class PlatformCatalog:
                     def detail(runtime, dataset_id=dataset_id):
                         return runtime.dispatch("get_dataset_details", {"dataset_id": dataset_id})
                     try:
-                        data, _ = self._read(("dataset-detail", dataset_id), detail, refresh)
+                        if dataset_id not in details:
+                            details[dataset_id], _ = self._read(("dataset-detail", dataset_id), detail, refresh)
+                        data = details[dataset_id]
                         if isinstance(data, dict) and data.get("id") == dataset_id:
                             value = data.get("category")
                             key = dataset_category(value)
