@@ -208,7 +208,8 @@ class FieldPlanWorkflow:
                   field_plan_ref=str(plan_path), child_context_ref=str(context_path))
             intent_path = child / "simulation_intent.json"
             failure_path = child / "execution_failure.json"
-            intent = read_json(intent_path, default={})
+            if intent_path.is_symlink():
+                raise BatchRecoveryRequired("execution group intent is symlinked")
             if failure_path.exists() and not intent_path.exists():
                 failures.append(read_json(failure_path))
                 continue
