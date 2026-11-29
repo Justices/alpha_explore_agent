@@ -7,6 +7,7 @@ import os
 import subprocess
 import socket
 import sys
+from threading import RLock
 from pathlib import Path
 
 from alpha_research.qualification.gates import (
@@ -101,6 +102,7 @@ class Gateway:
         self.auth_info = None
         self._socket = None
         self._stream = None
+        self._transport_lock = RLock()
 
     @property
     def supports_deferred_simulations(self):
@@ -220,6 +222,10 @@ class Gateway:
         return json.loads(line)
 
     def _send(self, payload: dict) -> dict:
+        with self._transport_lock:
+            return self._send_locked(payload)
+
+    def _send_locked(self, payload: dict) -> dict:
         if self._stream is not None:
             try:
                 self._stream.write(json.dumps(payload, ensure_ascii=True).encode() + b"\n")
