@@ -729,6 +729,8 @@ class PlatformRuntime:
                 progress = {"status": "PREPARED", "resume_url": None,
                             "request_sha256": hashlib.sha256(paths["request"].read_bytes()).hexdigest(),
                             "receipt_sha256": hashlib.sha256(paths["receipt"].read_bytes()).hexdigest()}
+                progress["unsubmitted_proof"] = "submission_gate_v1"
+                atomic_write_json(paths["progress"], progress)
             self._wait_and_post(request, paths, progress)
             if deferred:
                 return self._enqueue_finish(request, paths, progress)
@@ -780,6 +782,8 @@ class PlatformRuntime:
                                 paths["request"].read_bytes()).hexdigest(),
                             "receipt_sha256": hashlib.sha256(
                                 paths["receipt"].read_bytes()).hexdigest()}
+                progress["unsubmitted_proof"] = "submission_gate_v1"
+                atomic_write_json(paths["progress"], progress)
             self._wait_and_post(request, paths, progress)
             return self._finish(request, paths, progress)
         except Exception as exc:
@@ -829,6 +833,11 @@ class PlatformRuntime:
         deadline = time.monotonic() + self.poll_timeout
         while True:
             with SubmissionGate(self.state_root):
+                latest = self._load(paths["progress"])
+                if (latest != progress or paths["post_started"].exists()
+                        or file_sha256(paths["request"]) != progress["request_sha256"]
+                        or file_sha256(paths["receipt"]) != progress["receipt_sha256"]):
+                    raise PlatformError("simulation preparation changed; recover without reposting")
                 if self._stop_signals.exists():
                     self._post_prepared(request, paths, progress)
                 if self.simulation_slots()["available"] > 0:
@@ -1238,23 +1247,10 @@ class PlatformRuntime:
                 or progress.get("request_sha256") != hashlib.sha256(paths["request"].read_bytes()).hexdigest()
                 or progress.get("receipt_sha256") != hashlib.sha256(paths["receipt"].read_bytes()).hexdigest()):
             raise PlatformError("simulation recovery evidence changed")
-        if progress.get("status") == "STOPPED_BEFORE_SUBMISSION":
-            try:
-                with SubmissionGate(self.state_root):
-                    latest = self._load(paths["progress"])
-                    if (latest.get("request_sha256") != hashlib.sha256(paths["request"].read_bytes()).hexdigest()
-                            or latest.get("receipt_sha256") != hashlib.sha256(paths["receipt"].read_bytes()).hexdigest()):
-                        raise PlatformError("simulation recovery evidence changed")
-                    request = self._load(paths["request"])
-                    if latest.get("status") == "STOPPED_BEFORE_SUBMISSION":
-                        if latest.get("unsubmitted_proof") != "submission_gate_v1":
-                            raise PlatformError("simulation may have been submitted; do not repost")
-                        self._post_prepared(request, paths, latest)
-                    progress = latest
-            except PlatformError:
-                raise
-            except Exception as exc:
-                raise PlatformError(f"simulation recovery is unresolved: {type(exc).__name__}") from exc
+        if progress.get("status") in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
+            if progress.get("unsubmitted_proof") != "submission_gate_v1":
+                raise PlatformError("simulation may have been submitted; do not repost")
+            self._wait_and_post(request, paths, progress)
         if paths["output"].exists() and progress.get("status") == "COMPLETE":
             if progress.get("output_sha256") != hashlib.sha256(paths["output"].read_bytes()).hexdigest():
                 raise PlatformError("completed simulation result changed; recovery blocked")
