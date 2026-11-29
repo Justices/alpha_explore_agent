@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 import socketserver
 from threading import BoundedSemaphore
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from alpha_research.integrations.brain.runtime import PlatformRuntime, WorldQuantClient
@@ -53,7 +54,12 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         self.client = client
         self.token = token
         self.connections = BoundedSemaphore(32)
+        self.executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="brain-global")
         super().__init__(("127.0.0.1", 0), ResearchConnection)
+
+    def server_close(self):
+        super().server_close()
+        self.executor.shutdown(wait=True)
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):
@@ -99,6 +105,8 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 return
             mode = hello["mode"]
             runtime = PlatformRuntime(self.server.state_root, client=SharedClient(self.server.client))
+            runtime._simulation_executor = self.server.executor
+            runtime._owns_executor = False
             self.request.settimeout(None)
             self.send_frame({"ok": True, "stage": "ready", "connection_id": uuid4().hex})
             while True:
