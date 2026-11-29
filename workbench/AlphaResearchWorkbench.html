@@ -31,6 +31,7 @@ const key = "alpha-research-desk-v1";
 const localAgent = location.protocol === "http:" && location.hostname === "127.0.0.1";
 let agentStatus, agentError, agentLoading = false, agentRefreshAt = 0;
 let launchState, launchTimer, launchSubmitting = false, launchHistory = [], launchRefreshing = false, launchReadFailed = true;
+let currentSlotState = null;
 let credentialsSubmitting = false;
 let modelOptions = null;
 const credentialEndpointUnavailable = "当前端口的工作台服务不支持凭证接口。请打开新版服务启动时显示的地址。";
@@ -132,8 +133,8 @@ function showLaunchState(state){
  if(dialog.open&&editing?.kind==="launch"){
    const submit=$("#form").querySelector('button[type="submit"]');
    const preflight=$("#preflight");
-   if(submit)submit.disabled=launchSubmitting||["running","execution_unknown"].includes(state.status);
-   if(preflight)preflight.disabled=launchSubmitting||["running","execution_unknown"].includes(state.status);
+   if(submit)submit.disabled=launchSubmitting||editing.catalogReady!==true||["running","execution_unknown"].includes(state.status);
+   if(preflight)preflight.disabled=launchSubmitting||editing.catalogReady!==true||["running","execution_unknown"].includes(state.status);
  }
  if(previous==="running"&&state.status!=="running")refreshAgent();
  if(view==="cases"&&(previous!==state.status||previouslyStopping!==state.stop_requested||previousProcess!==state.process_state||previousId!==state.launch_id))render();
@@ -160,7 +161,7 @@ async function refreshLaunch(){
    const recovered=launchReadFailed;
    launchReadFailed=false;
    showLaunchState(nextState);
-   if(nextState.parallel)refreshParallelTasks();
+   if(nextState.parallel){refreshParallelTasks();refreshSlotState();}
    if(recovered&&view==="cases")render();
    const historyResponse=await fetch("/api/launches",{cache:"no-store"});
    if(historyResponse.ok){
@@ -817,6 +818,136 @@ function field(k,label,value="",type="text",required=false,items=null,readOnly=f
 }
 const grid=(...items)=>'<div class="grid">'+items.join("")+'</div>';
 const section=(s)=>'<h3 class="section">'+s+'</h3>';
+
+async function catalogFetch(url){
+ const response=await fetch(url,{cache:"no-store"});
+ const result=await readWorkbenchJson(response);
+ if(!response.ok)throw Error(result.error||"无法读取 BRAIN 平台数据");
+ return result;
+}
+function setPlatformOptions(select,items,placeholder,previous=""){
+ select.replaceChildren(new Option(placeholder,""));
+ for(const item of items)select.add(new Option(item.name,String(item.id)));
+ select.value=Array.from(select.options).some(o=>o.value===String(previous))?String(previous):"";
+}
+function catalogReady(mode,ready,message){
+ if(editing!==mode||!dialog.open)return;
+ mode.catalogReady=ready;
+ $("#catalog-state").textContent=message;
+ const submit=$("#form").querySelector('button[type="submit"]');
+ const preflight=$("#preflight");
+ const blocked=!ready||launchSubmitting||launchReadFailed||["running","execution_unknown"].includes(launchState?.status);
+ submit.disabled=blocked;
+ if(preflight)preflight.disabled=blocked;
+}
+function selectedDatasets(form){
+ return new Set(new FormData(form).getAll("dataset_ids").map(String));
+}
+function renderDatasetOptions(rows,selected){
+ const list=$("#dataset-options"),search=$("#dataset-search");
+ list.replaceChildren();
+ for(const row of rows){
+  const label=document.createElement("label");
+  label.style.cssText="display:flex;gap:8px;align-items:center;padding:5px 2px;border-bottom:1px solid var(--line);cursor:pointer";
+  label.dataset.search=(row.id+" "+row.name).toLowerCase();
+  const check=document.createElement("input");check.type="checkbox";check.name="dataset_ids";check.value=row.id;check.checked=selected.has(row.id);check.style.width="auto";
+  const caption=document.createElement("span");caption.textContent=row.id+" · "+row.name+" · "+row.universes.join(", ");
+  label.append(check,caption);list.append(label);
+ }
+ if(!rows.length)list.textContent="当前范围没有可用 Dataset";
+ search.disabled=false;
+ const update=()=>{
+  const q=search.value.trim().toLowerCase();
+  for(const item of list.querySelectorAll("label"))item.style.display=item.dataset.search.includes(q)?"flex":"none";
+  const count=list.querySelectorAll("input:checked").length;
+  $("#dataset-selection").textContent="可选 "+rows.length+" 个 · 已选 "+count+" 个（0 = 自动探索）";
+ };
+ search.oninput=update;list.onchange=update;update();
+}
+async function refreshSlotState(){
+ try{currentSlotState=await catalogFetch("/api/slots");}catch{currentSlotState=null;}
+ updateSlotPreview();
+}
+function updateSlotPreview(){
+ const state=$("#launch-slot-state"),preview=$("#launch-slot-preview");
+ if(!state||!preview||editing?.kind!=="launch")return;
+ const slots=Number($("#form").elements.simulation_slots.value||1);
+ const s=currentSlotState;
+ state.textContent=s?"总容量 "+s.limit+" · 已分配 "+s.reserved+" · 平台在途 "+s.pending+" · 可分配 "+s.available+" · 等待 "+s.waiting:"槽位状态暂不可读";
+ preview.textContent=!s?"提交后由调度器核实容量":s.queue_paused?"等待队列已暂停":s.waiting||slots>s.available?"预计排队：等待全部 "+slots+" 槽可用，不会提前启动研究":"预计可直接分配 "+slots+" 槽；以服务端调度结果为准";
+}
+async function initLaunchCatalog(mode){
+ const form=$("#form"),els=form.elements,region=els.region;
+ let settings=[],serial=0;
+ const still=n=>editing===mode&&dialog.open&&serial===n;
+ const items=ids=>ids.map(id=>({id,name:id}));
+ async function loadDatasets(reset,force=false){
+  const n=++serial;
+  const selected=reset?new Set():selectedDatasets(form);
+  const prev=reset?"":els.category.value;
+  els.category.disabled=true;
+  $("#dataset-search").disabled=true;
+  $("#dataset-options").replaceChildren();
+  $("#dataset-selection").textContent="正在读取平台数据集…";
+  catalogReady(mode,false,"正在读取 BRAIN 数据目录…");
+  if(!region.value){
+   setPlatformOptions(els.category,[],"全部 Category");
+   $("#dataset-selection").textContent="请先选择 Region";
+   return;
+  }
+  try{
+   const q=new URLSearchParams({region:region.value,delay:"1"});
+   if(els.universe.value)q.set("universe",els.universe.value);
+   if(prev)q.set("category",prev);
+   if(force)q.set("refresh","1");
+   const data=await catalogFetch("/api/catalog/datasets?"+q);
+   if(!still(n))return;
+   setPlatformOptions(els.category,data.categories,"全部 Category / 自动探索",prev);
+   els.category.disabled=false;
+   renderDatasetOptions(data.datasets,selected);
+   catalogReady(mode,true,"BRAIN 目录 · "+new Date(data.observed_at).toLocaleString("zh-CN"));
+  }catch(error){if(still(n))catalogReady(mode,false,error.message);}
+ }
+ function regionChanged(force=false){
+  if(mode.workflow==="regular"){
+   const previous=els.universe.value;
+   const values=[...new Set(settings.filter(s=>s.region===region.value&&s.delay===1).flatMap(s=>s.universes))].sort();
+   setPlatformOptions(els.universe,items(values),"全部 Universe / 自动探索",force?previous:"");
+   els.universe.disabled=!region.value;
+   return loadDatasets(true,force);
+  }
+  if(mode.workflow==="super"){
+   const delays=[...new Set(settings.filter(s=>s.region===region.value).map(s=>s.delay))].sort();
+   setPlatformOptions(els.delay,items(delays),"采用研究配置",els.delay.value);
+   els.delay.disabled=!region.value;
+  }
+  catalogReady(mode,mode.workflow==="optimization"||!!region.value,"BRAIN 平台设置已读取");
+ }
+ async function loadSettings(force=false){
+  const n=++serial;
+  catalogReady(mode,false,"正在读取 BRAIN 平台设置…");
+  region.disabled=true;
+  try{
+   const result=await catalogFetch("/api/catalog/settings"+(force?"?refresh=1":""));
+   if(!still(n))return;
+   settings=result.scopes;
+   const eligible=settings.filter(s=>mode.workflow!=="regular"||s.delay===1);
+   const regions=[...new Set(eligible.map(s=>s.region))].sort();
+   setPlatformOptions(region,items(regions),mode.workflow==="optimization"?"从来源 Alpha 自动确定":"请选择平台 Region",region.value);
+   region.disabled=false;
+   await regionChanged(force);
+  }catch(error){if(still(n))catalogReady(mode,false,error.message);}
+ }
+ region.onchange=()=>regionChanged();
+ if(mode.workflow==="regular"){
+  els.universe.onchange=()=>loadDatasets(true);
+  els.category.onchange=()=>loadDatasets(false);
+ }
+ $("#catalog-refresh").onclick=()=>loadSettings(true);
+ refreshSlotState();
+ await loadSettings();
+}
+
 async function launchForm(workflow="regular"){
  try{
   await refreshModels();
@@ -834,30 +965,33 @@ async function launchForm(workflow="regular"){
    title="启动 Regular Campaign";
    description='<p>Regular 支持多 Dataset Campaign；当前 Regular 执行器固定使用 Delay 1。Dataset、Category、Universe 可选，已填写项作为硬约束，留空项由 Agent 探索。PPA 是可选 Profile。</p>';
    fields=grid(...shared,
-     field("region","Region","", "text",true),
-     field("dataset_ids","Dataset ID（留空时探索可用 Dataset；多个用逗号分隔）"),
-     field("category","Category"),field("delay","Delay（当前固定为 1）",1,"number"),
-     field("universe","Universe"),
+     field("region","Region（平台区域）","", "text",true,{}),
+     field("delay","Delay（Regular 固定为 1）",1,"number",true,null,true),
+     field("universe","Universe（可选）","","text",false,{}),
+     field("category","Category（可选）","","text",false,{}),
+     '<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>',
      field("max_batches","每个 Dataset 的批次预算（留空使用 Agent 默认预算）","", "number"),
-     field("simulation_slots","回测槽位（1–8；普通 Regular 字段流水线）",8,"number",true),
+     field("simulation_slots","申请回测槽位（1–8）",1,"text",true,Object.fromEntries(Array.from({length:8},(_,i)=>[String(i+1),String(i+1)+" 槽"]))),
      field("ppa","PPA Profile","no","text",true,{no:"普通 Regular",yes:"启用 PPA"}),
      field("objective","研究目标","","area",true));
  }else if(workflow==="super"){
    title="启动 Super Alpha 研究";
    description='<p>Super 使用 BRAIN 原生 Selection / Combo 机制。Region 必填；Delay 可留空以采用配置范围。每轮独立研究，遇到 Preferred 或未解决证据时提前停止。</p>';
-   fields=grid(...shared,field("region","Region","", "text",true),
-     field("delay","Delay（可选）","","number"),
+   fields=grid(...shared,field("region","Region（平台区域）","", "text",true,{}),
+     field("delay","Delay（可选）","","text",false,{}),
+     field("simulation_slots","申请回测槽位（当前 Super 单槽）",1,"text",true,{"1":"1 槽"}),
      field("max_iterations","最大迭代轮数（1–20）",1,"number",true),
      field("objective","研究目标","","area",true));
  }else{
    title="启动指定 Alpha 优化";
    description='<p>优化任务会读取来源 Alpha 的定义与设置，并在独立候选分支中研究。来源 Alpha ID 必填；Region 可留空，若填写必须与来源快照及固定范围一致。</p>';
    fields=grid(...shared,field("alpha_id","来源 Alpha ID","", "text",true),
-     field("region","Region（可选，需与来源快照一致）"),
+     field("region","Region（可选，需与来源快照一致）","","text",false,{}),
+     field("simulation_slots","申请回测槽位（当前优化单槽）",1,"text",true,{"1":"1 槽"}),
      field("max_iterations","最大迭代轮数（1–20）",1,"number",true),
      field("objective","优化目标","","area",true));
  }
- show(title,liveWarning+description+fields,{kind:"launch",workflow});
+ show(title,liveWarning+description+'<div class="panel" style="padding:12px;margin:12px 0"><strong>公共回测资源池</strong><div id="launch-slot-state" role="status">正在读取槽位…</div><div id="launch-slot-preview" style="color:var(--muted)"></div></div><div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新平台目录</button></div>'+fields,{kind:"launch",workflow,catalogReady:false});
  const actions=$("#form .dialog-actions");
  const planButton=document.createElement("button");
  planButton.type="button";planButton.id="preflight";planButton.className="quiet";
@@ -865,10 +999,11 @@ async function launchForm(workflow="regular"){
  actions.insertBefore(planButton,actions.lastElementChild);
  planButton.addEventListener("click",()=>planResearch($("#form"),planButton));
  const form=$("#form").elements;
- if(workflow==="regular"){form.delay.readOnly=true;form.simulation_slots.min=1;form.simulation_slots.max=8;form.simulation_slots.step=1;}
+ if(workflow==="regular")form.delay.readOnly=true;
+ form.simulation_slots.addEventListener("change",updateSlotPreview);
  const budget=form.max_iterations||form.max_batches;
  if(budget){budget.min=1;budget.max=workflow==="regular"?"":20;budget.step=1;}
- if(workflow==="super"&&form.delay){form.delay.min=0;form.delay.step=1;}
+ await initLaunchCatalog(editing);
 }
 
 async function resumeForm(campaignId){
@@ -919,7 +1054,7 @@ async function saveCredentials(form){
 }
 
 async function planResearch(form,button){
- if(launchSubmitting||launchReadFailed)return;
+ if(launchSubmitting||launchReadFailed||!editing?.catalogReady)return;
  const workflow=editing.workflow||"regular";
  if(workflow==="regular"&&!window.confirm("Regular 范围预检会调用 BRAIN set_case 建立 Case 上下文，但不会发起 Simulation 或提交 Alpha。确认继续？"))return;
  const fields=Object.fromEntries(new FormData(form));
@@ -927,7 +1062,7 @@ async function planResearch(form,button){
  if(workflow==="regular"){
    request.region=(fields.region||"").trim();
    request.delay=Number(fields.delay||1);
-   const datasetIds=(fields.dataset_ids||"").split(/[,，]/).map(id=>id.trim()).filter(Boolean);
+   const datasetIds=new FormData(form).getAll("dataset_ids").map(String);
    if(datasetIds.length)request.dataset_ids=datasetIds;
    for(const key of ["category","universe"])if((fields[key]||"").trim())request[key]=fields[key].trim();
  }else if(workflow==="super"){
@@ -964,7 +1099,7 @@ async function planResearch(form,button){
 }
 
 async function launchCampaign(form){
- if(launchSubmitting||launchReadFailed)return;
+ if(launchSubmitting||launchReadFailed||!editing?.catalogReady)return;
  if(!window.confirm("即将启动真实 BRAIN 研究，可能发起 Simulation；系统不会自动提交 Alpha。确认已核对研究范围和预算并继续？"))return;
  const mode=editing, workflow=mode.workflow||"regular";
  const fields=Object.fromEntries(new FormData(form));
@@ -973,12 +1108,12 @@ async function launchCampaign(form){
  if(workflow==="regular"){
    request.region=(fields.region||"").trim();
    request.ppa=fields.ppa==="yes";
-   const datasetIds=(fields.dataset_ids||"").split(/[,，]/).map(id=>id.trim()).filter(Boolean);
+   const datasetIds=new FormData(form).getAll("dataset_ids").map(String);
    if(datasetIds.length)request.dataset_ids=datasetIds;
    for(const key of ["category","universe"])if((fields[key]||"").trim())request[key]=fields[key].trim();
    if(fields.delay!==undefined&&fields.delay!=="")request.delay=Number(fields.delay);
    if(fields.max_batches!=="")request.max_batches=Number(fields.max_batches);
-   request.simulation_slots=Number(fields.simulation_slots||8);
+   request.simulation_slots=Number(fields.simulation_slots||1);
  }else if(workflow==="super"){
    request.region=(fields.region||"").trim();
    if(fields.delay!==undefined&&fields.delay!=="")request.delay=Number(fields.delay);
@@ -999,6 +1134,7 @@ async function launchCampaign(form){
    if(response.status===401)refreshCredentials();
    if(!response.ok)throw Error(result.error||"启动请求被拒绝");
    showLaunchState(result);
+   if(result.parallel)notify(result.task_status==="queued"?"任务已排队，等待完整槽位配额":"任务已获得槽位并启动");
    if(editing===mode)dialog.close();
  }catch(error){
    if(editing===mode)$("#form-error").textContent=error.message||"启动状态待核实";

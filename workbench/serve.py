@@ -706,9 +706,12 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
             if "--state-root" in agent_args else default_state_root())
     log_dir = root / "state" / "logs" / "workbench"
     parallel = None
+    catalog = None
     if parallel_runtime is not None:
         from workbench.parallel_tasks import ParallelTasks
+        from workbench.platform_catalog import PlatformCatalog
         parallel = ParallelTasks(root, agent_args, parallel_runtime, PROJECT)
+        catalog = PlatformCatalog(parallel_runtime)
     launch = restore_launch_state(log_dir)
     restored_launch = True
 
@@ -1046,9 +1049,17 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                 return
             if parallel is not None:
                 try:
+                    catalog.validate_request(workflow, request)
+                except ValueError as exc:
+                    self.respond_json(400, {"error": str(exc)})
+                    return
+                except (OSError, RuntimeError, KeyError, TypeError):
+                    self.respond_json(503, {"error": "无法核实平台研究范围，请重新加载目录"})
+                    return
+                try:
                     slots = request.get("simulation_slots", 8) if workflow == "regular" and self.path == "/api/launch" else 1
                     result = parallel.start(f"{workflow}_plan" if self.path == "/api/plan" else workflow, args, selection, slots)
-                    self.respond_json(202, {**result, "status": "idle", "parallel": True})
+                    self.respond_json(202, {**result, "task_status": result["status"], "status": "idle", "parallel": True})
                 except (OSError, ValueError, RuntimeError) as exc:
                     self.respond_json(409, {"error": "无法创建隔离研究任务：" + type(exc).__name__})
                 return
@@ -1219,6 +1230,42 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
             if self.path == "/":
                 self.respond(200, "text/html; charset=utf-8",
                              (WORKBENCH / "AlphaResearchWorkbench.html").read_bytes())
+                return
+            url = urlsplit(self.path)
+            if url.path in {"/api/catalog/settings", "/api/catalog/datasets", "/api/slots"}:
+                if catalog is None:
+                    self.respond_json(409, {"error": "请使用 --credentials-from-config --parallel 启动共享 Runtime"})
+                    return
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    allowed = ({"refresh"} if url.path == "/api/catalog/settings" else
+                               {"region", "delay", "universe", "category", "refresh"}
+                               if url.path == "/api/catalog/datasets" else set())
+                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("目录查询参数无效")
+                    params = {key: values[0] for key, values in query.items()}
+                    refresh = params.pop("refresh", "0")
+                    if refresh not in {"0", "1"}:
+                        raise ValueError("刷新参数无效")
+                    if url.path == "/api/catalog/settings":
+                        result = catalog.settings(refresh == "1")
+                    elif url.path == "/api/catalog/datasets":
+                        result = catalog.datasets(params.get("region"), int(params.get("delay", "1")),
+                                                  params.get("universe") or None,
+                                                  params.get("category") or None, refresh == "1")
+                    else:
+                        from alpha_research.integrations.brain.scheduler import effective_capacity
+                        allocation = parallel_runtime.allocator.snapshot()
+                        platform = parallel_runtime.capacity_snapshot()
+                        result = {"limit": allocation["limit"], "reserved": allocation["reserved"],
+                                  "allocations": allocation["allocations"], "pending": platform["pending"],
+                                  "available": effective_capacity(allocation["allocations"], platform),
+                                  "queue_paused": parallel.queue_paused, "waiting": len(parallel.pending)}
+                    self.respond_json(200, result)
+                except ValueError as exc:
+                    self.respond_json(400, {"error": str(exc)})
+                except (OSError, RuntimeError, KeyError, TypeError):
+                    self.respond_json(503, {"error": "BRAIN 平台目录或槽位状态暂不可读取，请重试"})
                 return
             if self.path == "/api/tasks":
                 try:
