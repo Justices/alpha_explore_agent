@@ -439,7 +439,8 @@ function campaignDetails(row){
    line("Dataset 硬约束",displayConstraint(request.dataset_ids)),line("Category 硬约束",displayConstraint(request.category)),
    line("Delay",displayConstraint(request.delay)),line("Universe 硬约束",displayConstraint(request.universe)),
    line("Profile",request.ppa_profile===true?"PPA":request.ppa_profile===false?"Regular":"未记录"),
-   line("每 Dataset 批次预算",request.max_batches==null?"未指定":request.max_batches)):"<p>研究请求尚不可读。</p>";
+   line("每 Dataset 批次预算",request.max_batches==null?"未指定":request.max_batches),
+   line("回测槽位配置",row.simulation_slots==null?"未记录":row.simulation_slots)):"<p>研究请求尚不可读。</p>";
  const details=grid(line("计划组合数",coverage?.eligible_combinations),line("已有批次记录的组合数",coverage?.completed_combinations),
    line("无完成批次记录的组合数",coverage?.unexamined_combinations),
    line("总预算 / 已用 / 保留",[budget?.limits?.batches,budget?.used?.batches,budget?.reserved?.batches].map(v=>v??"—").join(" / ")),
@@ -837,6 +838,7 @@ async function launchForm(workflow="regular"){
      field("category","Category"),field("delay","Delay（当前固定为 1）",1,"number"),
      field("universe","Universe"),
      field("max_batches","每个 Dataset 的批次预算（留空使用 Agent 默认预算）","", "number"),
+     field("simulation_slots","回测槽位（1–8；普通 Regular 字段流水线）",8,"number",true),
      field("ppa","PPA Profile","no","text",true,{no:"普通 Regular",yes:"启用 PPA"}),
      field("objective","研究目标","","area",true));
  }else if(workflow==="super"){
@@ -862,7 +864,7 @@ async function launchForm(workflow="regular"){
  actions.insertBefore(planButton,actions.lastElementChild);
  planButton.addEventListener("click",()=>planResearch($("#form"),planButton));
  const form=$("#form").elements;
- if(workflow==="regular")form.delay.readOnly=true;
+ if(workflow==="regular"){form.delay.readOnly=true;form.simulation_slots.min=1;form.simulation_slots.max=8;form.simulation_slots.step=1;}
  const budget=form.max_iterations||form.max_batches;
  if(budget){budget.min=1;budget.max=workflow==="regular"?"":20;budget.step=1;}
  if(workflow==="super"&&form.delay){form.delay.min=0;form.delay.step=1;}
@@ -975,6 +977,7 @@ async function launchCampaign(form){
    for(const key of ["category","universe"])if((fields[key]||"").trim())request[key]=fields[key].trim();
    if(fields.delay!==undefined&&fields.delay!=="")request.delay=Number(fields.delay);
    if(fields.max_batches!=="")request.max_batches=Number(fields.max_batches);
+   request.simulation_slots=Number(fields.simulation_slots||8);
  }else if(workflow==="super"){
    request.region=(fields.region||"").trim();
    if(fields.delay!==undefined&&fields.delay!=="")request.delay=Number(fields.delay);
