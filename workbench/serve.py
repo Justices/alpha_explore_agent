@@ -716,6 +716,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
         return root / "state" / f"workbench-{launch_id}.stop"
 
     def run_workflow(args, credentials, log_path, selection, workflow="regular"):
+        nonlocal restored_launch
         outcome = {"status": "failed", "workflow": workflow}
         stop_flag = launch_stop_flag(log_path.stem)
         result = None
@@ -786,6 +787,26 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 try:
                     manifest = launch_manifest_path(log_dir, log_path.stem)
                     saved = json.loads(manifest.read_text(encoding="utf-8"))
+                    _, receipt, _ = lifecycle_paths(log_dir, log_path.stem)
+                    row = read_receipt(receipt, log_path.stem)
+                    if row:
+                        outcome.update(child_pid=row["pid"], child_started_at=row["started_at"],
+                                       platform_state="NOT_VERIFIED")
+                        if row["status"] != "exited":
+                            outcome.update(status="execution_unknown", recovery_required=True,
+                                           execution_unknown=True,
+                                           process_state="LEASE_RELEASED_NO_EXIT_RECEIPT",
+                                           recovery_message="Agent 异常退出，缺少终态回执；请核对平台后确认。")
+                        elif row["outcome"]["status"] != "exited":
+                            outcome.update(status="execution_unknown", recovery_required=True,
+                                           execution_unknown=True, process_state="EXIT_VERIFIED",
+                                           recovery_message="本地 Agent 已退出，但研究结果未得到验证；请核对平台回执后确认。")
+                        else:
+                            outcome.update(row["outcome"], process_state="EXIT_VERIFIED")
+                    elif result is None:
+                        outcome.update(status="execution_unknown", execution_unknown=True,
+                                       recovery_required=True, process_state="START_NOT_PROVEN",
+                                       recovery_message="无法证明 Agent 是否启动，请核对旧任务。")
                     saved.update(outcome)
                     saved["updated_at"] = finished_at
                     saved["finished_at"] = finished_at
@@ -793,19 +814,23 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     # Persist the terminal state before releasing the launch slot.
                     write_launch_manifest(log_dir, log_path.stem, saved)
                 except (OSError, ValueError, TypeError, AttributeError):
+                    restored_launch = True
                     launch.update(status="execution_unknown", execution_unknown=True,
                                   recovery_required=True, manifest_persist_failed=True,
                                   updated_at=finished_at,
                                   recovery_message="研究进程结果无法持久化；请核对原始证据和旧进程后人工确认。")
                 else:
                     launch.update(outcome, updated_at=finished_at, finished_at=finished_at)
-                    try:
-                        stop_flag.unlink(missing_ok=True)
-                    except OSError:
-                        launch["stop_flag_cleanup_pending"] = True
+                    if outcome["status"] == "execution_unknown":
+                        restored_launch = True
+                    else:
+                        try:
+                            stop_flag.unlink(missing_ok=True)
+                        except OSError:
+                            launch["stop_flag_cleanup_pending"] = True
                 try:
                     if launch["status"] == "execution_unknown":
-                        write_progress("研究进程终态未持久化，执行入口已阻断", log_path)
+                        write_progress("研究进程结果待核实，执行入口已阻断", log_path)
                     elif outcome["status"] == "failed":
                         code = outcome.get("exit_code")
                         write_progress(f"研究进程退出，退出码 {code}" if code is not None
