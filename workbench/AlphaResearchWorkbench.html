@@ -106,7 +106,8 @@ function showLaunchState(state){
    independent_authorization_handoff:"等待独立授权"
  };
  const iterationText=Number.isInteger(state.iterations_completed)
-   ? "完成 "+state.iterations_completed+" 轮"+
+   ? "记录 "+state.iterations_completed+" 轮"+
+     (state.iteration_status?" · "+state.iteration_status:"")+
      (state.iteration_stop_reason?" · "+(stopReasons[state.iteration_stop_reason]||state.iteration_stop_reason):"")
    : "";
  const planDetails=[
