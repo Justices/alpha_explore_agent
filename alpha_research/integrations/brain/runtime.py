@@ -160,11 +160,14 @@ class PlatformRuntime:
         self._snapshot_root = CATALOG_SNAPSHOT_ROOT
         self._account_namespaces = {}
         self._simulation_executor = None
+        self._owns_executor = True
         self._simulation_jobs = {}
 
     def close(self):
-        if self._simulation_executor is not None:
+        if self._simulation_executor is not None and self._owns_executor:
             self._simulation_executor.shutdown(wait=True)
+        elif self._simulation_jobs:
+            wait(list(self._simulation_jobs.values()))
         self.client.close()
 
     def simulation_slots(self):
