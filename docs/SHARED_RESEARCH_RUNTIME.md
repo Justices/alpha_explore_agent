@@ -60,3 +60,26 @@ python -m unittest tests.test_shared_research_scheduler tests.test_simulation_pi
 No real Simulation, Alpha submission or credential login is needed for these
 unit tests. Full repository regression and local integration are separate
 acceptance steps.
+
+## Platform-driven workbench controls
+
+In parallel mode the launch form reads the authenticated platform's EQUITY
+settings through GET /api/catalog/settings and its paginated dataset catalog
+through GET /api/catalog/datasets. Regular/PPA currently fixes Delay=1.
+Region determines Universe; Region + Universe determine available categories;
+Category filters the dataset list. Dataset checkboxes support search and multiple
+selection. An empty Universe or Category is an unconstrained scope; an empty
+Dataset selection means automatic exploration. No static list is substituted
+when a platform read fails. The workbench briefly caches successful reads
+(120 seconds); the refresh action fetches again. On launch, the server validates
+scope and selected dataset IDs against the platform-backed catalog, before
+creating a research task. Detailed scope admission remains in the research CLI.
+
+GET /api/slots exposes effective available slots, actual pending POSTs, and
+reservations without starting a research task or allocating a slot. The Regular
+form now defaults to one slot, with explicit choices 1–8. Super and optimization
+show a fixed single slot in this first version. Admission is always decided by
+the task manager, not by the browser's capacity preview. Waiting is normal.
+
+The new catalog UI requires --credentials-from-config --parallel, to preserve
+one shared account session. Catalog reads do not consume simulation slots.

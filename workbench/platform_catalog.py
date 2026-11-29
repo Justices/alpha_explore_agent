@@ -34,7 +34,11 @@ class PlatformCatalog:
         def load(runtime):
             result = runtime.dispatch("get_platform_setting_options", {})
             scopes = {}
+            if not isinstance(result, dict) or not isinstance(result.get("instrument_options"), list):
+                raise PlatformError("invalid platform settings envelope")
             for row in result["instrument_options"]:
+                if not isinstance(row, dict):
+                    raise PlatformError("invalid platform settings row")
                 if row.get("InstrumentType") != "EQUITY":
                     continue
                 region, delay, universes = row.get("Region"), row.get("Delay"), row.get("Universe")
@@ -59,7 +63,7 @@ class PlatformCatalog:
         if not universes or (universe is not None and universe not in universes):
             raise ValueError("Region / Universe 不属于平台有效范围")
         requested = [universe] if universe is not None else universes
-        datasets, categories, times = {}, {}, []
+        datasets, categories, times, uncategorized = {}, {}, [], set()
         for current in requested:
             def load(runtime, current=current):
                 return runtime._paginate("/data-sets", runtime._scope(
@@ -69,7 +73,22 @@ class PlatformCatalog:
             for row in rows:
                 value = row.get("category")
                 key = dataset_category(value)
+                if not isinstance(key, str) or not key:
+                    # Some catalog responses omit the category. Use the same
+                    # read-only detail fallback as Regular scope discovery.
+                    dataset_id = row["id"]
+                    def detail(runtime, dataset_id=dataset_id):
+                        return runtime.dispatch("get_dataset_details", {"dataset_id": dataset_id})
+                    try:
+                        data, _ = self._read(("dataset-detail", dataset_id), detail, refresh)
+                        if isinstance(data, dict) and data.get("id") == dataset_id:
+                            value = data.get("category")
+                            key = dataset_category(value)
+                    except (OSError, RuntimeError, KeyError, TypeError):
+                        pass
                 label = value.get("name") if isinstance(value, dict) else key
+                if not isinstance(key, str) or not key:
+                    uncategorized.add(row["id"])
                 if isinstance(key, str) and key:
                     categories.setdefault(key, label if isinstance(label, str) and label else key)
                 if category is not None and not category_matches(value, category):
@@ -83,6 +102,7 @@ class PlatformCatalog:
             raise ValueError("Category 不属于当前平台数据目录")
         return {"source": "BRAIN", "observed_at": min(times), "complete": True,
                 "region": region, "delay": delay, "universe": universe,
+                "uncategorized_count": len(uncategorized),
                 "categories": [{"id": key, "name": label} for key, label in sorted(categories.items())],
                 "datasets": [{**item, "categories": sorted(item["categories"]), "universes": sorted(item["universes"])}
                              for item in sorted(datasets.values(), key=lambda row: row["id"])]}
@@ -102,8 +122,7 @@ class PlatformCatalog:
         if universe is not None and not any(universe in row["universes"] for row in allowed):
             raise ValueError("Universe 不属于所选 Region / Delay")
         category, selected = request.get("category"), request.get("dataset_ids", [])
-        if category is not None or selected:
-            result = self.datasets(region, delay, universe, category)
-            ids = {row["id"] for row in result["datasets"]}
-            if not ids or any(value not in ids for value in selected):
-                raise ValueError("所选 Dataset / Category 不属于当前平台范围")
+        result = self.datasets(region, delay, universe, category)
+        ids = {row["id"] for row in result["datasets"]}
+        if not ids or any(value not in ids for value in selected):
+            raise ValueError("当前平台范围无可用数据集，或所选 Dataset / Category 已失效")

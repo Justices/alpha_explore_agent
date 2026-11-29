@@ -856,13 +856,18 @@ function renderDatasetOptions(rows,selected){
  }
  if(!rows.length)list.textContent="当前范围没有可用 Dataset";
  search.disabled=false;
+ $("#dataset-select-all").disabled=!rows.length;
+ $("#dataset-clear").disabled=!rows.length;
  const update=()=>{
   const q=search.value.trim().toLowerCase();
   for(const item of list.querySelectorAll("label"))item.style.display=item.dataset.search.includes(q)?"flex":"none";
   const count=list.querySelectorAll("input:checked").length;
   $("#dataset-selection").textContent="可选 "+rows.length+" 个 · 已选 "+count+" 个（0 = 自动探索）";
  };
- search.oninput=update;list.onchange=update;update();
+ search.oninput=update;list.onchange=update;
+ $("#dataset-select-all").onclick=()=>{for(const item of list.querySelectorAll("label"))if(item.style.display!=="none")item.querySelector("input").checked=true;update();};
+ $("#dataset-clear").onclick=()=>{for(const input of list.querySelectorAll("input"))input.checked=false;update();};
+ update();
 }
 async function refreshSlotState(){
  try{currentSlotState=await catalogFetch("/api/slots");}catch{currentSlotState=null;}
@@ -887,6 +892,8 @@ async function initLaunchCatalog(mode){
   const prev=reset?"":els.category.value;
   els.category.disabled=true;
   $("#dataset-search").disabled=true;
+  $("#dataset-select-all").disabled=true;
+  $("#dataset-clear").disabled=true;
   $("#dataset-options").replaceChildren();
   $("#dataset-selection").textContent="正在读取平台数据集…";
   catalogReady(mode,false,"正在读取 BRAIN 数据目录…");
@@ -900,12 +907,19 @@ async function initLaunchCatalog(mode){
    if(els.universe.value)q.set("universe",els.universe.value);
    if(prev)q.set("category",prev);
    if(force)q.set("refresh","1");
-   const data=await catalogFetch("/api/catalog/datasets?"+q);
+   let data;
+   try{data=await catalogFetch("/api/catalog/datasets?"+q);}
+   catch(error){
+    if(!force||!prev)throw error;
+    q.delete("category");q.delete("refresh");
+    data=await catalogFetch("/api/catalog/datasets?"+q);
+   }
    if(!still(n))return;
    setPlatformOptions(els.category,data.categories,"全部 Category / 自动探索",prev);
    els.category.disabled=false;
    renderDatasetOptions(data.datasets,selected);
-   catalogReady(mode,true,"BRAIN 目录 · "+new Date(data.observed_at).toLocaleString("zh-CN"));
+   if(prev&&!els.category.value)notify("原 Category 已不在平台目录中，请重新确认范围");
+   catalogReady(mode,data.datasets.length>0,"BRAIN 目录 · "+new Date(data.observed_at).toLocaleString("zh-CN")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":"")+(data.datasets.length?"":" · 当前没有可选数据集"));
   }catch(error){if(still(n))catalogReady(mode,false,error.message);}
  }
  function regionChanged(force=false){
@@ -914,7 +928,7 @@ async function initLaunchCatalog(mode){
    const values=[...new Set(settings.filter(s=>s.region===region.value&&s.delay===1).flatMap(s=>s.universes))].sort();
    setPlatformOptions(els.universe,items(values),"全部 Universe / 自动探索",force?previous:"");
    els.universe.disabled=!region.value;
-   return loadDatasets(true,force);
+   return loadDatasets(!force,force);
   }
   if(mode.workflow==="super"){
    const delays=[...new Set(settings.filter(s=>s.region===region.value).map(s=>s.delay))].sort();
@@ -969,7 +983,7 @@ async function launchForm(workflow="regular"){
      field("delay","Delay（Regular 固定为 1）",1,"number",true,null,true),
      field("universe","Universe（可选）","","text",false,{}),
      field("category","Category（可选）","","text",false,{}),
-     '<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>',
+     '<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>',
      field("max_batches","每个 Dataset 的批次预算（留空使用 Agent 默认预算）","", "number"),
      field("simulation_slots","申请回测槽位（1–8）",1,"text",true,Object.fromEntries(Array.from({length:8},(_,i)=>[String(i+1),String(i+1)+" 槽"]))),
      field("ppa","PPA Profile","no","text",true,{no:"普通 Regular",yes:"启用 PPA"}),
@@ -1513,7 +1527,7 @@ async function refreshParallelTasks(){
   if(!panel){
    panel=document.createElement("section");
    panel.id="parallel-tasks";
-   panel.style.cssText="position:fixed;right:12px;bottom:12px;z-index:20;width:min(520px,94vw);max-height:48vh;overflow:auto;padding:12px;background:var(--surface,#fff);color:var(--text,#222);border:1px solid #888;border-radius:8px;box-shadow:0 4px 18px #0002";
+   panel.style.cssText="position:fixed;right:12px;bottom:12px;z-index:20;width:min(520px,94vw);max-height:48vh;overflow:auto;padding:12px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px #0002";
    document.body.append(panel);
   }
   panel.replaceChildren();

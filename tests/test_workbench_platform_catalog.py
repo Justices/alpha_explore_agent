@@ -36,3 +36,15 @@ class PlatformCatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.catalog.validate_request("regular", {"region": "USA", "universe": "TOP3000", "dataset_ids": ["b"]})
         self.catalog.validate_request("regular", {"region": "USA", "dataset_ids": ["a", "b"]})
+
+    def test_settings_from_platform_only(self):
+        result = self.catalog.settings()
+        self.assertEqual(result["source"], "BRAIN")
+        self.assertEqual({row["region"] for row in result["scopes"]}, {"USA", "CHN"})
+        with self.assertRaises(ValueError):
+            self.catalog.validate_request("regular", {"region": "UNKNOWN"})
+
+    def test_catalog_failure_is_not_an_empty_success(self):
+        self.runtime._paginate.side_effect = RuntimeError("fixture unavailable")
+        with self.assertRaises(RuntimeError):
+            self.catalog.datasets("USA", 1, "TOP3000")
