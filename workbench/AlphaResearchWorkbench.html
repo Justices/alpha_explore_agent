@@ -180,7 +180,7 @@ async function refreshLaunch(){
    launchRefreshing=false;
    const statusInterval=launchState?.status==="running"?10000:30000;
    if(Date.now()-agentRefreshAt>=statusInterval)refreshAgent();
-   launchTimer=setTimeout(refreshLaunch,launchReadFailed||launchState?.status==="running"?2500:10000);
+   launchTimer=setTimeout(refreshLaunch,launchReadFailed||launchState?.parallel||launchState?.status==="running"?2500:10000);
  }
 }
 function agentPanel(){

@@ -997,8 +997,9 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                         self.respond_json(200, saved, etag=workbench_revision(request))
                     return
                 credentials = None if credentials_from_config else self.browser_credentials()
-                local_control = (self.path == "/api/research" and isinstance(request, dict)
-                                 and request.get("action") in ("stop", "acknowledge-interrupted"))
+                local_control = (isinstance(request, dict) and
+                                 ((self.path == "/api/research" and request.get("action") in ("stop", "acknowledge-interrupted"))
+                                  or (self.path == "/api/tasks" and request.get("action") == "stop")))
                 if not local_control and credentials_from_config and not configured_credentials_available():
                     self.respond_json(401, {"error": "请在启动环境配置 BRAIN_CREDENTIALS_FILE"})
                     return

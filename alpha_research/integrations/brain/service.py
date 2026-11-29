@@ -64,6 +64,7 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         self.allocator = SlotAllocator(8)
         self._clients = set()
         self._task_connections = set()
+        self._retired_tasks = set()
         self._clients_lock = Lock()
         self._closing = False
         # Initialize the namespace before serving concurrent readers.
@@ -75,13 +76,25 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
 
     def claim_connection(self, task_id):
         with self._clients_lock:
-            if task_id in self._task_connections or self._closing:
+            if (task_id in self._task_connections or task_id in self._retired_tasks
+                    or self._closing or task_id not in self.allocator.snapshot()["allocations"]):
                 raise ValueError("duplicate or closing task connection")
             self._task_connections.add(task_id)
 
     def release_connection(self, task_id):
         with self._clients_lock:
             self._task_connections.discard(task_id)
+            if task_id in self._retired_tasks:
+                self._retired_tasks.discard(task_id)
+                self.allocator.release(task_id)
+
+    def retire_task(self, task_id):
+        """Release only after the child and its Runtime polling have drained."""
+        with self._clients_lock:
+            if task_id in self._task_connections:
+                self._retired_tasks.add(task_id)
+            else:
+                self.allocator.release(task_id)
 
     def capacity_snapshot(self):
         runtime = PlatformRuntime(self.state_root, client=SharedClient(self.client))

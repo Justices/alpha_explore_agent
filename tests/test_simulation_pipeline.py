@@ -146,9 +146,9 @@ class FieldPipelineTests(unittest.TestCase):
                 self.assertEqual(enqueued, [])
                 pipeline.publish(target_fields=["a"], variants=variants[:16],
                                  validation=validation, failures=[])
-                self.assertEqual(enqueued, [8, 8])
                 pipeline.publish(target_fields=["a"], variants=variants,
                                  validation=validation, failures=[], final=True)
+                pipeline.drain()
                 self.assertEqual(enqueued, [8, 8, 1])
             self.assertTrue(read_json(pipeline.plan_path)["generation_complete"])
             pipeline.jobs = {"one": root / "one", "two": root / "two"}

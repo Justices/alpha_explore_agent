@@ -9,6 +9,8 @@ import hashlib
 import os
 import time
 from pathlib import Path
+from queue import Queue, Empty, Full
+from threading import Event, Thread
 
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
@@ -39,6 +41,12 @@ class StreamingFieldPipeline:
         self.jobs = {}
         self.failed = []
         self.slots = research_slots(getattr(agent, "simulation_slots", None))
+        self._queue = Queue(maxsize=2 * self.slots)
+        self._producer_done = Event()
+        self._abort = Event()
+        self._consumer = None
+        self._consumer_error = None
+        self._generation_complete = False
 
     def _stopped(self):
         return bool(self.agent.stop_flag and self.agent.stop_flag.exists())
@@ -80,12 +88,70 @@ class StreamingFieldPipeline:
             "groups": self.groups, "generation_complete": final,
             "simulation_slots": self.slots,
         })
+        # The group files and parent index are the durable queue. The in-memory
+        # queue contains only references and can be reconstructed from the plan.
+        # The producer never calls a platform simulation command.
+        if new_groups:
+            self._start_consumer()
         for entry in new_groups:
-            self._enqueue(entry)
-        # Collect finished jobs without waiting before the next model decision.
-        self.collect(wait_seconds=0)
-        if self.failed:
-            raise BatchRecoveryRequired("a simulation job requires recovery")
+            while True:
+                self._check_consumer()
+                if self._stopped():
+                    raise ResearchError("stopped while publishing simulation groups")
+                try:
+                    self._queue.put(entry, timeout=0.2)
+                    break
+                except Full:
+                    continue
+        self._check_consumer()
+        if final:
+            self._generation_complete = True
+            self._producer_done.set()
+
+    def _check_consumer(self):
+        if self._consumer_error is not None or self.failed:
+            raise BatchRecoveryRequired("simulation consumer requires recovery") from self._consumer_error
+
+    def _start_consumer(self):
+        if self._consumer is None:
+            self._consumer = Thread(target=self._consume, name="regular-group-dispatch")
+            self._consumer.start()
+
+    def _consume(self):
+        """One dispatcher owns all job IDs; Runtime workers poll independently.
+
+        The producer owns the model/recorder; the dispatcher only uses the
+        existing deferred preregistration/transport path. Qualification is
+        performed on the research thread after the dispatcher has joined.
+        """
+        try:
+            while True:
+                if self._abort.is_set() or self._stopped() or self.failed:
+                    break
+                try:
+                    entry = self._queue.get(timeout=0.2)
+                except Empty:
+                    if self._producer_done.is_set():
+                        break
+                    self.collect(wait_seconds=0)
+                    continue
+                try:
+                    if self._abort.is_set() or self._stopped():
+                        break
+                    self._enqueue(entry)
+                    self.collect(wait_seconds=0)
+                finally:
+                    self._queue.task_done()
+        except Exception as exc:
+            self._consumer_error = exc
+        finally:
+            # On any stop or error, do not dispatch further groups; preserve
+            # their published plans and settle only already submitted jobs.
+            try:
+                self._drain_jobs()
+            except Exception as exc:
+                if self._consumer_error is None:
+                    self._consumer_error = exc
 
     def _group(self, entry):
         index = entry.get("group")
@@ -110,7 +176,7 @@ class StreamingFieldPipeline:
         deadline = time.monotonic() + 1200
         waiting = False
         while True:
-            if self._stopped():
+            if self._abort.is_set() or self._stopped():
                 raise ResearchError("stop requested while waiting for a simulation slot")
             if self.failed:
                 raise BatchRecoveryRequired("a simulation job requires recovery")
@@ -148,6 +214,8 @@ class StreamingFieldPipeline:
         if child.exists():
             raise BatchRecoveryRequired("field child already exists; explicit recovery required")
         self._wait_slot()
+        if self._abort.is_set() or self._stopped():
+            raise ResearchError("stopped before preparing simulation group")
         atomic_write_json(child / "batch_context.json", child_context)
         self.agent.gateway.call("set_case", case_key=ctx["platform_case_key"],
                                 run_id=ctx["platform_run_id"])
@@ -189,6 +257,8 @@ class StreamingFieldPipeline:
             proposal, item, ctx["dataset_id"], number)
             for number, item in enumerate(variants, start=1)]
         try:
+            if self._abort.is_set() or self._stopped():
+                raise ResearchError("stopped before submitting prepared group")
             result = self.agent._execute_production(
                 child, prereg, runner_variants, ctx["platform_case_key"],
                 ctx["platform_run_id"], deferred=True)
@@ -245,11 +315,22 @@ class StreamingFieldPipeline:
             self.jobs.pop(job_id, None)
         # No further POST after an uncertain result.
 
-    def drain(self):
+    def _drain_jobs(self):
         while self.jobs:
             self.collect(wait_seconds=2)
         if self.failed:
             raise BatchRecoveryRequired("one or more deferred simulations require recovery")
+
+    def drain(self):
+        if self._consumer is None:
+            return self._drain_jobs()
+        # Called from field_plan finally: a failed/incomplete model round must
+        # never dispatch remaining queued work automatically.
+        if not self._generation_complete:
+            self._abort.set()
+        self._producer_done.set()
+        self._consumer.join()
+        self._check_consumer()
 
     def _qualify_child(self, entry, child):
         child_context = read_json(child / "batch_context.json")

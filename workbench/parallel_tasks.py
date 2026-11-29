@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from threading import RLock, Thread
+from threading import RLock, Thread, Event
 from uuid import uuid4
 
 from alpha_research.config import save_config
@@ -46,6 +46,9 @@ class ParallelTasks:
         self.closed = False
         self.queue_paused = False
         self._restore_waiting()
+        self._wake = Event()
+        self._scheduler = Thread(target=self._schedule, name="research-admission", daemon=True)
+        self._scheduler.start()
 
     def _restore_waiting(self):
         directory = self.root / "state" / TASKS_DIR
@@ -71,6 +74,18 @@ class ParallelTasks:
         self.pending.extend(row["task_id"] for row in sorted(rows, key=lambda x: (x.get("queued_at", x["created_at"]), x["task_id"])))
         # Restart is not authorization to run model calls; explicitly resume queue.
         self.queue_paused = bool(rows)
+
+    def _schedule(self):
+        while not self._wake.wait(0.5):
+            with self.lock:
+                if self.closed:
+                    return
+                try:
+                    self._dispatch()
+                except (OSError, ValueError, RuntimeError):
+                    # Fail closed, expose queued tasks rather than launching past
+                    # unreadable state. A later status request can report it.
+                    self.queue_paused = True
 
     def _workspace(self, task_id):
         return task_workspace(self.root, task_id)
@@ -260,6 +275,8 @@ class ParallelTasks:
     def close(self):
         with self.lock:
             self.closed = True
+            self._wake.set()
+        self._scheduler.join()
 
     def _run(self, row, command):
         task_id = row["task_id"]
@@ -307,7 +324,7 @@ class ParallelTasks:
                     self._save(latest)
                 finally:
                     self.threads.pop(task_id, None)
-                    self.runtime.allocator.release(task_id)
+                    self.runtime.retire_task(task_id)
                     self._dispatch()
 
     def stop(self, task_id):
@@ -328,7 +345,8 @@ class ParallelTasks:
     def recover(self, task_id, target, workflow):
         with self.lock:
             row = self._refresh(self._load(task_id))
-            if task_id in self.threads or row["status"] not in {"exited", "execution_unknown"}:
+            if (task_id in self.threads or task_id in self.runtime.allocator.snapshot()["allocations"]
+                    or row["status"] not in {"exited", "execution_unknown"}):
                 raise ValueError("任务仍在执行")
             if workflow != row["workflow"]:
                 raise ValueError("恢复流程与原任务不一致")
