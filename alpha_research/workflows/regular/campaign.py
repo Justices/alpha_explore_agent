@@ -356,9 +356,19 @@ def _reconcile_active(agent, state, recovery_batch=None):
                 agent.void_batch(batch_dir, "Campaign retry after interruption before submission")
             write_progress(f"已归档本 Campaign 未提交回测的草稿，将重新规划 · {batch_dir}")
             matches.clear()
-        elif context.get("research_id") == research_id and (
-                has_only_completed_probes(batch_dir) or any(batch_dir.glob("probe_*_intent.json"))):
-            return batch_dir
+        elif context.get("research_id") == research_id:
+            if has_only_completed_probes(batch_dir):
+                return batch_dir
+            probe_intents = list(batch_dir.glob("probe_*_intent.json"))
+            if probe_intents:
+                plan = read_json(batch_dir / "probe_plan.json", default={})
+                probes = plan.get("probes") if isinstance(plan, dict) else None
+                if isinstance(probes, list) and probes:
+                    expected = {f"probe_{i}_intent.json"
+                                for i in range(1, (len(probes) + 7) // 8 + 1)}
+                    if all(p.name in expected and p.is_file() and not p.is_symlink()
+                           for p in probe_intents):
+                        return batch_dir
     if not matches:
         if recovery_batch is not None:
             raise ValueError("bound recovery batch does not match the active Campaign item")
@@ -794,7 +804,7 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                 saved_execution = any((resume_batch / name).exists() for name in
                                       ("field_research_plan.json", "simulation_intent.json"))
                 write_progress("正在恢复已保存的设计和回测进度" if saved_execution else
-                               "核验并复用已完成的字段诊断回测")
+                               "核验并恢复已保存的字段诊断回测")
                 result = agent.recover(resume_batch, completed_probes_only=(
                     not saved_execution and has_only_completed_probes(resume_batch)),
                                        execution_context=execution_context)
