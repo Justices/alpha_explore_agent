@@ -270,16 +270,27 @@ class StreamingFieldPipeline:
     def recover_and_qualify(self, plan, *, resume_published=False):
         """Audit submitted groups first. Only explicit Campaign resume may start queued work."""
         groups = plan.get("groups")
-        if not isinstance(groups, list):
-            raise BatchRecoveryRequired("streaming field group index unavailable")
+        variants, validation = plan.get("variants"), plan.get("validation")
+        if (not isinstance(groups, list) or not isinstance(variants, list)
+                or not isinstance(validation, dict)
+                or plan.get("dataset_id") != self.context["dataset_id"]
+                or plan.get("simulation_settings") != self.agent._platform_settings(self.context["scope"])
+                or type(plan.get("generation_complete")) is not bool):
+            raise BatchRecoveryRequired("streaming field plan identity or group index invalid")
         completed_by_group, failures = {}, []
         planned, queued, prepared = [], [], []
         for index, entry in enumerate(groups, start=1):
             if not isinstance(entry, dict) or entry.get("group") != index:
                 raise BatchRecoveryRequired("field groups are not contiguous")
             _, group = self._group(entry)
+            for variant in group["variants"]:
+                expression = variant.get("expression") if isinstance(variant, dict) else None
+                if (not isinstance(expression, str) or expression not in validation
+                        or not isinstance(group.get("validation"), dict)
+                        or group["validation"].get(expression) != validation[expression]):
+                    raise BatchRecoveryRequired("field group validation differs from parent plan")
             planned.extend(group["variants"])
-        if planned != plan.get("variants", [])[:len(planned)]:
+        if planned != variants[:len(planned)]:
             raise BatchRecoveryRequired("field group index differs from parent plan")
         if plan.get("generation_complete") is True and planned != plan.get("variants"):
             raise BatchRecoveryRequired("complete generation has unpublished variants")
@@ -293,6 +304,15 @@ class StreamingFieldPipeline:
                 if intent is None:
                     if intent_path.exists():
                         raise BatchRecoveryRequired("child intent is unreadable")
+                    failure_path = child / "execution_failure.json"
+                    evidence = read_json(failure_path)
+                    if (failure_path.is_symlink()
+                            or (failure_path.exists() and not isinstance(evidence, dict))
+                            or any((child / name).exists() for name in
+                                   ("simulation_raw.json", "results.json", "prereg.json", "state.json"))
+                            or (isinstance(evidence, dict)
+                                and evidence.get("status") == "RECOVERY_REQUIRED")):
+                        raise BatchRecoveryRequired("field group has execution evidence but no readable intent")
                     if resume_published and not child.exists():
                         queued.append(entry)
                     else:
