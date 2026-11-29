@@ -638,6 +638,39 @@ class TestResearchAgent(unittest.TestCase):
         self.assertIn("get_simulation_settings_schema",
                       [name for name, _ in self.gateway.calls])
 
+    def test_fresh_default_config_selects_all_missing_scope_settings(self):
+        config = deepcopy(DEFAULT_CONFIG)
+        decision = self.model.decisions["select_scope"]
+        decision.update({
+            "decay": 3, "truncation": 0.08, "pasteurization": "ON",
+            "unit_handling": "VERIFY", "nan_handling": "OFF",
+            "test_period": "P0Y0M", "max_trade": "OFF",
+        })
+        agent = ResearchAgent(self.gateway, self.model, config, Path(self.tmp.name))
+        scope = agent._scope("fundamental forecast", scope_override={
+            "region": "GLB", "delay": 1, "universe": "TOP3000",
+        })
+        keys = ("neutralization", "decay", "truncation", "pasteurization",
+                "unit_handling", "nan_handling", "test_period", "max_trade")
+        for key in keys:
+            self.assertEqual(scope[key], decision[key])
+        context = self.model.contexts["select_scope"]
+        self.assertEqual(set(context["missing_settings"]), set(keys))
+        self.assertEqual(set(context["supported_settings_schema"]),
+                         set(keys) - {"neutralization"})
+        self.assertEqual(scope["delay"], 1)
+        self.assertEqual(scope["universe"], "TOP3000")
+        self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
+
+    def test_missing_new_scope_settings_fail_before_dataset_access(self):
+        self.config["scope"]["unit_handling"] = None
+        self.config["scope"]["max_trade"] = None
+        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        with self.assertRaisesRegex(ResearchError, "missing effective scope settings: unit_handling, max_trade"):
+            agent.run_once("fundamental forecast", dataset_id="risk60")
+        self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
+        self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
+
     def test_out_of_range_model_setting_blocks_dataset_access(self):
         self.config["scope"]["truncation"] = None
         self.model.decisions["select_scope"]["truncation"] = 1.2
