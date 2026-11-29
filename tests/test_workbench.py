@@ -902,6 +902,11 @@ class WorkbenchLaunchRestartGuardTests(unittest.TestCase):
                 self.assertIn("旧子进程", blocked["error"])
             self.assertEqual(commands, [])
 
+            with serve.SingleWriterLock(Path(root) / "state" / "agent.lock"):
+                status, _, _ = post("/api/research", {
+                    "action": "acknowledge-interrupted", "id": old_launch_id,
+                }, cookie)
+                self.assertEqual(status, 409)
             status, _, acknowledged = post("/api/research", {
                 "action": "acknowledge-interrupted", "id": old_launch_id,
             }, cookie)
