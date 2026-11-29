@@ -126,6 +126,20 @@ raise SystemExit(run_child(fixture_main))
         self.assertEqual(restored["platform_pending_count"], 1)
         self.assertTrue(restored["platform_scan_complete"])
 
+    def test_runner_post_without_matching_complete_progress_is_pending(self):
+        folder = self.root / "state" / "platform" / "cases" / "case" / "sessions" / "run" / "batches"
+        folder.mkdir(parents=True)
+        marker = folder / "batch.post_started.json"
+        progress = folder / "batch.progress.json"
+        marker.write_text('{"request_sha256":"request"}', encoding="utf-8")
+        pending = inspect_local_platform_evidence(self.root)
+        self.assertEqual(pending["platform_pending_count"], 1)
+        self.assertEqual(pending["platform_pending_refs"][0]["status"], "RUNNER_POST_UNRESOLVED")
+        progress.write_text('{"status":"COMPLETE","request_sha256":"different"}', encoding="utf-8")
+        self.assertEqual(inspect_local_platform_evidence(self.root)["platform_pending_count"], 1)
+        progress.write_text('{"status":"COMPLETE","request_sha256":"request"}', encoding="utf-8")
+        self.assertEqual(inspect_local_platform_evidence(self.root)["platform_pending_count"], 0)
+
     def test_no_pending_local_evidence_is_not_platform_confirmation(self):
         evidence = inspect_local_platform_evidence(self.root)
         self.assertEqual(evidence["platform_state"], "NOT_VERIFIED")
