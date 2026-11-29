@@ -163,21 +163,31 @@ class ResearchAgent:
             schema = self.gateway.call("get_simulation_settings_schema")
         if not isinstance(schema, dict):
             raise ResearchError("live simulation settings schema unavailable")
-        selected_keys = ("universe", "delay", "neutralization", "decay",
-                         "truncation", "pasteurization")
+        setting_schema_keys = {
+            "decay": "decay", "truncation": "truncation",
+            "pasteurization": "pasteurization", "unit_handling": "unitHandling",
+            "nan_handling": "nanHandling", "test_period": "testPeriod",
+            "max_trade": "maxTrade",
+        }
+        selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
         if any(effective.get(key) is None for key in selected_keys):
             selected = self._decide("select_scope", {
                 "objective": objective, "supplied_scope": scope,
                 "supported_combinations": combos,
                 "supported_settings_schema": {
-                    key: schema.get(key) for key in
-                    ("decay", "truncation", "pasteurization")}})
+                    key: schema.get(platform_key)
+                    for key, platform_key in setting_schema_keys.items()},
+                "missing_settings": [
+                    key for key in selected_keys if effective.get(key) is None]})
             if not isinstance(selected.get("reason"), str) or not selected["reason"].strip():
                 raise ResearchError("effective setting selection needs an economic reason")
             effective["_settings_reason"] = selected["reason"]
             for key in selected_keys:
                 if effective.get(key) is None:
                     effective[key] = selected.get(key)
+            missing = [key for key in selected_keys if effective.get(key) is None]
+            if missing:
+                raise ResearchError("missing effective scope settings: " + ", ".join(missing))
         selected_row = next((row for row in combos if isinstance(row, dict)
                              and row.get("InstrumentType") == "EQUITY"
                              and row.get("Region") == effective["region"]
