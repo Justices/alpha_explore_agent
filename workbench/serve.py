@@ -38,6 +38,7 @@ from alpha_research.workflows.regular.campaign import (
 from workbench.runtime_models import (
     checked_selection, initialize_research_config, listed_models,
 )
+from workbench.runtime_recovery import inspect_local_platform_evidence
 
 
 COOKIE_NAME = "alpha_workbench_session"
@@ -544,6 +545,7 @@ def inspect_child_lifecycle(log_dir, item):
     launch_id = item["launch_id"]
     root = Path(log_dir).parents[2]
     _, receipt, lease = lifecycle_paths(log_dir, launch_id)
+    platform = {"platform_state": "NOT_VERIFIED"}
     try:
         with SingleWriterLock(lease):
             row = read_receipt(receipt, launch_id)
@@ -559,14 +561,17 @@ def inspect_child_lifecycle(log_dir, item):
                     outcome = row["outcome"]
                     if outcome.get("workflow") != item.get("workflow"):
                         raise ValueError("child receipt workflow mismatch")
-                    if outcome["status"] == "exited":
+                    platform = inspect_local_platform_evidence(root)
+                    if (outcome["status"] == "exited"
+                            and platform["platform_state"] != "LOCAL_PENDING_INTENTS"
+                            and platform["platform_scan_complete"]):
                         saved = {**item, **outcome, "launch_id": launch_id,
                                  "process_state": "EXIT_VERIFIED",
                                  "child_pid": row["pid"],
                                  "child_started_at": row["started_at"],
                                  "finished_at": row["finished_at"],
                                  "updated_at": row["finished_at"],
-                                 "platform_state": "NOT_VERIFIED",
+                                 **platform,
                                  "execution_unknown": False, "recovery_required": False,
                                  "recovered_from_child_receipt": True}
                         saved.pop("recovery_message", None)
@@ -588,8 +593,10 @@ def inspect_child_lifecycle(log_dir, item):
     message = ("本地 Agent 已退出，但研究结果未得到验证；请核对平台回执后确认。"
                if state == "EXIT_VERIFIED" else
                "旧 Agent 子进程状态或退出结果未核实；新任务已阻断，请核对进程及平台回执。")
+    if platform["platform_state"] == "LOCAL_PENDING_INTENTS":
+        message = "本地 Agent 已退出，但状态目录存在待核对的 Simulation Intent；请先核对平台。"
     return {**item, "status": "execution_unknown", "process_state": state,
-            "platform_state": "NOT_VERIFIED", "execution_unknown": True,
+            **platform, "execution_unknown": True,
             "recovery_required": True, "recovery_message": message}
 
 
@@ -1078,11 +1085,12 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                             # delayed child cannot start after manual release.
                             with SingleWriterLock(lease), SingleWriterLock(agent_lock):
                                 saved = json.loads(manifest.read_text(encoding="utf-8"))
+                                platform = inspect_local_platform_evidence(root)
                                 saved.update({
+                                    **platform,
                                     "status": "interrupted_acknowledged",
                                     "execution_unknown": False,
                                     "recovery_required": False,
-                                    "platform_state": "NOT_VERIFIED",
                                     "acknowledged_at": acknowledged_at,
                                     "updated_at": acknowledged_at,
                                 })
@@ -1176,6 +1184,14 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     refresh_restored_launch()
                     payload = dict(launch)
                 if "launch_id" in payload:
+                    if payload.get("status") == "running":
+                        try:
+                            _, receipt, _ = lifecycle_paths(log_dir, payload["launch_id"])
+                            child = read_receipt(receipt, payload["launch_id"])
+                            if child:
+                                payload.update(child_pid=child["pid"], child_started_at=child["started_at"])
+                        except (OSError, ValueError, KeyError):
+                            pass
                     payload["events"] = recent_progress(log_dir / f"{payload['launch_id']}.jsonl")
                 self.respond_json(200, payload)
                 return
