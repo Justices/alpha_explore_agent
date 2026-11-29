@@ -344,7 +344,7 @@ class ResearchAgent:
         return {"alpha_results": normalized,
                 "runner": result.get("runner") if isinstance(result, dict) else None}
 
-    def _simulate(self, variants, settings, dataset_id, batch_dir, label):
+    def _simulate(self, variants, settings, dataset_id, batch_dir, label, *, deferred=False):
         regular_delay(settings["delay"])
         intent_path = Path(batch_dir) / ("simulation_intent.json" if label == "production"
                                          else f"{label}_intent.json")
@@ -366,9 +366,10 @@ class ResearchAgent:
         stage = "Alpha 回测" if label == "production" else "字段诊断回测"
         write_progress(f"正在提交并等待{stage}结果，共 {len(variants)} 个表达式")
         result = self.gateway.call(
-            "simulate_batch", variants=variants, settings=settings,
+            "enqueue_regular_batch" if deferred else "simulate_batch",
+            variants=variants, settings=settings,
             dataset_id=dataset_id, batch_id=Path(batch_dir).name, label=label)
-        return self._normalize_runner_result(result)
+        return result if deferred else self._normalize_runner_result(result)
 
     def _unfinished_batch(self, *, objective=None, research_id=None):
         if not self.runs_root.exists():
@@ -2024,9 +2025,9 @@ class ResearchAgent:
                   if execution_context is not None else {})
         return self.field_plans.execute(batch_dir, context, **kwargs)
 
-    def _execute_production(self, batch_dir, prereg, runner_variants,
-                            platform_case_key, platform_run_id, *, execution_context=None):
-        dataset_id, scope = prereg["dataset_id"], prereg["scope"]
+    def _prepare_production(self, batch_dir, prereg, platform_case_key, platform_run_id,
+                            *, execution_context=None):
+        dataset_id = prereg["dataset_id"]
         simulation_settings = prereg["simulation_settings"]
         expressions = [item["expression"] for item in prereg["variants"]]
         prereg_path = batch_dir / "prereg.json"
@@ -2057,11 +2058,27 @@ class ResearchAgent:
             if callable(bind_target):
                 bind_target("regular_batch", batch_dir)
 
+        return digest
+
+    def _execute_production(self, batch_dir, prereg, runner_variants,
+                            platform_case_key, platform_run_id, *, execution_context=None,
+                            deferred=False):
+        if deferred and execution_context is not None:
+            raise ResearchError("deferred execution requires a multi-target recovery contract")
+        dataset_id, scope = prereg["dataset_id"], prereg["scope"]
+        simulation_settings = prereg["simulation_settings"]
+        expressions = [item["expression"] for item in prereg["variants"]]
+        digest = self._prepare_production(
+            batch_dir, prereg, platform_case_key, platform_run_id,
+            execution_context=execution_context)
         _emit_execution_event(execution_context, "regular.simulation_posting",
                               batch_ref=str(batch_dir),
                               simulation_intent_ref=str(batch_dir / "simulation_intent.json"),
                               expression_count=len(expressions))
         try:
+            if deferred:
+                return self._simulate(runner_variants, simulation_settings,
+                                      dataset_id, batch_dir, "production", deferred=True)
             raw = self._simulate(runner_variants, simulation_settings,
                                  dataset_id, batch_dir, "production")
         except Exception as exc:
