@@ -91,7 +91,16 @@ def complete_openai_sdk(client, task, context):
         # Do not include raw SDK exceptions: providers may echo request details
         # or credentials in diagnostic strings. The recorder retains the
         # terminal error type without exposing a remote response body.
-        raise ModelError("OpenAI SDK model request failed") from exc
+        status = getattr(exc, "status_code", None)
+        # Only expose a bounded numeric HTTP status or a known exception
+        # category, never the remote body, headers, URL, or exception text.
+        if type(status) is int and 400 <= status <= 599:
+            detail = f" (HTTP {status})"
+        elif type(exc).__name__ in {"APITimeoutError", "TimeoutError", "APIConnectionError"}:
+            detail = f" ({type(exc).__name__})"
+        else:
+            detail = ""
+        raise ModelError("OpenAI SDK model request failed" + detail) from exc
 
     # A model alias silently changed by the provider is a different model
     # and potentially a different pricing/risk profile. Reject it rather
