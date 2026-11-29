@@ -83,3 +83,10 @@ the task manager, not by the browser's capacity preview. Waiting is normal.
 
 The new catalog UI requires --credentials-from-config --parallel, to preserve
 one shared account session. Catalog reads do not consume simulation slots.
+
+Both the **新建研究记录** and **启动 Regular** forms use the same platform
+scope selector. Dataset selection is the final field, after all scope and
+research conditions. The manual record form serializes multiple selections
+into its existing comma-separated storage format; saving a record does not
+start a simulation or reserve slots. Standalone HTML retains explicitly labeled
+offline manual entry. Existing locked research records remain unchanged.
