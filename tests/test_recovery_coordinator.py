@@ -180,6 +180,32 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(resumed["batches_completed"], 1)
         self.assertEqual(agent.run_once.call_count, 2)
 
+    def test_campaign_pauses_on_model_or_budget_failure_without_draining_schedule(self):
+        from alpha_research.integrations.model_errors import ModelError
+        from alpha_research.agents.governance import ModelBudgetError
+
+        combo = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
+        plan = {"unresolved": [], "datasets": [
+            {"dataset_id": name, "category": "analyst", "combinations": [combo]}
+            for name in ("analyst69", "analyst70")]}
+        for error in (ModelError("provider request failed"),
+                      ModelBudgetError("model call attempt budget exhausted")):
+            with self.subTest(error=type(error).__name__):
+                agent = Mock(runs_root=self.root / type(error).__name__ / "runs",
+                             stop_flag=None)
+                agent.run_once.side_effect = error
+                with patch("alpha_research.workflows.regular.campaign.discover_regular_scope",
+                           return_value=plan):
+                    outcome = run_regular_campaign(
+                        agent, Mock(), objective="model pause", region="GLB",
+                        dataset_ids=["analyst69", "analyst70"], max_batches=1)
+                self.assertEqual(outcome["status"], "unresolved")
+                self.assertEqual(outcome["budget"]["used"]["batches"], 1)
+                self.assertEqual(outcome["budget"]["reserved"]["batches"], 0)
+                self.assertEqual(outcome["error"], str(error))
+                self.assertEqual(len(outcome["failures"]), 1)
+                self.assertEqual(agent.run_once.call_count, 1)
+
     def test_unavailable_catalog_scope_does_not_block_other_verified_combinations(self):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None)
         agent.run_once.return_value = {"batch_dir": "batch", "alpha_ids": ["A1"],
