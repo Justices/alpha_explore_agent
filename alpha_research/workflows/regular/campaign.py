@@ -24,6 +24,7 @@ from alpha_research.progress import write_progress
 from alpha_research.integrations.model_errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
+from alpha_research.workflows.regular.field_pipeline import research_slots
 
 
 def _now():
@@ -661,6 +662,15 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                  "status": "planned", "created_at": _now(),
                  "updated_at": _now()}
         _checkpoint_campaign(state, state_root, path)
+    if (execution_context is None
+            and getattr(gateway, "supports_deferred_simulations", False) is True):
+        allocation = research_slots(getattr(agent, "simulation_slots", None)
+                                    if getattr(agent, "simulation_slots", None) is not None
+                                    else state.get("simulation_slots"))
+        agent.simulation_slots = allocation
+        state["simulation_slots"] = allocation
+        _checkpoint_campaign(state, state_root, path)
+        write_progress(f"Regular 回测槽位预算 · {allocation}/8")
     items = state["items"]
     history = prior_campaign_findings(path.parent, campaign_id, items)
     items_by_dataset = {}
