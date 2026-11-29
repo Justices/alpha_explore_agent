@@ -191,6 +191,35 @@ class P0PreflightTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["brain_credentials"],
                          "BLOCKED")
 
+    def test_workbench_initializes_missing_default_and_preserves_cli_digest(self):
+        self.cfg.unlink()
+        environment = {"ZAI_API_KEY": "offline-key", "MOONSHOT_API_KEY": "offline-key"}
+        with patch.dict(os.environ, environment):
+            selected = checked_selection(
+                {"lead": "glm", "executor": "kimi"}, self.arguments, self.root)
+        self.assertTrue(self.cfg.is_file())
+        persisted = json.loads(self.cfg.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["model_governance"], DEFAULT_CONFIG["model_governance"])
+        report = local_preflight(
+            self.cfg, registry_path(self.arguments, self.root),
+            lead="glm", executor="kimi", region="USA", environment=environment)
+        self.assertEqual(selected["profile_sha256"], report["profile_sha256"])
+
+    def test_workbench_does_not_create_missing_custom_config(self):
+        custom = self.root / "missing-custom.json"
+        with self.assertRaisesRegex(ValueError, "指定的研究配置文件不存在"):
+            checked_selection({"lead": "glm", "executor": "kimi"},
+                              [*self.arguments, "--config", str(custom)], self.root)
+        self.assertFalse(custom.exists())
+
+    def test_workbench_rejects_invalid_scope_without_overwriting(self):
+        original = '{"scope":{"unexpected":true}}'
+        self.cfg.write_text(original, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "研究配置无法初始化或读取"):
+            checked_selection({"lead": "glm", "executor": "kimi"},
+                              self.arguments, self.root)
+        self.assertEqual(self.cfg.read_text(encoding="utf-8"), original)
+
     def test_workbench_and_cli_preflight_share_the_same_role_profile_digest(self):
         environment = {"ZAI_API_KEY": "offline-key", "MOONSHOT_API_KEY": "offline-key"}
         with patch.dict(os.environ, environment):
