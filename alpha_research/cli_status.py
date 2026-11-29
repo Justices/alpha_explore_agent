@@ -121,6 +121,7 @@ def run_status_command(args, root, stop_flag):
                     "status": saved.get("status"),
                     "batches_completed": len(saved.get("completed", [])),
                     "batches_attempted": saved.get("budget", {}).get("used", {}).get("batches"),
+                    "simulation_slots": saved.get("simulation_slots"),
                     "request": scope,
                     "budget": saved.get("budget"),
                     "coverage": coverage,
