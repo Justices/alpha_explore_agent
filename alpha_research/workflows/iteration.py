@@ -256,8 +256,6 @@ class IterationLedger:
         _nonempty(recovery_ref, "recovery_ref")
         if not isinstance(result, dict):
             raise IterationError("recovery result must be an object")
-        if self.record.get("status") not in {"RECOVERY_PENDING", "RUNNING"}:
-            raise IterationError("iteration session is not awaiting recovery")
         pending_rounds = [row for row in self.record["rounds"]
                           if row.get("status") == "RECOVERY_REQUIRED"]
         if len(pending_rounds) != 1:
@@ -284,6 +282,8 @@ class IterationLedger:
                     or existing.get("status") != "RECOVERED"):
                 raise IterationError("recovery reconciliation cannot be overwritten")
             return self.record
+        if self.record.get("status") not in {"RECOVERY_PENDING", "RUNNING"}:
+            raise IterationError("iteration session is not awaiting recovery")
         reconciliation = {
             "round_key": target["round_key"], "recovery_ref": recovery_ref,
             "status": "RECOVERED", "result_sha256": result_sha256,
