@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import time
 from threading import RLock
-from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
+from concurrent.futures import Future, ThreadPoolExecutor, FIRST_COMPLETED, wait
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -206,8 +206,8 @@ class PlatformRuntime:
 
     def enqueue_regular_batch(self, params):
         """Submit once and poll in a bounded worker with an explicit case identity."""
-        if len(self._simulation_jobs) >= self.SLOT_LIMIT:
-            raise PlatformError("collect a simulation job before enqueueing more")
+        if sum(not future.done() for future in self._simulation_jobs.values()) >= self.SLOT_LIMIT:
+            raise PlatformError("collect an active simulation job before enqueueing more")
         return self._submit_regular_batch(params, canary=False, deferred=True)
 
     def _enqueue_finish(self, request, paths, progress):
@@ -230,7 +230,7 @@ class PlatformRuntime:
     def collect_simulation_job(self, params):
         """Collect whichever of the requested jobs finishes first; never repost."""
         ids = params.get("job_ids")
-        if (not isinstance(ids, list) or not ids or len(ids) > self.SLOT_LIMIT
+        if (not isinstance(ids, list) or not ids
                 or any(not isinstance(key, str) or key not in self._simulation_jobs for key in ids)
                 or len(set(ids)) != len(ids)):
             raise PlatformError("unknown or invalid simulation job selection")
@@ -711,9 +711,18 @@ class PlatformRuntime:
         if paths["progress"].exists():
             if (paths["output"].exists() and self._load(paths["request"]) == request
                     and self._load(paths["progress"]).get("status") == "COMPLETE"):
-                return self.resume_simulation_batch({"case_key": self.case_key,
+                result = self.resume_simulation_batch({"case_key": self.case_key,
                     "run_id": self.run_id, "batch_id": request["batch_id"],
                     "label": request["label"]})
+                if not deferred:
+                    return result
+                job_id = "/".join(request[key] for key in ("case_key", "run_id", "batch_id", "label"))
+                if job_id in self._simulation_jobs:
+                    raise PlatformError("simulation job already exists")
+                future = Future()
+                future.set_result(result)
+                self._simulation_jobs[job_id] = future
+                return {"status": "SUBMITTED", "job_id": job_id, "runner": self._metadata(paths)}
             raise PlatformError("prior simulation may have been submitted; recover without reposting")
         admissions = self._admission(request)
         settings = self._platform_settings(request["settings"])
