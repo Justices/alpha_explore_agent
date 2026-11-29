@@ -102,6 +102,8 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
     if command == "run-campaign":
         if agent is None:
             raise ValueError("Regular Campaign executor is unavailable")
+        if execution_context is None and getattr(args, "simulation_slots", None) is not None:
+            agent.simulation_slots = args.simulation_slots
         resume_id = getattr(args, "resume_campaign", None)
         if resume_id:
             _, saved = load_saved_campaign(root, resume_id)
