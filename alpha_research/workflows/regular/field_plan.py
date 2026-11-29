@@ -10,7 +10,9 @@ import json
 from alpha_research.expressions.validator import validate
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.progress import write_progress
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.integrations.model_errors import ModelError
+from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 
 
@@ -74,6 +76,8 @@ class FieldPlanWorkflow:
                     rows = response.get("fields") if isinstance(response, dict) else None
                     if not isinstance(rows, list):
                         raise ResearchError("field construction must return a fields list")
+                except (ModelError, ModelBudgetError):
+                    raise
                 except Exception as exc:
                     for field_id in targets:
                         originals = feedback.get(field_id) or [{"field_id": field_id}]
@@ -205,7 +209,7 @@ class FieldPlanWorkflow:
             intent_path = child / "simulation_intent.json"
             failure_path = child / "execution_failure.json"
             intent = read_json(intent_path, default={})
-            if failure_path.exists() and intent.get("status") != "READ_BACK":
+            if failure_path.exists() and not intent_path.exists():
                 failures.append(read_json(failure_path))
                 continue
             try:
@@ -260,6 +264,11 @@ class FieldPlanWorkflow:
                       execution_group=index, exception_type=type(exc).__name__,
                       failure_ref=str(failure_path))
                 write_progress(f"{dataset_id} · 回测组 {index} 未完成 · {type(exc).__name__} · {child}")
+                if intent_path.exists() or intent_path.is_symlink():
+                    raise BatchRecoveryRequired(
+                        "field execution group requires recovery before further Simulation") from exc
+                if isinstance(exc, (ModelError, ModelBudgetError)):
+                    raise
                 continue
             completed.append({"batch_dir": str(child), "alpha_ids": result["alpha_ids"],
                               "candidate_status": result["candidate_status"],
