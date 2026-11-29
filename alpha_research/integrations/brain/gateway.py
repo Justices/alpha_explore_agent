@@ -159,8 +159,16 @@ class Gateway:
     def _connect_shared(self, endpoint):
         try:
             from alpha_research.state.paths import default_state_root
-            expected = Path(os.environ.get("NASTU_QUANT_STATE_DIR",
-                            default_state_root() / "state")).resolve() / "brain-runtime.json"
+            from alpha_research.state.task_workspace import task_workspace
+            state = Path(os.environ.get("NASTU_QUANT_STATE_DIR",
+                         default_state_root() / "state")).resolve()
+            task_id = os.environ.get("ALPHA_RESEARCH_TASK_ID")
+            parent = Path(os.environ.get("ALPHA_BRAIN_SHARED_ROOT", str(state.parent))).resolve()
+            if task_id and task_workspace(parent, task_id) / "state" != state:
+                raise ValueError("task workspace mismatch")
+            if not task_id and parent / "state" != state:
+                raise ValueError("runtime workspace mismatch")
+            expected = parent / "state" / "brain-runtime.json"
             path = Path(endpoint)
             if path.is_symlink() or path.resolve() != expected:
                 raise ValueError("unexpected runtime endpoint")
@@ -172,7 +180,10 @@ class Gateway:
             self._socket = socket.create_connection(("127.0.0.1", info["port"]), timeout=10)
             self._stream = self._socket.makefile("rwb")
             mode = "read_only" if self.read_only else "guarded" if self.orchestration_guarded else "regular"
-            self.auth_info = self._send({"token": info["token"], "mode": mode})
+            slots = int(os.environ.get("ALPHA_SIMULATION_SLOTS", "1"))
+            self._socket.settimeout(1230)
+            self.auth_info = self._send({"token": info["token"], "mode": mode,
+                                        "task_id": task_id, "slots": slots})
             if not self.auth_info.get("ok"):
                 raise ValueError("runtime admission failed")
             self._socket.settimeout(None)

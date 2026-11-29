@@ -11,7 +11,9 @@ import os
 from pathlib import Path
 import secrets
 import socketserver
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock, Thread
+from contextlib import contextmanager
+import socket
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -21,6 +23,8 @@ from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, READONLY_PROBE_COMMANDS, guarded_request_allowed,
 )
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.state.task_workspace import task_workspace
+from alpha_research.integrations.brain.scheduler import SlotAllocator, SlotAdmissionError
 
 MAX_FRAME = 16 * 1024 * 1024
 
@@ -54,10 +58,22 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         self.client = client
         self.token = token
         self.connections = BoundedSemaphore(32)
+        self.allocator = SlotAllocator(8)
+        self._clients = set()
+        self._clients_lock = Lock()
+        self._closing = False
         self.executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="brain-global")
         super().__init__(("127.0.0.1", 0), ResearchConnection)
 
     def server_close(self):
+        self.allocator.close()
+        with self._clients_lock:
+            self._closing = True
+            for request in self._clients:
+                try:
+                    request.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
         super().server_close()
         self.executor.shutdown(wait=True)
 
@@ -65,9 +81,17 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         if not self.connections.acquire(blocking=False):
             self.shutdown_request(request)
             return
+        with self._clients_lock:
+            if self._closing:
+                self.connections.release()
+                self.shutdown_request(request)
+                return
+            self._clients.add(request)
         try:
             super().process_request(request, client_address)
         except BaseException:
+            with self._clients_lock:
+                self._clients.discard(request)
             self.connections.release()
             raise
 
@@ -75,6 +99,8 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            with self._clients_lock:
+                self._clients.discard(request)
             self.connections.release()
 
 
@@ -96,6 +122,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
 
     def handle(self):
         runtime = None
+        allocation = None
         try:
             self.request.settimeout(10)
             hello = self.read_frame()
@@ -104,7 +131,31 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     or hello.get("mode") not in {"regular", "read_only", "guarded"}):
                 return
             mode = hello["mode"]
-            runtime = PlatformRuntime(self.server.state_root, client=SharedClient(self.server.client))
+            task_id = hello.get("task_id")
+            slots = hello.get("slots", 1)
+            if task_id is not None:
+                workspace = task_workspace(self.server.state_root.parent, task_id)
+                manifest_path = workspace.parent / "task.json"
+                if manifest_path.is_symlink():
+                    raise ValueError("task manifest symlink forbidden")
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if (manifest.get("task_id") != task_id or manifest.get("slots") != slots
+                        or manifest.get("status") not in {"queued", "running", "recovering"}):
+                    raise ValueError("task not admitted")
+                state = workspace / "state"
+            else:
+                state = self.server.state_root
+            runtime = PlatformRuntime(state, client=SharedClient(self.server.client))
+            runtime._shared_state = self.server.state_root
+            runtime._stop_signals.global_flag = self.server.state_root / "stop.flag"
+            runtime._stop_signals.launch_flag = (self.server.state_root / ("task-" + task_id + ".stop")
+                                                   if task_id else None)
+            if mode == "regular":
+                if task_id is None:
+                    raise ValueError("mutating connection requires isolated task")
+                self.server.allocator.acquire(task_id, slots, stopped=runtime._stop_signals.exists)
+                allocation = task_id
+                runtime._slot_allocation = slots
             runtime._simulation_executor = self.server.executor
             runtime._owns_executor = False
             self.request.settimeout(None)
@@ -123,48 +174,78 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     if mode == "guarded" and (command not in GUARDED_ORCHESTRATION_READS
                                               or not guarded_request_allowed(command, params)):
                         raise ValueError("guarded command forbidden")
-                    result = runtime.dispatch(command, params)
+                    if command == "simulation_slots":
+                        result = {**runtime.simulation_slots(),
+                                  "scheduler": self.server.allocator.snapshot()}
+                    elif command in {"simulate_batch", "simulate_canary_once", "simulate_super",
+                                     "resume_simulation_batch"}:
+                        if any(not job.done() for job in runtime._simulation_jobs.values()):
+                            raise ValueError("collect outstanding jobs before synchronous simulation")
+                        result = self.server.executor.submit(runtime.dispatch, command, params).result()
+                    else:
+                        result = runtime.dispatch(command, params)
                     response = {"ok": True, "result": result}
                 except Exception:
                     response = {"ok": False, "error": "shared runtime operation failed"}
                 self.send_frame(response)
-        except (OSError, ValueError):
+        except (OSError, ValueError, SlotAdmissionError):
             pass
         finally:
-            if runtime is not None:
-                runtime.close()
+            try:
+                if runtime is not None:
+                    runtime.close()
+            finally:
+                if allocation is not None:
+                    self.server.allocator.release(allocation)
+
+
+@contextmanager
+def running_service(root):
+    """Own one session and endpoint for the entire workspace lifetime."""
+    state = Path(root).resolve() / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    endpoint = state / "brain-runtime.json"
+    if state.is_symlink() or endpoint.is_symlink():
+        raise ValueError("runtime endpoint symlink forbidden")
+    with SingleWriterLock(state / "brain-runtime.lock"), SingleWriterLock(state / "agent.lock"):
+        client = WorldQuantClient()
+        try:
+            client.catalog_account
+            token = secrets.token_urlsafe(48)
+            with BrainRuntimeService(state, client, token) as server:
+                temporary = state / ("brain-runtime-" + uuid4().hex + ".tmp")
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        json.dump({"port": server.server_address[1], "token": token,
+                                   "pid": os.getpid(), "protocol": 2}, stream)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temporary, endpoint)
+                    thread = Thread(target=server.serve_forever, name="brain-runtime", daemon=True)
+                    thread.start()
+                    try:
+                        yield server
+                    finally:
+                        server.shutdown()
+                        thread.join()
+                        endpoint.unlink(missing_ok=True)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        finally:
+            client.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-root", required=True, type=Path)
     args = parser.parse_args()
-    state = args.state_root.resolve() / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    endpoint = state / "brain-runtime.json"
-    with SingleWriterLock(state / "brain-runtime.lock"):
-        client = WorldQuantClient()
-        # Validate credential source and pin account before exposing service.
-        client.catalog_account
-        token = secrets.token_urlsafe(48)
+    from threading import Event
+    with running_service(args.state_root):
         try:
-            with BrainRuntimeService(state, client, token) as server:
-                temporary = state / ("brain-runtime-" + uuid4().hex + ".tmp")
-                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    json.dump({"port": server.server_address[1], "token": token,
-                               "pid": os.getpid()}, stream)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temporary, endpoint)
-                try:
-                    server.serve_forever()
-                except KeyboardInterrupt:
-                    pass
-                finally:
-                    endpoint.unlink(missing_ok=True)
-        finally:
-            client.close()
+            Event().wait()
+        except KeyboardInterrupt:
+            pass
     return 0
 
 

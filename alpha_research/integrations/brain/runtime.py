@@ -31,6 +31,7 @@ from alpha_research.state.store import StopSignals, atomic_write_json, file_sha2
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.operation_lock import SubmissionGate
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.state.task_workspace import platform_roots
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 from alpha_research.expressions.validator import regular_operator_names, validate
 
@@ -169,7 +170,8 @@ class PlatformRuntime:
         self._simulation_executor = None
         self._owns_executor = True
         self._stop_signals = StopSignals(self.state_root)
-        self._shared_scheduler = None
+        self._shared_state = self.state_root
+        self._slot_allocation = self.SLOT_LIMIT
         self._simulation_jobs = {}
 
     def close(self):
@@ -186,12 +188,18 @@ class PlatformRuntime:
         Unknown outcomes keep their slots. A process exit is not a release.
         """
         account = self._account_namespace()
-        pending = sum(1 for _ in self._pending_post_markers(account))
+        markers = list(self._pending_post_markers(account))
+        pending = len(markers)
+        available = self.SLOT_LIMIT - pending
+        if self._shared_state != self.state_root:
+            own = sum(path.is_relative_to(self.root) for path, _ in markers)
+            available = min(available, self._slot_allocation - own)
         return {"limit": self.SLOT_LIMIT, "pending": pending,
-                "available": max(0, self.SLOT_LIMIT - pending)}
+                "available": max(0, available)}
 
     def _pending_post_markers(self, account):
-        for marker_path in (self.root / "cases").glob("*/sessions/*/batches/*.post_started.json"):
+        for marker_path in (marker for root in platform_roots(self._shared_state)
+                            for marker in (root / "cases").glob("*/sessions/*/batches/*.post_started.json")):
             marker = self._load(marker_path)
             if not isinstance(marker, dict):
                 raise PlatformError("pending simulation marker is unreadable")
@@ -206,7 +214,7 @@ class PlatformRuntime:
 
     def enqueue_regular_batch(self, params):
         """Submit once and poll in a bounded worker with an explicit case identity."""
-        if sum(not future.done() for future in self._simulation_jobs.values()) >= self.SLOT_LIMIT:
+        if sum(not future.done() for future in self._simulation_jobs.values()) >= self._slot_allocation:
             raise PlatformError("collect an active simulation job before enqueueing more")
         return self._submit_regular_batch(params, canary=False, deferred=True)
 
@@ -222,6 +230,9 @@ class PlatformRuntime:
         worker = PlatformRuntime(self.state_root, client=self.client, poll_timeout=self.poll_timeout)
         worker._owns_client = False
         worker._snapshot_root = self._snapshot_root
+        worker._shared_state = self._shared_state
+        worker._stop_signals = self._stop_signals
+        worker._slot_allocation = self._slot_allocation
         worker.set_case(request["case_key"], request["run_id"])
         future = self._simulation_executor.submit(worker._finish, request, paths, dict(progress))
         self._simulation_jobs[job_id] = future
@@ -386,7 +397,7 @@ class PlatformRuntime:
         return Path("datasets", *relative.parts[1:])
 
     def _account_namespace(self, key_path=None):
-        key_path = key_path or self.root / ".catalog-snapshot-key"
+        key_path = key_path or self._shared_state / "platform" / ".catalog-snapshot-key"
         if key_path not in self._account_namespaces:
             account = getattr(self.client, "catalog_account", None)
             if not isinstance(account, str) or not account:
@@ -413,7 +424,7 @@ class PlatformRuntime:
         namespace = self._account_namespace()
         if namespace is None:
             raise PlatformError("BRAIN account identity is required for the backtest cache")
-        return BacktestCache(self.root / "backtests" / namespace / "completed.cache")
+        return BacktestCache(self._shared_state / "platform" / "backtests" / namespace / "completed.cache")
 
     def _cached_catalog(self, path, expected, rows_key):
         if path is None:
@@ -730,7 +741,7 @@ class PlatformRuntime:
                    "variants": variants, "field_admissions": admissions,
                    "created_at": datetime.now(timezone.utc).isoformat()}
         try:
-            with SubmissionGate(self.state_root):
+            with SubmissionGate(self._shared_state):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior simulation may have been submitted; recover without reposting")
                 # Preserve a recoverable preparation when stopped. The
@@ -790,7 +801,7 @@ class PlatformRuntime:
                    "selection": selection, "combo": combo, "research": research,
                    "created_at": datetime.now(timezone.utc).isoformat()}
         try:
-            with SubmissionGate(self.state_root):
+            with SubmissionGate(self._shared_state):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior Super simulation may have been submitted; recover")
                 # Preserve a recoverable preparation when stopped. The
@@ -859,7 +870,7 @@ class PlatformRuntime:
         """Wait outside the submission gate; recheck capacity atomically before POST."""
         deadline = time.monotonic() + self.poll_timeout
         while True:
-            with SubmissionGate(self.state_root):
+            with SubmissionGate(self._shared_state):
                 latest = self._load(paths["progress"])
                 if (latest != progress or paths["post_started"].exists()
                         or file_sha256(paths["request"]) != progress["request_sha256"]
@@ -890,7 +901,7 @@ class PlatformRuntime:
         account = self._account_namespace()
         submission_keys = {submission_key(payload) for payload in payloads}
         pending = self._assert_no_pending_submission(submission_keys, account)
-        if pending >= self.SLOT_LIMIT:
+        if pending >= self.SLOT_LIMIT or not self.simulation_slots()["available"]:
             raise PlatformError("all eight simulation slots are occupied; reconcile or wait for a slot")
         atomic_write_json(paths["post_started"], {"request_sha256": progress["request_sha256"],
                                                   "receipt_sha256": progress["receipt_sha256"],
@@ -950,7 +961,7 @@ class PlatformRuntime:
 
     def _record_platform_backtest(self, request):
         try:
-            with SubmissionGate(self.state_root):
+            with SubmissionGate(self._shared_state):
                 cache = self._platform_backtest_cache()
                 cache.record_many([cache_record(payload)
                                    for payload in self._simulation_payloads(request)])
@@ -1051,7 +1062,7 @@ class PlatformRuntime:
                 else:
                     records.append(cache_record(payload))
             summary["scanned"][stage] = len(stage_ids)
-        with SubmissionGate(self.state_root):
+        with SubmissionGate(self._shared_state):
             cache = self._platform_backtest_cache()
             summary["indexed"] = sum(cache.record_many(records))
             summary["eligible"] = len(records)
