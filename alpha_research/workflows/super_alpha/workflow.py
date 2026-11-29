@@ -11,7 +11,9 @@ from alpha_research.integrations.model import DecisionRecorder
 from alpha_research.state.store import atomic_write_json
 from alpha_research.expressions.super_alpha import SuperScopeError, validate_super_expressions
 from alpha_research.qualification.pending_audit import record_pending_audit
-from alpha_research.simulation.intent import create_simulation_intent, transition_simulation_intent
+from alpha_research.simulation.intent import (
+    create_simulation_intent, transition_simulation_intent, valid_single_readback,
+)
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.qualification.service import CandidateQualificationService
 from alpha_research.workflows.iteration import is_stop_requested
@@ -391,7 +393,7 @@ def run_super_research(gateway, model, config: dict, state_root: Path, *,
     run["response_ref"] = str(response_path)
     atomic_write_json(run_path, run)
     rows = result.get("results") if isinstance(result, dict) else None
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or not rows[0].get("alpha_id"):
+    if not valid_single_readback(rows):
         transition_simulation_intent(
             intent_path, expected_status="RESPONSE_RECEIVED", status="OUTCOME_UNKNOWN")
         run["status"] = "outcome_unknown"
