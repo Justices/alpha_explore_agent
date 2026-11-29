@@ -161,12 +161,14 @@ class StopSignals:
         self.global_flag = Path(state_dir) / "stop.flag"
         launch_flag = os.environ.get("ALPHA_RESEARCH_LAUNCH_STOP")
         self.launch_flag = Path(launch_flag) if launch_flag else None
+        self.extra_stop = None
 
     def exists(self):
         # exists() follows symlinks, so a dangling stop link must count
         # as active rather than allowing a stopped run to continue.
         return (
-            self.global_flag.exists() or self.global_flag.is_symlink()
+            bool(self.extra_stop and self.extra_stop())
+            or self.global_flag.exists() or self.global_flag.is_symlink()
             or bool(self.launch_flag and (
                 self.launch_flag.exists() or self.launch_flag.is_symlink()))
         )

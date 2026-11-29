@@ -165,7 +165,8 @@ class ParallelTasks:
                                     "workflow": workflow, "args": list(command),
                                     "started_at": now(), "updated_at": now()})
         row.update(launch_id=launch_id, active_workflow=workflow, status="queued",
-                   stop_requested=False, local_exit_verified=False)
+                   stop_requested=False, local_exit_verified=False,
+                   runtime_id=self.runtime.runtime_id)
         row.pop("old_process_may_be_running", None)
         self._save(row)
         thread = Thread(target=self._run, args=(dict(row), list(command)),
@@ -194,6 +195,7 @@ class ParallelTasks:
         env.update({"ALPHA_BRAIN_RUNTIME_ENDPOINT": str(self.root / "state" / "brain-runtime.json"),
                     "ALPHA_BRAIN_SHARED_ROOT": str(self.root),
                     "ALPHA_RESEARCH_TASK_ID": task_id,
+                    "ALPHA_RESEARCH_TASK_LAUNCH_ID": launch_id,
                     "ALPHA_SIMULATION_SLOTS": str(row["slots"]),
                     "ALPHA_RESEARCH_LAUNCH_STOP": str(self._stop(task_id)),
                     PROGRESS_ENV: str(log_dir / (launch_id + ".jsonl")),
@@ -247,7 +249,7 @@ class ParallelTasks:
             if workflow != row["workflow"]:
                 raise ValueError("恢复流程与原任务不一致")
             workspace = self._workspace(task_id)
-            _, _, lease = lifecycle_paths(self._log_dir(workspace), row["launch_id"])
+            manifest, _, lease = lifecycle_paths(self._log_dir(workspace), row["launch_id"])
             # Both leases must be free; never acknowledge a delayed/live child.
             with SingleWriterLock(lease), SingleWriterLock(workspace / "state" / "agent.lock"):
                 if workflow == "regular":
@@ -268,6 +270,9 @@ class ParallelTasks:
                 if selection and checked_selection({key: selection[key] for key in ("lead", "executor")},
                                                     self._args(workspace), workspace) != selection:
                     raise ValueError("原模型配置已改变")
+                # Invalidate old launch while its lease is held.
+                saved = json.loads(manifest.read_text(encoding="utf-8"))
+                atomic_write_json(manifest, {**saved, "status": "superseded"})
                 update_stop_flag(self._stop(task_id), False)
             return self._launch(row, command, workflow if workflow == "regular" else workflow + "_recovery")
 

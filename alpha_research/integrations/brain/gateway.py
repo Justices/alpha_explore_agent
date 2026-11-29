@@ -75,6 +75,7 @@ class Gateway:
         the correlation precondition check (design §3.3, second layer)."""
         if type(read_only) is not bool or type(orchestration_guarded) is not bool:
             raise GatewayError("Gateway execution modes require explicit booleans")
+        self._custom_driver = driver_path is not None
         self.driver_path = driver_path or (Path(__file__).with_name("driver.py"))
         self.alpha_lookup = alpha_lookup
         self._audit_evidence = {}
@@ -119,6 +120,18 @@ class Gateway:
             raise GatewayError(
                 "research Catalog requires independent grant consumer; live disabled")
         endpoint = os.environ.get("ALPHA_BRAIN_RUNTIME_ENDPOINT")
+        if not self._custom_driver:
+            from alpha_research.state.paths import default_state_root
+            from alpha_research.state.task_workspace import task_identity
+            state = Path(os.environ.get("NASTU_QUANT_STATE_DIR",
+                         default_state_root() / "state")).resolve()
+            identity = task_identity(state.parent)
+            if identity and not endpoint:
+                raise GatewayError("managed task requires shared BRAIN runtime")
+            if not endpoint:
+                discovered = state / "brain-runtime.json"
+                if discovered.exists() or discovered.is_symlink():
+                    endpoint = str(discovered)
         if endpoint:
             if self._credentials is not None:
                 raise GatewayError("shared runtime owns credentials; per-task credentials forbidden")
@@ -173,6 +186,8 @@ class Gateway:
             if path.is_symlink() or path.resolve() != expected:
                 raise ValueError("unexpected runtime endpoint")
             info = json.loads(path.read_text(encoding="utf-8"))
+            if info.get("protocol") != 2 or not isinstance(info.get("runtime_id"), str):
+                raise ValueError("unsupported shared runtime endpoint")
             if type(info.get("port")) is not int or not 1 <= info["port"] <= 65535:
                 raise ValueError("invalid runtime port")
             if not isinstance(info.get("token"), str) or len(info["token"]) < 32:
@@ -183,7 +198,9 @@ class Gateway:
             slots = int(os.environ.get("ALPHA_SIMULATION_SLOTS", "1"))
             self._socket.settimeout(1230)
             self.auth_info = self._send({"token": info["token"], "mode": mode,
-                                        "task_id": task_id, "slots": slots})
+                                        "task_id": task_id, "slots": slots,
+                                        "launch_id": os.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"),
+                                        "runtime_id": info["runtime_id"]})
             if not self.auth_info.get("ok"):
                 raise ValueError("runtime admission failed")
             self._socket.settimeout(None)

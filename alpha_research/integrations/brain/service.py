@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import secrets
 import socketserver
-from threading import BoundedSemaphore, Lock, Thread
+from threading import BoundedSemaphore, Lock, Thread, Event
 from contextlib import contextmanager
 import socket
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +23,8 @@ from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, READONLY_PROBE_COMMANDS, guarded_request_allowed,
 )
 from alpha_research.state.writer_lock import SingleWriterLock
-from alpha_research.state.task_workspace import task_workspace
+from alpha_research.state.task_workspace import task_workspace, task_stop_flag
+from alpha_research.state.operation_lock import SubmissionGate
 from alpha_research.integrations.brain.scheduler import SlotAllocator, SlotAdmissionError
 
 MAX_FRAME = 16 * 1024 * 1024
@@ -57,11 +58,17 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         self.state_root = Path(state_root).resolve()
         self.client = client
         self.token = token
+        self.runtime_id = uuid4().hex
+        self.closing = Event()
         self.connections = BoundedSemaphore(32)
         self.allocator = SlotAllocator(8)
         self._clients = set()
         self._clients_lock = Lock()
         self._closing = False
+        # Initialize the namespace before serving concurrent readers.
+        namespace = PlatformRuntime(self.state_root, client=SharedClient(client))
+        namespace._owns_client = False
+        namespace._account_namespace()
         self.executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="brain-global")
         super().__init__(("127.0.0.1", 0), ResearchConnection)
 
@@ -79,8 +86,15 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
                 by_task[task] = by_task.get(task, 0) + 1
         return {"limit": 8, "pending": pending, "available": max(0, 8 - pending), "by_task": by_task}
 
-    def server_close(self):
+    def begin_shutdown(self):
+        # Serialize the shutdown fence against the start of a platform POST.
+        with SubmissionGate(self.state_root):
+            self.closing.set()
         self.allocator.close()
+
+    def server_close(self):
+        if not self.closing.is_set():
+            self.begin_shutdown()
         with self._clients_lock:
             self._closing = True
             for request in self._clients:
@@ -142,6 +156,8 @@ class ResearchConnection(socketserver.StreamRequestHandler):
             hello = self.read_frame()
             if (not hello or not isinstance(hello.get("token"), str)
                     or not hmac.compare_digest(hello["token"], self.server.token)
+                    or hello.get("runtime_id") != self.server.runtime_id
+                    or self.server.closing.is_set()
                     or hello.get("mode") not in {"regular", "read_only", "guarded"}):
                 return
             mode = hello["mode"]
@@ -154,7 +170,10 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     raise ValueError("task manifest symlink forbidden")
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 if (manifest.get("task_id") != task_id or manifest.get("slots") != slots
-                        or manifest.get("status") not in {"queued", "running", "recovering"}):
+                        or manifest.get("runtime_id") != self.server.runtime_id
+                        or not isinstance(hello.get("launch_id"), str)
+                        or manifest.get("launch_id") != hello["launch_id"]
+                        or manifest.get("status") not in {"running", "recovering"}):
                     raise ValueError("task not admitted")
                 state = workspace / "state"
             else:
@@ -162,8 +181,9 @@ class ResearchConnection(socketserver.StreamRequestHandler):
             runtime = PlatformRuntime(state, client=SharedClient(self.server.client))
             runtime._shared_state = self.server.state_root
             runtime._stop_signals.global_flag = self.server.state_root / "stop.flag"
-            runtime._stop_signals.launch_flag = (self.server.state_root / ("task-" + task_id + ".stop")
+            runtime._stop_signals.launch_flag = (task_stop_flag(self.server.state_root.parent, task_id)
                                                    if task_id else None)
+            runtime._stop_signals.extra_stop = self.server.closing.is_set
             if mode == "regular":
                 if task_id is None:
                     raise ValueError("mutating connection requires isolated task")
@@ -181,6 +201,8 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 command = frame.get("cmd")
                 params = {k: v for k, v in frame.items() if k != "cmd"}
                 try:
+                    if self.server.closing.is_set():
+                        raise ValueError("shared runtime is shutting down")
                     if command not in WHITELIST:
                         raise ValueError("command forbidden")
                     if mode == "read_only" and command not in READONLY_PROBE_COMMANDS:
@@ -232,7 +254,8 @@ def running_service(root):
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8") as stream:
                         json.dump({"port": server.server_address[1], "token": token,
-                                   "pid": os.getpid(), "protocol": 2}, stream)
+                                   "pid": os.getpid(), "protocol": 2,
+                                   "runtime_id": server.runtime_id}, stream)
                         stream.flush()
                         os.fsync(stream.fileno())
                     os.replace(temporary, endpoint)
@@ -241,6 +264,7 @@ def running_service(root):
                     try:
                         yield server
                     finally:
+                        server.begin_shutdown()
                         server.shutdown()
                         thread.join()
                         endpoint.unlink(missing_ok=True)

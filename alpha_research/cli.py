@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from types import SimpleNamespace
+from alpha_research.state.task_workspace import task_identity, task_stop_flag
 
 from alpha_research.workflows.regular.agent import ResearchAgent
 from alpha_research.integrations.brain.gateway import Gateway
@@ -48,7 +49,8 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     root = args.state_root.resolve()
-    stop_flag = root / "state" / "stop.flag"
+    identity = task_identity(root)
+    stop_flag = task_stop_flag(*identity) if identity else root / "state" / "stop.flag"
     # A mock workspace is permanently excluded from every existing live
     # workflow entrypoint; the marker is not a dispatch authorization.
     live_commands = {
@@ -59,6 +61,18 @@ def main(argv=None):
         "sync-backtest-cache", "tag-alpha",
         "canary-prepare", "canary-execute",
     }
+    if identity and args.command in live_commands:
+        shared, task_id = identity
+        expected = {
+            "ALPHA_RESEARCH_TASK_ID": task_id,
+            "ALPHA_BRAIN_SHARED_ROOT": str(shared),
+            "ALPHA_BRAIN_RUNTIME_ENDPOINT": str(shared / "state" / "brain-runtime.json"),
+        }
+        if (any(os.environ.get(key) != value for key, value in expected.items())
+                or not os.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID")):
+            print("managed research task requires workbench admission; no private driver fallback",
+                  file=sys.stderr)
+            return 2
     if args.command in live_commands and (
             marker_path(root).exists() or marker_path(root).is_symlink()):
         print("live workflow refused: offline mock workspace cannot be used for real research",
@@ -210,13 +224,10 @@ def main(argv=None):
     if args.command in CANARY_COMMANDS:
         return run_canary_command(args, root, gateway_factory=Gateway)
     stop_signals = StopSignals(root / "state")
-    if os.environ.get("ALPHA_RESEARCH_TASK_ID"):
-        from alpha_research.state.task_workspace import task_workspace
-        shared = Path(os.environ["ALPHA_BRAIN_SHARED_ROOT"]).resolve()
-        if task_workspace(shared, os.environ["ALPHA_RESEARCH_TASK_ID"]) != root:
-            print("shared task workspace mismatch", file=sys.stderr)
-            return 2
+    if identity:
+        shared, task_id = identity
         stop_signals.global_flag = shared / "state" / "stop.flag"
+        stop_signals.launch_flag = task_stop_flag(shared, task_id)
     if stop_signals.exists() and args.command not in {
             "recover", "recover-research", "recover-workflow", "recover-task",
             "sync-backtest-cache", "tag-alpha"}:
