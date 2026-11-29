@@ -116,7 +116,9 @@ def delete_saved_campaign(state_root, campaign_id):
         if read_json(ref) == {"campaign_id": campaign_id}:
             launch_id = ref.name.removesuffix(".campaign.json")
             owned.update((ref, ref.with_name(launch_id + ".jsonl"),
-                          ref.with_name(launch_id + ".launch.json")))
+                          ref.with_name(launch_id + ".launch.json"),
+                          ref.with_name(launch_id + ".child.json"),
+                          ref.with_name(launch_id + ".child.lock")))
     for ref in (root / "state/logs/model_calls").glob("*.record.json"):
         record = read_json(ref, default={})
         if isinstance(record, dict) and record.get("research_id") == research_id:
