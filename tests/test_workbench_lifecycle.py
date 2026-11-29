@@ -67,7 +67,10 @@ raise SystemExit(run_child(fixture_main))
     def cleanup_child(child):
         if child.poll() is None:
             child.kill()
-        child.communicate(timeout=5)
+            child.communicate(timeout=5)
+        for stream in (child.stdout, child.stderr):
+            if stream is not None:
+                stream.close()
 
     def finish_child(self, child):
         self.release.touch()
