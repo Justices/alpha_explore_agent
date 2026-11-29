@@ -108,12 +108,16 @@ class StreamingFieldPipeline:
 
     def _wait_slot(self):
         deadline = time.monotonic() + 1200
+        waiting = False
         while True:
             if self._stopped():
                 raise ResearchError("stop requested while waiting for a simulation slot")
             if self.failed:
                 raise BatchRecoveryRequired("a simulation job requires recovery")
             if len(self.jobs) >= self.slots:
+                if not waiting:
+                    write_progress("研究槽位已满，等待任一回测完成")
+                    waiting = True
                 self.collect(wait_seconds=2)
             else:
                 slots = self.agent.gateway.call("simulation_slots")
@@ -122,6 +126,9 @@ class StreamingFieldPipeline:
                     raise ResearchError("simulation slot state unavailable")
                 if slots["available"] > 0:
                     return
+                if not waiting:
+                    write_progress("账户回测槽位已满，等待可用槽位")
+                    waiting = True
                 if self.jobs:
                     self.collect(wait_seconds=2)
                 else:
@@ -148,9 +155,19 @@ class StreamingFieldPipeline:
         expressions = [item["expression"] for item in variants]
         settings = group["simulation_settings"]
         validation = group["validation"]
-        self.agent._ensure_expressions_uncached(
-            expressions, ctx["dataset_id"], ctx["scope"], settings, child,
-            label="production simulation")
+        try:
+            self.agent._ensure_expressions_uncached(
+                expressions, ctx["dataset_id"], ctx["scope"], settings, child,
+                label="production simulation")
+        except ResearchError:
+            # Only a proven VOID draft can be skipped without losing an
+            # uncertain submission. A cache/provider failure otherwise pauses.
+            if (child / "void.json").is_file() and not (child / "simulation_intent.json").exists():
+                atomic_write_json(child / "execution_failure.json", {
+                    "status": "UNSUBMITTED", "reason": "pre-submission cache admission rejected"})
+                write_progress(f"第 {entry['group']} 组回测前去重未通过，未占用槽位")
+                return False
+            raise
         used_fields = {field_id for verdict in validation.values() for field_id in verdict["fields"]}
         proposal = {
             "hypothesis": "\n".join(item["research"]["idea"] for item in variants),
@@ -178,7 +195,8 @@ class StreamingFieldPipeline:
                 or not isinstance(result.get("job_id"), str) or result["job_id"] in self.jobs):
             raise BatchRecoveryRequired("simulation submit receipt is unavailable")
         self.jobs[result["job_id"]] = child
-        write_progress(f"回测槽位 {len(self.jobs)}/{self.slots} · 已提交第 {entry['group']} 组 · {len(variants)} 条表达式")
+        write_progress(f"在途回测组 {len(self.jobs)}/{self.slots} · 已提交第 {entry['group']} 组 · {len(variants)} 条表达式")
+        return True
 
     def collect(self, *, wait_seconds):
         if not self.jobs:
@@ -211,13 +229,29 @@ class StreamingFieldPipeline:
         if self.failed:
             raise BatchRecoveryRequired("one or more deferred simulations require recovery")
 
-    def recover_and_qualify(self, plan):
-        """Serially audit completed children; never auto-post unstarted groups."""
+    def _qualify_child(self, entry, child):
+        child_context = read_json(child / "batch_context.json")
+        path, _ = self._group(entry)
+        if (not isinstance(child_context, dict)
+                or child_context.get("field_plan_ref") != str(path)
+                or child_context.get("field_plan_sha256") != entry["sha256"]
+                or any(child_context.get(key) != self.context[key] for key in
+                       ("research_id", "scope", "dataset_id", "platform_case_key", "platform_run_id"))):
+            raise BatchRecoveryRequired("child group lineage changed")
+        self.agent.gateway.call("set_case", case_key=self.context["platform_case_key"],
+                                run_id=self.context["platform_run_id"])
+        result = self.agent.recover(child)
+        return {"batch_dir": str(child), "alpha_ids": result["alpha_ids"],
+                "candidate_status": result["candidate_status"],
+                "attribution_status": result.get("attribution_status", "complete")}
+
+    def recover_and_qualify(self, plan, *, resume_published=False):
+        """Audit submitted groups first. Only explicit Campaign resume may start queued work."""
         groups = plan.get("groups")
         if not isinstance(groups, list):
             raise BatchRecoveryRequired("streaming field group index unavailable")
-        completed, failures = [], []
-        planned = []
+        completed_by_group, failures = {}, []
+        planned, queued, prepared = [], [], []
         for index, entry in enumerate(groups, start=1):
             if not isinstance(entry, dict) or entry.get("group") != index:
                 raise BatchRecoveryRequired("field groups are not contiguous")
@@ -230,33 +264,57 @@ class StreamingFieldPipeline:
         try:
             for entry in groups:
                 child = self._child(entry["group"])
-                intent = read_json(child / "simulation_intent.json")
+                intent_path = child / "simulation_intent.json"
+                if intent_path.is_symlink():
+                    raise BatchRecoveryRequired("child intent is symlinked")
+                intent = read_json(intent_path)
                 if intent is None:
-                    if (child / "simulation_intent.json").exists():
+                    if intent_path.exists():
                         raise BatchRecoveryRequired("child intent is unreadable")
-                    failures.append({"batch_dir": str(child), "reason": "group not submitted"})
+                    if resume_published and not child.exists():
+                        queued.append(entry)
+                    else:
+                        failures.append({"batch_dir": str(child), "reason": "group not submitted"})
                     continue
                 if not isinstance(intent, dict):
                     raise BatchRecoveryRequired("child intent is invalid")
                 if intent.get("status") in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
-                    failures.append({"batch_dir": str(child), "reason": "group not submitted"})
+                    if resume_published:
+                        prepared.append(entry)
+                    else:
+                        failures.append({"batch_dir": str(child), "reason": "group not submitted"})
                     continue
-                # Verify the immutable group link before replaying only the
-                # existing runner result / audit. No new POST in this path.
-                child_context = read_json(child / "batch_context.json")
-                if (not isinstance(child_context, dict)
-                        or child_context.get("field_plan_sha256") != entry["sha256"]
-                        or child_context.get("research_id") != self.context["research_id"]):
-                    raise BatchRecoveryRequired("child group lineage changed")
-                self.agent.gateway.call("set_case", case_key=self.context["platform_case_key"],
-                                        run_id=self.context["platform_run_id"])
-                result = self.agent.recover(child)
-                completed.append({"batch_dir": str(child), "alpha_ids": result["alpha_ids"],
-                                  "candidate_status": result["candidate_status"],
-                                  "attribution_status": result.get("attribution_status", "complete")})
+                if intent.get("status") not in {"SUBMITTING", "READ_BACK"}:
+                    raise BatchRecoveryRequired("unrecognized field group intent")
+                completed_by_group[entry["group"]] = self._qualify_child(entry, child)
+            # A possibly submitted group must settle before a new POST.
+            if resume_published and not self._stopped():
+                for entry in prepared:
+                    if self._stopped():
+                        break
+                    self._wait_slot()
+                    completed_by_group[entry["group"]] = self._qualify_child(
+                        entry, self._child(entry["group"]))
+                try:
+                    for entry in queued:
+                        if self._stopped():
+                            break
+                        self._enqueue(entry)
+                finally:
+                    self.drain()
+                for entry in queued:
+                    child = self._child(entry["group"])
+                    if (child / "simulation_intent.json").is_file():
+                        completed_by_group[entry["group"]] = self._qualify_child(entry, child)
+            failed_paths = {row["batch_dir"] for row in failures}
+            for entry in prepared + queued:
+                child = str(self._child(entry["group"]))
+                if entry["group"] not in completed_by_group and child not in failed_paths:
+                    failures.append({"batch_dir": child, "reason": "group not submitted"})
         finally:
             self.agent._begin_session(self.context["research_id"])
             self.agent.recorder.bind_batch(self.batch)
+        completed = [completed_by_group[key] for key in sorted(completed_by_group)]
         alpha_ids = list(dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"]))
         scope = self.context["scope"]
         contenders = self.agent._read_case(self.context["objective"], scope).get("contenders", {})
