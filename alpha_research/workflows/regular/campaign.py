@@ -21,6 +21,8 @@ from alpha_research.state.store import (
 )
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.progress import write_progress
+from alpha_research.integrations.model_errors import ModelError
+from alpha_research.agents.governance import ModelBudgetError
 
 
 def _now():
@@ -819,6 +821,15 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                     "batch_ref": str(batch_ref) if batch_ref else None,
                 })
                 write_progress(f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}")
+                # Model failures are not evidence that the next Dataset is bad.
+                # Pause rather than consuming the entire remaining Campaign;
+                # the attempted batch remains charged and its evidence intact.
+                if isinstance(exc, (ModelError, ModelBudgetError)):
+                    state["status"] = "unresolved"
+                    state["error"] = str(exc)
+                    _checkpoint_campaign(state, state_root, path)
+                    write_progress("模型调用或预算异常，Campaign 已暂停；请核对模型记录后再继续")
+                    break
                 continue
             state["status"] = "unresolved"
             state["error"] = str(exc)
@@ -896,6 +907,7 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
             "budget": state["budget"],
             "completed": state["completed"],
             "failures": state.get("failures", []),
+            "error": state.get("error"),
             "remaining_items": state["remaining_items"],
             "subtasks": state["subtasks"],
             "dataset_reviews": state.get("dataset_reviews", {}),
