@@ -6,12 +6,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = (
     "README.md",
+    "AGENTS.md",
     "design/CURRENT_DESIGN.md",
-    "design/RESEARCH_ARCHITECTURE_V1_1.md",
     "design/RESEARCH_SCOPE.md",
-    "docs/README.md",
-    "docs/OPERATIONS.md",
-    "docs/RELEASE_ACCEPTANCE.md",
 )
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 

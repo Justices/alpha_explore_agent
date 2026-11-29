@@ -9,8 +9,9 @@ repository's rules as part of this project.
 `design/RESEARCH_SCOPE.md` is the current approved research scope and product
 boundary for all three workflows. Apply it together with this contract; for
 research-scope conflicts, the approved scope document takes precedence.
-Older design files are historical inputs, not active rules. Do not inject
-superseded constraints from them. The user's current request takes precedence.
+`design/CURRENT_DESIGN.md` is the sole implementation design. Superseded
+requirements and historical phase documents live only in Git history. Do not
+inject superseded constraints from them. The user's current request takes precedence.
 
 ## Model and platform responsibilities
 
@@ -39,7 +40,9 @@ superseded constraints from them. The user's current request takes precedence.
 
 ## Research scope and evidence
 
-- Region is required. Preserve every user-supplied Region, Dataset, objective,
+- Region is required for Regular and Super; Optimization resolves Region from
+  the source Alpha and rejects a conflicting user value. Preserve every
+  user-supplied Region, Dataset, objective,
   and other scope value. Never silently substitute scope.
 - Regular Campaigns run at Delay 1. When Dataset is omitted, schedule all
   eligible Datasets from current platform evidence. Visit one combination per
@@ -76,6 +79,14 @@ superseded constraints from them. The user's current request takes precedence.
   `knowledge` directory. Store other runtime state outside the source tree
   under `ALPHA_RESEARCH_HOME`, the legacy `NASTU_QUANT_HOME`, or the platform-specific
   per-user default. Keep case-scoped evidence and receipts for recovery.
+- Use the shared BRAIN Runtime for managed parallel research. Reserve the full
+  task slot allocation before starting model work; total reservations and
+  unresolved platform occupancy must respect the eight-slot account limit.
+  Use durable expression groups of at most eight, and never reuse an unknown
+  POST slot as proven free.
+- Workbench platform choices use account- and scope-bound seven-day file
+  caches; refresh does not overwrite research evidence. No static fallback
+  may masquerade as live platform facts.
 - Read platform credentials through `BRAIN_CREDENTIALS_FILE` using this
   project's own session. Read model credentials through their configured
   environment variable. Never print or persist credential values.

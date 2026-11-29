@@ -4,9 +4,7 @@ Status: approved research scope V1.1 and product boundary, not a statement
 that all workflows are implemented. This document records the confirmed
 decisions. It does not set numeric thresholds. For research-scope conflicts
 with older files, this document takes precedence as stated in the
-[agent contract](../AGENTS.md). The
-[README](../README.md) describes the current implementation. Current implementation, architecture boundaries and supporting design references
-are indexed in [Current Design](CURRENT_DESIGN.md). Superseded requirements,
+[agent contract](../AGENTS.md). The [README](../README.md) is the project entrypoint. The implementation design and verification boundaries are defined in [Current Design](CURRENT_DESIGN.md). Superseded requirements,
 original design and original knowledge design remain available in Git history,
 not as active policy documents.
 
@@ -23,8 +21,7 @@ evidence and presenting auditable results. V1.1 has three workflows:
    from a specified existing Regular or Super Alpha.
 
 A workflow is research and evaluation, not a guarantee of a valid, eligible,
-submittable, submitted, or active Alpha. The current contract prohibits
-automatic Alpha submission and Alpha property mutation.
+submittable, submitted, or active Alpha. The current contract prohibits automatic Alpha submission and property mutation, except the approved Regular research provenance tags.
 
 ## 2. Inputs and scope resolution
 
@@ -69,8 +66,7 @@ each backtest has one fixed effective combination. Record parent Campaign and
 Dataset lineage. Aggregate progress without merging or misattributing evidence
 or claiming that one Dataset's result represents another. A failure or stop in
 one subtask must be visible independently; Campaign-level limits and stops
-still apply. Scheduling and concurrency remain subject to existing approved
-rules; multi-Dataset scope does not itself authorize parallel execution.
+still apply. Dataset scheduling follows the approved round-robin coverage contract. Task-level parallelism and simulation concurrency are governed by the shared slot allocation contract in [Current Design](CURRENT_DESIGN.md); multiple Datasets do not independently acquire additional slots.
 
 Each Regular expression remains within one Dataset and validated field and
 operator constraints, as required by the agent contract. Dataset admission,
@@ -194,8 +190,7 @@ Distinguish completed coverage, budget-limited partial coverage, user-stopped,
 blocked, pending and evidence-backed research exhaustion. Poor results,
 technical failures, inaccessible platform information or a budget stop do not
 by themselves establish exhaustion. Do not count pending or failed work as a
-completed Candidate. Existing bounded-loop and target behavior is described
-in the README; this document does not change it or establish new default
+completed Candidate. Bounded-loop and stop behavior is described in [Current Design](CURRENT_DESIGN.md); this document does not change it or establish new default
 budget values or automatic stopping targets.
 
 ## 9. Dependencies and exclusions
@@ -205,59 +200,25 @@ Universe combinations, fields, operators, simulation settings, Super
 mechanisms, account access, checks and platform classification. Retain the
 evidence and its observation time; revalidate when needed. A platform response
 or local aggregate flag does not replace applicable project gates. The model
-must not invent platform facts or override deterministic failures.
+must not invent platform facts or override deterministic failures. A valid seven-day catalog cache may supply discovery choices; it does not replace applicable execution-time evidence or authorization.
 
-Excluded: automatic Alpha submission, automatic Alpha property changes,
+Excluded: automatic Alpha submission, automatic Alpha property changes except the explicitly approved Regular provenance tags,
 modification of the source Alpha, silently changing user constraints, using
 another repository as a runtime dependency or policy source, and treating
 diagnostic probes as performance evidence. This scope supersedes conflicting
 historical research-scope rules; it does not set numeric thresholds or claim
 an unverified platform capability or implementation.
 
-## 10. Open items and implementation status
+## 10. Shared qualification and audit boundary
 
-- Define and validate the BRAIN-native Super interfaces, input eligibility,
-  supported constraints, evidence and Super-specific audit.
-- Design the Campaign and branch schemas, combination discovery, scheduling,
-  isolation, recovery and coverage reporting; establish how catalog changes
-  during a run are represented.
-- Define budget dimensions, defaults, allocation and fairness across Datasets
-  and combinations, and explicit goal/stop configuration.
-- Specify Optimization actions, preservation constraints and branch limits
-  for both types, and reconcile them with approved remedy and scope rules.
-- Resolve any required updates to existing requirements, the agent contract,
-  configuration, CLI and validation through their normal approval process.
+All three workflows use the shared Candidate qualification service. The RA
+failure count must be zero, with complete terminal checks, before correlation.
+The required local self-correlation prefilter precedes platform correlation.
+PC and SC must each be strictly below 0.70 under the current approved policy.
+Candidate and Preferred evaluation records retain failed and pending outcomes;
+pool membership includes only the corresponding passing status. Pairwise
+conflicts remain subject to the approved user-resolution contract. Never
+treat a missing correlation as zero or a completed simulation as qualification.
 
-The implementation now includes a multi-Dataset Regular Campaign planner and serial executor, independent Dataset subtask and scope-combination records, Campaign coverage evidence, BRAIN-native Super preparation/execution with shared run records, and Alpha-ID Optimization source snapshots, independent candidate branches, simulation intents, read-back receipts, source-definition integrity checks, and optimization reports. These are implementation capabilities, not a claim of live BRAIN end-to-end verification. Super and Optimization simulation ambiguity is preserved as `OUTCOME_UNKNOWN`; a platform reconciliation API has not been assumed. Candidate audit remains pending until the complete applicable family audit is obtained. The CLI status output exposes V1.1 Campaign, Super, source, and candidate-branch records. Automated tests were explicitly deferred for this implementation pass and must be run before merge. Historical design passages with fixed scope, universal PPA-like limits or other superseded assumptions must not be taken as current behavior.
-
-
-## Shared Candidate Qualification Service and Pools
-
-All three research workflows now route their final candidate evidence through
-`CandidateQualificationService`. Regular supplies its canonical audit
-readback and reconciled correlation evidence; Super and Optimization use the
-same service to fetch the candidate details, verify terminal RA checks, run
-the existing RA-gated local self-correlation precheck followed by PC/SC correlation query, and only then request platform
-production/self correlations. A non-passing or unreadable RA state never
-triggers correlation requests. PC and SC must each be strictly below 0.70.
-
-The service persists one versioned Candidate record and one Preferred record
-per workflow candidate. The records retain workflow, Alpha ID, candidate
-branch/batch reference, source evidence, failures, pending items, metrics and
-audit evidence references. Only Candidate status exactly `CANDIDATE` is
-eligible for Preferred evaluation. Preferred uses the configured
-`preferred-v1` policy; missing evidence remains pending. Pool listings are
-available through `ResearchRecordStore.list("candidate")` and
-`ResearchRecordStore.list("preferred")`, and the operational status command
-includes both pools.
-
-The service performs read-only BRAIN calls; it does not submit or mutate
-Alpha records. Live platform verification and automated tests remain separate
-release gates.
-
-
-Candidate and Preferred evaluation ledgers retain every outcome, including
-failed and pending results. The operational Candidate Pool view filters to
-`status == CANDIDATE`; the Preferred Pool view filters to
-`status == PREFERRED`. Separate evaluation views retain the full decision
-history for audit and recovery.
+The current implementation, task allocation, cache, state and recovery
+contracts, and release boundaries are maintained in [Current Design](CURRENT_DESIGN.md).

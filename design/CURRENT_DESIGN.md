@@ -1,164 +1,234 @@
-# Alpha Research 系统整体设计
+# Alpha Research 系统设计
 
-> **当前设计入口（2026-11-23）**。本文描述功能分支中的系统能力、依赖、信任边界和实施状态，不是授权令牌、生产就绪证明或新阈值来源。
->
-> **规范优先级**：项目 [AGENTS.md](../AGENTS.md) 和已批准的 [RESEARCH_SCOPE.md](RESEARCH_SCOPE.md) 控制研究范围与权限；代码及实际配置决定接口行为；运行结果须以与提交 SHA 绑定的 CI/平台/供应商证据为准。发生冲突时不得由本文扩大已批准范围。
+**状态：当前功能分支的统一设计；基线代码 `5f4996d47244`。**
+研究业务规则由 [研究范围](RESEARCH_SCOPE.md) 与 [项目契约](../AGENTS.md) 定义。本文只定义系统设计与实现边界，不是操作手册、历史迭代记录、生产批准或测试通过证明。有效配置和持久化证据决定实际运行结果。
 
-## 1. 产品能力与总体原则
+## 1. 系统边界与架构
 
-`alpha_research` 是围绕 WorldQuant BRAIN 的研究、评估、资格审计和恢复系统，覆盖三种**业务工作流**：
+系统面向单账号、单机、多研究任务的量化研究工作台。业务域、调度域、平台域、模型域、资格域和证据域相互隔离。CLI 与 Workbench 是入口，不承担研究资格判定；模型仅提供经济假设和结构化决策，不持有平台写权限。
 
-| 工作流 | 核心输入 | 研究机制 | 不变量 |
-| --- | --- | --- | --- |
-| Regular Campaign | Region，研究目标；可选 Dataset、Category、Universe | 按当前平台证据发现合法组合、筛选字段、预注册、模拟与审计 | Regular Delay 1；未覆盖的 Dataset/组合必须记录；单表达式不得跨 Dataset |
-| BRAIN-native Super Alpha | Region、目标、平台支持的 Super 设置 | 使用平台原生选股、组合和 Super 仿真契约 | 不从 Regular 推断 Super 的有效数据与机制 |
-| Alpha Optimization | 源 Alpha ID、目标、可验证的源设置 | 读取源对象只读基线，独立分支进行研究与审计 | 不修改原 Alpha；源对象类型和范围由平台证据确认 |
-
-PPA 只是用户**显式要求**时应用于 Regular 的特殊 Profile，不是另一条工作流。只有充分验证的平台读回与完整适用的 RA/相关性/指标规则才能产生 Candidate；Preferred 在 Candidate 集上独立优选。局部 PPA 判断不等于平台 PPA 分类。**Alpha 自动提交禁止**。
-
-系统的运行原则是：范围先于模型决策，意图先于非幂等调用，证据先于结论，失败/未知先于重试，执行权先于平台副作用。
-
-## 2. 架构总图：业务、平台与控制平面
-
-```text
-CLI / Workbench / Operator
-     |
-     +--> Configuration + Role Registry -----------------------+
-     |     Lead / Executor -> Agent CLI | SDK Agent | LLM API   |
-     |                                                        v
-     +--> MainOrchestrator / Task checkpoints ---------> Model runtime
-     |      identity / budget / preparation / recovery       |
-     |      |                                                 | hypotheses & decisions
-     |      v                                                 v
-     |   Workflow dispatcher <--------------------------------+
-     |      +--> Regular Campaign / Dataset tasks
-     |      +--> Super-native workflow
-     |      +--> Optimization branch workflow
-     |                   |
-     |     Evidence / expression / simulation-intent
-     |                   |
-     |                BRAIN Gateway -> isolated Driver -> BRAIN
-     |                   |            (separate authorization boundary)
-     |     Platform readback + deterministic qualification
-     |                   |
-     |        Candidate / Preferred / audit & reports
-     |
-     +--> Research control plane (read-only reports)
-              |
-              +--> Grant / independent authority reference service
-              +--> Provider attempt & micro-USD spend ledger
-              +--> Signed session / scoped Catalog read audit
-              +--> Canary monitor / irreversible Stop
-              +--> Cross-module negative release matrix
-
-State root: versioned records, evidence fingerprints, intents, journals,
-            single-writer locks, recovery and auditable results
-Knowledge:  Dataset / field / operator snapshots and research references
+```mermaid
+flowchart TD
+    UI[中文 Workbench / CLI] --> TM[Task Manager]
+    UI --> CAT[Platform Catalog]
+    TM --> SA[Global Slot Allocator]
+    SA -->|完整配额| W[独立研究 Workspace]
+    W --> REG[Regular / PPA]
+    W --> SUP[Super]
+    W --> OPT[Optimization]
+    REG --> P[Expression Producer]
+    P --> Q[持久化表达式分组]
+    Q --> D[独立消费调度线程]
+    D --> GW[Brain Gateway]
+    SUP --> GW
+    OPT --> GW
+    CAT --> R[共享 BRAIN Runtime]
+    GW --> R
+    R --> HTTP[唯一 WorldQuantClient / HTTP Session]
+    HTTP --> BRAIN[BRAIN API]
+    R --> E[回测结果 / 回执账本]
+    E --> QUAL[Candidate Qualification]
+    QUAL --> POOL[Candidate / Preferred]
+    W --> M[Role Router / Model Runtime]
+    M --> REG
+    M --> SUP
+    M --> OPT
+    W --> S[独立研究状态与模型证据]
 ```
 
-### 模块边界与代码定位
-
-| 层 | 代码主体 | 负责 | 不负责 |
-| --- | --- | --- | --- |
-| 入口 / 装配 | `cli.py`, `workbench/`, `config.py` | 命令、角色装配、显式配置和可见状态 | 自行设定 Alpha 资格或代替外部授权 |
-| 模型角色与治理 | `agents/`, `integrations/model*.py` | 已注册 Agent/LLM 选择、预算、提示、调用日志与响应校验 | 持有 BRAIN 真实权限或决定 Candidate |
-| 编排 / 控制 | `orchestration/engine.py`, `dispatch.py`, `research_*.py` | Task、检查点、证据交接、授权审计、事务和恢复协调 | 绕过领域 Intent 重新执行 Simulation |
-| 业务领域 | `workflows/regular/`, `super_alpha/`, `optimization/` | 各自研究范围、生成和执行协议 | 创建第二套权限发行与账本 |
-| 平台适配 | `integrations/brain/`, `simulation/` | Catalog、精确范围、Driver 协议、Intent、读回 | 以模型文本或本地报告代替 BRAIN 事实 |
-| 纯确定性逻辑 | `expressions/`, `qualification/` | 语法规则、Candidate、Preferred、PPA 和相关性核验 | 未见证据时默认成功 |
-| 状态与知识 | `state/`, `knowledge.py` | 原子持久化、证据定位、只读快照、锁与日志 | 把普通 SHA-256 当成远程数字签名 |
-
-`MainOrchestrator` 采用注入 Adapter 的方式，默认不启用真实执行；独立 `ProductionWorkflowAdapter` 仍会在前置校验阻断生产 Dispatch。既有领域 CLI 入口与新编排控制面是不同路径：前者具有按命令独立检查的执行契约，不能被「统一门禁未放开」误写为所有命令物理上不可能访问 BRAIN。任何真实调用均需确认具体入口的权限和副作用。
-
-## 3. 研究、模型与资格的端到端证据链
-
-1. **Scope**：记录用户约束、Region、Dataset/源 Alpha、适用平台设置和精确时间范围；用户给定条件不得静默替换。
-2. **Platform Catalog**：使用现行账号、Region/Delay/Universe/Instrument 证据核对 Dataset、字段与操作符，并保存快照及摘要。Regular 缺省 Dataset/Category/Universe 代表覆盖义务，不代表任意合法化。
-3. **Hypothesis/Plan**：Lead 给经济假设和研究目标，Executor 生成可验证计划、表达式和属性推理；两者必须绑定角色、Backend、输入摘要和 Research/Task 身份。
-4. **Preparation & validation**：表达式、字段、操作符、参数和预算在任何仿真 Intent 前验证；保留预注册研究证据，禁止用模型建议填造平台结果。
-5. **Intent & authorization**：先持久化模拟 Intent、审批引用与准确范围；只有独立可信签发/验证/预算/单次消费机制以及该入口的独立许可才可能考虑真实非幂等 POST。现有新研究控制面继续 **fail closed**。
-6. **Readback & reconciliation**：严格绑定返回的请求/operation/Alpha 身份；丢失 ACK 或未知结果隔离为 UNKNOWN，先协调读回，不自动重放。
-7. **Qualification**：适用 RA 要求通过后才进入进一步相关性及指标核验；缺失、失败、无法读取的证据不得作为通过。Candidate/Preferred/PPA 分开记录。
-8. **Report**：写入候选、失败原因、未覆盖范围、费用和血缘信息；报表状态不是额外的执行许可。
-9. **Research Feedback**：Regular 将同 Dataset/Region/Delay/Universe 的历史 Campaign 摘要（最多 3 条、归因文本截断、仅汇总字段）提供给 Probe Planning、Proposal Construction 与 Failure Diagnosis；Super 仅使用同 Region/Objective 的最近 5 条既有运行状态、Candidate/Preferred 结论及证据引用，并排除当前运行；Optimization 仅向同 Alpha 且源定义 SHA-256 完全一致的历史分支提供最近 5 条目标/改动/状态/审计引用。历史反馈是研究上下文，不是平台事实或资格证据；不得跨 Dataset、跨 Scope 或跨源定义复用，也不得改变 RA→Correlation 的资格顺序。
-
-研究决策层四种边界必须分开：Workflow Scope（业务流程类型）、Research Scope（用户/平台有效范围）、Research Profile（如显式 PPA）、Execution Policy（批准的权限与预算）。`Research Lead` 与 `Research Executor` 是角色，Codex/Antigravity/Claude 等是 Agent Runtime，DeepSeek/GLM/Kimi 等是注册的模型服务；**角色、执行客户端与模型服务三者不能混淆**。
-
-## 4. 模型服务与费用治理
-
-`agents/model_registry.json` 维护可用后端预设，`agents/role_profile.json` 为角色配置；启动时 `--lead` 和 `--executor` 指定已注册后端。可能的传输类型包括 CLI Agent、SDK Agent、OpenAI Python SDK 兼容接口及确定性 Mock。模型密钥仅可从已注册的环境变量读入，不得写入仓库、Task、状态或日志。调用前再次核对 Provider 主机、API 路径、配置身份与请求输出上限；不允许凭响应文本升级权限。
-
-预算至少在 Task / Research / Model Attempt 和全局 Provider 层保持一致的身份、调用次数与保留费用；费用采用整数 micro-USD 上取整估算，不把本地 token 估计当成真实账单。模型调用/网络 ACK 不明时保持预算保留及 `UNKNOWN`，不得通过自动切换 Backend、自动退款或重试规避限制。
-
-`research_p7_billing.py` 仅对**调用方提供**的发票行和保留记录做完整集合匹配、费用差额及超限审计；没有 Provider 独立认证就不能宣布结算。Provider 接口、计费与签名 readback 的纯审计集中在 `research_provider_audit.py`，BRAIN Catalog 只读 Frame 在 `research_brain_read_audit.py`，P6 负向发布矩阵在 `research_readiness_matrix.py`，Mock Canary 全流程在 `research_canary_rehearsal.py`；旧 `research_p6_readiness.py` 仅兼容导入。统一状态词表由 `release_contracts.py` 管理，证据校验集中于 `release_evidence.py`，跨模块集成由 `release_matrix.py` 负责。
-
-## 5. 权限、密钥、BRAIN 只读与生产发布边界
-
-### 控制平面与独立 Authority
-
-`research_grant_service_reference.py`、`research_spend_service_reference.py` 和 `research_authority_*.py` 实现单次 Grant 消费、签名 ACK、SQLite 事务化费用保留、审计读回、恢复和持久的 Global Stop。独立运行的**本地参考服务**可以演练 mTLS、身份与崩溃恢复，但不是已完成的生产部署。应用与 HTTP 边界分别由 `research_authority_application.py`（事务域服务）和 `research_authority_http.py`（loopback、认证、请求大小与响应脱敏）实现；原 `research_authority_transport.py` 仅保留兼容导出，避免 HTTP 进程结构反向污染账本逻辑。
-
-`deploy/p7/` 提供**仅 Linux host-network/loopback** 的隔离容器配置，默认非 root、只读根文件系统、mTLS、独立的 API/admin token 文件和可持久化 SQLite。真正的 CA/签名私钥、证书轮换、机主身份、备份恢复、告警及 on-call 责任都需要外部独立配置。
-
-### BRAIN 边界
-
-BRAIN Gateway 与 Driver 对任务、批准研究范围、Catalog 命令白名单和 Session/ACK 绑定进行二次校验。只读 `research_p7_brain_read.py` 验证已签名的本地 Session 观察、框架摘要、Authority Stop 和调用方报告的读回血缘，**不登录平台、不启动真实研究 Driver、不独立认证响应，也不授权任何 BRAIN 请求**。Simulation POST、溯源标签写入和 Alpha 属性操作各自需要不同的操作权限；自动 Alpha 提交依项目政策禁止。
-
-### Canary / emergency Stop / release
-
-`research_p7_canary.py` 审核监控新鲜度、UNKNOWN、全局预算压力、不可逆 Stop、计数器回退及账单/BRAIN 证据漂移；返回停止建议，但不会自动调用 admin Stop。真实 Stop 需要独立受控的 admin 通道，不能靠本地文件/伪造日志撤销。
-
-`release_matrix.py` 与上层 `release_gate.py` 的唯一正当结论是本地审计状态和真实生产阻断项；当前版本统一 **`P7_PRODUCTION_BLOCKED`**，所有生产 Dispatch、模型、BRAIN 只读、Simulation、Alpha 提交及自动重试授权标志为 `false`。即使本地账单完全匹配、Session 摘要有效、Canary 状态 ARMED，也不会变成真实生产授权。
-
-发布前不可由仓库代码单方面解决的条件：
-
-- 在独立生产主机部署和审计 mTLS/PKI/密钥托管、Grant、预算、审计存储、恢复、告警和运维责任；
-- 从 Provider 独立认证真实 operation/readback、Tokens、发票、价格版本和硬扣费上限；
-- 在 BRAIN 端独立认证可撤销、精确 Scope 的真实只读 Session 与请求/响应读回；
-- 由授权操作者监督真实 Canary，验证从 Stop 到各真实执行端点的传递；
-- 对任何 BRAIN Simulation POST 获取另外的限额/范围授权；Alpha 自动提交继续禁止。
-
-详细的运维与证据矩阵参见 [运行手册](../docs/OPERATIONS.md) 和 [验收与发布](../docs/RELEASE_ACCEPTANCE.md)。
-
-## 6. CLI 与领域编排的模块边界
-
-`cli.py` 只负责统一入口、命令前置拦截和领域命令装配；`cli_parser.py` 单独定义命令与参数语法，不实例化 Gateway/Model；`cli_orchestration.py` 接管 30 多个审计、准备和 Mock 命令，在单次调用中共享同一个 `MainOrchestrator`；`cli_status.py` 负责完全只读的本地状态与候选索引汇总；`cli_models.py` 承担模型注册、Doctor、付费 Smoke 与预算处置，`cli_probe.py` 保留显式授权的 BRAIN 只读检查和本地 Preflight，`cli_knowledge.py` 统一知识库/证据的单写锁事务。CLI 向编排适配层显式注入 Consent Verify/Reserve 操作，以便审计和测试可以保持独立且不旁路鉴权。保留所有既有命令名称、JSON 结果、失败退出码及独立 Live 命令安全约束。
-
-## 7. 持久化、重入和恢复语义
-
-- CLI 为同一条编排命令复用单一 `MainOrchestrator` 实例，避免多个独立装配入口；统一研究状态使用一个负向发布投影校验器核对 P6/P7 报告，任何伪造的正向授权字段都会触发 `RECONCILIATION_REQUIRED`。
-- `MainOrchestrator` 的 Task 状态与 `validate → execute → qualify → collect` 检查点必须在持久化层确认；Task 完成不等于 Candidate 合格。
-- Regular Campaign 的 Dataset/组合/批次，Super/Optimization 的模拟 Intent，模型 Attempt、授权消费和独立费用账本为**不同状态机**；不能为了复用接口合并为单一可重试状态。
-- 非幂等请求前持久化 Intent，返回未知时留在 UNKNOWN/blocked。恢复凭原请求和已验证的独立读回/收据进入，不能替换收到过但不可核实的结果。
-- `state/fingerprint.py` 的普通 SHA-256 只用于检测普通修改；攻击者可改写本地文件时不能视为远程真实性证明。
-- 状态数据写入配置的 state root；仓库共享 `knowledge/` 保存按 Scope/账号约束的 Catalog 快照。原子保存、单写锁、文件路径信任、跨进程占用及多次调用账本须保留 OS 差异与故障恢复语义。Task/Recovery 的 JSON 对象读取使用 `state/json_contract.py` 严格拒绝重复字段、NaN、非对象记录与直接符号链接；原子写入不再允许 NaN/Infinity。停止标记的符号链接在 stop 和 resume 操作中均视为不可修改，避免不可信链接被误清除。
-
-详见 [State 模型](RESEARCH_STATE_V1_1.md)、[重构/并发边界](RESEARCH_REFACTOR_BOUNDARIES.md) 和 [统一调度](MAIN_ORCHESTRATOR.md)。
-
-## 8. 真实实施状态与验收证据
-
-| 维度 | 代码/离线状态 | 尚未证明 |
+| 组件 | 代码边界 | 职责 |
 | --- | --- | --- |
-| 三类研究工作流及 Mock 流程 | 代码与离线测试覆盖，包含 Candidate / PPA / recovery 规则 | 各种真实 BRAIN 凭证、仿真及可提交能力 |
-| Agent/LLM 路由 | 预设 Registry、Role、治理、SDK Mock 与跨平台回归 | 真实 Provider 用量/价格/收费合规 |
-| 审计与参考 Authority | 本地签名、账本、mTLS 与一次性 Stop 演练 | 独立部署、生产证书与服务端执行权 |
-| BRAIN read audit | 有签名观察和纯本地 Frame 校验 | 独立 BRAIN Session 认证/真实读回 |
-| 费用、Canary 与发布门禁 | 完整报告校验、状态决策、持久阻断 | Provider 官方发票、监督真实 Canary、上线批准 |
+| 入口与装配 | `alpha_research/cli.py`、`cli_*.py`、`workbench/` | 参数、配置、路由、状态展示 |
+| 研究任务管理 | `workbench/parallel_tasks.py` | 创建任务、队列持久化、启动、停止、恢复和退出 |
+| 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
+| 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
+| 控制面 | `orchestration/` | Task 检查点、预算、独立授权审计、恢复协调 |
+| 平台适配 | `integrations/brain/gateway.py`、`service.py`、`runtime.py` | Session、命令契约、Worker、回执、去重 |
+| 工作台目录 | `workbench/platform_catalog.py` | 平台级联选择、账号隔离的文件缓存 |
+| 模型 | `agents/`、`integrations/model*.py` | 注册、角色路由、决策、调用证据及费用治理 |
+| 资格 | `expressions/`、`qualification/` | 表达式与确定性资格校验 |
+| 状态 | `state/`、`knowledge.py` | 文件、索引、锁、审计与恢复 |
 
-截至 `e0f76f9` 提交，GitHub Actions [主流程离线验收](https://github.com/Justices/alpha_explore_agent/actions/runs/45188802861) 五个 Job 和 [隔离 Authority 验收](https://github.com/Justices/alpha_explore_agent/actions/runs/45188802903) 三个 Job 全部成功；Ubuntu 全量回归为 **959 tests, OK**。这是**与该提交绑定的离线证据**，不证明真实 BRAIN/Provider 部署。之后的修复应在对应提交的 CI 结束后再补入验收结论。
+上述目录省略 `alpha_research/` 前缀的项均指包内路径。禁止依赖 brain-flow 等外部仓库作为运行时组件。
 
-## 9. 统一文档结构
+## 2. 业务工作流
 
-| 文档 | 用途 |
+| 工作流 | 核心输入 | 研究单元 | 当前执行形态 |
+| --- | --- | --- | --- |
+| Regular | Region、目标；可选 Dataset IDs、Category、Universe、PPA | Campaign → Dataset → 有效组合 → Batch | Dataset 轮询；字段表达式异步多槽回测 |
+| Super | Region、目标、平台支持的设置 | Run → Selection / Combo → Simulation | 单槽串行，共享 Runtime |
+| Optimization | 源 Alpha ID、目标、兼容约束 | Source Snapshot → 独立 Candidate Branch | 单槽串行，共享 Runtime |
+
+### 2.1 Regular / PPA
+
+Regular 固定 Delay 1。指定条件为硬约束，省略 Dataset / Category / Universe 时发现全部可证实的适用组合，预算不足则记录未覆盖部分。每个 Dataset 是独立子任务，每轮各 Dataset 访问一个有效组合；批次预算按 Dataset 计算。单表达式不得跨 Dataset。每个 Dataset/有效范围使用最多 100 个字段，超过时均匀抽取并持久化字段池，恢复沿用。诊断探针用于回答预先声明的研究问题，不能作为 Alpha 性能证据。
+
+PPA 为显式 Profile，不是第四条工作流；不将 PPA 的算子、字段及 Sharpe 限制施加于普通 Regular。PPA 本地资格与平台分类、Candidate 及 Preferred 分开记录。
+
+### 2.2 Super 与指定 Alpha 优化
+
+Super 使用平台原生的 Selection / Combo 机制和实际可选的 Alpha 输入池，不复用 Regular Dataset 选择作为 Super 机制。优化先读取源 Alpha 的类型、Region、定义及完整设置，锁定来源快照和摘要；在独立分支中保存变更理由、设置、结果、来源完整性检查和审核证据。不修改源 Alpha，不因分支表现扩大锁定范围。Regular Dataset 结束后的归因可按已批准范围选择有证据的优化来源；先协调已存在的优化意图。
+
+## 3. 全局资源调度
+
+### 3.1 配额模型
+
+全局容量为 **8 个 Simulation 槽位**；一槽对应一组在途回测，Regular 组最多 8 条表达式，因此理论最大在途表达式为 64，实际受平台限制及已占用容量约束。
+
+任务创建时申请完整配额（Regular/PPA 1–8，工作台默认 1；Super/Optimization 当前固定 1）。槽位不足进入 FIFO 等待队列，**不启动子进程、不调用模型、不生成表达式**。获得完整配额后才启动研究。分配不进行未经批准的降级。单组结束只释放任务内部消费位置；整项研究结束、子进程退出且 Runtime 连接排空后才归还任务配额。
+
+本地预留不是平台真实占用证明。令 A(t) 为任务预留配额、P(t) 为该任务未决 POST 数、L 为无法归属任务的遗留未决 POST 数，则：
+
+```text
+reserved = sum(A(t)) <= 8
+effective_used = L + sum(max(A(t), P(t)))
+effective_available = max(0, 8 - effective_used)
+```
+
+新研究不得占用其他任务的未决容量。显式恢复可重用自身未决槽位，在 FIFO 队首被遗留占用阻塞时允许恢复任务优先，以免资源恢复死锁。不得把 HTTP 超时、进程退出或回执缺失当作远端槽位释放。
+
+### 3.2 生命周期
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> running: 完整配额及启动凭证
+    queued --> cancelled: 取消
+    running --> exited: 已核实子进程退出
+    running --> execution_unknown: 缺失或不可信回执
+    execution_unknown --> queued: 显式恢复
+    exited --> queued: 可恢复研究
+```
+
+这是工作台任务状态的简化视图，不是领域 Campaign、模型 Attempt、Simulation Intent 或资格状态的替代。运行中的停止先禁止新提交，保留已提交回测并尝试排空。服务关闭停止接纳，等待队列持久化；服务重启后待启动队列显式恢复，缺失终态的旧进程禁止自动重放。启动代际、任务 ID、Launch ID、单写锁和活动配额共同限制过期进程接入。
+
+## 4. Regular 表达式生产消费
+
+`StreamingFieldPipeline` 是普通 Regular 字段研究的当前实现：
+
+1. 获得任务配额，获取 Dataset、字段及算子证据，选择有效设置。
+2. Producer 依次完成字段分析、模型决策、表达式校验、去重及经济解释，按最多 8 条分组。
+3. 每个分组写入不可变 `execution_plans/<group>.json`，父 `field_research_plan.json` 记录引用、摘要、组序及生成是否完成。组文件先于队列发布。
+4. 内存队列仅保存已持久化的分组引用，容量为任务槽位数的 2 倍；队列满时生产者阻塞，避免无限生成。
+5. 一个独立 dispatcher 持有任务内在途 job IDs，完成预注册、Intent、提交与收集；共享 Runtime 的最多八个 worker 独立轮询远端结果。达到任务内配额或实际平台容量时等待。
+6. 任一已提交组完成即可继续消费下一组；队列暂空时等待生产。Producer 与 dispatcher 解耦，但不共享无保护的可变模型上下文。
+7. 收集结果写入各自 child batch，消费线程排空后由研究线程完成读回、资格审核与归因。第一版不承诺结果审核与新表达式生成之间的实时反馈循环。
+8. 生产失败、停止或未知提交结果时停止新分组提交，只处理已在途工作。未提交分组保留供显式恢复；不能重新生成或自动重复 POST 来掩盖缺口。
+
+当前受控编排/Mock 路径保留既有独立执行契约；Super 和 Optimization 尚未使用同一多表达式流水线。不得将设计目标误写成已验收功能。
+
+## 5. 共享 BRAIN Runtime
+
+`BrainRuntimeService` 在并行工作台模式下持有一个账号的 `WorldQuantClient` 和公共八线程回测执行器。服务通过 loopback、随机令牌、协议版本、Runtime ID 及 Launch ID 绑定管理连接。每个连接有独立 PlatformRuntime 上下文，不能共享可变 case/run 绑定；所有 HTTP 请求复用唯一 Session。Session 认证、Cookie、请求串行化由客户端负责，远端轮询等待不占用 HTTP 请求锁。
+
+受控 GET/OPTIONS 可在 401 后重新认证并重试一次；非幂等 POST 不自动重试。所有提交路径在共享 SubmissionGate 下重新核对停止标记、缓存、重复 submission key、全局和任务槽位，再持久化 `post_started` 标记，最后执行 POST。缺失 Location、未知回执或未完成 children 均不可证明未提交。
+
+共享平台账本扫描根目录及隔离 workspace 的 `*.post_started.json`。只有与请求摘要一致的完成证据才释放对应远端占用。账号级已完成回测缓存用于阻止重复回测；不把 Bloom 可能命中解释为确定平台结果。目录读取不占 Simulation 槽位。管理中的任务禁止私有 Driver 回退；非并行历史 CLI 入口仍需遵守各自的权限及单写锁。
+
+## 6. 中文工作台与平台目录
+
+工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
+
+Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category，再填写其余条件，Dataset 多选区域位于最后。Universe 依赖 Region + Delay；Category 从有效范围的 Dataset 目录提取；Dataset 依赖所有上游条件。Universe 留空时合并全部有效 Universe，Category 留空不过滤，Dataset 不选择即自动探索。上游改变清除不适用的下游选择；搜索、全选当前搜索结果和清空仅改变选择，不扩大查询范围。平台失败时禁止把静态伪数据当作有效选项。
+
+| 接口 | 职责 |
 | --- | --- |
-| [AGENTS.md](../AGENTS.md) | 项目行为、安全与代理契约（规范性） |
-| [RESEARCH_SCOPE.md](RESEARCH_SCOPE.md) | 用户批准的工作流、Scope、PPA、Candidate/Preferred 规则（规范性） |
-| **本文** | **现行整体架构、真实状态、关键设计和唯一主导航** |
-| [RESEARCH_ARCHITECTURE_V1_1.md](RESEARCH_ARCHITECTURE_V1_1.md) | Package 依赖关系与适配器边界细节 |
-| [MODEL_AGENT_REGISTRY.md](MODEL_AGENT_REGISTRY.md) / [MODEL_RUNTIME_GOVERNANCE.md](MODEL_RUNTIME_GOVERNANCE.md) | 注册、路由、费用治理、失败语义 |
-| [RESEARCH_STATE_V1_1.md](RESEARCH_STATE_V1_1.md) / [RESEARCH_REFACTOR_BOUNDARIES.md](RESEARCH_REFACTOR_BOUNDARIES.md) | 状态数据结构、文件锁、恢复及路径边界 |
-| [MAIN_ORCHESTRATOR.md](MAIN_ORCHESTRATOR.md) | 任务状态机与领域恢复映射 |
-| [OPERATIONS.md](../docs/OPERATIONS.md) | 只读日常运维、容器参考演练、独立部署事项 |
-| [RELEASE_ACCEPTANCE.md](../docs/RELEASE_ACCEPTANCE.md) | 统一离线验收及外部生产阻断矩阵 |
+| GET /api/catalog/settings | Region / Delay / Universe 有效组合 |
+| GET /api/catalog/datasets | 依 Region/Delay/Universe/Category 过滤的目录 |
+| GET /api/slots | 总容量、预留、实际在途、有效可用及等待任务 |
+| POST /api/launch、/api/plan | 研究创建或范围预检；后端校验请求 |
+| GET /api/tasks、/api/tasks/{id}/status、/events | 独立任务、队列、证据及进度 |
+| POST /api/tasks | 停止、恢复及恢复等待队列 |
 
-旧的迭代日志与阶段性说明将归档，不再作为当前系统设计的主入口。任何新模块都应更新本文对应**架构职责**，而不是新建同义的阶段文档。
+当前平台级联选择要求并行共享 Runtime 和配置文件凭证；独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。
+
+### 6.1 七天文件缓存
+
+`PlatformCatalog` 按账号 HMAC namespace、平台 origin、查询键存储完整 JSON 快照。缓存时间为原始 UTC 拉取时间，严格小于 7 天有效；读取/服务重启不续期。顺序：工作台有效文件 → 现有有效研究 Dataset 快照 → BRAIN 完整分页获取 → 原子写入。手动刷新绕过工作台文件及研究快照；失败不覆盖原文件，过期/损坏/账号不匹配/不完整不能作为有效结果。
+
+| 数据 | 缓存键 |
+| --- | --- |
+| 平台设置 | settings |
+| Dataset 列表 | Region + Delay + Universe |
+| Dataset 分类缺失时的详情 | Dataset ID |
+| Category 筛选 | 在缓存的完整 Dataset 列表本地计算，不单独请求 |
+| 槽位 | 实时，不缓存 |
+
+工作台目录独立存放在 `state/platform/workbench-catalog/<account>/<origin-hash>/`，记录 schema、identity、complete、fetched_at、value 和摘要。既有 `knowledge/datasets/<region>/<delay>/<universe>.json` 只有账号、范围、时间、数量和内容通过核验才复用，保留原 fetch 时间；工作台刷新不得重写研究证据。实际研究仍按领域契约核验适用的精确范围、设置与权限。
+
+## 7. 模型角色和调用契约
+
+Research Lead 与 Research Executor 是业务角色；Codex、Claude、Antigravity 是 Agent Runtime，DeepSeek、GLM、Kimi 是模型服务。注册中心统一后端定义，角色配置独立，启动时选择已注册的角色实现。LLM API 使用 OpenAI Python SDK 兼容入口，CLI/SDK Agent 和 Mock 各自有隔离适配器。API key 只来自注册的环境变量；BRAIN 凭证仅从授权配置文件或明确允许的入口提供。
+
+模型输入包括已核验范围、字段/算子、历史归因和失败条件。Regular 历史反馈限制同 Dataset/Region/Delay/Universe；Super 限同 Region/Objective；优化限同源 Alpha 及源定义摘要，排除当前执行。历史建议不替代平台事实。
+
+调用前锁定 Research ID、角色、backend 配置摘要、上下文和预算。DecisionRecorder 与 ModelCallLedger 管理调用保留和 journal；顺序为预算 reserve → 全局 context/in-flight audit → batch manifest → provider → sealed response → settle → 更新索引。预算、日志和索引跨文件不可视为单次事务；断点恢复必须核对各文件。所有成功、失败尝试均计入硬调用次数；token 仅记录实际返回，未知不得填零。Provider 层 micro-USD 保留和账单审计不等于独立认证的真实扣费。
+
+未知调用不得自动重试、切换模型、退款或重放。只有与原 research、session、batch、call、route、context、响应摘要及原预算保留一致的持久化成功响应可离线复用；ERROR 或 UNKNOWN 不触发真实调用。模型 Session index 当前 v2；禁止把旧索引、缺失身份或未绑定证据自动升级成有效调用。会话、研究、批次、调用、预算和全局追加日志使用相应本地锁；角色路由返回副本，不泄漏跨调用可变用量元数据。
+
+## 8. 状态、事务与恢复
+
+```text
+<state-root>/
+  config/                         配置与注册文件
+  runs/                           领域运行证据（独立 CLI）
+  state/
+    agent.lock                    根执行锁
+    brain-runtime.json            临时服务端点
+    brain-runtime.lock            共享服务独占
+    stop.flag                     全局停止
+    platform/                     根平台证据、账号去重缓存、工作台目录
+    research_tasks/<task-id>/
+      task.json                   工作台任务、配额、状态、launch ID
+      workspace/
+        config/                   任务配置与注册快照
+        runs/                     研究运行和子批次
+        state/                    独立锁、平台回执、资格及模型记录
+    research_v1_1/                领域记录及独立控制面
+<checkout>/knowledge/             共享研究目录快照
+```
+
+不同工作流与不同任务拥有独立 ID、状态、配置、证据和候选血缘；任务 workspace 的根锁不得替代公共平台提交锁。持久化使用原子 JSON、校验摘要、OS 文件锁和受控路径；拒绝不可信符号链接、越界证据引用、非法 JSON、重复字段或非有限数值（严格记录读取路径）。普通摘要仅防意外损坏，不是数字签名。当前锁保证适用于同一机器/文件系统，不宣称分布式一致性。
+
+| 记录 | 核心内容 |
+| --- | --- |
+| Campaign / Dataset / Combination | 请求硬约束、范围版本、顺序、预算、覆盖、状态和失败原因 |
+| Super Run | 原生机制、Alpha 输入池、Selection/Combo、预算、回执 |
+| Optimization Source / Branch | 源定义与设置摘要、独立修改及资格 |
+| Batch / Simulation Intent | 预注册、表达式、固定设置、请求/回执摘要和恢复位置 |
+| Model Attempt / Session | 角色、调用 ID、输入输出摘要、预算与状态 |
+| Candidate / Preferred Evaluation | Alpha、血缘、策略摘要、证据、失败、缺口 |
+| Orchestration Task | 不可变请求、预算、validate/execute/qualify/collect 检查点 |
+
+恢复按领域状态机处理。已提交或可能提交的请求仅核对原回执、轮询已有远端位置、验证结果；无有效位置不得再 POST。已证明未提交的 published groups 仅在显式 Campaign resume 时继续。独立控制面 RecoveryCoordinator 绑定 task/workflow/target/step/outcome 和 journal 摘要；不接受任意结果字典替代证据。旧 schema 记录不得静默升级或破坏历史。
+
+## 9. 资格审核与候选池
+
+资格业务规则由 [研究范围](RESEARCH_SCOPE.md) 定义；阈值由实际批准的配置读取，不在架构层创建另一份阈值表。三个工作流复用 CandidateQualificationService，Regular 使用 canonical audit 证据，Super/Optimization 使用各自适用的读回。
+
+```text
+Simulation 已核实 → RA 完整且 fail count = 0
+  → 本地 SC 预检 → 平台 PC / SC → 适用指标及 pairwise 去重
+  → CANDIDATE → 独立 Preferred 评估
+```
+
+RA 未完整通过绝不请求相关性；PC/SC 严格小于 0.70，其他 gate 按配置。Regular 本地 SC 使用同 Region 非 PPA OS Alpha 的最近四年数据；无法核实不视为零。Pairwise 冲突遵循用户裁决契约。仅 CANDIDATE 进入 Preferred；PPA 本地资格独立保存。
+
+Candidate/Preferred 评估账本保留所有失败及待核实结果。池索引是可重建的派生视图，按平台 Alpha ID 对当前 workspace 记录去重；最新失败/待核实评估不能保留旧成功成员。相同 evidence/policy 摘要才允许复用评估记录，不替代现时审核。并行 workspace 的候选索引目前各自隔离，跨任务统一候选池不是已完成能力。
+
+## 10. 权限、控制面与验收边界
+
+既有领域 CLI 与 MainOrchestrator 的独立受控路径不同。MainOrchestrator 负责本地检查点、离线/Mock adapter、授权证据、预算与恢复，不由代码自行开启生产权限。独立 Grant/费用参考服务以单次消费、签名 ACK、SQLite 保留及 Global Stop 为契约；mTLS 容器配置仅参考部署。签名本地记录、BRAIN read-only audit、费用审计、Canary 审核、负向发布矩阵都是证据处理，不构成真实平台或供应商认证。
+
+生产门禁继续 fail closed；独立生产部署、PKI/密钥托管、Provider 真实操作及费用证据、BRAIN 精确范围授权、Stop 传播和监督 Canary 都需独立验证。真实 Simulation 需相应入口明确许可，自动 Alpha 提交禁止；已批准的 Regular 溯源标签是独立写操作，不扩大为其他 Alpha 修改权限。
+
+| 模块 | 当前代码形态 | 验收边界 |
+| --- | --- | --- |
+| 三类领域工作流 | 已有实现及离线测试代码 | 真实平台执行和审核需单独验证 |
+| 多任务完整配额 / FIFO | 工作台及共享 Runtime 已接入 | 重启、竞争、停止、回收集成待验收 |
+| Regular 异步表达式流水线 | 已接入独立消费线程、持久化分组及 worker | 完整回归、实际并发回测待验收 |
+| Super / Optimization | 共用 Runtime，单槽串行 | 多槽流水线尚未实现 |
+| 平台级联选择 / 文件缓存 | 双表单共用，七天文件缓存已提交 | 浏览器联动、真实平台目录、缓存回归待验收 |
+| 模型、费用、独立授权 | 本地证据及参考服务 | 真实 Provider / Authority / production 仍未认证 |
+
+此前提交的 CI 或历史报告不能证明当前 SHA 已通过；以当前提交实际测试与独立平台证据为准。系统设计不附加操作指引、阶段报告或历史重复设计。
