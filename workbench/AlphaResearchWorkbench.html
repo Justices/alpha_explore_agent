@@ -160,6 +160,7 @@ async function refreshLaunch(){
    const recovered=launchReadFailed;
    launchReadFailed=false;
    showLaunchState(nextState);
+   if(nextState.parallel)refreshParallelTasks();
    if(recovered&&view==="cases")render();
    const historyResponse=await fetch("/api/launches",{cache:"no-store"});
    if(historyResponse.ok){
@@ -1366,4 +1367,60 @@ if(localAgent){
  refreshCredentials();
 }
 
+
+async function refreshParallelTasks(){
+ try{
+  const response=await fetch("/api/tasks",{cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok||!data.enabled)return;
+  let panel=document.getElementById("parallel-tasks");
+  if(!panel){
+   panel=document.createElement("section");
+   panel.id="parallel-tasks";
+   panel.style.cssText="position:fixed;right:12px;bottom:12px;z-index:20;width:min(520px,94vw);max-height:48vh;overflow:auto;padding:12px;background:var(--surface,#fff);color:var(--text,#222);border:1px solid #888;border-radius:8px;box-shadow:0 4px 18px #0002";
+   document.body.append(panel);
+  }
+  panel.replaceChildren();
+  const title=document.createElement("strong");
+  title.textContent="并行研究 · 分配 "+data.scheduler.reserved+"/8 · 平台在途 "+data.platform.pending+"/8";
+  panel.append(title);
+  const list=document.createElement("div");
+  panel.append(list);
+  for(const row of data.items){
+   const card=document.createElement("div");
+   card.style.cssText="border-top:1px solid #aaa5;padding:8px 0";
+   const label=document.createElement("div");
+   label.textContent=row.workflow+" · "+row.task_id.slice(0,8)+" · "+row.status+
+    " · 槽位 "+row.reserved_slots+"/"+row.slots+" · 在途 "+row.pending_simulations;
+   card.append(label);
+   if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位";card.append(wait);}
+   if(row.outcome){const outcome=document.createElement("div");outcome.textContent=row.outcome.result_status||row.outcome.status;card.append(outcome);}
+   const link=document.createElement("a");
+   link.href="/api/tasks/"+row.task_id+"/status";link.target="_blank";link.rel="noopener";link.textContent="研究状态 / 候选记录";
+   card.append(link);
+   const events=document.createElement("a");events.href="/api/tasks/"+row.task_id+"/events";events.target="_blank";events.rel="noopener";events.textContent=" · 进度";card.append(events);
+   if(["queued","running","recovering","execution_unknown"].includes(row.status)){
+    const stop=document.createElement("button");stop.type="button";stop.textContent=row.stop_requested?"已请求停止":"停止";stop.disabled=!!row.stop_requested;
+    stop.onclick=()=>parallelTaskAction({action:"stop",task_id:row.task_id});card.append(stop);
+   }
+   if(["exited","execution_unknown"].includes(row.status)&&["regular","super","optimization"].includes(row.workflow)){
+    const recover=document.createElement("button");recover.type="button";recover.textContent="恢复 / 回执核对";
+    recover.onclick=()=>{
+     const target=window.prompt(row.workflow==="regular"?"输入原 Campaign ID":"输入该任务下的 Simulation Intent 绝对路径",row.outcome?.campaign_id||row.outcome?.simulation_intent_ref||"");
+     if(target)parallelTaskAction({action:"recover",task_id:row.task_id,workflow:row.workflow,target});
+    };
+    card.append(recover);
+   }
+   list.append(card);
+  }
+ }catch(error){console.warn("并行任务状态不可读取");}
+}
+async function parallelTaskAction(request){
+ try{
+  const response=await fetch("/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||"任务操作失败");
+  refreshParallelTasks();
+ }catch(error){window.alert(error.message);}
+}
 </script></body></html>

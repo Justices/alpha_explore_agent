@@ -697,7 +697,7 @@ def recovery_intent_path(root, target):
     return resolved
 
 
-def handler_for(agent_args, port, *, credentials_from_config=False):
+def handler_for(agent_args, port, *, credentials_from_config=False, parallel_runtime=None):
     origin = f"http://127.0.0.1:{port}"
     launch_lock = Lock()
     session_lock = Lock()
@@ -705,6 +705,10 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
     root = (expand_path(agent_args[agent_args.index("--state-root") + 1]).resolve()
             if "--state-root" in agent_args else default_state_root())
     log_dir = root / "state" / "logs" / "workbench"
+    parallel = None
+    if parallel_runtime is not None:
+        from workbench.parallel_tasks import ParallelTasks
+        parallel = ParallelTasks(root, agent_args, parallel_runtime, PROJECT)
     launch = restore_launch_state(log_dir)
     restored_launch = True
 
@@ -958,7 +962,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 return
             if self.path not in {
                     "/api/launch", "/api/credentials", "/api/research",
-                    "/api/workbench-records", "/api/plan"}:
+                    "/api/workbench-records", "/api/plan", "/api/tasks"}:
                 self.send_error(404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -1001,7 +1005,22 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 if not local_control and not credentials_from_config and credentials is None:
                     self.respond_json(401, {"error": "请先设置 BRAIN 凭证，凭证有效期为 24 小时"})
                     return
+                if self.path == "/api/tasks":
+                    if parallel is None or not isinstance(request, dict):
+                        raise ValueError("并行任务模式未启用")
+                    action, task_id = request.get("action"), request.get("task_id")
+                    if action == "stop" and set(request) == {"action", "task_id"}:
+                        result = parallel.stop(task_id)
+                    elif action == "recover" and set(request) == {"action", "task_id", "workflow", "target"}:
+                        result = parallel.recover(task_id, request["target"], request["workflow"])
+                    else:
+                        raise ValueError("并行任务操作无效")
+                    self.respond_json(202, result)
+                    return
                 if self.path == "/api/research":
+                    if parallel is not None:
+                        self.respond_json(409, {"error": "并行模式请使用独立任务面板进行恢复和停止"})
+                        return
                     self.research_action(request, credentials)
                     return
                 if not isinstance(request, dict):
@@ -1021,6 +1040,14 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 return
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})
+                return
+            if parallel is not None:
+                try:
+                    slots = request.get("simulation_slots", 8) if workflow == "regular" and self.path == "/api/launch" else 1
+                    result = parallel.start(f"{workflow}_plan" if self.path == "/api/plan" else workflow, args, selection, slots)
+                    self.respond_json(202, {**result, "status": "idle", "parallel": True})
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.respond_json(409, {"error": "无法创建隔离研究任务：" + type(exc).__name__})
                 return
             with launch_lock:
                 refresh_restored_launch()
@@ -1190,7 +1217,26 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 self.respond(200, "text/html; charset=utf-8",
                              (WORKBENCH / "AlphaResearchWorkbench.html").read_bytes())
                 return
+            if self.path == "/api/tasks":
+                try:
+                    self.respond_json(200, parallel.snapshot() if parallel is not None else {"enabled": False})
+                except (OSError, ValueError, RuntimeError):
+                    self.respond_json(503, {"error": "任务状态不可读取"})
+                return
+            if self.path.startswith("/api/tasks/"):
+                try:
+                    _, _, _, task_id, action = self.path.split("/")
+                    if parallel is None or action not in {"status", "events"}:
+                        raise ValueError("任务接口不可用")
+                    result = parallel.status(task_id) if action == "status" else {"events": parallel.events(task_id)}
+                    self.respond_json(200, result)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    self.respond_json(404, {"error": "任务记录不可读取"})
+                return
             if self.path == "/api/launch":
+                if parallel is not None:
+                    self.respond_json(200, {"status": "idle", "parallel": True})
+                    return
                 with launch_lock:
                     refresh_restored_launch()
                     payload = dict(launch)
@@ -1263,7 +1309,10 @@ if __name__ == "__main__":
     parser.add_argument("--registry")
     parser.add_argument("--credentials-from-config", action="store_true",
                         help="Use BRAIN_CREDENTIALS_FILE instead of browser credentials")
+    parser.add_argument("--parallel", action="store_true", help="Enable isolated multi-task research and one shared BRAIN runtime")
     args = parser.parse_args()
+    if args.parallel and not args.credentials_from_config:
+        parser.error("--parallel requires --credentials-from-config")
     state_root = (expand_path(args.state_root).resolve()
                   if args.state_root else default_state_root())
     # Resolve arguments against the invoking directory before spawning a child
@@ -1280,9 +1329,13 @@ if __name__ == "__main__":
             raise ValueError("工作台服务锁路径不能是符号链接")
         with SingleWriterLock(service_lock):
             initialize_research_config(agent_args, state_root)
-            with ThreadingHTTPServer(("127.0.0.1", args.port),
+            from contextlib import nullcontext
+            from alpha_research.integrations.brain.service import running_service
+            runtime_context = running_service(state_root) if args.parallel else nullcontext(None)
+            with runtime_context as runtime, ThreadingHTTPServer(("127.0.0.1", args.port),
                                      handler_for(agent_args, args.port,
-                                         credentials_from_config=args.credentials_from_config)) as server:
+                                         credentials_from_config=args.credentials_from_config,
+                                         parallel_runtime=runtime)) as server:
                 print(f"Open http://127.0.0.1:{args.port}/", flush=True)
                 try:
                     server.serve_forever()

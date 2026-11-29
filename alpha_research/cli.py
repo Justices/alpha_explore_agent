@@ -210,6 +210,13 @@ def main(argv=None):
     if args.command in CANARY_COMMANDS:
         return run_canary_command(args, root, gateway_factory=Gateway)
     stop_signals = StopSignals(root / "state")
+    if os.environ.get("ALPHA_RESEARCH_TASK_ID"):
+        from alpha_research.state.task_workspace import task_workspace
+        shared = Path(os.environ["ALPHA_BRAIN_SHARED_ROOT"]).resolve()
+        if task_workspace(shared, os.environ["ALPHA_RESEARCH_TASK_ID"]) != root:
+            print("shared task workspace mismatch", file=sys.stderr)
+            return 2
+        stop_signals.global_flag = shared / "state" / "stop.flag"
     if stop_signals.exists() and args.command not in {
             "recover", "recover-research", "recover-workflow", "recover-task",
             "sync-backtest-cache", "tag-alpha"}:

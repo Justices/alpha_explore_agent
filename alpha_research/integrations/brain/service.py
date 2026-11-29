@@ -65,6 +65,20 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         self.executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="brain-global")
         super().__init__(("127.0.0.1", 0), ResearchConnection)
 
+    def capacity_snapshot(self):
+        runtime = PlatformRuntime(self.state_root, client=SharedClient(self.client))
+        runtime._owns_client = False
+        account = runtime._account_namespace()
+        by_task = {}
+        pending = 0
+        for marker, _ in runtime._pending_post_markers(account):
+            pending += 1
+            relative = marker.relative_to(self.state_root)
+            if relative.parts[0] == "research_tasks":
+                task = relative.parts[1]
+                by_task[task] = by_task.get(task, 0) + 1
+        return {"limit": 8, "pending": pending, "available": max(0, 8 - pending), "by_task": by_task}
+
     def server_close(self):
         self.allocator.close()
         with self._clients_lock:
