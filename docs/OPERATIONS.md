@@ -131,6 +131,8 @@ python workbench/serve.py --port 8765 --credentials-from-config
 
 文件模式不读取凭证内容、不通过浏览器保存密码；由 CLI 和现有 BRAIN Client 负责读取与认证。工作台只检查配置文件是否存在，不能据此证明平台登录成功。未指定该参数时保留浏览器临时会话模式。文件模式禁止网页覆盖凭证。
 
+工作台启动时复用 CLI 的研究配置加载器：自动初始化缺失的默认 `state-root/config/nastu_quant.json`，保留有效 Scope 并恢复系统固定策略。显式指定的非默认 `--config` 必须存在，损坏或非法配置不会被覆盖。研究启动时再次加载同一配置；相对状态、配置和注册中心路径在启动时转换为绝对路径后传递给子 CLI。
+
 同一 state-root 只允许一个工作台服务进程（`state/workbench-service.lock`），与 CLI 的 `agent.lock` 独立。终态清单必须原子保存后才释放任务入口；重启检查所有启动清单，任何未核实进程均阻止新研究。非零退出码和终止标记不能替代真实停止结果。服务重启后，应先确认旧进程已退出，再通过界面确认，禁止直接删除清单或重发 Simulation。
 
 手工研究记录使用 `GET /api/workbench-records` 返回的 ETag，并通过 `If-Match` 条件写入。HTTP 412 表示记录已变化，428 表示缺失有效版本；不得直接重试覆盖，请重新读取记录并合并变更。
