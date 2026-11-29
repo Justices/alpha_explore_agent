@@ -1013,7 +1013,7 @@ class ResearchAgent:
         diagnosis["model_diagnosis"] = {"status": "complete", "result": response}
 
     def recover(self, batch_dir: Path, *, completed_probes_only=False,
-                execution_context=None) -> dict:
+                execution_context=None, resume_published=False) -> dict:
         self._assert_gate_config()
         self._assert_auth_mode()
         batch_dir = Path(batch_dir).resolve()
@@ -1034,7 +1034,8 @@ class ResearchAgent:
                                   batch_ref=str(batch_dir),
                                   field_plan_ref=str(batch_dir / "field_research_plan.json"))
             return self._execute_field_plan(batch_dir, context,
-                                            execution_context=execution_context)
+                                            execution_context=execution_context,
+                                            **({"resume_published": True} if resume_published else {}))
         production_intent = batch_dir / "simulation_intent.json"
         if completed_probes_only and not has_only_completed_probes(batch_dir):
             raise ResearchError("diagnostic results are not fully reconciled; use simulation recovery")
@@ -2020,9 +2021,12 @@ class ResearchAgent:
             batch_dir, context, core_fields, field_rows, catalog,
             operators, operator_catalog, prior_case, **kwargs)
 
-    def _execute_field_plan(self, batch_dir, context, *, execution_context=None):
+    def _execute_field_plan(self, batch_dir, context, *, execution_context=None,
+                            resume_published=False):
         kwargs = ({"execution_context": execution_context}
                   if execution_context is not None else {})
+        if resume_published:
+            kwargs["resume_published"] = True
         return self.field_plans.execute(batch_dir, context, **kwargs)
 
     def _prepare_production(self, batch_dir, prereg, platform_case_key, platform_run_id,
