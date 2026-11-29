@@ -733,13 +733,15 @@ class PlatformRuntime:
             with SubmissionGate(self.state_root):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior simulation may have been submitted; recover without reposting")
-                if self._stop_signals.exists():
-                    raise PlatformError("stop flag is set; no new simulation posted")
-                payloads = self._simulation_payloads(request)
-                if request.get("type") != "SUPER":
-                    self._assert_platform_uncached(payloads)
-                self._assert_no_pending_submission(
-                    {submission_key(payload) for payload in payloads}, self._account_namespace())
+                # Preserve a recoverable preparation when stopped. The
+                # final gated check records STOPPED_BEFORE_SUBMISSION;
+                # do not reject on cache or duplicate admission first.
+                if not self._stop_signals.exists():
+                    payloads = self._simulation_payloads(request)
+                    if request.get("type") != "SUPER":
+                        self._assert_platform_uncached(payloads)
+                    self._assert_no_pending_submission(
+                        {submission_key(payload) for payload in payloads}, self._account_namespace())
                 atomic_write_json(paths["request"], request)
                 atomic_write_json(paths["receipt"], receipt)
                 progress = {"status": "PREPARED", "resume_url": None,
@@ -791,13 +793,15 @@ class PlatformRuntime:
             with SubmissionGate(self.state_root):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior Super simulation may have been submitted; recover")
-                if self._stop_signals.exists():
-                    raise PlatformError("stop flag is set; no new simulation posted")
-                payloads = self._simulation_payloads(request)
-                if request.get("type") != "SUPER":
-                    self._assert_platform_uncached(payloads)
-                self._assert_no_pending_submission(
-                    {submission_key(payload) for payload in payloads}, self._account_namespace())
+                # Preserve a recoverable preparation when stopped. The
+                # final gated check records STOPPED_BEFORE_SUBMISSION;
+                # do not reject on cache or duplicate admission first.
+                if not self._stop_signals.exists():
+                    payloads = self._simulation_payloads(request)
+                    if request.get("type") != "SUPER":
+                        self._assert_platform_uncached(payloads)
+                    self._assert_no_pending_submission(
+                        {submission_key(payload) for payload in payloads}, self._account_namespace())
                 atomic_write_json(paths["request"], request)
                 atomic_write_json(paths["receipt"], receipt)
                 progress = {"status": "PREPARED", "resume_url": None,
