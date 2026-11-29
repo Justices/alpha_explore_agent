@@ -734,6 +734,15 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                 })
                 if reviews[dataset_id]["status"] == "attribution_pending":
                     write_progress(f"{dataset_id} · 数据集归因待补")
+            except KeyboardInterrupt:
+                saved = read_json(directory / "review.json", default={})
+                reviews[dataset_id] = {
+                    **saved, "status": saved.get("status", "attribution_pending"),
+                    "error_type": "KeyboardInterrupt"}
+                state["status"] = "unresolved"
+                state["error"] = "Dataset review interrupted; recovery required"
+                _checkpoint_campaign(state, state_root, path)
+                raise
             except Exception as exc:
                 saved = read_json(directory / "review.json", default={})
                 reviews[dataset_id] = {
@@ -844,6 +853,13 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                 receipt["field_research_status"] = result["field_research_status"]
             if result.get("attribution_status"):
                 receipt["attribution_status"] = result["attribution_status"]
+        except KeyboardInterrupt:
+            # The active reservation already owns this batch. Preserve it
+            # across interruption so resume must reconcile the same plan.
+            state["status"] = "unresolved"
+            state["error"] = "active batch interrupted; recovery required"
+            _checkpoint_campaign(state, state_root, path)
+            raise
         except Exception as exc:
             if agent.stop_flag and agent.stop_flag.exists():
                 state["status"] = "user_stopped"
