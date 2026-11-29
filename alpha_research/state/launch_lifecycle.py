@@ -80,7 +80,7 @@ def project_outcome(exit_code, stdout, workflow, root):
                         "campaign_id", "run_id", "branch_id", "branch_ref",
                         "source_alpha_id", "candidate_alpha_id", "candidate_id",
                         "candidate_ref", "preferred_ref", "alpha_id", "batch_id",
-                        "iteration_session_id", "iterations_completed", "iteration_budget",
+                        "iteration_session_id", "iterations_completed", "iteration_budget", "iteration_status",
                         "iteration_stop_reason", "iteration_ref", "record_ref", "report_ref",
                         "simulation_intent_ref", "receipt_ref", "readback_ref", "audit_ref",
                         "candidate_status", "preferred_status", "proposal_sha256",
