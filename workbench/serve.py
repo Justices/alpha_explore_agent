@@ -72,7 +72,7 @@ def campaign_arguments(data):
     optional_text = ("category", "universe")
     if (not isinstance(data, dict)
             or not all(key in data for key in required)
-            or set(data) - {*required, *optional_text, "dataset_ids", "delay", "ppa", "max_batches"}):
+            or set(data) - {*required, *optional_text, "dataset_ids", "delay", "ppa", "max_batches", "simulation_slots"}):
         raise ValueError("需要 Region 和研究目标")
     for key in ("region", "objective", *optional_text):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()
@@ -80,6 +80,9 @@ def campaign_arguments(data):
             raise ValueError(f"{key} 必须是非空文本")
     if "max_batches" in data and (type(data["max_batches"]) is not int or data["max_batches"] < 1):
         raise ValueError("批次预算必须是正整数")
+    if "simulation_slots" in data and (type(data["simulation_slots"]) is not int
+                                        or not 1 <= data["simulation_slots"] <= 8):
+        raise ValueError("回测槽位必须是 1 到 8 的整数")
     if "delay" in data and (type(data["delay"]) is not int or data["delay"] != 1):
         raise ValueError("Regular 研究仅支持 Delay 1")
     datasets = data.get("dataset_ids", [])
@@ -94,7 +97,7 @@ def campaign_arguments(data):
     if type(ppa) is not bool:
         raise ValueError("PPA Profile 必须显式启用")
     args = ["run-campaign"]
-    for key in (*required, "max_batches", "category", "delay", "universe"):
+    for key in (*required, "max_batches", "category", "delay", "universe", "simulation_slots"):
         if key in data:
             value = data[key].strip() if key in (*required, *optional_text) else data[key]
             args.append(f"--{key.replace('_', '-')}={value}")
