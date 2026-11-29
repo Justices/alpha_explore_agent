@@ -733,6 +733,11 @@ class PlatformRuntime:
             with SubmissionGate(self.state_root):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior simulation may have been submitted; recover without reposting")
+                payloads = self._simulation_payloads(request)
+                if request.get("type") != "SUPER":
+                    self._assert_platform_uncached(payloads)
+                self._assert_no_pending_submission(
+                    {submission_key(payload) for payload in payloads}, self._account_namespace())
                 atomic_write_json(paths["request"], request)
                 atomic_write_json(paths["receipt"], receipt)
                 progress = {"status": "PREPARED", "resume_url": None,
@@ -784,6 +789,11 @@ class PlatformRuntime:
             with SubmissionGate(self.state_root):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior Super simulation may have been submitted; recover")
+                payloads = self._simulation_payloads(request)
+                if request.get("type") != "SUPER":
+                    self._assert_platform_uncached(payloads)
+                self._assert_no_pending_submission(
+                    {submission_key(payload) for payload in payloads}, self._account_namespace())
                 atomic_write_json(paths["request"], request)
                 atomic_write_json(paths["receipt"], receipt)
                 progress = {"status": "PREPARED", "resume_url": None,
