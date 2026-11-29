@@ -106,7 +106,7 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
         if resume_id:
             _, saved = load_saved_campaign(root, resume_id)
             return run_regular_campaign(agent, gateway, resume_campaign_id=resume_id,
-                                        **saved["request"])
+                                        execution_context=execution_context, **saved["request"])
         return run_regular_campaign(
             agent, gateway, objective=args.objective, max_batches=args.max_batches,
             ppa_profile=args.ppa, execution_context=execution_context, **_regular_scope(args, cfg))
