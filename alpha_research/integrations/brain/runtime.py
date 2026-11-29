@@ -59,6 +59,7 @@ class WorldQuantClient:
                 raise PlatformError("BRAIN credentials input is invalid")
             self._credentials = credentials["username"], credentials["password"]
         self.session = session or requests.Session()
+        self._closed = False
         # requests.Session contains mutable cookies and authentication state.
         # One client owns it; serialize HTTP calls, not remote simulation waits.
         self._session_lock = RLock()
@@ -118,9 +119,11 @@ class WorldQuantClient:
             return self._request_locked(method, path, params=params, json=json)
 
     def _request_locked(self, method, path, *, params=None, json=None):
+        if self._closed:
+            raise PlatformError("platform session is closed")
+        url = self._url(path)
         if not self.authenticated:
             self._login()
-        url = self._url(path)
         try:
             response = self.session.request(method, url, params=params, json=json, timeout=40,
                                             allow_redirects=False)
@@ -136,7 +139,10 @@ class WorldQuantClient:
 
     def close(self):
         with self._session_lock:
-            self.session.close()
+            if not self._closed:
+                self._closed = True
+                self.authenticated = False
+                self.session.close()
 
 
 class PlatformRuntime:
@@ -151,6 +157,7 @@ class PlatformRuntime:
                                or default_state_root() / "state").resolve()
         self.root = self.state_root / "platform"
         self.client = client or WorldQuantClient()
+        self._owns_client = True
         self.poll_timeout = poll_timeout
         self.case_key = self.run_id = self.case_root = self.run_root = None
         self._local_self_results = {}
@@ -170,7 +177,8 @@ class PlatformRuntime:
             self._simulation_executor.shutdown(wait=True)
         elif self._simulation_jobs:
             wait(list(self._simulation_jobs.values()))
-        self.client.close()
+        if self._owns_client:
+            self.client.close()
 
     def simulation_slots(self):
         """Count durable pending POST markers for this account and state root.
@@ -212,6 +220,7 @@ class PlatformRuntime:
         # Isolate mutable case/audit state. HTTP authentication and the
         # underlying connection pool are still owned by the same client.
         worker = PlatformRuntime(self.state_root, client=self.client, poll_timeout=self.poll_timeout)
+        worker._owns_client = False
         worker._snapshot_root = self._snapshot_root
         worker.set_case(request["case_key"], request["run_id"])
         future = self._simulation_executor.submit(worker._finish, request, paths, dict(progress))
@@ -720,7 +729,7 @@ class PlatformRuntime:
                 progress = {"status": "PREPARED", "resume_url": None,
                             "request_sha256": hashlib.sha256(paths["request"].read_bytes()).hexdigest(),
                             "receipt_sha256": hashlib.sha256(paths["receipt"].read_bytes()).hexdigest()}
-                self._post_prepared(request, paths, progress)
+            self._wait_and_post(request, paths, progress)
             if deferred:
                 return self._enqueue_finish(request, paths, progress)
             return self._finish(request, paths, progress)
@@ -771,7 +780,7 @@ class PlatformRuntime:
                                 paths["request"].read_bytes()).hexdigest(),
                             "receipt_sha256": hashlib.sha256(
                                 paths["receipt"].read_bytes()).hexdigest()}
-                self._post_prepared(request, paths, progress)
+            self._wait_and_post(request, paths, progress)
             return self._finish(request, paths, progress)
         except Exception as exc:
             if isinstance(exc, PlatformError):
@@ -814,6 +823,21 @@ class PlatformRuntime:
                    for row in combos):
             raise PlatformError("Super scope is not a live supported combination")
         return {"compatible": True, "entry_point": "native_super_runtime"}
+
+    def _wait_and_post(self, request, paths, progress):
+        """Wait outside the submission gate; recheck capacity atomically before POST."""
+        deadline = time.monotonic() + self.poll_timeout
+        while True:
+            with SubmissionGate(self.state_root):
+                if self._stop_signals.exists():
+                    self._post_prepared(request, paths, progress)
+                if self.simulation_slots()["available"] > 0:
+                    self._post_prepared(request, paths, progress)
+                    return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PlatformError("simulation slot wait timed out; no simulation posted")
+            time.sleep(min(1.0, remaining))
 
     def _post_prepared(self, request, paths, progress):
         """Start a proven-unsubmitted request while holding the submission gate."""
