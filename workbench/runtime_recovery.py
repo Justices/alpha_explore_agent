@@ -22,8 +22,9 @@ def inspect_local_platform_evidence(root, *, max_files=20000, max_refs=20):
         nonlocal complete
         complete = False
 
-    for base in (root / "runs", root / "state" / "research_v1_1"):
-        if base.is_symlink() or base.parent.is_symlink():
+    for base in (root / "runs", root / "state" / "research_v1_1",
+                 root / "state" / "platform" / "cases"):
+        if any(path.is_symlink() for path in (base, base.parent, base.parent.parent)):
             complete = False
             continue
         if not base.exists():
@@ -42,6 +43,25 @@ def inspect_local_platform_evidence(root, *, max_files=20000, max_refs=20):
                 if examined > max_files:
                     complete = False
                     break
+                if name.endswith(".post_started.json"):
+                    marker_path = folder / name
+                    progress_path = marker_path.with_suffix("").with_suffix(".progress.json")
+                    try:
+                        if any(path.is_symlink() or not path.is_file()
+                               or path.stat().st_size > 8 * 1024 * 1024
+                               for path in (marker_path, progress_path)):
+                            raise ValueError("unsafe runner evidence")
+                        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+                        progress = json.loads(progress_path.read_text(encoding="utf-8"))
+                        if (not isinstance(marker, dict) or not isinstance(progress, dict)
+                                or progress.get("status") != "COMPLETE"
+                                or not marker.get("request_sha256")
+                                or progress.get("request_sha256") != marker["request_sha256"]):
+                            raise ValueError("runner outcome not proven complete")
+                    except (OSError, ValueError, UnicodeError):
+                        pending.append({"ref": str(marker_path.relative_to(root)),
+                                        "status": "RUNNER_POST_UNRESOLVED"})
+                    continue
                 if not (name == "simulation_intent.json"
                         or name.endswith("_simulation_intent.json")
                         or (name.startswith("probe_") and name.endswith("_intent.json"))):
