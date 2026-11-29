@@ -434,6 +434,7 @@ def run_bounded_iterations(state_root, *, workflow, objective, scope,
         previous_failure = failure_signature
         if repeated_failure_count >= 1:
             stop_reason = "no_progress_repeated_failure_signature"
+            terminal_status = "PARTIAL"
             break
     else:
         stop_reason = "iteration_budget_exhausted"
@@ -442,7 +443,10 @@ def run_bounded_iterations(state_root, *, workflow, objective, scope,
         stop_reason, terminal_status = "user_stop_requested", "STOPPED"
     record = ledger.finish(terminal_status, stop_reason)
     return {
-        **(results[-1] if results else {}),
+        **(results[-1] if results else {"status": "USER_STOPPED",
+                                         "simulation_invoked": False,
+                                         "alpha_submission_invoked": False}),
+        "iteration_status": record["status"],
         "iteration_session_id": session_id,
         "iteration_ref": str(ledger.path),
         "iterations_completed": len(results),
