@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 _PENDING = {"SUBMITTING", "POSTING", "OUTCOME_UNKNOWN", "RESPONSE_RECEIVED"}
+_KNOWN = _PENDING | {"READ_BACK", "PREPARED", "STOPPED_BEFORE_SUBMISSION"}
 
 
 def inspect_local_platform_evidence(root, *, max_files=20000, max_refs=20):
@@ -51,7 +52,7 @@ def inspect_local_platform_evidence(root, *, max_files=20000, max_refs=20):
                         raise ValueError("unsafe intent")
                     data = json.loads(path.read_text(encoding="utf-8"))
                     status = data.get("status") if isinstance(data, dict) else None
-                    if not isinstance(status, str):
+                    if not isinstance(status, str) or status not in _KNOWN:
                         raise ValueError("invalid intent status")
                 except (OSError, ValueError, UnicodeError):
                     invalid += 1
