@@ -63,6 +63,7 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         self.connections = BoundedSemaphore(32)
         self.allocator = SlotAllocator(8)
         self._clients = set()
+        self._task_connections = set()
         self._clients_lock = Lock()
         self._closing = False
         # Initialize the namespace before serving concurrent readers.
@@ -71,6 +72,16 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
         namespace._account_namespace()
         self.executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="brain-global")
         super().__init__(("127.0.0.1", 0), ResearchConnection)
+
+    def claim_connection(self, task_id):
+        with self._clients_lock:
+            if task_id in self._task_connections or self._closing:
+                raise ValueError("duplicate or closing task connection")
+            self._task_connections.add(task_id)
+
+    def release_connection(self, task_id):
+        with self._clients_lock:
+            self._task_connections.discard(task_id)
 
     def capacity_snapshot(self):
         runtime = PlatformRuntime(self.state_root, client=SharedClient(self.client))
@@ -187,9 +198,11 @@ class ResearchConnection(socketserver.StreamRequestHandler):
             if mode == "regular":
                 if task_id is None:
                     raise ValueError("mutating connection requires isolated task")
-                self.server.allocator.acquire(task_id, slots, stopped=runtime._stop_signals.exists)
-                allocation = task_id
+                if self.server.allocator.snapshot()["allocations"].get(task_id) != slots:
+                    raise ValueError("task has no active slot reservation")
                 runtime._slot_allocation = slots
+                self.server.claim_connection(task_id)
+                allocation = task_id
             runtime._simulation_executor = self.server.executor
             runtime._owns_executor = False
             self.request.settimeout(None)
@@ -232,7 +245,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     runtime.close()
             finally:
                 if allocation is not None:
-                    self.server.allocator.release(allocation)
+                    self.server.release_connection(allocation)
 
 
 @contextmanager

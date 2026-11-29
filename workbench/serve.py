@@ -1009,7 +1009,9 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                     if parallel is None or not isinstance(request, dict):
                         raise ValueError("并行任务模式未启用")
                     action, task_id = request.get("action"), request.get("task_id")
-                    if action == "stop" and set(request) == {"action", "task_id"}:
+                    if action == "resume-queue" and set(request) == {"action"}:
+                        result = parallel.resume_queue()
+                    elif action == "stop" and set(request) == {"action", "task_id"}:
                         result = parallel.stop(task_id)
                     elif action == "recover" and set(request) == {"action", "task_id", "workflow", "target"}:
                         result = parallel.recover(task_id, request["target"], request["workflow"])
@@ -1297,6 +1299,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                 return
             self.respond(200, "application/json; charset=utf-8", payload)
 
+    Handler.parallel_manager = parallel
     return Handler
 
 
@@ -1341,6 +1344,9 @@ if __name__ == "__main__":
                     server.serve_forever()
                 except KeyboardInterrupt:
                     pass
+                finally:
+                    if server.RequestHandlerClass.parallel_manager is not None:
+                        server.RequestHandlerClass.parallel_manager.close()
     except (WriterLockError, OSError, ValueError) as exc:
         detail = str(exc) if type(exc) is ValueError else type(exc).__name__
         print(f"工作台无法启动：{detail}；请检查端口、状态目录、研究配置及已有服务进程",

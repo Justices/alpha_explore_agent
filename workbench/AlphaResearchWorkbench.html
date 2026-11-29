@@ -1384,6 +1384,7 @@ async function refreshParallelTasks(){
   const title=document.createElement("strong");
   title.textContent="并行研究 · 分配 "+data.scheduler.reserved+"/8 · 平台在途 "+data.platform.pending+"/8";
   panel.append(title);
+  if(data.queue_paused){const resume=document.createElement("button");resume.textContent="恢复未启动任务队列";resume.onclick=()=>parallelTaskAction({action:"resume-queue"});panel.append(resume);}
   const list=document.createElement("div");
   panel.append(list);
   for(const row of data.items){
@@ -1393,7 +1394,7 @@ async function refreshParallelTasks(){
    label.textContent=row.workflow+" · "+row.task_id.slice(0,8)+" · "+row.status+
     " · 槽位 "+row.reserved_slots+"/"+row.slots+" · 在途 "+row.pending_simulations;
    card.append(label);
-   if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位";card.append(wait);}
+   if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位 · 队列 "+(row.queue_position??"—");card.append(wait);}
    if(row.outcome){const outcome=document.createElement("div");outcome.textContent=row.outcome.result_status||row.outcome.status;card.append(outcome);}
    const link=document.createElement("a");
    link.href="/api/tasks/"+row.task_id+"/status";link.target="_blank";link.rel="noopener";link.textContent="研究状态 / 候选记录";

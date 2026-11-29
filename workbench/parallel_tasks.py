@@ -4,6 +4,7 @@ The parent never executes a simulation and never replays an interrupted launch.
 Every task owns its configuration, registry snapshot, research records, and
 agent lock; the BRAIN service owns the shared account and POST ledger.
 """
+from collections import deque
 from datetime import datetime, timezone
 import json
 import os
@@ -41,6 +42,35 @@ class ParallelTasks:
         self.project = Path(project)
         self.lock = RLock()
         self.threads = {}
+        self.pending = deque()
+        self.closed = False
+        self.queue_paused = False
+        self._restore_waiting()
+
+    def _restore_waiting(self):
+        directory = self.root / "state" / TASKS_DIR
+        if directory.is_symlink():
+            raise ValueError("任务目录不能是符号链接")
+        if not directory.exists():
+            return
+        rows = []
+        for item in directory.iterdir():
+            if not re.fullmatch(r"[0-9a-f]{32}", item.name) or not (item / "task.json").is_file():
+                continue
+            row = self._load(item.name)
+            if row["status"] == "queued":
+                workspace = self._workspace(item.name)
+                manifest, receipt, lease = lifecycle_paths(self._log_dir(workspace), row["launch_id"])
+                with SingleWriterLock(lease):
+                    saved = json.loads(manifest.read_text(encoding="utf-8"))
+                    if saved.get("status") == "queued" and read_receipt(receipt, row["launch_id"]) is None:
+                        rows.append(row)
+                    else:
+                        row["status"] = "execution_unknown"
+                        self._save(row)
+        self.pending.extend(row["task_id"] for row in sorted(rows, key=lambda x: (x.get("queued_at", x["created_at"]), x["task_id"])))
+        # Restart is not authorization to run model calls; explicitly resume queue.
+        self.queue_paused = bool(rows)
 
     def _workspace(self, task_id):
         return task_workspace(self.root, task_id)
@@ -76,7 +106,7 @@ class ParallelTasks:
             return row
         task_id = row["task_id"]
         active = self.threads.get(task_id)
-        if active and active.is_alive():
+        if task_id in self.pending or (active and active.is_alive()):
             return row
         workspace = self._workspace(task_id)
         _, receipt, lease = lifecycle_paths(self._log_dir(workspace), row["launch_id"])
@@ -105,6 +135,7 @@ class ParallelTasks:
 
     def snapshot(self):
         with self.lock:
+            self._dispatch()
             tasks = self.root / "state" / TASKS_DIR
             rows = []
             if tasks.is_symlink():
@@ -124,8 +155,9 @@ class ParallelTasks:
                 row["reserved_slots"] = allocation["allocations"].get(task_id, 0)
                 if row["status"] in {"queued", "running", "recovering"}:
                     row["scheduler_state"] = ("admitted" if row["reserved_slots"] else "waiting")
+                row["queue_position"] = (list(self.pending).index(task_id) + 1 if task_id in self.pending else None)
                 row["pending_simulations"] = pending["by_task"].get(task_id, 0)
-            return {"enabled": True, "scheduler": allocation, "platform": pending,
+            return {"enabled": True, "queue_paused": self.queue_paused, "scheduler": allocation, "platform": pending,
                     "items": sorted(rows, key=lambda row: row["created_at"], reverse=True)}
 
     def start(self, workflow, command, selection, slots):
@@ -161,24 +193,73 @@ class ParallelTasks:
         log_dir.mkdir(parents=True, exist_ok=True)
         manifest, _, _ = lifecycle_paths(log_dir, launch_id)
         atomic_write_json(manifest, {"schema_version": 1, "launch_id": launch_id,
-                                    "lifecycle_protocol": PROTOCOL, "status": "running",
+                                    "lifecycle_protocol": PROTOCOL, "status": "queued",
                                     "workflow": workflow, "args": list(command),
                                     "started_at": now(), "updated_at": now()})
-        row.update(launch_id=launch_id, active_workflow=workflow, status="queued",
-                   stop_requested=False, local_exit_verified=False,
-                   runtime_id=self.runtime.runtime_id)
+        row.update(launch_id=launch_id, active_workflow=workflow, active_args=list(command),
+                   status="queued", queued_at=now(), stop_requested=False, local_exit_verified=False)
         row.pop("old_process_may_be_running", None)
+        row.pop("runtime_id", None)
         self._save(row)
-        thread = Thread(target=self._run, args=(dict(row), list(command)),
-                        name="research-" + task_id[:8], daemon=True)
-        self.threads[task_id] = thread
-        try:
-            thread.start()
-        except RuntimeError:
-            row["status"] = "execution_unknown"
-            self._save(row)
-            raise
-        return row
+        self.pending.append(task_id)
+        self._dispatch()
+        return self._load(task_id)
+
+    def _dispatch(self):
+        """Full allocation before child launch; waiting tasks occupy no process."""
+        if self.closed or self.queue_paused or self.runtime.closing.is_set():
+            return
+        global_stop = self.root / "state" / "stop.flag"
+        if global_stop.exists() or global_stop.is_symlink():
+            return
+        while self.pending:
+            task_id = self.pending[0]
+            row = self._load(task_id)
+            if row["status"] != "queued":
+                self.pending.popleft()
+                continue
+            if self.runtime.allocator.snapshot()["reserved"] + row["slots"] > 8:
+                return
+            from alpha_research.integrations.brain.scheduler import SlotAdmissionError
+            try:
+                self.runtime.allocator.acquire(task_id, row["slots"], timeout=0,
+                    stopped=lambda: self.runtime.closing.is_set() or self._stop(task_id).exists())
+            except SlotAdmissionError:
+                return
+            try:
+                workspace = self._workspace(task_id)
+                manifest, _, lease = lifecycle_paths(self._log_dir(workspace), row["launch_id"])
+                with SingleWriterLock(lease):
+                    launch = json.loads(manifest.read_text(encoding="utf-8"))
+                    if launch.get("status") != "queued":
+                        raise ValueError("等待任务启动清单不一致")
+                    row.update(status="running", runtime_id=self.runtime.runtime_id)
+                    self._save(row)
+                    atomic_write_json(manifest, {**launch, "status": "running",
+                                                 "runtime_id": self.runtime.runtime_id})
+                self.pending.popleft()
+                thread = Thread(target=self._run, args=(dict(row), list(row["active_args"])),
+                                name="research-" + task_id[:8], daemon=True)
+                self.threads[task_id] = thread
+                thread.start()
+            except Exception:
+                self.threads.pop(task_id, None)
+                self.runtime.allocator.release(task_id)
+                if self.pending and self.pending[0] == task_id:
+                    self.pending.popleft()
+                row["status"] = "execution_unknown"
+                self._save(row)
+                raise
+
+    def resume_queue(self):
+        with self.lock:
+            self.queue_paused = False
+            self._dispatch()
+            return {"queue_paused": self.queue_paused}
+
+    def close(self):
+        with self.lock:
+            self.closed = True
 
     def _run(self, row, command):
         task_id = row["task_id"]
@@ -205,10 +286,6 @@ class ParallelTasks:
         # by the shared service. Model API credentials remain in its environment.
         env.pop("BRAIN_CREDENTIALS_FILE", None)
         try:
-            with self.lock:
-                latest = self._load(task_id)
-                latest["status"] = "running"
-                self._save(latest)
             subprocess.run(argv, cwd=self.project, env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            **({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -230,6 +307,8 @@ class ParallelTasks:
                     self._save(latest)
                 finally:
                     self.threads.pop(task_id, None)
+                    self.runtime.allocator.release(task_id)
+                    self._dispatch()
 
     def stop(self, task_id):
         with self.lock:
@@ -238,7 +317,12 @@ class ParallelTasks:
                 raise ValueError("任务已退出")
             update_stop_flag(self._stop(task_id), True)
             row["stop_requested"] = True
+            if task_id in self.pending:
+                self.pending.remove(task_id)
+                row["status"] = "cancelled"
+                row["local_exit_verified"] = True
             self._save(row)
+            self._dispatch()
             return row
 
     def recover(self, task_id, target, workflow):
