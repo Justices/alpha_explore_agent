@@ -327,6 +327,21 @@ class TestConfiguredModelClient(unittest.TestCase):
                                       .glob("*.record.json"))), 1)
 
 
+    def test_sdk_http_error_preserves_status_without_remote_message(self):
+        error = RuntimeError("private provider response")
+        error.status_code = 401
+        calls = []
+        client = ConfiguredModelClient({
+            "provider": "openai_sdk",
+            "base_url": "https://model.example/v1",
+            "model": "remote-model", "api_key_env": "RESEARCH_KEY",
+        }, sdk_factory=offline_sdk("{}", calls, error=error),
+            environ={"RESEARCH_KEY": "fixture"})
+        with self.assertRaisesRegex(ModelError, r"HTTP 401") as caught:
+            client.complete_json("select_scope", {})
+        self.assertNotIn("private provider response", str(caught.exception))
+        self.assertEqual(len(calls), 1)
+
     def test_real_provider_timeout_does_not_implicitly_retry_on_recovery(self):
         with tempfile.TemporaryDirectory() as root:
             batch = Path(root) / "batch"
