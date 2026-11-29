@@ -593,8 +593,12 @@ def inspect_child_lifecycle(log_dir, item):
     message = ("本地 Agent 已退出，但研究结果未得到验证；请核对平台回执后确认。"
                if state == "EXIT_VERIFIED" else
                "旧 Agent 子进程状态或退出结果未核实；新任务已阻断，请核对进程及平台回执。")
+    if row:
+        item = {**item, "child_pid": row["pid"], "child_started_at": row["started_at"]}
     if platform["platform_state"] == "LOCAL_PENDING_INTENTS":
         message = "本地 Agent 已退出，但状态目录存在待核对的 Simulation Intent；请先核对平台。"
+    elif platform.get("platform_scan_complete") is False:
+        message = "本地 Agent 已退出，但本地 Simulation 证据扫描不完整；请核对后确认。"
     return {**item, "status": "execution_unknown", "process_state": state,
             **platform, "execution_unknown": True,
             "recovery_required": True, "recovery_message": message}
