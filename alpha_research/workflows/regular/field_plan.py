@@ -14,6 +14,7 @@ from alpha_research.workflows.regular.errors import ResearchError, BatchRecovery
 from alpha_research.integrations.model_errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
+from alpha_research.workflows.regular.field_pipeline import StreamingFieldPipeline
 
 
 def _emit(execution_context, event_type, **payload):
@@ -40,110 +41,130 @@ class FieldPlanWorkflow:
         screened = set(core_fields)
         vector_adapters = sorted(name for name in operators if name.startswith("vec_"))
         variants, validation, failures = [], {}, []
-        for start in range(0, len(core_fields), 8):
-            targets = core_fields[start:start + 8]
-            feedback = {}
-            for attempt in range(2):
-                if self.agent.stop_flag and self.agent.stop_flag.exists():
-                    raise ResearchError("stopped before the field plan was completed")
-                request = {
-                    "objective": context["objective"], "scope": context["scope"],
-                    "simulation_settings": settings, "dataset_id": dataset_id,
-                    "dataset_description": description, "target_field_ids": targets,
-                    "fields": _field_summaries([field_rows[field_id] for field_id in targets]),
-                    "vector_field_ids": [field_id for field_id in targets
-                                         if catalog[field_id]["type"] == "VECTOR"],
-                    "vector_adapters": vector_adapters,
-                    "operator_catalog": operator_catalog,
-                    "prior_expressions": sorted(seen),
-                }
-                if feedback:
-                    request["validation_feedback"] = [
-                        error for errors in feedback.values() for error in errors]
-                if context.get("prior_research"):
-                    request["prior_campaign_findings"] = context["prior_research"]
-                try:
-                    response = self.agent._decide("construct_field_expressions", request, batch_dir=batch_dir)
-                    _emit(execution_context, "regular.field_expression_proposal_generated",
-                          research_id=self.agent.recorder.research_id,
-                          dataset_id=dataset_id, batch_ref=str(batch_dir),
-                          target_field_ids=targets, attempt=attempt + 1,
-                          model_session_id=self.agent.recorder.session_id,
-                          model_call_id=self.agent.recorder.call_id,
-                          proposal_sha256=hashlib.sha256(json.dumps(
-                              response, ensure_ascii=False, sort_keys=True,
-                              separators=(",", ":")).encode("utf-8")).hexdigest())
-                    rows = response.get("fields") if isinstance(response, dict) else None
-                    if not isinstance(rows, list):
-                        raise ResearchError("field construction must return a fields list")
-                except (ModelError, ModelBudgetError):
-                    raise
-                except Exception as exc:
+        # Orchestrated pilot/recovery still uses its approved single-target
+        # contract. Ordinary live Gateway research uses the streaming path.
+        pipeline = (StreamingFieldPipeline(self.agent, batch_dir, context)
+                    if execution_context is None and
+                    getattr(self.agent.gateway, "supports_deferred_simulations", False) is True
+                    else None)
+        try:
+            for start in range(0, len(core_fields), 8):
+                targets = core_fields[start:start + 8]
+                feedback = {}
+                for attempt in range(2):
+                    if self.agent.stop_flag and self.agent.stop_flag.exists():
+                        raise ResearchError("stopped before the field plan was completed")
+                    request = {
+                        "objective": context["objective"], "scope": context["scope"],
+                        "simulation_settings": settings, "dataset_id": dataset_id,
+                        "dataset_description": description, "target_field_ids": targets,
+                        "fields": _field_summaries([field_rows[field_id] for field_id in targets]),
+                        "vector_field_ids": [field_id for field_id in targets
+                                             if catalog[field_id]["type"] == "VECTOR"],
+                        "vector_adapters": vector_adapters,
+                        "operator_catalog": operator_catalog,
+                        "prior_expressions": sorted(seen),
+                    }
+                    if feedback:
+                        request["validation_feedback"] = [
+                            error for errors in feedback.values() for error in errors]
+                    if context.get("prior_research"):
+                        request["prior_campaign_findings"] = context["prior_research"]
+                    try:
+                        response = self.agent._decide("construct_field_expressions", request, batch_dir=batch_dir)
+                        _emit(execution_context, "regular.field_expression_proposal_generated",
+                              research_id=self.agent.recorder.research_id,
+                              dataset_id=dataset_id, batch_ref=str(batch_dir),
+                              target_field_ids=targets, attempt=attempt + 1,
+                              model_session_id=self.agent.recorder.session_id,
+                              model_call_id=self.agent.recorder.call_id,
+                              proposal_sha256=hashlib.sha256(json.dumps(
+                                  response, ensure_ascii=False, sort_keys=True,
+                                  separators=(",", ":")).encode("utf-8")).hexdigest())
+                        rows = response.get("fields") if isinstance(response, dict) else None
+                        if not isinstance(rows, list):
+                            raise ResearchError("field construction must return a fields list")
+                    except (ModelError, ModelBudgetError):
+                        raise
+                    except Exception as exc:
+                        for field_id in targets:
+                            originals = feedback.get(field_id) or [{"field_id": field_id}]
+                            failures.extend({**row, "repair_error": str(exc)} if attempt else
+                                            {**row, "reason": str(exc)} for row in originals)
+                        break
+                    rejected = {}
                     for field_id in targets:
-                        originals = feedback.get(field_id) or [{"field_id": field_id}]
-                        failures.extend({**row, "repair_error": str(exc)} if attempt else
-                                        {**row, "reason": str(exc)} for row in originals)
-                    break
-                rejected = {}
-                for field_id in targets:
-                    proposals = [row for row in rows if isinstance(row, dict)
-                                 and row.get("field_id") == field_id]
-                    if len(proposals) != 1:
-                        failures.extend(feedback.get(field_id) or [
-                            {"field_id": field_id, "reason": "missing or repeated field proposal"}])
-                        continue
-                    proposed = proposals[0].get("variants")
-                    originals = feedback.get(field_id, [])
-                    limit = len(originals) if attempt else 3
-                    if not isinstance(proposed, list) or not 1 <= len(proposed) <= limit:
-                        reason = proposals[0].get("unresolved_reason") or f"expected one to {limit} variants"
-                        if not attempt and proposed == [] and (
-                                catalog[field_id]["type"] != "VECTOR" or vector_adapters):
-                            rejected[field_id] = [{"field_id": field_id, "expression": None,
-                                                   "reason": reason}]
-                        else:
-                            failures.extend([{**row, "repair_error": reason} for row in originals]
-                                            or [{"field_id": field_id, "reason": reason}])
-                        continue
-                    for variant in proposed:
-                        if not isinstance(variant, dict):
-                            variant = {}
-                        expression = variant.get("expression")
-                        reason = variant.get("reason")
-                        research = variant.get("research")
-                        failure = None
-                        if (not isinstance(expression, str) or not expression.strip()
-                                or not isinstance(reason, str) or not reason.strip()
-                                or not self.agent._has_complete_runner_research(research)):
-                            failure = "missing expression or per-variant research"
-                        elif expression in seen:
-                            failure = "duplicate or previously tested expression"
-                        else:
-                            verdict = validate(expression, dataset_id, catalog, operators,
-                                               operator_definitions=operator_catalog)
-                            if verdict["verdict"] != "PASS":
-                                failure = verdict["errors"]
-                            elif field_id not in verdict["fields"] or set(verdict["fields"]) - screened:
-                                failure = "expression must reference its target and only screened fields"
-                        if failure:
-                            rejection = {"field_id": field_id, "expression": expression, "reason": failure}
-                            if not attempt:
-                                rejection.update(variant_reason=reason, research=research)
-                            rejected.setdefault(field_id, []).append(rejection)
+                        proposals = [row for row in rows if isinstance(row, dict)
+                                     and row.get("field_id") == field_id]
+                        if len(proposals) != 1:
+                            failures.extend(feedback.get(field_id) or [
+                                {"field_id": field_id, "reason": "missing or repeated field proposal"}])
                             continue
-                        seen.add(expression)
-                        validation[expression] = verdict
-                        variants.append({"field_id": field_id, "expression": expression,
-                                         "reason": reason, "research": research})
-                    failures.extend(originals[len(proposed):])
-                if attempt:
-                    failures.extend(error for errors in rejected.values() for error in errors)
-                elif rejected:
-                    feedback = rejected
-                    targets = list(feedback)
-                    write_progress(f"{dataset_id} · 正在反馈未生成或未通过校验的表达式")
-                else:
-                    break
+                        proposed = proposals[0].get("variants")
+                        originals = feedback.get(field_id, [])
+                        limit = len(originals) if attempt else 3
+                        if not isinstance(proposed, list) or not 1 <= len(proposed) <= limit:
+                            reason = proposals[0].get("unresolved_reason") or f"expected one to {limit} variants"
+                            if not attempt and proposed == [] and (
+                                    catalog[field_id]["type"] != "VECTOR" or vector_adapters):
+                                rejected[field_id] = [{"field_id": field_id, "expression": None,
+                                                       "reason": reason}]
+                            else:
+                                failures.extend([{**row, "repair_error": reason} for row in originals]
+                                                or [{"field_id": field_id, "reason": reason}])
+                            continue
+                        for variant in proposed:
+                            if not isinstance(variant, dict):
+                                variant = {}
+                            expression = variant.get("expression")
+                            reason = variant.get("reason")
+                            research = variant.get("research")
+                            failure = None
+                            if (not isinstance(expression, str) or not expression.strip()
+                                    or not isinstance(reason, str) or not reason.strip()
+                                    or not self.agent._has_complete_runner_research(research)):
+                                failure = "missing expression or per-variant research"
+                            elif expression in seen:
+                                failure = "duplicate or previously tested expression"
+                            else:
+                                verdict = validate(expression, dataset_id, catalog, operators,
+                                                   operator_definitions=operator_catalog)
+                                if verdict["verdict"] != "PASS":
+                                    failure = verdict["errors"]
+                                elif field_id not in verdict["fields"] or set(verdict["fields"]) - screened:
+                                    failure = "expression must reference its target and only screened fields"
+                            if failure:
+                                rejection = {"field_id": field_id, "expression": expression, "reason": failure}
+                                if not attempt:
+                                    rejection.update(variant_reason=reason, research=research)
+                                rejected.setdefault(field_id, []).append(rejection)
+                                continue
+                            seen.add(expression)
+                            validation[expression] = verdict
+                            variants.append({"field_id": field_id, "expression": expression,
+                                             "reason": reason, "research": research})
+                        failures.extend(originals[len(proposed):])
+                    if attempt:
+                        failures.extend(error for errors in rejected.values() for error in errors)
+                    elif rejected:
+                        feedback = rejected
+                        targets = list(feedback)
+                        write_progress(f"{dataset_id} · 正在反馈未生成或未通过校验的表达式")
+                    else:
+                        break
+                if pipeline is not None:
+                    pipeline.publish(target_fields=core_fields, variants=variants,
+                                     validation=validation, failures=failures)
+            if pipeline is not None:
+                pipeline.publish(target_fields=core_fields, variants=variants,
+                                 validation=validation, failures=failures, final=True)
+        finally:
+            if pipeline is not None:
+                # Drain only already submitted work, including on model
+                # failure or stop. Never dispatch another group from finally.
+                pipeline.drain()
+        if pipeline is not None:
+            return self.execute(batch_dir, context)
         plan = {"schema_version": 1, "dataset_id": dataset_id, "simulation_settings": settings,
                 "target_field_ids": core_fields, "variants": variants,
                 "validation": validation, "field_failures": failures}
@@ -167,6 +188,10 @@ class FieldPlanWorkflow:
         plan_path = batch_dir / "field_research_plan.json"
         plan_bytes = plan_path.read_bytes()
         plan = json.loads(plan_bytes)
+        if plan.get("schema_version") == 2:
+            if execution_context is not None:
+                raise BatchRecoveryRequired("streaming recovery requires ordinary Campaign resume")
+            return StreamingFieldPipeline(self.agent, batch_dir, context).recover_and_qualify(plan)
         digest = hashlib.sha256(plan_bytes).hexdigest()
         _emit(execution_context, "regular.field_plan_execution_started",
               research_id=context.get("research_id"), dataset_id=context.get("dataset_id"),
