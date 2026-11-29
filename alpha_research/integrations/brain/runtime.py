@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import re
 import time
+from threading import RLock
+from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -57,6 +59,9 @@ class WorldQuantClient:
                 raise PlatformError("BRAIN credentials input is invalid")
             self._credentials = credentials["username"], credentials["password"]
         self.session = session or requests.Session()
+        # requests.Session contains mutable cookies and authentication state.
+        # One client owns it; serialize HTTP calls, not remote simulation waits.
+        self._session_lock = RLock()
         self.authenticated = False
 
     def _url(self, path):
@@ -108,28 +113,35 @@ class WorldQuantClient:
         return self._account if self._account is not None else self._auth()[0]
 
     def request(self, method, path, *, params=None, json=None):
+        with self._session_lock:
+            return self._request_locked(method, path, params=params, json=json)
+
+    def _request_locked(self, method, path, *, params=None, json=None):
         if not self.authenticated:
             self._login()
         url = self._url(path)
         try:
             response = self.session.request(method, url, params=params, json=json, timeout=40,
                                             allow_redirects=False)
-            if response.status_code == 401 and method in {"GET", "OPTIONS"}:
+            if response.status_code == 401:
                 self.authenticated = False
-                self._login()
-                response = self.session.request(method, url, params=params, json=json, timeout=40,
-                                                allow_redirects=False)
+                if method in {"GET", "OPTIONS"}:
+                    self._login()
+                    response = self.session.request(method, url, params=params, json=json, timeout=40,
+                                                    allow_redirects=False)
         except requests.RequestException as exc:
             raise PlatformError(f"platform request failed: {type(exc).__name__}") from exc
         return response
 
     def close(self):
-        self.session.close()
+        with self._session_lock:
+            self.session.close()
 
 
 class PlatformRuntime:
     """The agent's own platform adapter; it does not load other repositories."""
     BATCH_LIMIT = 8
+    SLOT_LIMIT = 8
     CATALOG_MAX_AGE = timedelta(days=7)
     ALPHA_HISTORY_CAP = 1000
 
@@ -146,9 +158,80 @@ class PlatformRuntime:
         self._prefilter_cache = {}
         self._snapshot_root = CATALOG_SNAPSHOT_ROOT
         self._account_namespaces = {}
+        self._simulation_executor = None
+        self._simulation_jobs = {}
 
     def close(self):
+        if self._simulation_executor is not None:
+            self._simulation_executor.shutdown(wait=True)
         self.client.close()
+
+    def simulation_slots(self):
+        """Count durable pending POST markers for this account and state root.
+
+        Unknown outcomes keep their slots. A process exit is not a release.
+        """
+        account = self._account_namespace()
+        pending = 0
+        for marker_path in (self.root / "cases").glob("*/sessions/*/batches/*.post_started.json"):
+            marker = self._load(marker_path)
+            if not isinstance(marker, dict):
+                raise PlatformError("pending simulation marker is unreadable")
+            if marker.get("account_namespace") not in (None, account):
+                continue
+            progress = read_json(marker_path.with_suffix("").with_suffix(".progress.json"))
+            if (isinstance(progress, dict) and progress.get("status") == "COMPLETE"
+                    and progress.get("request_sha256") == marker.get("request_sha256")
+                    and marker.get("request_sha256")):
+                continue
+            pending += 1
+        return {"limit": self.SLOT_LIMIT, "pending": pending,
+                "available": max(0, self.SLOT_LIMIT - pending)}
+
+    def enqueue_regular_batch(self, params):
+        """Submit once and poll in a bounded worker with an explicit case identity."""
+        if len(self._simulation_jobs) >= self.SLOT_LIMIT:
+            raise PlatformError("collect a simulation job before enqueueing more")
+        return self._submit_regular_batch(params, canary=False, deferred=True)
+
+    def _enqueue_finish(self, request, paths, progress):
+        if self._simulation_executor is None:
+            self._simulation_executor = ThreadPoolExecutor(
+                max_workers=self.SLOT_LIMIT, thread_name_prefix="brain-simulation")
+        job_id = "/".join(request[key] for key in ("case_key", "run_id", "batch_id", "label"))
+        if job_id in self._simulation_jobs:
+            raise PlatformError("simulation job already exists")
+        # Isolate mutable case/audit state. HTTP authentication and the
+        # underlying connection pool are still owned by the same client.
+        worker = PlatformRuntime(self.state_root, client=self.client, poll_timeout=self.poll_timeout)
+        worker._snapshot_root = self._snapshot_root
+        worker.set_case(request["case_key"], request["run_id"])
+        future = self._simulation_executor.submit(worker._finish, request, paths, dict(progress))
+        self._simulation_jobs[job_id] = future
+        return {"status": "SUBMITTED", "job_id": job_id, "runner": self._metadata(paths)}
+
+    def collect_simulation_job(self, params):
+        """Collect whichever of the requested jobs finishes first; never repost."""
+        ids = params.get("job_ids")
+        if (not isinstance(ids, list) or not ids or len(ids) > self.SLOT_LIMIT
+                or any(not isinstance(key, str) or key not in self._simulation_jobs for key in ids)
+                or len(set(ids)) != len(ids)):
+            raise PlatformError("unknown or invalid simulation job selection")
+        timeout = params.get("wait_seconds", 0)
+        if type(timeout) not in (int, float) or not 0 <= timeout <= 30:
+            raise PlatformError("simulation collect wait must be between 0 and 30 seconds")
+        done, _ = wait([self._simulation_jobs[key] for key in ids],
+                       timeout=timeout, return_when=FIRST_COMPLETED)
+        if not done:
+            return {"status": "PENDING"}
+        job_id = next(key for key in ids if self._simulation_jobs[key] in done)
+        future = self._simulation_jobs.pop(job_id)
+        try:
+            result = future.result()
+        except Exception as exc:
+            return {"status": "UNRESOLVED", "job_id": job_id,
+                    "error_type": type(exc).__name__}
+        return {"status": "COMPLETE", "job_id": job_id, "result": result}
 
     def set_case(self, case_key, run_id=None):
         case_key = _component(case_key, "case key")
@@ -588,7 +671,7 @@ class PlatformRuntime:
             raise PlatformError("canary requires exactly one variant and explicit settings")
         return self._submit_regular_batch({**params, "label": "production"}, canary=True)
 
-    def _submit_regular_batch(self, params, *, canary):
+    def _submit_regular_batch(self, params, *, canary, deferred=False):
         paths = self._batch_paths(params.get("batch_id"), params.get("label"))
         request = {"case_key": self.case_key, "run_id": self.run_id,
                    "batch_id": params.get("batch_id"), "label": params.get("label"),
@@ -630,6 +713,8 @@ class PlatformRuntime:
                             "request_sha256": hashlib.sha256(paths["request"].read_bytes()).hexdigest(),
                             "receipt_sha256": hashlib.sha256(paths["receipt"].read_bytes()).hexdigest()}
                 self._post_prepared(request, paths, progress)
+            if deferred:
+                return self._enqueue_finish(request, paths, progress)
             return self._finish(request, paths, progress)
         except Exception as exc:
             if isinstance(exc, PlatformError):
@@ -737,6 +822,8 @@ class PlatformRuntime:
         account = self._account_namespace()
         submission_keys = {submission_key(payload) for payload in payloads}
         self._assert_no_pending_submission(submission_keys, account)
+        if self.simulation_slots()["available"] == 0:
+            raise PlatformError("all eight simulation slots are occupied; reconcile or wait for a slot")
         atomic_write_json(paths["post_started"], {"request_sha256": progress["request_sha256"],
                                                   "receipt_sha256": progress["receipt_sha256"],
                                                   "account_namespace": account,
@@ -1514,6 +1601,12 @@ class PlatformRuntime:
             return self._settings_schema()
         if command == "get_dataset_details":
             return self._json(self._request("GET", "/data-sets/" + _component(params.get("dataset_id"), "Dataset ID")))
+        if command == "simulation_slots":
+            return self.simulation_slots()
+        if command == "enqueue_regular_batch":
+            return self.enqueue_regular_batch(params)
+        if command == "collect_simulation_job":
+            return self.collect_simulation_job(params)
         if command == "simulate_batch":
             return self.run_simulation_batch(params)
         if command == "simulate_canary_once":
