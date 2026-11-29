@@ -23,6 +23,7 @@ from alpha_research.state.records import ResearchRecordStore
 from alpha_research.progress import write_progress
 from alpha_research.integrations.model_errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
 
 
 def _now():
@@ -397,7 +398,7 @@ def _record_attempt_failure(state, reason, batch_ref=None):
         "item_index": state["active_item"], "attempt": used["batches"] + 1,
         "started_at": state.pop("active_started_at", None),
         "reason": reason, "recorded_at": _now()}
-    if isinstance(batch_ref, Path):
+    if isinstance(batch_ref, (str, Path)) and str(batch_ref):
         failure["batch_ref"] = str(batch_ref)
     state.setdefault("failures", []).append(failure)
     used["batches"] += 1
@@ -550,10 +551,11 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
             try:
                 resume_batch = _reconcile_active(agent, state, recovery_batch)
             except ValueError as exc:
-                if recovery_batch is not None or (execution_context and state["budget"]["limits"]["batches"] == 1):
-                    raise
-                _record_attempt_failure(state, str(exc))
-                write_progress("先前批次需要单独恢复，继续处理剩余预算")
+                state["status"] = "unresolved"
+                state["error"] = str(exc)
+                _checkpoint_campaign(state, state_root, path)
+                write_progress("先前批次状态未核实，暂停 Campaign，禁止跳过或重发")
+                raise
             _checkpoint_campaign(state, state_root, path)
         if recovery_batch is not None and resume_batch is None:
             if not any(Path(entry["batch_dir"]).resolve() == recovery_batch
@@ -715,7 +717,7 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                 saved = read_json(directory / "review.json", default={})
                 reviews[dataset_id] = {
                     **saved, "status": saved.get("status", "attribution_pending"),
-                    "error": str(exc)}
+                    "error_type": type(exc).__name__, "error": str(exc)}
                 emit_event("regular.dataset_review_blocked", {
                     "campaign_id": campaign_id, "dataset_id": dataset_id,
                     "exception_type": type(exc).__name__,
@@ -723,9 +725,18 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                 })
                 write_progress(f"{dataset_id} · 数据集收尾待恢复 · {type(exc).__name__} · {exc}")
             _checkpoint_campaign(state, state_root, path)
+            if (reviews[dataset_id].get("status") in {"optimization_pending", "optimization_prepared"}
+                    or reviews[dataset_id].get("error_type") in {"ModelError", "ModelBudgetError"}):
+                state["status"] = "unresolved"
+                state["error"] = "Dataset review requires recovery before new research"
+                _checkpoint_campaign(state, state_root, path)
+                write_progress(f"{dataset_id} · 数据集收尾待恢复，Campaign 已暂停")
+                return False
+        return True
 
     while state["budget"]["used"]["batches"] < attempt_limit:
-        finish_ready_datasets()
+        if resume_batch is None and finish_ready_datasets() is False:
+            break
         if agent.stop_flag and agent.stop_flag.exists():
             state["status"] = "user_stopped"
             break
@@ -810,8 +821,20 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
             if agent.stop_flag and agent.stop_flag.exists():
                 state["status"] = "user_stopped"
                 break
+            batch_ref = resume_batch or getattr(getattr(agent, "recorder", None), "batch_dir", None)
+            # Preserve the active item and its reservation if any execution
+            # evidence exists. Never spend another batch to hide an unknown POST.
+            evidence_present = (isinstance(batch_ref, (str, Path)) and Path(batch_ref).is_dir()
+                                and not is_pre_submission_draft(Path(batch_ref)))
+            if isinstance(exc, BatchRecoveryRequired) or evidence_present or resume_batch is not None:
+                state["status"] = "unresolved"
+                state["error"] = "active batch requires recovery: " + type(exc).__name__
+                _checkpoint_campaign(state, state_root, path)
+                write_progress("当前批次含执行证据，Campaign 已暂停，需先恢复")
+                if execution_context and attempt_limit == 1:
+                    raise
+                break
             if not (execution_context and attempt_limit == 1):
-                batch_ref = resume_batch or getattr(getattr(agent, "recorder", None), "batch_dir", None)
                 _record_attempt_failure(state, str(exc), batch_ref)
                 resume_batch = None
                 _checkpoint_campaign(state, state_root, path)
@@ -822,7 +845,8 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                     "exception_type": type(exc).__name__,
                     "batch_ref": str(batch_ref) if batch_ref else None,
                 })
-                write_progress(f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}")
+                detail = f" · {str(exc)[:250]}" if isinstance(exc, ResearchError) else ""
+                write_progress(f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}{detail}")
                 # Model failures are not evidence that the next Dataset is bad.
                 # Pause rather than consuming the entire remaining Campaign;
                 # the attempted batch remains charged and its evidence intact.
@@ -866,8 +890,10 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
             "budget_used": state["budget"]["used"]["batches"],
         })
     else:
-        finish_ready_datasets()
-        if agent.stop_flag and agent.stop_flag.exists():
+        review_ready = finish_ready_datasets()
+        if review_ready is False:
+            state["status"] = "unresolved"
+        elif agent.stop_flag and agent.stop_flag.exists():
             state["status"] = "user_stopped"
         elif not state["completed"]:
             state["status"] = "unresolved"
