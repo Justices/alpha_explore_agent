@@ -306,6 +306,8 @@ def build_parser():
     campaign.add_argument("--delay", type=int)
     campaign.add_argument("--universe")
     campaign.add_argument("--max-batches", type=int, help="optional legacy attempt limit per Dataset")
+    campaign.add_argument("--simulation-slots", type=int, choices=range(1, 9),
+                          help="Regular field pipeline slot allocation (1–8; saved on resume)")
     campaign.add_argument("--ppa", action="store_true",
                           help="apply the optional PPA Profile")
     campaign.add_argument("--brain-credentials-stdin", action="store_true",
