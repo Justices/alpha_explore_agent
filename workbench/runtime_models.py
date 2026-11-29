@@ -3,8 +3,10 @@
 A browser selects registry IDs, never transport definitions, provider payloads,
 or credentials. No function here invokes a model or BRAIN endpoint.
 """
-import json
 from pathlib import Path
+
+from alpha_research.config import config_path, is_default_config_path, load_config
+from alpha_research.state.paths import expand_path
 
 from alpha_research.agents.readiness import inspect_live_model_roles
 from alpha_research.agents.governance import validate_policy
@@ -27,15 +29,28 @@ def _argument(agent_args, name):
 def registry_path(agent_args, root):
     configured = _argument(agent_args, "--registry")
     if configured:
-        return Path(configured).expanduser().resolve()
+        return expand_path(configured).absolute()
     override = Path(root) / "config" / "model_registry.json"
     return override if override.exists() else bundled_registry_path()
 
 
 def research_config_path(agent_args, root):
     configured = _argument(agent_args, "--config")
-    return (Path(configured).expanduser().resolve() if configured
-            else Path(root) / "config" / "nastu_quant.json")
+    return expand_path(configured).absolute() if configured else config_path(root)
+
+
+def initialize_research_config(agent_args, root):
+    """Use the CLI's canonical config contract, including default initialization.
+
+    Never create a missing custom config or overwrite invalid Scope data.
+    """
+    path = research_config_path(agent_args, root)
+    try:
+        return load_config(path, initialize=is_default_config_path(path, root))
+    except FileNotFoundError as exc:
+        raise ValueError("指定的研究配置文件不存在，请检查 --config 路径") from exc
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError("研究配置无法初始化或读取，请检查配置内容、路径及目录权限") from exc
 
 
 def listed_models(agent_args, root):
@@ -55,13 +70,7 @@ def checked_selection(payload, agent_args, root):
                    or not payload[role].strip()
                    for role in ("lead", "executor"))):
         raise ValueError("研究启动必须明确选择 Lead 与 Executor 模型")
-    configured_path = research_config_path(agent_args, root)
-    try:
-        config = json.loads(configured_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError("研究配置文件缺失或无效，请先配置 state-root/config") from exc
-    if not isinstance(config, dict):
-        raise ValueError("研究配置必须是 JSON 对象")
+    config = initialize_research_config(agent_args, root)
     # Do not let a browser launch a paid research campaign without a
     # configured per-research attempt/token budget.
     validate_policy(config.get("model_governance"))
