@@ -25,6 +25,7 @@ from alpha_research.state.task_workspace import TASKS_DIR, task_workspace
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.workflows.regular.campaign import load_saved_campaign, campaign_can_resume
 from alpha_research.orchestration.recovery import RecoveryCoordinator
+from alpha_research.integrations.brain.scheduler import can_allocate, effective_capacity, SlotAdmissionError
 from workbench.runtime_models import (
     initialize_research_config, registry_path, checked_selection,
 )
@@ -165,6 +166,7 @@ class ParallelTasks:
                     rows.append(row)
             allocation = self.runtime.allocator.snapshot()
             pending = self.runtime.capacity_snapshot()
+            allocation["effective_available"] = effective_capacity(allocation["allocations"], pending)
             for row in rows:
                 task_id = row["task_id"]
                 row["reserved_slots"] = allocation["allocations"].get(task_id, 0)
@@ -172,8 +174,41 @@ class ParallelTasks:
                     row["scheduler_state"] = ("admitted" if row["reserved_slots"] else "waiting")
                 row["queue_position"] = (list(self.pending).index(task_id) + 1 if task_id in self.pending else None)
                 row["pending_simulations"] = pending["by_task"].get(task_id, 0)
+                row["expression_queue"] = self._expression_queue(task_id)
             return {"enabled": True, "queue_paused": self.queue_paused, "scheduler": allocation, "platform": pending,
                     "items": sorted(rows, key=lambda row: row["created_at"], reverse=True)}
+
+    def _expression_queue(self, task_id):
+        """Read published immutable plan indexes and child evidence; no writes."""
+        runs = self._workspace(task_id) / "runs"
+        counts = {"published_groups": 0, "published_expressions": 0,
+                  "waiting": 0, "submitted": 0, "read_back": 0, "unresolved": 0}
+        import hashlib
+        for path in runs.rglob("field_research_plan.json"):
+            if path.is_symlink():
+                continue
+            try:
+                plan = json.loads(path.read_text(encoding="utf-8"))
+                if plan.get("schema_version") != 2:
+                    continue
+                for entry in plan["groups"]:
+                    index = entry["group"]
+                    counts["published_groups"] += 1
+                    counts["published_expressions"] += entry["size"]
+                    batch = path.parent
+                    suffix = hashlib.sha256(f"{batch.name}:{index}".encode()).hexdigest()[:8]
+                    child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
+                    if (child / "simulation_raw.json").is_file():
+                        counts["read_back"] += 1
+                    elif (child / "execution_failure.json").is_file():
+                        counts["unresolved"] += 1
+                    elif (child / "simulation_intent.json").is_file():
+                        counts["submitted"] += 1
+                    else:
+                        counts["waiting"] += 1
+            except (OSError, ValueError, KeyError, TypeError):
+                counts["unresolved"] += 1
+        return counts
 
     def start(self, workflow, command, selection, slots):
         if type(slots) is not int or not 1 <= slots <= 8:
@@ -233,9 +268,24 @@ class ParallelTasks:
             if row["status"] != "queued":
                 self.pending.popleft()
                 continue
-            if self.runtime.allocator.snapshot()["reserved"] + row["slots"] > 8:
-                return
-            from alpha_research.integrations.brain.scheduler import SlotAdmissionError
+            allocations = self.runtime.allocator.snapshot()["allocations"]
+            platform = self.runtime.capacity_snapshot()
+            if not can_allocate(task_id, row["slots"], allocations, platform):
+                # Preserve FIFO for new research. An explicit recovery of
+                # occupied orphan slots may bypass a blocked head to avoid a
+                # deadlock in which only recovery can release the capacity.
+                recovery = None
+                for candidate in list(self.pending)[1:]:
+                    saved = self._load(candidate)
+                    if (platform["by_task"].get(candidate, 0)
+                            and saved["status"] == "queued"
+                            and saved.get("recovery_requested") is True
+                            and can_allocate(candidate, saved["slots"], allocations, platform)):
+                        recovery = (candidate, saved)
+                        break
+                if recovery is None:
+                    return
+                task_id, row = recovery
             try:
                 self.runtime.allocator.acquire(task_id, row["slots"], timeout=0,
                     stopped=lambda: self.runtime.closing.is_set() or self._stop(task_id).exists())
@@ -252,7 +302,7 @@ class ParallelTasks:
                     self._save(row)
                     atomic_write_json(manifest, {**launch, "status": "running",
                                                  "runtime_id": self.runtime.runtime_id})
-                self.pending.popleft()
+                self.pending.remove(task_id)
                 thread = Thread(target=self._run, args=(dict(row), list(row["active_args"])),
                                 name="research-" + task_id[:8], daemon=True)
                 self.threads[task_id] = thread
@@ -260,8 +310,8 @@ class ParallelTasks:
             except Exception:
                 self.threads.pop(task_id, None)
                 self.runtime.allocator.release(task_id)
-                if self.pending and self.pending[0] == task_id:
-                    self.pending.popleft()
+                if task_id in self.pending:
+                    self.pending.remove(task_id)
                 row["status"] = "execution_unknown"
                 self._save(row)
                 raise
@@ -376,6 +426,7 @@ class ParallelTasks:
                 saved = json.loads(manifest.read_text(encoding="utf-8"))
                 atomic_write_json(manifest, {**saved, "status": "superseded"})
                 update_stop_flag(self._stop(task_id), False)
+            row["recovery_requested"] = True
             return self._launch(row, command, workflow if workflow == "regular" else workflow + "_recovery")
 
     def status(self, task_id):

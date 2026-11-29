@@ -57,3 +57,24 @@ class SlotAllocator:
         with self._condition:
             self._closed = True
             self._condition.notify_all()
+
+
+
+def effective_capacity(allocations, platform, limit=8):
+    """Unowned durable POSTs keep physical slots even after a child exits."""
+    by_task = platform["by_task"]
+    legacy = max(0, platform["pending"] - sum(by_task.values()))
+    used = legacy + sum(max(allocations.get(task, 0), by_task.get(task, 0))
+                        for task in set(allocations) | set(by_task))
+    return max(0, limit - used)
+
+
+def can_allocate(task, slots, allocations, platform, limit=8):
+    if task in allocations:
+        return False
+    if sum(allocations.values()) + slots > limit:
+        return False
+    # Recovery may reclaim its own already occupied remote slots. It cannot
+    # take another task's unresolved capacity or exceed the global quota.
+    incremental = max(0, slots - platform["by_task"].get(task, 0))
+    return incremental <= effective_capacity(allocations, platform, limit)

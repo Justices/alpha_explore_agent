@@ -258,7 +258,10 @@ class StreamingFieldPipeline:
             for number, item in enumerate(variants, start=1)]
         try:
             if self._abort.is_set() or self._stopped():
-                raise ResearchError("stopped before submitting prepared group")
+                self.agent.void_batch(child, "stopped before preparing submission intent")
+                atomic_write_json(child / "execution_failure.json", {
+                    "status": "UNSUBMITTED", "reason": "stopped before submission intent"})
+                return False
             result = self.agent._execute_production(
                 child, prereg, runner_variants, ctx["platform_case_key"],
                 ctx["platform_run_id"], deferred=True)
