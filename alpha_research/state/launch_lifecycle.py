@@ -12,7 +12,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
-from alpha_research.state.store import atomic_write_json
+from alpha_research.state.sealed import is_sealed_state, write_sealed_json
 from alpha_research.state.paths import expand_path
 from alpha_research.state.writer_lock import SingleWriterLock
 
@@ -45,7 +45,7 @@ def read_receipt(path, launch_id):
     if not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise ValueError("invalid workbench lifecycle receipt")
     row = json.loads(path.read_text(encoding="utf-8"))
-    if (not isinstance(row, dict) or type(row.get("protocol")) is not int
+    if (not is_sealed_state(row) or type(row.get("protocol")) is not int
             or row["protocol"] != PROTOCOL or row.get("launch_id") != launch_id
             or type(row.get("pid")) is not int or row["pid"] <= 0
             or not isinstance(row.get("started_at"), str)
@@ -143,22 +143,19 @@ def run_child(main):
             raise ValueError("workbench child launch not admitted or already used")
         row = {"protocol": PROTOCOL, "launch_id": launch_id,
                "pid": os.getpid(), "started_at": now(), "status": "running"}
-        atomic_write_json(receipt, row)
+        write_sealed_json(receipt, row)
+        # Descendants are not independent workbench launches.
+        os.environ.pop(LAUNCH_ID_ENV, None)
+        os.environ.pop(LAUNCH_ROOT_ENV, None)
         output = io.StringIO()
-        try:
-            # Buffer only the workbench's final stdout, then publish the
-            # receipt independently of the parent's potentially broken pipe.
-            with redirect_stdout(output):
-                code = main()
-            if type(code) is not int:
-                raise ValueError("CLI did not return an exit code")
-        except BaseException:
-            # Abnormal termination has no verified CLI result. Leave the
-            # running receipt; recovery must not infer a terminal outcome.
-            raise
+        # Abnormal termination leaves a running receipt, never a fabricated exit.
+        with redirect_stdout(output):
+            code = main()
+        if type(code) is not int:
+            raise ValueError("CLI did not return an exit code")
         stdout = output.getvalue()
         outcome = project_outcome(code, stdout, saved["workflow"], root)
-        atomic_write_json(receipt, {
+        write_sealed_json(receipt, {
             **row, "status": "exited", "finished_at": now(),
             "exit_code": code, "outcome": outcome,
         })
