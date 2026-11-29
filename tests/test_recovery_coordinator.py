@@ -206,6 +206,37 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 self.assertEqual(len(outcome["failures"]), 1)
                 self.assertEqual(agent.run_once.call_count, 1)
 
+    def test_campaign_keeps_active_reservation_after_possible_post(self):
+        from alpha_research.workflows.regular.errors import ResearchError
+        combo = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
+        plan = {"unresolved": [], "datasets": [
+            {"dataset_id": name, "category": "analyst", "combinations": [combo]}
+            for name in ("analyst69", "analyst70")]}
+        agent = Mock(runs_root=self.root / "runs", stop_flag=None)
+        batch = agent.runs_root / "GLB" / "D1" / "TOP3000" / "analyst69" / "batch"
+        def fail_after_post(objective, dataset_id, **kwargs):
+            batch.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(batch / "batch_context.json", {
+                "objective": objective, "research_id": kwargs["research_id"],
+                "started_at": datetime.now(timezone.utc).isoformat(),
+            })
+            atomic_write_json(batch / "simulation_intent.json", {"status": "SUBMITTING"})
+            agent.recorder.batch_dir = batch
+            raise ResearchError("platform result unknown")
+        agent.run_once.side_effect = fail_after_post
+        with patch("alpha_research.workflows.regular.campaign.discover_regular_scope",
+                   return_value=plan):
+            outcome = run_regular_campaign(
+                agent, Mock(), objective="unknown POST", region="GLB",
+                dataset_ids=["analyst69", "analyst70"], max_batches=1)
+        self.assertEqual(outcome["status"], "unresolved")
+        self.assertEqual(outcome["budget"]["used"]["batches"], 0)
+        self.assertEqual(outcome["budget"]["reserved"]["batches"], 1)
+        self.assertEqual(agent.run_once.call_count, 1)
+        saved = json.loads(Path(outcome["state_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(saved["active_item"], 0)
+        self.assertEqual(_reconcile_active(agent, saved), batch)
+
     def test_unavailable_catalog_scope_does_not_block_other_verified_combinations(self):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None)
         agent.run_once.return_value = {"batch_dir": "batch", "alpha_ids": ["A1"],
