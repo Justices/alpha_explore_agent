@@ -733,6 +733,8 @@ class PlatformRuntime:
             with SubmissionGate(self.state_root):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior simulation may have been submitted; recover without reposting")
+                if self._stop_signals.exists():
+                    raise PlatformError("stop flag is set; no new simulation posted")
                 payloads = self._simulation_payloads(request)
                 if request.get("type") != "SUPER":
                     self._assert_platform_uncached(payloads)
@@ -789,6 +791,8 @@ class PlatformRuntime:
             with SubmissionGate(self.state_root):
                 if paths["progress"].exists() or paths["post_started"].exists():
                     raise PlatformError("prior Super simulation may have been submitted; recover")
+                if self._stop_signals.exists():
+                    raise PlatformError("stop flag is set; no new simulation posted")
                 payloads = self._simulation_payloads(request)
                 if request.get("type") != "SUPER":
                     self._assert_platform_uncached(payloads)
