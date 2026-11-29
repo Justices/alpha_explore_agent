@@ -402,7 +402,19 @@ class TestResearchAgent(unittest.TestCase):
         agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
         original_call = self.gateway.call
         submitted = []
+        actual_posts = []
+        saved_results = {}
         interrupted = False
+        original_execute = agent._execute_production
+
+        def execute(child, prereg, variants, *args, **kwargs):
+            submitted.append(variants)
+            self.assertEqual(self.model.tasks.count("construct_field_expressions"), 4)
+            self.assertTrue(list(Path(self.tmp.name).rglob("field_research_plan.json")))
+            if len(submitted) == 1:
+                # A rejected draft has no intent and may be isolated.
+                raise ResearchError("simulated pre-submission rejection")
+            return original_execute(child, prereg, variants, *args, **kwargs)
 
         def call(command, **params):
             nonlocal interrupted
@@ -417,11 +429,12 @@ class TestResearchAgent(unittest.TestCase):
                     {"name": "vec_count", "scope": ["COMBO"], "definition": "vec_count(x)"},
                 ]
             if command == "simulate_batch":
-                submitted.append(params["variants"])
-                self.assertEqual(self.model.tasks.count("construct_field_expressions"), 4)
-                self.assertTrue(list(Path(self.tmp.name).rglob("field_research_plan.json")))
-                if len(submitted) == 1:
-                    raise RuntimeError("simulated loss of execution response")
+                actual_posts.append(params["batch_id"])
+                self.assertEqual(len(actual_posts), 1, "must never repost uncertain work")
+                saved_results[params["batch_id"]] = original_call(command, **params)
+                raise RuntimeError("simulated loss of execution response after POST")
+            if command == "resume_simulation_batch":
+                return saved_results[params["batch_id"]]
             if (command == "set_case" and submitted and not interrupted
                     and list(Path(self.tmp.name).rglob("execution_failure.json"))):
                 interrupted = True
@@ -439,6 +452,7 @@ class TestResearchAgent(unittest.TestCase):
         review_module = "alpha_research.workflows.regular.dataset_review"
         with (
             patch.object(self.gateway, "call", side_effect=call),
+            patch.object(agent, "_execute_production", side_effect=execute),
             patch(f"{review_module}.run_optimization", side_effect=lose_optimization_response) as optimize,
             patch(f"{review_module}.recover_simulation_intent", return_value={
                 "candidate_alpha_id": "OPT1", "candidate_status": "EVIDENCE_PENDING",
@@ -448,8 +462,13 @@ class TestResearchAgent(unittest.TestCase):
                        "dataset_ids": ["risk60"], "delay": 1, "universe": "TOP3000", "max_batches": 1}
             with self.assertRaises(KeyboardInterrupt):
                 run_regular_campaign(agent, self.gateway, **request)
+            pending = run_regular_campaign(agent, self.gateway, **request)
+            self.assertEqual(pending["status"], "unresolved")
+            self.assertEqual(pending["budget"]["reserved"]["batches"], 1)
+            self.assertEqual(pending["budget"]["used"]["batches"], 0)
+            self.assertEqual(len(actual_posts), 1)
             result = run_regular_campaign(agent, self.gateway, **request)
-            self.assertEqual(result["status"], "partial", [
+            self.assertEqual(result["status"], "unresolved", [
                 path.read_text(encoding="utf-8") for path in
                 Path(self.tmp.name).rglob("results.json")])
             parent = Path(result["completed"][0]["batch_dir"])
@@ -461,6 +480,10 @@ class TestResearchAgent(unittest.TestCase):
             self.assertEqual(result["dataset_reviews"]["risk60"]["status"], "optimization_pending")
             self.assertEqual(result["completed"][0]["attribution_status"], "complete")
             resumed = run_regular_campaign(agent, self.gateway, **request)
+            self.assertEqual(resumed["status"], "partial")
+            self.assertEqual(resumed["budget"]["reserved"]["batches"], 0)
+            self.assertEqual(resumed["budget"]["used"]["batches"], 1)
+            self.assertEqual(len(actual_posts), 1)
             self.assertEqual(resumed["dataset_reviews"]["risk60"]["optimization"]["candidate_alpha_id"],
                              "OPT1")
             optimize.assert_called_once()
