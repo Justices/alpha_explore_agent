@@ -5,6 +5,7 @@ precondition for correlation checks before anything reaches the driver.
 import json
 import os
 import subprocess
+import socket
 import sys
 from pathlib import Path
 
@@ -98,6 +99,8 @@ class Gateway:
             raise GatewayError("research catalog source Alpha needs pinned scope")
         self.proc = None
         self.auth_info = None
+        self._socket = None
+        self._stream = None
 
     @property
     def supports_deferred_simulations(self):
@@ -106,13 +109,18 @@ class Gateway:
 
     def start(self) -> dict:
         # A second start must never abandon a running BRAIN session/child.
-        if self.proc is not None:
+        if self.proc is not None or self._socket is not None:
             raise GatewayError("BRAIN driver already started; shut it down first")
         if self.research_catalog_scope is not None:
             # No independent remote consumption/session attestation exists.
             # A local key file or claim cannot permit subprocess startup.
             raise GatewayError(
                 "research Catalog requires independent grant consumer; live disabled")
+        endpoint = os.environ.get("ALPHA_BRAIN_RUNTIME_ENDPOINT")
+        if endpoint:
+            if self._credentials is not None:
+                raise GatewayError("shared runtime owns credentials; per-task credentials forbidden")
+            return self._connect_shared(endpoint)
         env = os.environ.copy()
         command = [sys.executable, str(self.driver_path)]
         if self.read_only:
@@ -146,6 +154,40 @@ class Gateway:
                 "platform runtime unavailable; authentication or session initialization failed"
             ) from exc
 
+    def _connect_shared(self, endpoint):
+        try:
+            from alpha_research.state.paths import default_state_root
+            expected = Path(os.environ.get("NASTU_QUANT_STATE_DIR",
+                            default_state_root() / "state")).resolve() / "brain-runtime.json"
+            path = Path(endpoint)
+            if path.is_symlink() or path.resolve() != expected:
+                raise ValueError("unexpected runtime endpoint")
+            info = json.loads(path.read_text(encoding="utf-8"))
+            if type(info.get("port")) is not int or not 1 <= info["port"] <= 65535:
+                raise ValueError("invalid runtime port")
+            if not isinstance(info.get("token"), str) or len(info["token"]) < 32:
+                raise ValueError("invalid runtime token")
+            self._socket = socket.create_connection(("127.0.0.1", info["port"]), timeout=10)
+            self._stream = self._socket.makefile("rwb")
+            mode = "read_only" if self.read_only else "guarded" if self.orchestration_guarded else "regular"
+            self.auth_info = self._send({"token": info["token"], "mode": mode})
+            if not self.auth_info.get("ok"):
+                raise ValueError("runtime admission failed")
+            self._socket.settimeout(None)
+            return self.auth_info
+        except Exception as exc:
+            self._close_shared()
+            raise GatewayError("shared BRAIN runtime unavailable; no private fallback") from exc
+
+    def _close_shared(self):
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+        self.auth_info = None
+
     def _stop_driver(self):
         proc = self.proc
         self.proc = None
@@ -178,6 +220,17 @@ class Gateway:
         return json.loads(line)
 
     def _send(self, payload: dict) -> dict:
+        if self._stream is not None:
+            try:
+                self._stream.write(json.dumps(payload, ensure_ascii=True).encode() + b"\n")
+                self._stream.flush()
+                line = self._stream.readline(32 * 1024 * 1024 + 1)
+                if not line or len(line) > 32 * 1024 * 1024 or not line.endswith(b"\n"):
+                    raise ValueError("invalid runtime response")
+                return json.loads(line)
+            except (OSError, ValueError) as exc:
+                self._close_shared()
+                raise GatewayError("shared runtime response unavailable; never automatically replay") from exc
         self.proc.stdin.write(json.dumps(payload) + "\n")
         self.proc.stdin.flush()
         return self._read_response()
@@ -230,7 +283,7 @@ class Gateway:
                     local_self_correlation_state(alpha.get("local_self"),
                                                  alpha.get("self_corr_max")) != "pass"):
                 raise GatewayError("platform correlation requires a completed local self prefilter")
-        if self.proc is None or self.proc.poll() is not None:
+        if self._stream is None and (self.proc is None or self.proc.poll() is not None):
             raise GatewayError("driver is not running")
         resp = self._send({"cmd": cmd, **params})
         if not resp.get("ok"):
@@ -268,6 +321,9 @@ class Gateway:
         Never synchronously read a shutdown acknowledgement: waiting for that
         JSON line could deadlock indefinitely if the driver is unresponsive.
         """
+        if self._socket is not None:
+            self._close_shared()
+            return
         try:
             if self.proc and self.proc.poll() is None:
                 try:
