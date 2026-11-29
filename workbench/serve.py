@@ -763,12 +763,16 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
             else:
                 command.append("--brain-credentials-stdin")
                 input_options = {"input": json.dumps(credentials, ensure_ascii=False)}
+            # The service terminal may be interrupted independently of the
+            # research child. The child-owned lease survives a service restart.
+            process_options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                               if os.name == "nt" else {"start_new_session": True})
             result = subprocess.run(
                 agent_command(agent_args, command),
                 cwd=PROJECT, env={**agent_env(), PROGRESS_ENV: str(log_path),
                                   "ALPHA_RESEARCH_LAUNCH_STOP": str(stop_flag),
                                   LAUNCH_ID_ENV: log_path.stem, LAUNCH_ROOT_ENV: str(root)},
-                **input_options,
+                **input_options, **process_options,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 encoding="utf-8", errors="replace")
             outcome["exit_code"] = result.returncode
