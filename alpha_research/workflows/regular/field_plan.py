@@ -184,14 +184,15 @@ class FieldPlanWorkflow:
         return self.agent._execute_field_plan(
             batch_dir, context, execution_context=execution_context)
 
-    def execute(self, batch_dir, context, *, execution_context=None):
+    def execute(self, batch_dir, context, *, execution_context=None, resume_published=False):
         plan_path = batch_dir / "field_research_plan.json"
         plan_bytes = plan_path.read_bytes()
         plan = json.loads(plan_bytes)
         if plan.get("schema_version") == 2:
             if execution_context is not None:
                 raise BatchRecoveryRequired("streaming recovery requires ordinary Campaign resume")
-            return StreamingFieldPipeline(self.agent, batch_dir, context).recover_and_qualify(plan)
+            return StreamingFieldPipeline(self.agent, batch_dir, context).recover_and_qualify(
+                plan, resume_published=resume_published)
         digest = hashlib.sha256(plan_bytes).hexdigest()
         _emit(execution_context, "regular.field_plan_execution_started",
               research_id=context.get("research_id"), dataset_id=context.get("dataset_id"),
