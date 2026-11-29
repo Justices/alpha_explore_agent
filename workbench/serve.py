@@ -32,7 +32,9 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.workflows.regular.campaign import (
     campaign_can_resume, delete_saved_campaign, load_saved_campaign,
 )
-from workbench.runtime_models import checked_selection, listed_models
+from workbench.runtime_models import (
+    checked_selection, initialize_research_config, listed_models,
+)
 
 
 COOKIE_NAME = "alpha_workbench_session"
@@ -1151,12 +1153,14 @@ if __name__ == "__main__":
     parser.add_argument("--credentials-from-config", action="store_true",
                         help="Use BRAIN_CREDENTIALS_FILE instead of browser credentials")
     args = parser.parse_args()
-    agent_args = []
-    for name in ("state_root", "config", "registry"):
-        if value := getattr(args, name):
-            agent_args.extend(["--" + name.replace("_", "-"), value])
     state_root = (expand_path(args.state_root).resolve()
                   if args.state_root else default_state_root())
+    # Resolve arguments against the invoking directory before spawning a child
+    # whose working directory is PROJECT. Do not dereference config symlinks.
+    agent_args = ["--state-root", str(state_root)]
+    for name in ("config", "registry"):
+        if value := getattr(args, name):
+            agent_args.extend(["--" + name, str(expand_path(value).absolute())])
     # One workbench process per state root, regardless of listening port.
     # Do not acquire agent.lock here: the child CLI owns that lock.
     service_lock = state_root / "state" / "workbench-service.lock"
@@ -1164,6 +1168,7 @@ if __name__ == "__main__":
         if service_lock.parent.is_symlink() or service_lock.is_symlink():
             raise ValueError("工作台服务锁路径不能是符号链接")
         with SingleWriterLock(service_lock):
+            initialize_research_config(agent_args, state_root)
             with ThreadingHTTPServer(("127.0.0.1", args.port),
                                      handler_for(agent_args, args.port,
                                          credentials_from_config=args.credentials_from_config)) as server:
@@ -1173,6 +1178,7 @@ if __name__ == "__main__":
                 except KeyboardInterrupt:
                     pass
     except (WriterLockError, OSError, ValueError) as exc:
-        print(f"工作台无法启动：{type(exc).__name__}；请检查端口、状态目录及已有服务进程",
+        detail = str(exc) if type(exc) is ValueError else type(exc).__name__
+        print(f"工作台无法启动：{detail}；请检查端口、状态目录、研究配置及已有服务进程",
               file=sys.stderr)
         sys.exit(1)
