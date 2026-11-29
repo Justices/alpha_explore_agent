@@ -133,7 +133,9 @@ python workbench/serve.py --port 8765 --credentials-from-config
 
 工作台启动时复用 CLI 的研究配置加载器：自动初始化缺失的默认 `state-root/config/nastu_quant.json`，保留有效 Scope 并恢复系统固定策略。显式指定的非默认 `--config` 必须存在，损坏或非法配置不会被覆盖。研究启动时再次加载同一配置；相对状态、配置和注册中心路径在启动时转换为绝对路径后传递给子 CLI。
 
-同一 state-root 只允许一个工作台服务进程（`state/workbench-service.lock`），与 CLI 的 `agent.lock` 独立。终态清单必须原子保存后才释放任务入口；重启检查所有启动清单，任何未核实进程均阻止新研究。非零退出码和终止标记不能替代真实停止结果。服务重启后，应先确认旧进程已退出，再通过界面确认，禁止直接删除清单或重发 Simulation。
+同一 state-root 只允许一个工作台服务进程（`state/workbench-service.lock`），与 CLI 的 `agent.lock` 独立。新启动的 Agent 运行在独立进程组，由自身持有 `<launch_id>.child.lock` 并写入含 PID、启动时间、退出码和结果摘要的 `<launch_id>.child.json` 校验回执。正常结束后，工作台可在重启时从子进程回执恢复结果；运行中的旧 Agent 会自动接管显示，停止请求仍走原有停止标记，不强杀进程。终态清单必须原子保存后才释放任务入口。
+
+子进程锁空闲不等于平台 Simulation 已完成。自动恢复终态前会进行最多 20,000 个文件的状态目录本地 Intent 扫描（整个 workspace，而非单个 Launch），任何发现的待核对回执或不完整扫描均保留重启阻断。本地未发现待核对 Intent 也不等同于平台实时认证。缺少退出回执、损坏证据、非正常退出以及旧版本未保存生命周期回执的记录仍需人工核实。确认中断时服务会同时尝试获取子进程租约锁和 Agent 写锁；任一被占用则拒绝。安全停止和本地中断确认不依赖 BRAIN 登录，但仍仅接受工作台同源请求。禁止直接删除锁和清单，也不会自动重发 Simulation。
 
 手工研究记录使用 `GET /api/workbench-records` 返回的 ETag，并通过 `If-Match` 条件写入。HTTP 412 表示记录已变化，428 表示缺失有效版本；不得直接重试覆盖，请重新读取记录并合并变更。
 
