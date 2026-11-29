@@ -173,7 +173,9 @@ class TestSimulationIntent(unittest.TestCase):
             "schema_version": 1, "branch_id": branch_id, "source_id": "d" * 32,
             "source_alpha_id": "A_SOURCE", "source_type": "regular",
             "source_snapshot_ref": str(snapshot_path),
-            "source_snapshot_sha256": "f" * 64,
+            "source_snapshot_sha256": hashlib.sha256(json.dumps(
+                source_details, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":")).encode("utf-8")).hexdigest(),
             "source_properties_sha256": source_digest,
             "rationale": "recovery test", "changes": ["change one"],
             "effective_settings": {"region": "GLB", "dataset_id": "analyst69",
