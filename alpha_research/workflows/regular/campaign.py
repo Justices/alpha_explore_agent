@@ -826,8 +826,15 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
             batch_ref = resume_batch or getattr(getattr(agent, "recorder", None), "batch_dir", None)
             # Preserve the active item and its reservation if any execution
             # evidence exists. Never spend another batch to hide an unknown POST.
-            evidence_present = (isinstance(batch_ref, (str, Path)) and Path(batch_ref).is_dir()
-                                and not is_pre_submission_draft(Path(batch_ref)))
+            evidence_present = False
+            if isinstance(batch_ref, (str, Path)) and Path(batch_ref).is_dir():
+                batch_path = Path(batch_ref)
+                # A field plan with no submitted groups is not an unknown POST.
+                # Any actual submission or result artifact retains ownership.
+                evidence_present = any(
+                    p.name.endswith(("_intent.json", "_raw.json"))
+                    or p.name in {"simulation_intent.json", "simulation_raw.json"}
+                    for p in batch_path.rglob("*.json"))
             if isinstance(exc, BatchRecoveryRequired) or evidence_present or resume_batch is not None:
                 state["status"] = "unresolved"
                 state["error"] = "active batch requires recovery: " + type(exc).__name__
@@ -909,6 +916,7 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
             state["status"] = "partial"
         else:
             state["status"] = "scope_complete" if max_batches is None else "budget_complete"
+            state.pop("error", None)
     state["remaining_items"] = [
         item for index, item in enumerate(items)
         if index not in {entry["item_index"] for entry in state["completed"]}]
