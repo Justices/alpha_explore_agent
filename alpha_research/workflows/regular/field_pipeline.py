@@ -188,12 +188,24 @@ class StreamingFieldPipeline:
         runner_variants = [self.agent._production_runner_variant(
             proposal, item, ctx["dataset_id"], number)
             for number, item in enumerate(variants, start=1)]
-        result = self.agent._execute_production(
-            child, prereg, runner_variants, ctx["platform_case_key"],
-            ctx["platform_run_id"], deferred=True)
-        if (not isinstance(result, dict) or result.get("status") != "SUBMITTED"
-                or not isinstance(result.get("job_id"), str) or result["job_id"] in self.jobs):
-            raise BatchRecoveryRequired("simulation submit receipt is unavailable")
+        try:
+            result = self.agent._execute_production(
+                child, prereg, runner_variants, ctx["platform_case_key"],
+                ctx["platform_run_id"], deferred=True)
+            if (not isinstance(result, dict) or result.get("status") != "SUBMITTED"
+                    or not isinstance(result.get("job_id"), str) or not result["job_id"]
+                    or result["job_id"] in self.jobs):
+                raise BatchRecoveryRequired("simulation submit receipt is unavailable")
+        except Exception as exc:
+            # A missing receipt is not proof that no POST occurred. Preserve
+            # the child identity and stop dispatch until explicit recovery.
+            self.failed.append(child)
+            atomic_write_json(child / "execution_failure.json", {
+                "status": "RECOVERY_REQUIRED", "batch_dir": str(child),
+                "reason": "deferred submission outcome unresolved",
+                "exception_type": type(exc).__name__,
+            })
+            raise BatchRecoveryRequired("deferred submission requires recovery") from exc
         self.jobs[result["job_id"]] = child
         write_progress(f"在途回测组 {len(self.jobs)}/{self.slots} · 已提交第 {entry['group']} 组 · {len(variants)} 条表达式")
         return True
@@ -210,17 +222,27 @@ class StreamingFieldPipeline:
         job_id = response.get("job_id")
         if job_id not in self.jobs:
             raise BatchRecoveryRequired("simulation collector returned unknown job")
-        child = self.jobs.pop(job_id)
-        if response.get("status") == "COMPLETE":
+        child = self.jobs[job_id]
+        try:
+            if response.get("status") != "COMPLETE":
+                raise BatchRecoveryRequired("deferred simulation result unresolved")
             raw = self.agent._normalize_runner_result(response.get("result"))
+            if not isinstance(raw, dict) or raw.get("error"):
+                raise BatchRecoveryRequired("deferred simulation result is unreadable")
             atomic_write_json(child / "simulation_raw.json", raw)
-            write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
-        else:
+        except Exception as exc:
             self.failed.append(child)
             atomic_write_json(child / "execution_failure.json", {
                 "status": "RECOVERY_REQUIRED", "batch_dir": str(child),
                 "reason": "deferred simulation result unresolved",
+                "exception_type": type(exc).__name__,
             })
+        else:
+            write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
+        finally:
+            # The gateway has consumed the terminal receipt; retry recovery
+            # from durable intent, never collect the same job twice.
+            self.jobs.pop(job_id, None)
         # No further POST after an uncertain result.
 
     def drain(self):
