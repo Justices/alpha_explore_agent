@@ -110,7 +110,8 @@ class WorldQuantClient:
 
     @property
     def catalog_account(self):
-        return self._account if self._account is not None else self._auth()[0]
+        with self._session_lock:
+            return self._account if self._account is not None else self._auth()[0]
 
     def request(self, method, path, *, params=None, json=None):
         with self._session_lock:
@@ -172,7 +173,11 @@ class PlatformRuntime:
         Unknown outcomes keep their slots. A process exit is not a release.
         """
         account = self._account_namespace()
-        pending = 0
+        pending = sum(1 for _ in self._pending_post_markers(account))
+        return {"limit": self.SLOT_LIMIT, "pending": pending,
+                "available": max(0, self.SLOT_LIMIT - pending)}
+
+    def _pending_post_markers(self, account):
         for marker_path in (self.root / "cases").glob("*/sessions/*/batches/*.post_started.json"):
             marker = self._load(marker_path)
             if not isinstance(marker, dict):
@@ -184,9 +189,7 @@ class PlatformRuntime:
                     and progress.get("request_sha256") == marker.get("request_sha256")
                     and marker.get("request_sha256")):
                 continue
-            pending += 1
-        return {"limit": self.SLOT_LIMIT, "pending": pending,
-                "available": max(0, self.SLOT_LIMIT - pending)}
+            yield marker_path, marker
 
     def enqueue_regular_batch(self, params):
         """Submit once and poll in a bounded worker with an explicit case identity."""
@@ -821,8 +824,8 @@ class PlatformRuntime:
             self._assert_platform_uncached(payloads)
         account = self._account_namespace()
         submission_keys = {submission_key(payload) for payload in payloads}
-        self._assert_no_pending_submission(submission_keys, account)
-        if self.simulation_slots()["available"] == 0:
+        pending = self._assert_no_pending_submission(submission_keys, account)
+        if pending >= self.SLOT_LIMIT:
             raise PlatformError("all eight simulation slots are occupied; reconcile or wait for a slot")
         atomic_write_json(paths["post_started"], {"request_sha256": progress["request_sha256"],
                                                   "receipt_sha256": progress["receipt_sha256"],
@@ -850,17 +853,10 @@ class PlatformRuntime:
 
     def _assert_no_pending_submission(self, submission_keys, account):
         """Check durable POST markers under the submission gate before starting new work."""
-        for marker_path in (self.root / "cases").glob("*/sessions/*/batches/*.post_started.json"):
-            marker = self._load(marker_path)
-            if not isinstance(marker, dict):
-                raise PlatformError("pending simulation marker is unreadable")
-            if marker.get("account_namespace") not in (None, account):
-                continue
-            progress = read_json(marker_path.with_suffix("").with_suffix(".progress.json"))
+        pending = 0
+        for marker_path, marker in self._pending_post_markers(account):
+            pending += 1
             request_digest = marker.get("request_sha256")
-            if (isinstance(progress, dict) and progress.get("status") == "COMPLETE"
-                    and progress.get("request_sha256") == request_digest):
-                continue
             keys = marker.get("submission_keys")
             if (not isinstance(keys, list) or not keys or
                     any(not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key)
@@ -873,6 +869,7 @@ class PlatformRuntime:
             if submission_keys.intersection(keys):
                 write_progress("同一回测请求已有待核对的提交记录，已跳过重复提交")
                 raise PlatformError("identical simulation request is pending recovery; no simulation posted")
+        return pending
 
     def _assert_platform_uncached(self, payloads):
         try:
