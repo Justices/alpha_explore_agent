@@ -15,7 +15,9 @@ from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.qualification.pending_audit import record_pending_audit
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.qualification.service import CandidateQualificationService
-from alpha_research.simulation.intent import create_simulation_intent, transition_simulation_intent
+from alpha_research.simulation.intent import (
+    create_simulation_intent, transition_simulation_intent, valid_single_readback,
+)
 
 
 def _emit(execution_context, event_type, **payload):
@@ -519,7 +521,7 @@ def run_optimization(gateway, model, config: dict, state_root: Path, *,
           run_id=run_id, batch_id=batch_id, response_ref=str(response_path),
           response_sha256=hashlib.sha256(response_bytes).hexdigest())
     rows = result.get("results") if isinstance(result, dict) else None
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or not rows[0].get("alpha_id"):
+    if not valid_single_readback(rows, source_alpha_id=alpha_id):
         transition_simulation_intent(
             intent_path, expected_status="RESPONSE_RECEIVED", status="OUTCOME_UNKNOWN")
         previous = branch["updated_at"]
