@@ -161,6 +161,8 @@ class PlatformRuntime:
         self._account_namespaces = {}
         self._simulation_executor = None
         self._owns_executor = True
+        self._stop_signals = StopSignals(self.state_root)
+        self._shared_scheduler = None
         self._simulation_jobs = {}
 
     def close(self):
@@ -817,7 +819,7 @@ class PlatformRuntime:
         """Start a proven-unsubmitted request while holding the submission gate."""
         if paths["post_started"].exists():
             raise PlatformError("simulation may have been submitted; do not repost")
-        if StopSignals(self.state_root).exists():
+        if self._stop_signals.exists():
             progress["status"] = "STOPPED_BEFORE_SUBMISSION"
             progress["unsubmitted_proof"] = "submission_gate_v1"
             atomic_write_json(paths["progress"], progress)
