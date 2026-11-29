@@ -815,9 +815,14 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
                                       ("field_research_plan.json", "simulation_intent.json"))
                 write_progress("正在恢复已保存的设计和回测进度" if saved_execution else
                                "核验并恢复已保存的字段诊断回测")
+                plan = read_json(resume_batch / "field_research_plan.json", default={})
+                resume_kwargs = ({"resume_published": True}
+                                 if (resume_campaign_id is not None and execution_context is None
+                                     and isinstance(plan, dict) and plan.get("schema_version") == 2)
+                                 else {})
                 result = agent.recover(resume_batch, completed_probes_only=(
                     not saved_execution and has_only_completed_probes(resume_batch)),
-                                       execution_context=execution_context)
+                                       execution_context=execution_context, **resume_kwargs)
                 resume_batch = None
             batch_dir = result.get("batch_dir") if isinstance(result, dict) else None
             if isinstance(result, dict) and result.get("field_research_status") == "user_stopped":
