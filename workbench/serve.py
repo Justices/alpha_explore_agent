@@ -29,6 +29,9 @@ from alpha_research.state.paths import default_state_root, expand_path
 from alpha_research.state.operation_lock import SubmissionGateError
 from alpha_research.state.store import atomic_write_json, update_stop_flag
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
+from alpha_research.state.launch_lifecycle import (
+    LAUNCH_ID_ENV, LAUNCH_ROOT_ENV, PROTOCOL, lifecycle_paths, read_receipt, project_outcome,
+)
 from alpha_research.workflows.regular.campaign import (
     campaign_can_resume, delete_saved_campaign, load_saved_campaign,
 )
@@ -46,7 +49,8 @@ def agent_command(agent_args, command):
 
 
 def agent_env():
-    return {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    return {**{key: value for key, value in os.environ.items()
+               if key not in (LAUNCH_ID_ENV, LAUNCH_ROOT_ENV)}, "PYTHONIOENCODING": "utf-8"}
 
 
 def read_status(agent_args):
@@ -524,6 +528,71 @@ def read_launch_history(log_dir, limit=50, *, strict=False):
             for item in (records if limit is None else records[:max(1, min(int(limit), 200))])]
 
 
+def persist_outcome_links(log_dir, launch_id, saved):
+    campaign_id = saved.get("campaign_id")
+    if isinstance(campaign_id, str) and re.fullmatch(r"[0-9a-f]{32}", campaign_id):
+        atomic_write_json(Path(log_dir) / f"{launch_id}.campaign.json",
+                          {"campaign_id": campaign_id})
+        selection = saved.get("models")
+        if saved.get("status") == "exited" and selection:
+            atomic_write_json(Path(log_dir) / f"{campaign_id}.models.json",
+                              {"campaign_id": campaign_id, **selection})
+
+
+def inspect_child_lifecycle(log_dir, item):
+    """Restore a child only from its own receipt and OS lease, not a PID guess."""
+    launch_id = item["launch_id"]
+    root = Path(log_dir).parents[2]
+    _, receipt, lease = lifecycle_paths(log_dir, launch_id)
+    try:
+        with SingleWriterLock(lease):
+            row = read_receipt(receipt, launch_id)
+            if row is None:
+                state = "START_NOT_PROVEN"
+            elif row["status"] == "exited":
+                # A CLI writer may still own this workspace; do not release
+                # admission merely because one child finished.
+                agent_lock = root / "state" / "agent.lock"
+                if agent_lock.is_symlink() or agent_lock.parent.is_symlink():
+                    raise ValueError("unsafe Agent lock")
+                with SingleWriterLock(agent_lock):
+                    outcome = row["outcome"]
+                    if outcome.get("workflow") != item.get("workflow"):
+                        raise ValueError("child receipt workflow mismatch")
+                    if outcome["status"] == "exited":
+                        saved = {**item, **outcome, "launch_id": launch_id,
+                                 "process_state": "EXIT_VERIFIED",
+                                 "child_pid": row["pid"],
+                                 "child_started_at": row["started_at"],
+                                 "finished_at": row["finished_at"],
+                                 "updated_at": row["finished_at"],
+                                 "platform_state": "NOT_VERIFIED",
+                                 "execution_unknown": False, "recovery_required": False,
+                                 "recovered_from_child_receipt": True}
+                        saved.pop("recovery_message", None)
+                        persist_outcome_links(log_dir, launch_id, saved)
+                        return write_launch_manifest(log_dir, launch_id, saved)
+                    state = "EXIT_VERIFIED"
+            else:
+                state = "LEASE_RELEASED_NO_EXIT_RECEIPT"
+    except WriterLockError:
+        row = read_receipt(receipt, launch_id)
+        # A busy lock with no matching running receipt is not identity proof.
+        if row and row["status"] == "running":
+            return {**item, "status": "running", "reattached": True,
+                    "execution_unknown": False, "recovery_required": False,
+                    "process_state": "LIVE_LEASE", "child_pid": row["pid"],
+                    "child_started_at": row["started_at"],
+                    "platform_state": "NOT_VERIFIED"}
+        state = "LEASE_OR_AGENT_LOCK_BUSY"
+    message = ("本地 Agent 已退出，但研究结果未得到验证；请核对平台回执后确认。"
+               if state == "EXIT_VERIFIED" else
+               "旧 Agent 子进程状态或退出结果未核实；新任务已阻断，请核对进程及平台回执。")
+    return {**item, "status": "execution_unknown", "process_state": state,
+            "platform_state": "NOT_VERIFIED", "execution_unknown": True,
+            "recovery_required": True, "recovery_message": message}
+
+
 def restore_launch_state(log_dir):
     """Restore the latest launch; ambiguous in-flight work is blocked, never replayed."""
     try:
@@ -543,11 +612,23 @@ def restore_launch_state(log_dir):
     # A newer terminal record cannot erase an older unresolved operation.
     for item in history:
         status = item["status"]
-        if status == "execution_unknown":
-            return item
-        if status not in {"running", "starting"}:
+        if status not in {"running", "starting", "execution_unknown"}:
             continue
         launch_id = item["launch_id"]
+        if item.get("lifecycle_protocol") == PROTOCOL:
+            try:
+                recovered = inspect_child_lifecycle(log_dir, item)
+                if recovered["status"] == "exited":
+                    item.update(recovered)
+                    continue
+                return recovered
+            except (OSError, ValueError, TypeError, KeyError):
+                return {**item, "status": "execution_unknown", "execution_unknown": True,
+                        "recovery_required": True, "process_state": "EVIDENCE_INVALID",
+                        "platform_state": "NOT_VERIFIED",
+                        "recovery_message": "子进程生命周期证据无效；禁止自动恢复，请核对本地记录。"}
+        if status == "execution_unknown":
+            return item
         log_path = Path(log_dir) / f"{launch_id}.jsonl"
         events = recent_progress(log_path)
         last_message = events[-1].get("message", "") if events else ""
@@ -611,6 +692,13 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
             if "--state-root" in agent_args else default_state_root())
     log_dir = root / "state" / "logs" / "workbench"
     launch = restore_launch_state(log_dir)
+    restored_launch = True
+
+    def refresh_restored_launch():
+        if restored_launch and launch.get("status") in {"running", "execution_unknown"}:
+            updated = restore_launch_state(log_dir)
+            launch.clear()
+            launch.update(updated)
 
     def configured_credentials_available():
         source = os.environ.get("BRAIN_CREDENTIALS_FILE")
@@ -666,7 +754,8 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
             result = subprocess.run(
                 agent_command(agent_args, command),
                 cwd=PROJECT, env={**agent_env(), PROGRESS_ENV: str(log_path),
-                                  "ALPHA_RESEARCH_LAUNCH_STOP": str(stop_flag)},
+                                  "ALPHA_RESEARCH_LAUNCH_STOP": str(stop_flag),
+                                  LAUNCH_ID_ENV: log_path.stem, LAUNCH_ROOT_ENV: str(root)},
                 **input_options,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 encoding="utf-8", errors="replace")
@@ -677,51 +766,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     write_progress(
                         "研究子进程错误输出（已脱敏，末尾最多 20 行）：\n" + diagnostic,
                         log_path)
-            if result.returncode == 0:
-                report = json.loads(result.stdout)
-                if isinstance(report, dict):
-                    report_status = report.get("status")
-                    if workflow == "optimization_plan" and report.get("source_id"):
-                        report_status = report_status or "source_captured"
-                    if isinstance(report_status, str):
-                        outcome["status"] = "exited"
-                        outcome["result_status"] = report_status
-                        if workflow == "regular":
-                            outcome["campaign_status"] = report_status
-                        for key in (
-                            "campaign_id", "run_id", "branch_id", "branch_ref",
-                            "source_alpha_id", "candidate_alpha_id", "candidate_id",
-                            "candidate_ref", "preferred_ref", "alpha_id", "batch_id",
-                            "iteration_session_id", "iterations_completed", "iteration_budget",
-                            "iteration_stop_reason", "iteration_ref", "record_ref", "report_ref",
-                            "simulation_intent_ref", "receipt_ref", "readback_ref", "audit_ref",
-                            "candidate_status", "preferred_status", "proposal_sha256",
-                            "candidate_definition_sha256", "policy_sha256",
-                            "eligible_alpha_count", "unresolved_count",
-                            "simulation_invoked", "alpha_submission_invoked",
-                            "source_unchanged_verified", "plan_id", "source_id", "source_type",
-                            "source_ref", "snapshot_ref", "details_sha256",
-                            "source_properties_sha256", "coverage_complete", "dataset_count",
-                            "combination_count", "requested", "allowed_delays", "region", "delay",
-                        ):
-                            value = report.get(key)
-                            if isinstance(value, (str, int, float, bool, dict, list)):
-                                outcome[key] = value
-                        if workflow == "regular_plan":
-                            datasets = report.get("datasets")
-                            unresolved = report.get("unresolved")
-                            if isinstance(datasets, list):
-                                outcome["dataset_count"] = len(datasets)
-                                outcome["combination_count"] = sum(
-                                    len(item.get("combinations", []))
-                                    for item in datasets if isinstance(item, dict)
-                                    and isinstance(item.get("combinations"), list))
-                            if isinstance(unresolved, list):
-                                outcome["unresolved_count"] = len(unresolved)
-                            if isinstance(report.get("plan_id"), str):
-                                outcome["record_ref"] = str(
-                                    root / "state" / "research_v1_1" / "plans"
-                                    / f"{report['plan_id']}.json")
+            outcome = project_outcome(result.returncode, result.stdout, workflow, root)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             diagnostic = safe_diagnostic(getattr(result, "stderr", ""))
             summary = f"研究进程异常：{type(exc).__name__}"
@@ -744,15 +789,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     saved.update(outcome)
                     saved["updated_at"] = finished_at
                     saved["finished_at"] = finished_at
-                    campaign_id = outcome.get("campaign_id") or launch.get("campaign_id")
-                    if isinstance(campaign_id, str) and re.fullmatch(r"[0-9a-f]{32}", campaign_id):
-                        saved["campaign_id"] = campaign_id
-                        atomic_write_json(log_path.with_suffix(".campaign.json"),
-                                          {"campaign_id": campaign_id})
-                        if outcome["status"] == "exited" and selection:
-                            atomic_write_json(
-                                log_dir / (campaign_id + ".models.json"), {
-                                    "campaign_id": campaign_id, **selection})
+                    persist_outcome_links(log_dir, log_path.stem, saved)
                     # Persist the terminal state before releasing the launch slot.
                     write_launch_manifest(log_dir, log_path.stem, saved)
                 except (OSError, ValueError, TypeError, AttributeError):
@@ -781,9 +818,11 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
 
     def start_workflow(args, credentials, selection, campaign_id=None,
                        workflow="regular", primary_id=None):
+        nonlocal restored_launch
         if launch.get("status") == "execution_unknown":
             return 409, {"error": launch.get("recovery_message",
                 "旧任务执行状态未知；请先确认旧 Agent 子进程已退出。")}
+        restored_launch = False
         launch.clear()
         launch_id = uuid4().hex
         started_at = datetime.now(timezone.utc).isoformat()
@@ -802,6 +841,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
             write_launch_manifest(log_dir, launch_id, {
                 "args": args, "models": selection, "workflow": workflow,
                 "primary_id": primary_id, "campaign_id": campaign_id, "status": "running",
+                "lifecycle_protocol": PROTOCOL,
                 "started_at": started_at, "updated_at": started_at,
             })
             Thread(target=run_workflow,
@@ -816,7 +856,9 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     "primary_id": primary_id, "finished_at": launch["updated_at"],
                 })
             except (OSError, ValueError):
-                pass
+                launch.update(status="execution_unknown", recovery_required=True,
+                              recovery_message="启动失败且清单无法保存，请核对旧任务。")
+                restored_launch = True
             return 503, {"error": "无法启动研究进程"}
         return 202, dict(launch)
 
@@ -908,10 +950,12 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                         self.respond_json(200, saved, etag=workbench_revision(request))
                     return
                 credentials = None if credentials_from_config else self.browser_credentials()
-                if credentials_from_config and not configured_credentials_available():
+                local_control = (self.path == "/api/research" and isinstance(request, dict)
+                                 and request.get("action") in ("stop", "acknowledge-interrupted"))
+                if not local_control and credentials_from_config and not configured_credentials_available():
                     self.respond_json(401, {"error": "请在启动环境配置 BRAIN_CREDENTIALS_FILE"})
                     return
-                if not credentials_from_config and credentials is None:
+                if not local_control and not credentials_from_config and credentials is None:
                     self.respond_json(401, {"error": "请先设置 BRAIN 凭证，凭证有效期为 24 小时"})
                     return
                 if self.path == "/api/research":
@@ -936,6 +980,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 self.respond_json(400, {"error": str(exc)})
                 return
             with launch_lock:
+                refresh_restored_launch()
                 if launch["status"] in {"running", "execution_unknown"}:
                     code, payload = 409, {"error": (
                         launch.get("recovery_message") if launch["status"] == "execution_unknown"
@@ -959,6 +1004,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     raise ValueError("仅支持 Super 或 Alpha 优化回执核对")
                 target_path = recovery_intent_path(root, target)
                 with launch_lock:
+                    refresh_restored_launch()
                     if launch["status"] in {"running", "execution_unknown"}:
                         code, payload = 409, {"error": launch.get("recovery_message") or "请等待当前任务结束"}
                     else:
@@ -991,6 +1037,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 raise ValueError("研究操作无效")
 
             with launch_lock:
+                refresh_restored_launch()
                 running = launch["status"] == "running"
                 if action == "acknowledge-interrupted":
                     if launch.get("status") != "execution_unknown" or target != launch.get("launch_id"):
@@ -998,15 +1045,25 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                     else:
                         acknowledged_at = datetime.now(timezone.utc).isoformat()
                         try:
-                            saved = json.loads(launch_manifest_path(log_dir, target).read_text(encoding="utf-8"))
-                            saved.update({
-                                "status": "interrupted_acknowledged",
-                                "execution_unknown": False,
-                                "recovery_required": False,
-                                "acknowledged_at": acknowledged_at,
-                                "updated_at": acknowledged_at,
-                            })
-                            write_launch_manifest(log_dir, target, saved)
+                            manifest, _, lease = lifecycle_paths(log_dir, target)
+                            agent_lock = root / "state" / "agent.lock"
+                            if agent_lock.is_symlink() or agent_lock.parent.is_symlink():
+                                raise ValueError("unsafe Agent lock")
+                            # Hold the launch lease while acknowledging so a
+                            # delayed child cannot start after manual release.
+                            with SingleWriterLock(lease), SingleWriterLock(agent_lock):
+                                saved = json.loads(manifest.read_text(encoding="utf-8"))
+                                saved.update({
+                                    "status": "interrupted_acknowledged",
+                                    "execution_unknown": False,
+                                    "recovery_required": False,
+                                    "platform_state": "NOT_VERIFIED",
+                                    "acknowledged_at": acknowledged_at,
+                                    "updated_at": acknowledged_at,
+                                })
+                                write_launch_manifest(log_dir, target, saved)
+                        except WriterLockError:
+                            code, payload = 409, {"error": "旧 Agent 或其他研究进程仍持有执行锁，不能确认退出"}
                         except (OSError, ValueError):
                             code, payload = 503, {"error": "无法保存人工核实记录"}
                         else:
@@ -1016,7 +1073,8 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                             launch.update(restored)
                             code, payload = 200, dict(launch)
                 elif action == "stop":
-                    if not running or target != launch.get("launch_id"):
+                    if (launch["status"] not in {"running", "execution_unknown"}
+                            or target != launch.get("launch_id")):
                         code, payload = 409, {"error": "本次网页启动已结束或已切换"}
                     elif str(launch.get("workflow", "")).endswith(("_recovery", "_plan")):
                         code, payload = 409, {"error": "只读核对任务不可中断"}
@@ -1090,6 +1148,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False):
                 return
             if self.path == "/api/launch":
                 with launch_lock:
+                    refresh_restored_launch()
                     payload = dict(launch)
                 if "launch_id" in payload:
                     payload["events"] = recent_progress(log_dir / f"{payload['launch_id']}.jsonl")
