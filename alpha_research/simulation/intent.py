@@ -142,6 +142,19 @@ def _transition_locked(path, *, expected_status, status,
     return record
 
 
+def valid_single_readback(rows, *, source_alpha_id=None):
+    """Validate the result identity before settling a non-idempotent Intent."""
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return False
+    row = rows[0]
+    alpha_id = row.get("alpha_id")
+    details = row.get("details")
+    return (isinstance(alpha_id, str) and bool(alpha_id.strip())
+            and alpha_id != source_alpha_id
+            and isinstance(details, dict)
+            and details.get("id", alpha_id) == alpha_id)
+
+
 def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
     """Resume only the recorded platform operation, then idempotently finish audit.
 
@@ -155,7 +168,11 @@ def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
     from alpha_research.qualification.pending_audit import record_pending_audit
     from alpha_research.qualification.service import CandidateQualificationService
 
-    path = Path(intent_path).resolve()
+    root = Path(state_root).resolve()
+    original = Path(intent_path)
+    path = original.resolve()
+    if original.is_symlink() or not path.is_relative_to(root):
+        raise ValueError("simulation intent outside state root or symlinked")
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -172,8 +189,12 @@ def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
 
     if status == "READ_BACK":
         try:
-            receipt_path = Path(record["receipt_ref"]).resolve()
-            response_path = Path(record["response_ref"]).resolve()
+            receipt_ref = Path(record["receipt_ref"])
+            response_ref = Path(record["response_ref"])
+            receipt_path, response_path = receipt_ref.resolve(), response_ref.resolve()
+            if (receipt_ref.is_symlink() or response_ref.is_symlink()
+                    or receipt_path.parent != path.parent or response_path.parent != path.parent):
+                raise ValueError("READ_BACK evidence must be local to its intent")
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             result = json.loads(response_path.read_text(encoding="utf-8"))
         except (KeyError, OSError, ValueError, TypeError) as exc:
@@ -297,7 +318,15 @@ def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
     if len(matches) != 1:
         raise ValueError("optimization branch cannot be uniquely linked to intent")
     branch = matches[0]
-    source_snapshot = json.loads(Path(branch["source_snapshot_ref"]).read_text(encoding="utf-8"))
+    source_ref = Path(branch["source_snapshot_ref"])
+    if source_ref.is_symlink() or not source_ref.resolve().is_relative_to(root):
+        raise ValueError("optimization source snapshot outside state root or symlinked")
+    source_snapshot = json.loads(source_ref.read_text(encoding="utf-8"))
+    if (not isinstance(source_snapshot, dict)
+            or _digest(source_snapshot) != branch.get("source_snapshot_sha256")
+            or source_snapshot.get("id") != branch.get("source_alpha_id")
+            or alpha_id == branch.get("source_alpha_id")):
+        raise ValueError("optimization source snapshot or independent candidate identity is invalid")
     latest_source = gateway.call("get_alpha_details", alpha_id=branch["source_alpha_id"])
 
     def source_fingerprint(value):
@@ -317,6 +346,7 @@ def recover_simulation_intent(gateway, state_root, intent_path, *, config=None):
             separators=(",", ":")).encode("utf-8")).hexdigest()
 
     if (not isinstance(latest_source, dict) or
+            source_fingerprint(source_snapshot) != branch.get("source_properties_sha256") or
             source_fingerprint(latest_source) != branch.get("source_properties_sha256")):
         raise ValueError("source Alpha definition is not verifiably unchanged")
     audit_path = Path(branch.get("audit_ref") or path.with_name(f"{run_id}_recovered_audit.json"))
