@@ -34,9 +34,12 @@ TASK_INSTRUCTIONS = {
     "select_scope": (
         "Region is user-supplied and must never change. Choose supported Delay, Universe "
         "and Neutralization only from the provided live platform combinations. Choose "
-        "unsupplied decay, truncation, and pasteurization from the live settings schema "
-        "with an economic rationale. Preserve every supplied scope value. Return "
-        "{delay, universe, neutralization, decay, truncation, pasteurization, reason}."
+        "every unsupplied setting listed in missing_settings from the live settings schema "
+        "using its exact choices or numeric/duration bounds. For test_period use a supported "
+        "ISO year/month/day duration. Provide an economic rationale and preserve every "
+        "supplied scope value. Never invent unsupported settings or leave missing settings null. "
+        "Return {delay, universe, neutralization, decay, truncation, pasteurization, "
+        "unit_handling, nan_handling, test_period, max_trade, reason}."
     ),
     "select_dataset": (
         "Choose one dataset_id from the supplied live eligible Dataset pool. Explain its economic "
