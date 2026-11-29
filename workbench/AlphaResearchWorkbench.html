@@ -81,6 +81,8 @@ async function refreshCredentials(){
 function showLaunchState(state){
  const previous=launchState?.status;
  const previouslyStopping=launchState?.stop_requested;
+ const previousProcess=launchState?.process_state;
+ const previousId=launchState?.launch_id;
  launchState=state;
  const workflowLabels={regular:"Regular",super:"Super",optimization:"Alpha 优化",
                        regular_plan:"Regular 范围预检",super_plan:"Super 平台预检",
@@ -116,9 +118,9 @@ function showLaunchState(state){
    state.source_type?"来源类型 "+state.source_type:"",
    state.region?"Region "+state.region:""
  ].filter(Boolean).join(" / ");
- const messages={idle:"",running:state.stop_requested?"正在终止研究":workflowLabel+" 执行中",
+ const messages={idle:"",running:state.stop_requested?"正在终止研究":workflowLabel+(state.reattached?" · 已重新接管旧 Agent":" 执行中"),
                  execution_unknown:state.recovery_message||"服务重启后旧任务执行状态未知；新任务已阻断。",
-                 interrupted_acknowledged:"旧任务已由操作者确认结束，可以启动新任务。",
+                 interrupted_acknowledged:"旧任务本地中断已确认；平台回执仍需独立核对。",
                  failed:"研究进程异常退出"+(Number.isInteger(state.exit_code)?"（退出码 "+state.exit_code+"）":"")};
  $("#launch-status").textContent=state.status==="exited"
    ? workflowLabel+" · "+[resultId,resultStatus,iterationText,planDetails].filter(Boolean).join(" · ")
@@ -133,7 +135,7 @@ function showLaunchState(state){
    if(preflight)preflight.disabled=launchSubmitting||["running","execution_unknown"].includes(state.status);
  }
  if(previous==="running"&&state.status!=="running")refreshAgent();
- if(view==="cases"&&(previous!==state.status||previouslyStopping!==state.stop_requested))render();
+ if(view==="cases"&&(previous!==state.status||previouslyStopping!==state.stop_requested||previousProcess!==state.process_state||previousId!==state.launch_id))render();
  const log=$("#launch-events");
  if(log)log.textContent=launchEvents();
 }
@@ -549,10 +551,13 @@ function runtimeTasks(){
    '<p class="toolbar">最近一次网页启动 · '+esc($("#launch-status").textContent)+
    (launchState.launch_id?' · <code>'+esc(launchState.launch_id)+'</code>':"")+
    (safetyFacts?" · "+esc(safetyFacts):"")+
-   (running&&!launchState.stop_requested&&
+   (launchState.child_pid?" · Agent PID "+esc(launchState.child_pid):"")+
+   (launchState.process_state==="EXIT_VERIFIED"?" · 本地退出已核验":"")+
+   (launchState.platform_state==="NOT_VERIFIED"?" · 平台完成状态未独立核验":"")+
+   ((running||launchState.status==="execution_unknown")&&launchState.launch_id&&!launchState.stop_requested&&
       !String(launchState.workflow||"").endsWith("_recovery")&&
       !String(launchState.workflow||"").endsWith("_plan")
-      ?button("终止研究","stop-research",launchState.launch_id):"")+
+      ?button(running?"终止研究":"请求旧任务安全停止","stop-research",launchState.launch_id):"")+
    (launchState.status==="execution_unknown"&&launchState.launch_id
       ?button("确认旧任务已结束","acknowledge-interrupted",launchState.launch_id,"quiet"):"")+'</p>'+
    '<div class="details"><div><h3>执行日志</h3><pre class="detail" id="launch-events" aria-label="执行日志" '+
@@ -613,7 +618,7 @@ async function researchAction(action,id,selection={}){
  if(launchReadFailed){notify("启动状态暂不可读，请等待状态刷新");return;}
  if(action==="delete"&&!window.confirm("删除这项研究及其本地文件？此操作无法撤销。"))return;
  if(action==="recover"&&!window.confirm("将核对该 Simulation Intent 的平台回执。不会自动重发 Simulation。是否继续？"))return;
- if(action==="acknowledge-interrupted"&&!window.confirm("请先在任务管理器/进程列表确认旧 alpha_research 子进程已经完全退出。确认后工作台才允许启动新任务。是否已确认？"))return;
+ if(action==="acknowledge-interrupted"&&!window.confirm("请确认旧 Agent 及 Driver 已退出，且已核对可能未完成的平台 Simulation。此操作只解除本地中断保护，不证明平台回测结束，也不会重发回测。是否已确认？"))return;
  try{
    const response=await fetch("/api/research",{method:"POST",headers:{"Content-Type":"application/json"},
      body:JSON.stringify({action,id,...selection})});
