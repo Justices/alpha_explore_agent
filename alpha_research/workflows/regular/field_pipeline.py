@@ -6,7 +6,6 @@ remote polling; this module owns backpressure and serial research qualification.
 No shared ResearchAgent state is used from worker threads.
 """
 import hashlib
-import json
 import os
 import time
 from pathlib import Path
@@ -19,8 +18,8 @@ MAX_SLOTS = 8
 GROUP_SIZE = 8
 
 
-def research_slots():
-    raw = os.environ.get("ALPHA_SIMULATION_SLOTS", "8")
+def research_slots(value=None):
+    raw = os.environ.get("ALPHA_SIMULATION_SLOTS", "8") if value is None else str(value)
     if raw not in {str(i) for i in range(1, MAX_SLOTS + 1)}:
         raise ResearchError("ALPHA_SIMULATION_SLOTS must be an integer from 1 to 8")
     return int(raw)
@@ -39,7 +38,7 @@ class StreamingFieldPipeline:
         self.groups = []
         self.jobs = {}
         self.failed = []
-        self.slots = research_slots()
+        self.slots = research_slots(getattr(agent, "simulation_slots", None))
 
     def _stopped(self):
         return bool(self.agent.stop_flag and self.agent.stop_flag.exists())
@@ -85,6 +84,8 @@ class StreamingFieldPipeline:
             self._enqueue(entry)
         # Collect finished jobs without waiting before the next model decision.
         self.collect(wait_seconds=0)
+        if self.failed:
+            raise BatchRecoveryRequired("a simulation job requires recovery")
 
     def _group(self, entry):
         index = entry.get("group")
@@ -247,6 +248,8 @@ class StreamingFieldPipeline:
                         or child_context.get("field_plan_sha256") != entry["sha256"]
                         or child_context.get("research_id") != self.context["research_id"]):
                     raise BatchRecoveryRequired("child group lineage changed")
+                self.agent.gateway.call("set_case", case_key=self.context["platform_case_key"],
+                                        run_id=self.context["platform_run_id"])
                 result = self.agent.recover(child)
                 completed.append({"batch_dir": str(child), "alpha_ids": result["alpha_ids"],
                                   "candidate_status": result["candidate_status"],
