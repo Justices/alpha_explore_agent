@@ -140,7 +140,7 @@ Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category
 | GET /api/tasks、/api/tasks/{id}/status、/events | 独立任务、队列、证据及进度 |
 | POST /api/tasks | 停止、恢复及恢复等待队列 |
 
-当前平台级联选择要求并行共享 Runtime 和配置文件凭证；独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。
+当前平台级联选择要求并行共享 Runtime 和配置文件凭证；独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。工作台所有状态查询子进程统一使用 UTF-8 Python 环境，以二进制管道接收输出后在请求线程严格解析 UTF-8 JSON 对象；无效输出、超时或子进程失败返回 HTTP 503，不输出原始子进程日志，不修改研究状态。
 
 ### 6.1 七天文件缓存
 

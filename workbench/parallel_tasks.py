@@ -26,6 +26,7 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.workflows.regular.campaign import load_saved_campaign, campaign_can_resume
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.integrations.brain.scheduler import can_allocate, effective_capacity, SlotAdmissionError
+from workbench.child_process import agent_command, agent_env, read_agent_status
 from workbench.runtime_models import (
     initialize_research_config, registry_path, checked_selection,
 )
@@ -339,7 +340,7 @@ class ParallelTasks:
         if selection:
             argv.extend(["--lead", selection["lead"], "--executor", selection["executor"]])
         argv.extend(command)
-        env = dict(os.environ)
+        env = agent_env()
         env.update({"ALPHA_BRAIN_RUNTIME_ENDPOINT": str(self.root / "state" / "brain-runtime.json"),
                     "ALPHA_BRAIN_SHARED_ROOT": str(self.root),
                     "ALPHA_RESEARCH_TASK_ID": task_id,
@@ -348,7 +349,7 @@ class ParallelTasks:
                     "ALPHA_RESEARCH_LAUNCH_STOP": str(self._stop(task_id)),
                     PROGRESS_ENV: str(log_dir / (launch_id + ".jsonl")),
                     LAUNCH_ID_ENV: launch_id, LAUNCH_ROOT_ENV: str(workspace),
-                    "PYTHONIOENCODING": "utf-8"})
+                    "PYTHONIOENCODING": "utf-8:strict", "PYTHONUTF8": "1"})
         # Do not give the child the BRAIN file credential; all HTTP is owned
         # by the shared service. Model API credentials remain in its environment.
         env.pop("BRAIN_CREDENTIALS_FILE", None)
@@ -432,10 +433,7 @@ class ParallelTasks:
     def status(self, task_id):
         workspace = self._workspace(task_id)
         self._load(task_id)
-        result = subprocess.run([sys.executable, "-B", "-m", "alpha_research",
-                                 *self._args(workspace), "status"], cwd=self.project,
-                                capture_output=True, encoding="utf-8", timeout=20, check=True)
-        return json.loads(result.stdout)
+        return read_agent_status(self._args(workspace), cwd=self.project)
 
     def events(self, task_id):
         from workbench.serve import recent_progress

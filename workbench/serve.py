@@ -39,32 +39,15 @@ from workbench.runtime_models import (
     checked_selection, initialize_research_config, listed_models,
 )
 from workbench.runtime_recovery import inspect_local_platform_evidence
+from workbench.child_process import agent_command, agent_env, read_agent_status, StatusReadError
 
 
 COOKIE_NAME = "alpha_workbench_session"
 SESSION_SECONDS = 86400
 
 
-def agent_command(agent_args, command):
-    return [sys.executable, "-B", "-m", "alpha_research", *agent_args, *command]
-
-
-def agent_env():
-    return {**{key: value for key, value in os.environ.items()
-               if key not in (LAUNCH_ID_ENV, LAUNCH_ROOT_ENV)}, "PYTHONIOENCODING": "utf-8"}
-
-
 def read_status(agent_args):
-    result = subprocess.run(
-        agent_command(agent_args, ["status"]),
-        cwd=PROJECT,
-        env=agent_env(),
-        capture_output=True,
-        check=True,
-        encoding="utf-8",
-        timeout=20,
-    )
-    return json.loads(result.stdout)
+    return read_agent_status(agent_args, cwd=PROJECT)
 
 
 def campaign_arguments(data):
@@ -1280,6 +1263,8 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                         raise ValueError("任务接口不可用")
                     result = parallel.status(task_id) if action == "status" else {"events": parallel.events(task_id)}
                     self.respond_json(200, result)
+                except StatusReadError as exc:
+                    self.respond_json(503, {"error": str(exc)})
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     self.respond_json(404, {"error": "任务记录不可读取"})
                 return
@@ -1341,9 +1326,11 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                 return
             try:
                 payload = json.dumps(read_status(agent_args), ensure_ascii=False).encode("utf-8")
+            except StatusReadError as exc:
+                self.respond_json(503, {"error": str(exc)})
+                return
             except (OSError, ValueError, subprocess.SubprocessError):
-                self.respond(503, "application/json",
-                             b'{"error":"Agent status unavailable"}')
+                self.respond_json(503, {"error": "Agent status unavailable"})
                 return
             self.respond(200, "application/json; charset=utf-8", payload)
 
