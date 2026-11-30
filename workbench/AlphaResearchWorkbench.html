@@ -926,7 +926,7 @@ async function initScopeCatalog(mode,initial={}){
    els.category.disabled=false;
    renderDatasetOptions(data.datasets,selected);
    if(prev&&!els.category.value)notify("原 Category 已不在平台目录中，请重新确认范围");
-   catalogReady(mode,data.datasets.length>0,catalogSourceLabel(data.cache_status)+" · "+new Date(data.observed_at).toLocaleString("zh-CN")+(data.cache_misses?" · "+data.cache_misses+" 个 Universe 首次拉取":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":"")+(data.datasets.length?"":" · 当前没有可选数据集"));
+   catalogReady(mode,data.datasets.length>0,catalogSourceLabel(data.cache_status)+" · "+new Date(data.observed_at).toLocaleString("zh-CN")+(data.cache_hits?" · 命中 "+data.cache_hits+" 个 Universe 缓存":"")+(data.cache_misses?" · "+data.cache_misses+" 个 Universe 首次拉取":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":"")+(data.datasets.length?"":" · 当前没有可选数据集"));
   }catch(error){if(still(n))catalogReady(mode,false,error.message);}
  }
  function regionChanged(force=false){
