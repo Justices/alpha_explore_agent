@@ -118,18 +118,27 @@ class PlatformCatalog:
                 path = self._cache_path(account, origin, key)
                 if not refresh:
                     cached = self._file_value(path, identity, key)
-                    if cached is not None:
+                    if key[0] == "settings" and cached is not None:
                         return cached[0], cached[1], "file_cache"
-                    # Reuse existing seven-day research catalog files without
-                    # touching their timestamps or invalidating case evidence.
-                    cached = self._existing_dataset_snapshot(runtime, key)
+                    canonical = self._existing_dataset_snapshot(runtime, key)
+                    if canonical is not None:
+                        if cached == canonical:
+                            return canonical[0], canonical[1], "file_cache"
+                        cached = canonical
+                    elif cached is not None:
+                        # Legacy workbench cache can populate choices but is not
+                        # an executable research snapshot.
+                        return cached[0], cached[1], "legacy_cache"
                 else:
                     cached = None
                 if cached is None:
                     if key[0] != "settings" and not refresh:
                         return None, None, "missing"
                     value = load(runtime)
-                    observed = datetime.now(timezone.utc).isoformat()
+                    canonical = self._existing_dataset_snapshot(runtime, key)
+                    if key[0] == "datasets" and (canonical is None or canonical[0] != value):
+                        raise PlatformError("manual pull did not publish canonical dataset snapshot")
+                    observed = canonical[1] if canonical is not None else datetime.now(timezone.utc).isoformat()
                     source = "brain_api"
                 else:
                     value, observed = cached
@@ -189,6 +198,8 @@ class PlatformCatalog:
                     {"region": region, "delay": delay, "universe": current})
             rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
             cache_sources.append(cache_status)
+            if cache_status == "legacy_cache":
+                missing.append(current)
             if rows is None:
                 missing.append(current)
                 continue
@@ -220,7 +231,7 @@ class PlatformCatalog:
         return {"source": "BRAIN", "observed_at": min(times) if times else None,
                 "complete": not missing, "missing_universes": missing,
                 "cache_status": cache_status,
-                "cache_hits": sum(source in {"file_cache", "research_snapshot"} for source in cache_sources),
+                "cache_hits": sum(source in {"file_cache", "research_snapshot", "legacy_cache"} for source in cache_sources),
                 "cache_misses": sum(source == "brain_api" for source in cache_sources),
                 "region": region, "delay": delay, "universe": universe,
                 "uncategorized_count": len(uncategorized),

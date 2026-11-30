@@ -20,19 +20,36 @@ class PlatformCatalogTests(unittest.TestCase):
         self.runtime = Mock()
         self.runtime._account_namespace.return_value = "a" * 64
         self.runtime.client.base_url = "https://api.worldquantbrain.com"
-        self.runtime._catalog_snapshot_path.return_value = service.state_root / "missing.json"
+        self.snapshots = {}
+        self.runtime._catalog_snapshot_path.side_effect = lambda relative: service.state_root / relative
+        def cached(path, expected, rows_key):
+            record = self.snapshots.get(path)
+            if record is None:
+                return None, None, "missing"
+            return record, "digest", None
+        self.runtime._cached_catalog.side_effect = cached
         self.runtime.dispatch.return_value = {"instrument_options": [
             {"InstrumentType": "EQUITY", "Region": "USA", "Delay": 1, "Universe": ["TOP3000", "TOP1000"]},
             {"InstrumentType": "EQUITY", "Region": "CHN", "Delay": 1, "Universe": ["TOP2000"]},
         ]}
         self.runtime._scope.side_effect = lambda params: params
-        self.runtime.pull_catalog.side_effect = lambda command, scope: (
-            [{"id": "a", "category": {"id": "analyst", "name": "Analyst"}}]
-            if scope["universe"] == "TOP3000" else
-            [{"id": "b", "category": {"id": "fundamental", "name": "Fundamental"}}])
+        def pull(command, scope):
+            rows = ([{"id": "a", "category": {"id": "analyst", "name": "Analyst"}}]
+                    if scope["universe"] == "TOP3000" else
+                    [{"id": "b", "category": {"id": "fundamental", "name": "Fundamental"}}])
+            self._publish_fixture(scope, rows)
+            return rows
+        self.runtime.pull_catalog.side_effect = pull
         patcher = patch("workbench.platform_catalog.PlatformRuntime", return_value=self.runtime)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def _publish_fixture(self, scope, rows):
+        path = self.service.state_root / "catalogs" / scope["region"] / str(scope["delay"]) / scope["universe"] / "datasets.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture", encoding="utf-8")
+        self.snapshots[path] = {"metadata": {"fetched_at": datetime.now(timezone.utc).isoformat()},
+                                "rows": rows}
 
     def test_platform_cascades_and_union(self):
         rows = self.catalog.datasets("USA", 1, refresh=True)
@@ -101,8 +118,10 @@ class PlatformCatalogTests(unittest.TestCase):
     def test_reuse_existing_snapshot_without_rewriting(self):
         path = self.service.state_root / "existing.json"
         path.write_text("original bytes", encoding="utf-8")
+        self.runtime._catalog_snapshot_path.side_effect = None
         self.runtime._catalog_snapshot_path.return_value = path
         observed = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        self.runtime._cached_catalog.side_effect = None
         self.runtime._cached_catalog.return_value = (
             {"metadata": {"fetched_at": observed},
              "rows": [{"id": "a", "category": "analyst"}]}, "digest", None)
@@ -137,10 +156,12 @@ class PlatformCatalogTests(unittest.TestCase):
         self.assertEqual(second["cache_misses"], 0)
 
     def test_missing_categories_do_not_trigger_detail_fanout(self):
-        self.runtime.pull_catalog.side_effect = lambda path, scope: [
-            {"id": "uncategorized-1", "name": "One"},
-            {"id": "uncategorized-2", "name": "Two"},
-        ]
+        def pull(command, scope):
+            rows = [{"id": "uncategorized-1", "name": "One"},
+                    {"id": "uncategorized-2", "name": "Two"}]
+            self._publish_fixture(scope, rows)
+            return rows
+        self.runtime.pull_catalog.side_effect = pull
         result = self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.assertEqual(result["uncategorized_count"], 2)
         # Only the settings read is dispatched; no detail call per Dataset.
@@ -165,7 +186,18 @@ class PlatformCatalogTests(unittest.TestCase):
         record["fetched_at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
         record["sha256"] = _digest({k: record[k] for k in ("value", "fetched_at", "identity")})
         path.write_text(json.dumps(record), encoding="utf-8")
+        self.snapshots.clear()
         self.runtime.pull_catalog.reset_mock()
         result = self.catalog.datasets("USA", 1, "TOP3000")
+        self.assertFalse(result["complete"])
+        self.runtime.pull_catalog.assert_not_called()
+
+    def test_legacy_workbench_cache_does_not_authorize_research(self):
+        self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
+        self.snapshots.clear()
+        self.runtime.pull_catalog.reset_mock()
+        result = self.catalog.datasets("USA", 1, "TOP3000")
+        self.assertEqual(result["cache_status"], "legacy_cache")
+        self.assertEqual([row["id"] for row in result["datasets"]], ["a"])
         self.assertFalse(result["complete"])
         self.runtime.pull_catalog.assert_not_called()

@@ -40,6 +40,10 @@ class PlatformError(RuntimeError):
     pass
 
 
+class ManualCatalogRequired(PlatformError):
+    """No valid local metadata snapshot; remote pull requires explicit action."""
+
+
 def _component(value, label):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         raise PlatformError(f"invalid {label}")
@@ -484,7 +488,7 @@ class PlatformRuntime:
         snapshot, _, _ = self._cached_catalog(path, expected, "rows")
         if not pull:
             if snapshot is None or len(snapshot["rows"]) != 1 or snapshot["rows"][0]["id"] != dataset:
-                raise PlatformError("manual dataset detail pull required")
+                raise ManualCatalogRequired("manual dataset detail pull required")
             return snapshot["rows"][0]
         row = self._json(self._request("GET", endpoint))
         if not isinstance(row, dict) or row.get("id") != dataset:
@@ -535,7 +539,7 @@ class PlatformRuntime:
         if snapshot is None:
             if self.manual_catalog_only and not pull:
                 write_progress(f"{label} · {reason} · 请在工作台手动拉取")
-                raise PlatformError("manual catalog pull required")
+                raise ManualCatalogRequired("manual catalog pull required")
             write_progress(f"{label} · {reason}，正在向 BRAIN 拉取完整目录")
             try:
                 if rows_key == "operators":

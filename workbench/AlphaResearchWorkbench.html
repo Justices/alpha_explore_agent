@@ -844,7 +844,7 @@ function catalogReady(mode,ready,message){
  if(preflight)preflight.disabled=blocked;
 }
 function catalogSourceLabel(source){
- const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"已手动从 BRAIN 拉取",mixed:"部分目录来自缓存",missing:"缺少有效本地目录"};
+ const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"本次从 BRAIN 获取",mixed:"部分目录来自缓存",missing:"缺少有效本地目录",legacy_cache:"旧版工作台缓存 · 尚缺研究快照"};
  return labels[source]||"缓存来源待确认";
 }
 function selectedDatasets(form){
@@ -903,7 +903,7 @@ async function initScopeCatalog(mode,initial={}){
   $("#dataset-select-all").disabled=true;
   $("#dataset-clear").disabled=true;
   $("#dataset-options").replaceChildren();
-  $("#dataset-selection").textContent="正在读取平台数据集…";
+  $("#dataset-selection").textContent="正在读取本地数据集…";
   catalogReady(mode,false,"正在读取本地目录缓存（不会自动访问 BRAIN）…");
   $("#dataset-pull").disabled=!region.value;
   $("#field-pull").disabled=true;
@@ -979,6 +979,8 @@ async function initScopeCatalog(mode,initial={}){
    if(kind==="fields"&&!body.dataset_ids.length)return;
    if(kind==="datasets"&&!body.universe&&!window.confirm("将拉取该 Region 所有有效 Universe 的 Dataset 目录，是否继续？"))return;
    pulling=true;
+   const wasReady=mode.catalogReady;
+   catalogReady(mode,false,"正在手动拉取目录…");
    const controls=[region,els.universe,els.category,$("#dataset-pull"),$("#field-pull"),$("#operator-pull"),$("#catalog-refresh")];
    const disabled=controls.map(control=>control.disabled);
    controls.forEach(control=>control.disabled=true);
@@ -998,6 +1000,10 @@ async function initScopeCatalog(mode,initial={}){
    finally{
     pulling=false;
     if(editing===mode&&dialog.open){
+     if(kind!=="datasets"||!mode.catalogReady){
+      const message=$("#catalog-state").textContent;
+      catalogReady(mode,wasReady,message);
+     }
      controls.forEach((control,i)=>control.disabled=disabled[i]);
      $("#field-pull").disabled=!mode.catalogReady||!selectedDatasets(form).size;
      $("#dataset-pull").disabled=!region.value;
