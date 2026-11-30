@@ -150,11 +150,12 @@ Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category
 | --- | --- |
 | 平台设置 | settings |
 | Dataset 列表 | Region + Delay + Universe |
-| Dataset 分类缺失时的详情 | Dataset ID |
+| Dataset Detail | 研究执行按需核验；工作台目录展示不逐条请求 |
 | Category 筛选 | 在缓存的完整 Dataset 列表本地计算，不单独请求 |
+| 工作台缺失 Category | 标记未分类数量，不对每个 Dataset 发起详情请求；研究执行按需核验详情 |
 | 槽位 | 实时，不缓存 |
 
-工作台目录独立存放在 `state/platform/workbench-catalog/<account>/<origin-hash>/`，记录 schema、identity、complete、fetched_at、value 和摘要。既有 `knowledge/datasets/<region>/<delay>/<universe>.json` 只有账号、范围、时间、数量和内容通过核验才复用，保留原 fetch 时间；工作台刷新不得重写研究证据。实际研究仍按领域契约核验适用的精确范围、设置与权限。
+工作台目录独立存放在 `<state-root>/platform/workbench-catalog/<account>/<origin-hash>/`，记录 schema、identity、complete、fetched_at、value 和摘要。API 响应标记 `file_cache`、`research_snapshot`、`brain_api` 或 `mixed`，工作台显示实际来源；Universe 未指定时仍需合并各 Universe 的缓存，首次缺缓存时才分页拉取。既有 `knowledge/datasets/<region>/<delay>/<universe>.json` 只有账号、范围、时间、数量和内容通过核验才复用，保留原 fetch 时间；工作台刷新不得重写研究证据。实际研究仍按领域契约核验适用的精确范围、设置与权限。
 
 ## 7. 模型角色和调用契约
 

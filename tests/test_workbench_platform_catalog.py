@@ -118,3 +118,28 @@ class PlatformCatalogTests(unittest.TestCase):
             self.catalog.settings(refresh=True)
         self.assertEqual(path.read_bytes(), original)
         self.catalog.settings()
+
+    def test_catalog_cache_source_is_reported(self):
+        first = self.catalog.settings()
+        self.assertEqual(first["cache_status"], "brain_api")
+        second = self.catalog.settings()
+        self.assertEqual(second["cache_status"], "file_cache")
+
+    def test_dataset_cache_source_and_hits_are_reported(self):
+        first = self.catalog.datasets("USA", 1)
+        self.assertEqual(first["cache_status"], "brain_api")
+        self.assertEqual(first["cache_misses"], 2)
+        second = self.catalog.datasets("USA", 1)
+        self.assertEqual(second["cache_status"], "file_cache")
+        self.assertEqual(second["cache_hits"], 2)
+        self.assertEqual(second["cache_misses"], 0)
+
+    def test_missing_categories_do_not_trigger_detail_fanout(self):
+        self.runtime._paginate.side_effect = lambda path, scope: [
+            {"id": "uncategorized-1", "name": "One"},
+            {"id": "uncategorized-2", "name": "Two"},
+        ]
+        result = self.catalog.datasets("USA", 1, "TOP3000")
+        self.assertEqual(result["uncategorized_count"], 2)
+        # Only the settings read is dispatched; no detail call per Dataset.
+        self.assertEqual(self.runtime.dispatch.call_count, 1)

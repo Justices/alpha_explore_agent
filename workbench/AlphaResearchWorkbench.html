@@ -843,6 +843,10 @@ function catalogReady(mode,ready,message){
  submit.disabled=blocked;
  if(preflight)preflight.disabled=blocked;
 }
+function catalogSourceLabel(source){
+ const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"首次从 BRAIN 拉取",mixed:"本地缓存与 BRAIN 拉取混合"};
+ return labels[source]||"缓存来源待确认";
+}
 function selectedDatasets(form){
  return new Set(new FormData(form).getAll("dataset_ids").map(String));
 }
@@ -886,7 +890,7 @@ function updateSlotPreview(){
 }
 async function initScopeCatalog(mode,initial={}){
  const form=$("#form"),els=form.elements,region=els.region;
- let settings=[],serial=0,first=true;
+ let settings=[],settingsCache="unknown",serial=0,first=true;
  const still=n=>editing===mode&&dialog.open&&serial===n;
  const items=ids=>ids.map(id=>({id,name:id}));
  async function loadDatasets(reset,force=false,seed=null){
@@ -899,7 +903,7 @@ async function initScopeCatalog(mode,initial={}){
   $("#dataset-clear").disabled=true;
   $("#dataset-options").replaceChildren();
   $("#dataset-selection").textContent="正在读取平台数据集…";
-  catalogReady(mode,false,"正在读取 BRAIN 数据目录…");
+  catalogReady(mode,false,"正在读取本地目录缓存（必要时访问 BRAIN）…");
   if(!region.value){
    setPlatformOptions(els.category,[],"全部 Category");
    $("#dataset-selection").textContent="请先选择 Region";
@@ -922,7 +926,7 @@ async function initScopeCatalog(mode,initial={}){
    els.category.disabled=false;
    renderDatasetOptions(data.datasets,selected);
    if(prev&&!els.category.value)notify("原 Category 已不在平台目录中，请重新确认范围");
-   catalogReady(mode,data.datasets.length>0,"BRAIN 目录 · "+new Date(data.observed_at).toLocaleString("zh-CN")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":"")+(data.datasets.length?"":" · 当前没有可选数据集"));
+   catalogReady(mode,data.datasets.length>0,catalogSourceLabel(data.cache_status)+" · "+new Date(data.observed_at).toLocaleString("zh-CN")+(data.cache_misses?" · "+data.cache_misses+" 个 Universe 首次拉取":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":"")+(data.datasets.length?"":" · 当前没有可选数据集"));
   }catch(error){if(still(n))catalogReady(mode,false,error.message);}
  }
  function regionChanged(force=false){
@@ -941,7 +945,7 @@ async function initScopeCatalog(mode,initial={}){
    els.delay.disabled=!region.value;
   }
   first=false;
-  catalogReady(mode,mode.workflow==="optimization"||!!region.value,"BRAIN 平台设置已读取");
+  catalogReady(mode,mode.workflow==="optimization"||!!region.value,"平台设置 · "+catalogSourceLabel(settingsCache));
  }
  async function loadSettings(force=false){
   const n=++serial;
@@ -951,6 +955,7 @@ async function initScopeCatalog(mode,initial={}){
    const result=await catalogFetch("/api/catalog/settings"+(force?"?refresh=1":""));
    if(!still(n))return;
    settings=result.scopes;
+   settingsCache=result.cache_status||"unknown";
    const eligible=settings.filter(s=>mode.workflow!=="regular"||s.delay===1);
    const regions=[...new Set(eligible.map(s=>s.region))].sort();
    setPlatformOptions(region,items(regions),mode.workflow==="optimization"?"从来源 Alpha 自动确定":"请选择平台 Region",first?(initial.region||""):region.value);
