@@ -14,6 +14,15 @@ LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 
 
 class CurrentDocumentationLinks(unittest.TestCase):
+    def test_canonical_design_documents_only(self):
+        actual = {path.relative_to(ROOT).as_posix()
+                  for directory in (ROOT / "design", ROOT / "docs")
+                  for path in directory.rglob("*")
+                  if path.is_file() and path.suffix.lower() in {".md", ".rst", ".adoc"}}
+        expected = {name for name in ACTIVE if name.startswith("design/")}
+        self.assertEqual(actual, expected,
+                         "Merge new design material into the canonical documents")
+
     def test_local_links_resolve(self):
         for name in ACTIVE:
             source = ROOT / name

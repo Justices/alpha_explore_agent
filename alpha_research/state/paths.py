@@ -1,4 +1,4 @@
-"""Path and naming rules (AGENT_DESIGN.md §5.1 / §5.2, NFR-07).
+"""Path and naming rules (design/CURRENT_DESIGN.md, state and recovery).
 
 Runtime state lives in the operating system's per-user state directory by
 default, outside this repository. ``ALPHA_RESEARCH_HOME`` or the legacy ``NASTU_QUANT_HOME`` can override it.

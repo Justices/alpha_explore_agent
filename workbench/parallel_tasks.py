@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 from threading import RLock, Thread, Event
 from uuid import uuid4
 
@@ -336,10 +335,10 @@ class ParallelTasks:
         log_dir = self._log_dir(workspace)
         _, receipt, _ = lifecycle_paths(log_dir, launch_id)
         selection = row.get("models")
-        argv = [sys.executable, "-B", "-m", "alpha_research", *self._args(workspace)]
+        args = self._args(workspace)
         if selection:
-            argv.extend(["--lead", selection["lead"], "--executor", selection["executor"]])
-        argv.extend(command)
+            args.extend(["--lead", selection["lead"], "--executor", selection["executor"]])
+        argv = agent_command(args, command)
         env = agent_env()
         env.update({"ALPHA_BRAIN_RUNTIME_ENDPOINT": str(self.root / "state" / "brain-runtime.json"),
                     "ALPHA_BRAIN_SHARED_ROOT": str(self.root),
@@ -348,8 +347,7 @@ class ParallelTasks:
                     "ALPHA_SIMULATION_SLOTS": str(row["slots"]),
                     "ALPHA_RESEARCH_LAUNCH_STOP": str(self._stop(task_id)),
                     PROGRESS_ENV: str(log_dir / (launch_id + ".jsonl")),
-                    LAUNCH_ID_ENV: launch_id, LAUNCH_ROOT_ENV: str(workspace),
-                    "PYTHONIOENCODING": "utf-8:strict", "PYTHONUTF8": "1"})
+                    LAUNCH_ID_ENV: launch_id, LAUNCH_ROOT_ENV: str(workspace)})
         # Do not give the child the BRAIN file credential; all HTTP is owned
         # by the shared service. Model API credentials remain in its environment.
         env.pop("BRAIN_CREDENTIALS_FILE", None)
