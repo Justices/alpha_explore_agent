@@ -119,7 +119,7 @@ class PlatformCatalog:
                 if not refresh:
                     cached = self._file_value(path, identity, key)
                     if cached is not None:
-                        return cached
+                        return cached[0], cached[1], "file_cache"
                     # Reuse existing seven-day research catalog files without
                     # touching their timestamps or invalidating case evidence.
                     cached = self._existing_dataset_snapshot(runtime, key)
@@ -128,8 +128,10 @@ class PlatformCatalog:
                 if cached is None:
                     value = load(runtime)
                     observed = datetime.now(timezone.utc).isoformat()
+                    source = "brain_api"
                 else:
                     value, observed = cached
+                    source = "research_snapshot"
                 if not self._valid_value(key, value):
                     raise PlatformError("platform catalog response invalid or incomplete")
                 if path.is_symlink() or any(parent.is_symlink() for parent in path.parents
@@ -139,7 +141,7 @@ class PlatformCatalog:
                                          "complete": True, "fetched_at": observed, "value": value,
                                          "sha256": _digest({"value": value, "fetched_at": observed,
                                                             "identity": identity})})
-                return value, observed
+                return value, observed, source
             finally:
                 runtime.close()
 
@@ -164,8 +166,9 @@ class PlatformCatalog:
                 raise PlatformError("no supported EQUITY scope")
             return [{"region": region, "delay": delay, "universes": sorted(universes)}
                     for (region, delay), universes in sorted(scopes.items())]
-        rows, observed = self._read(("settings",), load, refresh)
-        return {"source": "BRAIN", "observed_at": observed, "scopes": rows}
+        rows, observed, cache_status = self._read(("settings",), load, refresh)
+        return {"source": "BRAIN", "observed_at": observed,
+                "cache_status": cache_status, "scopes": rows}
 
     def datasets(self, region, delay=1, universe=None, category=None, refresh=False):
         if not isinstance(region, str) or not region or type(delay) is not int or delay != 1:
@@ -176,31 +179,21 @@ class PlatformCatalog:
         if not universes or (universe is not None and universe not in universes):
             raise ValueError("Region / Universe 不属于平台有效范围")
         requested = [universe] if universe is not None else universes
-        datasets, categories, times, uncategorized, details = {}, {}, [], set(), {}
+        datasets, categories, times, cache_sources, uncategorized = {}, {}, [], [], set()
         for current in requested:
             def load(runtime, current=current):
                 return runtime._paginate("/data-sets", runtime._scope(
                     {"region": region, "delay": delay, "universe": current}))
-            rows, observed = self._read(("datasets", region, delay, current), load, refresh)
+            rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
             times.append(observed)
+            cache_sources.append(cache_status)
             for row in rows:
                 value = row.get("category")
                 key = dataset_category(value)
-                if not isinstance(key, str) or not key:
-                    # Some catalog responses omit the category. Use the same
-                    # read-only detail fallback as Regular scope discovery.
-                    dataset_id = row["id"]
-                    def detail(runtime, dataset_id=dataset_id):
-                        return runtime.dispatch("get_dataset_details", {"dataset_id": dataset_id})
-                    try:
-                        if dataset_id not in details:
-                            details[dataset_id], _ = self._read(("dataset-detail", dataset_id), detail, refresh)
-                        data = details[dataset_id]
-                        if isinstance(data, dict) and data.get("id") == dataset_id:
-                            value = data.get("category")
-                            key = dataset_category(value)
-                    except (OSError, RuntimeError, KeyError, TypeError):
-                        pass
+                # Workbench discovery must remain bounded by the paginated
+                # Dataset catalog. Do not issue one detail request per Dataset
+                # merely to decorate the selector; the research workflow performs
+                # exact detail verification when it actually needs that evidence.
                 label = value.get("name") if isinstance(value, dict) else key
                 if not isinstance(key, str) or not key:
                     uncategorized.add(row["id"])
@@ -215,7 +208,13 @@ class PlatformCatalog:
                     item["categories"].add(key)
         if category is not None and category not in categories and category not in categories.values():
             raise ValueError("Category 不属于当前平台数据目录")
+        distinct_sources = set(cache_sources)
+        cache_status = (next(iter(distinct_sources)) if len(distinct_sources) == 1
+                        else "mixed")
         return {"source": "BRAIN", "observed_at": min(times), "complete": True,
+                "cache_status": cache_status,
+                "cache_hits": sum(source in {"file_cache", "research_snapshot"} for source in cache_sources),
+                "cache_misses": sum(source == "brain_api" for source in cache_sources),
                 "region": region, "delay": delay, "universe": universe,
                 "uncategorized_count": len(uncategorized),
                 "categories": [{"id": key, "name": label} for key, label in sorted(categories.items())],
