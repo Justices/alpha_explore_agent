@@ -142,20 +142,19 @@ Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category
 
 当前平台级联选择要求并行共享 Runtime 和配置文件凭证；独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。工作台所有状态查询子进程统一使用 UTF-8 Python 环境，以二进制管道接收输出后在请求线程严格解析 UTF-8 JSON 对象；无效输出、超时或子进程失败返回 HTTP 503，不输出原始子进程日志，不修改研究状态。
 
-### 6.1 七天文件缓存
+### 6.1 手动维护目录与七天文件缓存
 
-`PlatformCatalog` 按账号 HMAC namespace、平台 origin、查询键存储完整 JSON 快照。缓存时间为原始 UTC 拉取时间，严格小于 7 天有效；读取/服务重启不续期。顺序：工作台有效文件 → 现有有效研究 Dataset 快照 → BRAIN 完整分页获取 → 原子写入。手动刷新绕过工作台文件及研究快照；失败不覆盖原文件，过期/损坏/账号不匹配/不完整不能作为有效结果。
+Region / Delay / Universe 平台设置在工作台初始化时预加载；七天内读取本地文件。其余目录采用显式拉取，而不是 read-through：GET 仅检查有效文件及研究快照，未命中或过期返回缺失范围，不自动访问平台。Category 本地筛选，切换 Region / Universe 不发起远程目录请求。Universe 留空时合并有效本地目录并标明缺失范围，完整目录未就绪不能启动研究。
 
-| 数据 | 缓存键 |
+| 操作 | 触发与存储 |
 | --- | --- |
-| 平台设置 | settings |
-| Dataset 列表 | Region + Delay + Universe |
-| Dataset Detail | 研究执行按需核验；工作台目录展示不逐条请求 |
-| Category 筛选 | 在缓存的完整 Dataset 列表本地计算，不单独请求 |
-| 工作台缺失 Category | 标记未分类数量，不对每个 Dataset 发起详情请求；研究执行按需核验详情 |
-| 槽位 | 实时，不缓存 |
+| 平台设置 | 预加载，缺失/过期可自动获取 |
+| Dataset 目录 | 手动 POST，Region + Delay + Universe |
+| Dataset 详情及字段 | 手动选择 Dataset 后 POST，按有效范围写入 |
+| 算子 | 单独手动 POST |
+| 回测状态 | 实时，不属于静态目录 |
 
-工作台目录独立存放在 `<state-root>/platform/workbench-catalog/<account>/<origin-hash>/`，记录 schema、identity、complete、fetched_at、value 和摘要。API 响应标记 `file_cache`、`research_snapshot`、`brain_api` 或 `mixed`，工作台显示实际来源；Universe 未指定时仍需合并各 Universe 的缓存，首次缺缓存时才分页拉取。既有 `knowledge/datasets/<region>/<delay>/<universe>.json` 只有账号、范围、时间、数量和内容通过核验才复用，保留原 fetch 时间；工作台刷新不得重写研究证据。实际研究仍按领域契约核验适用的精确范围、设置与权限。
+POST /api/catalog/pull 负责明确授权的目录维护。拉取写入 canonical research snapshots 与适用工作台缓存，保留账号、范围、完整性及 UTC 拉取时间；失败不替换该项有效文件。已有研究快照七天内可复用，读取不续期。运行中研究持有 canonical 快照引用，存在活动预留时拒绝手动刷新，防止覆盖研究证据。工作台管理的研究 Runtime 对 Dataset、字段、算子和 Dataset Detail 实施仅本地读取；缺失/过期提示手动拉取，不以研究启动作为隐式目录更新授权。传统 CLI 与明确授权的只读平台审计保留原契约；实际回测、Alpha 状态与资格审计仍使用对应实时接口。
 
 ## 7. 模型角色和调用契约
 

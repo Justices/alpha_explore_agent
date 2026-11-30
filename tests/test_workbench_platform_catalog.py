@@ -26,7 +26,7 @@ class PlatformCatalogTests(unittest.TestCase):
             {"InstrumentType": "EQUITY", "Region": "CHN", "Delay": 1, "Universe": ["TOP2000"]},
         ]}
         self.runtime._scope.side_effect = lambda params: params
-        self.runtime._paginate.side_effect = lambda path, scope: (
+        self.runtime.pull_catalog.side_effect = lambda command, scope: (
             [{"id": "a", "category": {"id": "analyst", "name": "Analyst"}}]
             if scope["universe"] == "TOP3000" else
             [{"id": "b", "category": {"id": "fundamental", "name": "Fundamental"}}])
@@ -35,15 +35,16 @@ class PlatformCatalogTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_platform_cascades_and_union(self):
-        rows = self.catalog.datasets("USA", 1)
+        rows = self.catalog.datasets("USA", 1, refresh=True)
         self.assertEqual([r["id"] for r in rows["datasets"]], ["a", "b"])
         self.assertEqual([r["id"] for r in self.catalog.datasets("USA", 1, "TOP3000")["datasets"]], ["a"])
         self.assertEqual([r["id"] for r in self.catalog.datasets("USA", 1, category="analyst")["datasets"]], ["a"])
-        self.assertEqual(self.runtime._paginate.call_count, 2)
+        self.assertEqual(self.runtime.pull_catalog.call_count, 2)
         with self.assertRaises(ValueError):
             self.catalog.datasets("CHN", 1, "TOP3000")
 
     def test_selected_dataset_revalidated(self):
+        self.catalog.datasets("USA", 1, refresh=True)
         with self.assertRaises(ValueError):
             self.catalog.validate_request("regular", {"region": "USA", "universe": "TOP3000", "dataset_ids": ["b"]})
         self.catalog.validate_request("regular", {"region": "USA", "dataset_ids": ["a", "b"]})
@@ -56,18 +57,19 @@ class PlatformCatalogTests(unittest.TestCase):
             self.catalog.validate_request("regular", {"region": "UNKNOWN"})
 
     def test_catalog_failure_is_not_an_empty_success(self):
-        self.runtime._paginate.side_effect = RuntimeError("fixture unavailable")
+        self.runtime.pull_catalog.side_effect = RuntimeError("fixture unavailable")
         with self.assertRaises(RuntimeError):
-            self.catalog.datasets("USA", 1, "TOP3000")
+            self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
 
     def test_restart_reads_files_and_preserves_fetched_time(self):
-        first = self.catalog.datasets("USA", 1, "TOP3000")
+        first = self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.runtime.dispatch.reset_mock()
-        self.runtime._paginate.reset_mock()
+        self.runtime.pull_catalog.reset_mock()
         second = PlatformCatalog(self.service).datasets("USA", 1, "TOP3000")
-        self.assertEqual(first, second)
+        self.assertEqual(first["datasets"], second["datasets"])
+        self.assertEqual(first["observed_at"], second["observed_at"])
         self.runtime.dispatch.assert_not_called()
-        self.runtime._paginate.assert_not_called()
+        self.runtime.pull_catalog.assert_not_called()
 
     def test_expired_and_corrupt_files_refresh(self):
         self.catalog.settings()
@@ -106,7 +108,7 @@ class PlatformCatalogTests(unittest.TestCase):
              "rows": [{"id": "a", "category": "analyst"}]}, "digest", None)
         result = self.catalog.datasets("USA", 1, "TOP3000")
         self.assertEqual(result["observed_at"], observed)
-        self.runtime._paginate.assert_not_called()
+        self.runtime.pull_catalog.assert_not_called()
         self.assertEqual(path.read_text(encoding="utf-8"), "original bytes")
 
     def test_refresh_failure_does_not_overwrite_valid_file(self):
@@ -126,7 +128,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.assertEqual(second["cache_status"], "file_cache")
 
     def test_dataset_cache_source_and_hits_are_reported(self):
-        first = self.catalog.datasets("USA", 1)
+        first = self.catalog.datasets("USA", 1, refresh=True)
         self.assertEqual(first["cache_status"], "brain_api")
         self.assertEqual(first["cache_misses"], 2)
         second = self.catalog.datasets("USA", 1)
@@ -135,11 +137,35 @@ class PlatformCatalogTests(unittest.TestCase):
         self.assertEqual(second["cache_misses"], 0)
 
     def test_missing_categories_do_not_trigger_detail_fanout(self):
-        self.runtime._paginate.side_effect = lambda path, scope: [
+        self.runtime.pull_catalog.side_effect = lambda path, scope: [
             {"id": "uncategorized-1", "name": "One"},
             {"id": "uncategorized-2", "name": "Two"},
         ]
-        result = self.catalog.datasets("USA", 1, "TOP3000")
+        result = self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.assertEqual(result["uncategorized_count"], 2)
         # Only the settings read is dispatched; no detail call per Dataset.
         self.assertEqual(self.runtime.dispatch.call_count, 1)
+
+    def test_missing_catalog_is_local_only(self):
+        self.catalog.settings()
+        result = self.catalog.datasets("USA", 1)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["missing_universes"], ["TOP1000", "TOP3000"])
+        self.assertEqual(result["datasets"], [])
+        self.runtime.pull_catalog.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "手动拉取"):
+            self.catalog.validate_request("regular", {"region": "USA"})
+        self.runtime.pull_catalog.assert_not_called()
+
+    def test_expired_dataset_cache_requires_manual_pull(self):
+        self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
+        path = next(self.catalog.root.rglob("datasets-*.json"))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        from workbench.platform_catalog import _digest
+        record["fetched_at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+        record["sha256"] = _digest({k: record[k] for k in ("value", "fetched_at", "identity")})
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.runtime.pull_catalog.reset_mock()
+        result = self.catalog.datasets("USA", 1, "TOP3000")
+        self.assertFalse(result["complete"])
+        self.runtime.pull_catalog.assert_not_called()

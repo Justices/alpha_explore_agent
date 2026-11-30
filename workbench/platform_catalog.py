@@ -126,6 +126,8 @@ class PlatformCatalog:
                 else:
                     cached = None
                 if cached is None:
+                    if key[0] != "settings" and not refresh:
+                        return None, None, "missing"
                     value = load(runtime)
                     observed = datetime.now(timezone.utc).isoformat()
                     source = "brain_api"
@@ -180,13 +182,17 @@ class PlatformCatalog:
             raise ValueError("Region / Universe 不属于平台有效范围")
         requested = [universe] if universe is not None else universes
         datasets, categories, times, cache_sources, uncategorized = {}, {}, [], [], set()
+        missing = []
         for current in requested:
             def load(runtime, current=current):
-                return runtime._paginate("/data-sets", runtime._scope(
-                    {"region": region, "delay": delay, "universe": current}))
+                return runtime.pull_catalog("get_datasets",
+                    {"region": region, "delay": delay, "universe": current})
             rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
-            times.append(observed)
             cache_sources.append(cache_status)
+            if rows is None:
+                missing.append(current)
+                continue
+            times.append(observed)
             for row in rows:
                 value = row.get("category")
                 key = dataset_category(value)
@@ -206,12 +212,13 @@ class PlatformCatalog:
                 item["universes"].add(current)
                 if isinstance(key, str) and key:
                     item["categories"].add(key)
-        if category is not None and category not in categories and category not in categories.values():
+        if not missing and category is not None and category not in categories and category not in categories.values():
             raise ValueError("Category 不属于当前平台数据目录")
         distinct_sources = set(cache_sources)
         cache_status = (next(iter(distinct_sources)) if len(distinct_sources) == 1
                         else "mixed")
-        return {"source": "BRAIN", "observed_at": min(times), "complete": True,
+        return {"source": "BRAIN", "observed_at": min(times) if times else None,
+                "complete": not missing, "missing_universes": missing,
                 "cache_status": cache_status,
                 "cache_hits": sum(source in {"file_cache", "research_snapshot"} for source in cache_sources),
                 "cache_misses": sum(source == "brain_api" for source in cache_sources),
@@ -220,6 +227,40 @@ class PlatformCatalog:
                 "categories": [{"id": key, "name": label} for key, label in sorted(categories.items())],
                 "datasets": [{**item, "categories": sorted(item["categories"]), "universes": sorted(item["universes"])}
                              for item in sorted(datasets.values(), key=lambda row: row["id"])]}
+
+    def pull_fields(self, region, delay, universe, dataset_ids):
+        if (not isinstance(dataset_ids, list) or not dataset_ids
+                or any(not isinstance(value, str) or not value for value in dataset_ids)
+                or len(set(dataset_ids)) != len(dataset_ids)):
+            raise ValueError("请选择至少一个 Dataset")
+        result = self.datasets(region, delay, universe)
+        if not result["complete"]:
+            raise ValueError("请先手动拉取完整 Dataset 目录")
+        rows = {row["id"]: row for row in result["datasets"]}
+        if any(dataset not in rows for dataset in dataset_ids):
+            raise ValueError("Dataset 不属于当前范围")
+        with self.lock:
+            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
+            try:
+                output = []
+                for dataset in dataset_ids:
+                    runtime.pull_catalog("get_dataset_details", {"dataset_id": dataset})
+                    for current in rows[dataset]["universes"]:
+                        fields = runtime.pull_catalog("get_datafields", {"region": region,
+                            "delay": delay, "universe": current, "dataset_id": dataset})
+                        output.append({"dataset_id": dataset, "universe": current,
+                                       "field_count": len(fields)})
+                return {"items": output}
+            finally:
+                runtime.close()
+
+    def pull_operators(self):
+        with self.lock:
+            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
+            try:
+                return {"operator_count": len(runtime.pull_catalog("get_operators", {}))}
+            finally:
+                runtime.close()
 
     def validate_request(self, workflow, request):
         region = request.get("region")
@@ -237,6 +278,8 @@ class PlatformCatalog:
             raise ValueError("Universe 不属于所选 Region / Delay")
         category, selected = request.get("category"), request.get("dataset_ids", [])
         result = self.datasets(region, delay, universe, category)
+        if not result["complete"]:
+            raise ValueError("数据集目录缺失或过期，请先手动拉取：" + ", ".join(result["missing_universes"]))
         ids = {row["id"] for row in result["datasets"]}
         if not ids or any(value not in ids for value in selected):
             raise ValueError("当前平台范围无可用数据集，或所选 Dataset / Category 已失效")

@@ -204,6 +204,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 state = self.server.state_root
             runtime = PlatformRuntime(state, client=SharedClient(self.server.client))
             runtime._shared_state = self.server.state_root
+            runtime.manual_catalog_only = task_id is not None
             runtime._stop_signals.global_flag = self.server.state_root / "stop.flag"
             runtime._stop_signals.launch_flag = (task_stop_flag(self.server.state_root.parent, task_id)
                                                    if task_id else None)

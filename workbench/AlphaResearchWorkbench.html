@@ -819,8 +819,8 @@ function field(k,label,value="",type="text",required=false,items=null,readOnly=f
 }
 const grid=(...items)=>'<div class="grid">'+items.join("")+'</div>';
 const section=(s)=>'<h3 class="section">'+s+'</h3>';
-const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
-const catalogToolbar=()=>'<div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新平台目录</button></div>';
+const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>手动拉取 Dataset 目录</button><button type="button" id="field-pull" disabled>手动拉取所选 Dataset 详情及字段</button><button type="button" id="operator-pull">手动拉取算子</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
+const catalogToolbar=()=>'<div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新 Region / Universe 设置</button></div>';
 
 async function catalogFetch(url){
  const response=await fetch(url,{cache:"no-store"});
@@ -844,7 +844,7 @@ function catalogReady(mode,ready,message){
  if(preflight)preflight.disabled=blocked;
 }
 function catalogSourceLabel(source){
- const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"首次从 BRAIN 拉取",mixed:"本地缓存与 BRAIN 拉取混合"};
+ const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"已手动从 BRAIN 拉取",mixed:"部分目录来自缓存",missing:"缺少有效本地目录"};
  return labels[source]||"缓存来源待确认";
 }
 function selectedDatasets(form){
@@ -870,6 +870,7 @@ function renderDatasetOptions(rows,selected){
   for(const item of list.querySelectorAll("label"))item.style.display=item.dataset.search.includes(q)?"flex":"none";
   const count=list.querySelectorAll("input:checked").length;
   $("#dataset-selection").textContent="可选 "+rows.length+" 个 · 已选 "+count+" 个（0 = 自动探索）";
+  $("#field-pull").disabled=count===0||editing?.catalogReady!==true;
  };
  search.oninput=update;list.onchange=update;
  $("#dataset-select-all").onclick=()=>{for(const item of list.querySelectorAll("label"))if(item.style.display!=="none")item.querySelector("input").checked=true;update();};
@@ -903,7 +904,9 @@ async function initScopeCatalog(mode,initial={}){
   $("#dataset-clear").disabled=true;
   $("#dataset-options").replaceChildren();
   $("#dataset-selection").textContent="正在读取平台数据集…";
-  catalogReady(mode,false,"正在读取本地目录缓存（必要时访问 BRAIN）…");
+  catalogReady(mode,false,"正在读取本地目录缓存（不会自动访问 BRAIN）…");
+  $("#dataset-pull").disabled=!region.value;
+  $("#field-pull").disabled=true;
   if(!region.value){
    setPlatformOptions(els.category,[],"全部 Category");
    $("#dataset-selection").textContent="请先选择 Region";
@@ -913,12 +916,11 @@ async function initScopeCatalog(mode,initial={}){
    const q=new URLSearchParams({region:region.value,delay:"1"});
    if(els.universe.value)q.set("universe",els.universe.value);
    if(prev)q.set("category",prev);
-   if(force)q.set("refresh","1");
    let data;
    try{data=await catalogFetch("/api/catalog/datasets?"+q);}
    catch(error){
     if(!force||!prev)throw error;
-    q.delete("category");q.delete("refresh");
+    q.delete("category");
     data=await catalogFetch("/api/catalog/datasets?"+q);
    }
    if(!still(n))return;
@@ -926,7 +928,8 @@ async function initScopeCatalog(mode,initial={}){
    els.category.disabled=false;
    renderDatasetOptions(data.datasets,selected);
    if(prev&&!els.category.value)notify("原 Category 已不在平台目录中，请重新确认范围");
-   catalogReady(mode,data.datasets.length>0,catalogSourceLabel(data.cache_status)+" · "+new Date(data.observed_at).toLocaleString("zh-CN")+(data.cache_hits?" · 命中 "+data.cache_hits+" 个 Universe 缓存":"")+(data.cache_misses?" · "+data.cache_misses+" 个 Universe 首次拉取":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":"")+(data.datasets.length?"":" · 当前没有可选数据集"));
+   catalogReady(mode,data.complete&&data.datasets.length>0,catalogSourceLabel(data.cache_status)+(data.observed_at?" · "+new Date(data.observed_at).toLocaleString("zh-CN"):"")+(data.missing_universes?.length?" · 缺少或过期："+data.missing_universes.join(", ")+"；请手动拉取 Dataset 目录":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":""));
+   $("#field-pull").disabled=!mode.catalogReady||selectedDatasets(form).size===0;
   }catch(error){if(still(n))catalogReady(mode,false,error.message);}
  }
  function regionChanged(force=false){
@@ -967,6 +970,44 @@ async function initScopeCatalog(mode,initial={}){
  if(mode.workflow==="regular"){
   els.universe.onchange=()=>loadDatasets(true);
   els.category.onchange=()=>loadDatasets(false);
+  let pulling=false;
+  async function pull(kind){
+   if(pulling||editing!==mode||!dialog.open)return;
+   const body=kind==="operators"?{kind}:{kind,region:region.value,delay:1,universe:els.universe.value||null};
+   if(kind==="fields")body.dataset_ids=Array.from(selectedDatasets(form));
+   if(kind!=="operators"&&!body.region)return;
+   if(kind==="fields"&&!body.dataset_ids.length)return;
+   if(kind==="datasets"&&!body.universe&&!window.confirm("将拉取该 Region 所有有效 Universe 的 Dataset 目录，是否继续？"))return;
+   pulling=true;
+   const controls=[region,els.universe,els.category,$("#dataset-pull"),$("#field-pull"),$("#operator-pull"),$("#catalog-refresh")];
+   const disabled=controls.map(control=>control.disabled);
+   controls.forEach(control=>control.disabled=true);
+   $("#catalog-state").textContent="正在手动从 BRAIN 拉取 "+kind+"…";
+   try{
+    const response=await fetch("/api/catalog/pull",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const result=await readWorkbenchJson(response);
+    if(!response.ok)throw Error(result.error||"手动拉取失败");
+    if(editing!==mode||!dialog.open)return;
+    if(kind==="datasets"){
+     await loadDatasets(false,true);
+    }else{
+     const summary=kind==="operators"?"已拉取 "+result.operator_count+" 个算子":"已拉取 "+result.items.length+" 个 Dataset / Universe 字段目录";
+     $("#catalog-state").textContent=summary+" · 已保存七天快照";
+    }
+   }catch(error){if(editing===mode&&dialog.open)$("#catalog-state").textContent=error.message;}
+   finally{
+    pulling=false;
+    if(editing===mode&&dialog.open){
+     controls.forEach((control,i)=>control.disabled=disabled[i]);
+     $("#field-pull").disabled=!mode.catalogReady||!selectedDatasets(form).size;
+     $("#dataset-pull").disabled=!region.value;
+     if(kind==="datasets"&&mode.catalogReady)els.category.disabled=false;
+    }
+   }
+  }
+  $("#dataset-pull").onclick=()=>pull("datasets");
+  $("#field-pull").onclick=()=>pull("fields");
+  $("#operator-pull").onclick=()=>pull("operators");
  }
  $("#catalog-refresh").onclick=()=>loadSettings(true);
  if(mode.kind==="launch")refreshSlotState();
@@ -1015,7 +1056,7 @@ async function launchForm(workflow="regular"){
      field("max_iterations","最大迭代轮数（1–20）",1,"number",true),
      field("objective","优化目标","","area",true));
  }
- show(title,liveWarning+description+'<div class="panel" style="padding:12px;margin:12px 0"><strong>公共回测资源池</strong><div id="launch-slot-state" role="status">正在读取槽位…</div><div id="launch-slot-preview" style="color:var(--muted)"></div></div><div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新平台目录</button></div>'+fields,{kind:"launch",workflow,catalogReady:false});
+ show(title,liveWarning+description+'<div class="panel" style="padding:12px;margin:12px 0"><strong>公共回测资源池</strong><div id="launch-slot-state" role="status">正在读取槽位…</div><div id="launch-slot-preview" style="color:var(--muted)"></div></div><div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新 Region / Universe 设置</button></div>'+fields,{kind:"launch",workflow,catalogReady:false});
  const actions=$("#form .dialog-actions");
  const planButton=document.createElement("button");
  planButton.type="button";planButton.id="preflight";planButton.className="quiet";
