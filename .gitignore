@@ -241,3 +241,5 @@ pyproject.toml
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal
+.alpha-runtime/*
+alpha-research-live

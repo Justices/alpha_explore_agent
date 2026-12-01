@@ -4,13 +4,13 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from alpha_research.state.store import atomic_write_json
 
+from alpha_research.integrations.cli_executable import CliModelError, resolve_cli_executable
 from alpha_research.integrations.model_errors import ModelError
 from alpha_research.integrations.model_json import decode_decision
 from alpha_research.integrations.model_prompts import instruction_for
@@ -26,10 +26,6 @@ _CLI_ENVIRONMENT = {
     "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
     "XDG_STATE_HOME", "LANG", "LC_ALL",
 }
-
-
-class CliModelError(RuntimeError):
-    pass
 
 
 def _command(provider, executable, workspace, prompt, *, persistent=False, thread_id=None):
@@ -125,12 +121,7 @@ class LocalCliModelTool:
             raise CliModelError("local model name must be nonempty")
         env = {key: value for key, value in self.environ.items()
                if key.upper() in _CLI_ENVIRONMENT}
-        executable = shutil.which(name + ".exe" if os.name == "nt" and not Path(name).suffix else name,
-                                  path=env.get("PATH"))
-        if not executable:
-            raise CliModelError(f"{provider} executable unavailable")
-        if os.name == "nt" and Path(executable).suffix.lower() != ".exe":
-            raise CliModelError(f"{provider} requires a native .exe on Windows")
+        executable = resolve_cli_executable(provider, name, env)
         thread_id = _bound_thread(thread_path) if thread_path else None
         try:
             with TemporaryDirectory(prefix="alpha-model-", ignore_cleanup_errors=True) as directory:

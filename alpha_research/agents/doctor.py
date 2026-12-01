@@ -5,6 +5,7 @@ import shutil
 from urllib.parse import urlsplit
 
 from alpha_research.agents.configuration import RoleRoutingConfig, backend_kind
+from alpha_research.integrations.cli_executable import CliModelError, resolve_cli_executable
 
 
 def _sdk_present():
@@ -47,8 +48,9 @@ def check_registered_roles(model_config, *, environ=None,
                 "codex" if provider == "codex_cli" else "claude"
             )
             try:
-                ready = bool(find_cli(executable))
-            except (OSError, ValueError, TypeError):
+                ready = bool(resolve_cli_executable(
+                    provider, executable, environment, which=find_cli))
+            except (CliModelError, OSError, ValueError, TypeError):
                 ready = False
             reason = ("CLI available locally; authentication and behavior unverified"
                       if ready else "CLI executable not found")

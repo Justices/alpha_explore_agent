@@ -1,6 +1,7 @@
 """Offline checks for runtime readiness and persisted model call governance."""
 import io
 import json
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -39,7 +40,7 @@ class ModelDoctorTests(unittest.TestCase):
     def test_reports_local_cli_and_credentials_without_remote_calls(self):
         result = check_registered_roles(
             _selected(), environ={"ZAI_API_KEY": "unprinted-secret"},
-            which=lambda executable: "/usr/bin/codex" if executable == "codex" else None,
+            which=lambda executable, **kw: sys.executable if executable in {"codex", "codex.exe"} else None,
             sdk_present=lambda: False,
         )
         self.assertEqual(result["status"], "READY_LOCAL")
@@ -52,7 +53,7 @@ class ModelDoctorTests(unittest.TestCase):
 
     def test_missing_executable_and_key_block_locally(self):
         result = check_registered_roles(
-            _selected(), environ={}, which=lambda executable: None,
+            _selected(), environ={}, which=lambda executable, **kw: None,
             sdk_present=lambda: False,
         )
         self.assertEqual(result["status"], "BLOCKED_LOCAL")
