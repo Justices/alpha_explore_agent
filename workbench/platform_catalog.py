@@ -118,18 +118,31 @@ class PlatformCatalog:
                 path = self._cache_path(account, origin, key)
                 if not refresh:
                     cached = self._file_value(path, identity, key)
-                    if cached is not None:
-                        return cached
-                    # Reuse existing seven-day research catalog files without
-                    # touching their timestamps or invalidating case evidence.
-                    cached = self._existing_dataset_snapshot(runtime, key)
+                    if key[0] == "settings" and cached is not None:
+                        return cached[0], cached[1], "file_cache"
+                    canonical = self._existing_dataset_snapshot(runtime, key)
+                    if canonical is not None:
+                        if cached == canonical:
+                            return canonical[0], canonical[1], "file_cache"
+                        cached = canonical
+                    elif cached is not None:
+                        # Legacy workbench cache can populate choices but is not
+                        # an executable research snapshot.
+                        return cached[0], cached[1], "legacy_cache"
                 else:
                     cached = None
                 if cached is None:
+                    if key[0] != "settings" and not refresh:
+                        return None, None, "missing"
                     value = load(runtime)
-                    observed = datetime.now(timezone.utc).isoformat()
+                    canonical = self._existing_dataset_snapshot(runtime, key)
+                    if key[0] == "datasets" and (canonical is None or canonical[0] != value):
+                        raise PlatformError("manual pull did not publish canonical dataset snapshot")
+                    observed = canonical[1] if canonical is not None else datetime.now(timezone.utc).isoformat()
+                    source = "brain_api"
                 else:
                     value, observed = cached
+                    source = "research_snapshot"
                 if not self._valid_value(key, value):
                     raise PlatformError("platform catalog response invalid or incomplete")
                 if path.is_symlink() or any(parent.is_symlink() for parent in path.parents
@@ -139,7 +152,7 @@ class PlatformCatalog:
                                          "complete": True, "fetched_at": observed, "value": value,
                                          "sha256": _digest({"value": value, "fetched_at": observed,
                                                             "identity": identity})})
-                return value, observed
+                return value, observed, source
             finally:
                 runtime.close()
 
@@ -164,8 +177,9 @@ class PlatformCatalog:
                 raise PlatformError("no supported EQUITY scope")
             return [{"region": region, "delay": delay, "universes": sorted(universes)}
                     for (region, delay), universes in sorted(scopes.items())]
-        rows, observed = self._read(("settings",), load, refresh)
-        return {"source": "BRAIN", "observed_at": observed, "scopes": rows}
+        rows, observed, cache_status = self._read(("settings",), load, refresh)
+        return {"source": "BRAIN", "observed_at": observed,
+                "cache_status": cache_status, "scopes": rows}
 
     def datasets(self, region, delay=1, universe=None, category=None, refresh=False):
         if not isinstance(region, str) or not region or type(delay) is not int or delay != 1:
@@ -176,31 +190,27 @@ class PlatformCatalog:
         if not universes or (universe is not None and universe not in universes):
             raise ValueError("Region / Universe 不属于平台有效范围")
         requested = [universe] if universe is not None else universes
-        datasets, categories, times, uncategorized, details = {}, {}, [], set(), {}
+        datasets, categories, times, cache_sources, uncategorized = {}, {}, [], [], set()
+        missing = []
         for current in requested:
             def load(runtime, current=current):
-                return runtime._paginate("/data-sets", runtime._scope(
-                    {"region": region, "delay": delay, "universe": current}))
-            rows, observed = self._read(("datasets", region, delay, current), load, refresh)
+                return runtime.pull_catalog("get_datasets",
+                    {"region": region, "delay": delay, "universe": current})
+            rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
+            cache_sources.append(cache_status)
+            if cache_status == "legacy_cache":
+                missing.append(current)
+            if rows is None:
+                missing.append(current)
+                continue
             times.append(observed)
             for row in rows:
                 value = row.get("category")
                 key = dataset_category(value)
-                if not isinstance(key, str) or not key:
-                    # Some catalog responses omit the category. Use the same
-                    # read-only detail fallback as Regular scope discovery.
-                    dataset_id = row["id"]
-                    def detail(runtime, dataset_id=dataset_id):
-                        return runtime.dispatch("get_dataset_details", {"dataset_id": dataset_id})
-                    try:
-                        if dataset_id not in details:
-                            details[dataset_id], _ = self._read(("dataset-detail", dataset_id), detail, refresh)
-                        data = details[dataset_id]
-                        if isinstance(data, dict) and data.get("id") == dataset_id:
-                            value = data.get("category")
-                            key = dataset_category(value)
-                    except (OSError, RuntimeError, KeyError, TypeError):
-                        pass
+                # Workbench discovery must remain bounded by the paginated
+                # Dataset catalog. Do not issue one detail request per Dataset
+                # merely to decorate the selector; the research workflow performs
+                # exact detail verification when it actually needs that evidence.
                 label = value.get("name") if isinstance(value, dict) else key
                 if not isinstance(key, str) or not key:
                     uncategorized.add(row["id"])
@@ -213,14 +223,55 @@ class PlatformCatalog:
                 item["universes"].add(current)
                 if isinstance(key, str) and key:
                     item["categories"].add(key)
-        if category is not None and category not in categories and category not in categories.values():
+        if not missing and category is not None and category not in categories and category not in categories.values():
             raise ValueError("Category 不属于当前平台数据目录")
-        return {"source": "BRAIN", "observed_at": min(times), "complete": True,
+        distinct_sources = set(cache_sources)
+        cache_status = (next(iter(distinct_sources)) if len(distinct_sources) == 1
+                        else "mixed")
+        return {"source": "BRAIN", "observed_at": min(times) if times else None,
+                "complete": not missing, "missing_universes": missing,
+                "cache_status": cache_status,
+                "cache_hits": sum(source in {"file_cache", "research_snapshot", "legacy_cache"} for source in cache_sources),
+                "cache_misses": sum(source == "brain_api" for source in cache_sources),
                 "region": region, "delay": delay, "universe": universe,
                 "uncategorized_count": len(uncategorized),
                 "categories": [{"id": key, "name": label} for key, label in sorted(categories.items())],
                 "datasets": [{**item, "categories": sorted(item["categories"]), "universes": sorted(item["universes"])}
                              for item in sorted(datasets.values(), key=lambda row: row["id"])]}
+
+    def pull_fields(self, region, delay, universe, dataset_ids):
+        if (not isinstance(dataset_ids, list) or not dataset_ids
+                or any(not isinstance(value, str) or not value for value in dataset_ids)
+                or len(set(dataset_ids)) != len(dataset_ids)):
+            raise ValueError("请选择至少一个 Dataset")
+        result = self.datasets(region, delay, universe)
+        if not result["complete"]:
+            raise ValueError("请先手动拉取完整 Dataset 目录")
+        rows = {row["id"]: row for row in result["datasets"]}
+        if any(dataset not in rows for dataset in dataset_ids):
+            raise ValueError("Dataset 不属于当前范围")
+        with self.lock:
+            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
+            try:
+                output = []
+                for dataset in dataset_ids:
+                    runtime.pull_catalog("get_dataset_details", {"dataset_id": dataset})
+                    for current in rows[dataset]["universes"]:
+                        fields = runtime.pull_catalog("get_datafields", {"region": region,
+                            "delay": delay, "universe": current, "dataset_id": dataset})
+                        output.append({"dataset_id": dataset, "universe": current,
+                                       "field_count": len(fields)})
+                return {"items": output}
+            finally:
+                runtime.close()
+
+    def pull_operators(self):
+        with self.lock:
+            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
+            try:
+                return {"operator_count": len(runtime.pull_catalog("get_operators", {}))}
+            finally:
+                runtime.close()
 
     def validate_request(self, workflow, request):
         region = request.get("region")
@@ -238,6 +289,8 @@ class PlatformCatalog:
             raise ValueError("Universe 不属于所选 Region / Delay")
         category, selected = request.get("category"), request.get("dataset_ids", [])
         result = self.datasets(region, delay, universe, category)
+        if not result["complete"]:
+            raise ValueError("数据集目录缺失或过期，请先手动拉取：" + ", ".join(result["missing_universes"]))
         ids = {row["id"] for row in result["datasets"]}
         if not ids or any(value not in ids for value in selected):
             raise ValueError("当前平台范围无可用数据集，或所选 Dataset / Category 已失效")

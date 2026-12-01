@@ -40,6 +40,10 @@ class PlatformError(RuntimeError):
     pass
 
 
+class ManualCatalogRequired(PlatformError):
+    """No valid local metadata snapshot; remote pull requires explicit action."""
+
+
 def _component(value, label):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         raise PlatformError(f"invalid {label}")
@@ -173,6 +177,7 @@ class PlatformRuntime:
         self._shared_state = self.state_root
         self._slot_allocation = self.SLOT_LIMIT
         self._simulation_jobs = {}
+        self.manual_catalog_only = False
 
     def close(self):
         if self._simulation_executor is not None and self._owns_executor:
@@ -466,9 +471,40 @@ class PlatformRuntime:
             return None, None, "快照时间无效"
         return snapshot, hashlib.sha256(payload).hexdigest(), None
 
-    def _catalog(self, command, params):
+    def pull_catalog(self, command, params):
+        """Explicit metadata maintenance, never creates a research case."""
+        with SingleWriterLock(self._snapshot_root / ".catalog.lock"):
+            if command == "get_dataset_details":
+                return self._dataset_detail(params, pull=True)
+            if command not in {"get_datasets", "get_datafields", "get_operators"}:
+                raise PlatformError("unsupported manual catalog pull")
+            return self._catalog(command, params, pull=True)
+
+    def _dataset_detail(self, params, *, pull=False):
+        dataset = _component(params.get("dataset_id"), "Dataset ID")
+        endpoint = "/data-sets/" + dataset
+        path = self._snapshot_root / "dataset_details" / (dataset + ".json")
+        expected = {"source": self.client.base_url + endpoint, "dataset": dataset}
+        snapshot, _, _ = self._cached_catalog(path, expected, "rows")
+        if not pull:
+            if snapshot is None or len(snapshot["rows"]) != 1 or snapshot["rows"][0]["id"] != dataset:
+                raise ManualCatalogRequired("manual dataset detail pull required")
+            return snapshot["rows"][0]
+        row = self._json(self._request("GET", endpoint))
+        if not isinstance(row, dict) or row.get("id") != dataset:
+            raise PlatformError("dataset detail is unavailable")
+        account = self._account_namespace(self._snapshot_root / ".catalog-snapshot-key")
+        if account is None:
+            raise PlatformError("BRAIN account identity is required for catalog snapshots")
+        atomic_write_json(path, {"metadata": {**expected, "account_namespace": account,
+                           "complete": True, "count": 1,
+                           "fetched_at": datetime.now(timezone.utc).isoformat()},
+                           "rows": [row]})
+        return row
+
+    def _catalog(self, command, params, *, pull=False):
         with catalog_stage("CATALOG_CASE"):
-            root = self._require_case()
+            root = None if pull else self._require_case()
         if command == "get_operators":
             label = "算子目录"
             endpoint, rows_key = "/operators", "operators"
@@ -497,9 +533,13 @@ class PlatformRuntime:
                 raise PlatformError("BRAIN account identity is required for catalog snapshots")
         cache_path = self._catalog_snapshot_path(relative)
         with catalog_stage("CATALOG_SNAPSHOT_READ"):
-            snapshot, digest, reason = ((None, None, "请求强制刷新") if params.get("refresh") is True
+            force = pull or (params.get("refresh") is True and not self.manual_catalog_only)
+            snapshot, digest, reason = ((None, None, "请求强制刷新") if force
                                 else self._cached_catalog(cache_path, expected, rows_key))
         if snapshot is None:
+            if self.manual_catalog_only and not pull:
+                write_progress(f"{label} · {reason} · 请在工作台手动拉取")
+                raise ManualCatalogRequired("manual catalog pull required")
             write_progress(f"{label} · {reason}，正在向 BRAIN 拉取完整目录")
             try:
                 if rows_key == "operators":
@@ -531,10 +571,11 @@ class PlatformRuntime:
             event = "命中缓存"
         write_progress(f"{label} · {event} · {snapshot['metadata']['count']} 条 · "
                        f"拉取时间 {snapshot['metadata']['fetched_at']} · {cache_path}")
-        with catalog_stage("CATALOG_REFERENCE_WRITE"):
-            atomic_write_json(root / relative.with_suffix(".ref.json"), {
-                "snapshot_ref": str(cache_path), "sha256": digest,
-                "fetched_at": snapshot["metadata"]["fetched_at"]})
+        if root is not None:
+            with catalog_stage("CATALOG_REFERENCE_WRITE"):
+                atomic_write_json(root / relative.with_suffix(".ref.json"), {
+                    "snapshot_ref": str(cache_path), "sha256": digest,
+                    "fetched_at": snapshot["metadata"]["fetched_at"]})
         return snapshot[rows_key]
 
     @staticmethod
@@ -1660,6 +1701,8 @@ class PlatformRuntime:
         if command == "get_simulation_settings_schema":
             return self._settings_schema()
         if command == "get_dataset_details":
+            if self.manual_catalog_only:
+                return self._dataset_detail(params)
             return self._json(self._request("GET", "/data-sets/" + _component(params.get("dataset_id"), "Dataset ID")))
         if command == "simulation_slots":
             return self.simulation_slots()

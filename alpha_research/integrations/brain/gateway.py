@@ -324,6 +324,10 @@ class Gateway:
             # Never propagate untrusted provider error bodies: they may
             # contain credentials, request headers or account identifiers.
             code = resp.get("error_code")
+            if (code == "CATALOG_MANUAL_PULL_REQUIRED"
+                    and cmd in {"get_datasets", "get_datafields", "get_operators", "get_dataset_details"}):
+                raise GatewayError(f"{cmd}: 本地目录缺失或过期，请在工作台手动拉取",
+                                   code=code)
             if cmd == "get_datasets" and code in CATALOG_FAILURE_CODES:
                 stage = resp.get("error_stage")
                 kind = resp.get("error_kind")

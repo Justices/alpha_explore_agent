@@ -17,7 +17,7 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
-from alpha_research.integrations.brain.runtime import PlatformRuntime, WorldQuantClient
+from alpha_research.integrations.brain.runtime import PlatformRuntime, WorldQuantClient, ManualCatalogRequired
 from alpha_research.integrations.brain.gateway import WHITELIST
 from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, READONLY_PROBE_COMMANDS, guarded_request_allowed,
@@ -204,6 +204,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 state = self.server.state_root
             runtime = PlatformRuntime(state, client=SharedClient(self.server.client))
             runtime._shared_state = self.server.state_root
+            runtime.manual_catalog_only = task_id is not None
             runtime._stop_signals.global_flag = self.server.state_root / "stop.flag"
             runtime._stop_signals.launch_flag = (task_stop_flag(self.server.state_root.parent, task_id)
                                                    if task_id else None)
@@ -247,6 +248,9 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     else:
                         result = runtime.dispatch(command, params)
                     response = {"ok": True, "result": result}
+                except ManualCatalogRequired:
+                    response = {"ok": False, "error": "manual catalog pull required",
+                                "error_code": "CATALOG_MANUAL_PULL_REQUIRED"}
                 except Exception:
                     response = {"ok": False, "error": "shared runtime operation failed"}
                 self.send_frame(response)

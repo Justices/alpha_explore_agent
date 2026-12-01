@@ -695,6 +695,10 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
         from workbench.platform_catalog import PlatformCatalog
         parallel = ParallelTasks(root, agent_args, parallel_runtime, PROJECT)
         catalog = PlatformCatalog(parallel_runtime)
+        try:
+            catalog.settings()
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            print("平台设置预加载失败，可在工作台手动重试", file=sys.stderr)
     launch = restore_launch_state(log_dir)
     restored_launch = True
 
@@ -948,7 +952,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                 return
             if self.path not in {
                     "/api/launch", "/api/credentials", "/api/research",
-                    "/api/workbench-records", "/api/plan", "/api/tasks"}:
+                    "/api/workbench-records", "/api/plan", "/api/tasks", "/api/catalog/pull"}:
                 self.send_error(404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -991,6 +995,35 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                     return
                 if not local_control and not credentials_from_config and credentials is None:
                     self.respond_json(401, {"error": "请先设置 BRAIN 凭证，凭证有效期为 24 小时"})
+                    return
+                if self.path == "/api/catalog/pull":
+                    if catalog is None or not isinstance(request, dict):
+                        raise ValueError("共享目录服务未启用")
+                    kind = request.get("kind")
+                    expected = {"kind"} if kind == "operators" else {"kind", "region", "delay", "universe"}
+                    if kind == "fields":
+                        expected.add("dataset_ids")
+                    if kind not in {"datasets", "fields", "operators"} or set(request) != expected:
+                        raise ValueError("目录拉取参数无效")
+                    # Canonical snapshot paths are referenced by running cases.
+                    # Do not replace them while any managed reservation is held.
+                    with parallel.lock:
+                        if parallel_runtime.allocator.snapshot()["reserved"]:
+                            self.respond_json(409, {"error": "存在运行中研究，暂不能刷新研究快照"})
+                            return
+                        try:
+                            if kind == "operators":
+                                result = catalog.pull_operators()
+                            elif kind == "fields":
+                                result = catalog.pull_fields(request["region"], request["delay"],
+                                    request["universe"], request["dataset_ids"])
+                            else:
+                                result = catalog.datasets(request["region"], request["delay"],
+                                    request["universe"], refresh=True)
+                        except (OSError, RuntimeError, KeyError, TypeError):
+                            self.respond_json(503, {"error": "目录拉取失败；已有效的文件不会被失败请求覆盖"})
+                            return
+                    self.respond_json(200, result)
                     return
                 if self.path == "/api/tasks":
                     if parallel is None or not isinstance(request, dict):
@@ -1222,7 +1255,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
                     allowed = ({"refresh"} if url.path == "/api/catalog/settings" else
-                               {"region", "delay", "universe", "category", "refresh"}
+                               {"region", "delay", "universe", "category"}
                                if url.path == "/api/catalog/datasets" else set())
                     if set(query) - allowed or any(len(values) != 1 for values in query.values()):
                         raise ValueError("目录查询参数无效")
@@ -1235,7 +1268,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                     elif url.path == "/api/catalog/datasets":
                         result = catalog.datasets(params.get("region"), int(params.get("delay", "1")),
                                                   params.get("universe") or None,
-                                                  params.get("category") or None, refresh == "1")
+                                                  params.get("category") or None)
                     else:
                         from alpha_research.integrations.brain.scheduler import effective_capacity
                         allocation = parallel_runtime.allocator.snapshot()
