@@ -1,0 +1,30 @@
+"""Architecture checks for the provenance-first knowledge domain."""
+from pathlib import Path
+import unittest
+
+
+class KnowledgeArchitectureTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[1] / "alpha_research"
+
+    def test_knowledge_service_is_a_composition_root(self):
+        package = self.root / "knowledge"
+        source = (package / "__init__.py").read_text(encoding="utf-8")
+        self.assertLessEqual(len(source.splitlines()), 70)
+        self.assertIn("class KnowledgeService(", source)
+        self.assertFalse((self.root / "knowledge.py").exists())
+
+    def test_knowledge_capabilities_are_separated(self):
+        package = self.root / "knowledge"
+        for module in ("common.py", "rules.py", "retrieval.py",
+                       "remedies.py", "notes.py"):
+            self.assertTrue((package / module).is_file(), module)
+        for path in package.glob("*.py"):
+            if path.name == "__init__.py":
+                continue
+            source = path.read_text(encoding="utf-8")
+            self.assertNotIn("alpha_research.knowledge import", source, str(path))
+
+
+if __name__ == "__main__":
+    unittest.main()

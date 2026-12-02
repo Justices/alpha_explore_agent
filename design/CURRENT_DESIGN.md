@@ -59,7 +59,7 @@ flowchart TD
 | 工作台平台与进程适配 | `workbench/platform/`、`workbench/process/` | 模型选择、平台目录、子进程状态读取 |
 | 模型 | `agents/`、`integrations/model*.py` | 注册、角色路由、决策、调用证据及费用治理 |
 | 资格 | `expressions/`、`qualification/` | 表达式与确定性资格校验 |
-| 状态 | `state/`、`knowledge.py` | 文件、索引、锁、审计与恢复 |
+| 状态与知识 | `state/`、`knowledge/` | 状态文件、索引、锁、审计与恢复；知识域按规则、检索、补救措施、笔记拆分 |
 
 上述目录省略 `alpha_research/` 前缀的项均指包内路径。禁止依赖 brain-flow 等外部仓库作为运行时组件。
 
