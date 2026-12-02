@@ -10,3 +10,4 @@ class CliDependencies:
     model_probe: Callable[..., Any]
     verify_external_consent: Callable[..., Any]
     reserve_consent_for_audit: Callable[..., Any]
+    control_command_dispatcher: Callable[..., Any]

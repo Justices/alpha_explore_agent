@@ -5,7 +5,6 @@ from alpha_research.application.cli_guards import (
     resolve_stop_flag, validate_entry_guards,
 )
 from alpha_research.application.cli_registry import resolve_registry
-from alpha_research.application.control_commands import dispatch_control_command
 from alpha_research.application.research_runtime import run_research_runtime
 
 
@@ -19,7 +18,7 @@ def run_application(args, dependencies):
         return blocked
 
     registry_path, registry_assignments = resolve_registry(args, root)
-    result = dispatch_control_command(
+    result = dependencies.control_command_dispatcher(
         args, root, stop_flag, registry_path, registry_assignments, dependencies)
     if result is not None:
         return result
