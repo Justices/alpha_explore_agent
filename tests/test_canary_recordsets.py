@@ -8,11 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.cli_canary import EXPRESSION, run_canary_command
-from alpha_research.cli_canary_recordsets import (
+from alpha_research.workflows.regular.canary.service import EXPRESSION
+from alpha_research.cli_commands.canary import run_canary_command
+from alpha_research.workflows.regular.canary.recordsets import (
     _ID, _get, observe_canary_recordsets,
 )
-from alpha_research.cli_parser import build_parser
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.state.store import atomic_write_json
 from tests.test_canary_distribution import CanaryDistributionTests
 

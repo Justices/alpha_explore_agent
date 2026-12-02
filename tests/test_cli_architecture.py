@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from alpha_research.cli import main
 from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.cli_parser import build_parser
-from alpha_research.cli_orchestration import ORCHESTRATION_COMMANDS
+from alpha_research.cli_commands.parser import build_parser
+from alpha_research.cli_commands.orchestration import ORCHESTRATION_COMMANDS
 
 
 class CliBoundaryTests(unittest.TestCase):
@@ -48,8 +48,8 @@ class CliBoundaryTests(unittest.TestCase):
             self.assertIn("campaigns", data)
 
     def test_probe_and_knowledge_commands_are_not_implicit_live(self):
-        from alpha_research.cli_probe import PROBE_COMMANDS
-        from alpha_research.cli_knowledge import KNOWLEDGE_COMMANDS
+        from alpha_research.cli_commands.diagnostics import PROBE_COMMANDS
+        from alpha_research.cli_commands.knowledge import KNOWLEDGE_COMMANDS
         self.assertIn("brain-readonly-check", PROBE_COMMANDS)
         self.assertNotIn("tag-alpha", PROBE_COMMANDS)
         self.assertNotIn("orchestration-run", KNOWLEDGE_COMMANDS)
@@ -64,6 +64,17 @@ class CliBoundaryTests(unittest.TestCase):
             self.assertEqual(result, 2)
             self.assertIn("--allow-brain-read", err.getvalue())
             self.assertEqual(out.getvalue(), "")
+
+    def test_cli_and_canary_modules_follow_domain_boundaries(self):
+        package_root = Path(__file__).resolve().parents[1] / "alpha_research"
+        self.assertEqual(list(package_root.glob("cli_*.py")), [])
+        self.assertTrue((package_root / "cli_commands" / "parser.py").is_file())
+        canary_root = package_root / "workflows" / "regular" / "canary"
+        self.assertTrue((canary_root / "service.py").is_file())
+        for module in canary_root.glob("*.py"):
+            source = module.read_text(encoding="utf-8")
+            self.assertNotIn("alpha_research.cli_commands", source, module.name)
+            self.assertNotIn("alpha_research.cli_", source, module.name)
 
     def test_orchestration_requires_roles_not_live_transport(self):
         with tempfile.TemporaryDirectory() as location:

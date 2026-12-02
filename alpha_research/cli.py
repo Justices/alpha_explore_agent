@@ -33,16 +33,16 @@ from alpha_research.orchestration.runtime_context import CliRuntimeContext
 from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
 from alpha_research.config import is_default_config_path, load_config
 from alpha_research.progress import write_progress
-from alpha_research.cli_parser import build_parser, _path_argument
-from alpha_research.cli_orchestration import (
+from alpha_research.cli_commands.parser import build_parser, _path_argument
+from alpha_research.cli_commands.orchestration import (
     ORCHESTRATION_COMMANDS, run_orchestration_command, _resolve_simulation_manifest,
 )
-from alpha_research.cli_status import run_status_command
+from alpha_research.cli_commands.status import run_status_command
 from alpha_research.orchestration.execution_trace import inspect_execution_trace
-from alpha_research.cli_models import run_models_command
-from alpha_research.cli_probe import PROBE_COMMANDS, run_probe_command
-from alpha_research.cli_knowledge import KNOWLEDGE_COMMANDS, run_knowledge_command
-from alpha_research.cli_canary import CANARY_COMMANDS, run_canary_command
+from alpha_research.cli_commands.models import run_models_command
+from alpha_research.cli_commands.diagnostics import PROBE_COMMANDS, run_probe_command
+from alpha_research.cli_commands.knowledge import KNOWLEDGE_COMMANDS, run_knowledge_command
+from alpha_research.cli_commands.canary import CANARY_COMMANDS, run_canary_command
 
 
 def main(argv=None):

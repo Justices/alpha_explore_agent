@@ -7,8 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.cli_canary import FIELD, run_canary_command
-from alpha_research.cli_canary_field_review import (
+from alpha_research.workflows.regular.canary.service import FIELD
+from alpha_research.cli_commands.canary import run_canary_command
+from alpha_research.workflows.regular.canary.field_review import (
     _semantic_facts, _static_expression, review_fields_canary,
 )
 from alpha_research.state.store import atomic_write_json

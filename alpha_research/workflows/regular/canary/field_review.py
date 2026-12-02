@@ -7,9 +7,9 @@ evidence, or permission to run a BRAIN Simulation or submit an Alpha.
 """
 from pathlib import Path
 
-from alpha_research.cli_canary import CanaryError, DATASET, FIELD, _canary_path, _read
-from alpha_research.cli_canary_design import _catalogs
-from alpha_research.cli_canary_shortlist import (
+from alpha_research.workflows.regular.canary.service import CanaryError, DATASET, FIELD, _canary_path, _read
+from alpha_research.workflows.regular.canary.design import _catalogs
+from alpha_research.workflows.regular.canary.shortlist import (
     RESEARCH_COVERAGE_SCREEN, _coverage, shortlist_canary,
 )
 from alpha_research.expressions.validator import regular_operator_names, validate

@@ -8,9 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.cli_canary import (
-    EXPRESSION, FIELD, _effective_settings, run_canary_command,
+from alpha_research.workflows.regular.canary.service import (
+    EXPRESSION, FIELD, _effective_settings,
 )
+from alpha_research.cli_commands.canary import run_canary_command
+
 from alpha_research.state.store import atomic_write_json
 
 

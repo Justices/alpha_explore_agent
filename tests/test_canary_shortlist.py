@@ -7,9 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.cli_canary import FIELD, run_canary_command
-from alpha_research.cli_canary_design import design_canary
-from alpha_research.cli_canary_shortlist import shortlist_canary
+from alpha_research.workflows.regular.canary.service import FIELD
+from alpha_research.cli_commands.canary import run_canary_command
+from alpha_research.workflows.regular.canary.design import design_canary
+from alpha_research.workflows.regular.canary.shortlist import shortlist_canary
 from alpha_research.state.store import atomic_write_json
 from tests.test_canary_round2_design import CanaryRoundTwoDesignTests
 

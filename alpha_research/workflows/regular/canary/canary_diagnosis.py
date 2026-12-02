@@ -7,8 +7,8 @@ No Gateway, model, correlation, POST/PATCH or re-simulation is invoked.
 import json
 from pathlib import Path
 
-from alpha_research.cli_canary import CanaryError, _canary_path, _read
-from alpha_research.cli_canary_review import review_canary, _read_value
+from alpha_research.workflows.regular.canary.service import CanaryError, _canary_path, _read
+from alpha_research.workflows.regular.canary.review import review_canary, _read_value
 from alpha_research.qualification.gates import RA_CHECK_NAMES
 from alpha_research.workflows.regular.diagnosis import _signature_set
 from alpha_research.state.store import atomic_write_json, file_sha256

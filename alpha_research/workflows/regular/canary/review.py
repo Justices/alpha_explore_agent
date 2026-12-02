@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from alpha_research.cli_canary import (
+from alpha_research.workflows.regular.canary.service import (
     CanaryError, DATASET, EXPRESSION, SCOPE, _read, _canary_path, _verify_plan, _variant
 )
 from alpha_research.integrations.brain.runtime import PlatformRuntime

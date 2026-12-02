@@ -8,9 +8,9 @@ import math
 import re
 from pathlib import Path
 
-from alpha_research.cli_canary import CanaryError, EXPRESSION, SCOPE, _canary_path, _read
-from alpha_research.cli_canary_field_decision import decide_fields_canary
-from alpha_research.cli_canary_recordsets import RECORDSETS, _fingerprint
+from alpha_research.workflows.regular.canary.service import CanaryError, EXPRESSION, SCOPE, _canary_path, _read
+from alpha_research.workflows.regular.canary.field_decision import decide_fields_canary
+from alpha_research.workflows.regular.canary.recordsets import RECORDSETS, _fingerprint
 from alpha_research.state.store import atomic_write_json, file_sha256
 
 

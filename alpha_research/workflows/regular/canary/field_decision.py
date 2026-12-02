@@ -8,9 +8,9 @@ to attribute observed CONCENTRATED_WEIGHT / HIGH_TURNOVER failures.
 from collections import Counter
 from pathlib import Path
 
-from alpha_research.cli_canary import CanaryError, FIELD, _canary_path, _read
-from alpha_research.cli_canary_field_review import review_fields_canary
-from alpha_research.cli_canary_shortlist import _coverage
+from alpha_research.workflows.regular.canary.service import CanaryError, FIELD, _canary_path, _read
+from alpha_research.workflows.regular.canary.field_review import review_fields_canary
+from alpha_research.workflows.regular.canary.shortlist import _coverage
 from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
 from alpha_research.state.store import atomic_write_json, file_sha256
 

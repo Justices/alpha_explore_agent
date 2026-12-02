@@ -8,8 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.cli_canary import FIELD, SCOPE, run_canary_command
-from alpha_research.cli_canary_distribution import audit_distribution, _read_csv
+from alpha_research.workflows.regular.canary.service import FIELD, SCOPE
+from alpha_research.cli_commands.canary import run_canary_command
+from alpha_research.workflows.regular.canary.distribution import audit_distribution, _read_csv
 from alpha_research.state.store import atomic_write_json, file_sha256
 from tests.test_canary_field_decision import CanaryFieldDecisionTests
 

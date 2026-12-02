@@ -8,9 +8,10 @@ from unittest.mock import patch
 from io import StringIO
 from contextlib import redirect_stdout
 
-from alpha_research.cli_canary import EXPRESSION, SCOPE, _variant, run_canary_command
-from alpha_research.cli_canary_review import review_canary
-from alpha_research.cli_canary_diagnose import diagnose_canary
+from alpha_research.workflows.regular.canary.service import EXPRESSION, SCOPE, _variant
+from alpha_research.cli_commands.canary import run_canary_command
+from alpha_research.workflows.regular.canary.review import review_canary
+from alpha_research.workflows.regular.canary.canary_diagnosis import diagnose_canary
 from alpha_research.integrations.brain.runtime import PlatformRuntime
 from alpha_research.state.store import atomic_write_json, file_sha256
 from alpha_research.simulation.platform_cache import submission_key

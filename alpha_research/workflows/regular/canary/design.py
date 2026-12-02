@@ -8,8 +8,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from alpha_research.cli_canary import CanaryError, DATASET, FIELD, SCOPE, _canary_path, _read
-from alpha_research.cli_canary_diagnose import diagnose_canary
+from alpha_research.workflows.regular.canary.service import CanaryError, DATASET, FIELD, SCOPE, _canary_path, _read
+from alpha_research.workflows.regular.canary.canary_diagnosis import diagnose_canary
 from alpha_research.expressions.validator import regular_operator_names, validate, Parser, walk
 from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
 from alpha_research.state.store import atomic_write_json, file_sha256

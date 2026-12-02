@@ -7,9 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.cli_canary import run_canary_command
-from alpha_research.cli_canary_distribution_package import package_distribution
-from alpha_research.cli_parser import build_parser
+from alpha_research.cli_commands.canary import run_canary_command
+from alpha_research.workflows.regular.canary.distribution_package import package_distribution
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.state.store import file_sha256
 from tests.test_canary_distribution import CanaryDistributionTests
 

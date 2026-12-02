@@ -3,10 +3,10 @@ import json
 import unittest
 from pathlib import Path
 
-from alpha_research.cli_canary_recordsets_review import (
+from alpha_research.workflows.regular.canary.recordsets_review import (
     _numeric_series, review_canary_recordsets,
 )
-from alpha_research.cli_parser import build_parser
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.state.store import atomic_write_json
 from tests.test_canary_recordsets import (
     CanaryRecordsetsTests, FakeGetOnlyClient,
@@ -111,7 +111,7 @@ class CanaryRecordsetsReviewTests(unittest.TestCase):
             reviewed["recordset_read_statuses"].values()))
 
     def test_scope_and_revision_conflicts_are_explicitly_distinguished(self):
-        from alpha_research.cli_canary_recordsets import _fingerprint
+        from alpha_research.workflows.regular.canary.recordsets import _fingerprint
         evidence = self._evidence()
         envelope = json.loads(evidence.read_text(encoding="utf-8"))
         envelope["report"]["source_field_decision_sha256"] = "0" * 64

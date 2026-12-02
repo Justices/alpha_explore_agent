@@ -8,8 +8,8 @@ No Gateway, browser, model, correlation, or BRAIN requests are permitted.
 import math
 from pathlib import Path
 
-from alpha_research.cli_canary import CanaryError, DATASET, FIELD, _canary_path, _read
-from alpha_research.cli_canary_design import design_canary, _catalogs
+from alpha_research.workflows.regular.canary.service import CanaryError, DATASET, FIELD, _canary_path, _read
+from alpha_research.workflows.regular.canary.design import design_canary, _catalogs
 from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
 from alpha_research.state.store import atomic_write_json, file_sha256
 
