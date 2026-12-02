@@ -36,7 +36,7 @@ def validate_entry_guards(args, root, identity):
             print("managed research task requires workbench admission; no private driver fallback",
                   file=sys.stderr)
             return 2
-    if args.command in live_commands and (
+    if args.command in LIVE_COMMANDS and (
             marker_path(root).exists() or marker_path(root).is_symlink()):
         print("live workflow refused: offline mock workspace cannot be used for real research",
               file=sys.stderr)
@@ -45,7 +45,7 @@ def validate_entry_guards(args, root, identity):
             marker_path(root).exists() or marker_path(root).is_symlink()):
         print("live model probe refused: offline mock workspace", file=sys.stderr)
         return 2
-    
+
     if args.command == "orchestration-local-pilot-regular":
         # Verify explicit opt-in and frozen Task before constructing any
         # provider, loading credentials, or opening a BRAIN session.

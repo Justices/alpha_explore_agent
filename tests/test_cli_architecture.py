@@ -108,6 +108,28 @@ class CliBoundaryTests(unittest.TestCase):
         for module in ("campaigns.py", "records.py", "service.py"):
             self.assertTrue((query_root / module).is_file(), module)
 
+    def test_entry_guards_use_the_declared_live_command_set(self):
+        from types import SimpleNamespace
+        from alpha_research.application.cli_guards import validate_entry_guards
+
+        with tempfile.TemporaryDirectory() as location:
+            args = SimpleNamespace(command="run")
+            marker = SimpleNamespace(exists=lambda: True, is_symlink=lambda: False)
+            with patch("alpha_research.application.cli_guards.marker_path",
+                       return_value=marker), redirect_stderr(io.StringIO()):
+                self.assertEqual(validate_entry_guards(args, Path(location), None), 2)
+
+    def test_entry_guards_allow_non_live_command_in_mock_workspace(self):
+        from types import SimpleNamespace
+        from alpha_research.application.cli_guards import validate_entry_guards
+
+        with tempfile.TemporaryDirectory() as location:
+            args = SimpleNamespace(command="status")
+            marker = SimpleNamespace(exists=lambda: True, is_symlink=lambda: False)
+            with patch("alpha_research.application.cli_guards.marker_path",
+                       return_value=marker), redirect_stderr(io.StringIO()):
+                self.assertIsNone(validate_entry_guards(args, Path(location), None))
+
     def test_orchestration_requires_roles_not_live_transport(self):
         with tempfile.TemporaryDirectory() as location:
             config_path = Path(location) / "config" / "nastu_quant.json"
