@@ -284,7 +284,7 @@ Candidate/Preferred 评估账本保留所有失败及待核实结果。池索引
 
 本轮未获得 `/mnt/data/创建中文Alpha工作台.txt` 附件，工作台以现行研究范围、本文和仓库代码为准；附件内容如另有需求仍待核对。独立授权容器参考统一放在 `deploy/authority/`，旧阶段容器定义删除；未构建容器或部署。已有签名证据的状态值/schema 是审计契约，不因目录重构被静默改写或接受为新授权。
 
-## 12. 面向对象目标设计（设计稿，待实现）
+## 12. 面向对象详细设计（设计已补齐，待实现与运行验收）
 
 ### 12.1 设计依据与边界
 
@@ -522,4 +522,278 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 
 已确定的取舍：采用组合与小型 Protocol，保留 Python 和现有线程/文件持久化；不引入依赖注入框架、消息总线、事件溯源系统或新数据库；不新增 PPA 继承树；不把 Lead/Executor 自动变成并发自主 Agent。
 
-实施前仍需逐项确认的工程细节：当前 JSON 字段到类型化聚合的完整映射、异常路径上的资源关闭顺序、独立 CLI 的准入绑定方式、来源不同但适用审核相同的证据适配。它们必须从当前代码和证据契约核对，不能凭设计稿声称已经解决。工作台上传附件仍未取得，不能据此增加新产品需求。
+接口、存储映射、关闭顺序、独立 CLI 准入和证据适配的详细决策见 12.12–12.20。工作台上传附件仍未取得，不据此增加新产品需求。设计的完成状态只覆盖已批准范围，不代表实现或运行验证已完成。
+
+### 12.12 统一类型、返回与错误契约
+
+本节至 12.20 将总体方案收敛为实施契约；标识为目标的新对象/文件尚未创建。除明确说明外，所有服务构造参数为稳定依赖，方法参数为单次操作的数据，不允许传入整个 Agent 或任意服务容器。
+
+**身份和不可变输入**
+
+- `ResearchId` 标识一次研究，恢复沿用；`ExecutionId` 标识一次实际执行，显式恢复产生新值；`TaskId/LaunchId/RuntimeId` 标识准入及启动代际。三者不能互换。
+- `OperationId` 是入口生成的幂等请求 ID。相同 ID 加相同请求摘要返回原 Task；相同 ID 加不同摘要返回 Conflict。新 ID 不绕过 Simulation 的精确请求去重。
+- `ResearchRequest` 是 RegularRequest、SuperRequest、OptimizationRequest 的联合。公共字段为 objective、budgets、requested_settings、profile、identity；Regular 要求 region、固定 delay=1，dataset_ids/category/universe 可以明确省略；Super 要求 region，禁止 Regular 字段选择入参；Optimization 要求 source_alpha_id，用户 region 若存在须与来源一致。
+- `ResearchPolicySnapshot` 固定研究规则版本、配置摘要、门槛、模型路由与预算。数据目录有独立 EvidenceRef，刷新目录不会改变已锁定政策或运行中的快照。
+- `EvidenceRef` 明确 storage_kind、owner_id、relative_path、schema_version、sha256、observed_at；storage_kind 仅为 workspace 或共享 catalog。目录根由装配注入，禁止调用方提供任意绝对路径。读取解析后再次检查实际路径与摘要。
+- `Revision` 使用当前规范 JSON 内容摘要作为乐观并发令牌；兼容现有记录的 updated_at 校验仍由 codec 执行。不存在文件用显式 MissingRevision，不用时间戳猜测是否新建。
+- `BatchContext` 包含 research/execution/batch ID、ScopeSnapshot、policy_ref、输入 EvidenceRef、profile、预算快照。Session 中没有可切换的 current_batch；每个调用显式携带 BatchContext。
+- `WorkflowOutcome` 必须包含 disposition、stop_reason、completed_scope、unexamined_scope、unresolved_refs、candidate_refs、budget_snapshot、checkpoint_ref。disposition 为 Completed、Partial、Stopped、Blocked、Unresolved 或 Failed；只有无未决操作且满足请求覆盖/预算停止规则时才可完成。
+
+**错误分层**
+
+| 类型 | 含义 / 允许的处理 |
+| --- | --- |
+| RequestInvalid / ScopeConflict | 未产生副作用的请求错误；返回字段级原因，不修改既定范围 |
+| EvidenceUnavailable / EvidenceInvalid | 缺少、过期、身份错配或不可读；停止依赖步骤，保留缺口 |
+| RevisionConflict / LeaseConflict | 状态被其他执行占用或已改变；重新读取后由显式恢复协调，不覆盖 |
+| BudgetExhausted / StopRequested | 正常控制结果；停止新工作，处理已有在途操作 |
+| AuthorizationDenied / CapacityUnavailable | 不准入；排队仅适用于容量不足，授权缺失不自动排队重试 |
+| OperationUnknown | 模型调用或平台 POST 可能已发生；携带原 operation/intent ID，禁止重新执行 |
+| ProviderFailure | 已核实的供应商失败；保留响应与用量，不能自动切换模型或退款 |
+| PersistenceFailure | 写入结果未核实；副作用已开始则将执行视为未决，不报告普通“可重试失败” |
+| InternalFailure | 编程错误或未分类异常；边界记录安全错误码及证据引用，执行进入 Failed 或 Unresolved，取决于副作用是否未决 |
+
+领域服务不吞异常后返回空集合；预期的未决/拒绝使用明确的联合结果，接口违约使用异常。日志不保存凭证、完整环境变量或未脱敏供应商错误。HTTP：输入错误 400，冲突/未准入 409，依赖不可用 503，已接纳 202；CLI：请求/执行未成功返回非零，具体退出码集中在入口映射，不能用退出码证明远端未提交。
+
+### 12.13 类构造与方法详细契约
+
+以下所有接口都是同步契约；线程调度属于 Pipeline/Runtime，业务服务不擅自启动后台线程。依赖中的 Repository/Port 均为消费方声明的小型协议。Clock、IdGenerator 只注入需要生成时间/身份的对象，不作为所有构造函数的固定参数。
+
+| 类（目标归属） | 构造依赖 | 公共方法、前置条件和结果 |
+| --- | --- | --- |
+| ResearchApplication (`application/service.py`) | TaskSupervisor、QueryService、RequestValidator | `start(OperationId, Request) → TaskReceipt`：纯校验后持久化请求；`resume(TaskId, RecoveryRequest) → TaskReceipt`：禁止更改锁定请求；`stop(TaskId) → StopReceipt`：只确认停止请求已写入；`query(Query) → ReadModel` |
+| ResearchCompositionRoot (`application/composition.py`) | 配置快照、资源工厂、工作区定位器 | `open_execution(AdmittedExecution) → ExecutionResources`：先验证 lease/launch 与锁，再打开本次对象图；`open_query(QueryBinding) → QueryService`：不构造模型与提交能力；Resources.close 只关闭自己拥有的资源 |
+| TaskSupervisor (`orchestration/tasks/supervisor.py`) | TaskRepository、AdmissionService、ExecutionLauncher、RuntimeControlPort、StopSignalWriter | `enqueue`、`dispatch_ready`、`request_stop`、`resume`、`reconcile_exit`、`close`：仅本类改 Task 状态；dispatch 先 reserve 全配额，再持久化 Launch，再启动；close 停接纳并持久化队列 |
+| AdmissionService (`orchestration/admission/service.py`) | AuthorizationPolicy、CapacityPort、TaskRepository | `inspect(RequestBinding) → AdmissionReport` 不预留；`reserve(Task, LaunchId) → AdmittedExecution` 原子申请完整配额，结果带 runtime/task/launch/scope/policy 摘要；本地凭证不能替代独立授权证据 |
+| ResearchAgent (`agents/research.py`) | ResearchSession、一个 ResearchWorkflow、SessionRepository、InFlightRegistry、StopToken | `run() → WorkflowOutcome` 仅 Prepared 会话可进入；`resume(RecoveryRequest) → WorkflowOutcome` 先检查恢复证据；在 finally 排空或记录未决，再保存会话终态；不主动申请额外槽位 |
+| ResearchSession (`agents/session.py`) | ResearchIdentity、Request、PolicySnapshot、AdmittedExecution | `begin`、`request_stop`、`complete(outcome)`、`mark_unresolved(refs)` 返回新状态；仅 ResearchAgent 持有可写实例，其他对象拿只读 SessionView |
+| RegularWorkflow (`workflows/regular/workflow.py`) | CampaignRepository、CampaignRunner、ScopeResolver | `execute(SessionView)` 创建/读取 Campaign；`resume(SessionView, RecoveryRequest)` 协调原 Campaign 后继续；两者返回 WorkflowOutcome |
+| CampaignRunner (`workflows/regular/campaign/runner.py`) | RegularBatchRunner、DatasetReviewService、CampaignRepository、CampaignPolicy、StopToken | `advance(Campaign) → CampaignOutcome`：先 reconcile active，再轮询；一次只改变一个 Dataset 当前组合；不能把一个 Dataset 的失败归给其他 Dataset |
+| RegularBatchRunner (`workflows/regular/batch/runner.py`) | ScopeResolver、DiagnosticService、ProposalService、ExpressionValidator、SimulationCoordinator、QualificationService、AttributionService、BatchRepository | `execute(BatchSpec) → BatchOutcome`；`resume(BatchRef) → BatchOutcome`：从已确认阶段继续，不重新生成已锁定提案；方法不得重建依赖 |
+| ScopeResolver (`workflows/regular/scope.py`) | CatalogPort、ScopePolicy、CatalogSnapshotRepository | `discover(RegularRequest) → ScopePlan` 覆盖全部允许组合及缺口；`resolve(WorkItem, EvidenceRefs) → ScopeSnapshot`；`select_fields(ScopeSnapshot) → FieldPool`：最多 100、首次均匀抽取并先保存，恢复沿用 |
+| DiagnosticService (`workflows/regular/diagnostics.py`) | ResearchReasoner、DiagnosticPolicy、ExpressionValidator、SimulationCoordinator、BatchRepository | `plan(Context) → ValidatedDiagnosticPlan`；`collect(plan) → DiagnosticEvidence`；probe purpose 固定为 Diagnostic，结果不进入候选性能审核 |
+| ProposalService (`workflows/regular/proposals.py`) | ResearchReasoner、KnowledgeService、ProposalPolicy | `construct(Context, DiagnosticEvidence) → ProposalDraft`；修订次数遵循现有明确预算/规则，不因抽成类增加隐式重试 |
+| ExpressionValidator (`expressions/validator.py`) | OperatorCatalogView、ExpressionPolicy | `validate(draft, scope, profile) → ValidationResult`；只有成功结果才能提供 ValidatedProposal，PPA 附加判定与一般语法校验分开 |
+| DatasetReviewService (`workflows/regular/dataset_review.py`) | AttributionService、SourceSelectionPolicy、OptimizationWorkflow、ReviewRepository | `review(DatasetEvidence) → DatasetReview`；先恢复现有优化意图再创建分支，未选择来源必须给出证据理由；不启动第二个 TaskSupervisor |
+| SuperWorkflow (`workflows/super_alpha/workflow.py`) | SuperScopeResolver、SuperProposalService、SuperDefinitionValidator、RunRepository、SimulationCoordinator、QualificationService、AttributionService | `execute/resume` 与统一协议一致；原生输入池/selection/combo 不可被 Regular 字段契约替代 |
+| OptimizationWorkflow (`workflows/optimization/workflow.py`) | SourceSnapshotService、OptimizationPlanner、BranchFactory、RunRepository、SimulationCoordinator、QualificationService、AttributionService | `execute/resume`；来源类型决定验证策略；允许源快照读回，禁止源属性写入；嵌入 Dataset review 时沿用父准入，另存 run/branch 身份 |
+| SourceSnapshotService / BranchFactory | 前者：AlphaReadPort、RunRepository；后者：SourcePolicy、RunRepository | `capture(SourceRequest) → SourceSnapshot` 锁定类型/范围/定义/属性摘要；`create(snapshot, BranchProposal) → CandidateBranch` 验证源摘要不变后保存独立分支 |
+| AttributionService (`workflows/attribution.py`) | ResearchReasoner、EvidenceReader、AttributionRepository | `attribute(ResultEvidence, HistoryScope) → AttributionReport`：所有结论绑定引用、失败条件和未知项；不得修改 QualificationResult |
+| ResearchReasoner (`agents/reasoner.py`) | KnowledgeService、ModelInvocationService、DecisionSchemaRegistry | `plan_diagnostics/propose/attribute` 接收具体上下文；每次知识包和响应 schema 都与任务类型绑定，输出草稿而非执行指令 |
+| ModelInvocationService (`agents/invocation.py`) | RoleRouter、ProviderRegistry、DecisionJournal、ModelCallLedger、DecisionReplayReader、调用锁 | `invoke(DecisionRequest) → DecisionResult`；`reconcile(CallRef) → ReconciliationResult` 仅核对持久化响应；预算 reserve 后才能进入 provider，Unknown/Error 不自动重发 |
+| ModelProvider (`agents/ports.py`) | 具体适配器的 transport/config、凭证环境读取器 | `complete(ModelInvocation) → ProviderResponse`：返回解析结果、原始响应引用、实际模型、usage/unknown 和 provider session ref；不写研究账本、不调用 BRAIN |
+| SimulationCoordinator (`simulation/coordinator.py`) | IntentRepository、SimulationReceiptVerifier、SimulationPort、InFlightRegistry、StopToken | `prepare(ValidatedProposal, Binding) → IntentRef`；`submit(IntentRef) → SubmissionResult`；`reconcile(IntentRef) → ReceiptResult`；`drain(TaskBinding) → DrainReport`；目的类型和 prereg 摘要必须匹配 |
+| BrainAccountRuntime (`integrations/brain/runtime/account.py`) | BrainHttpClient、SlotAllocator、SubmissionLedger、提交/收集/目录/审核服务 | `open_task(AdmittedExecution) → TaskRuntimeBinding`；`retire_task` 仅在连接排空后归还预留；`close` 拒绝新连接并等待现有 worker；不接受任意 set_case |
+| SimulationSubmissionService / SimulationCollector | 前者：HTTP、SubmissionGate、SubmissionLedger、缓存、授权验证器；后者：HTTP、SubmissionLedger、ReceiptStore | `submit(request, binding)` 在锁内再核验并只 POST 一次；`collect(handle)` 只 GET/读回已有任务；handle 不合法则 Unknown，不推断未提交 |
+| QualificationService (`qualification/service.py`) | ReceiptVerifier、AlphaAuditReader、CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher | `qualify(QualificationInput) → QualificationResult`；`reevaluate(EvaluationRef, FreshEvidence) → QualificationResult`：重审不保留旧成功状态；来源不同仅改变证据适配 |
+| CorrelationCoordinator | LocalCorrelationPort、PlatformCorrelationPort、PairwiseDecisionRepository、政策快照 | `collect(VerifiedAlphaEvidence) → CorrelationEvidence`：RA 完整通过才本地 SC，满足前置条件才平台 PC/SC；pairwise 冲突保留 WaitingUser，不自动选优 |
+| EvaluationPublisher | EvaluationRepository、PoolIndexRepository | `publish(Evaluation) → EvaluationRefs`；`reconcile(EvaluationId) → PublicationState`：只能使用相同 evidence/policy 摘要完成中断发布，不能发布旧成功到当前索引 |
+| QueryService (`application/queries/service.py`) | 各 Repository 的只读视图 | `get_task/get_campaign/list_evaluations/get_capacity` 返回快照时间、完整性与错误；不得为查询修复状态、刷新目录或启动进程 |
+
+`KnowledgeService` 的公共行为固定为 `build_pack(DecisionTask, ScopeSnapshot, EvidenceRefs) → KnowledgePack`；`RuleCatalog` 仅加载当前项目规则，`EvidenceRetriever` 只按精确历史范围检索；`CatalogMaintenanceService.pull(Scope, RefreshRequest)` 是独立显式用例，在活动预留期间拒绝覆盖 canonical 快照。服务不因缓存 miss 自动调用远端目录。
+
+`ResearchWorkflow` 只有 execute/resume，不要求三个工作流有相同内部阶段。`ExecutionLauncher` 有 `start(LaunchSpec) → LaunchHandle`、`inspect(handle) → ProcessEvidence`，实现为 SubprocessLauncher 和 InProcessLauncher：独立 CLI 使用后者，仍经同一个 Supervisor/Runtime 准入；不再创建无配额的私有 Runtime。模型只读规划仍走独立 Query/Planning 装配。
+
+
+**补充对象的接口与边界**
+
+| 对象 | 构造依赖 / 状态 | 方法与约束 |
+| --- | --- | --- |
+| RegularCampaign | Request、ScopePlan、BudgetSnapshot；保存 active work item、完成与失败 receipts、Dataset review refs | `next_item()` 只读；`reserve_batch(item, operation_id)` 固定当前项；`record_receipt/record_failure/mark_unknown` 校验 operation 身份；`close_dataset(review_ref)` 要求无在途分组；实体不访问 Repository |
+| RegularBatch | BatchContext、阶段、prereg/intent/result/评估 refs | `fix_scope`、`accept_diagnostics`、`accept_validated_proposal`、`preregister`、`attach_receipt`、`record_evaluation`、`record_attribution`，均只接受上一阶段证据且返回新快照 |
+| SuperRun / OptimizationRun / CandidateBranch | 明确原生定义或 source snapshot，分支各自持有阶段与证据 | `lock_definition/lock_source` 仅首次；`register_branch` 验证同源与 scope；`record_branch_outcome` 不修改其他分支；源字段不可通过 setter 修改 |
+| FieldPlanService | ProposalService、ExpressionValidator、PlanRepository、PipelineFactory | `build(BatchContext, FieldPool) → FieldPlanRef`、`resume(FieldPlanRef) → FieldPlanOutcome`；构建流水线显式传递依赖，不传 Agent |
+| FieldProposalProducer | 提案/校验服务、PlanRepository、StopToken；仅拥有字段游标 | `produce(FieldPlanSpec, QueuePublisher) → GenerationOutcome`；保存 group 后才 publish；在 finally 保存结束或中断状态 |
+| DurableExpressionQueue | PlanRepository、固定 capacity=2×任务槽位、StopToken；仅拥有待处理引用 | `publish(VerifiedGroupRef)`、`take() → GroupRef/EndOfGeneration/Stopped`；读取再校验摘要，队列项不是持久化真相 |
+| SimulationDispatcher | SimulationCoordinator、TaskCapacityBinding、StopToken；仅拥有 handles | `consume(queue, receipt_sink) → DrainReport`；receipt_sink 是仅接受不可变回执的有界通道；提交前检查停止，结束后 drain |
+| InFlightRegistry | 本 execution 身份及持久化 Intent/Call refs | `register(ref)`、`settle(ref, proof)`、`snapshot()`；只维护待核实清单，不计算账号容量，不删除历史意图 |
+| SimulationReceiptVerifier | EvidenceReader、定义校验器 | `verify(IntentSnapshot, RawReceipt) → VerifiedReceipt`；核对 request/settings/所有 child IDs、来源及输出摘要；不足返回 EvidenceUnavailable |
+| RetainedCandidateService | EvaluationRepository、QualificationService、EvidenceReader | `refresh(ScopeSnapshot, CandidateRefs) → RetainedAssessment`；待核实成员不能参加有效比较或保留成功资格 |
+| CandidatePolicy / PreferredPolicy / DiagnosticPolicy / CampaignPolicy | 不可变批准配置和版本 | `evaluate(evidence) → PolicyDecision`；纯判定，无 I/O、无模型、无配置热更新；保留现有数值门槛和失败语义 |
+| ProvenanceService | 受限 TagWritePort、EvidenceReader、ProvenanceRepository | `apply(VerifiedReceipt, ProvenanceSpec) → ProvenanceResult`、`reconcile(ref)`；仅授权 Regular/诊断标签集合，不接受任意属性或 submission 命令 |
+| CatalogMaintenanceService | CatalogPullPort、CatalogSnapshotRepository、CapacityPort | `pull(RefreshRequest) → CatalogPullReport`：scope/account 完整，活动预留时拒绝；失败不替换有效快照，部分成功按条目记录 |
+| RecoveryCoordinator | 各领域恢复端口、EvidenceReader、RecoveryPlanRepository、AdmissionService | `inspect` 只读；`execute` 需显式请求与有效 plan 摘要；只路由有类型的目标，不接受任意“成功结果字典” |
+| AuthorizationPolicy / ScopePolicy / SourcePolicy | 可信配置、证据验证器，必要时只读平台事实 | `evaluate(binding, evidence) → PolicyDecision`；独立签名/全局消费核验保留，不将内部 capability 对象当作密码学授权 |
+| ProviderRegistry / RoleRouter | 已固定 registry 与 role profile | Registry 仅由组合根注册实例/工厂；Router `resolve(DecisionTask) → RoleBinding` 返回副本，未知角色拒绝，不自动选默认模型 |
+
+所有聚合对象方法只验证不变量并返回新状态，Repository 才持久化；调用者必须保存成功后才对外宣告转换成立。方法返回不是落盘证明。已持久化的 revision 与 EvidenceRef 一起组成下一阶段输入。
+
+### 12.14 完整状态转换与写入权限
+
+以下为目标领域状态，codec 明确映射到当前已支持的持久化表示；禁止按字符串相似性推断转换。未列出的转换均拒绝。重新审核或显式继续产生新 ExecutionId，保留原操作历史，不把终态覆盖成“从未执行”。
+
+| 对象 / 唯一推进者 | 起点 → 终点 | 必要条件、持久化点与异常处理 |
+| --- | --- | --- |
+| Task / Supervisor | Created → Queued | 请求、OperationId 和摘要已保存；尚无模型调用 |
+| Task / Supervisor | Queued → Launching | 完整配额成功，LaunchSpec 和代际写入；启动失败且明确无 child/POST 时才撤销预留 |
+| Task / Supervisor | Launching → Running | 子进程/进程内执行 lease 与启动回执核实；仅拿到 PID 不充分 |
+| Task / Supervisor | Queued → Cancelled | 未启动，取消队列项并保存；不能伪造远端取消 |
+| Task / Supervisor | Launching/Running → ExecutionUnknown | 缺失、错配、不可读退出回执；保持准入阻断，核算未知占用 |
+| Task / Supervisor | Running → Exited | 核实 child exit；另存 WorkflowOutcome；退出不代表 Candidate 或配额已释放 |
+| Task / Supervisor | Exited/ExecutionUnknown → Queued | 显式恢复请求、恢复报告和新 LaunchId；旧执行不能仍持有 lease；原未知 Intent 只能协调，不重发 |
+| Session / Agent | Prepared → Running | 身份、scope/policy 摘要、执行锁和准入绑定都有效 |
+| Session / Agent | Running → Draining | stop、预算结束、领域结束或异常；停止接受新提交，保留在途列表 |
+| Session / Agent | Draining → Completed/Partial/Stopped/Blocked/Failed | 对应 Outcome 合法且没有未决副作用；缺失回执转 Unresolved |
+| Session / Agent | Running/Draining → Unresolved | 模型/平台/发布结果未知；保存原 operation refs，不自动重跑 |
+| Campaign / CampaignRunner | Planned → Running | 范围计划和字段池已固定；先保存 active item 与批次预留 |
+| Campaign / CampaignRunner | Running → Running | 当前批次得到已核实结果或可记账的确定失败；登记 receipt/failure，再结算预算，再推进下一 Dataset |
+| Campaign / CampaignRunner | Running → Unresolved | 已开始操作结果未知或 Dataset review 未决；active item 和预留不得清空 |
+| Campaign / CampaignRunner | Running → ScopeComplete/BudgetComplete/Partial/UserStopped | 分别依据覆盖集合、预算、确定缺口或停止信号；未完成范围必须显式列出 |
+| Dataset / CampaignRunner | Pending → Researching → ReviewPending → Closed | 所有计划尝试已终结且归因/优化意图已处理；单 Dataset 失败不删除其他 Dataset 状态 |
+| Batch / BatchRunner | Draft → ScopeFixed → DiagnosticsReady → ProposalValidated → Preregistered | 每一步先保存对应 EvidenceRef；有诊断缺口不得产生生产提案；无探针不等于无诊断要求 |
+| Batch / BatchRunner | Preregistered → SubmissionPending → ReadBack → Evaluated → Attributed | 已锁定 prereg；ReceiptVerifier 核实全部 children；资格和归因分开保存；Campaign 模式的最终 Dataset 归因独立进行 |
+| Batch / BatchRunner | 任一阶段 → Blocked/Stopped/Unresolved | 提交前确定阻断可停止；可能已提交必须 Unresolved；恢复继续原阶段，不能重新生成已锁定组 |
+| SuperRun / SuperWorkflow | Prepared → DefinitionValidated → SubmissionPending → ReadBack → Evaluated → Attributed | 原生输入池/设置证据完整；未知提交锁定当前 run |
+| OptimizationRun / OptimizationWorkflow | SourceLocked → BranchesPlanned → Researching → Reviewed | 分支持有源摘要；每分支独立经过 Validated/SubmissionPending/ReadBack/Evaluated；失败、停止、未决分支分别汇总 |
+| Intent / SimulationCoordinator | Prepared → Posting | prereg 与实际 request 摘要一致；平台 SubmissionLedger 写前标记存在才执行 POST |
+| Intent / SimulationCoordinator | Posting → ResponseReceived / OutcomeUnknown | 有准确 handle/响应证据才前进；超时、丢 Location、异常响应一律 Unknown |
+| Intent / SimulationCoordinator | ResponseReceived → ReadBack / OutcomeUnknown | 子结果完整且身份一致；否则仍保留占用 |
+| Intent / SimulationCoordinator | OutcomeUnknown → ResponseReceived | 仅原 handle 或可验证已有远端回执；禁止 Unknown → Prepared/Posting |
+| ModelAttempt / InvocationService | Reserved → InFlight → SealedSuccess/SealedError → Settled | 已保存 context、manifest 后调用；响应先 sealed 再结算，所有尝试计调用预算 |
+| ModelAttempt / InvocationService | Reserved/InFlight → Unknown | 证据不足以确认是否调用/返回；仅原成功 sealed response 可离线协调，不能自动退款/换 provider |
+| Evaluation / Publisher | Prepared → CandidatePending → PreferredWritten → Published | 两阶段发布；任何未完成阶段不进入成功池 |
+
+StopRequested 是持久化标记而非可直接释放资源的终态。任务正常退出但研究失败仍为 Task.Exited，结果置 WorkflowOutcome.Failed；这样不再混淆进程状态与研究状态。PairwiseWaitingUser 和 AttributionPending 是领域缺口，不冒充平台失败。
+
+预算由三个独立所有者维护：Campaign 的 Dataset 批次账本、ModelCallLedger 的模型调用/实际 token、SlotAllocator+SubmissionLedger 的并发占用。一次预算结算的 operation ID 唯一；恢复重复读取结果不能重复扣减，确定失败如何计尝试沿用当前批准规则，不因为类拆分改变预算语义。
+
+### 12.15 存储映射、schema 与部分写入
+
+首轮对象重构不移动运行中证据目录，不重写历史签名 payload；字段 codec 以当前实现的明确 schema 为输入输出契约，拒绝未知版本。这是将当前有效存储绑定到领域对象，不是恢复旧 API 或自动兼容任意历史数据。新 Execution/Operation 元数据使用单独版本化文件，不把字段插入既有签名原文。
+
+| 当前规范文件 / 字段组 | 目标对象与 Repository | 主从关系、版本与写入规则 |
+| --- | --- | --- |
+| `state/research_tasks/<task>/task.json`：task/launch、args、models、slots、status、时间、outcome | Task / TaskRepository | Supervisor 唯一写入；请求和 launch 代际独立核验；root/task/workspace 来源不能由浏览器路径决定 |
+| `state/logs/workbench/<launch>.*`：launch manifest、lease、child receipt | LaunchRecord / LaunchRepository | child 写启动/退出 receipt，Supervisor 写任务投影；父进程不能伪造 child 终态 |
+| 目标新增 `state/research_sessions/<research>/<execution>.json` | ResearchSession / SessionRepository，schema=1 | 保存身份、请求/政策引用、准入摘要、outcome 和未决 refs；不复制 Dataset/Intent/评估内容 |
+| 目标新增 `state/research_operations/<operation>.json` | OperationReceipt / TaskRepository，schema=1 | request_sha256、task_id、accepted_at；先写操作意图再创建 task，恢复只补缺失关联，不重复创建 |
+| `state/research_v1_1/campaign_runs/<id>.json`：request、plan、items、active_item、budget、completed、failures、dataset_reviews、status | RegularCampaign / CampaignRepository | 这是调度主记录；scope plan、field pool、review refs 独立保存；主记录先提交，再刷新投影 |
+| `research_v1_1/campaign` v2、`dataset_subtask` v1、`combination` v1 | CampaignReadModel / CampaignRepository projection | request/profile/scope_revision、dataset_subtask_ids、combination_ids、effective_settings、support_evidence_ref 映射为只读值对象；不能用投影回写调度主记录 |
+| `state/campaigns` 中既有 CampaignStore 的 Case 摘要 | CaseReadModel / CaseRepository | 仅呈现单批 Case 与候选血缘，不拥有多 Dataset 调度；同名概念在对象模型中明确分开，最终不再叫第二个 Campaign |
+| `runs/.../batch_context.json`、`probe_plan/probe_evidence.json` | BatchContext、DiagnosticPlan/Evidence / BatchRepository | scope/dataset/research/platform case/run/字段池/时间分别映射；恢复必须核对这些身份一致 |
+| `prereg.json`、`state.json`、`simulation_intent.json` | Preregistration、PreregLock、SimulationIntent | prereg 摘要锁定字段/表达式/设置；Regular 与 Super/Optimization 的当前不同存储形状由各自当前 codec 显式解析，统一成一个 Intent 模型，不做字段猜测 |
+| `field_research_plan.json` v2、`execution_plans/<group>.json` | FieldPlan、ExpressionGroup / PlanRepository | 父记录保存有序 group refs、摘要和 generation_complete；组先落盘后发布，未发布孤儿组可核对但不能自动提交 |
+| `optimization_source` v1、源 snapshot、`candidate_branch` v1 | SourceSnapshot、CandidateBranch / RunRepository | source ID/type、definition/settings、snapshot/property 摘要不可变；分支自己的 proposal/settings/evaluation refs 独立 |
+| `super_run` v1、selection/combo proposal、intent ref | SuperRun / RunRepository | 原生机制、预算、输入池和结果保持原身份；新执行只增加执行记录，不另造来源 |
+| `state/platform/cases/.../*.post_started.json`、request/progress/output/receipt | PlatformSubmission / SubmissionLedger、ReceiptStore | 请求摘要决定去重和容量；只有相符完整完成证据可抵消 marker 占用，文件存在本身不是成功 |
+| `state/logs/model_calls`、batch manifest、session index v2、模型预算账本 | ModelAttempt、DecisionJournal、ModelCallLedger | research/session/batch/call/route/backend/context/response 摘要逐项匹配；response 与 budget 不是单一事务 |
+| `candidate` / `preferred` v1、evaluation_history、pool_index | CandidateEvaluation、PreferredEvaluation / EvaluationRepository、PoolIndexRepository | 保留 immutable source_ref/candidate_ref；history 先于替换；index 派生且可重建，只收当前有效成功 |
+| canonical `knowledge` 目录、账号/范围工作台 cache | CatalogSnapshot / CatalogSnapshotRepository | 原始快照与 UI 缓存不同；缓存命中不更改 observed_at，七天策略不替代现时资格审核 |
+| iteration、research journal、授权/费用/签名证据 | 对应领域账本/证据值对象 | 独立 schema 和摘要校验保留；ResearchSession 只引用，不复制或重新解释授权状态 |
+
+没有逐项列出的现有业务字段必须由对应 codec 完整保留其当前语义；实现中禁止 `unknown_fields` 万能袋绕过验证。每个 codec 的输入字段集合来自上述 owning module 的当前 schema/写入路径，字段扩展须显式修改 schema 和映射。签名证据永远以原始 bytes 验签。
+
+Repository 共同行为：`load(id) → Snapshot(value, revision)`；`create(value) → SavedRef` 要求不存在；`save(value, expected_revision) → SavedRef` 在短写锁内比较 revision 并原子替换；`list(query)` 只读。冲突不自动覆盖。路径验证、严格 JSON、重复键/非有限值拒绝、权限与 OS 锁属于 Repository 实现。
+
+部分写入的恢复以真实文件证据为准：
+
+| 中断点 | 恢复动作 | 明确禁止 |
+| --- | --- | --- |
+| Operation 已保存、Task 未创建 | 根据已锁定 request_sha 补建同一个 task_id，再完成 OperationReceipt | 换 ID 创建第二个研究 |
+| Campaign 主记录成功、投影/迭代账本失败 | 从主记录及已核实 receipts 幂等重建投影和结算 | 从旧投影覆盖新主记录 |
+| group 文件成功、父 plan 未发布 | 校验序号/摘要/范围；仅显式恢复发布已完成组 | 重新调用模型构造同组以掩盖缺口 |
+| prereg 成功、Intent 未创建 | 无 POST 证据且授权/停止状态仍允许时补建原摘要 Intent | 更换表达式或设置 |
+| POST marker 成功、响应未落盘 | 按 Unknown 占用；仅协调原恢复位置 | 因本地缺响应重新 POST |
+| sealed response 成功、模型结算/索引失败 | 校验全部调用身份后补结算和索引 | 再调用 Provider、把未知 token 填零 |
+| Preferred 已写、Candidate 仍 Pending | 核对相同评估摘要后完成 Candidate 并更新索引 | Preferred 单独使 Candidate 通过 |
+| child 已退出、父任务未更新 | 验证 child lease/receipt、launch 代际和 Runtime 排空后补写 Task | 仅凭 PID 不存在直接放行 |
+
+### 12.16 并发、锁与资源关闭契约
+
+对象实例范围：账号 Runtime/HTTP/全局 worker 是账号服务级；Supervisor/TaskRepository 是管理服务级；Agent/Workflow/Reasoner 是 execution 级；BatchContext/请求/回执是不可变操作级；不同任务不得共享可变 Session、Recorder 当前身份或 Case 字段。
+
+线程只有三类：Supervisor 的队列推进线程、Regular 的 producer/dispatcher、Runtime 的最多八个收集 worker。研究线程负责领域状态变更和资格/归因。Producer 可写自己的计划证据，Dispatcher 仅写组提交/收集证据，研究线程汇总；线程间通过不可变 group/receipt 消息交接，不直接写对方字典。
+
+锁规则按路径规定，而非随意套一个全局锁：
+
+1. 研究执行持有 workspace 执行 lease；它不会被父 Supervisor 获取后等待子进程结束。Supervisor 用自己的 TaskRepository 短写锁更新任务，启动/等待进程在锁外进行。
+2. 单个领域 Repository 写锁只覆盖读取 revision、验证和原子写入；禁止持有它跨 HTTP、模型调用、线程 join 或等待容量。多个记录按已定义的写入顺序逐个提交，靠恢复协议处理部分成功。
+3. 模型调用串行门按 research/role 会话隔离，需要持有跨 Provider 调用的会话门以防会话串扰；预算、journal、manifest、index 写锁仅在各短写步骤内持有。不能持有模型门等待平台槽位，不能持有平台提交锁调用模型。
+4. 平台提交顺序固定为 SubmissionGate → 提交账本/容量的短临界区 → HTTP request lock。退出顺序反向。HTTP 内部不反向请求 SubmissionGate。GET 轮询只占 HTTP 请求锁，sleep 和后续本地结果处理在锁外。
+5. 停止写入与新提交通过同一个 SubmissionGate 排序：若 POST 已在 gate 内开始，则停止请求不能声称阻止该 POST；停止写入成功后，后续提交的重新检查必须拒绝。
+6. 线程内锁不嵌套等待进程锁；队列满时 producer 可等待，但不持有计划写锁或模型会话门。任务容量不足等待在任何提交写前标记之外进行。
+7. 多进程 OS 文件锁适用当前单机文件系统，不宣称分布式线性一致性。超时只产生阻断/未决，不成为释放槽位的证据。
+
+资源打开顺序：解析/校验请求 → 持久化 Task → 取得完整容量 → 固定 Launch → 启动执行 → 验证 launch/lease → 获取 workspace 执行锁 → 打开 Repository/只读目录 → 构造角色路由和 Workflow → 执行。构造函数不得提前扫描重建缓存或写入研究状态。
+
+资源关闭顺序：停止新模型/提案/提交 → 停止 producer 并保存生成状态 → dispatcher 排空已在途 handles（未知则记录引用）→ 研究线程提交已确认结果 → 关闭本执行的 provider 会话/Runtime 连接 → 写 child outcome 和退出 receipt → 释放执行 lease → Supervisor 核实并 retire task。共享 HTTP 和 worker 只由账号 Runtime 服务关闭；连接借用者不能关闭它们。
+
+任何阶段关闭失败均记录原错误和未决资源，后续关闭继续尽力执行，不能用第二个异常抹去第一个。等待超过配置预算则持久化 Unresolved 并保留未决 POST 的容量证据；不能无限等候后伪装正常结束，也不能杀进程即释放远端容量。服务重启不自动恢复排队模型调用，队列显式恢复。
+
+### 12.17 工作流调用顺序与恢复入口
+
+**新 Regular Campaign**：Application.start → Supervisor 准入 → CompositionRoot → Agent.run → RegularWorkflow → ScopeResolver.discover → CampaignRepository.create → CampaignRunner.advance。每批按 ScopeFixed → diagnostics（可含明确许可的 probes）→ ProposalDraft → validate → prereg/Intent → submit/collect → ReceiptVerifier → QualificationService → BatchOutcome；数据集最后一批后 DatasetReviewService 归因并协调优化意图。PPA 只改变 profile 校验，不改变上述状态机。
+
+**Super**：SuperScopeResolver 验证平台原生机制/输入池 → 保存 SuperRun → Reasoner 提案 → 原生 schema 校验 → 固定 settings/preregister → 同一 SimulationCoordinator → 原生读回适配 → 共享资格/归因。普通 Regular 的字段池和诊断链不参与。
+
+**Optimization**：capture 来源 → 固定 source definition/settings/property 摘要 → 建立 OptimizationRun → Planner 提出独立 BranchProposal → BranchFactory 验证范围/来源 → 源类型对应 validator → 同一提交/资格/归因链 → 汇总分支结果。源快照不完整则停在 SourceLocked 之前，不能用用户输入推测类型或 Region。
+
+**恢复**分为两步，避免“看状态”触发执行：`RecoveryCoordinator.inspect(target) → RecoveryPlan` 是只读；`execute(plan_ref, ExplicitResumeRequest)` 重新验证计划摘要、当前证据、准入和新 launch，再调用 Workflow.resume 或 SimulationCoordinator.reconcile。RecoveryPlan 包含 owner/workflow/research/原 execution/target IDs、证据摘要、允许动作集合和阻断原因；证据变化使计划过期，不可直接沿用旧结论。
+
+- 已完成 Simulation 但未评估：只补读回/审核/归因，不提交。
+- Unknown Simulation 且无可信 handle：返回 WaitingEvidence；人工确认进程退出不能解除未知远端操作。
+- 已发布但从未提交组：只有显式 Campaign resume、无写前 marker、范围/授权/预算仍成立才可提交原组。
+- 模型 Unknown：只协调原成功 sealed response；没有证据则停留未决，人工 acknowledge 不等于允许重放或退款。
+- pairwise 用户裁决缺失：返回 WaitingUser，停止依赖该裁决的选择；不得生成新的同类任务来避开裁决。
+- Dataset optimization 已创建：恢复其同一个 run/branch，不再选择第二个来源或创建重复优化意图。
+- 来源属性/设置摘要改变：来源完整性失败，保留分支证据；不刷新源快照后继续冒用原身份。
+- 只读 plan/query、审计和 catalog maintenance 分别使用自己的应用用例，不通过 Agent.run 伪装一次研究。
+
+Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允许的标签集合并读回；失败保存 ProvenancePending，不扩大到其他属性写入。幂等标签重核和非幂等 Simulation 提交是两种不同恢复动作，不能共用重试策略。
+
+### 12.18 全模块替换清单与删除规则
+
+每行是一次连贯的实现边界，旧实现必须在该边界迁移完成时删除；不保留别名、临时兼容包或只转发的类。保留的纯函数以其确定性职责命名。
+
+| 当前来源 | 目标归属 / 具体处理 |
+| --- | --- |
+| `application/research_setup.py`、`research_execution.py`、`research_runtime.py`、`runtime_context.py` | CompositionRoot、ResearchApplication、ExecutionResources；删除 SimpleNamespace、混合 dict/int 返回及运行时全局环境切换 |
+| `application/dependencies.py`、CLI 注册与 guards | 入口请求解析/验证和显式工厂；dependencies 不升级成万能服务容器；`cli.py` 保留薄入口 |
+| `cli_commands/status_queries/*` | 只读业务投影迁到 `application/queries`，CLI 只渲染；Workbench 直接使用同一查询契约 |
+| `regular/agent/__init__.py`、context/batch/attribution/recovery Mixin | Agent/Session、RegularBatchRunner、Scope/Attribution/Recovery 服务；删除原七 Mixin 聚合类，不提供同名旧入口 |
+| `agent/execution/once.py`、prepare_batch、collect_diagnostics、construct_proposal | 各阶段的真实实例方法；依赖进入构造参数，原长参数函数删除 |
+| qualify_batch、diagnose_completed_batch、production、case | ReceiptVerifier、QualificationService、AttributionService、SimulationCoordinator、CaseRepository；提交写前证据仅一个实现 |
+| `regular/decisions.py`、`agents/recorder.py` | ResearchReasoner 与 ModelInvocationService；知识包、journal、预算三者分清所有权；删除 begin_session/bind_batch 的隐式当前身份接口 |
+| `regular/campaign/runner.py`、execution/state/recovery/contracts | CampaignRunner、RegularCampaign、CampaignRepository/codec、恢复服务；contracts 中实际删除/文件 I/O 移入 Repository，不再混作契约 |
+| `regular/campaign_state.py`、campaign_report、dataset_review | CaseRepository、Query projections、DatasetReviewService；CampaignStore 不再另写调度真相 |
+| `regular/field_plan.py`、`field_pipeline/*` | FieldPlanService + Producer/Queue/Dispatcher 三个对象；删除整 Agent 字段和 producer/consumer Mixin |
+| `regular/result_processor.py` | ReceiptVerifier、RetainedCandidateService、QualificationService；迁完删除类，而非留下转发 facade |
+| `super_alpha/preparation.py`、workflow/contracts | SuperScopeResolver、SuperWorkflow、SuperRun codec/值对象；历史反馈查询进入限定范围的 Knowledge/EvidenceReader |
+| `optimization/source.py`、branch/workflow/contracts | SourceSnapshotService、BranchFactory、OptimizationWorkflow、类型化源与分支对象；摘要算法仍可保留纯函数 |
+| `simulation/intent.py`、cache/platform_cache、protocols | Intent/IntentRepository、SimulationCoordinator、共享 Cache 服务及端口；本地账本与平台 marker 不机械合并 |
+| `integrations/brain/runtime` 全部 Mixin | AccountRuntime 的 catalog/audit/submission/collector/history 对象组合；删除可变 set_case、_owns_client 私有跨对象赋值 |
+| brain/service、driver、gateway、scheduler | RuntimeTransportServer/Client、协议校验、SlotAllocator；同一提交服务，driver 仅传输，Gateway 不另实现资格政策 |
+| agents/router/configuration/registry、model/client/providers | RoleRouter、ProviderRegistry、ProviderResponse；具体 Provider 在组合根注册，角色路由不偷偷创建默认 provider |
+| model/journal/sessions/replay/evidence、agents/governance | InvocationService 的明确依赖；保留严格读取、锁和账本行为，删除可变 last_* 结果旁路 |
+| qualification/service/gates/preferred/publication/pool/comparators | Policy/Coordinator/Publisher/Repository；门槛单一配置；纯计算 gates 函数可由 Policy 调用，不复制一份规则 |
+| knowledge 的规则/检索/笔记/补救 Mixin | KnowledgeService 组合 RuleCatalog、EvidenceRetriever、Note/Remedy repositories；不把整个 config/state_root 散给各服务 |
+| state/store/records/paths/locks/launch_lifecycle | 低层文件能力保留，ResearchRecordStore 不再由领域类自行创建；各 Repository codec 验证当前 schema 与不可变字段 |
+| workbench/tasks/manager、application/launches/actions | TaskSupervisor、ResearchApplication、ExecutionLauncher；单任务/并行采用同一状态拥有者，保留显式配额与凭证策略 |
+| workbench/http/api/platform/process/persistence | 请求与视图适配、CatalogMaintenance/Query、ProcessLauncher 和 Repository 实现；HTTP 不修改 launch/task 字典 |
+| orchestration/engine、execution、recovery | TaskCheckpoint 服务、受控适配、RecoveryCoordinator；研究生命周期不与独立授权控制面合并 |
+| orchestration/admission/authorization/authority/evidence/release/governance | 有 I/O/状态的审核器与服务对象；纯签名/摘要/政策判定保留函数；release 只读审计不能被通用 Agent 当成执行授权 |
+| research_cycle、workflows/iteration、canary | 各自有状态的 Runner/Ledger 对象接入相同端口；受控 mock、诊断 canary 与普通研究 purpose 隔离，不自动变成实时能力 |
+| deploy、打包资源、文档和现有调用方 | 跟随实际模块路径同步替换，不执行构建/部署；不为旧命令和旧模块保留 API alias |
+
+对象迁移顺序细化为：类型/端口/codec → 装配及资源生命周期 → 模型调用 → Regular 垂直链 → Super/Optimization → 账号 Runtime → 统一 Supervisor/Workbench → 控制面和剩余入口收口。一个边界完成的含义是所有调用方都使用新所有者，旧实现可删除；不是“新类已存在”。
+
+### 12.19 实施交付条件与人工设计核对
+
+此处是设计约束清单，不是测试代码或已执行测试。实现后先逐项人工/静态核对，再经用户授权安排离线执行验收。
+
+- 每个持久化聚合和共享资源在 12.13–12.16 有唯一写入者、关闭者及恢复者；新增对象必须明确这三项，不能靠注释宣称解耦。
+- 每条外部副作用在 12.14/12.15 有写前意图、身份摘要、失败/未知结果和恢复路径；未覆盖的副作用不得加入实现。
+- 每个新服务的方法能从其入参和构造依赖看出全部能力，不访问其他对象私有字段，不通过 getattr/全局变量获得关键服务。
+- CLI、工作台和受控运行入口共享请求与领域生命周期；只读命令不初始化有副作用的对象；独立 CLI 仍占同一账号容量。
+- 原有 Region、Dataset、预算、PPA、诊断、Super 原生机制、优化源锁定、RA/SC/PC/pairwise、停止、标签、禁止自动 Alpha 提交等产品边界保持不变。
+- 原有文件 schema 的映射、权限、摘要和签名校验不能因类型化而减弱；阶段性修改不自动迁移任何用户历史记录。
+- 不增加继承层、通用工作流 DSL、全局服务注册查找、数据库、消息总线或依赖注入框架。出现必须跨对象共享可变状态的需求时，先归还正确所有者，不新增另一份状态副本。
+- 所有旧函数/类的去留可从 12.18 找到归属；未列出的私有助手跟随其唯一 owning service，若被多域使用则只下沉为纯函数或明确端口，禁止通过兼容模块转发。
+
+### 12.20 设计结论与适用范围
+
+在当前批准的 Regular/PPA、Super、Optimization、控制面、BRAIN/模型、资格/归因、State/Knowledge、CLI/Workbench 范围内，类职责与接口、状态机、存储映射、部分写入、资源并发、恢复顺序和迁移归属已给出设计决策。12.12–12.19 已确定独立 CLI 准入、锁顺序、存储主从关系及补充对象接口，不再将这些边界留给实施者自行选择。
+
+实现时的具体局部字段名、私有方法长度和不改变契约的拆分可以随代码调整；任何改变状态所有者、schema 含义、授权、预算或副作用顺序的修改必须回到本设计更新，不能作为“实现细节”偷偷改变。尚未取得的工作台附件不属于已设计的新需求；获得后如有新增产品要求，另行对照范围处理。
+
+设计完成不等于代码已完成或运行已验证。本轮仅更新本文，没有生成实现、类骨架或测试代码，也没有运行自动化测试、模型调用、BRAIN 操作或部署。
