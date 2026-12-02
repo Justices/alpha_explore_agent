@@ -53,7 +53,7 @@ flowchart TD
 | 结果处理 | `workflows/regular/result_processor.py`、`qualification/` | 统一 RA 审核、候选重审、证据资格判断与 Preferred 评估 |
 | 研究生产与消费 | `workflows/regular/field_pipeline/` | `ResearchProducer` 负责字段发布，`ExpressionQueue` 负责有界队列/去重/背压，`SimulationConsumer` 负责提交、轮询和子任务验收 |
 | Campaign 编排 | `workflows/regular/campaign/` | `contracts.py` 管理请求/工作项契约，`state.py` 管理持久化与迭代账本，`recovery.py` 管理活动批次协调，`runner.py` 负责 Campaign 执行 |
-| Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |\n| Optimization | `workflows/optimization/` | `source.py` 固化源 Alpha 快照，`branch.py` 管理独立候选分支，`contracts.py` 管理摘要/反馈/字段解析，`workflow.py` 负责优化研究和资格 |\n| 控制面 | `orchestration/` | Task 检查点、预算、独立授权审计、恢复协调 |
+| Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |\n| Optimization | `workflows/optimization/` | `source.py` 固化源 Alpha 快照，`branch.py` 管理独立候选分支，`contracts.py` 管理摘要/反馈/字段解析，`workflow.py` 负责优化研究和资格 |\n| 控制面 | `orchestration/`、`orchestration/recovery/` | Task 检查点、预算、独立授权审计；Recovery 按目标检查、工作流恢复、Task 恢复拆分，组合根只装配协调器 |
 | 平台适配 | `integrations/brain/gateway.py`、`service.py`、`client.py`、`runtime/` | Gateway 命令契约、BrainRuntimeService、唯一 BrainHttpClient Session、PlatformRuntime 领域能力 |
 | 工作台目录 | `workbench/platform/catalog.py` | 平台级联选择、账号隔离的文件缓存 |
 | 工作台请求契约 | `workbench/api/requests.py` | Regular / Super / Optimization 请求校验与 CLI 参数转换 |
