@@ -29,6 +29,7 @@ from alpha_research.workflows.regular.agent.support import _emit_execution_event
 
 
 class ResearchOnceMixin:
+    @staticmethod
     def _batch_research_id(batch_dir, context):
         if "research_id" in context:
             saved_id = context["research_id"]
