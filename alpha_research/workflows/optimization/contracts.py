@@ -3,6 +3,9 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
+from alpha_research.expressions.validator import Parser, ParseError, NON_FIELD_IDENTS, walk
+from alpha_research.simulation.matching import SETTING_KEYS
+
 def _emit(execution_context, event_type, **payload):
     callback = (execution_context or {}).get("emit_event")
     if isinstance(payload.get("run_id"), str):

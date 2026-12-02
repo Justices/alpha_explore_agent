@@ -5,38 +5,6 @@ from alpha_research.cli_commands.status_queries.record_details import (
 )
 
 
-def read_optimization_snapshot(root, snapshot_ref):
-    if not isinstance(snapshot_ref, str) or not snapshot_ref:
-        return {}
-    try:
-        snapshot_path = Path(snapshot_ref)
-        state_dir = root / "state"
-        research_dir = state_dir / "research_v1_1"
-        optimization_dir = research_dir / "optimization"
-        snapshot_dir = optimization_dir / "snapshots"
-        if any(path.is_symlink() for path in
-               (state_dir, research_dir, optimization_dir, snapshot_dir)):
-            return {}
-        snapshot_root = snapshot_dir.resolve(strict=True)
-        resolved = snapshot_path.resolve(strict=True)
-        if (snapshot_path.is_symlink() or not resolved.is_relative_to(snapshot_root)
-                or not resolved.is_relative_to(root.resolve())
-                or not resolved.is_file() or resolved.stat().st_size > 5 * 1024 * 1024):
-            return {}
-        value = json.loads(resolved.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError, TypeError, RuntimeError):
-        return {}
-
-
-def metric_snapshot(details):
-    block = details.get("is") if isinstance(details.get("is"), dict) else {}
-    keys = ("sharpe", "fitness", "turnover", "returns", "drawdown", "margin", "weight")
-    return {key: block[key] for key in keys
-            if isinstance(block.get(key), (int, float))
-            and not isinstance(block[key], bool)}
-
-
 def record_summaries(root, current_policy, kind, limit=200):
     storage_kind = {"candidate_evaluations": "candidate",
                     "preferred_evaluations": "preferred"}.get(kind, kind)

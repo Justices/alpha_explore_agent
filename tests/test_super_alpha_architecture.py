@@ -19,11 +19,12 @@ class SuperAlphaArchitectureTests(unittest.TestCase):
         self.assertIn("def prepare_super_run(", preparation)
         self.assertLessEqual(len(workflow.splitlines()), 360)
 
-    def test_super_contracts_are_shared_by_preparation_and_workflow(self):
-        for module in ("preparation.py", "workflow.py"):
+    def test_workflow_uses_feedback_contracts_without_reverse_dependency(self):
+        workflow = (self.package / "workflow.py").read_text(encoding="utf-8")
+        self.assertIn("from alpha_research.workflows.super_alpha.contracts import", workflow)
+        for module in ("preparation.py", "contracts.py"):
             source = (self.package / module).read_text(encoding="utf-8")
-            self.assertIn("from alpha_research.workflows.super_alpha.contracts import",
-                          source)
+            self.assertNotIn("alpha_research.workflows.super_alpha.workflow", source)
 
 
 if __name__ == "__main__":
