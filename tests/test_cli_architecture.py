@@ -100,8 +100,15 @@ class CliBoundaryTests(unittest.TestCase):
         application_root = package_root / "application"
         for module in (
                 "cli.py", "cli_guards.py", "cli_registry.py",
-                "control_commands.py", "research_runtime.py", "dependencies.py"):
+                "research_runtime.py", "research_setup.py",
+                "research_execution.py", "dependencies.py"):
             self.assertTrue((application_root / module).is_file(), module)
+        self.assertLessEqual(
+            len((application_root / "research_runtime.py").read_text(
+                encoding="utf-8").splitlines()), 30)
+        for module in application_root.rglob("*.py"):
+            source = module.read_text(encoding="utf-8")
+            self.assertNotIn("alpha_research.cli_commands", source, str(module))
         status_adapter = package_root / "cli_commands" / "status.py"
         self.assertLessEqual(len(status_adapter.read_text(encoding="utf-8").splitlines()), 30)
         query_root = package_root / "cli_commands" / "status_queries"
@@ -129,6 +136,16 @@ class CliBoundaryTests(unittest.TestCase):
             with patch("alpha_research.application.cli_guards.marker_path",
                        return_value=marker), redirect_stderr(io.StringIO()):
                 self.assertIsNone(validate_entry_guards(args, Path(location), None))
+
+    def test_control_dispatch_is_split_by_command_responsibility(self):
+        package_root = Path(__file__).resolve().parents[1] / "alpha_research"
+        cli_root = package_root / "cli_commands"
+        self.assertLessEqual(
+            len((cli_root / "control_dispatch.py").read_text(
+                encoding="utf-8").splitlines()), 30)
+        for module in ("control_orchestration.py", "control_state.py",
+                       "control_auxiliary.py"):
+            self.assertTrue((cli_root / module).is_file(), module)
 
     def test_orchestration_requires_roles_not_live_transport(self):
         with tempfile.TemporaryDirectory() as location:
