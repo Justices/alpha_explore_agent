@@ -69,6 +69,11 @@ class CliBoundaryTests(unittest.TestCase):
         package_root = Path(__file__).resolve().parents[1] / "alpha_research"
         self.assertEqual(list(package_root.glob("cli_*.py")), [])
         self.assertTrue((package_root / "cli_commands" / "parser.py").is_file())
+        parser_sections = package_root / "cli_commands" / "parser_sections"
+        for section in (
+                "diagnostics", "models", "orchestration", "research",
+                "knowledge", "canary", "maintenance"):
+            self.assertTrue((parser_sections / (section + ".py")).is_file())
         canary_root = package_root / "workflows" / "regular" / "canary"
         self.assertTrue((canary_root / "service.py").is_file())
         for module in canary_root.glob("*.py"):
