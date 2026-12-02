@@ -1,7 +1,8 @@
+"""Regular Campaign application workflow and multi-dataset execution."""
+
 from functools import partial
 from alpha_research.workflows.regular.campaign.execution import run_batches
 from alpha_research.workflows.regular.campaign.execution import finish_ready_datasets as finish_ready_datasets_step
-"""Regular Campaign application workflow and multi-dataset execution."""
 import json
 from pathlib import Path
 from alpha_research.workflows.regular.scope import discover_regular_scope, regular_delay

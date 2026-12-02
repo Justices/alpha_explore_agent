@@ -232,5 +232,3 @@ class WorkbenchLaunchService:
                 self.restored_launch = True
             return 503, {"error": "无法启动研究进程"}
         return 202, dict(self.launch)
-
-

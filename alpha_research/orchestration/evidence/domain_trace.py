@@ -1,5 +1,6 @@
-from alpha_research.orchestration.evidence.trace_records import _read_object, _campaign_batch_intents
 """Focused lifecycle stages with explicit dependencies."""
+
+from alpha_research.orchestration.evidence.trace_records import _read_object, _campaign_batch_intents
 from alpha_research.state.records import ResearchRecordStore
 
 def collect_domain_trace(*, domain_run_ids, events, research_id, research_ids, root):

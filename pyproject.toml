@@ -14,6 +14,7 @@ agy = ["google-antigravity>=0.1.16,<0.2"]
 
 [tool.setuptools.package-data]
 "alpha_research.agents" = ["model_registry.json", "role_profile.json"]
+"workbench" = ["AlphaResearchWorkbench.html"]
 
 [tool.setuptools.packages.find]
 include = ["alpha_research", "alpha_research.*", "workbench", "workbench.*"]

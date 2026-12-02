@@ -119,8 +119,9 @@ class RegularBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchError, "test_period"):
             _validate_test_period("P1Y0M0D", {})
 
-    def test_agent_audit_wrapper_works_for_minimal_fixture_instance(self):
+    def test_result_processor_is_the_audit_owner(self):
         agent = ResearchAgent.__new__(ResearchAgent)
+        agent.results = ResultProcessor(agent)
         with patch.object(ResultProcessor, "audit",
                           return_value={"safe": True}) as call:
             result = agent.results.audit(

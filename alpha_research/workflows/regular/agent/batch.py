@@ -1,6 +1,7 @@
+"""Batch lifecycle, voiding and canonical candidate audit responsibilities for ResearchAgent."""
+
 from alpha_research.workflows.regular.agent.execution.diagnose_completed_batch import diagnose_completed_batch
 from alpha_research.workflows.regular.agent.execution.qualify_batch import qualify_batch
-"""Batch lifecycle, voiding and canonical candidate audit responsibilities for ResearchAgent."""
 from datetime import datetime
 from pathlib import Path
 import re

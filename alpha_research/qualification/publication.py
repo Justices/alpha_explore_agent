@@ -194,5 +194,3 @@ class EvaluationPublisher:
                 "candidate_failures": failures, "candidate_pending": pending,
                 "preferred": preferred, "candidate_ref": str(candidate_path),
                 "preferred_ref": str(preferred_path)}
-
-

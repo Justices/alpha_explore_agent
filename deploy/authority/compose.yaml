@@ -1,13 +1,13 @@
 # Linux-host-only isolated authority recovery pilot.
 # This is NOT the LLM, BRAIN, Simulation or Alpha submission runtime.
 # Run from repo root:
-#   docker compose -f deploy/p7/compose.yaml up --build -d
+#   docker compose -f deploy/authority/compose.yaml up --build -d
 # No ports are published: only the host's 127.0.0.1:8765 listener exists.
 services:
   research-authority:
     build:
       context: ../..
-      dockerfile: deploy/p7/Dockerfile
+      dockerfile: deploy/authority/Dockerfile
     image: alpha-research-authority:p7-audit-only
     network_mode: host
     user: "65532:65532"

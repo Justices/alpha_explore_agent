@@ -10,7 +10,7 @@ class ResultProcessorArchitectureTests(unittest.TestCase):
         source = (root / "result_processor.py").read_text(encoding="utf-8")
         self.assertIn("class ResultProcessor:", source)
         self.assertFalse((root / "candidate_audit.py").exists())
-        agent_batch = (root / "agent" / "batch.py").read_text(encoding="utf-8")
+        agent_batch = (root / "agent" / "__init__.py").read_text(encoding="utf-8")
         self.assertIn("from alpha_research.workflows.regular.result_processor import ResultProcessor", agent_batch)
 
 

@@ -1,7 +1,8 @@
+"""Offline subprocess and restart contracts; no BRAIN or provider calls."""
+
 from workbench.application.launches import PROJECT
 from workbench.persistence.launches import restore_launch_state
 from workbench.persistence.launches import write_launch_manifest
-"""Offline subprocess and restart contracts; no BRAIN or provider calls."""
 import json
 import os
 from pathlib import Path

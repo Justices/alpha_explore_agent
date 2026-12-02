@@ -5,11 +5,11 @@
 
 ## 1. 系统边界与架构
 
-### 1.1 依赖顺序与整合计划
+### 1.1 依赖顺序与模块归属
 
 本轮不保留旧 API、转发模块或历史阶段命名作为兼容层。持久化证据的版本与权限校验仍须严格执行，不能借重构把旧记录自动认定为有效证据。
 
-按依赖关系完成下列结构调整，每轮同步迁移调用方、静态测试契约和文档：
+本轮按以下依赖顺序整合实现，模块迁移同步更新调用方和文档；现有测试仅迁移引用，不新增测试用例：
 
 1. 基础契约与控制面：按 admission、authorization、execution、evidence、release、authority、governance、recovery 归属实现；删除无实现的历史转发模块。
 2. 模型：provider 只负责传输，角色路由和 DecisionRecorder 属于 agents，应用装配负责构建角色客户端；调用日志、会话和重放不反向依赖工作流。
@@ -62,25 +62,28 @@ flowchart TD
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
 | 研究任务管理 | `workbench/tasks/manager.py`（`ResearchTaskManager`） | 创建任务、队列持久化、启动、停止、恢复和退出；不依赖 HTTP Handler |
 | BRAIN HTTP 客户端 | `integrations/brain/client.py`（`BrainHttpClient`） | 唯一 Session、账号认证、请求串行化、账号身份固定；不承担 Simulation 轮询 |
-| BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、audit 四类能力 |
+| BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、jobs、history、audit；jobs 管理占用和异步收集，history 管理已完成缓存，simulation 唯一负责提交与恢复 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
-| Regular Agent | `workflows/regular/agent/` | `__init__.py` 仅负责依赖装配；context、batch、attribution、recovery 独立分工；`execution/` 再按单批研究、生产提交、Case 编排拆分 |
-| 结果处理 | `workflows/regular/result_processor.py`、`qualification/` | 统一 RA 审核、候选重审、证据资格判断与 Preferred 评估 |
-| 研究生产与消费 | `workflows/regular/field_pipeline/` | `ResearchProducer` 负责字段发布，`ExpressionQueue` 负责有界队列/去重/背压，`SimulationConsumer` 负责提交、轮询和子任务验收 |
-| Campaign 编排 | `workflows/regular/campaign/` | `contracts.py` 管理请求/工作项契约，`state.py` 管理持久化与迭代账本，`recovery.py` 管理活动批次协调，`runner.py` 负责 Campaign 执行 |
-| Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |\n| Optimization | `workflows/optimization/` | `source.py` 固化源 Alpha 快照，`branch.py` 管理独立候选分支，`contracts.py` 管理摘要/反馈/字段解析，`workflow.py` 负责优化研究和资格 |\n| 控制面 | `orchestration/`、`orchestration/recovery/` | Task 检查点、预算、独立授权审计；Recovery 按目标检查、工作流恢复、Task 恢复拆分，组合根只装配协调器 |
+| Regular Agent | `workflows/regular/agent/` | `__init__.py` 仅负责依赖装配；context、batch、attribution、recovery 独立分工；`execution/once.py` 串接 prepare_batch、collect_diagnostics、construct_proposal；qualify_batch 和 diagnose_completed_batch 分别负责结果审核与诊断；production 负责持久化意图和提交 |
+| 结果处理 | `workflows/regular/result_processor.py`、`qualification/` | Regular 的 ResultProcessor 是已核验回执审核的唯一拥有者；三个工作流均复用 CandidateQualificationService；publication 管理评估发布，comparators 管理比较池发现 |
+| 研究生产与消费 | `workflows/regular/field_pipeline/` | `StreamingFieldPipeline` 为唯一流水线身份；producer、queue、consumer 分别负责发布、有界队列与背压、提交与收集，不保留 ResearchProducer 别名 |
+| Campaign 编排 | `workflows/regular/campaign/` | `contracts.py` 管理请求/工作项契约，`state.py` 管理持久化与迭代账本，`recovery.py` 管理活动批次协调，`runner.py` 负责恢复与范围装配，`execution.py` 负责轮次执行和数据集收尾 |
+| Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |
+| Optimization | `workflows/optimization/` | `source.py` 固化源 Alpha 快照，`branch.py` 管理独立候选分支，`contracts.py` 管理摘要/反馈/字段解析，`workflow.py` 负责优化研究和资格 |
+| 控制面 | `orchestration/`、`orchestration/recovery/` | engine 管理 Task 检查点；admission、authorization、execution、evidence、release、authority、governance、recovery 按责任分包，取消阶段命名模块和纯转发层 |
 | 平台适配 | `integrations/brain/gateway.py`、`service.py`、`client.py`、`runtime/` | Gateway 命令契约、BrainRuntimeService、唯一 BrainHttpClient Session、PlatformRuntime 领域能力 |
+| 工作台应用服务 | `workbench/application/` | launches 拥有单进程启动、退出回执与恢复状态；actions 拥有停止、继续、人工核实和删除用例；HTTP 只调用用例并返回响应 |
 | 工作台目录 | `workbench/platform/catalog.py` | 平台级联选择、账号隔离的文件缓存 |
 | 工作台请求契约 | `workbench/api/requests.py` | Regular / Super / Optimization 请求校验与 CLI 参数转换 |
 | 工作台持久化 | `workbench/persistence/` | 用户记录、启动清单、子进程回执和恢复引用 |
 | 工作台 HTTP 适配 | `workbench/http/handler.py` | HTTP 路由、会话、请求响应；不拥有任务状态机 |
 | 工作台平台与进程适配 | `workbench/platform/`、`workbench/process/` | 模型选择、平台目录、子进程状态读取 |
-| 模型 | `agents/`、`integrations/model*.py` | 注册、角色路由、决策、调用证据及费用治理 |
+| 模型 | `agents/`、`integrations/model/`、`application/model_factory.py` | agents 管理角色、决策与记录；model/client 选择传输，providers 独立实现 CLI/OpenAI/Antigravity；应用层构造角色客户端，禁止传输反向导入角色装配 |
 | 资格 | `expressions/`、`qualification/` | 表达式与确定性资格校验 |
 | 状态与知识 | `state/`、`knowledge/` | 状态文件、索引、锁、审计与恢复；知识域按规则、检索、补救措施、笔记拆分 |
 
-上述目录省略 `alpha_research/` 前缀的项均指包内路径。禁止依赖 brain-flow 等外部仓库作为运行时组件。
+`workbench/` 为仓库根目录下的独立包；其他省略 `alpha_research/` 前缀的项均指研究包内路径。禁止依赖 brain-flow 等外部仓库作为运行时组件。
 
 ## 2. 业务工作流
 
@@ -158,7 +161,7 @@ stateDiagram-v2
 
 ## 6. 中文工作台与平台目录
 
-工作台以 `workbench/serve.py` 作为服务组合入口；请求契约、HTTP Handler、持久化、平台适配及 `ResearchTaskManager` 分属独立模块。工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
+工作台以 `workbench/serve.py` 作为服务组合入口；请求契约、HTTP Handler、应用用例、持久化、平台适配及 `ResearchTaskManager` 分属独立模块。服务入口不再转发或导出历史工具函数，HTML 资源纳入 Python 打包配置。工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
 
 Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category，再填写其余条件，Dataset 多选区域位于最后。Universe 依赖 Region + Delay；Category 从有效范围的 Dataset 目录提取；Dataset 依赖所有上游条件。Universe 留空时合并全部有效 Universe，Category 留空不过滤，Dataset 不选择即自动探索。上游改变清除不适用的下游选择；搜索、全选当前搜索结果和清空仅改变选择，不扩大查询范围。平台失败时禁止把静态伪数据当作有效选项。
 
@@ -263,3 +266,18 @@ Candidate/Preferred 评估账本保留所有失败及待核实结果。池索引
 | 模型、费用、独立授权 | 本地证据及参考服务 | 真实 Provider / Authority / production 仍未认证 |
 
 此前提交的 CI 或历史报告不能证明当前 SHA 已通过；以当前提交实际测试与独立平台证据为准。系统设计不附加操作指引、阶段报告或历史重复设计。
+
+## 11. 本轮静态验证与后续离线验收
+
+`python scripts/check_architecture.py` 只解析源码，不导入应用、不创建模型、不连接平台、不执行测试。它检查内部模块与导入符号、包含延迟导入的依赖图、基础设施依赖方向、入口文件及已声明打包资源。配合 Ruff 的未定义符号/重复定义检查和 `git diff --check` 使用；静态成功不能证明运行正确性。
+
+自动化测试尚未运行，且本轮不新增测试用例。完成结构整改后的离线验收计划须先获得用户授权：
+
+1. 在临时目录、禁止网络和真实凭证的条件下，验证现有 CLI/Workbench 入口与打包后的 HTML 资源。
+2. 执行现有 Regular/PPA、Super、Optimization 离线流程，重点核对固定范围、批次预算、完整资格和来源血缘。
+3. 执行现有模型日志、预算、重放和异常恢复检查；未知调用不得自动重发。
+4. 执行现有回测意图、共享槽位、停止/退出、FIFO、未知 POST 和恢复检查；只使用离线替身。
+5. 验证 Candidate/Preferred 两阶段发布及索引重建，以及工作台恢复/人工核实后对状态和容量的处理。
+6. 汇总失败再决定是否需要新增测试；不把静态检查或历史测试结果表述为本提交通过。
+
+本轮未获得 `/mnt/data/创建中文Alpha工作台.txt` 附件，工作台以现行研究范围、本文和仓库代码为准；附件内容如另有需求仍待核对。独立授权容器参考统一放在 `deploy/authority/`，旧阶段容器定义删除；未构建容器或部署。已有签名证据的状态值/schema 是审计契约，不因目录重构被静默改写或接受为新授权。

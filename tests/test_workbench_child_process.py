@@ -1,5 +1,6 @@
-from workbench.api.requests import read_status
 """Offline regression for Windows-style mixed encoding on child pipes."""
+
+from workbench.api.requests import read_status
 import json
 import os
 from pathlib import Path

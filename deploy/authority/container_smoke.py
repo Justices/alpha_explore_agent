@@ -2,7 +2,7 @@
 
 Linux Docker host network is required. No Provider/BRAIN credentials or API
 calls, no production deployment, no paid operations. Run only in CI/operator
-sandbox with a local image built from deploy/p7/Dockerfile.
+sandbox with a local image built from deploy/authority/Dockerfile.
 """
 import http.client
 import ipaddress

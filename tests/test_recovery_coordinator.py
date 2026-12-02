@@ -155,7 +155,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         request = {"objective": "audit child state", "region": "GLB",
                    "dataset_ids": ["analyst69", "analyst70"], "max_batches": 1}
         store = ResearchRecordStore(self.root)
-        with patch("alpha_research.workflows.regular.campaign.discover_regular_scope",
+        with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
                    return_value=plan):
             gateway = Mock()
             outcome = run_regular_campaign(agent, gateway, **request)
@@ -195,7 +195,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 agent = Mock(runs_root=self.root / type(error).__name__ / "runs",
                              stop_flag=None)
                 agent.run_once.side_effect = error
-                with patch("alpha_research.workflows.regular.campaign.discover_regular_scope",
+                with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
                            return_value=plan):
                     outcome = run_regular_campaign(
                         agent, Mock(), objective="model pause", region="GLB",
@@ -225,7 +225,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             agent.recorder.batch_dir = batch
             raise ResearchError("platform result unknown")
         agent.run_once.side_effect = fail_after_post
-        with patch("alpha_research.workflows.regular.campaign.discover_regular_scope",
+        with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
                    return_value=plan):
             outcome = run_regular_campaign(
                 agent, Mock(), objective="unknown POST", region="GLB",
@@ -280,8 +280,8 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             return _persist_record(store, kind, record)
 
         with (
-            patch("alpha_research.workflows.regular.campaign.discover_regular_scope", return_value=plan),
-            patch("alpha_research.workflows.regular.campaign._persist_record", side_effect=persist),
+            patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope", return_value=plan),
+            patch("alpha_research.workflows.regular.campaign.state._persist_record", side_effect=persist),
         ):
             result = run_regular_campaign(agent, Mock(), objective="isolation", region="GLB", max_batches=1)
         saved = json.loads(Path(result["state_path"]).read_text(encoding="utf-8"))

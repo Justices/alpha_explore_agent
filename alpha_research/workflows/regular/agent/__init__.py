@@ -17,6 +17,7 @@ from alpha_research.integrations.model.prompts import REQUIRED_FIELD_DIMENSIONS
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.decisions import ResearchDecisionSession
 from alpha_research.workflows.regular.field_plan import FieldPlanWorkflow
+from alpha_research.workflows.regular.result_processor import ResultProcessor
 from alpha_research.workflows.regular.agent.context import ResearchContextMixin
 from alpha_research.workflows.regular.agent.batch import ResearchBatchMixin
 from alpha_research.workflows.regular.agent.attribution import ResearchAttributionMixin
@@ -56,6 +57,7 @@ class ResearchAgent(
         self._decisions = ResearchDecisionSession(
             self.knowledge, self.recorder, self.state_root,
         )
+        self.results = ResultProcessor(self)
         self.field_plans = FieldPlanWorkflow(self)
         if hasattr(gateway, "alpha_lookup"):
             gateway.alpha_lookup = self._lookup_alpha_state

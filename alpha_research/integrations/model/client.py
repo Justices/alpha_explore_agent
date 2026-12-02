@@ -32,4 +32,3 @@ class ConfiguredModelClient(InvocationMetadata):
                 raise ModelError("OpenAI SDK model API cannot use a CLI research thread")
             return complete_openai_sdk(self, task, context)
         raise ModelError(f"unsupported model provider: {provider}")
-

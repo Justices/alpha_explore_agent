@@ -196,5 +196,3 @@ def _model_budget_trace(root, research_id, has_calls):
         if key in row
     } for row in rows]
     return result
-
-

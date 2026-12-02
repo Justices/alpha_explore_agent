@@ -13,4 +13,3 @@ def build_model_client(config):
         raise ModelError("model runtime requires provider=role_router and registered roles")
     from alpha_research.agents.router import RoleRoutedModelClient
     return RoleRoutedModelClient(config)
-

@@ -11,10 +11,13 @@ from alpha_research.integrations.brain.common import PlatformError, ManualCatalo
 from alpha_research.integrations.brain.runtime.core import RuntimeCoreMixin
 from alpha_research.integrations.brain.runtime.catalog import CatalogMixin
 from alpha_research.integrations.brain.runtime.simulation import SimulationMixin
+from alpha_research.integrations.brain.runtime.jobs import SimulationJobsMixin
+from alpha_research.integrations.brain.runtime.history import SimulationHistoryMixin
 from alpha_research.integrations.brain.runtime.audit import AuditMixin
 
 
-class PlatformRuntime(RuntimeCoreMixin, CatalogMixin, SimulationMixin, AuditMixin):
+class PlatformRuntime(RuntimeCoreMixin, CatalogMixin, SimulationJobsMixin,
+                      SimulationHistoryMixin, SimulationMixin, AuditMixin):
     """One account-scoped platform runtime with explicit catalog, simulation and audit services."""
     BATCH_LIMIT = 8
     SLOT_LIMIT = 8

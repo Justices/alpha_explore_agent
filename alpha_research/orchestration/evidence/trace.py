@@ -1,6 +1,7 @@
+"""Read-only execution trace projection across Task, domain and model evidence."""
+
 from alpha_research.orchestration.evidence.trace_records import _collect_values, _collect_references, _read_object, _evidence_manifest, _safe_model_call, _model_budget_trace
 from alpha_research.orchestration.evidence.domain_trace import collect_domain_trace
-"""Read-only execution trace projection across Task, domain and model evidence."""
 import hashlib
 import re
 from pathlib import Path
@@ -292,4 +293,3 @@ def inspect_execution_trace(state_root, task_id):
         "evidence_manifest": evidence_manifest,
         "domain_evidence": domain,
     }
-

@@ -50,4 +50,3 @@ def discover_pairwise_contenders(gateway, alpha_id, details):
         if row["id"] != alpha_id:
             ids.append(row["id"])
     return sorted(set(ids))
-

@@ -125,7 +125,7 @@ class BudgetRecoveryTests(unittest.TestCase):
                 config_path = root.parent / "config.json"
                 config_path.write_text(json.dumps({"model_governance": POLICY}), encoding="utf-8")
                 with (patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")),
-                      patch("alpha_research.cli_models.build_model_client", return_value=model),
+                      patch("alpha_research.cli_commands.models.build_model_client", return_value=model),
                       redirect_stdout(StringIO()) as output):
                     self.assertEqual(main([
                         "--state-root", str(root.parent), "--config", str(config_path),
