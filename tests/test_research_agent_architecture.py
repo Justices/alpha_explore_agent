@@ -18,8 +18,17 @@ class ResearchAgentArchitectureTests(unittest.TestCase):
     def test_agent_responsibilities_are_separated(self):
         package = self.regular / "agent"
         for module in ("context.py", "batch.py", "attribution.py",
-                       "recovery.py", "execution.py", "support.py"):
+                       "recovery.py", "support.py"):
             self.assertTrue((package / module).is_file(), module)
+        execution = package / "execution"
+        self.assertTrue(execution.is_dir())
+        self.assertFalse((package / "execution.py").exists())
+        for module in ("once.py", "production.py", "case.py"):
+            self.assertTrue((execution / module).is_file(), module)
+        composition = (execution / "__init__.py").read_text(encoding="utf-8")
+        self.assertIn("ResearchOnceMixin", composition)
+        self.assertIn("ResearchProductionMixin", composition)
+        self.assertIn("ResearchCaseMixin", composition)
         for path in package.glob("*.py"):
             source = path.read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.workflows.regular.agent import", source, str(path))
