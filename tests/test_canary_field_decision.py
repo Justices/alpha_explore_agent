@@ -140,7 +140,7 @@ class CanaryFieldDecisionTests(unittest.TestCase):
         self._real_shape()
         args = SimpleNamespace(command="canary-field-decision", plan_id=self.plan_id)
         out = StringIO()
-        with (patch("alpha_research.cli_canary_field_decision.CATALOG_SNAPSHOT_ROOT",
+        with (patch("alpha_research.workflows.regular.canary.field_decision.CATALOG_SNAPSHOT_ROOT",
                     self.snapshots),
               patch.dict("os.environ", {"BRAIN_CREDENTIALS_FILE": ""}),
               redirect_stdout(out)):

@@ -114,7 +114,7 @@ class CanaryFieldReviewTests(unittest.TestCase):
     def test_cli_one_step_creates_missing_shortlist_without_gateway(self):
         args = SimpleNamespace(command="canary-field-review", plan_id=self.plan_id)
         out = StringIO()
-        with (patch("alpha_research.cli_canary_field_review.CATALOG_SNAPSHOT_ROOT",
+        with (patch("alpha_research.workflows.regular.canary.field_review.CATALOG_SNAPSHOT_ROOT",
                     self.snapshots),
               patch.dict("os.environ", {"BRAIN_CREDENTIALS_FILE": ""}),
               redirect_stdout(out)):

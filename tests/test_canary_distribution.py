@@ -206,7 +206,7 @@ class CanaryDistributionTests(unittest.TestCase):
                     stream.write("\n")
             return rows
 
-        with patch("alpha_research.cli_canary_distribution._read_csv",
+        with patch("alpha_research.workflows.regular.canary.distribution._read_csv",
                    side_effect=read_then_mutate):
             with self.assertRaisesRegex(Exception, "changed during offline audit"):
                 self._audit()
@@ -250,7 +250,7 @@ class CanaryDistributionTests(unittest.TestCase):
         args = SimpleNamespace(command="canary-distribution-audit",
                                plan_id=self.plan_id, evidence_dir=self.inputs)
         output = StringIO()
-        with (patch("alpha_research.cli_canary_distribution.audit_distribution",
+        with (patch("alpha_research.workflows.regular.canary.distribution.audit_distribution",
                     wraps=lambda root, plan_id, evidence_dir: audit_distribution(
                         root, plan_id, evidence_dir=evidence_dir,
                         snapshot_root=self.snapshots)),

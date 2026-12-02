@@ -103,7 +103,7 @@ class RoundTwoShortlistTests(unittest.TestCase):
     def test_no_gateway_credentials_model_or_simulation_required(self):
         args = SimpleNamespace(command="canary-shortlist", plan_id=self.plan_id)
         out = StringIO()
-        with (patch("alpha_research.cli_canary_shortlist.CATALOG_SNAPSHOT_ROOT",
+        with (patch("alpha_research.workflows.regular.canary.shortlist.CATALOG_SNAPSHOT_ROOT",
                     self.snapshots),
               patch.dict("os.environ", {"BRAIN_CREDENTIALS_FILE": ""}),
               redirect_stdout(out)):

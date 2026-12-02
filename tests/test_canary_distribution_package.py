@@ -125,7 +125,7 @@ class CanaryDistributionPackageTests(unittest.TestCase):
         )
         output = StringIO()
         with (patch(
-                "alpha_research.cli_canary_distribution_package.package_distribution",
+                "alpha_research.workflows.regular.canary.distribution_package.package_distribution",
                 wraps=lambda root, plan_id, **opts:
                     package_distribution(root, plan_id,
                                          snapshot_root=self.fixture.snapshots,

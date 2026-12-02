@@ -5,17 +5,13 @@ production-orchestrator grant. No model invocation, auto retry, tag PATCH or
 Alpha submission. An ambiguous POST outcome is never automatically replayed.
 """
 import json
-import os
 import re
-import sys
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.expressions.validator import regular_operator_names, validate
-from alpha_research.orchestration.mock_workspace import marker_path
-from alpha_research.state.store import StopSignals, atomic_write_json, file_sha256
-from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.state.store import atomic_write_json, file_sha256
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
 
 DATASET = "analyst10"
