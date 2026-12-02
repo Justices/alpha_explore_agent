@@ -5,10 +5,10 @@ import sys
 from alpha_research.workflows.regular.scope import ScopeDiscoveryError
 from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.recovery import RecoveryCoordinator
-from alpha_research.orchestration.runtime_context import CliRuntimeContext
-from alpha_research.orchestration.dispatch import COMMANDS as RESEARCH_COMMANDS
+from alpha_research.application.runtime_context import CliRuntimeContext
+from alpha_research.orchestration.execution.dispatch import COMMANDS as RESEARCH_COMMANDS
 from alpha_research.progress import write_progress
-from alpha_research.orchestration import dispatch as research_dispatch_module
+from alpha_research.orchestration.execution import dispatch as research_dispatch_module
 
 
 def execute_research_command(args, root, session):
@@ -44,7 +44,7 @@ def execute_research_command(args, root, session):
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == "orchestration-local-pilot-regular":
-            from alpha_research.orchestration.local_regular_pilot import run_local_regular_pilot
+            from alpha_research.orchestration.execution.pilot import run_local_regular_pilot
             result = run_local_regular_pilot(
                 root, runtime, args.task_id,
                 model_config=cfg["model"],

@@ -10,9 +10,7 @@ from unittest.mock import patch
 from alpha_research.integrations.brain import driver
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.simulation_dispatch_preflight import (
-    inspect_simulation_dispatch_gate,
-)
+from alpha_research.orchestration.admission.dispatch import inspect_simulation_dispatch_gate
 
 
 class GuardedWireProtocolTests(unittest.TestCase):
@@ -255,9 +253,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
 
 
     def test_global_stop_dangling_symlink_blocks_readonly_admission(self):
-        from alpha_research.orchestration.admission_audit import (
-            audit_execution_admission,
-        )
+        from alpha_research.orchestration.admission.audit import audit_execution_admission
         stop = self.root / "state" / "stop.flag"
         stop.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -288,7 +284,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
     def test_p4_7_structured_research_binding_reads_real_model_budget(self):
         research_id = self._bind_domain_research_for_audit()
         with patch(
-            "alpha_research.orchestration.simulation_dispatch_preflight.inspect_staged_simulation_attempt",
+            "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",
                           "research_id": research_id},
         ):
@@ -303,7 +299,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
     def test_p4_7_mismatched_staging_research_id_refuses_dispatch(self):
         self._bind_domain_research_for_audit()
         with patch(
-            "alpha_research.orchestration.simulation_dispatch_preflight.inspect_staged_simulation_attempt",
+            "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",
                           "research_id": "super:" + "f" * 32},
         ):
@@ -320,7 +316,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
             task="offline-audit", role="research_lead",
             backend="registry:deepseek", backend_sha256="a" * 64)
         with patch(
-            "alpha_research.orchestration.simulation_dispatch_preflight.inspect_staged_simulation_attempt",
+            "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",
                           "research_id": research_id},
         ):
@@ -346,7 +342,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
             research_id, "completed-unknown-tokens", success=True,
             token_in=None, token_out=None)
         with patch(
-            "alpha_research.orchestration.simulation_dispatch_preflight.inspect_staged_simulation_attempt",
+            "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",
                           "research_id": research_id},
         ):

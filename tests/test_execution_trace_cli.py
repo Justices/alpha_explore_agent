@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 
 from alpha_research.cli import main
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.event_journal import ExecutionEventJournal
+from alpha_research.orchestration.evidence.journal import ExecutionEventJournal
 
 
 class ExecutionTraceCliTests(unittest.TestCase):

@@ -13,11 +13,11 @@ from unittest.mock import Mock, patch
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.integrations.brain.gateway import Gateway
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.live_domain_bridge import (
-    AdmittedCliDomainAdapter, BoundedSimulationGateway,
-)
-from alpha_research.orchestration.runtime_context import CliRuntimeContext
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.domain_adapter import AdmittedCliDomainAdapter
+from alpha_research.orchestration.execution.domain_adapter import BoundedSimulationGateway
+from alpha_research.application.runtime_context import CliRuntimeContext
 from alpha_research.state.writer_lock import SingleWriterLock
 
 
@@ -30,7 +30,7 @@ class Consumer:
     def consume(self, descriptor):
         self.calls.append(dict(descriptor))
         if not self.allowed:
-            raise OrchestrationError("external authority denied")
+            raise ResearchControlError("external authority denied")
         return {
             "status": "CONSUMED_SINGLE_USE",
             "task_id": descriptor["task_id"],
@@ -91,7 +91,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
                         }],
                     }
             with patch(
-                    "alpha_research.orchestration.dispatch.run_regular_campaign",
+                    "alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                     side_effect=domain) as mocked:
                 result = runner.execute(task["task_id"])
             return runner, task, result, consumer, mocked.call_count
@@ -155,7 +155,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.assertEqual(result["budget"]["reserved"], 1)
         self.assertEqual(self.gateway.call.call_count, 1)
         self.assertEqual(calls, 1)
-        with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+        with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
             runner.resume(task["task_id"])
 
     def test_gateway_disallows_tag_submission_and_unbounded_requests(self):
@@ -163,10 +163,10 @@ class LiveDomainBridgeTests(unittest.TestCase):
             self.gateway, max_simulation_requests=1)
         for command in ("tag_alpha", "submit_alpha",
                         "sync_backtest_cache"):
-            with self.assertRaisesRegex(OrchestrationError, "forbids"):
+            with self.assertRaisesRegex(ResearchControlError, "forbids"):
                 bounded.call(command)
         bounded.call("simulate_batch")
-        with self.assertRaisesRegex(OrchestrationError, "exhausted"):
+        with self.assertRaisesRegex(ResearchControlError, "exhausted"):
             bounded.call("simulate_batch")
         self.assertEqual(self.gateway.call.call_count, 1)
 
@@ -176,11 +176,11 @@ class LiveDomainBridgeTests(unittest.TestCase):
             runtime = CliRuntimeContext.from_active_cli(
                 self.root, self.cfg, self.gateway, self.model,
                 self.agent, self.lock)
-            with self.assertRaisesRegex(OrchestrationError, "independent authority"):
+            with self.assertRaisesRegex(ResearchControlError, "independent authority"):
                 AdmittedCliDomainAdapter(runner, runtime,
                                          authority_consumer=None)
             self.gateway.orchestration_guarded = True
-            with self.assertRaisesRegex(OrchestrationError, "independent authority"):
+            with self.assertRaisesRegex(ResearchControlError, "independent authority"):
                 AdmittedCliDomainAdapter(runner, runtime,
                                          authority_consumer=Consumer())
             self.gateway.orchestration_guarded = False
@@ -195,7 +195,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.assertEqual(blocked["budget"]["reserved"], 1)
         self.assertEqual(calls, 1)
         self.assertEqual(len(consumer.calls), 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(self.gateway.call.call_count, 1)
 

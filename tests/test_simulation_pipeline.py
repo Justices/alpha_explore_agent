@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from alpha_research.integrations.brain.runtime import PlatformRuntime, PlatformError, WorldQuantClient
+from alpha_research.integrations.brain.runtime import PlatformRuntime, PlatformError, BrainHttpClient
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.field_pipeline import StreamingFieldPipeline, research_slots
 from alpha_research.workflows.regular.errors import ResearchError
-from workbench.serve import campaign_arguments
+from workbench.api.requests import campaign_arguments
 
 
 class SimulationPoolTests(unittest.TestCase):
@@ -93,7 +93,7 @@ class SimulationPoolTests(unittest.TestCase):
         session = Mock()
         session.post.return_value = SimpleNamespace(status_code=201)
         session.request.return_value = SimpleNamespace(status_code=200)
-        client = WorldQuantClient(session=session, credentials={
+        client = BrainHttpClient(session=session, credentials={
             "username": "offline@example.invalid", "password": "fixture"})
         try:
             with ThreadPoolExecutor(max_workers=8) as pool:
@@ -109,7 +109,7 @@ class SimulationPoolTests(unittest.TestCase):
         session.post.return_value = SimpleNamespace(status_code=201)
         session.request.side_effect = [SimpleNamespace(status_code=401),
                                        SimpleNamespace(status_code=200)]
-        client = WorldQuantClient(session=session, credentials={
+        client = BrainHttpClient(session=session, credentials={
             "username": "offline@example.invalid", "password": "fixture"})
         try:
             self.assertEqual(client.request("POST", "/simulations", json={}).status_code, 401)

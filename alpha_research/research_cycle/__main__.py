@@ -7,7 +7,8 @@ Usage:
 import argparse
 import json
 from pathlib import Path
-from alpha_research.integrations.model import build_model_client, DecisionRecorder
+from alpha_research.application.model_factory import build_model_client
+from alpha_research.agents.recorder import DecisionRecorder
 from alpha_research.state.paths import default_state_root
 from alpha_research.state.store import atomic_write_json
 import hashlib

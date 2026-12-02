@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 from alpha_research.cli import main
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.mock_workspace import marker_path
-from alpha_research.orchestration.execution_trace import inspect_execution_trace
+from alpha_research.state.mock_workspace import marker_path
+from alpha_research.orchestration.evidence.trace import inspect_execution_trace
 
 
 class OfflineEndToEndCliTests(unittest.TestCase):
@@ -140,7 +140,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
 
     def test_successful_domain_does_not_pass_with_missing_trace_evidence(self):
         with patch(
-            "alpha_research.orchestration.execution_trace.inspect_execution_trace",
+            "alpha_research.orchestration.evidence.trace.inspect_execution_trace",
             return_value={
                 "status": "TRACE_INCOMPLETE",
                 "trace_binding_valid": False,
@@ -161,7 +161,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertFalse(report["production_authorized"])
 
     def test_trace_with_missing_domain_handoff_cannot_pass_e2e(self):
-        from alpha_research.orchestration.execution_trace import inspect_execution_trace
+        from alpha_research.orchestration.evidence.trace import inspect_execution_trace
         real_inspector = inspect_execution_trace
 
         def incomplete_trace(root, task_id):
@@ -173,7 +173,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
             return result
 
         with patch(
-            "alpha_research.orchestration.execution_trace.inspect_execution_trace",
+            "alpha_research.orchestration.evidence.trace.inspect_execution_trace",
             side_effect=incomplete_trace,
         ):
             code, output, error = self.invoke(extra=["--dataset", "analyst10"])
@@ -187,7 +187,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertFalse(report["production_authorized"])
 
     def test_trace_with_mismatched_domain_identity_cannot_pass_e2e(self):
-        from alpha_research.orchestration.execution_trace import inspect_execution_trace
+        from alpha_research.orchestration.evidence.trace import inspect_execution_trace
         real_inspector = inspect_execution_trace
 
         def mismatched_trace(root, task_id):
@@ -198,7 +198,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
             return result
 
         with patch(
-            "alpha_research.orchestration.execution_trace.inspect_execution_trace",
+            "alpha_research.orchestration.evidence.trace.inspect_execution_trace",
             side_effect=mismatched_trace,
         ):
             code, output, error = self.invoke("super")

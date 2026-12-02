@@ -25,7 +25,7 @@ class ResearchAgentArchitectureTests(unittest.TestCase):
         self.assertFalse((package / "execution.py").exists())
         for module in ("once.py", "production.py", "case.py"):
             self.assertTrue((execution / module).is_file(), module)
-        composition = (execution / "__init__.py").read_text(encoding="utf-8")
+        composition = (package / "__init__.py").read_text(encoding="utf-8")
         self.assertIn("ResearchOnceMixin", composition)
         self.assertIn("ResearchProductionMixin", composition)
         self.assertIn("ResearchCaseMixin", composition)

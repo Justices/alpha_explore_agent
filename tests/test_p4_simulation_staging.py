@@ -6,10 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.simulation_attempt_admission import (
-    inspect_staged_simulation_attempt, stage_simulation_attempt,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt
+from alpha_research.orchestration.admission.simulation import stage_simulation_attempt
 
 
 class StagingTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class StagingTests(unittest.TestCase):
             checked["authorization_id"] = authorization_id
         task_id = self.task["task_id"] if task is None else task["task_id"]
         with patch(
-            "alpha_research.orchestration.simulation_attempt_admission.inspect_simulation_scope",
+            "alpha_research.orchestration.admission.simulation.inspect_simulation_scope",
             return_value=checked,
         ):
             return stage_simulation_attempt(
@@ -71,7 +71,7 @@ class StagingTests(unittest.TestCase):
 
     def test_second_stage_same_task_is_rejected(self):
         self.stage()
-        with self.assertRaisesRegex(OrchestrationError, "already staged"):
+        with self.assertRaisesRegex(ResearchControlError, "already staged"):
             self.stage()
 
     def test_reused_authorization_id_is_rejected_for_different_task(self):
@@ -79,7 +79,7 @@ class StagingTests(unittest.TestCase):
         task_two = self.orchestrator.create(
             "super", {"objective": "another", "region": "USA",
                       "delay": 1, "universe": "TOP3000"})
-        with self.assertRaisesRegex(OrchestrationError, "already consumed"):
+        with self.assertRaisesRegex(ResearchControlError, "already consumed"):
             self.stage(task=task_two)
 
     def test_competing_stage_has_one_winner(self):
@@ -88,13 +88,13 @@ class StagingTests(unittest.TestCase):
                 return stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"],
                     {}, {}, {"synthetic": True}, self.plan)["status"]
-            except (OrchestrationError, ValueError):
+            except (ResearchControlError, ValueError):
                 return "BLOCKED"
         # Patch once around the entire concurrent section. Nesting patch()
         # in each worker races as either thread exits and restores the
         # global target while the other is still verifying its receipt.
         with patch(
-            "alpha_research.orchestration.simulation_attempt_admission.inspect_simulation_scope",
+            "alpha_research.orchestration.admission.simulation.inspect_simulation_scope",
             return_value=self.scope_result,
         ):
             with ThreadPoolExecutor(max_workers=2) as pool:
@@ -109,7 +109,7 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(inspect_staged_simulation_attempt(
             self.orchestrator, self.task["task_id"])["status"],
             "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "index missing"):
+        with self.assertRaisesRegex(ResearchControlError, "index missing"):
             self.stage()
 
     def test_orphan_intent_without_journal_requires_reconciliation(self):
@@ -126,7 +126,7 @@ class StagingTests(unittest.TestCase):
         path = self.root / "state" / "stop.flag"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("stopped", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "stop flag"):
+        with self.assertRaisesRegex(ResearchControlError, "stop flag"):
             self.stage()
 
 
@@ -143,7 +143,7 @@ class StagingTests(unittest.TestCase):
             self.orchestrator, self.task["task_id"])
         self.assertEqual(result["status"], "RECONCILIATION_REQUIRED")
         self.assertFalse(result["permission_to_dispatch"])
-        with self.assertRaisesRegex(OrchestrationError, "index missing"):
+        with self.assertRaisesRegex(ResearchControlError, "index missing"):
             self.stage()
 
     def test_dangling_stop_symlink_rejects_stage(self):
@@ -153,7 +153,7 @@ class StagingTests(unittest.TestCase):
             stop.symlink_to(stop.with_name("missing-stop-target"))
         except (OSError, NotImplementedError):
             self.skipTest("symlink creation unavailable on this host")
-        with self.assertRaisesRegex(OrchestrationError, "stop flag"):
+        with self.assertRaisesRegex(ResearchControlError, "stop flag"):
             self.stage()
 
     def test_stop_created_during_scope_recheck_blocks_staging(self):
@@ -168,10 +168,10 @@ class StagingTests(unittest.TestCase):
             return dict(self.scope_result)
 
         with patch(
-            "alpha_research.orchestration.simulation_attempt_admission.inspect_simulation_scope",
+            "alpha_research.orchestration.admission.simulation.inspect_simulation_scope",
             side_effect=validate,
         ):
-            with self.assertRaisesRegex(OrchestrationError, "stop flag"):
+            with self.assertRaisesRegex(ResearchControlError, "stop flag"):
                 stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"], {}, {},
                     {"synthetic": True}, self.plan)
@@ -182,7 +182,7 @@ class StagingTests(unittest.TestCase):
         self.assertFalse(journal.exists())
 
     def test_mock_marker_created_during_scope_recheck_blocks_staging(self):
-        from alpha_research.orchestration.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import marker_path
         marker = marker_path(self.root)
         calls = []
 
@@ -195,10 +195,10 @@ class StagingTests(unittest.TestCase):
             return dict(self.scope_result)
 
         with patch(
-            "alpha_research.orchestration.simulation_attempt_admission.inspect_simulation_scope",
+            "alpha_research.orchestration.admission.simulation.inspect_simulation_scope",
             side_effect=validate,
         ):
-            with self.assertRaisesRegex(OrchestrationError, "mock workspace"):
+            with self.assertRaisesRegex(ResearchControlError, "mock workspace"):
                 stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"], {}, {},
                     {"synthetic": True}, self.plan)
@@ -236,12 +236,12 @@ class StagingTests(unittest.TestCase):
         result = inspect_staged_simulation_attempt(
             self.orchestrator, self.task["task_id"])
         self.assertEqual(result["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "index missing"):
+        with self.assertRaisesRegex(ResearchControlError, "index missing"):
             self.stage()
 
     def test_crash_after_index_before_projection_fails_closed(self):
         from alpha_research.state.store import atomic_write_json
-        from alpha_research.orchestration import simulation_attempt_admission as mod
+        from alpha_research.orchestration.admission import simulation as mod
         target = self.task["task_id"] + ".json"
 
         def interrupted(path, value):
@@ -263,7 +263,7 @@ class StagingTests(unittest.TestCase):
         status = inspect_staged_simulation_attempt(
             self.orchestrator, self.task["task_id"])
         self.assertEqual(status["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "projection missing"):
+        with self.assertRaisesRegex(ResearchControlError, "projection missing"):
             self.stage()
 
     def test_tampered_request_is_not_accepted_from_original_digest(self):
@@ -327,7 +327,7 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(inspect_staged_simulation_attempt(
             self.orchestrator, second["task_id"])["status"],
             "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "reciprocal index"):
+        with self.assertRaisesRegex(ResearchControlError, "reciprocal index"):
             self.stage(task=second, authorization_id="e" * 32)
 
     def test_inspection_never_creates_or_repairs_index(self):

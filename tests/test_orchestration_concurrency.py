@@ -10,8 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.offline_adapter import OfflineResearchAdapter
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock
@@ -50,7 +51,7 @@ class OrchestrationConcurrencyTests(unittest.TestCase):
                 if step == "execute":
                     executed.append(step)
                     with suite.assertRaisesRegex(
-                            OrchestrationError, "another executor"):
+                            ResearchControlError, "another executor"):
                         contender.execute(context["task_id"])
                 return super().run(workflow, step, request, checkpoints,
                                    context=context)
@@ -73,7 +74,7 @@ class OrchestrationConcurrencyTests(unittest.TestCase):
             def run(self, workflow, step, request, checkpoints, context=None):
                 if step == "execute":
                     with suite.assertRaisesRegex(
-                            OrchestrationError, "another executor"):
+                            ResearchControlError, "another executor"):
                         contender.reconcile(context["task_id"], "execute", {})
                 return super().run(workflow, step, request, checkpoints,
                                    context=context)
@@ -90,9 +91,9 @@ class OrchestrationConcurrencyTests(unittest.TestCase):
         path = runner._path(task["task_id"])
         before = path.read_bytes()
         with SingleWriterLock(runner._mutation_lock_path(task["task_id"])):
-            with self.assertRaisesRegex(OrchestrationError, "another writer"):
+            with self.assertRaisesRegex(ResearchControlError, "another writer"):
                 runner._save(task, expected=task["updated_at"])
-            with self.assertRaisesRegex(OrchestrationError, "another writer"):
+            with self.assertRaisesRegex(ResearchControlError, "another writer"):
                 runner.create("super", {"objective": "same id"},
                               task_id=task["task_id"])
         self.assertEqual(path.read_bytes(), before)

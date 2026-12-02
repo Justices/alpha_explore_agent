@@ -10,14 +10,17 @@ from datetime import datetime, timedelta, timezone
 from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, load_role_profile, select_registered_backends,
 )
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.execution_proposal import persist_execution_proposal
-from alpha_research.orchestration.approval_review import KEY_ENV, SIGNING_CONTEXT
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
+from alpha_research.orchestration.authorization.review import KEY_ENV
+from alpha_research.orchestration.authorization.review import SIGNING_CONTEXT
 from alpha_research.state.fingerprint import canonical_json_bytes
-from alpha_research.orchestration.execution_identity import (
-    build_execution_identity, persist_execution_identity, inspect_execution_identity,
-    verify_identity_bound_review, inspect_domain_research_handoff,
-)
+from alpha_research.orchestration.authorization.identity import build_execution_identity
+from alpha_research.orchestration.authorization.identity import persist_execution_identity
+from alpha_research.orchestration.authorization.identity import inspect_execution_identity
+from alpha_research.orchestration.authorization.identity import verify_identity_bound_review
+from alpha_research.orchestration.authorization.identity import inspect_domain_research_handoff
 
 POLICY = {"max_calls": 3, "max_reported_tokens": 2000, "failover": "manual"}
 
@@ -65,23 +68,23 @@ class ExecutionIdentityTests(unittest.TestCase):
         persist_execution_identity(
             self.runner, self.task["task_id"], self.model_config, POLICY)
         changed_policy = dict(POLICY, max_calls=4)
-        with self.assertRaisesRegex(OrchestrationError, "changed"):
+        with self.assertRaisesRegex(ResearchControlError, "changed"):
             persist_execution_identity(
                 self.runner, self.task["task_id"], self.model_config, changed_policy)
-        with self.assertRaisesRegex(OrchestrationError, "drift"):
+        with self.assertRaisesRegex(ResearchControlError, "drift"):
             inspect_execution_identity(
                 self.runner, self.task["task_id"], self.model_config, changed_policy)
 
         changed_models = copy.deepcopy(self.model_config)
         changed_models["task_roles"]["construct_batch"] = "research_executor"
-        with self.assertRaisesRegex(OrchestrationError, "drift"):
+        with self.assertRaisesRegex(ResearchControlError, "drift"):
             inspect_execution_identity(
                 self.runner, self.task["task_id"], changed_models, POLICY)
 
     def test_reject_mock_inline_credential_and_missing_proposal(self):
         bad = copy.deepcopy(self.model_config)
         bad["backends"]["registry:deepseek"]["api_key"] = "not-a-real-key"
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             build_execution_identity(
                 self.runner, self.task["task_id"], bad, POLICY)
 
@@ -89,7 +92,7 @@ class ExecutionIdentityTests(unittest.TestCase):
             other = MainOrchestrator(td)
             task = other.create(
                 "regular", {"objective": "unplanned", "region": "CHN"})
-            with self.assertRaises(OrchestrationError):
+            with self.assertRaises(ResearchControlError):
                 build_execution_identity(
                     other, task["task_id"], self.model_config, POLICY)
 
@@ -124,13 +127,13 @@ class ExecutionIdentityTests(unittest.TestCase):
             self.runner, self.task["task_id"], self.model_config, POLICY,
             receipt, consume=True, **args)
         self.assertFalse(consumed["simulation_authorized"])
-        with self.assertRaisesRegex(OrchestrationError, "already consumed"):
+        with self.assertRaisesRegex(ResearchControlError, "already consumed"):
             verify_identity_bound_review(
                 self.runner, self.task["task_id"], self.model_config, POLICY,
                 receipt, consume=True, **args)
         different = copy.deepcopy(self.model_config)
         different["task_roles"]["attribute_results"] = "research_lead"
-        with self.assertRaisesRegex(OrchestrationError, "drift"):
+        with self.assertRaisesRegex(ResearchControlError, "drift"):
             verify_identity_bound_review(
                 self.runner, self.task["task_id"], different, POLICY,
                 receipt, **args)
@@ -165,14 +168,14 @@ class ExecutionIdentityTests(unittest.TestCase):
         self.assertEqual(state["model_budget"]["unresolved"], 1)
         self.assertEqual(state["orchestration_budget"]["reserved"], 1)
         self.assertTrue(state["recovery_required"])
-        with self.assertRaisesRegex(OrchestrationError, "drift"):
+        with self.assertRaisesRegex(ResearchControlError, "drift"):
             inspect_domain_research_handoff(
                 self.runner, self.task["task_id"], self.model_config,
                 dict(POLICY, max_calls=4))
         self.assertEqual(ledger.status(research_id)["attempts"], 1)
 
     def test_preparation_never_unlocks_production_execution(self):
-        from alpha_research.orchestration.production_adapter import ProductionWorkflowAdapter
+        from alpha_research.orchestration.execution.production import ProductionWorkflowAdapter
 
         persist_execution_identity(
             self.runner, self.task["task_id"], self.model_config, POLICY)

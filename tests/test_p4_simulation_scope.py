@@ -9,10 +9,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.simulation_scope import (
-    CONTEXT, VERIFY_KEY_ENV, inspect_simulation_scope,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.authorization.scope import CONTEXT
+from alpha_research.orchestration.authorization.scope import VERIFY_KEY_ENV
+from alpha_research.orchestration.authorization.scope import inspect_simulation_scope
 from alpha_research.simulation.intent import (
     create_simulation_intent, transition_simulation_intent,
 )
@@ -68,9 +69,9 @@ class SimulationScopeTests(unittest.TestCase):
         signed = hmac.new(self.key.encode(), CONTEXT + canonical_json_bytes(selected),
                           hashlib.sha256).hexdigest()
         receipt = {"claims": selected, "signature": signature or signed}
-        with (patch("alpha_research.orchestration.simulation_scope.inspect_execution_proposal",
+        with (patch("alpha_research.orchestration.authorization.scope.inspect_execution_proposal",
                     return_value={"proposal_sha256": "d" * 64}),
-              patch("alpha_research.orchestration.simulation_scope.inspect_execution_identity",
+              patch("alpha_research.orchestration.authorization.scope.inspect_execution_identity",
                     return_value={"identity": {
                         "model_profile_sha256": "e" * 64,
                         "model_governance_policy_sha256": "f" * 64,
@@ -91,27 +92,27 @@ class SimulationScopeTests(unittest.TestCase):
     def test_mismatched_scope_cannot_be_signed_around(self):
         plan = {**self.plan, "settings": {
             **self.plan["settings"], "region": "CHN"}}
-        with self.assertRaisesRegex(OrchestrationError, "not pinned"):
+        with self.assertRaisesRegex(ResearchControlError, "not pinned"):
             self.check(plan=plan)
 
     def test_simulation_request_drift_is_rejected(self):
         plan = {**self.plan, "request": {"selection": "rank(z)"}}
-        with self.assertRaisesRegex(OrchestrationError, "drift"):
+        with self.assertRaisesRegex(ResearchControlError, "drift"):
             self.check(plan=plan)
 
     def test_bad_signature_is_rejected(self):
-        with self.assertRaisesRegex(OrchestrationError, "signature mismatch"):
+        with self.assertRaisesRegex(ResearchControlError, "signature mismatch"):
             self.check(signature="0" * 64)
 
     def test_expired_receipt_is_rejected(self):
         claims = {**self.claims,
                   "expires_at": (self.now - timedelta(seconds=1)).isoformat()}
-        with self.assertRaisesRegex(OrchestrationError, "expired"):
+        with self.assertRaisesRegex(ResearchControlError, "expired"):
             self.check(claims=claims)
 
     def test_must_be_single_simulation_attempt(self):
         claims = {**self.claims, "max_attempts": 2}
-        with self.assertRaisesRegex(OrchestrationError, "attempt policy"):
+        with self.assertRaisesRegex(ResearchControlError, "attempt policy"):
             self.check(claims=claims)
 
 

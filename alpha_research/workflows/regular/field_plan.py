@@ -11,7 +11,7 @@ from alpha_research.expressions.validator import validate
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.integrations.model_errors import ModelError
+from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.field_pipeline import StreamingFieldPipeline
@@ -180,8 +180,8 @@ class FieldPlanWorkflow:
         write_progress(f"{dataset_id} · 已保存 {len(core_fields)} 个字段的设计结果 · "
                        f"{len(variants)} 条表达式通过校验 · {len(failures)} 项未通过")
         if execution_context is None:
-            return self.agent._execute_field_plan(batch_dir, context)
-        return self.agent._execute_field_plan(
+            return self.execute(batch_dir, context)
+        return self.execute(
             batch_dir, context, execution_context=execution_context)
 
     def execute(self, batch_dir, context, *, execution_context=None, resume_published=False):

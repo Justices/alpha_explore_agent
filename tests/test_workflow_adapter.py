@@ -7,8 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
 
 class FakeGateway:
@@ -59,7 +60,7 @@ class WorkflowAdapterTests(unittest.TestCase):
                 request = {"objective": "offline"}
                 if workflow == "optimization":
                     request["alpha_id"] = "SOURCE"
-                with patch("alpha_research.orchestration.dispatch." + functions[workflow],
+                with patch("alpha_research.orchestration.execution.dispatch." + functions[workflow],
                            return_value=outputs[workflow]) as mocked:
                     result = adapter.run(workflow, "execute", request, {})
                     if workflow == "regular":
@@ -79,11 +80,11 @@ class WorkflowAdapterTests(unittest.TestCase):
 
     def test_real_dispatch_rejects_unmarked_model(self):
         agent = type("Agent", (), {"model": object()})()
-        with self.assertRaisesRegex(OrchestrationError, "mock model"):
+        with self.assertRaisesRegex(ResearchControlError, "mock model"):
             MockWorkflowAdapter(self.root, DEFAULT_CONFIG, FakeGateway(), agent)
 
     def test_rejects_gateway_without_offline_marker(self):
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             MockWorkflowAdapter(self.root, DEFAULT_CONFIG, UnsafeGateway(), object())
 
     def test_three_workflow_routing_and_no_second_qualification(self):
@@ -127,7 +128,7 @@ class WorkflowAdapterTests(unittest.TestCase):
         self.assertEqual(blocked["steps"]["execute"], "DONE")
         self.assertEqual(blocked["steps"]["qualify"], "RUNNING")
         self.assertEqual(len(self.calls), 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(len(self.calls), 1)
 
@@ -140,7 +141,7 @@ class WorkflowAdapterTests(unittest.TestCase):
         self.assertEqual(blocked["steps"]["execute"], "DONE")
         self.assertEqual(blocked["steps"]["qualify"], "RUNNING")
         self.assertEqual(len(self.calls), 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(len(self.calls), 1)
 

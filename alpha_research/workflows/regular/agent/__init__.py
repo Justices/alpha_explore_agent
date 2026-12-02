@@ -11,7 +11,9 @@ from alpha_research.state.store import (
 )
 from alpha_research.workflows.regular.campaign_state import CampaignStore
 from alpha_research.knowledge import KnowledgeService
-from alpha_research.integrations.model import DecisionRecorder, FIELD_EVIDENCE_KEYS, REQUIRED_FIELD_DIMENSIONS
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.prompts import FIELD_EVIDENCE_KEYS
+from alpha_research.integrations.model.prompts import REQUIRED_FIELD_DIMENSIONS
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.decisions import ResearchDecisionSession
 from alpha_research.workflows.regular.field_plan import FieldPlanWorkflow
@@ -19,13 +21,15 @@ from alpha_research.workflows.regular.agent.context import ResearchContextMixin
 from alpha_research.workflows.regular.agent.batch import ResearchBatchMixin
 from alpha_research.workflows.regular.agent.attribution import ResearchAttributionMixin
 from alpha_research.workflows.regular.agent.recovery import ResearchRecoveryMixin
-from alpha_research.workflows.regular.agent.execution import ResearchExecutionMixin
+from alpha_research.workflows.regular.agent.execution.once import ResearchOnceMixin
+from alpha_research.workflows.regular.agent.execution.production import ResearchProductionMixin
+from alpha_research.workflows.regular.agent.execution.case import ResearchCaseMixin
 from alpha_research.workflows.regular.agent.support import _emit_execution_event
 
 
 class ResearchAgent(
         ResearchContextMixin, ResearchBatchMixin, ResearchAttributionMixin,
-        ResearchRecoveryMixin, ResearchExecutionMixin):
+        ResearchRecoveryMixin, ResearchOnceMixin, ResearchProductionMixin, ResearchCaseMixin):
     def __init__(self, gateway, model, config: dict, runs_root: Path,
                  stop_flag: Path = None):
         self.gateway = gateway

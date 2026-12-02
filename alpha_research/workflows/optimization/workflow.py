@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.knowledge import KnowledgeService
-from alpha_research.integrations.model import DecisionRecorder
+from alpha_research.agents.recorder import DecisionRecorder
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.expressions.validator import (
     Parser, ParseError, NON_FIELD_IDENTS, walk, validate, regular_operator_names,

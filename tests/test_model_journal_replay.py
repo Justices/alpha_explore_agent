@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.integrations.model import DecisionRecorder, ModelError
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
 
 
 class CountingModel:

@@ -3,7 +3,7 @@ import os
 import sys
 
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.mock_workspace import marker_path
+from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.task_workspace import task_stop_flag
 
 
@@ -56,7 +56,7 @@ def validate_entry_guards(args, root, identity):
                   "--allow-model-call --allow-brain-simulation", file=sys.stderr)
             return 2
         try:
-            from alpha_research.orchestration.local_regular_pilot import _assert_single_regular
+            from alpha_research.orchestration.execution.pilot import _assert_single_regular
             _assert_single_regular(MainOrchestrator(root).load(args.task_id))
         except (OSError, ValueError, TypeError, KeyError) as exc:
             print(f"local pilot preflight blocked: {exc}", file=sys.stderr)

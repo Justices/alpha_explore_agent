@@ -15,8 +15,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.integrations.model import DecisionRecorder, ModelError
-from alpha_research.integrations.model_journal import ModelCallJournal
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.journal import ModelCallJournal
 from alpha_research.state.writer_lock import SingleWriterLock
 
 
@@ -232,7 +233,7 @@ class CrossInstanceModelTests(unittest.TestCase):
                 raise RuntimeError("synthetic crash halfway through batch copy")
             return original(source, destination, *args, **kwargs)
 
-        with patch("alpha_research.integrations.model_journal.shutil.copyfileobj",
+        with patch("alpha_research.integrations.model.journal.shutil.copyfileobj",
                    side_effect=interrupt):
             with self.assertRaisesRegex(RuntimeError, "halfway"):
                 first.complete_json("task", {"seq": 1})

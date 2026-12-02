@@ -7,13 +7,12 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.agents.probe import (
+from alpha_research.application.model_probe import (
     ModelProbeError, prepare_probe, run_model_probe,
 )
 from alpha_research.cli import main as cli_main
-from alpha_research.orchestration.model_evidence_gateway import (
-    ModelGatewayPermissionError, ReadOnlyEvidenceGateway,
-)
+from alpha_research.orchestration.evidence.gateway import ModelGatewayPermissionError
+from alpha_research.orchestration.evidence.gateway import ReadOnlyEvidenceGateway
 
 ROOT = Path(__file__).resolve().parent.parent
 

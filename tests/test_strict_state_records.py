@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import atomic_write_json
@@ -28,7 +29,7 @@ class StrictStateRecordTests(unittest.TestCase):
         ):
             with self.subTest(content=content):
                 self.record.write_text(content, encoding="utf-8")
-                with self.assertRaises(OrchestrationError):
+                with self.assertRaises(ResearchControlError):
                     self.orch.load(self.task_id)
 
     def test_boolean_schema_version_cannot_equal_integer_schema(self):
@@ -36,7 +37,7 @@ class StrictStateRecordTests(unittest.TestCase):
         data = json.loads(self.record.read_text(encoding="utf-8"))
         data["schema_version"] = True
         self.record.write_text(json.dumps(data), encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "identity/schema"):
+        with self.assertRaisesRegex(ResearchControlError, "identity/schema"):
             self.orch.load(self.task_id)
 
     def test_linked_task_cannot_read_outside_audit_root(self):
@@ -47,7 +48,7 @@ class StrictStateRecordTests(unittest.TestCase):
             self.record.symlink_to(secret)
         except (OSError, NotImplementedError):
             self.skipTest("symlink unavailable")
-        with self.assertRaisesRegex(OrchestrationError, "symlink"):
+        with self.assertRaisesRegex(ResearchControlError, "symlink"):
             self.orch.load(self.task_id)
 
     def test_recovery_journal_uses_the_same_strict_contract(self):

@@ -5,11 +5,11 @@ import sys
 from types import SimpleNamespace
 
 from alpha_research.agents.registry import ModelRegistryError, load_role_profile
-from alpha_research.integrations.model_errors import ModelError
+from alpha_research.integrations.model.errors import ModelError
 from alpha_research.state.store import StopSignals
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.workflows.regular.agent import ResearchAgent
-from alpha_research.orchestration.runtime_config import prepare_registered_model_runtime
+from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.config import is_default_config_path, load_config
 from alpha_research.state.paths import expand_path
 from alpha_research.progress import write_progress

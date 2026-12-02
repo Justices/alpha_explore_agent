@@ -5,7 +5,8 @@ import shutil
 from urllib.parse import urlsplit
 
 from alpha_research.agents.configuration import RoleRoutingConfig, backend_kind
-from alpha_research.integrations.cli_executable import CliModelError, resolve_cli_executable
+from alpha_research.integrations.model.providers.executable import CliModelError
+from alpha_research.integrations.model.providers.executable import resolve_cli_executable
 
 
 def _sdk_present():

@@ -14,8 +14,9 @@ from unittest.mock import patch
 
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
 from alpha_research.cli import main
-from alpha_research.integrations.model import DecisionRecorder, ModelError
-from alpha_research.integrations.model_journal import ModelCallJournal
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.journal import ModelCallJournal
 
 
 POLICY = {"max_calls": 5, "max_reported_tokens": 1000, "failover": "manual"}

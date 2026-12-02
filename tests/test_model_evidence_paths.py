@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.integrations.model import DecisionRecorder, ModelError
-from alpha_research.integrations.model_evidence import check_trusted_path
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.evidence import check_trusted_path
 
 
 POLICY = {"max_calls": 5, "max_reported_tokens": 1000, "failover": "manual"}

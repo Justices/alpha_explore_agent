@@ -2,27 +2,17 @@
 import json
 import unittest
 
-from alpha_research.orchestration.engine import OrchestrationError
-from alpha_research.orchestration.research_authority_application import (
-    ResearchAuthorityApplication,
-)
-from alpha_research.orchestration.research_authority_http import (
-    make_loopback_authority_server, _bounded_content_length,
-    _no_duplicate_json, _forbid_nan,
-)
-from alpha_research.orchestration.research_authority_transport import (
-    ResearchAuthorityApplication as LegacyAuthority,
-    make_loopback_authority_server as legacy_server,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.authority.application import ResearchAuthorityApplication
+from alpha_research.orchestration.authority.http import make_loopback_authority_server
+from alpha_research.orchestration.authority.http import _bounded_content_length
+from alpha_research.orchestration.authority.http import _no_duplicate_json
+from alpha_research.orchestration.authority.http import _forbid_nan
 
 
 class AuthorityBoundaryTests(unittest.TestCase):
-    def test_old_imports_still_refer_to_canonical_types(self):
-        self.assertIs(ResearchAuthorityApplication, LegacyAuthority)
-        self.assertIs(make_loopback_authority_server, legacy_server)
-
     def test_reject_untrusted_application_before_socket_creation(self):
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             make_loopback_authority_server(
                 object(), api_token="a" * 32, admin_token="b" * 32)
 

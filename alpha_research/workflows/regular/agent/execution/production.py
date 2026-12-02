@@ -8,23 +8,6 @@ from alpha_research.workflows.regular.agent.support import _emit_execution_event
 
 
 class ResearchProductionMixin:
-    def _construct_field_plan(self, batch_dir, context, core_fields, field_rows,
-                              catalog, operators, operator_catalog, prior_case,
-                              *, execution_context=None):
-        kwargs = ({"execution_context": execution_context}
-                  if execution_context is not None else {})
-        return self.field_plans.construct(
-            batch_dir, context, core_fields, field_rows, catalog,
-            operators, operator_catalog, prior_case, **kwargs)
-    
-    def _execute_field_plan(self, batch_dir, context, *, execution_context=None,
-                            resume_published=False):
-        kwargs = ({"execution_context": execution_context}
-                  if execution_context is not None else {})
-        if resume_published:
-            kwargs["resume_published"] = True
-        return self.field_plans.execute(batch_dir, context, **kwargs)
-    
     def _prepare_production(self, batch_dir, prereg, platform_case_key, platform_run_id,
                             *, execution_context=None):
         dataset_id = prereg["dataset_id"]

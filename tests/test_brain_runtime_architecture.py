@@ -27,11 +27,11 @@ class BrainRuntimeArchitectureTests(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             self.assertNotIn("requests.Session()", source, str(path))
 
-    def test_runtime_facade_keeps_existing_public_contract(self):
+    def test_runtime_uses_canonical_http_client(self):
         source = (self.brain / "runtime" / "__init__.py").read_text(encoding="utf-8")
         self.assertIn("PlatformError", source)
         self.assertIn("ManualCatalogRequired", source)
-        self.assertIn("WorldQuantClient = BrainHttpClient", source)
+        self.assertIn("from alpha_research.integrations.brain.client import BrainHttpClient", source)
 
 
 if __name__ == "__main__":

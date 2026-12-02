@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from alpha_research.agents.configuration import AgentConfigError
-from alpha_research.integrations.model import build_model_client
+from alpha_research.application.model_factory import build_model_client
 from alpha_research.research_cycle.contracts import ResearchContractError
 from alpha_research.research_cycle.durable import DurableOfflineResearchRunner
 from alpha_research.research_cycle.engine import OfflineSimulationGateway

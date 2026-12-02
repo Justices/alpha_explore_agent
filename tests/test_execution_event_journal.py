@@ -3,9 +3,8 @@ import json
 import tempfile
 import unittest
 
-from alpha_research.orchestration.event_journal import (
-    ExecutionEventJournal, ExecutionEventJournalError,
-)
+from alpha_research.orchestration.evidence.journal import ExecutionEventJournal
+from alpha_research.orchestration.evidence.journal import ExecutionEventJournalError
 
 
 class ExecutionEventJournalTests(unittest.TestCase):

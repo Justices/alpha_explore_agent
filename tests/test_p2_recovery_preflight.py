@@ -9,9 +9,9 @@ from alpha_research.agents.registry import (
 )
 from alpha_research.agents.governance import ModelCallLedger
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.execution_identity import persist_execution_identity
-from alpha_research.orchestration.execution_proposal import persist_execution_proposal
-from alpha_research.orchestration.recovery_preflight import inspect_task_recovery_preflight
+from alpha_research.orchestration.authorization.identity import persist_execution_identity
+from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
+from alpha_research.orchestration.recovery.preflight import inspect_task_recovery_preflight
 from alpha_research.simulation.intent import (
     create_simulation_intent, transition_simulation_intent,
 )

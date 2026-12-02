@@ -7,8 +7,8 @@ import copy
 from threading import Lock
 
 from alpha_research.agents.configuration import AgentConfigError, RoleRoutingConfig
-from alpha_research.agents.antigravity import AntigravityModelClient
-from alpha_research.integrations.model_metadata import InvocationMetadata
+from alpha_research.integrations.model.providers.antigravity import AntigravityModelClient
+from alpha_research.integrations.model.metadata import InvocationMetadata
 
 
 class MockModelClient:
@@ -59,8 +59,7 @@ class RoleRoutedModelClient(InvocationMetadata):
             return MockModelClient(binding.backend)
         if provider == "antigravity_sdk":
             return AntigravityModelClient(binding.backend, environ=self.environ)
-        # Lazy import avoids a circular dependency with the provider adapters.
-        from alpha_research.integrations.model import ConfiguredModelClient
+        from alpha_research.integrations.model.client import ConfiguredModelClient
         return ConfiguredModelClient(binding.backend, environ=self.environ)
 
     def route_for(self, task):

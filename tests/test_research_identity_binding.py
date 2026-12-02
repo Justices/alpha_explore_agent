@@ -2,7 +2,8 @@
 import tempfile
 import unittest
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
 
 
 class BindingAdapter:
@@ -59,7 +60,7 @@ class ResearchIdentityBindingTests(unittest.TestCase):
                              "regular:campaign:" + "b" * 32)
             self.assertEqual(blocked["budget"]["reserved"], 1)
             self.assertEqual(blocked["budget"]["used"], 0)
-            with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+            with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 runner.resume(task["task_id"])
             self.assertEqual(adapter.calls, 1)
             self.assertEqual(MainOrchestrator(td).load(task["task_id"]), blocked)
@@ -76,7 +77,7 @@ class ResearchIdentityBindingTests(unittest.TestCase):
                                     "super:" + "a" * 32):
                             try:
                                 context["bind_research_identity"](bad)
-                            except OrchestrationError:
+                            except ResearchControlError:
                                 errors += 1
                         if errors != 2:
                             raise AssertionError("identity mutation was accepted")
@@ -92,7 +93,7 @@ class ResearchIdentityBindingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             runner = MainOrchestrator(td)
             task = runner.create("regular", {"objective": "not started"})
-            with self.assertRaisesRegex(OrchestrationError, "during execute"):
+            with self.assertRaisesRegex(ResearchControlError, "during execute"):
                 runner.bind_research_identity(task["task_id"],
                                              "regular:campaign:" + "c" * 32)
 

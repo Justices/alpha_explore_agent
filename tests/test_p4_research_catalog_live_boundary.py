@@ -55,7 +55,7 @@ class ResearchCatalogWireTests(unittest.TestCase):
                       patch.object(d.sys, "stdout", output),
                       patch.object(d, "PlatformRuntime",
                                    side_effect=AssertionError("live runtime forbidden")),
-                      patch.object(d, "WorldQuantClient",
+                      patch.object(d, "BrainHttpClient",
                                    side_effect=AssertionError("credentials forbidden"))):
                     code = d.main()
                 self.assertEqual(code, 2)

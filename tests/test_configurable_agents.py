@@ -8,11 +8,14 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 from pathlib import Path
 
-from alpha_research.agents.antigravity import (
+from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError, AntigravityModelClient, decode_json_object
 )
 from alpha_research.agents.configuration import AgentConfigError
-from alpha_research.integrations.model import build_model_client, DecisionRecorder, ModelError, ConfiguredModelClient
+from alpha_research.application.model_factory import build_model_client
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.client import ConfiguredModelClient
 from alpha_research.agents.router import RoleRoutedModelClient
 from alpha_research.research_cycle import OfflineResearchCycle, OfflineSimulationGateway
 from alpha_research.research_cycle.contracts import ResearchContractError

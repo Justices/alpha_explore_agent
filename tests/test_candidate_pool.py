@@ -16,9 +16,8 @@ from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.integrations.brain.gateway import Gateway
 from alpha_research.qualification.gates import correlation_verdict
 from alpha_research.qualification.pool import CandidatePool
-from alpha_research.qualification.service import (
-    CandidateQualificationService, _upsert,
-)
+from alpha_research.qualification.service import CandidateQualificationService
+from alpha_research.qualification.publication import _upsert
 from alpha_research.state.records import ResearchRecordStore
 
 
@@ -291,7 +290,7 @@ class TestGlobalCandidatePool(unittest.TestCase):
         service = CandidateQualificationService(
             DummyGateway({}), self.root, copy.deepcopy(DEFAULT_CONFIG))
         details = {"id": "A_TX", "settings": {"region": "GLB"}, "is": {"checks": []}}
-        module = __import__("alpha_research.qualification.service",
+        module = __import__("alpha_research.qualification.publication",
                             fromlist=["_upsert"])
         original = module._upsert
         failed = {"value": False}
@@ -300,7 +299,7 @@ class TestGlobalCandidatePool(unittest.TestCase):
                 failed["value"] = True
                 raise OSError("injected preferred write failure")
             return original(store, kind, record)
-        with patch("alpha_research.qualification.service._upsert",
+        with patch("alpha_research.qualification.publication._upsert",
                    side_effect=fail_preferred_once):
             with self.assertRaises(OSError):
                 service._persist(

@@ -10,8 +10,8 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
 
     def test_pipeline_composes_producer_queue_and_consumer(self):
         source = (self.package / "__init__.py").read_text(encoding="utf-8")
-        self.assertIn("class ResearchProducer(", source)
-        self.assertIn("StreamingFieldPipeline = ResearchProducer", source)
+        self.assertIn("class StreamingFieldPipeline(", source)
+        self.assertNotIn("StreamingFieldPipeline =", source)
         self.assertFalse(self.package.parent.joinpath("field_pipeline.py").exists())
 
     def test_pipeline_responsibilities_are_separate(self):

@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from alpha_research.orchestration.mock_workspace import marker_path
+from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.store import StopSignals
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.workflows.regular.canary.service import (

@@ -35,7 +35,7 @@ _MESSAGES = {
 
 def classify_catalog_failure(exc):
     """Map trusted exception *types* and expected messages to fixed codes."""
-    from alpha_research.integrations.brain.runtime import PlatformError
+    from alpha_research.integrations.brain.common import PlatformError
     from alpha_research.state.writer_lock import WriterLockError
     if isinstance(exc, WriterLockError):
         return "CATALOG_LOCK_UNAVAILABLE"
@@ -102,7 +102,7 @@ def catalog_failure_stage(exc):
 
 def catalog_exception_kind(exc):
     """Optional fixed code for unknown failures, never raw exception text."""
-    from alpha_research.integrations.brain.runtime import PlatformError
+    from alpha_research.integrations.brain.common import PlatformError
     from alpha_research.state.writer_lock import WriterLockError
     if isinstance(exc, WriterLockError):
         return "LOCK"

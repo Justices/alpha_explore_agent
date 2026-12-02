@@ -3,11 +3,11 @@ import json
 import sys
 
 from alpha_research.state.writer_lock import WriterLockError
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.manifest_builder import read_generated_manifest
-from alpha_research.orchestration.runtime_config import (
-    prepare_registered_model_runtime, load_preparation_config,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.evidence.manifest import read_generated_manifest
+from alpha_research.application.model_setup import prepare_registered_model_runtime
+from alpha_research.application.model_setup import load_preparation_config
 from alpha_research.config import is_default_config_path
 from alpha_research.cli_commands.orchestration_preflight import run_unprivileged_command
 from alpha_research.cli_commands.orchestration_research import run_research_command
@@ -46,7 +46,7 @@ ORCHESTRATION_COMMANDS = frozenset({"orchestration-local-pilot-readiness",
                         "orchestration-simulation-recovery-audit",
                         "orchestration-recovery-takeover",
                         "orchestration-release-gate",
-                        "orchestration-p12-admission-audit",
+                        "orchestration-production-admission-audit",
                         "orchestration-simulation-dispatch-audit"})
 
 
@@ -57,7 +57,7 @@ def _resolve_simulation_manifest(orchestrator, task_id, manifest_path):
         return generated
     candidate = json.loads(manifest_path.read_text(encoding="utf-8"))
     if generated is not None and candidate != generated:
-        raise OrchestrationError(
+        raise ResearchControlError(
             "external manifest conflicts with Agent-pinned Simulation snapshot")
     return candidate
 
@@ -69,7 +69,7 @@ def run_orchestration_command(args, root, registry_assignments, registry_path, *
         if result is not None:
             return result
         if set(registry_assignments) != {"research_lead", "research_executor"}:
-            raise OrchestrationError(
+            raise ResearchControlError(
                 "both --lead and --executor registrations are required")
         config_path = args.config or root / "config" / "nastu_quant.json"
         cfg, config_source = load_preparation_config(

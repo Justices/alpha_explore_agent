@@ -1,10 +1,8 @@
 """P7.2 billing contract tests: offline only; no provider/BRAIN calls."""
 import unittest
 
-from alpha_research.orchestration.engine import OrchestrationError
-from alpha_research.orchestration.research_p7_billing import (
-    inspect_p7_provider_invoice_batch,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.governance.billing import inspect_provider_invoice_batch
 
 
 class P7BillingTests(unittest.TestCase):
@@ -29,7 +27,7 @@ class P7BillingTests(unittest.TestCase):
         }
 
     def run_audit(self, **changes):
-        return inspect_p7_provider_invoice_batch(
+        return inspect_provider_invoice_batch(
             **{**self.kwargs, **changes})
 
     def test_exact_batch_remains_untrusted(self):
@@ -57,20 +55,20 @@ class P7BillingTests(unittest.TestCase):
             [original[0], {**original[1], "provider_operation_id": "alien"}],
             [original[0], {**original[1], "attempt_id": "a1"}],
         ):
-            with self.subTest(rows=rows), self.assertRaises(OrchestrationError):
+            with self.subTest(rows=rows), self.assertRaises(ResearchControlError):
                 self.run_audit(invoice_rows=rows)
 
     def test_invalid_numeric_inputs_fail_closed(self):
         for value in (True, -1, 1.1, "100"):
             rows = [dict(x) for x in self.kwargs["invoice_rows"]]
             rows[0]["input_tokens"] = value
-            with self.subTest(value=value), self.assertRaises(OrchestrationError):
+            with self.subTest(value=value), self.assertRaises(ResearchControlError):
                 self.run_audit(invoice_rows=rows)
 
     def test_non_string_operation_id_is_domain_rejection(self):
         rows = [dict(x) for x in self.kwargs["invoice_rows"]]
         rows[0]["provider_operation_id"] = []
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             self.run_audit(invoice_rows=rows)
 
     def test_provider_currency_and_rate_binding(self):
@@ -81,7 +79,7 @@ class P7BillingTests(unittest.TestCase):
                        "output_rate_micros_per_million": 100}},
             {"invoice_id": ""},
         ):
-            with self.subTest(mutation=mutation), self.assertRaises(OrchestrationError):
+            with self.subTest(mutation=mutation), self.assertRaises(ResearchControlError):
                 self.run_audit(**mutation)
 
 

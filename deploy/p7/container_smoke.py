@@ -209,7 +209,7 @@ def _request(client_dir, token_file, route):
 def _check_readiness(name, expected_state):
     result = _docker([
         "exec", name, "python", "-m",
-        "alpha_research.orchestration.research_authority_server",
+        "alpha_research.orchestration.authority.server",
         "--config", "/run/alpha-research/config.json", "--port", "8765",
         "--require-mtls", "--require-file-secrets", "--check-ready",
     ], capture=True)

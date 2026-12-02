@@ -1,3 +1,6 @@
+from workbench.application.launches import PROJECT
+from workbench.persistence.launches import restore_launch_state
+from workbench.persistence.launches import write_launch_manifest
 """Offline subprocess and restart contracts; no BRAIN or provider calls."""
 import json
 import os
@@ -11,7 +14,6 @@ import unittest
 from alpha_research.state.launch_lifecycle import (
     LAUNCH_ID_ENV, LAUNCH_ROOT_ENV, PROTOCOL, lifecycle_paths, read_receipt,
 )
-from workbench import serve
 from workbench.platform.recovery import inspect_local_platform_evidence
 
 
@@ -25,7 +27,7 @@ class WorkbenchChildLifecycleTests(unittest.TestCase):
         self.manifest, self.receipt, self.lease = lifecycle_paths(
             self.log_dir, self.launch_id)
         self.release = self.root / "release"
-        serve.write_launch_manifest(self.log_dir, self.launch_id, {
+        write_launch_manifest(self.log_dir, self.launch_id, {
             "status": "running", "workflow": "regular",
             "lifecycle_protocol": PROTOCOL,
             "models": {"lead": "glm", "executor": "kimi",
@@ -50,7 +52,7 @@ raise SystemExit(run_child(fixture_main))
 """
         child = subprocess.Popen(
             [sys.executable, "-c", code, "--state-root", str(self.root), str(self.release)],
-            cwd=serve.PROJECT,
+            cwd=PROJECT,
             env={**os.environ, LAUNCH_ID_ENV: self.launch_id,
                  LAUNCH_ROOT_ENV: str(self.root)},
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -80,13 +82,13 @@ raise SystemExit(run_child(fixture_main))
 
     def test_reconnect_live_child_and_restore_result_without_relaunch(self):
         child = self.start_child()
-        live = serve.restore_launch_state(self.log_dir)
+        live = restore_launch_state(self.log_dir)
         self.assertEqual(live["status"], "running")
         self.assertTrue(live["reattached"])
         self.assertEqual(live["child_pid"], child.pid)
         self.assertEqual(live["process_state"], "LIVE_LEASE")
         self.finish_child(child)
-        restored = serve.restore_launch_state(self.log_dir)
+        restored = restore_launch_state(self.log_dir)
         self.assertEqual(restored["status"], "exited")
         self.assertEqual(restored["process_state"], "EXIT_VERIFIED")
         self.assertEqual(restored["platform_state"], "NOT_VERIFIED")
@@ -98,7 +100,7 @@ raise SystemExit(run_child(fixture_main))
         child = self.start_child()
         child.kill()
         child.communicate(timeout=5)
-        restored = serve.restore_launch_state(self.log_dir)
+        restored = restore_launch_state(self.log_dir)
         self.assertEqual(restored["status"], "execution_unknown")
         self.assertEqual(restored["process_state"], "LEASE_RELEASED_NO_EXIT_RECEIPT")
         self.assertEqual(read_receipt(self.receipt, self.launch_id)["status"], "running")
@@ -109,7 +111,7 @@ raise SystemExit(run_child(fixture_main))
         record = json.loads(self.receipt.read_text(encoding="utf-8"))
         record["pid"] += 1
         self.receipt.write_text(json.dumps(record), encoding="utf-8")
-        restored = serve.restore_launch_state(self.log_dir)
+        restored = restore_launch_state(self.log_dir)
         self.assertEqual(restored["status"], "execution_unknown")
         self.assertEqual(restored["process_state"], "EVIDENCE_INVALID")
 
@@ -119,7 +121,7 @@ raise SystemExit(run_child(fixture_main))
         path.parent.mkdir(parents=True)
         path.write_text('{"status":"SUBMITTING"}', encoding="utf-8")
         self.finish_child(child)
-        restored = serve.restore_launch_state(self.log_dir)
+        restored = restore_launch_state(self.log_dir)
         self.assertEqual(restored["status"], "execution_unknown")
         self.assertEqual(restored["process_state"], "EXIT_VERIFIED")
         self.assertEqual(restored["platform_state"], "LOCAL_PENDING_INTENTS")

@@ -13,9 +13,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from alpha_research.orchestration.approval_review import KEY_ENV, SIGNING_CONTEXT
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.execution_proposal import persist_execution_proposal
+from alpha_research.orchestration.authorization.review import KEY_ENV
+from alpha_research.orchestration.authorization.review import SIGNING_CONTEXT
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 from alpha_research.state.fingerprint import canonical_json_bytes
 import hashlib
 import hmac
@@ -143,8 +145,8 @@ class CrossProcessApprovalTests(unittest.TestCase):
         (self.root / "start").write_text("go", encoding="utf-8")
         _, error = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 73, error[-1000:])
-        from alpha_research.orchestration.approval_review import reserve_review_receipt
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        from alpha_research.orchestration.authorization.review import reserve_review_receipt
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             reserve_review_receipt(
                 MainOrchestrator(self.root), self._payload("4" * 32)["receipt"],
                 model_profile_sha256=self.model_hash,
@@ -156,7 +158,7 @@ class CrossProcessApprovalTests(unittest.TestCase):
             "regular", {"objective": "second task", "region": "CHN"})
         second_proposal = persist_execution_proposal(
             self.runner, second_task["task_id"])
-        with self.assertRaisesRegex(OrchestrationError, "ID already consumed"):
+        with self.assertRaisesRegex(ResearchControlError, "ID already consumed"):
             reserve_review_receipt(
                 MainOrchestrator(self.root),
                 self._payload("3" * 32, task=second_task,

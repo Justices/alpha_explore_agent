@@ -3,12 +3,13 @@ import json
 import sys
 
 from alpha_research.config import load_config
-from alpha_research.integrations.model_errors import ModelError
-from alpha_research.orchestration.runtime_config import prepare_registered_model_runtime
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.offline_adapter import OfflineResearchAdapter
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.application.model_setup import prepare_registered_model_runtime
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 from alpha_research.orchestration.recovery import RecoveryError
-from alpha_research.orchestration.execution_trace import inspect_execution_trace
+from alpha_research.orchestration.evidence.trace import inspect_execution_trace
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.cli_commands.orchestration import (
     ORCHESTRATION_COMMANDS, run_orchestration_command,
@@ -33,7 +34,7 @@ def dispatch_orchestration_control(args, root, registry_path,
             if pilot or args.saved_review_call is not None:
                 if not pilot or args.workflow != "regular" or not args.saved_review_call:
                     raise RecoveryError("Local Regular Pilot recovery requires --saved-review-call")
-                from alpha_research.orchestration.saved_pilot_recovery import recover_saved_pilot
+                from alpha_research.orchestration.recovery.pilot import recover_saved_pilot
                 with SingleWriterLock(root / "state" / "agent.lock"):
                     config = load_config(
                         args.config or root / "config" / "nastu_quant.json", initialize=False)
@@ -49,7 +50,7 @@ def dispatch_orchestration_control(args, root, registry_path,
     if args.command == "orchestration-e2e-offline":
         # Offline-only command: never construct Gateway, Model SDK, or a
         # ResearchAgent. Its dedicated State Root is permanently mock-only.
-        from alpha_research.orchestration.offline_e2e import run_offline_e2e
+        from alpha_research.orchestration.execution.rehearsal import run_offline_e2e
         try:
             report = run_offline_e2e(args, root, registry_assignments, registry_path)
         except (OSError, ValueError, TypeError, WriterLockError) as exc:
@@ -74,7 +75,7 @@ def dispatch_orchestration_control(args, root, registry_path,
                         result = runner.resume(args.task_id)
                     else:
                         if not args.workflow or not args.objective:
-                            raise OrchestrationError(
+                            raise ResearchControlError(
                                 "workflow and objective are required for a new task")
                         request = {"objective": args.objective}
                         if args.alpha_id:

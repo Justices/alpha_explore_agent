@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from alpha_research.orchestration.engine import OrchestrationError
-from alpha_research.orchestration.runtime_context import CliRuntimeContext
+from alpha_research.errors import ResearchControlError
+from alpha_research.application.runtime_context import CliRuntimeContext
 from alpha_research.state.writer_lock import SingleWriterLock
 
 
@@ -18,7 +18,7 @@ class RuntimeContextTests(unittest.TestCase):
             model = object()
             config = {"scope": {"region": "CHN"}}
             lock = SingleWriterLock(root / "state" / "agent.lock")
-            with self.assertRaisesRegex(OrchestrationError, "already-acquired"):
+            with self.assertRaisesRegex(ResearchControlError, "already-acquired"):
                 CliRuntimeContext.from_active_cli(
                     root, config, gateway, model, agent, lock)
             calls = []
@@ -42,7 +42,7 @@ class RuntimeContextTests(unittest.TestCase):
                 self.assertIs(calls[0][5], agent)
                 self.assertIs(calls[0][6], context)
                 self.assertEqual(calls[0][3], root)
-            with self.assertRaisesRegex(OrchestrationError, "already-acquired"):
+            with self.assertRaisesRegex(ResearchControlError, "already-acquired"):
                 CliRuntimeContext.from_active_cli(
                     root, config, gateway, model, agent, lock)
 
@@ -50,7 +50,7 @@ class RuntimeContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             wrong = SingleWriterLock(Path(second) / "state" / "agent.lock")
             with wrong:
-                with self.assertRaisesRegex(OrchestrationError, "already-acquired"):
+                with self.assertRaisesRegex(ResearchControlError, "already-acquired"):
                     CliRuntimeContext.from_active_cli(
                         first, {}, object(), None, None, wrong)
 

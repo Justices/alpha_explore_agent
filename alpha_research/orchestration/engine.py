@@ -4,6 +4,7 @@ This control plane never invokes a platform gateway. Adapters are injected for
 offline/mock execution; production execution requires a separately reviewed
 integration and explicit authorization.
 """
+from alpha_research.errors import ResearchControlError
 import copy
 import hashlib
 import json
@@ -17,7 +18,7 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _hash
 from alpha_research.qualification.pool import CandidatePool, policy_hash
 from alpha_research.state.records import ResearchRecordStore
-from alpha_research.orchestration.event_journal import ExecutionEventJournal
+from alpha_research.orchestration.evidence.journal import ExecutionEventJournal
 
 WORKFLOWS = ("regular", "super", "optimization")
 STEPS = ("validate", "execute", "qualify", "collect")
@@ -33,10 +34,6 @@ def _now(previous=None):
         if now <= prior:
             now = prior + timedelta(microseconds=1)
     return now.isoformat()
-
-
-class OrchestrationError(ValueError):
-    pass
 
 
 class MainOrchestrator:
@@ -84,7 +81,7 @@ class MainOrchestrator:
     def _path(self, task_id):
         if (not isinstance(task_id, str) or len(task_id) != 32 or
                 any(ch not in "0123456789abcdef" for ch in task_id)):
-            raise OrchestrationError("invalid task ID")
+            raise ResearchControlError("invalid task ID")
         return self.root / f"{task_id}.json"
 
     def _mutation_lock_path(self, task_id):
@@ -96,13 +93,13 @@ class MainOrchestrator:
     def load(self, task_id):
         path = self._path(task_id)
         task = read_strict_object(
-            path, "orchestration Task", error_type=OrchestrationError)
+            path, "orchestration Task", error_type=ResearchControlError)
         if (task.get("task_id") != task_id
                 or type(task.get("schema_version")) is not int
                 or task["schema_version"] != SCHEMA_VERSION):
-            raise OrchestrationError("orchestration record identity/schema mismatch")
+            raise ResearchControlError("orchestration record identity/schema mismatch")
         if task.get("request_sha256") != _hash(task.get("request")):
-            raise OrchestrationError("orchestration request was changed")
+            raise ResearchControlError("orchestration request was changed")
         return task
 
     def _save(self, task, *, expected=None):
@@ -112,26 +109,26 @@ class MainOrchestrator:
         try:
             with SingleWriterLock(self._mutation_lock_path(task["task_id"])):
                 if expected is None and path.exists():
-                    raise OrchestrationError("task already exists")
+                    raise ResearchControlError("task already exists")
                 if expected is not None:
                     current = self.load(task["task_id"])
                     if current["updated_at"] != expected:
-                        raise OrchestrationError("concurrent task update")
+                        raise ResearchControlError("concurrent task update")
                 task["updated_at"] = _now(expected)
                 atomic_write_json(path, task)
                 return copy.deepcopy(task)
         except WriterLockError as exc:
-            raise OrchestrationError("another writer is updating this task") from exc
+            raise ResearchControlError("another writer is updating this task") from exc
 
     def create(self, workflow, request, *, task_id=None, budget=1):
         if workflow not in WORKFLOWS:
-            raise OrchestrationError("unknown workflow")
+            raise ResearchControlError("unknown workflow")
         if not isinstance(request, dict) or not isinstance(request.get("objective"), str) or not request["objective"].strip():
-            raise OrchestrationError("objective is required")
+            raise ResearchControlError("objective is required")
         if workflow == "optimization" and not request.get("alpha_id"):
-            raise OrchestrationError("optimization requires source Alpha ID")
+            raise ResearchControlError("optimization requires source Alpha ID")
         if type(budget) is not int or budget < 1:
-            raise OrchestrationError("budget must be positive")
+            raise ResearchControlError("budget must be positive")
         task_id = task_id or uuid4().hex
         now = _now()
         task = {
@@ -183,10 +180,10 @@ class MainOrchestrator:
         task = self.load(task_id)
         if (task.get("status") != "RUNNING"
                 or task.get("steps", {}).get("execute") != "RUNNING"):
-            raise OrchestrationError(
+            raise ResearchControlError(
                 "research identity can only be bound during execute")
         if not isinstance(research_id, str):
-            raise OrchestrationError("domain Research ID is required")
+            raise ResearchControlError("domain Research ID is required")
         import re
         prefix = {
             "regular": "regular:campaign:",
@@ -194,12 +191,12 @@ class MainOrchestrator:
             "optimization": "optimization:",
         }[task["workflow"]]
         if re.fullmatch(re.escape(prefix) + r"[0-9a-f]{32}", research_id) is None:
-            raise OrchestrationError(
+            raise ResearchControlError(
                 "domain Research ID does not match workflow identity")
         prior = task.get("research_identity")
         if prior is not None:
             if prior.get("research_id") != research_id:
-                raise OrchestrationError(
+                raise ResearchControlError(
                     "different domain Research ID already bound to task")
             return task
         saved = self._transition(task, research_identity={
@@ -215,28 +212,28 @@ class MainOrchestrator:
         """Persist the exact workflow artifact needed to recover an execute step."""
         task = self.load(task_id)
         if task.get("status") != "RUNNING" or task.get("steps", {}).get("execute") != "RUNNING":
-            raise OrchestrationError("recovery target can only be bound during execute")
+            raise ResearchControlError("recovery target can only be bound during execute")
         expected_kind = "regular_batch" if task["workflow"] == "regular" else "simulation_intent"
         if kind != expected_kind:
-            raise OrchestrationError("recovery target kind does not match workflow")
+            raise ResearchControlError("recovery target kind does not match workflow")
         original = Path(reference).expanduser()
         if original.is_symlink() or original.parent.is_symlink():
-            raise OrchestrationError("recovery target cannot be a symlink")
+            raise ResearchControlError("recovery target cannot be a symlink")
         path = original.resolve()
         if not path.is_relative_to(self.state_root) or not path.exists():
-            raise OrchestrationError("recovery target must exist under the configured state root")
+            raise ResearchControlError("recovery target must exist under the configured state root")
         if kind == "regular_batch":
             if not path.is_dir() or not (path / "simulation_intent.json").is_file():
-                raise OrchestrationError("Regular recovery target must be a batch directory with an intent")
+                raise ResearchControlError("Regular recovery target must be a batch directory with an intent")
         else:
             if not path.is_file():
-                raise OrchestrationError("simulation intent recovery target must be a file")
+                raise ResearchControlError("simulation intent recovery target must be a file")
             try:
                 intent = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                raise OrchestrationError("simulation intent is unreadable") from exc
+                raise ResearchControlError("simulation intent is unreadable") from exc
             if intent.get("workflow") != task["workflow"]:
-                raise OrchestrationError("simulation intent workflow does not match task")
+                raise ResearchControlError("simulation intent workflow does not match task")
         bound_at = _now()
         history = list(task.get("recovery_target_history") or [])
         if not history or history[-1].get("ref") != str(path):
@@ -259,12 +256,12 @@ class MainOrchestrator:
             with SingleWriterLock(self._execution_lock_path(task_id)):
                 return self._execute_locked(task_id)
         except WriterLockError as exc:
-            raise OrchestrationError(
+            raise ResearchControlError(
                 "another executor is already running this task") from exc
 
     def _execute_locked(self, task_id):
         if self.adapter is None:
-            raise OrchestrationError("offline adapter is required; live dispatch is disabled")
+            raise ResearchControlError("offline adapter is required; live dispatch is disabled")
         task = self.load(task_id)
         if task["status"] in TERMINAL:
             return task
@@ -308,7 +305,7 @@ class MainOrchestrator:
                 # adapter is running; refresh before the next compare-and-save.
                 task = self.load(task_id)
                 if not isinstance(outcome, dict):
-                    raise OrchestrationError("adapter must return a JSON object")
+                    raise ResearchControlError("adapter must return a JSON object")
                 # Checkpoint must be durable and serializable before marking DONE.
                 json.dumps(outcome, allow_nan=False)
                 task["checkpoints"][step] = outcome
@@ -346,7 +343,7 @@ class MainOrchestrator:
     def resume(self, task_id):
         task = self.load(task_id)
         if task["status"] == "BLOCKED":
-            raise OrchestrationError("blocked task requires explicit reconciliation; no automatic replay")
+            raise ResearchControlError("blocked task requires explicit reconciliation; no automatic replay")
         return self.execute(task_id)
 
     def reconcile(self, task_id, step, outcome, *, receipt_ref=None, receipt_sha256=None):
@@ -357,7 +354,7 @@ class MainOrchestrator:
                     task_id, step, outcome,
                     receipt_ref=receipt_ref, receipt_sha256=receipt_sha256)
         except WriterLockError as exc:
-            raise OrchestrationError(
+            raise ResearchControlError(
                 "another executor is already running this task") from exc
 
     def _reconcile_locked(self, task_id, step, outcome, *,
@@ -366,37 +363,37 @@ class MainOrchestrator:
         task = self.load(task_id)
         if (task["status"] != "BLOCKED" or task.get("failure", {}).get("step") != step
                 or task["steps"].get(step) != "RUNNING"):
-            raise OrchestrationError("only blocked running step can be reconciled")
+            raise ResearchControlError("only blocked running step can be reconciled")
         if not isinstance(outcome, dict):
-            raise OrchestrationError("reconciled outcome must be a JSON object")
+            raise ResearchControlError("reconciled outcome must be a JSON object")
         if not receipt_ref or not receipt_sha256:
-            raise OrchestrationError("a verified recovery receipt is required")
+            raise ResearchControlError("a verified recovery receipt is required")
         receipt_path = Path(receipt_ref).expanduser().resolve()
         receipt_root = (self.state_root / "state" / "research_v1_1" /
                         "recoveries" / "tasks").resolve()
         if not receipt_path.is_relative_to(receipt_root) or not receipt_path.is_file():
-            raise OrchestrationError("recovery receipt must be under the task recovery journal")
+            raise ResearchControlError("recovery receipt must be under the task recovery journal")
         try:
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            raise OrchestrationError("recovery receipt is unreadable") from exc
+            raise ResearchControlError("recovery receipt is unreadable") from exc
         actual_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
         if actual_sha != receipt_sha256:
-            raise OrchestrationError("recovery receipt does not verify this task outcome")
+            raise ResearchControlError("recovery receipt does not verify this task outcome")
         target = task.get("recovery_target") or {}
         journal_ref = receipt.get("recovery_journal_ref")
         if not isinstance(journal_ref, str) or not journal_ref:
-            raise OrchestrationError("domain recovery journal reference is invalid")
+            raise ResearchControlError("domain recovery journal reference is invalid")
         journal_root = (self.state_root / "state" / "research_v1_1" / "recoveries").resolve()
         journal_path = Path(journal_ref).expanduser().resolve()
         if (not journal_path.is_relative_to(journal_root)
                 or not journal_path.is_file()):
-            raise OrchestrationError("domain recovery journal must stay under the recovery root")
+            raise ResearchControlError("domain recovery journal must stay under the recovery root")
         try:
             journal = json.loads(journal_path.read_text(encoding="utf-8"))
             journal_sha = hashlib.sha256(journal_path.read_bytes()).hexdigest()
         except (OSError, ValueError) as exc:
-            raise OrchestrationError("domain recovery journal is unreadable") from exc
+            raise ResearchControlError("domain recovery journal is unreadable") from exc
         if (journal.get("status") != "COMPLETED"
                 or journal.get("task_id") != task_id
                 or journal.get("step") != step
@@ -404,7 +401,7 @@ class MainOrchestrator:
                 or journal.get("recovery_id") != receipt.get("recovery_id")
                 or journal.get("target_ref") != (task.get("recovery_target") or {}).get("ref")
                 or journal_sha != receipt.get("recovery_journal_sha256")):
-            raise OrchestrationError("domain recovery journal does not verify this task")
+            raise ResearchControlError("domain recovery journal does not verify this task")
         if (receipt.get("status") != "COMPLETED"
                 or receipt.get("task_id") != task_id
                 or receipt.get("workflow") != task["workflow"]
@@ -412,7 +409,7 @@ class MainOrchestrator:
                 or receipt.get("target_ref") != target.get("ref")
                 or receipt.get("target_kind") != target.get("kind")
                 or receipt.get("outcome_sha256") != _hash(outcome)):
-            raise OrchestrationError("recovery receipt does not verify this task outcome")
+            raise ResearchControlError("recovery receipt does not verify this task outcome")
         json.dumps(outcome, allow_nan=False)
         task["checkpoints"][step] = copy.deepcopy(outcome)
         task["steps"][step] = "DONE"

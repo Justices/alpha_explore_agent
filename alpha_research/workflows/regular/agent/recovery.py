@@ -38,7 +38,7 @@ class ResearchRecoveryMixin:
                                   research_id=self.recorder.research_id,
                                   batch_ref=str(batch_dir),
                                   field_plan_ref=str(batch_dir / "field_research_plan.json"))
-            return self._execute_field_plan(batch_dir, context,
+            return self.field_plans.execute(batch_dir, context,
                                             execution_context=execution_context,
                                             **({"resume_published": True} if resume_published else {}))
         production_intent = batch_dir / "simulation_intent.json"

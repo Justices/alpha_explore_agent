@@ -9,17 +9,13 @@ from unittest.mock import patch
 
 from alpha_research.cli import main
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.research_control_plane import (
-    inspect_research_control_plane,
-)
-from alpha_research.orchestration.mock_workspace import claim_mock_workspace
-from alpha_research.orchestration.research_preparation import prepare_offline_research
-from alpha_research.orchestration.runtime_config import (
-    prepare_registered_model_runtime,
-)
+from alpha_research.orchestration.release.control_plane import inspect_research_control_plane
+from alpha_research.state.mock_workspace import claim_mock_workspace
+from alpha_research.orchestration.execution.preparation import prepare_offline_research
+from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.agents.registry import bundled_registry_path
-from alpha_research.orchestration.execution_identity import persist_execution_identity
-from alpha_research.orchestration.execution_proposal import persist_execution_proposal
+from alpha_research.orchestration.authorization.identity import persist_execution_identity
+from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 
 
 class ResearchControlPlaneTests(unittest.TestCase):
@@ -119,12 +115,9 @@ class ResearchControlPlaneTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
     def test_pending_model_attempt_forces_reconciliation(self):
-        from alpha_research.orchestration.research_runtime_adapter import (
-            OfflineResearchRuntimeAdapter,
-        )
-        from alpha_research.orchestration.domain_mock import (
-            DomainMockGateway, DomainMockModel,
-        )
+        from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
+        from alpha_research.orchestration.execution.mock import DomainMockGateway
+        from alpha_research.orchestration.execution.mock import DomainMockModel
         task_id = self.fresh()
         claim_mock_workspace(self.root)
         adapter = OfflineResearchRuntimeAdapter(
@@ -151,7 +144,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
             "permission_to_dispatch": False,
         }
         with patch(
-            "alpha_research.orchestration.research_control_plane.inspect_generated_manifest",
+            "alpha_research.orchestration.release.control_plane.inspect_generated_manifest",
             return_value=stub,
         ):
             report = self.summary(task_id)
@@ -169,7 +162,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
             "permission_to_dispatch": False,
         }
         with patch(
-            "alpha_research.orchestration.research_control_plane.inspect_runtime_attempt",
+            "alpha_research.orchestration.release.control_plane.inspect_runtime_attempt",
             return_value=stub,
         ):
             report = self.summary(task_id)
@@ -184,7 +177,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
             "permission_to_dispatch": False,
         }
         with patch(
-            "alpha_research.orchestration.research_control_plane.inspect_research_preparation",
+            "alpha_research.orchestration.release.control_plane.inspect_research_preparation",
             return_value=stub,
         ):
             report = self.summary(task_id)
@@ -207,7 +200,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
                     "permission_to_dispatch": False,
                 }
                 with patch(
-                    "alpha_research.orchestration.research_control_plane.inspect_research_grant_claim",
+                    "alpha_research.orchestration.release.control_plane.inspect_research_grant_claim",
                     return_value=fake,
                 ):
                     report = self.summary(task_id)
@@ -226,7 +219,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
                     "live_research_authorized": False,
                 }
                 with patch(
-                    "alpha_research.orchestration.research_control_plane.inspect_research_runtime_plan",
+                    "alpha_research.orchestration.release.control_plane.inspect_research_runtime_plan",
                     return_value=fake,
                 ):
                     report = self.summary(task_id)
@@ -239,7 +232,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
         real = self.summary(task_id)
         self.assertEqual(real["p7_production_status"], "P7_PRODUCTION_BLOCKED")
         with patch(
-            "alpha_research.orchestration.research_control_plane.inspect_research_release",
+            "alpha_research.orchestration.release.control_plane.inspect_research_release",
             return_value={
                 "schema_version": 1, "task_id": task_id,
                 "status": "P7_PRODUCTION_BLOCKED", "audit_mode": "READ_ONLY",
@@ -260,7 +253,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
                       forged["reconciliation_components"])
         self.assertFalse(forged["permission_to_dispatch"])
         with patch(
-            "alpha_research.orchestration.research_control_plane.inspect_p6_integrated_release",
+            "alpha_research.orchestration.release.control_plane.inspect_readiness_release",
             return_value={
                 "schema_version": 1, "task_id": task_id,
                 "status": "P6_PRODUCTION_BLOCKED", "audit_mode": "READ_ONLY",

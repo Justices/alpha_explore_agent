@@ -9,12 +9,9 @@ from unittest.mock import patch
 
 from alpha_research.cli import main
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.manifest_builder import (
-    inspect_generated_manifest, read_generated_manifest,
-)
-from alpha_research.orchestration.research_preparation import (
-    inspect_research_preparation,
-)
+from alpha_research.orchestration.evidence.manifest import inspect_generated_manifest
+from alpha_research.orchestration.evidence.manifest import read_generated_manifest
+from alpha_research.orchestration.execution.preparation import inspect_research_preparation
 
 
 class ResearchPreparationCliTests(unittest.TestCase):
@@ -104,7 +101,7 @@ class ResearchPreparationCliTests(unittest.TestCase):
                     code, _, error = self.call([
                         "orchestration-scope-issuer-request", task_id])
                     self.assertEqual(code, 2)
-                    self.assertIn("OrchestrationError", error)
+                    self.assertIn("ResearchControlError", error)
 
     def test_interrupted_mock_preparation_blocks_replay_without_simulation(self):
         task_id = self.prepare("super")
@@ -144,7 +141,7 @@ class ResearchPreparationCliTests(unittest.TestCase):
             "orchestration-research-prepare", task_id, "--mode", "mock"])
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
-        self.assertIn("OrchestrationError", error)
+        self.assertIn("ResearchControlError", error)
         self.assertFalse(
             (self.root / "state" / "research_v1_1" /
              "domain_mock_workspace.json").exists())

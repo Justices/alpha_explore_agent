@@ -1,3 +1,22 @@
+from alpha_research.orchestration.recovery import RecoveryCoordinator
+from alpha_research.orchestration.recovery import RecoveryError
+from alpha_research.state.writer_lock import SingleWriterLock
+from http.server import BaseHTTPRequestHandler
+from workbench.api.requests import plan_arguments
+from workbench.api.requests import research_arguments
+from workbench.http import handler as http_handler
+from workbench.http.handler import handler_for
+from workbench.persistence.launches import launch_manifest_path
+from workbench.persistence.launches import read_launch_history
+from workbench.persistence.launches import recovery_intent_path
+from workbench.persistence.launches import restore_launch_state
+from workbench.persistence.launches import write_launch_manifest
+from workbench.persistence.records import WorkbenchRecordConflict
+from workbench.persistence.records import _validate_workbench_records
+from workbench.persistence.records import load_workbench_records
+from workbench.persistence.records import save_workbench_records
+from workbench.persistence.records import workbench_revision
+import subprocess
 import http.client
 from contextlib import closing, redirect_stdout
 from http.server import ThreadingHTTPServer
@@ -7,7 +26,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -19,12 +37,11 @@ from unittest.mock import patch
 from alpha_research.cli_commands.status import run_status_command
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.pool import policy_hash
-from workbench import serve
 
 
 class WorkbenchArgumentTests(unittest.TestCase):
     def test_regular_arguments_preserve_user_scope_and_ppa_profile(self):
-        workflow, args, primary = serve.research_arguments({
+        workflow, args, primary = research_arguments({
             "workflow": "regular", "region": "USA", "objective": "quality",
             "dataset_ids": ["analyst10", "fundamental6"], "category": "Financial",
             "delay": 1, "universe": "TOP3000", "max_batches": 2, "ppa": True,
@@ -39,7 +56,7 @@ class WorkbenchArgumentTests(unittest.TestCase):
         ])
 
     def test_super_arguments_are_bounded_and_keep_native_scope(self):
-        workflow, args, primary = serve.research_arguments({
+        workflow, args, primary = research_arguments({
             "workflow": "super", "region": "USA", "objective": "selection research",
             "delay": 1, "max_iterations": 4,
         })
@@ -51,7 +68,7 @@ class WorkbenchArgumentTests(unittest.TestCase):
         ])
 
     def test_optimization_requires_source_alpha_and_returns_it_as_primary_id(self):
-        workflow, args, primary = serve.research_arguments({
+        workflow, args, primary = research_arguments({
             "workflow": "optimization", "alpha_id": "YPaepL9o",
             "objective": "reduce turnover", "region": "USA", "max_iterations": 3,
         })
@@ -72,12 +89,12 @@ class WorkbenchArgumentTests(unittest.TestCase):
         ]
         for request in invalid:
             with self.subTest(request=request), self.assertRaises(ValueError):
-                serve.research_arguments(request)
+                research_arguments(request)
 
 
 class WorkbenchPlanTests(unittest.TestCase):
     def test_regular_plan_keeps_only_explicit_scope_constraints(self):
-        workflow, args, primary = serve.plan_arguments({
+        workflow, args, primary = plan_arguments({
             "workflow": "regular", "region": "USA",
             "dataset_ids": ["analyst10", "fundamental6"],
             "category": "Financial", "delay": 1, "universe": "TOP3000",
@@ -91,7 +108,7 @@ class WorkbenchPlanTests(unittest.TestCase):
         ])
 
     def test_super_plan_uses_native_platform_selection_preflight(self):
-        workflow, args, primary = serve.plan_arguments({
+        workflow, args, primary = plan_arguments({
             "workflow": "super", "region": "USA",
             "objective": "selection research", "delay": 1,
         })
@@ -103,7 +120,7 @@ class WorkbenchPlanTests(unittest.TestCase):
         ])
 
     def test_optimization_plan_pins_the_source_alpha(self):
-        workflow, args, primary = serve.plan_arguments({
+        workflow, args, primary = plan_arguments({
             "workflow": "optimization", "alpha_id": "YPaepL9o",
             "objective": "reduce turnover", "region": "USA",
         })
@@ -126,7 +143,7 @@ class WorkbenchPlanTests(unittest.TestCase):
         ]
         for request in invalid:
             with self.subTest(request=request), self.assertRaises(ValueError):
-                serve.plan_arguments(request)
+                plan_arguments(request)
 
 
 class WorkbenchRecoveryPathTests(unittest.TestCase):
@@ -135,17 +152,17 @@ class WorkbenchRecoveryPathTests(unittest.TestCase):
             intent = Path(root) / "state" / "research_v1_1" / "optimization" / "run_simulation_intent.json"
             intent.parent.mkdir(parents=True)
             intent.write_text('{"status":"POSTING"}', encoding="utf-8")
-            self.assertEqual(serve.recovery_intent_path(root, str(intent)), intent)
+            self.assertEqual(recovery_intent_path(root, str(intent)), intent)
             arbitrary = intent.with_name("report.json")
             arbitrary.write_text("{}", encoding="utf-8")
             with self.assertRaises(ValueError):
-                serve.recovery_intent_path(root, str(arbitrary))
+                recovery_intent_path(root, str(arbitrary))
             foreign = Path(outside) / "run_simulation_intent.json"
             foreign.write_text("{}", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "之外"):
-                serve.recovery_intent_path(root, str(foreign))
+                recovery_intent_path(root, str(foreign))
             with self.assertRaises(ValueError):
-                serve.recovery_intent_path(root, str(intent.parent / ".." / intent.name))
+                recovery_intent_path(root, str(intent.parent / ".." / intent.name))
 
 
     def test_recovery_inspection_is_read_only_and_rejects_wrong_workflow(self):
@@ -154,15 +171,15 @@ class WorkbenchRecoveryPathTests(unittest.TestCase):
             record = {"workflow": "super", "status": "POSTING",
                       "request": {}, "settings": {}, "run_id": "run-1"}
             path.write_text(json.dumps(record), encoding="utf-8")
-            coordinator = serve.RecoveryCoordinator(root)
+            coordinator = RecoveryCoordinator(root)
             self.assertEqual(coordinator.inspect_target(path,
                 expected_workflow="super")["status"], "RECOVERABLE")
             self.assertFalse(coordinator.journal_root.exists())
-            with self.assertRaises(serve.RecoveryError):
+            with self.assertRaises(RecoveryError):
                 coordinator.inspect_target(path, expected_workflow="optimization")
             record["status"] = "PREPARED"
             path.write_text(json.dumps(record), encoding="utf-8")
-            with self.assertRaises(serve.RecoveryError):
+            with self.assertRaises(RecoveryError):
                 coordinator.inspect_target(path, expected_workflow="super")
             self.assertFalse(coordinator.journal_root.exists())
 
@@ -171,7 +188,7 @@ class WorkbenchRecoveryPathTests(unittest.TestCase):
             path = Path(root) / "run_simulation_intent.json"
             path.write_text(json.dumps({"workflow": "optimization", "status": "POSTING",
                 "request": {}, "settings": {}, "run_id": "run-1"}), encoding="utf-8")
-            coordinator = serve.RecoveryCoordinator(root)
+            coordinator = RecoveryCoordinator(root)
             workflow, resolved, _, fingerprint = coordinator._inspect(path.resolve())
             journal = coordinator._journal_path(workflow, resolved)
             journal.parent.mkdir(parents=True)
@@ -182,7 +199,7 @@ class WorkbenchRecoveryPathTests(unittest.TestCase):
                 expected_workflow="optimization")["status"], "BLOCKED")
             value["target_fingerprint"] = "other"
             journal.write_text(json.dumps(value), encoding="utf-8")
-            with self.assertRaises(serve.RecoveryError):
+            with self.assertRaises(RecoveryError):
                 coordinator.inspect_target(path, expected_workflow="optimization")
 
 
@@ -461,33 +478,33 @@ class WorkbenchRecordStoreTests(unittest.TestCase):
                     "metrics": {},
                 }],
             }
-            result = serve.save_workbench_records(root, payload)
+            result = save_workbench_records(root, payload)
             self.assertEqual(result, {
                 "saved": True, "case_count": 1, "alpha_count": 1,
             })
-            self.assertEqual(serve.load_workbench_records(root), payload)
+            self.assertEqual(load_workbench_records(root), payload)
 
     def test_project_records_reject_stale_revision(self):
         with TemporaryDirectory() as root:
-            original = serve.load_workbench_records(root)
-            revision = serve.workbench_revision(original)
+            original = load_workbench_records(root)
+            revision = workbench_revision(original)
             first = {"version": 1, "cases": [{"id": "first", "name": "First",
                 "workflow": "regular", "region": "USA", "phase": "scope"}], "alphas": []}
             second = {"version": 1, "cases": [{"id": "second", "name": "Second",
                 "workflow": "regular", "region": "USA", "phase": "scope"}], "alphas": []}
-            serve.save_workbench_records(root, first, expected_revision=revision)
-            with self.assertRaises(serve.WorkbenchRecordConflict):
-                serve.save_workbench_records(root, second, expected_revision=revision)
-            self.assertEqual(serve.load_workbench_records(root), first)
-            serve.save_workbench_records(root, second,
-                expected_revision=serve.workbench_revision(first))
-            self.assertEqual(serve.load_workbench_records(root), second)
+            save_workbench_records(root, first, expected_revision=revision)
+            with self.assertRaises(WorkbenchRecordConflict):
+                save_workbench_records(root, second, expected_revision=revision)
+            self.assertEqual(load_workbench_records(root), first)
+            save_workbench_records(root, second,
+                expected_revision=workbench_revision(first))
+            self.assertEqual(load_workbench_records(root), second)
 
     def test_records_http_contract_rejects_missing_and_stale_preconditions(self):
         with TemporaryDirectory() as root:
-            server = ThreadingHTTPServer(("127.0.0.1", 0), serve.BaseHTTPRequestHandler)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
             port = server.server_address[1]
-            server.RequestHandlerClass = serve.handler_for(["--state-root", root], port)
+            server.RequestHandlerClass = handler_for(["--state-root", root], port)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(server.server_close)
@@ -507,13 +524,13 @@ class WorkbenchRecordStoreTests(unittest.TestCase):
 
             status, revision, original = call("GET")
             self.assertEqual(status, 200)
-            self.assertEqual(revision, serve.workbench_revision(original))
+            self.assertEqual(revision, workbench_revision(original))
             first = {"version": 1, "cases": [{"id": "first", "name": "First",
                 "workflow": "regular", "region": "USA", "phase": "scope"}], "alphas": []}
             self.assertEqual(call("POST", first)[0], 428)
             status, next_revision, _ = call("POST", first, revision)
             self.assertEqual(status, 200)
-            self.assertEqual(next_revision, serve.workbench_revision(first))
+            self.assertEqual(next_revision, workbench_revision(first))
             self.assertEqual(call("POST", original, revision)[0], 412)
             self.assertEqual(call("GET")[2], first)
 
@@ -536,9 +553,9 @@ class WorkbenchRecordStoreTests(unittest.TestCase):
             "alphas": [],
         }
         with self.assertRaisesRegex(ValueError, "重复"):
-            serve._validate_workbench_records(duplicate)
+            _validate_workbench_records(duplicate)
         with self.assertRaisesRegex(ValueError, "无法保存"):
-            serve._validate_workbench_records(non_finite)
+            _validate_workbench_records(non_finite)
 
 
 class WorkbenchPlanEndpointTests(unittest.TestCase):
@@ -557,10 +574,10 @@ class WorkbenchPlanEndpointTests(unittest.TestCase):
             }))
 
         with TemporaryDirectory() as root, \
-                patch.object(serve.subprocess, "run", side_effect=run):
-            server = ThreadingHTTPServer(("127.0.0.1", 0), serve.BaseHTTPRequestHandler)
+                patch.object(subprocess, "run", side_effect=run):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
             port = server.server_address[1]
-            server.RequestHandlerClass = serve.handler_for(["--state-root", root], port)
+            server.RequestHandlerClass = handler_for(["--state-root", root], port)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(server.server_close)
@@ -631,10 +648,10 @@ class WorkbenchConfiguredCredentialsTests(unittest.TestCase):
                     "status": "planned", "plan_id": "fixture-plan"}))
 
             with patch.dict(os.environ, {"BRAIN_CREDENTIALS_FILE": str(credential_path)}), \
-                    patch.object(serve.subprocess, "run", side_effect=run):
-                server = ThreadingHTTPServer(("127.0.0.1", 0), serve.BaseHTTPRequestHandler)
+                    patch.object(subprocess, "run", side_effect=run):
+                server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
                 port = server.server_address[1]
-                server.RequestHandlerClass = serve.handler_for(
+                server.RequestHandlerClass = handler_for(
                     ["--state-root", root], port, credentials_from_config=True)
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
@@ -748,13 +765,13 @@ class WorkbenchLaunchPersistenceTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             log_dir = Path(root) / "state" / "logs" / "workbench"
             launch_id = "a" * 32
-            serve.write_launch_manifest(log_dir, launch_id, {
+            write_launch_manifest(log_dir, launch_id, {
                 "workflow": "super", "status": "running",
                 "started_at": "2026-11-27T10:00:00+00:00",
                 "args": ["run-super"], "models": None,
             })
 
-            restored = serve.restore_launch_state(log_dir)
+            restored = restore_launch_state(log_dir)
 
             self.assertEqual(restored["launch_id"], launch_id)
             self.assertEqual(restored["status"], "execution_unknown")
@@ -763,13 +780,13 @@ class WorkbenchLaunchPersistenceTests(unittest.TestCase):
             persisted = json.loads(
                 (log_dir / f"{launch_id}.launch.json").read_text(encoding="utf-8"))
             self.assertEqual(persisted["status"], "execution_unknown")
-            self.assertEqual(serve.read_launch_history(log_dir)[0]["launch_id"], launch_id)
+            self.assertEqual(read_launch_history(log_dir)[0]["launch_id"], launch_id)
 
     def test_legacy_terminal_progress_is_not_misclassified_as_running(self):
         with TemporaryDirectory() as root:
             log_dir = Path(root) / "state" / "logs" / "workbench"
             launch_id = "b" * 32
-            serve.write_launch_manifest(log_dir, launch_id, {
+            write_launch_manifest(log_dir, launch_id, {
                 "workflow": "regular", "status": "starting",
                 "started_at": "2026-11-27T10:00:00+00:00",
             })
@@ -777,7 +794,7 @@ class WorkbenchLaunchPersistenceTests(unittest.TestCase):
                 '{"time":"2026-11-27T10:01:00+00:00","message":"研究进程已结束，结果见 Agent 状态与证据记录"}\n',
                 encoding="utf-8")
 
-            restored = serve.restore_launch_state(log_dir)
+            restored = restore_launch_state(log_dir)
 
             self.assertEqual(restored["status"], "exited")
             self.assertTrue(restored["recovered_from_legacy_log"])
@@ -787,17 +804,17 @@ class WorkbenchLaunchPersistenceTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             log_dir = Path(root) / "state" / "logs" / "workbench"
             old_id, new_id = "a" * 32, "b" * 32
-            serve.write_launch_manifest(log_dir, old_id, {"status": "running"})
-            serve.write_launch_manifest(log_dir, new_id, {"status": "exited"})
-            restored = serve.restore_launch_state(log_dir)
+            write_launch_manifest(log_dir, old_id, {"status": "running"})
+            write_launch_manifest(log_dir, new_id, {"status": "exited"})
+            restored = restore_launch_state(log_dir)
             self.assertEqual(restored["launch_id"], old_id)
             self.assertEqual(restored["status"], "execution_unknown")
 
     def test_corrupt_status_blocks_launch_restoration(self):
         with TemporaryDirectory() as root:
             log_dir = Path(root) / "state" / "logs" / "workbench"
-            serve.write_launch_manifest(log_dir, "a" * 32, {"status": []})
-            restored = serve.restore_launch_state(log_dir)
+            write_launch_manifest(log_dir, "a" * 32, {"status": []})
+            restored = restore_launch_state(log_dir)
             self.assertEqual(restored["status"], "execution_unknown")
             self.assertTrue(restored["manifest_history_unreadable"])
 
@@ -805,13 +822,13 @@ class WorkbenchLaunchPersistenceTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             log_dir = Path(root) / "state" / "logs" / "workbench"
             old_id, new_id = "a" * 32, "b" * 32
-            serve.write_launch_manifest(log_dir, old_id, {"status": "running"})
-            serve.write_launch_manifest(log_dir, new_id, {"status": "starting"})
+            write_launch_manifest(log_dir, old_id, {"status": "running"})
+            write_launch_manifest(log_dir, new_id, {"status": "starting"})
             (log_dir / f"{new_id}.jsonl").write_text(json.dumps({
                 "time": "2026-11-27T10:01:00+00:00",
                 "message": "研究进程已结束，结果见 Agent 状态与证据记录",
             }) + "\n", encoding="utf-8")
-            restored = serve.restore_launch_state(log_dir)
+            restored = restore_launch_state(log_dir)
             self.assertEqual(restored["launch_id"], old_id)
             self.assertEqual(restored["status"], "execution_unknown")
 
@@ -819,7 +836,7 @@ class WorkbenchLaunchPersistenceTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             for launch_id in ("../escape", "A" * 32, "", "not-a-uuid"):
                 with self.subTest(launch_id=launch_id), self.assertRaises(ValueError):
-                    serve.launch_manifest_path(root, launch_id)
+                    launch_manifest_path(root, launch_id)
 
 
 class WorkbenchLaunchRestartGuardTests(unittest.TestCase):
@@ -840,7 +857,7 @@ class WorkbenchLaunchRestartGuardTests(unittest.TestCase):
                 patch.dict(os.environ, {
                     "ZAI_API_KEY": "offline-fixture",
                     "MOONSHOT_API_KEY": "offline-fixture",
-                }), patch.object(serve.subprocess, "run", side_effect=run):
+                }), patch.object(subprocess, "run", side_effect=run):
             config = Path(root) / "config" / "nastu_quant.json"
             config.parent.mkdir(parents=True)
             config.write_text(json.dumps({
@@ -848,14 +865,14 @@ class WorkbenchLaunchRestartGuardTests(unittest.TestCase):
                                      "failover": "manual"},
             }), encoding="utf-8")
             log_dir = Path(root) / "state" / "logs" / "workbench"
-            serve.write_launch_manifest(log_dir, old_launch_id, {
+            write_launch_manifest(log_dir, old_launch_id, {
                 "workflow": "super", "status": "running",
                 "started_at": "2026-11-27T10:00:00+00:00",
                 "args": ["run-super"], "models": None,
             })
-            server = ThreadingHTTPServer(("127.0.0.1", 0), serve.BaseHTTPRequestHandler)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
             port = server.server_address[1]
-            server.RequestHandlerClass = serve.handler_for(["--state-root", root], port)
+            server.RequestHandlerClass = handler_for(["--state-root", root], port)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(server.server_close)
@@ -902,7 +919,7 @@ class WorkbenchLaunchRestartGuardTests(unittest.TestCase):
                 self.assertIn("旧子进程", blocked["error"])
             self.assertEqual(commands, [])
 
-            with serve.SingleWriterLock(Path(root) / "state" / "agent.lock"):
+            with SingleWriterLock(Path(root) / "state" / "agent.lock"):
                 status, _, _ = post("/api/research", {
                     "action": "acknowledge-interrupted", "id": old_launch_id,
                 }, cookie)
@@ -952,8 +969,8 @@ class WorkbenchLaunchTests(unittest.TestCase):
         with TemporaryDirectory() as root, \
                 patch.dict(os.environ, {"ZAI_API_KEY": "offline-fixture",
                                          "MOONSHOT_API_KEY": "offline-fixture"}), \
-                patch.object(serve.subprocess, "run", side_effect=run), \
-                patch.object(serve, "monotonic", create=True, return_value=100) as clock:
+                patch.object(subprocess, "run", side_effect=run), \
+                patch.object(http_handler, "monotonic", create=True, return_value=100) as clock:
             cfg = Path(root) / "config" / "nastu_quant.json"
             cfg.parent.mkdir(parents=True)
             cfg.write_text(json.dumps({
@@ -962,9 +979,9 @@ class WorkbenchLaunchTests(unittest.TestCase):
                     "failover": "manual",
                 },
             }), encoding="utf-8")
-            server = ThreadingHTTPServer(("127.0.0.1", 0), serve.BaseHTTPRequestHandler)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
             port = server.server_address[1]
-            server.RequestHandlerClass = serve.handler_for(["--state-root", root], port)
+            server.RequestHandlerClass = handler_for(["--state-root", root], port)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(server.server_close)

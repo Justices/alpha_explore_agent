@@ -1,4 +1,5 @@
 """Durable launch manifests, progress, child receipts and recovery references."""
+from workbench.platform.recovery import inspect_local_platform_evidence
 import json
 import os
 import re

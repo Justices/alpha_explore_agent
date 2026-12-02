@@ -12,10 +12,12 @@ from alpha_research.agents.registry import (
 )
 from alpha_research.agents.inspect import inspect_roles
 from alpha_research.agents.doctor import check_registered_roles
-from alpha_research.agents.probe import ModelProbeError
+from alpha_research.application.model_probe import ModelProbeError
 from alpha_research.agents.governance import ModelCallLedger, ModelBudgetError
-from alpha_research.integrations.model import DecisionRecorder, ModelError, build_model_client
-from alpha_research.orchestration.runtime_config import prepare_registered_model_runtime
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.application.model_factory import build_model_client
+from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.state.writer_lock import WriterLockError
 
 

@@ -1,58 +1,20 @@
 """Local Workbench server bootstrap and public module composition."""
 import argparse
-import subprocess
 import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
-from time import monotonic
 
 WORKBENCH = Path(__file__).resolve().parent
 PROJECT = WORKBENCH.parent
 if not __package__:
     sys.path.insert(0, str(PROJECT))
 
-from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
-from alpha_research.progress import PROGRESS_ENV, write_progress
-from alpha_research.state.launch_lifecycle import (
-    LAUNCH_ID_ENV, LAUNCH_ROOT_ENV, PROTOCOL, lifecycle_paths, read_receipt,
-    project_outcome,
-)
-from alpha_research.state.operation_lock import SubmissionGateError
-from alpha_research.state.store import atomic_write_json, update_stop_flag
 from alpha_research.state.paths import default_state_root, expand_path
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-from workbench.api.requests import (
-    read_status, campaign_arguments, research_arguments, plan_arguments,
-)
-from workbench.persistence.records import (
-    load_workbench_records, save_workbench_records, workbench_revision,
-    WorkbenchRecordConflict, _validate_workbench_records,
-)
-from workbench.persistence.launches import (
-    recent_progress, launch_manifest_path, write_launch_manifest,
-    read_launch_history, persist_outcome_links, inspect_child_lifecycle,
-    restore_launch_state, recovery_intent_path,
-)
 from workbench.platform.models import (
-    checked_selection, initialize_research_config, listed_models,
+    initialize_research_config,
 )
-from workbench.platform.recovery import inspect_local_platform_evidence
-from workbench.process.child import (
-    agent_command, agent_env, read_agent_status, StatusReadError,
-)
-from workbench.tasks.manager import ResearchTaskManager
-from workbench.platform.catalog import PlatformCatalog
-from workbench.http.handler import handler_for as _handler_for
-from workbench.http.handler import COOKIE_NAME, SESSION_SECONDS
-
-
-def handler_for(agent_args, port, *, credentials_from_config=False, parallel_runtime=None):
-    return _handler_for(
-        agent_args, port,
-        credentials_from_config=credentials_from_config,
-        parallel_runtime=parallel_runtime,
-        monotonic_fn=monotonic,
-    )
+from workbench.http.handler import handler_for
 
 
 if __name__ == "__main__":

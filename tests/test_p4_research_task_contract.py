@@ -4,13 +4,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.manifest_builder import record_agent_generated_manifest
-from alpha_research.orchestration.research_preparation import prepare_offline_research
-from alpha_research.orchestration.research_task_contract import is_fresh_research_task
-from alpha_research.orchestration.research_runtime_adapter import OfflineResearchRuntimeAdapter
-from alpha_research.orchestration.mock_workspace import claim_mock_workspace
-from alpha_research.orchestration.domain_mock import DomainMockGateway, DomainMockModel
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.evidence.manifest import record_agent_generated_manifest
+from alpha_research.orchestration.execution.preparation import prepare_offline_research
+from alpha_research.orchestration.contracts.task import is_fresh_research_task
+from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
+from alpha_research.state.mock_workspace import claim_mock_workspace
+from alpha_research.orchestration.execution.mock import DomainMockGateway
+from alpha_research.orchestration.execution.mock import DomainMockModel
 
 
 class FreshResearchTaskContractTests(unittest.TestCase):
@@ -76,12 +78,12 @@ class FreshResearchTaskContractTests(unittest.TestCase):
         self.runner._transition(task, steps=steps)
         self.assertFalse(is_fresh_research_task(self.runner.load(self.task_id)))
 
-        with self.assertRaisesRegex(OrchestrationError, "fresh unexecuted Task"):
+        with self.assertRaisesRegex(ResearchControlError, "fresh unexecuted Task"):
             record_agent_generated_manifest(self.runner, self.task_id, {})
         claim_mock_workspace(self.root)
-        with self.assertRaisesRegex(OrchestrationError, "fresh unexecuted"):
+        with self.assertRaisesRegex(ResearchControlError, "fresh unexecuted"):
             prepare_offline_research(self.runner, self.task_id)
-        with self.assertRaisesRegex(OrchestrationError, "unexecuted scoped Task"):
+        with self.assertRaisesRegex(ResearchControlError, "unexecuted scoped Task"):
             OfflineResearchRuntimeAdapter(
                 self.runner, self.task_id,
                 DomainMockGateway("USA"), DomainMockModel(),

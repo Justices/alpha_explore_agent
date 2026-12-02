@@ -11,11 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.offline_adapter import OfflineResearchAdapter
+from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 from alpha_research.integrations.brain.gateway import GatewayError
-from alpha_research.workflows.regular.campaign import (
-    _key, _persist_record, _reconcile_active, run_regular_campaign,
-)
+from alpha_research.workflows.regular.campaign.contracts import _key
+from alpha_research.workflows.regular.campaign.state import _persist_record
+from alpha_research.workflows.regular.campaign.recovery import _reconcile_active
+from alpha_research.workflows.regular.campaign import run_regular_campaign
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
 from alpha_research.simulation.intent import (
@@ -181,7 +182,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(agent.run_once.call_count, 2)
 
     def test_campaign_pauses_on_model_or_budget_failure_without_draining_schedule(self):
-        from alpha_research.integrations.model_errors import ModelError
+        from alpha_research.integrations.model.errors import ModelError
         from alpha_research.agents.governance import ModelBudgetError
 
         combo = {"region": "GLB", "delay": 1, "universe": "TOP3000"}

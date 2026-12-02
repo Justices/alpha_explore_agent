@@ -5,11 +5,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.execution_reservation import (
-    inspect_non_executable_reservation, reserve_non_executable_receipt,
-    _load_ledger,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.authorization.reservation import inspect_non_executable_reservation
+from alpha_research.orchestration.authorization.reservation import reserve_non_executable_receipt
+from alpha_research.orchestration.authorization.reservation import _load_ledger
 
 
 class NonExecutableReservationTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class NonExecutableReservationTests(unittest.TestCase):
 
     def reserve(self):
         with patch(
-            "alpha_research.orchestration.execution_reservation.inspect_execution_receipt",
+            "alpha_research.orchestration.authorization.reservation.inspect_execution_receipt",
             return_value=self.response,
         ):
             return reserve_non_executable_receipt(
@@ -42,7 +42,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         self.assertFalse(result["brain_simulation_authorized"])
         self.assertEqual(inspect_non_executable_reservation(
             self.runner, self.task_id)["status"], "RESERVED_INSPECTION_ONLY")
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             self.reserve()
 
     def test_interrupted_projection_rejects_replay(self):
@@ -50,7 +50,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         (self.root / (self.auth_id + ".json")).unlink()
         inspected = inspect_non_executable_reservation(self.runner, self.task_id)
         self.assertEqual(inspected["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             self.reserve()
 
     def test_canonical_ledger_corruption_is_fatal(self):
@@ -61,7 +61,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         path.write_text(json.dumps(ledger), encoding="utf-8")
         self.assertEqual(inspect_non_executable_reservation(
             self.runner, self.task_id)["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "reciprocal"):
+        with self.assertRaisesRegex(ResearchControlError, "reciprocal"):
             self.reserve()
 
     def test_missing_canonical_ledger_with_orphan_requires_manual_review(self):
@@ -69,7 +69,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         (self.root / "reservations.json").unlink()
         status = inspect_non_executable_reservation(self.runner, self.task_id)
         self.assertEqual(status["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "canonical ledger missing"):
+        with self.assertRaisesRegex(ResearchControlError, "canonical ledger missing"):
             self.reserve()
 
     def test_missing_ledger_with_other_task_projection_requires_reconciliation(self):
@@ -80,7 +80,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         self.assertEqual(
             inspect_non_executable_reservation(self.runner, self.task_id)["status"],
             "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "canonical ledger missing"):
+        with self.assertRaisesRegex(ResearchControlError, "canonical ledger missing"):
             self.reserve()
 
     def test_unindexed_task_projection_requires_reconciliation(self):
@@ -93,9 +93,9 @@ class NonExecutableReservationTests(unittest.TestCase):
             "RECONCILIATION_REQUIRED")
 
     def test_mock_workspace_forbids_receipt_reservation(self):
-        from alpha_research.orchestration.mock_workspace import claim_mock_workspace
+        from alpha_research.state.mock_workspace import claim_mock_workspace
         claim_mock_workspace(self.tmp.name)
-        with self.assertRaisesRegex(OrchestrationError, "mock workspace"):
+        with self.assertRaisesRegex(ResearchControlError, "mock workspace"):
             self.reserve()
 
 

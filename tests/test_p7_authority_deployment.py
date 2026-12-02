@@ -13,16 +13,12 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from alpha_research.orchestration.engine import OrchestrationError
-from alpha_research.orchestration.research_authority_deployment import (
-    inspect_local_authority_deployment,
-    load_authority_transport_secrets,
-    make_protected_authority_mtls_context,
-)
-from alpha_research.orchestration.research_authority_server import main
-from alpha_research.orchestration.research_authority_transport import (
-    ResearchAuthorityApplication,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.authority.deployment import inspect_local_authority_deployment
+from alpha_research.orchestration.authority.deployment import load_authority_transport_secrets
+from alpha_research.orchestration.authority.deployment import make_protected_authority_mtls_context
+from alpha_research.orchestration.authority.server import main
+from alpha_research.orchestration.authority.application import ResearchAuthorityApplication
 
 
 class P7AuthorityDeploymentTests(unittest.TestCase):
@@ -74,34 +70,34 @@ class P7AuthorityDeploymentTests(unittest.TestCase):
         self.assertNotEqual(api, admin)
         self.assertEqual(len(api), 52)
         self.assertEqual(len(admin), 54)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             load_authority_transport_secrets(
                 {**self.environ, "ALPHA_RESEARCH_AUTHORITY_API_TOKEN": api},
                 require_files=True)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             load_authority_transport_secrets(
                 {"ALPHA_RESEARCH_AUTHORITY_API_TOKEN": api,
                  "ALPHA_RESEARCH_AUTHORITY_ADMIN_TOKEN": admin},
                 require_files=True)
         self.admin_file.write_text(api + "\n", encoding="ascii")
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             load_authority_transport_secrets(
                 self.environ, require_files=True)
         self.api_file.write_text(api + "\nnot-a-token", encoding="ascii")
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             load_authority_transport_secrets(
                 self.environ, require_files=True)
 
     @unittest.skipIf(os.name == "nt", "POSIX file ownership and mode test")
     def test_owner_only_secret_and_no_symlink_enforced(self):
         self.api_file.chmod(0o644)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             load_authority_transport_secrets(
                 self.environ, require_files=True)
         self.api_file.chmod(0o600)
         symlink = self.root / "linked-token"
         symlink.symlink_to(self.api_file)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             load_authority_transport_secrets(
                 {**self.environ,
                  "ALPHA_RESEARCH_AUTHORITY_API_TOKEN_FILE": str(symlink)},
@@ -132,17 +128,17 @@ class P7AuthorityDeploymentTests(unittest.TestCase):
         self.assertEqual(app.canary.snapshot()["stop_state"], "STOPPED")
 
     def test_require_mtls_fails_closed_without_operator_certificates(self):
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             inspect_local_authority_deployment(
                 self.config, require_mtls=True,
                 require_file_secrets=True, environ=self.environ)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             make_protected_authority_mtls_context(self.config)
         config = {**self.config,
                   "server_certificate_file": str(self.root / "missing.crt"),
                   "server_private_key_file": str(self.root / "missing.key"),
                   "client_ca_file": str(self.root / "missing-ca.crt")}
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             inspect_local_authority_deployment(
                 config, require_mtls=True,
                 require_file_secrets=True, environ=self.environ)

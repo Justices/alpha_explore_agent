@@ -9,11 +9,10 @@ import sys
 
 from alpha_research.state.paths import expand_path
 from alpha_research.config import is_default_config_path
-from alpha_research.orchestration.mock_workspace import marker_path
-from alpha_research.orchestration.platform_read_evidence import (
-    record_platform_read_evidence, inspect_platform_read_evidence,
-)
-from alpha_research.orchestration.readonly_probe import run_readonly_probe
+from alpha_research.state.mock_workspace import marker_path
+from alpha_research.orchestration.evidence.platform_read import record_platform_read_evidence
+from alpha_research.orchestration.evidence.platform_read import inspect_platform_read_evidence
+from alpha_research.orchestration.evidence.probe import run_readonly_probe
 from alpha_research.preflight import local_preflight
 
 PROBE_COMMANDS = frozenset((

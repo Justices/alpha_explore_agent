@@ -9,17 +9,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.domain_mock import (
-    DomainMockGateway, DomainMockModel, DomainMockRecorder,
-)
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.mock_workspace import claim_mock_workspace
-from alpha_research.orchestration.research_runtime_adapter import (
-    OfflineResearchRuntimeAdapter, inspect_runtime_attempt,
-)
-from alpha_research.orchestration.research_preparation import (
-    prepare_offline_research, inspect_research_preparation,
-)
+from alpha_research.orchestration.execution.mock import DomainMockGateway
+from alpha_research.orchestration.execution.mock import DomainMockModel
+from alpha_research.orchestration.execution.mock import DomainMockRecorder
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.state.mock_workspace import claim_mock_workspace
+from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
+from alpha_research.orchestration.execution.runtime import inspect_runtime_attempt
+from alpha_research.orchestration.execution.preparation import prepare_offline_research
+from alpha_research.orchestration.execution.preparation import inspect_research_preparation
 from alpha_research.state.sealed import write_sealed_json
 
 
@@ -44,15 +43,15 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             self.model, self.policy)
 
     def test_requires_marked_mock_and_exact_scripted_transports(self):
-        with self.assertRaisesRegex(OrchestrationError, "claimed mock workspace"):
+        with self.assertRaisesRegex(ResearchControlError, "claimed mock workspace"):
             self.adapter()
         claim_mock_workspace(self.root)
         from alpha_research.integrations.brain.gateway import Gateway
-        with self.assertRaisesRegex(OrchestrationError, "real Gateway"):
+        with self.assertRaisesRegex(ResearchControlError, "real Gateway"):
             OfflineResearchRuntimeAdapter(
                 self.runner, self.task_id, Gateway(),
                 self.model, self.policy)
-        with self.assertRaisesRegex(OrchestrationError, "real model"):
+        with self.assertRaisesRegex(ResearchControlError, "real model"):
             OfflineResearchRuntimeAdapter(
                 self.runner, self.task_id, self.gateway,
                 object(), self.policy)
@@ -90,10 +89,10 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             before = list(self.gateway.calls)
             for command, params in bad:
                 with self.subTest(command=command, params=params):
-                    with self.assertRaises(OrchestrationError):
+                    with self.assertRaises(ResearchControlError):
                         runtime.gateway.call(command, **params)
             self.assertEqual(self.gateway.calls, before)
-            with self.assertRaisesRegex(OrchestrationError, "local case"):
+            with self.assertRaisesRegex(ResearchControlError, "local case"):
                 runtime.gateway.call("set_case", case_key=run, run_id=run)
         self.assertEqual(
             inspect_runtime_attempt(self.runner, self.task_id)["status"],
@@ -109,7 +108,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
                 return_value=False,
             ) as driver_guard:
                 with self.assertRaisesRegex(
-                        OrchestrationError, "scripted driver rejected"):
+                        ResearchControlError, "scripted driver rejected"):
                     runtime.gateway.call("get_operators")
                 self.assertEqual(driver_guard.call_count, 1)
                 self.assertEqual(self.gateway.calls, [])
@@ -127,7 +126,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
                     runtime.reserve_scripted_model_call(
                         "construct_super", {"region": "USA"})
                     return "RESERVED"
-                except OrchestrationError:
+                except ResearchControlError:
                     return "REJECTED"
         with ThreadPoolExecutor(max_workers=2) as pool:
             a = pool.submit(attempt, runtime_a)
@@ -143,7 +142,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
     def test_model_action_must_match_workflow(self):
         claim_mock_workspace(self.root)
         with self.adapter() as runtime:
-            with self.assertRaisesRegex(OrchestrationError, "budget or task exceeded"):
+            with self.assertRaisesRegex(ResearchControlError, "budget or task exceeded"):
                 runtime.reserve_scripted_model_call(
                     "optimize_alpha", {"region": "USA"})
             self.assertEqual(
@@ -165,7 +164,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             write_sealed_json(path, raw)
             self.assertEqual(inspect_runtime_attempt(
                 self.runner, self.task_id)["status"], "RECONCILIATION_REQUIRED")
-            with self.assertRaisesRegex(OrchestrationError, "reservation changed"):
+            with self.assertRaisesRegex(ResearchControlError, "reservation changed"):
                 runtime.conclude_scripted_model_call({"ok": True})
 
     def test_task_transition_prevents_new_model_reservation(self):
@@ -174,7 +173,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
         task = self.runner.load(self.task_id)
         self.runner._transition(task, status="RUNNING")
         with runtime:
-            with self.assertRaisesRegex(OrchestrationError, "Task drift"):
+            with self.assertRaisesRegex(ResearchControlError, "Task drift"):
                 runtime.reserve_scripted_model_call(
                     "construct_super", {"region": "USA"})
         self.assertEqual(
@@ -198,10 +197,10 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             self.assertFalse(report["brain_invoked"])
             self.assertFalse(report["model_call_authorized"])
             self.assertFalse(report["permission_to_dispatch"])
-            with self.assertRaises(OrchestrationError):
+            with self.assertRaises(ResearchControlError):
                 recorder.complete_json("construct_super", {"region": "USA"})
         self.assertEqual(self.runner.load(self.task_id), before)
-        with self.assertRaisesRegex(OrchestrationError, "already exists"):
+        with self.assertRaisesRegex(ResearchControlError, "already exists"):
             self.adapter()
 
     def test_uncertain_model_attempt_requires_manual_reconciliation(self):
@@ -213,9 +212,9 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             self.assertEqual(pending["status"], "MODEL_CALL_MAY_HAVE_STARTED")
             self.assertFalse(pending["automatic_retry_allowed"])
             self.assertFalse(pending["permission_to_dispatch"])
-        with self.assertRaisesRegex(OrchestrationError, "already exists"):
+        with self.assertRaisesRegex(ResearchControlError, "already exists"):
             self.adapter()
-        with self.assertRaisesRegex(OrchestrationError, "already exists"):
+        with self.assertRaisesRegex(ResearchControlError, "already exists"):
             self.adapter()
         self.assertEqual(self.runner.load(self.task_id)["budget"]["used"], 0)
 
@@ -234,7 +233,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
                 try:
                     runtime.conclude_scripted_model_call({"marker": marker})
                     return marker
-                except OrchestrationError:
+                except ResearchControlError:
                     return None
 
             with ThreadPoolExecutor(max_workers=2) as pool:
@@ -248,7 +247,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             self.assertEqual(
                 summary["response_sha256"],
                 fingerprint_json({"marker": winners[0]}))
-            with self.assertRaises(OrchestrationError):
+            with self.assertRaises(ResearchControlError):
                 runtime.conclude_scripted_model_call(unknown=True)
 
         self.assertEqual(self.runner.load(self.task_id)["budget"]["used"], 0)
@@ -264,7 +263,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             raw = json.loads(path.read_text(encoding="utf-8"))
             raw["policy_sha256"] = "f" * 64
             write_sealed_json(path, raw)
-            with self.assertRaisesRegex(OrchestrationError, "reservation changed"):
+            with self.assertRaisesRegex(ResearchControlError, "reservation changed"):
                 runtime.conclude_scripted_model_call({"ok": True})
         self.assertEqual(inspect_runtime_attempt(
             self.runner, self.task_id)["status"], "MODEL_CALL_MAY_HAVE_STARTED")
@@ -282,7 +281,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
                 lock.symlink_to(sentinel)
             except (OSError, NotImplementedError):
                 self.skipTest("symlink not supported")
-            with self.assertRaisesRegex(OrchestrationError, "writer lock is unsafe"):
+            with self.assertRaisesRegex(ResearchControlError, "writer lock is unsafe"):
                 runtime.conclude_scripted_model_call({"ok": True})
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "unchanged")
         self.assertEqual(inspect_runtime_attempt(
@@ -297,7 +296,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
             report = inspect_runtime_attempt(self.runner, self.task_id)
             self.assertEqual(report["status"], "MODEL_MOCK_UNKNOWN")
             self.assertFalse(report["automatic_retry_allowed"])
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             self.adapter()
 
     def test_corrupted_or_symlinked_attempt_requires_reconciliation(self):
@@ -379,9 +378,9 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
         self.assertRegex(raw["state_sha256"], r"^[0-9a-f]{64}$")
         raw["manifest_sha256"] = "f" * 64
         journal.write_text(json.dumps(raw), encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "integrity drift"):
+        with self.assertRaisesRegex(ResearchControlError, "integrity drift"):
             inspect_research_preparation(self.runner, task["task_id"])
-        with self.assertRaisesRegex(OrchestrationError, "integrity drift"):
+        with self.assertRaisesRegex(ResearchControlError, "integrity drift"):
             prepare_offline_research(self.runner, task["task_id"])
         self.assertEqual(self.runner.load(task["task_id"])["status"], "CREATED")
         self.assertFalse(list(self.root.rglob("*simulation_intent.json")))
@@ -398,9 +397,9 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
         body = json.loads(attempt_path.read_text(encoding="utf-8"))
         body["response_sha256"] = "f" * 64
         write_sealed_json(attempt_path, body)
-        with self.assertRaisesRegex(OrchestrationError, "attempt evidence drift"):
+        with self.assertRaisesRegex(ResearchControlError, "attempt evidence drift"):
             inspect_research_preparation(self.runner, task["task_id"])
-        with self.assertRaisesRegex(OrchestrationError, "attempt evidence drift"):
+        with self.assertRaisesRegex(ResearchControlError, "attempt evidence drift"):
             prepare_offline_research(self.runner, task["task_id"])
 
 

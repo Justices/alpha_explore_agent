@@ -12,14 +12,14 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.operator_consent import (
-    _CONTEXT, inspect_consent_reservation, reserve_consent_for_audit,
-    verify_external_consent,
-)
-from alpha_research.orchestration.simulation_attempt_admission import (
-    stage_simulation_attempt, inspect_staged_simulation_attempt,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.authorization.consent import _CONTEXT
+from alpha_research.orchestration.authorization.consent import inspect_consent_reservation
+from alpha_research.orchestration.authorization.consent import reserve_consent_for_audit
+from alpha_research.orchestration.authorization.consent import verify_external_consent
+from alpha_research.orchestration.admission.simulation import stage_simulation_attempt
+from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.store import atomic_write_json
 
@@ -68,7 +68,7 @@ class ExternalConsentTests(unittest.TestCase):
             "permission_to_dispatch": False,
         }
         with patch(
-            "alpha_research.orchestration.simulation_attempt_admission.inspect_simulation_scope",
+            "alpha_research.orchestration.admission.simulation.inspect_simulation_scope",
             return_value=checked,
         ):
             status = stage_simulation_attempt(
@@ -113,10 +113,10 @@ class ExternalConsentTests(unittest.TestCase):
 
     def _prepared(self):
         return (patch(
-            "alpha_research.orchestration.operator_consent.inspect_execution_proposal",
+            "alpha_research.orchestration.authorization.consent.inspect_execution_proposal",
             return_value={"proposal_sha256": "d" * 64}),
             patch(
-            "alpha_research.orchestration.operator_consent.inspect_execution_identity",
+            "alpha_research.orchestration.authorization.consent.inspect_execution_identity",
             return_value={"identity": {
                 "model_profile_sha256": "1" * 64,
                 "model_governance_policy_sha256": "2" * 64}}))
@@ -152,20 +152,20 @@ class ExternalConsentTests(unittest.TestCase):
 
     def test_signature_tampering_and_untrusted_issuer(self):
         bad = self.receipt(signer=Ed25519PrivateKey.generate())
-        with self.assertRaisesRegex(OrchestrationError, "signature mismatch"):
+        with self.assertRaisesRegex(ResearchControlError, "signature mismatch"):
             self.verify(bad)
         wrong_key = copy.deepcopy(self.trust)
         wrong_key["issuers"]["operator-service"]["enabled"] = False
-        with self.assertRaisesRegex(OrchestrationError, "not trusted"):
+        with self.assertRaisesRegex(ResearchControlError, "not trusted"):
             self.verify(trust=wrong_key)
         wrong_issuer = dict(self.claims, issuer_id="unknown-service")
-        with self.assertRaisesRegex(OrchestrationError, "not trusted"):
+        with self.assertRaisesRegex(ResearchControlError, "not trusted"):
             self.verify(self.receipt(wrong_issuer))
 
     def test_revocation_and_time_enforced(self):
         trust = copy.deepcopy(self.trust)
         trust["revoked_grants"] = ["f" * 32]
-        with self.assertRaisesRegex(OrchestrationError, "revoked"):
+        with self.assertRaisesRegex(ResearchControlError, "revoked"):
             self.verify(trust=trust)
         for changes in (
             {"expires_at": (self.now - timedelta(seconds=1)).isoformat()},
@@ -173,7 +173,7 @@ class ExternalConsentTests(unittest.TestCase):
             {"expires_at": (self.now + timedelta(hours=1)).isoformat()},
         ):
             with self.subTest(changes=changes):
-                with self.assertRaisesRegex(OrchestrationError, "time window"):
+                with self.assertRaisesRegex(ResearchControlError, "time window"):
                     self.verify(self.receipt(dict(self.claims, **changes)))
 
     def test_cost_scope_and_intent_binding(self):
@@ -190,7 +190,7 @@ class ExternalConsentTests(unittest.TestCase):
         )
         for updates, message in cases:
             with self.subTest(updates=updates):
-                with self.assertRaisesRegex(OrchestrationError, message):
+                with self.assertRaisesRegex(ResearchControlError, message):
                     self.verify(self.receipt(dict(self.claims, **updates)))
 
     def test_atomic_reservation_once_not_dispatch(self):
@@ -198,7 +198,7 @@ class ExternalConsentTests(unittest.TestCase):
         result = self.reserve(receipt)
         self.assertEqual(result["status"], "RESERVED_CONSENT_AUDIT_ONLY")
         self.assertFalse(result["permission_to_dispatch"])
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             self.reserve(receipt)
         ledger_path = (self.root / "state" / "research_v1_1" /
                        "operator_consent_audit" / "consumed.json")
@@ -214,7 +214,7 @@ class ExternalConsentTests(unittest.TestCase):
                       "research_id": "super:" + "0" * 32}
         self.stage(other, "3" * 32, other_plan)
         claims = self._claims(other, other_plan, "3" * 32)
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             self.reserve(self.receipt(claims), task=other)
 
     def test_same_operator_approval_cannot_fund_another_grant(self):
@@ -228,13 +228,11 @@ class ExternalConsentTests(unittest.TestCase):
         claims = self._claims(other, other_plan, "3" * 32)
         claims["grant_id"] = "4" * 32
         # Approval identity is intentionally reused even though grant differs.
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             self.reserve(self.receipt(claims), task=other)
 
     def test_dispatch_audit_keeps_signed_reservation_non_executable(self):
-        from alpha_research.orchestration.simulation_dispatch_preflight import (
-            inspect_simulation_dispatch_gate,
-        )
+        from alpha_research.orchestration.admission.dispatch import inspect_simulation_dispatch_gate
         self.reserve()
         result = inspect_simulation_dispatch_gate(
             self.runner, self.task["task_id"], self.policy)
@@ -257,7 +255,7 @@ class ExternalConsentTests(unittest.TestCase):
             original.symlink_to(external, target_is_directory=True)
         except (OSError, NotImplementedError):
             self.skipTest("directory symlink unavailable")
-        with self.assertRaisesRegex(OrchestrationError, "directory unsafe"):
+        with self.assertRaisesRegex(ResearchControlError, "directory unsafe"):
             self.reserve()
         self.assertEqual(
             inspect_consent_reservation(
@@ -265,7 +263,7 @@ class ExternalConsentTests(unittest.TestCase):
             "RECONCILIATION_REQUIRED")
 
     def test_crash_after_canonical_index_refuses_replay(self):
-        from alpha_research.orchestration import operator_consent as module
+        from alpha_research.orchestration.authorization import consent as module
         original = atomic_write_json
 
         def failing_write(path, obj):
@@ -282,7 +280,7 @@ class ExternalConsentTests(unittest.TestCase):
                     self.policy, self.receipt(), self.trust, now=self.now)
         status = inspect_consent_reservation(self.runner, self.task["task_id"])
         self.assertEqual(status["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "projection missing"):
+        with self.assertRaisesRegex(ResearchControlError, "projection missing"):
             self.reserve()
 
     def test_missing_index_and_projection_drift_fail_closed(self):
@@ -295,7 +293,7 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertEqual(inspect_consent_reservation(
             self.runner, self.task["task_id"])["status"],
             "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "drifted"):
+        with self.assertRaisesRegex(ResearchControlError, "drifted"):
             self.reserve()
         projection.write_text(json.dumps({**record, "permission_to_dispatch": False}))
         (root / "consumed.json").unlink()
@@ -311,7 +309,7 @@ class ExternalConsentTests(unittest.TestCase):
                 return reserve_consent_for_audit(
                     self.runner, self.task["task_id"], self.model, self.policy,
                     receipt, self.trust, now=self.now)["status"]
-            except (OrchestrationError, ValueError):
+            except (ResearchControlError, ValueError):
                 return "BLOCKED"
         with p, i, ThreadPoolExecutor(max_workers=2) as workers:
             outcomes = list(workers.map(attempt, range(2)))
@@ -322,21 +320,21 @@ class ExternalConsentTests(unittest.TestCase):
         stop = self.root / "state" / "stop.flag"
         stop.parent.mkdir(parents=True, exist_ok=True)
         stop.write_text("stop")
-        with self.assertRaisesRegex(OrchestrationError, "stop signal"):
+        with self.assertRaisesRegex(ResearchControlError, "stop signal"):
             self.reserve()
         stop.unlink()
-        from alpha_research.orchestration.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import marker_path
         marker = marker_path(self.root)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text('{"kind":"OFFLINE_DOMAIN_MOCK_ONLY"}')
-        with self.assertRaisesRegex(OrchestrationError, "mock workspace"):
+        with self.assertRaisesRegex(ResearchControlError, "mock workspace"):
             self.reserve()
 
 
     def test_p4_7_3_escrow_requires_consent_reservation(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow, inspect_pre_dispatch_escrow)
-        with self.assertRaisesRegex(OrchestrationError, "consent audit"):
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
+        from alpha_research.orchestration.authorization.escrow import inspect_pre_dispatch_escrow
+        with self.assertRaisesRegex(ResearchControlError, "consent audit"):
             reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
         result = inspect_pre_dispatch_escrow(
@@ -345,8 +343,8 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertFalse(result["permission_to_dispatch"])
 
     def test_p4_7_3_escrow_binds_evidence_and_never_posts(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow, inspect_pre_dispatch_escrow)
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
+        from alpha_research.orchestration.authorization.escrow import inspect_pre_dispatch_escrow
         self.reserve()
         intent_path = (self.root / "state" / "research_v1_1" /
                        "simulation_attempt_admission" / "intents" /
@@ -354,7 +352,7 @@ class ExternalConsentTests(unittest.TestCase):
         before = intent_path.read_bytes()
         with patch("alpha_research.integrations.brain.gateway.Gateway",
                    side_effect=AssertionError("no Gateway permitted")), patch(
-                       "alpha_research.integrations.model.build_model_client",
+                       "alpha_research.application.model_factory.build_model_client",
                        side_effect=AssertionError("no model permitted")):
             status = reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
@@ -383,28 +381,26 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertFalse(record["permission_to_dispatch"])
 
     def test_p4_7_3_escrow_rejects_incomplete_task_step_state(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow)
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
         self.reserve()
         task = self.runner.load(self.task["task_id"])
         prior = task["updated_at"]
         task["steps"] = {}
         self.runner._save(task, expected=prior)
-        with self.assertRaisesRegex(OrchestrationError, "fresh unexecuted task"):
+        with self.assertRaisesRegex(ResearchControlError, "fresh unexecuted task"):
             reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
 
     def test_p4_7_3_escrow_is_one_shot(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow)
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
         self.reserve()
         reserve_pre_dispatch_escrow(self.runner, self.task["task_id"], self.policy)
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
 
     def test_p4_7_3_escrow_canonical_first_crash_blocks_replay(self):
-        from alpha_research.orchestration import pre_dispatch_escrow as escrow
+        from alpha_research.orchestration.authorization import escrow as escrow
         self.reserve()
         original = atomic_write_json
 
@@ -421,20 +417,19 @@ class ExternalConsentTests(unittest.TestCase):
             self.runner, self.task["task_id"], self.policy)
         self.assertEqual(status["status"], "RECONCILIATION_REQUIRED")
         self.assertFalse(status["automatic_retry_allowed"])
-        with self.assertRaisesRegex(OrchestrationError, "projection missing"):
+        with self.assertRaisesRegex(ResearchControlError, "projection missing"):
             escrow.reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
 
     def test_p4_7_3_escrow_concurrent_reservations_single_winner(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow)
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
         self.reserve()
 
         def attempt(_):
             try:
                 return reserve_pre_dispatch_escrow(
                     self.runner, self.task["task_id"], self.policy)["status"]
-            except (ValueError, OrchestrationError):
+            except (ValueError, ResearchControlError):
                 return "BLOCKED"
 
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -443,7 +438,7 @@ class ExternalConsentTests(unittest.TestCase):
             outcomes, ["PREDISPATCH_ESCROW_NOT_EXECUTABLE", "BLOCKED"])
 
     def test_p4_7_3_escrow_detects_tampered_projection(self):
-        from alpha_research.orchestration import pre_dispatch_escrow as escrow
+        from alpha_research.orchestration.authorization import escrow as escrow
         self.reserve()
         escrow.reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -456,25 +451,24 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertEqual(escrow.inspect_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)["status"],
             "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "projection drift"):
+        with self.assertRaisesRegex(ResearchControlError, "projection drift"):
             escrow.reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
 
     def test_p4_7_3_escrow_rejects_preexisting_model_call(self):
         from alpha_research.agents.governance import ModelCallLedger
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow)
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
         self.reserve()
         ModelCallLedger(self.root, self.policy).reserve(
             self.plan["research_id"], "preexisting-model-call",
             task="offline", role="research_lead",
             backend="registry:deepseek", backend_sha256="a" * 64)
-        with self.assertRaisesRegex(OrchestrationError, "budget not fresh"):
+        with self.assertRaisesRegex(ResearchControlError, "budget not fresh"):
             reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
 
     def test_p4_7_3_stop_activated_inside_transaction_blocks_write(self):
-        from alpha_research.orchestration import pre_dispatch_escrow as escrow
+        from alpha_research.orchestration.authorization import escrow as escrow
         self.reserve()
         stop = self.root / "state" / "stop.flag"
         original = escrow._evidence
@@ -488,7 +482,7 @@ class ExternalConsentTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         with patch.object(escrow, "_evidence", side_effect=inject):
-            with self.assertRaisesRegex(OrchestrationError, "stop signal"):
+            with self.assertRaisesRegex(ResearchControlError, "stop signal"):
                 escrow.reserve_pre_dispatch_escrow(
                     self.runner, self.task["task_id"], self.policy)
         self.assertEqual(len(calls), 2)
@@ -498,7 +492,7 @@ class ExternalConsentTests(unittest.TestCase):
 
     def test_p4_7_3_budget_changes_after_escrow_force_reconciliation(self):
         from alpha_research.agents.governance import ModelCallLedger
-        from alpha_research.orchestration import pre_dispatch_escrow as escrow
+        from alpha_research.orchestration.authorization import escrow as escrow
         self.reserve()
         escrow.reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -510,9 +504,7 @@ class ExternalConsentTests(unittest.TestCase):
             self.runner, self.task["task_id"], self.policy)
         self.assertEqual(status["status"], "RECONCILIATION_REQUIRED")
         self.assertFalse(status["automatic_retry_allowed"])
-        from alpha_research.orchestration.simulation_dispatch_preflight import (
-            inspect_simulation_dispatch_gate,
-        )
+        from alpha_research.orchestration.admission.dispatch import inspect_simulation_dispatch_gate
         audit = inspect_simulation_dispatch_gate(
             self.runner, self.task["task_id"], self.policy)
         self.assertIn("PREDISPATCH_ESCROW_RECONCILIATION_REQUIRED",
@@ -520,7 +512,7 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertFalse(audit["permission_to_dispatch"])
 
     def test_p4_7_3_missing_index_never_means_new_escrow(self):
-        from alpha_research.orchestration import pre_dispatch_escrow as escrow
+        from alpha_research.orchestration.authorization import escrow as escrow
         self.reserve()
         escrow.reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -529,12 +521,12 @@ class ExternalConsentTests(unittest.TestCase):
         status = escrow.inspect_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
         self.assertEqual(status["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "index missing"):
+        with self.assertRaisesRegex(ResearchControlError, "index missing"):
             escrow.reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)
 
     def test_p4_7_3_tampered_intent_blocks_existing_escrow(self):
-        from alpha_research.orchestration import pre_dispatch_escrow as escrow
+        from alpha_research.orchestration.authorization import escrow as escrow
         self.reserve()
         escrow.reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -550,12 +542,8 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertFalse(result["permission_to_dispatch"])
 
     def test_p4_7_4_readonly_recovery_audit_classifies_local_escrow(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow,
-        )
-        from alpha_research.orchestration.simulation_recovery_audit import (
-            inspect_simulation_recovery_evidence,
-        )
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
+        from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
         self.reserve()
         reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -575,9 +563,7 @@ class ExternalConsentTests(unittest.TestCase):
 
     def test_p4_7_4_posting_and_unknown_are_never_resubmitted(self):
         from alpha_research.simulation.intent import transition_simulation_intent
-        from alpha_research.orchestration.simulation_recovery_audit import (
-            inspect_simulation_recovery_evidence,
-        )
+        from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
         intent = (self.root / "state" / "research_v1_1" /
                   "simulation_attempt_admission" / "intents" /
                   (self.task["task_id"] + ".intent.json"))
@@ -600,9 +586,7 @@ class ExternalConsentTests(unittest.TestCase):
                     intent, expected_status="POSTING", status="OUTCOME_UNKNOWN")
 
     def test_p4_7_4_corrupt_intent_is_never_treated_as_postable(self):
-        from alpha_research.orchestration.simulation_recovery_audit import (
-            inspect_simulation_recovery_evidence,
-        )
+        from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
         intent = (self.root / "state" / "research_v1_1" /
                   "simulation_attempt_admission" / "intents" /
                   (self.task["task_id"] + ".intent.json"))
@@ -616,12 +600,8 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertFalse(result["permission_to_dispatch"])
 
     def test_p4_8_full_offline_evidence_does_not_complete_production_gate(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow,
-        )
-        from alpha_research.orchestration.release_gate import (
-            inspect_production_release_gate,
-        )
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
+        from alpha_research.orchestration.release.gate import inspect_production_release_gate
         self.reserve()
         reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -646,12 +626,8 @@ class ExternalConsentTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(item) for item in self.root.rglob("*")))
 
     def test_p4_8_consent_tamper_propagates_into_release_reconciliation(self):
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow,
-        )
-        from alpha_research.orchestration.release_gate import (
-            inspect_production_release_gate,
-        )
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
+        from alpha_research.orchestration.release.gate import inspect_production_release_gate
         self.reserve()
         reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
@@ -673,8 +649,7 @@ class ExternalConsentTests(unittest.TestCase):
 
     def test_p4_7_3_gateway_does_not_accept_escrow_receipt(self):
         from alpha_research.integrations.brain.gateway import Gateway, GatewayError
-        from alpha_research.orchestration.pre_dispatch_escrow import (
-            reserve_pre_dispatch_escrow)
+        from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
         self.reserve()
         record = reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)

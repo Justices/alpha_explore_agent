@@ -8,9 +8,10 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
-from alpha_research.integrations.model import DecisionRecorder, ModelError
-from alpha_research.integrations.model_journal import ModelCallJournal
-from alpha_research.integrations.model_sessions import merge_index
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.journal import ModelCallJournal
+from alpha_research.integrations.model.sessions import merge_index
 
 
 class CountingModel:
@@ -186,7 +187,7 @@ class SessionIndexTests(unittest.TestCase):
         batch = self.root / "a"
         r.bind_batch(batch)
         model = r.model
-        from alpha_research.integrations import model_journal
+        from alpha_research.integrations.model import journal as model_journal
         real_write = model_journal.atomic_write_json
 
         def fail_index(path, content):

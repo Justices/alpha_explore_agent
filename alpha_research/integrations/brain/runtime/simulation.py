@@ -60,7 +60,7 @@ class SimulationMixin:
             raise PlatformError("simulation job already exists")
         # Isolate mutable case/audit state. HTTP authentication and the
         # underlying connection pool are still owned by the same client.
-        worker = PlatformRuntime(self.state_root, client=self.client, poll_timeout=self.poll_timeout)
+        worker = self.new_simulation_worker()
         worker._owns_client = False
         worker._snapshot_root = self._snapshot_root
         worker._shared_state = self._shared_state

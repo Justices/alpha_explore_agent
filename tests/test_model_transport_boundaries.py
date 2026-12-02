@@ -5,9 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.integrations.model import ConfiguredModelClient, ModelError
-from alpha_research.integrations.model_json import decode_decision
-from alpha_research.integrations.model_prompts import KNOWLEDGE_POLICY
+from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.json import decode_decision
+from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 
 
 class OfflineSDK:
@@ -52,9 +53,9 @@ class ModelTransportBoundaryTests(unittest.TestCase):
         result = ('{"classification":"offline"}',
                   {"input_tokens": 5, "output_tokens": 2},
                   "codex-offline", "thread-offline")
-        with patch("alpha_research.integrations.model_cli.LocalCliModelTool.invoke",
+        with patch("alpha_research.integrations.model.providers.cli.LocalCliModelTool.invoke",
                    return_value=result) as invoke, patch(
-                       "alpha_research.integrations.model.complete_openai_sdk",
+                       "alpha_research.integrations.model.client.complete_openai_sdk",
                        side_effect=AssertionError("OpenAI SDK adapter invoked")):
             self.assertEqual(client.complete_json("attribute_results", {"a": 1}),
                              {"classification": "offline"})
@@ -69,7 +70,7 @@ class ModelTransportBoundaryTests(unittest.TestCase):
     def test_sdk_api_never_invokes_cli_tools(self):
         client, sdk, options = self.sdk([
             ('{"ok":true}', {"prompt_tokens": 8, "completion_tokens": 4})])
-        with patch("alpha_research.integrations.model_cli.LocalCliModelTool.invoke",
+        with patch("alpha_research.integrations.model.providers.cli.LocalCliModelTool.invoke",
                    side_effect=AssertionError("CLI invoked")):
             self.assertEqual(client.complete_json("select_dataset", {"region": "CHN"}),
                              {"ok": True})
@@ -90,7 +91,7 @@ class ModelTransportBoundaryTests(unittest.TestCase):
 
     def test_unknown_provider_fails_closed_without_dispatch(self):
         client = ConfiguredModelClient({"provider": "unsupported_transport"}, environ={})
-        with patch("alpha_research.integrations.model.complete_openai_sdk") as sdk:
+        with patch("alpha_research.integrations.model.client.complete_openai_sdk") as sdk:
             with self.assertRaisesRegex(ModelError, "unsupported model provider"):
                 client.complete_json("sample", {})
             sdk.assert_not_called()
@@ -125,7 +126,7 @@ class ModelTransportBoundaryTests(unittest.TestCase):
 
     def test_invalid_cli_json_uses_canonical_model_error(self):
         client = ConfiguredModelClient({"provider": "claude_cli"}, environ={})
-        with patch("alpha_research.integrations.model_cli.LocalCliModelTool.invoke",
+        with patch("alpha_research.integrations.model.providers.cli.LocalCliModelTool.invoke",
                    return_value=("nonsense", None, None, None)):
             with self.assertRaisesRegex(ModelError, "invalid JSON decision"):
                 client.complete_json("sample", {})

@@ -18,9 +18,7 @@ from alpha_research.integrations.brain.guarded_protocol import (
     READONLY_PROBE_COMMANDS,
     guarded_request_allowed,
 )
-from alpha_research.orchestration.research_catalog_protocol import (
-    research_catalog_request_allowed,
-)
+from alpha_research.integrations.brain.catalog_contract import research_catalog_request_allowed
 from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_FAILURE_CODES, CATALOG_FAILURE_STAGES, CATALOG_DRIVER_PHASES,
 )

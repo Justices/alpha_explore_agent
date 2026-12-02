@@ -8,18 +8,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.agents.antigravity import (
+from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError, decode_json_object,
 )
 from alpha_research.agents.configuration import AgentConfigError, RoleRoutingConfig
 from alpha_research.agents.registry import bundled_registry_path, load_registry
 from alpha_research.agents.router import RoleRoutedModelClient
-from alpha_research.integrations.model import DecisionRecorder
-from alpha_research.integrations.model_json import decode_decision
-from alpha_research.orchestration.model_evidence_gateway import (
-    ModelGatewayPermissionError, _digest,
-)
-from alpha_research.orchestration.recovery import _canonical_sha256
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.json import decode_decision
+from alpha_research.orchestration.evidence.gateway import ModelGatewayPermissionError
+from alpha_research.orchestration.evidence.gateway import _digest
+from alpha_research.state.fingerprint import fingerprint_json as _canonical_sha256
 from alpha_research.state.fingerprint import fingerprint_json
 
 

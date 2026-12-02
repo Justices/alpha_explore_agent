@@ -10,10 +10,9 @@ from unittest.mock import patch
 
 from alpha_research import cli
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
-from alpha_research.orchestration.readonly_probe import run_readonly_probe
-from alpha_research.orchestration.platform_read_evidence import (
-    record_platform_read_evidence, inspect_platform_read_evidence,
-)
+from alpha_research.orchestration.evidence.probe import run_readonly_probe
+from alpha_research.orchestration.evidence.platform_read import record_platform_read_evidence
+from alpha_research.orchestration.evidence.platform_read import inspect_platform_read_evidence
 
 
 def platform_options():
@@ -238,7 +237,7 @@ class ReadonlyBrainProbeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "while stopped"):
                 record_platform_read_evidence(td, probe)
             stop.unlink()
-            from alpha_research.orchestration.mock_workspace import marker_path
+            from alpha_research.state.mock_workspace import marker_path
             marker = marker_path(td)
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text("mock")

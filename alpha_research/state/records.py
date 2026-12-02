@@ -252,9 +252,8 @@ class ResearchRecordStore:
         validate_record(kind, record)
         # Record-store enforcement is independent of the CLI mock adapter.
         # A marked workspace can never persist records claiming live origin.
-        from alpha_research.orchestration.mock_workspace import (
-            is_mock_workspace, marker_path,
-        )
+        from alpha_research.state.mock_workspace import is_mock_workspace
+        from alpha_research.state.mock_workspace import marker_path
         state_root = self.root.parent.parent
         marker = marker_path(state_root)
         if marker.exists() or marker.is_symlink():

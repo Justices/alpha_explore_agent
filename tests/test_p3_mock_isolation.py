@@ -6,10 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.mock_workspace import (
-    claim_mock_workspace, inspect_mock_workspace,
-)
-from alpha_research.orchestration.engine import OrchestrationError
+from alpha_research.state.mock_workspace import claim_mock_workspace
+from alpha_research.state.mock_workspace import inspect_mock_workspace
+from alpha_research.errors import ResearchControlError
 from alpha_research.qualification.pool import CandidatePool
 from alpha_research.state.records import ResearchRecordStore, offline_mock_record_scope
 
@@ -47,7 +46,7 @@ class DomainMockIsolationTests(unittest.TestCase):
 
     def test_direct_dispatch_refuses_real_gateway_in_mock_root(self):
         from types import SimpleNamespace
-        from alpha_research.orchestration.dispatch import dispatch
+        from alpha_research.orchestration.execution.dispatch import dispatch
         claim_mock_workspace(self.root)
         class LiveGateway:
             def call(self, *args, **kwargs):
@@ -57,11 +56,11 @@ class DomainMockIsolationTests(unittest.TestCase):
                      self.root, LiveGateway())
 
     def test_runtime_context_refuses_live_objects_in_mock_root(self):
-        from alpha_research.orchestration.runtime_context import CliRuntimeContext
+        from alpha_research.application.runtime_context import CliRuntimeContext
         from alpha_research.state.writer_lock import SingleWriterLock
         claim_mock_workspace(self.root)
         with SingleWriterLock(self.root / "state" / "agent.lock") as lock:
-            with self.assertRaisesRegex(OrchestrationError,
+            with self.assertRaisesRegex(ResearchControlError,
                                         "live CLI runtime forbidden"):
                 CliRuntimeContext.from_active_cli(
                     self.root, {}, object(), object(), object(), lock)
@@ -77,7 +76,7 @@ class DomainMockIsolationTests(unittest.TestCase):
         directory = self.root / "runs" / "real"
         directory.mkdir(parents=True)
         (directory / "batch.json").write_text("{}", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "existing research runs"):
+        with self.assertRaisesRegex(ResearchControlError, "existing research runs"):
             claim_mock_workspace(self.root)
         self.assertFalse((self.root / "state" / "research_v1_1"
                           / "domain_mock_workspace.json").exists())
@@ -86,14 +85,14 @@ class DomainMockIsolationTests(unittest.TestCase):
         directory = self.root / "state" / "research_v1_1" / "candidate"
         directory.mkdir(parents=True)
         (directory / "record.json").write_text("{}", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "domain evidence"):
+        with self.assertRaisesRegex(ResearchControlError, "domain evidence"):
             claim_mock_workspace(self.root)
 
     def test_corrupt_marker_fails_closed(self):
         claim_mock_workspace(self.root)
         marker = self.root / "state" / "research_v1_1" / "domain_mock_workspace.json"
         marker.write_text('{"kind":"other"}', encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "identity differs"):
+        with self.assertRaisesRegex(ResearchControlError, "identity differs"):
             inspect_mock_workspace(self.root)
 
     def test_mock_pool_always_blank_including_unaudited_raw_record(self):

@@ -1,10 +1,9 @@
 """P4.17 research catalog validation: no live BRAIN or model calls."""
 import unittest
 
-from alpha_research.orchestration.research_catalog_protocol import (
-    RESEARCH_CATALOG_READS, inspect_catalog_read_contract,
-    research_catalog_request_allowed,
-)
+from alpha_research.integrations.brain.catalog_contract import RESEARCH_CATALOG_READS
+from alpha_research.integrations.brain.catalog_contract import inspect_catalog_read_contract
+from alpha_research.integrations.brain.catalog_contract import research_catalog_request_allowed
 from alpha_research.orchestration.engine import MainOrchestrator
 
 

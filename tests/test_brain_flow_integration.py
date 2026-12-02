@@ -7,7 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.workflows.regular.agent import ResearchAgent, ResearchError, _validate_test_period
+from alpha_research.workflows.regular.agent import ResearchAgent
+from alpha_research.workflows.regular.agent import ResearchError
+from alpha_research.workflows.regular.settings_validation import _validate_test_period
 from alpha_research.integrations.brain.runtime import PlatformRuntime
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.gates import evaluate_candidate
@@ -206,7 +208,7 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
             expected_pairwise_ids=list(self.correlations["pairwise"]), operator_count=1)
         verdict["correlations"] = deepcopy(self.correlations)
         gate = {"A1": verdict}
-        self.agent._apply_canonical_audit(
+        self.agent.results.audit(
             self.batch, self.prereg, ["A1"], self.readback, gate)
         return gate["A1"]
 

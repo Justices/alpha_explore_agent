@@ -15,7 +15,8 @@ from alpha_research.agents.governance import (
 from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, select_registered_backends,
 )
-from alpha_research.integrations.model import DecisionRecorder, build_model_client
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_client
 from alpha_research.cli import main as research_main
 
 ROOT = Path(__file__).resolve().parent.parent

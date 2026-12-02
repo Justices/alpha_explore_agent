@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.integrations.model import ConfiguredModelClient, DecisionRecorder, ModelError
+from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
 
 
 class OfflineOpenAISDK:
@@ -107,7 +109,7 @@ class TestConfiguredModelClient(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
     def test_role_router_selects_claude_runtime_and_records_identity(self):
-        from alpha_research.integrations.model import build_model_client
+        from alpha_research.application.model_factory import build_model_client
 
         output = {"type": "result", "subtype": "success",
                   "result": '{"classification":"fixture"}',
@@ -146,7 +148,7 @@ class TestConfiguredModelClient(unittest.TestCase):
             self.assertEqual(model.config_for("construct_batch")["provider"], "openai_sdk")
 
     def test_old_router_and_agy_cli_are_not_runtime_entrypoints(self):
-        from alpha_research.integrations.model import build_model_client
+        from alpha_research.application.model_factory import build_model_client
         with self.assertRaisesRegex(ModelError, "provider=role_router"):
             build_model_client({"provider": "router", "backends": {}})
         with self.assertRaisesRegex(ModelError, "provider=role_router"):
@@ -257,7 +259,7 @@ class TestConfiguredModelClient(unittest.TestCase):
         self.assertIn("field constraints", prompt)
 
     def test_batch_audit_is_incremental_and_rebinding_does_not_recopy(self):
-        from alpha_research.integrations.model import build_model_client
+        from alpha_research.application.model_factory import build_model_client
         with tempfile.TemporaryDirectory() as root:
             config = json.loads((Path(__file__).resolve().parent.parent /
                                  "config.mock.example.json").read_text(encoding="utf-8"))["model"]
@@ -270,7 +272,7 @@ class TestConfiguredModelClient(unittest.TestCase):
                 (batch / "model_call_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(len(first_manifest["calls"]), 1)
             self.assertTrue(first_manifest["calls"][0]["response_sha256"])
-            with patch("alpha_research.integrations.model_journal.shutil.copy2",
+            with patch("alpha_research.integrations.model.journal.shutil.copy2",
                        side_effect=AssertionError("old model audit copied twice")):
                 recorder.bind_batch(batch)
             recorder.complete_json("attribute_results", {"round_index": 0})
@@ -285,7 +287,7 @@ class TestConfiguredModelClient(unittest.TestCase):
             self.assertEqual(len({row["call_id"] for row in events}), 2)
 
     def test_corrupted_model_manifest_blocks_reexecution(self):
-        from alpha_research.integrations.model import build_model_client
+        from alpha_research.application.model_factory import build_model_client
         with tempfile.TemporaryDirectory() as root:
             config = json.loads((Path(__file__).resolve().parent.parent /
                                  "config.mock.example.json").read_text(encoding="utf-8"))["model"]
@@ -305,7 +307,7 @@ class TestConfiguredModelClient(unittest.TestCase):
                                       .glob("*.record.json"))), 1)
 
     def test_missing_previous_model_response_blocks_automatic_retry(self):
-        from alpha_research.integrations.model import build_model_client
+        from alpha_research.application.model_factory import build_model_client
         with tempfile.TemporaryDirectory() as root:
             config = json.loads((Path(__file__).resolve().parent.parent /
                                  "config.mock.example.json").read_text(encoding="utf-8"))["model"]

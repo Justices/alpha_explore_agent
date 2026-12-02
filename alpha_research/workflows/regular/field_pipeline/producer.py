@@ -1,4 +1,5 @@
 """ResearchProducer and publication lifecycle responsibilities for the streaming Regular field pipeline."""
+import hashlib
 from queue import Queue, Empty, Full
 from threading import Event, Thread
 from alpha_research.state.store import atomic_write_json, read_json

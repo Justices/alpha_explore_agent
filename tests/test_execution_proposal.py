@@ -4,10 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.execution_proposal import (
-    build_execution_proposal, persist_execution_proposal, inspect_execution_proposal,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.contracts.proposal import build_execution_proposal
+from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
+from alpha_research.orchestration.contracts.proposal import inspect_execution_proposal
 from alpha_research.state.store import atomic_write_json
 
 
@@ -44,16 +45,16 @@ class ExecutionProposalTests(unittest.TestCase):
             changed = copy.deepcopy(record)
             changed["proposal"]["allow_brain_simulation"] = True
             atomic_write_json(path, changed)
-            with self.assertRaisesRegex(OrchestrationError, "fingerprint"):
+            with self.assertRaisesRegex(ResearchControlError, "fingerprint"):
                 inspect_execution_proposal(runner, task["task_id"])
-            with self.assertRaisesRegex(OrchestrationError, "changed"):
+            with self.assertRaisesRegex(ResearchControlError, "changed"):
                 persist_execution_proposal(runner, task["task_id"])
             atomic_write_json(path, record)
             task_file = runner._path(task["task_id"])
             bad_task = runner.load(task["task_id"])
             bad_task["request"]["objective"] = "changed"
             atomic_write_json(task_file, bad_task)
-            with self.assertRaises(OrchestrationError):
+            with self.assertRaises(ResearchControlError):
                 inspect_execution_proposal(runner, task["task_id"])
 
     def test_non_created_task_and_budget_not_admitted(self):
@@ -62,19 +63,19 @@ class ExecutionProposalTests(unittest.TestCase):
             task = runner.create("regular", {"objective": "blocked"})
             bad = copy.deepcopy(task)
             bad["status"] = "RUNNING"
-            with self.assertRaisesRegex(OrchestrationError, "unstarted"):
+            with self.assertRaisesRegex(ResearchControlError, "unstarted"):
                 build_execution_proposal(bad)
             bad = copy.deepcopy(task)
             bad["budget"]["limit"] = 2
-            with self.assertRaisesRegex(OrchestrationError, "one-batch"):
+            with self.assertRaisesRegex(ResearchControlError, "one-batch"):
                 build_execution_proposal(bad)
             bad = copy.deepcopy(task)
             bad["request"]["max_batches"] = True
-            with self.assertRaises(OrchestrationError):
+            with self.assertRaises(ResearchControlError):
                 build_execution_proposal(bad)
             bad = copy.deepcopy(task)
             bad["recovery_target"] = {"kind": "simulation_intent"}
-            with self.assertRaisesRegex(OrchestrationError, "recovery state"):
+            with self.assertRaisesRegex(ResearchControlError, "recovery state"):
                 build_execution_proposal(bad)
 
 

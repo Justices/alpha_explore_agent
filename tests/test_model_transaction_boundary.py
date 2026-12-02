@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.integrations.model import DecisionRecorder, ModelError
-from alpha_research.integrations import model_journal
+from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model import journal as model_journal
 
 
 POLICY = {"max_calls": 5, "max_reported_tokens": 1000, "failover": "manual"}

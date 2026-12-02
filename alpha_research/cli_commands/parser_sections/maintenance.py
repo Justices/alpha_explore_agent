@@ -1,4 +1,5 @@
 """Status, execution trace and maintenance command argument definitions."""
+import argparse
 
 def register_maintenance_commands(sub):
     trace = sub.add_parser(

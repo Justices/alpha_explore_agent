@@ -15,7 +15,7 @@ from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.state.store import atomic_write_json
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
 
 class ScriptedModel:
@@ -1346,7 +1346,7 @@ class TestResearchAgent(unittest.TestCase):
         corrected = {**plan, "probes": [{**probe, "expression": "signal_a != 0 ? 1 : 0"}]}
         self.model.decisions["plan_probes"] = [plan, corrected]
         agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        with patch("alpha_research.workflows.regular.agent.execution.write_progress") as progress:
+        with patch("alpha_research.workflows.regular.agent.execution.once.write_progress") as progress:
             result = agent.run_once("diagnostic expression correction", dataset_id="risk60")
         feedback = self.model.contexts["plan_probes"]["validation_feedback"]
         self.assertEqual(feedback, {"probe_number": 1, "error_codes": ["E_FIELD_DIFF_RATIO"]})
@@ -1719,7 +1719,7 @@ class TestResearchAgent(unittest.TestCase):
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
         self.gateway.ra_by_alpha["A1"] = "FAIL"
 
-        agent._refresh_retained_contenders(case["contenders"], [], case["scope"], 0.7,
+        agent.results.refresh_retained(case["contenders"], [], case["scope"], 0.7,
                                            Path(result["batch_dir"]))
 
         self.assertTrue(case["contenders"]["A1"]["ra_rejected"])

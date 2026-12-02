@@ -8,12 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.domain_mock import (
-    build_domain_mock_adapter, mock_domain_boundary,
-)
+from alpha_research.orchestration.execution.mock import build_domain_mock_adapter
+from alpha_research.orchestration.execution.mock import mock_domain_boundary
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.execution_trace import inspect_execution_trace
-from alpha_research.orchestration.execution_trace import inspect_execution_trace
+from alpha_research.orchestration.evidence.trace import inspect_execution_trace
 
 
 class RegularMultiDatasetOrchestrationTests(unittest.TestCase):

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime, WorldQuantClient
+from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime, BrainHttpClient
 from alpha_research.workflows.regular.agent import ResearchAgent
 from alpha_research.simulation.cache import BacktestCache
 from alpha_research.config import DEFAULT_CONFIG
@@ -1151,7 +1151,7 @@ class TestIndependentRuntime(unittest.TestCase):
         agent = ResearchAgent.__new__(ResearchAgent)
         agent.gateway, agent.config = Gateway(), DEFAULT_CONFIG
         gate = {"A1": verdict}
-        agent._apply_canonical_audit(batch, prereg, ["A1"], readback, gate,
+        agent.results.audit(batch, prereg, ["A1"], readback, gate,
                                      contender_ids=["A1"])
         self.assertEqual(gate["A1"]["status"], "CANDIDATE", gate["A1"])
         self.assertTrue(gate["A1"]["canonical_audit"]["evidence_complete"])
@@ -1358,7 +1358,7 @@ class TestSessionBehavior(unittest.TestCase):
                 return Response({}, status=401 if len(self.methods) == 1 else 200)
 
         session = Session()
-        client = WorldQuantClient(
+        client = BrainHttpClient(
             session, credentials={"username": "fixture-user", "password": "fixture-password"})
         self.assertEqual(client.request("GET", "/data-sets").status_code, 200)
         self.assertEqual(session.methods, ["GET", "GET"])
@@ -1382,7 +1382,7 @@ class TestSessionBehavior(unittest.TestCase):
             os.environ["BRAIN_CREDENTIALS_FILE"] = str(path)
             try:
                 session = Session()
-                client = WorldQuantClient(session)
+                client = BrainHttpClient(session)
                 response = client.request("POST", "/simulations", json={})
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(len(session.requests), 1)

@@ -1,7 +1,7 @@
 """Rule-source resolution and deterministic rule injection responsibilities for KnowledgeService."""
 from pathlib import Path
 from alpha_research.state.paths import expand_path
-from alpha_research.knowledge.common import KnowledgeError, RULE_MAP, _sha256, _document_date, _heading_sections
+from alpha_research.knowledge.common import KnowledgeError, RULE_MAP, SCOPE_RULE_MAP, _sha256, _document_date, _heading_sections
 
 
 class KnowledgeRulesMixin:

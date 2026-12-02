@@ -12,11 +12,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.local_regular_pilot import (
-    _SinglePostGateway, _assert_single_regular, LocalRegularPilotAdapter,
-)
-from alpha_research.orchestration.runtime_context import CliRuntimeContext
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.pilot import _SinglePostGateway
+from alpha_research.orchestration.execution.pilot import _assert_single_regular
+from alpha_research.orchestration.execution.pilot import LocalRegularPilotAdapter
+from alpha_research.application.runtime_context import CliRuntimeContext
 from alpha_research.state.store import atomic_write_json
 
 
@@ -63,13 +64,13 @@ class TestLocalRegularPilot(unittest.TestCase):
         }
         self.task = self.runner.create("regular", self.request)
         proposal_patch = patch(
-            "alpha_research.orchestration.local_regular_pilot.inspect_execution_proposal",
+            "alpha_research.orchestration.execution.pilot.inspect_execution_proposal",
             return_value={"proposal_sha256": "a" * 64})
         identity_patch = patch(
-            "alpha_research.orchestration.local_regular_pilot.inspect_execution_identity",
+            "alpha_research.orchestration.execution.pilot.inspect_execution_identity",
             return_value={"identity_sha256": "b" * 64})
         model_patch = patch(
-            "alpha_research.orchestration.local_regular_pilot.assert_live_model_routes")
+            "alpha_research.orchestration.execution.pilot.assert_live_model_routes")
         for p in (proposal_patch, identity_patch, model_patch):
             p.start()
             self.addCleanup(p.stop)
@@ -106,7 +107,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                      "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
             }
 
-        with patch("alpha_research.orchestration.dispatch.run_regular_campaign",
+        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                    side_effect=domain):
             done = self.runner.execute(self.task["task_id"])
         self.assertEqual(done["status"], "COMPLETED")
@@ -136,7 +137,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                 "status": "unresolved", "completed": [],
                 "unresolved": [{"reason": "platform_fields_unavailable"}],
             }
-        with patch("alpha_research.orchestration.dispatch.run_regular_campaign",
+        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                    side_effect=no_work) as domain:
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(domain.call_count, 1)
@@ -146,7 +147,7 @@ class TestLocalRegularPilot(unittest.TestCase):
             "limit": 1, "reserved": 1, "used": 0})
         self.assertIsNone(blocked["result"])
         self.assertEqual(self.gateway.calls, [])
-        with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+        with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
             self.runner.resume(self.task["task_id"])
 
     def test_one_simulation_without_intent_provenance_never_completes(self):
@@ -159,7 +160,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                     {"alpha_ids": ["A1"],
                      "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
             }
-        with patch("alpha_research.orchestration.dispatch.run_regular_campaign",
+        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                    side_effect=broken_domain):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -174,10 +175,10 @@ class TestLocalRegularPilot(unittest.TestCase):
             gateway.call("simulate_batch", label="production",
                          variants=[{"name": "a", "expression": "rank(close)"}])
             raise TimeoutError("synthetic uncertain provider ACK")
-        with patch("alpha_research.orchestration.dispatch.run_regular_campaign",
+        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                    side_effect=uncertain) as function:
             blocked = self.runner.execute(self.task["task_id"])
-            with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+            with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 self.runner.resume(self.task["task_id"])
         self.assertEqual(function.call_count, 1)
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -196,7 +197,7 @@ class TestLocalRegularPilot(unittest.TestCase):
             for _ in range(2):
                 gateway.call("simulate_batch", label="production",
                              variants=[{"name": "a", "expression": "rank(close)"}])
-        with patch("alpha_research.orchestration.dispatch.run_regular_campaign",
+        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                    side_effect=repeated):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -208,10 +209,10 @@ class TestLocalRegularPilot(unittest.TestCase):
         for command in ("simulate_super", "submit_alpha", "tag_alpha",
                         "simulate_canary_once", "set_alpha_properties"):
             with self.subTest(command=command):
-                with self.assertRaisesRegex(OrchestrationError, "forbids"):
+                with self.assertRaisesRegex(ResearchControlError, "forbids"):
                     bounded.call(command)
         for variants in ([], [{}] * 9, {}, None):
-            with self.assertRaisesRegex(OrchestrationError, "1-8"):
+            with self.assertRaisesRegex(ResearchControlError, "1-8"):
                 bounded.call("simulate_batch", label="production",
                              variants=variants)
         self.assertEqual(self.gateway.calls, [])
@@ -229,30 +230,30 @@ class TestLocalRegularPilot(unittest.TestCase):
             with self.subTest(name=name):
                 changed = deepcopy(self.task)
                 changed["request"] = {**self.request, **mutation}
-                with self.assertRaises(OrchestrationError):
+                with self.assertRaises(ResearchControlError):
                     _assert_single_regular(changed)
         changed = deepcopy(self.task)
         changed["status"] = "RUNNING"
-        with self.assertRaisesRegex(OrchestrationError, "fresh"):
+        with self.assertRaisesRegex(ResearchControlError, "fresh"):
             _assert_single_regular(changed)
         self.assertEqual(self.gateway.calls, [])
 
     def test_existing_campaign_or_mock_marker_refuses_before_dispatch(self):
-        from alpha_research.workflows.regular.campaign import _key
+        from alpha_research.workflows.regular.campaign.contracts import _key
         campaign = {**self.request, "category": None,
                     "batch_budget": "per_dataset"}
         id_ = _key(campaign)
         dest = self.root / "state" / "research_v1_1" / "campaign_runs" / (id_ + ".json")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text("{}", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "already exists"):
+        with self.assertRaisesRegex(ResearchControlError, "already exists"):
             self._make_adapter()
         dest.unlink()
-        from alpha_research.orchestration.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import marker_path
         marker = marker_path(self.root)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("{}", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "mock workspace"):
+        with self.assertRaisesRegex(ResearchControlError, "mock workspace"):
             self._make_adapter()
 
     def test_cli_denies_without_explicit_both_flags_before_any_live_io(self):
@@ -269,7 +270,7 @@ class TestLocalRegularPilot(unittest.TestCase):
     def test_cli_requires_saved_review_for_a_blocked_pilot_before_live_setup(self):
         from alpha_research.cli import main
         self._make_adapter()
-        with patch("alpha_research.orchestration.dispatch.run_regular_campaign",
+        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
                    return_value={"status": "partial"}):
             task = self.runner.execute(self.task["task_id"])
         self.assertEqual(task["status"], "BLOCKED")

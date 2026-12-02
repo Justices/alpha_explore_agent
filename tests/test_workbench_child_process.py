@@ -1,3 +1,4 @@
+from workbench.api.requests import read_status
 """Offline regression for Windows-style mixed encoding on child pipes."""
 import json
 import os
@@ -10,7 +11,6 @@ from unittest.mock import patch
 
 from alpha_research.state.launch_lifecycle import LAUNCH_ID_ENV, LAUNCH_ROOT_ENV
 from workbench.process.child import StatusReadError, agent_env, read_agent_status
-from workbench import serve
 from workbench.tasks.manager import ResearchTaskManager
 
 
@@ -75,7 +75,7 @@ class StatusTransportTests(unittest.TestCase):
             (workspace.parent / "task.json").write_text(json.dumps({"task_id": task}), encoding="utf-8")
             with patch("workbench.process.child.subprocess.run",
                        return_value=subprocess.CompletedProcess([], 0, output, b"")):
-                self.assertEqual(serve.read_status([]), payload)
+                self.assertEqual(read_status([]), payload)
                 self.assertEqual(manager.status(task), payload)
 
 

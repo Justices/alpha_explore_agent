@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.expressions.validator import regular_operator_names, validate
-from alpha_research.state.store import atomic_write_json, file_sha256
+from alpha_research.state.store import StopSignals, atomic_write_json, file_sha256
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
 
 DATASET = "analyst10"

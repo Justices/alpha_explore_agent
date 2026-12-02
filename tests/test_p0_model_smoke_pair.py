@@ -10,12 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.integrations.model import ConfiguredModelClient
+from alpha_research.integrations.model.client import ConfiguredModelClient
 from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, load_role_profile,
     select_registered_backends,
 )
-from alpha_research.agents.probe import run_model_probe
+from alpha_research.application.model_probe import run_model_probe
 
 
 class ModelSmokePairTests(unittest.TestCase):
@@ -168,7 +168,7 @@ class ModelSmokePairTests(unittest.TestCase):
                 return {"ready": True, "contract": "model_probe_v1"}
 
         client = OfflineClient()
-        with patch("alpha_research.agents.probe.build_model_client",
+        with patch("alpha_research.application.model_probe.build_model_client",
                    side_effect=AssertionError("real client must not be built")):
             report = run_model_probe(
                 effective, self.root, role="research_lead",

@@ -5,14 +5,14 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from alpha_research.agents.antigravity import AntigravityModelClient
+from alpha_research.integrations.model.providers.antigravity import AntigravityModelClient
 from alpha_research.agents.configuration import (
     AgentConfigError, RoleRoutingConfig, backend_kind,
 )
-from alpha_research.integrations.model import ConfiguredModelClient
-from alpha_research.integrations.model_prompts import (
-    KNOWLEDGE_POLICY, TASK_INSTRUCTIONS, instruction_for,
-)
+from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
+from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
+from alpha_research.integrations.model.prompts import instruction_for
 from alpha_research.agents.registry import bundled_profile_path
 
 

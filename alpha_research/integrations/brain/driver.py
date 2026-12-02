@@ -15,9 +15,7 @@ from alpha_research.integrations.brain.guarded_protocol import (
     READONLY_PROBE_COMMANDS,
     guarded_request_allowed,
 )  # noqa: E402
-from alpha_research.orchestration.research_catalog_protocol import (
-    research_catalog_request_allowed,
-)  # noqa: E402
+from alpha_research.integrations.brain.catalog_contract import research_catalog_request_allowed
 from alpha_research.integrations.brain.catalog_error_codes import (
     classify_catalog_failure, catalog_failure_stage, catalog_exception_kind,
     safe_catalog_error_source,
@@ -33,27 +31,6 @@ def research_catalog_frame_allowed(request, scope, *, source_alpha_id=None):
         {k: v for k, v in request.items() if k != "cmd"},
         scope, source_alpha_id=source_alpha_id,
     )
-
-
-def inspect_research_catalog_evidence_frame(
-        orchestrator, task_id, model_config, governance_policy,
-        receipt, operator_trust, global_ack, consumer_trust,
-        ledger_readback, ledger_trust, driver_evidence,
-        driver_trust, frame, *, now=None):
-    """P5.2 driver-side signed evidence and read-frame audit, never dispatch.
-
-    Keep this check in the driver module so an external Gateway caller cannot
-    substitute an unchecked boolean. Real research startup still
-    refuses before credentials; future transport must recheck here.
-    """
-    from alpha_research.orchestration.research_driver_read_gate import (
-        inspect_evidence_bound_driver_frame,
-    )
-    return inspect_evidence_bound_driver_frame(
-        orchestrator, task_id, model_config, governance_policy,
-        receipt, operator_trust, global_ack, consumer_trust,
-        ledger_readback, ledger_trust, driver_evidence,
-        driver_trust, frame, now=now)
 
 
 def write(payload):

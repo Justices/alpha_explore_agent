@@ -9,7 +9,7 @@ from alpha_research.workflows.regular.field_pipeline.queue import ExpressionQueu
 from alpha_research.workflows.regular.field_pipeline.consumer import SimulationConsumerMixin
 
 
-class ResearchProducer(
+class StreamingFieldPipeline(
         ResearchProducerMixin, ExpressionQueueMixin, SimulationConsumerMixin):
     def __init__(self, agent, batch_dir, context):
         self.agent = agent
@@ -29,6 +29,5 @@ class ResearchProducer(
     
 
 
-StreamingFieldPipeline = ResearchProducer
 
-__all__ = ["ResearchProducer", "StreamingFieldPipeline", "research_slots"]
+__all__ = ["StreamingFieldPipeline", "research_slots"]

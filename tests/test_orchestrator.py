@@ -8,10 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from alpha_research.orchestration.engine import (
-    MainOrchestrator, OrchestrationError, STEPS,
-)
-from alpha_research.orchestration.offline_adapter import OfflineResearchAdapter
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator, STEPS
+from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 
 
 def fixtures(workflow):
@@ -62,10 +61,10 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["budget"]["reserved"], 1)
         self.assertEqual(adapter.calls, ["validate", "execute"])
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(adapter.calls, ["validate", "execute"])
-        with self.assertRaisesRegex(OrchestrationError, "receipt"):
+        with self.assertRaisesRegex(ResearchControlError, "receipt"):
             runner.reconcile(task["task_id"], "execute", {"receipt": "unverified"})
         self.assertEqual(adapter.calls, ["validate", "execute"])
 
@@ -76,9 +75,9 @@ class OrchestrationTests(unittest.TestCase):
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["budget"]["used"], 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
-        with self.assertRaisesRegex(OrchestrationError, "receipt"):
+        with self.assertRaisesRegex(ResearchControlError, "receipt"):
             runner.reconcile(task["task_id"], "qualify", {"status": "EVIDENCE_PENDING"})
         self.assertEqual(runner.load(task["task_id"])["status"], "BLOCKED")
 
@@ -90,7 +89,7 @@ class OrchestrationTests(unittest.TestCase):
     def test_no_adapter_never_runs(self):
         runner = MainOrchestrator(self.root)
         task = runner.create("super", {"objective": "no live access"})
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.execute(task["task_id"])
         self.assertEqual(runner.load(task["task_id"])["status"], "CREATED")
 
@@ -101,7 +100,7 @@ class OrchestrationTests(unittest.TestCase):
         data = json.loads(path.read_text(encoding="utf-8"))
         data["request"]["objective"] = "tampered"
         path.write_text(json.dumps(data), encoding="utf-8")
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.load(task["task_id"])
 
     def test_recovery_receipt_cannot_read_journal_outside_state_root(self):
@@ -126,7 +125,7 @@ class OrchestrationTests(unittest.TestCase):
                 return original_read(path, *args, **kwargs)
 
             with patch.object(Path, "read_text", deny_external_read):
-                with self.assertRaisesRegex(OrchestrationError, "recovery root"):
+                with self.assertRaisesRegex(ResearchControlError, "recovery root"):
                     runner.reconcile(task_id, "execute", {},
                                      receipt_ref=str(receipt_path),
                                      receipt_sha256=digest)
@@ -145,7 +144,7 @@ class OrchestrationTests(unittest.TestCase):
                 receipt_path.write_text(
                     json.dumps({"recovery_journal_ref": invalid}), encoding="utf-8")
                 digest = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
-                with self.assertRaisesRegex(OrchestrationError, "reference is invalid"):
+                with self.assertRaisesRegex(ResearchControlError, "reference is invalid"):
                     runner.reconcile(task_id, "execute", {},
                                      receipt_ref=str(receipt_path),
                                      receipt_sha256=digest)
@@ -153,9 +152,9 @@ class OrchestrationTests(unittest.TestCase):
 
     def test_invalid_workflow_and_missing_source(self):
         runner = MainOrchestrator(self.root)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.create("other", {"objective": "x"})
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.create("optimization", {"objective": "x"})
 
 

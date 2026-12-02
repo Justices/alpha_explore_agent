@@ -26,7 +26,7 @@ class PreparedMockCliTests(unittest.TestCase):
                     side_effect=AssertionError("external Gateway is forbidden")),
               patch("alpha_research.cli.build_model_client",
                     side_effect=AssertionError("provider model is forbidden")),
-              patch("alpha_research.orchestration.dispatch.dispatch",
+              patch("alpha_research.orchestration.execution.dispatch.dispatch",
                     side_effect=AssertionError("domain dispatch is forbidden")),
               redirect_stdout(out), redirect_stderr(err)):
             status = main(args)
@@ -73,7 +73,7 @@ class PreparedMockCliTests(unittest.TestCase):
         status, _, error = self.call(
             self.args + ["orchestration-run", task_id, "--mode", "mock"])
         self.assertEqual(status, 2)
-        self.assertIn("OrchestrationError", error)
+        self.assertIn("ResearchControlError", error)
         self.assertEqual(MainOrchestrator(self.root).load(task_id)["budget"]["used"], 1)
 
     def test_user_policy_override_is_normalized_before_prepared_run(self):

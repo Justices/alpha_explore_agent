@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from alpha_research.agents.registry import bundled_registry_path
-from alpha_research.orchestration.runtime_config import prepare_registered_model_runtime
+from alpha_research.application.model_setup import prepare_registered_model_runtime
 
 POLICY = {"max_calls": 5, "max_reported_tokens": 1000, "failover": "manual"}
 ROLES = {"research_lead": "deepseek", "research_executor": "deepseek"}

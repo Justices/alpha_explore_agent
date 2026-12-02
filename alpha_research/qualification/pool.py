@@ -69,9 +69,8 @@ class CandidatePool:
     def build_index(self, current_policy_sha256=None):
         # A marked mock workspace has NO live pool, including if raw files
         # were copied there without provenance or escaped the write API.
-        from alpha_research.orchestration.mock_workspace import (
-            marker_path, inspect_mock_workspace,
-        )
+        from alpha_research.state.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import inspect_mock_workspace
         state_root = self.store.root.parent.parent
         marker = marker_path(state_root)
         if marker.exists() or marker.is_symlink():
@@ -169,9 +168,8 @@ class CandidatePool:
         Exact evidence and policy digests are mandatory. Callers must obtain
         current evidence independently and MUST NOT use this to skip RA/PC/SC.
         """
-        from alpha_research.orchestration.mock_workspace import (
-            marker_path, inspect_mock_workspace,
-        )
+        from alpha_research.state.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import inspect_mock_workspace
         state_root = self.store.root.parent.parent
         marker = marker_path(state_root)
         if marker.exists() or marker.is_symlink():

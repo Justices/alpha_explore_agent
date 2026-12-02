@@ -16,8 +16,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 from alpha_research.state.records import ResearchRecordStore
 
 
@@ -186,7 +187,7 @@ class FullMockWorkflowTests(unittest.TestCase):
         self.assertEqual(result["steps"]["execute"], "RUNNING")
         self.assertEqual(result["budget"]["reserved"], 1)
         self.assertEqual(gateway.calls.count("simulate_super"), 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(gateway.calls.count("simulate_super"), 1)
         self.assertNotIn("submit_alpha", gateway.calls)

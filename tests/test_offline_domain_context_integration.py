@@ -6,8 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
 
 class FakeGateway:
@@ -73,7 +74,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                     targets.append(target.resolve())
                     return outputs[workflow]
 
-                with patch("alpha_research.orchestration.dispatch." + func,
+                with patch("alpha_research.orchestration.execution.dispatch." + func,
                            side_effect=fake_domain):
                     done = runner.execute(task["task_id"])
                 self.assertEqual(done["status"], "COMPLETED")
@@ -103,7 +104,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                 ctx["bind_recovery_target"]("simulation_intent", intent_path)
                 raise RuntimeError("synthetic unknown provider outcome")
 
-            with patch("alpha_research.orchestration.dispatch.run_super_research",
+            with patch("alpha_research.orchestration.execution.dispatch.run_super_research",
                        side_effect=mock_super):
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")
@@ -111,7 +112,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
             self.assertEqual(blocked["budget"]["used"], 0)
             self.assertEqual(blocked["research_identity"]["research_id"], "super:" + "b" * 32)
             self.assertEqual(blocked["recovery_target"]["ref"], str(intent_path.resolve()))
-            with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+            with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 runner.resume(task["task_id"])
             self.assertEqual(len(invoked), 1)
 

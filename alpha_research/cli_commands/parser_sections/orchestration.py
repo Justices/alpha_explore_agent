@@ -196,7 +196,7 @@ def register_orchestration_commands(sub, path_argument):
         help="integrated read-only production release checklist; NEVER authorize")
     release_gate.add_argument("task_id")
     p12_audit = sub.add_parser(
-        "orchestration-p12-admission-audit",
+        "orchestration-production-admission-audit",
         help="final read-only P9-P12 production admission audit; NEVER authorize or dispatch")
     p12_audit.add_argument("task_id")
     p12_audit.add_argument("--platform-read-evidence-id")

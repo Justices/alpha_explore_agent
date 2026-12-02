@@ -1,7 +1,7 @@
 """Explicit, minimal BRAIN GET-only recordset observation for one pinned Canary.
 
 No simulation, correlation, tag, submission or model operation is reachable.
-Authentication is handled by WorldQuantClient and may POST /authentication;
+Authentication is handled by BrainHttpClient and may POST /authentication;
 all subsequent platform requests in this module are exact allowlisted GETs.
 This evidence describes Alpha-level recordsets, NOT raw analyst DataField
 availability or per-instrument portfolio weights.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from alpha_research.workflows.regular.canary.service import CanaryError, EXPRESSION, SCOPE, _canary_path, _read
 from alpha_research.workflows.regular.canary.field_decision import decide_fields_canary
-from alpha_research.integrations.brain.runtime import WorldQuantClient
+from alpha_research.integrations.brain.runtime import BrainHttpClient
 from alpha_research.state.store import atomic_write_json, file_sha256
 
 RECORDSETS = ("coverage", "coverage-by-sector", "turnover",
@@ -110,7 +110,7 @@ def observe_canary_recordsets(root, plan_id, *, client=None, snapshot_root=None)
 
     owns_client = client is None
     if client is None:
-        client = WorldQuantClient()
+        client = BrainHttpClient()
     try:
         alpha_read = _get(client, "/alphas/" + alpha_id)
         if alpha_read["status"] != "AVAILABLE":

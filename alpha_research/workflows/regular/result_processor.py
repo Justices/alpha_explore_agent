@@ -381,7 +381,7 @@ class ResultProcessor:
                             verdict["status"] = "REVIEW_PENDING"
                             verdict["pending"].append("candidate_review")
                     gate = {alpha_id: verdict}
-                    self.agent._apply_canonical_audit(
+                    self.agent.results.audit(
                         prior_dir, prereg, [alpha_id], {alpha_id: readback}, gate,
                         contender_ids=[alpha_id, *other_ids],
                         audit_id=f"{Path(batch_dir).name}_{alpha_id}", error_dir=batch_dir)

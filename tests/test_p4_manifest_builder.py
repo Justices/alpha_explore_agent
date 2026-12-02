@@ -9,11 +9,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.manifest_builder import (
-    inspect_generated_manifest, read_generated_manifest,
-    record_agent_generated_manifest, make_agent_preparation_handoff,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.evidence.manifest import inspect_generated_manifest
+from alpha_research.orchestration.evidence.manifest import read_generated_manifest
+from alpha_research.orchestration.evidence.manifest import record_agent_generated_manifest
+from alpha_research.orchestration.evidence.manifest import make_agent_preparation_handoff
 from alpha_research.state.fingerprint import fingerprint_json
 
 
@@ -70,7 +71,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
                                             self.candidate), result)
         changed = {**self.candidate, "request": {
             **self.candidate["request"], "selection": "rank(different)"}}
-        with self.assertRaisesRegex(OrchestrationError, "already pinned"):
+        with self.assertRaisesRegex(ResearchControlError, "already pinned"):
             record_agent_generated_manifest(self.runner, self.id, changed)
         self.assertEqual(read_generated_manifest(self.runner, self.id), manifest)
 
@@ -78,17 +79,17 @@ class AgentManifestBuilderTests(unittest.TestCase):
         before = sorted(str(p) for p in self.root.rglob("*"))
         wrong = {**self.candidate, "settings": {
             **self.candidate["settings"], "region": "CHN"}}
-        with self.assertRaisesRegex(OrchestrationError, "not pinned"):
+        with self.assertRaisesRegex(ResearchControlError, "not pinned"):
             record_agent_generated_manifest(self.runner, self.id, wrong)
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
         missing = {**self.candidate, "request": {"selection": "rank(x)"}}
-        with self.assertRaisesRegex(OrchestrationError, "missing combo"):
+        with self.assertRaisesRegex(ResearchControlError, "missing combo"):
             record_agent_generated_manifest(self.runner, self.id, missing)
         record_agent_generated_manifest(self.runner, self.id, self.candidate)
         altered = json.loads(self.path.read_text(encoding="utf-8"))
         altered["manifest"]["settings"]["universe"] = "TOP500"
         self.path.write_text(json.dumps(altered), encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "digest drift"):
+        with self.assertRaisesRegex(ResearchControlError, "digest drift"):
             read_generated_manifest(self.runner, self.id)
 
     def test_competing_writers_are_fail_closed_and_one_manifest_is_saved(self):
@@ -96,7 +97,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
             try:
                 return record_agent_generated_manifest(
                     self.runner, self.id, self.candidate)["status"]
-            except OrchestrationError as exc:
+            except ResearchControlError as exc:
                 self.assertIn("another agent is publishing", str(exc))
                 return "LOCKED_OUT"
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -115,24 +116,22 @@ class AgentManifestBuilderTests(unittest.TestCase):
         task["status"] = "COMPLETED"
         from alpha_research.state.store import atomic_write_json
         atomic_write_json(self.runner._path(self.id), task)
-        with self.assertRaisesRegex(OrchestrationError, "fresh"):
+        with self.assertRaisesRegex(ResearchControlError, "fresh"):
             record_agent_generated_manifest(self.runner, self.id, self.candidate)
 
     def test_super_agent_pipeline_stops_before_post_and_generates_manifest(self):
         from copy import deepcopy
         from alpha_research.config import DEFAULT_CONFIG
-        from alpha_research.orchestration.domain_mock import (
-            DomainMockGateway, DomainMockModel, mock_domain_boundary,
-        )
+        from alpha_research.orchestration.execution.mock import DomainMockGateway
+        from alpha_research.orchestration.execution.mock import DomainMockModel
+        from alpha_research.orchestration.execution.mock import mock_domain_boundary
         from alpha_research.workflows.super_alpha.workflow import run_super_research
         gateway = DomainMockGateway("USA")
         cfg = deepcopy(DEFAULT_CONFIG)
         cfg["scope"]["region"] = "USA"
         cfg["scope"]["delay"] = 1
         cfg["scope"]["universe"] = "TOP3000"
-        from alpha_research.orchestration.mock_workspace import (
-            claim_mock_workspace,
-        )
+        from alpha_research.state.mock_workspace import claim_mock_workspace
         claim_mock_workspace(self.root)
         with mock_domain_boundary("USA"):
             result = run_super_research(
@@ -154,9 +153,9 @@ class AgentManifestBuilderTests(unittest.TestCase):
     def test_optimization_pipeline_stops_before_post_and_pins_source(self):
         from copy import deepcopy
         from alpha_research.config import DEFAULT_CONFIG
-        from alpha_research.orchestration.domain_mock import (
-            DomainMockGateway, DomainMockModel, mock_domain_boundary,
-        )
+        from alpha_research.orchestration.execution.mock import DomainMockGateway
+        from alpha_research.orchestration.execution.mock import DomainMockModel
+        from alpha_research.orchestration.execution.mock import mock_domain_boundary
         from alpha_research.workflows.optimization.workflow import run_optimization
         task = self.runner.create(
             "optimization", {
@@ -168,9 +167,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         cfg["scope"]["delay"] = 1
         cfg["scope"]["universe"] = "TOP3000"
         gw = DomainMockGateway("USA", "SOURCE")
-        from alpha_research.orchestration.mock_workspace import (
-            claim_mock_workspace,
-        )
+        from alpha_research.state.mock_workspace import claim_mock_workspace
         claim_mock_workspace(self.root)
         with mock_domain_boundary("USA"):
             result = run_optimization(
@@ -225,9 +222,7 @@ class AutoManifestCliTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["status"], "AWAITING_RESEARCH_OUTPUT")
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
-        from alpha_research.orchestration.manifest_builder import (
-            record_agent_generated_manifest,
-        )
+        from alpha_research.orchestration.evidence.manifest import record_agent_generated_manifest
         record_agent_generated_manifest(
             MainOrchestrator(self.root), task_id, {
                 "run_id": "e" * 32, "batch_id": "agent_batch",

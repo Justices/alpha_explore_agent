@@ -5,11 +5,12 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.production_adapter import ProductionWorkflowAdapter
-from alpha_research.orchestration.workflow_contract import (
-    command_and_args, project_existing_qualification, validate_workflow_request,
-)
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.execution.production import ProductionWorkflowAdapter
+from alpha_research.orchestration.contracts.workflow import command_and_args
+from alpha_research.orchestration.contracts.workflow import project_existing_qualification
+from alpha_research.orchestration.contracts.workflow import validate_workflow_request
 
 
 class ProductionAdapterContractTests(unittest.TestCase):
@@ -29,11 +30,11 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 self.assertEqual(result["budget"]["reserved"], 0)
                 self.assertEqual(result["budget"]["used"], 0)
                 self.assertIsNone(result["recovery_target"])
-                with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+                with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                     runner.resume(task["task_id"])
 
     def test_offline_production_control_plane_reuses_real_dispatch_without_real_gateway(self):
-        from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+        from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
         from alpha_research.config import DEFAULT_CONFIG
 
         class MockGateway:
@@ -67,7 +68,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
                 task = runner.create(workflow, request)
-                with patch("alpha_research.orchestration.dispatch." + function,
+                with patch("alpha_research.orchestration.execution.dispatch." + function,
                            return_value=result) as domain:
                     completed = runner.execute(task["task_id"])
                 self.assertEqual(completed["status"], "COMPLETED")
@@ -77,7 +78,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 self.assertEqual(runner.resume(task["task_id"]), completed)
 
     def test_offline_bridge_rejects_custom_dispatcher_and_unmarked_runtime(self):
-        from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+        from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
         class FakeGateway:
             is_offline_mock = True
@@ -90,16 +91,16 @@ class ProductionAdapterContractTests(unittest.TestCase):
             custom = MockWorkflowAdapter(
                 td, {}, FakeGateway(), agent,
                 dispatcher=lambda *a, **kw: {"status": "completed"})
-            with self.assertRaisesRegex(OrchestrationError, "offline mock runtime"):
+            with self.assertRaisesRegex(ResearchControlError, "offline mock runtime"):
                 ProductionWorkflowAdapter(td, {}, offline_test_adapter=custom)
             class BadModel:
                 is_offline_mock = False
             agent.model = BadModel()
-            with self.assertRaisesRegex(OrchestrationError, "mock model"):
+            with self.assertRaisesRegex(ResearchControlError, "mock model"):
                 MockWorkflowAdapter(td, {}, FakeGateway(), agent)
 
     def test_offline_bridge_unknown_external_outcome_retains_intent_and_budget(self):
-        from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+        from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
         class FakeGateway:
             is_offline_mock = True
@@ -123,7 +124,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 context["bind_research_identity"]("super:" + "a" * 32)
                 context["bind_recovery_target"]("simulation_intent", target)
                 raise RuntimeError("synthetic uncertain outcome")
-            with patch("alpha_research.orchestration.dispatch.run_super_research",
+            with patch("alpha_research.orchestration.execution.dispatch.run_super_research",
                        side_effect=interrupted) as domain:
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")
@@ -131,19 +132,19 @@ class ProductionAdapterContractTests(unittest.TestCase):
             self.assertEqual(blocked["budget"]["used"], 0)
             self.assertEqual(blocked["research_identity"]["research_id"], "super:" + "a" * 32)
             self.assertEqual(blocked["recovery_target"]["ref"], str(target.resolve()))
-            with self.assertRaisesRegex(OrchestrationError, "explicit reconciliation"):
+            with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 runner.resume(task["task_id"])
             self.assertEqual(domain.call_count, 1)
 
     def test_pure_contract_cannot_bypass_existing_business_invariants(self):
-        with self.assertRaisesRegex(OrchestrationError, "unknown workflow"):
+        with self.assertRaisesRegex(ResearchControlError, "unknown workflow"):
             validate_workflow_request("unknown", {"objective": "example"})
-        with self.assertRaisesRegex(OrchestrationError, "Alpha ID"):
+        with self.assertRaisesRegex(ResearchControlError, "Alpha ID"):
             validate_workflow_request("optimization", {"objective": "example"})
-        with self.assertRaisesRegex(OrchestrationError, "one-batch"):
+        with self.assertRaisesRegex(ResearchControlError, "one-batch"):
             command_and_args(
                 "regular", {"objective": "example", "max_batches": 2})
-        with self.assertRaisesRegex(OrchestrationError, "one-batch"):
+        with self.assertRaisesRegex(ResearchControlError, "one-batch"):
             command_and_args(
                 "regular", {"objective": "example", "max_batches": True})
         for workflow, expected in (
@@ -158,11 +159,11 @@ class ProductionAdapterContractTests(unittest.TestCase):
             self.assertEqual(args.max_batches, 1)
 
     def test_qualification_projection_does_not_requalify_or_synthesize_success(self):
-        with self.assertRaisesRegex(OrchestrationError, "missing execution checkpoint"):
+        with self.assertRaisesRegex(ResearchControlError, "missing execution checkpoint"):
             project_existing_qualification("super", {})
-        with self.assertRaisesRegex(OrchestrationError, "lacks completed records"):
+        with self.assertRaisesRegex(ResearchControlError, "lacks completed records"):
             project_existing_qualification("regular", {"execute": {"completed": []}})
-        with self.assertRaisesRegex(OrchestrationError, "unavailable"):
+        with self.assertRaisesRegex(ResearchControlError, "unavailable"):
             project_existing_qualification("super", {
                 "execute": {"status": "unresolved"}})
         evidence = {

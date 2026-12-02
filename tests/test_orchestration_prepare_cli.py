@@ -122,12 +122,8 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertIn("Dataset, Category and PPA apply only to Regular", error)
 
     def test_p4_13_issuer_handoff_is_read_only_exact_and_redacted(self):
-        from alpha_research.orchestration.simulation_attempt_admission import (
-            stage_simulation_attempt,
-        )
-        from alpha_research.orchestration.operator_consent import (
-            expected_external_consent_fields,
-        )
+        from alpha_research.orchestration.admission.simulation import stage_simulation_attempt
+        from alpha_research.orchestration.authorization.consent import expected_external_consent_fields
         from alpha_research.state.fingerprint import fingerprint_json
         prep = self.prefix + [
             "orchestration-prepare", "--workflow", "super",
@@ -179,7 +175,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         code, _, err = self._call(self.prefix + [
             "orchestration-consent-issuer-request", task_id])
         self.assertEqual(code, 2, err)
-        self.assertIn("OrchestrationError", err)
+        self.assertIn("ResearchControlError", err)
 
         # A second, independent scope issuer fills only the advertised
         # fields. The existing P4.5 HMAC verifier checks the complete packet
@@ -188,13 +184,11 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         import hmac
         import os
         from datetime import datetime, timedelta, timezone
-        from alpha_research.orchestration.runtime_config import (
-            load_preparation_config, prepare_registered_model_runtime,
-        )
+        from alpha_research.application.model_setup import load_preparation_config
+        from alpha_research.application.model_setup import prepare_registered_model_runtime
         from alpha_research.agents.registry import bundled_registry_path
-        from alpha_research.orchestration.simulation_scope import (
-            CONTEXT as SCOPE_CONTEXT, VERIFY_KEY_ENV,
-        )
+        from alpha_research.orchestration.authorization.scope import CONTEXT as SCOPE_CONTEXT
+        from alpha_research.orchestration.authorization.scope import VERIFY_KEY_ENV
         from alpha_research.state.fingerprint import canonical_json_bytes
         cfg, _ = load_preparation_config(self.config, explicit=True)
         prepared = prepare_registered_model_runtime(
@@ -266,9 +260,8 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import (
             Ed25519PrivateKey,
         )
-        from alpha_research.orchestration.operator_consent import (
-            _CONTEXT as CONSENT_CONTEXT, verify_external_consent,
-        )
+        from alpha_research.orchestration.authorization.consent import _CONTEXT as CONSENT_CONTEXT
+        from alpha_research.orchestration.authorization.consent import verify_external_consent
         private = Ed25519PrivateKey.generate()  # test-only, never persisted
         public_b64 = base64.b64encode(private.public_key().public_bytes(
             serialization.Encoding.Raw,
@@ -349,7 +342,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
             "--manifest", str(manifest)])
         self.assertEqual(code, 2)
         self.assertEqual(output, "")
-        self.assertIn("OrchestrationError", err)
+        self.assertIn("ResearchControlError", err)
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
     def test_operator_consent_cli_is_read_only_and_never_authorizes(self):
@@ -410,9 +403,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in state_root.rglob("*")))
 
     def test_p4_10_release_gate_binds_local_read_id_without_dispatch(self):
-        from alpha_research.orchestration.platform_read_evidence import (
-            record_platform_read_evidence,
-        )
+        from alpha_research.orchestration.evidence.platform_read import record_platform_read_evidence
         result = record_platform_read_evidence(self.root, {
             "status": "READ_ONLY_SCOPE_VERIFIED",
             "region": "CHN", "delay": 1, "universe": "TOP3000",
@@ -518,7 +509,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         status, _, error = self._call(
             self.prefix + ["orchestration-predispatch-escrow-reserve", task_id])
         self.assertEqual(status, 2)
-        self.assertIn("OrchestrationError", error)
+        self.assertIn("ResearchControlError", error)
         self.assertFalse((
             self.root / "state" / "research_v1_1" /
             "simulation_predispatch_escrow" / "escrow_index.json").exists())
@@ -594,7 +585,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         ]
         status, _, error = self._call(args)
         self.assertEqual(status, 2)
-        self.assertIn("OrchestrationError", error)
+        self.assertIn("ResearchControlError", error)
         self.assertFalse((self.root / "state" / "research_v1_1" /
                           "orchestration").exists())
 

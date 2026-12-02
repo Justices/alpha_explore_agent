@@ -7,15 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.release_gate import (
-    inspect_production_release_gate,
-)
-from alpha_research.orchestration.platform_read_evidence import (
-    record_platform_read_evidence,
-)
-from alpha_research.orchestration.platform_read_scope_binding import (
-    inspect_platform_read_scope_binding,
-)
+from alpha_research.orchestration.release.gate import inspect_production_release_gate
+from alpha_research.orchestration.evidence.platform_read import record_platform_read_evidence
+from alpha_research.orchestration.evidence.scope_binding import inspect_platform_read_scope_binding
 
 _POLICY = {"max_calls": 1, "max_reported_tokens": 1000, "failover": "manual"}
 
@@ -34,7 +28,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("release cannot connect to BRAIN")),
-              patch("alpha_research.integrations.model.build_model_client",
+              patch("alpha_research.application.model_factory.build_model_client",
                     side_effect=AssertionError("release cannot call paid models"))):
             report = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
@@ -67,7 +61,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("recovery inspection cannot contact BRAIN")),
-              patch("alpha_research.integrations.model.build_model_client",
+              patch("alpha_research.application.model_factory.build_model_client",
                     side_effect=AssertionError("recovery inspection cannot call a model"))):
             report = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
@@ -89,9 +83,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
                 (self.super["task_id"] + ".intent.json"))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"status":"POSTING"}', encoding="utf-8")
-        from alpha_research.orchestration.simulation_recovery_audit import (
-            inspect_simulation_recovery_evidence,
-        )
+        from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
         report = inspect_simulation_recovery_evidence(
             self.runner, self.super["task_id"], _POLICY)
         self.assertEqual(report["status"], "RECONCILIATION_REQUIRED")
@@ -136,7 +128,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         before = sorted(str(p) for p in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("audit must not open BRAIN")),
-              patch("alpha_research.integrations.model.build_model_client",
+              patch("alpha_research.application.model_factory.build_model_client",
                     side_effect=AssertionError("audit must not invoke model"))):
             result = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,

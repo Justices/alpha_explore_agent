@@ -1,9 +1,25 @@
 # Alpha Research 系统设计
 
-**状态：当前功能分支的统一设计；基线代码 `5f4996d47244`。**
+**状态：当前功能分支的统一设计；架构整合以 `b20a7db7` 为起点。**
 研究业务规则由 [研究范围](RESEARCH_SCOPE.md) 与 [项目契约](../AGENTS.md) 定义。本文只定义系统设计与实现边界，不是操作手册、历史迭代记录、生产批准或测试通过证明。有效配置和持久化证据决定实际运行结果。
 
 ## 1. 系统边界与架构
+
+### 1.1 依赖顺序与整合计划
+
+本轮不保留旧 API、转发模块或历史阶段命名作为兼容层。持久化证据的版本与权限校验仍须严格执行，不能借重构把旧记录自动认定为有效证据。
+
+按依赖关系完成下列结构调整，每轮同步迁移调用方、静态测试契约和文档：
+
+1. 基础契约与控制面：按 admission、authorization、execution、evidence、release、authority、governance、recovery 归属实现；删除无实现的历史转发模块。
+2. 模型：provider 只负责传输，角色路由和 DecisionRecorder 属于 agents，应用装配负责构建角色客户端；调用日志、会话和重放不反向依赖工作流。
+3. 研究生命周期：Regular/PPA 按范围准备、诊断、提案、执行与归因划分；Super 和 Optimization 保留各自范围与来源契约，共用资格与平台能力。
+4. 资格与状态：证据收集、确定性判定、评估记录发布分别归属；知识和状态基础设施不得依赖 CLI 或工作台。
+5. Simulation/BRAIN：共享 Runtime 持有 Session、槽位和远端回执；本地 simulation 域管理意图、缓存、协议与结果，不增加第二条提交实现。
+6. Application/Workbench：入口解析与 HTTP 适配不拥有研究算法；任务管理与应用服务承载生命周期，移除入口层之间的反向依赖。
+7. 收尾：静态解析全部源码和测试、检查内部导入和依赖环、核对包装资源与 CLI 声明、审查完整差异并提交。
+
+本轮仅执行静态验证。自动化测试、真实 BRAIN 操作、供应商调用、部署和合并均不作为本轮结构整改的隐含操作；离线测试待用户单独授权。
 
 系统面向单账号、单机、多研究任务的量化研究工作台。业务域、调度域、平台域、模型域、资格域和证据域相互隔离。CLI 与 Workbench 是入口，不承担研究资格判定；模型仅提供经济假设和结构化决策，不持有平台写权限。
 
@@ -25,7 +41,7 @@ flowchart TD
     OPT --> GW
     CAT --> R[共享 BRAIN Runtime]
     GW --> R
-    R --> HTTP[唯一 WorldQuantClient / HTTP Session]
+    R --> HTTP[唯一 BrainHttpClient / HTTP Session]
     HTTP --> BRAIN[BRAIN API]
     R --> E[回测结果 / 回执账本]
     E --> QUAL[Candidate Qualification]

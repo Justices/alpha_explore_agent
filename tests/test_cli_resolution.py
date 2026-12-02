@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.integrations.cli_executable import CliModelError, resolve_cli_executable
+from alpha_research.integrations.model.providers.executable import CliModelError
+from alpha_research.integrations.model.providers.executable import resolve_cli_executable
 
 
 class CliResolutionTests(unittest.TestCase):

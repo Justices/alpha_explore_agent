@@ -123,14 +123,14 @@ class RegularBoundaryTests(unittest.TestCase):
         agent = ResearchAgent.__new__(ResearchAgent)
         with patch.object(ResultProcessor, "audit",
                           return_value={"safe": True}) as call:
-            result = agent._apply_canonical_audit(
+            result = agent.results.audit(
                 Path("batch"), {"dataset_id": "risk60"}, ["A1"], {}, {})
             self.assertEqual(result, {"safe": True})
             self.assertEqual(call.call_count, 1)
         with patch.object(ResultProcessor, "refresh_retained",
                           return_value=([], {})):
             self.assertEqual(
-                agent._refresh_retained_contenders({}, [], {}, 0.7, Path("batch")),
+                agent.results.refresh_retained({}, [], {}, 0.7, Path("batch")),
                 ([], {}))
 
     def test_agent_field_workflow_delegates_without_starting_platform(self):
@@ -141,9 +141,9 @@ class RegularBoundaryTests(unittest.TestCase):
             def execute(self, *args):
                 return {"completed": True}
         agent.field_plans = FakeFieldPlans()
-        self.assertEqual(agent._execute_field_plan(Path("batch"), {}),
+        self.assertEqual(agent.field_plans.execute(Path("batch"), {}),
                          {"completed": True})
-        self.assertEqual(agent._construct_field_plan(
+        self.assertEqual(agent.field_plans.construct(
             Path("batch"), {}, [], {}, {}, {}, [], {}), {"plan": "verified"})
 
 

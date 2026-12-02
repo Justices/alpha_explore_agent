@@ -15,14 +15,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from alpha_research.cli import main
 from alpha_research.agents.registry import bundled_registry_path
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.execution_identity import persist_execution_identity
-from alpha_research.orchestration.execution_proposal import persist_execution_proposal
-from alpha_research.orchestration.research_only_admission import (
-    _CONTEXT, build_research_issuer_request, inspect_research_live_readiness,
-    verify_research_grant,
-)
-from alpha_research.orchestration.runtime_config import prepare_registered_model_runtime
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.authorization.identity import persist_execution_identity
+from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
+from alpha_research.orchestration.admission.research import _CONTEXT
+from alpha_research.orchestration.admission.research import build_research_issuer_request
+from alpha_research.orchestration.admission.research import inspect_research_live_readiness
+from alpha_research.orchestration.admission.research import verify_research_grant
+from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.state.fingerprint import canonical_json_bytes
 
 
@@ -104,11 +105,10 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         )
 
     def test_p4_19_global_consumer_ack_signature_is_only_an_audit(self):
-        from alpha_research.orchestration.research_global_consumer import (
-            _CONTEXT as GLOBAL_CONTEXT,
-            build_global_consumption_request, verify_global_consumption_ack,
-            consume_global_research_grant,
-        )
+        from alpha_research.orchestration.authorization.consumption import _CONTEXT as GLOBAL_CONTEXT
+        from alpha_research.orchestration.authorization.consumption import build_global_consumption_request
+        from alpha_research.orchestration.authorization.consumption import verify_global_consumption_ack
+        from alpha_research.orchestration.authorization.consumption import consume_global_research_grant
         before = sorted(str(p) for p in self.root.rglob("*"))
         grant = self.receipt()
         handoff = build_global_consumption_request(
@@ -161,9 +161,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertFalse(result["model_call_authorized"])
         self.assertFalse(result["brain_read_authorized"])
         self.assertFalse(result["permission_to_dispatch"])
-        from alpha_research.orchestration.research_runtime_plan import (
-            inspect_research_runtime_plan,
-        )
+        from alpha_research.orchestration.execution.plan import inspect_research_runtime_plan
         plan = inspect_research_runtime_plan(
             self.runner, self.id, self.model, self.policy,
             receipt=grant, trust_policy=self.trust,
@@ -191,23 +189,22 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             {"expires_at": (self.now + timedelta(minutes=5)).isoformat()},
         ):
             with self.subTest(change=changed):
-                with self.assertRaises(OrchestrationError):
+                with self.assertRaises(ResearchControlError):
                     verify(signed({**claims, **changed}))
         wrong = signed(claims)
         wrong["signature"] = "invalid"
-        with self.assertRaisesRegex(OrchestrationError, "signature invalid"):
+        with self.assertRaisesRegex(ResearchControlError, "signature invalid"):
             verify(wrong)
         revoked = {**consumer_trust, "revoked_consumptions": ["d" * 32]}
-        with self.assertRaisesRegex(OrchestrationError, "revoked"):
+        with self.assertRaisesRegex(ResearchControlError, "revoked"):
             verify(signed(claims), revoked)
-        with self.assertRaisesRegex(OrchestrationError, "not configured"):
+        with self.assertRaisesRegex(ResearchControlError, "not configured"):
             consume_global_research_grant()
 
     def test_p4_19_openai_sdk_plan_and_provider_usage_audit_never_dispatch(self):
-        from alpha_research.orchestration.research_sdk_boundary import (
-            build_research_sdk_request_plan, inspect_research_sdk_usage,
-            dispatch_paid_research_model,
-        )
+        from alpha_research.orchestration.governance.provider import build_research_sdk_request_plan
+        from alpha_research.orchestration.governance.provider import inspect_research_sdk_usage
+        from alpha_research.orchestration.governance.provider import dispatch_paid_research_model
         before = sorted(str(p) for p in self.root.rglob("*"))
         plan = build_research_sdk_request_plan(
             self.runner, self.id, self.model, self.policy,
@@ -256,13 +253,13 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             ("construct_super", True, 900),
         ):
             with self.subTest(task=task_name, tin=in_tokens, tout=out_tokens):
-                with self.assertRaises(OrchestrationError):
+                with self.assertRaises(ResearchControlError):
                     build_research_sdk_request_plan(
                         self.runner, self.id, self.model, self.policy,
                         self.receipt(), self.trust,
                         task_name=task_name, declared_input_tokens=in_tokens,
                         max_output_tokens=out_tokens, now=self.now)
-        with self.assertRaisesRegex(OrchestrationError, "independently attested"):
+        with self.assertRaisesRegex(ResearchControlError, "independently attested"):
             dispatch_paid_research_model()
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
@@ -350,18 +347,18 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         for update in mutations:
             with self.subTest(update=update):
                 candidate = {**self.claims, **update}
-                with self.assertRaises(OrchestrationError):
+                with self.assertRaises(ResearchControlError):
                     self.verify(candidate)
         revoked = {**self.trust, "revoked_grants": ["a" * 32]}
-        with self.assertRaisesRegex(OrchestrationError, "revoked"):
+        with self.assertRaisesRegex(ResearchControlError, "revoked"):
             self.verify(trust=revoked)
         switched = copy.deepcopy(self.trust)
         switched["issuers"]["operator-external"]["operations"] = ["brain_simulation"]
-        with self.assertRaisesRegex(OrchestrationError, "not trusted"):
+        with self.assertRaisesRegex(ResearchControlError, "not trusted"):
             self.verify(trust=switched)
         invalid_signature = self.receipt()
         invalid_signature["signature"] = "bad"
-        with self.assertRaisesRegex(OrchestrationError, "signature invalid"):
+        with self.assertRaisesRegex(ResearchControlError, "signature invalid"):
             verify_research_grant(
                 self.runner, self.id, self.model, self.policy,
                 invalid_signature, self.trust, now=self.now)
@@ -370,30 +367,26 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         stop = self.root / "state" / "stop.flag"
         stop.parent.mkdir(parents=True, exist_ok=True)
         stop.write_text("STOPPED", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "stop"):
+        with self.assertRaisesRegex(ResearchControlError, "stop"):
             self.verify()
         stop.unlink()
-        from alpha_research.orchestration.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import marker_path
         marker = marker_path(self.root)
         marker.write_text("not even a trusted mock marker", encoding="utf-8")
-        with self.assertRaisesRegex(OrchestrationError, "mock"):
+        with self.assertRaisesRegex(ResearchControlError, "mock"):
             self.verify()
         marker.unlink()
         from alpha_research.state.store import atomic_write_json
         task = self.runner.load(self.id)
         task["budget"]["used"] = 1
         atomic_write_json(self.runner._path(self.id), task)
-        with self.assertRaisesRegex(OrchestrationError, "fresh"):
+        with self.assertRaisesRegex(ResearchControlError, "fresh"):
             self.verify()
 
 
     def test_p4_18_composed_runtime_plan_binds_signed_claim_and_cost(self):
-        from alpha_research.orchestration.research_runtime_plan import (
-            inspect_research_runtime_plan,
-        )
-        from alpha_research.orchestration.research_grant_audit import (
-            reserve_research_grant_audit,
-        )
+        from alpha_research.orchestration.execution.plan import inspect_research_runtime_plan
+        from alpha_research.orchestration.authorization.grant_audit import reserve_research_grant_audit
         before = sorted(str(p) for p in self.root.rglob("*"))
         missing = inspect_research_runtime_plan(
             self.runner, self.id, self.model, self.policy)
@@ -403,7 +396,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertFalse(missing["model_call_authorized"])
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
-        with self.assertRaisesRegex(OrchestrationError, "limits require"):
+        with self.assertRaisesRegex(ResearchControlError, "limits require"):
             inspect_research_runtime_plan(
                 self.runner, self.id, self.model, self.policy,
                 input_tokens=700, max_output_tokens=900)
@@ -439,19 +432,15 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
         mismatched = {**self.claims, "grant_id": "d" * 32}
-        with self.assertRaisesRegex(OrchestrationError, "differs from reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "differs from reserved"):
             inspect_research_runtime_plan(
                 self.runner, self.id, self.model, self.policy,
                 receipt=self.receipt(mismatched), trust_policy=self.trust,
                 input_tokens=700, max_output_tokens=900, now=self.now)
 
     def test_p4_18_corrupt_audit_cannot_form_valid_runtime_plan(self):
-        from alpha_research.orchestration.research_runtime_plan import (
-            inspect_research_runtime_plan,
-        )
-        from alpha_research.orchestration.research_grant_audit import (
-            reserve_research_grant_audit,
-        )
+        from alpha_research.orchestration.execution.plan import inspect_research_runtime_plan
+        from alpha_research.orchestration.authorization.grant_audit import reserve_research_grant_audit
         reserve_research_grant_audit(
             self.runner, self.id, self.model, self.policy,
             self.receipt(), self.trust, now=self.now)
@@ -469,9 +458,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertFalse(report["permission_to_dispatch"])
 
     def test_p4_17_model_cost_preflight_is_never_executable(self):
-        from alpha_research.orchestration.research_model_cost_boundary import (
-            inspect_model_request_cost,
-        )
+        from alpha_research.orchestration.governance.cost import inspect_model_request_cost
         before = sorted(str(p) for p in self.root.rglob("*"))
         result = inspect_model_request_cost(
             self.runner, self.id, self.model, self.policy,
@@ -492,15 +479,14 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             args = {"input_tokens": 700, "max_output_tokens": 900}
             args[field] = amount
             with self.subTest(field=field, amount=amount):
-                with self.assertRaises(OrchestrationError):
+                with self.assertRaises(ResearchControlError):
                     inspect_model_request_cost(
                         self.runner, self.id, self.model, self.policy,
                         self.receipt(), self.trust, now=self.now, **args)
 
     def test_p4_17_audit_claim_is_single_use_and_never_authorizes_dispatch(self):
-        from alpha_research.orchestration.research_grant_audit import (
-            reserve_research_grant_audit, inspect_research_grant_claim,
-        )
+        from alpha_research.orchestration.authorization.grant_audit import reserve_research_grant_audit
+        from alpha_research.orchestration.authorization.grant_audit import inspect_research_grant_claim
         initial = inspect_research_grant_claim(self.runner, self.id)
         self.assertEqual(initial["status"], "NOT_RESERVED")
         before_task = self.runner.load(self.id)
@@ -515,7 +501,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertFalse(reserved["brain_simulation_authorized"])
         self.assertFalse(reserved["alpha_submission_authorized"])
         self.assertEqual(self.runner.load(self.id), before_task)
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             reserve_research_grant_audit(
                 self.runner, self.id, self.model, self.policy,
                 self.receipt(), self.trust, now=self.now)
@@ -523,9 +509,8 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             self.runner, self.id), reserved)
 
     def test_p4_17_global_audit_prevents_grant_and_approval_reuse_across_tasks(self):
-        from alpha_research.orchestration.research_grant_audit import (
-            reserve_research_grant_audit, inspect_research_grant_claim,
-        )
+        from alpha_research.orchestration.authorization.grant_audit import reserve_research_grant_audit
+        from alpha_research.orchestration.authorization.grant_audit import inspect_research_grant_claim
         reserve_research_grant_audit(
             self.runner, self.id, self.model, self.policy,
             self.receipt(), self.trust, now=self.now)
@@ -540,7 +525,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             self.runner, second_id, self.model, self.policy)["fixed_claims"]
         same_grant = {**self.claims, **fixed,
                       "operator_approval_id": "d" * 32}
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             reserve_research_grant_audit(
                 self.runner, second_id, self.model, self.policy,
                 self.receipt(same_grant), self.trust, now=self.now)
@@ -549,7 +534,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
                 self.runner, second_id)["status"], "NOT_RESERVED")
         same_approval = {**same_grant, "grant_id": "e" * 32,
                          "operator_approval_id": "b" * 32}
-        with self.assertRaisesRegex(OrchestrationError, "already reserved"):
+        with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             reserve_research_grant_audit(
                 self.runner, second_id, self.model, self.policy,
                 self.receipt(same_approval), self.trust, now=self.now)
@@ -562,9 +547,8 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(accepted["grant_id"], "e" * 32)
 
     def test_p4_17_corrupted_or_symlinked_claim_ledger_fails_closed(self):
-        from alpha_research.orchestration.research_grant_audit import (
-            reserve_research_grant_audit, inspect_research_grant_claim,
-        )
+        from alpha_research.orchestration.authorization.grant_audit import reserve_research_grant_audit
+        from alpha_research.orchestration.authorization.grant_audit import inspect_research_grant_claim
         reserve_research_grant_audit(
             self.runner, self.id, self.model, self.policy,
             self.receipt(), self.trust, now=self.now)
@@ -576,7 +560,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(
             inspect_research_grant_claim(
                 self.runner, self.id)["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "corruption"):
+        with self.assertRaisesRegex(ResearchControlError, "corruption"):
             reserve_research_grant_audit(
                 self.runner, self.id, self.model, self.policy,
                 self.receipt(), self.trust, now=self.now)
@@ -590,7 +574,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(
             inspect_research_grant_claim(
                 self.runner, self.id)["status"], "RECONCILIATION_REQUIRED")
-        with self.assertRaisesRegex(OrchestrationError, "unsafe"):
+        with self.assertRaisesRegex(ResearchControlError, "unsafe"):
             reserve_research_grant_audit(
                 self.runner, self.id, self.model, self.policy,
                 self.receipt(), self.trust, now=self.now)
@@ -599,15 +583,13 @@ class ResearchOnlyGrantTests(unittest.TestCase):
 
     def test_p4_17_two_concurrent_local_claims_cannot_consume_twice(self):
         from concurrent.futures import ThreadPoolExecutor
-        from alpha_research.orchestration.research_grant_audit import (
-            reserve_research_grant_audit,
-        )
+        from alpha_research.orchestration.authorization.grant_audit import reserve_research_grant_audit
         def claim(_):
             try:
                 return reserve_research_grant_audit(
                     self.runner, self.id, self.model, self.policy,
                     self.receipt(), self.trust, now=self.now)["status"]
-            except OrchestrationError:
+            except ResearchControlError:
                 return "REJECTED"
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(claim, range(2)))

@@ -44,9 +44,13 @@ class PlatformRuntime(RuntimeCoreMixin, CatalogMixin, SimulationMixin, AuditMixi
         self.manual_catalog_only = False
 
 
-WorldQuantClient = BrainHttpClient
+    def new_simulation_worker(self):
+        """Create an isolated case context sharing this runtime's HTTP client."""
+        return PlatformRuntime(self.state_root, client=self.client, poll_timeout=self.poll_timeout)
+
+
 
 __all__ = [
     "PlatformRuntime", "PlatformError", "ManualCatalogRequired",
-    "BrainHttpClient", "WorldQuantClient",
+    "BrainHttpClient",
 ]

@@ -9,10 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from alpha_research.agents.router import RoleRoutedModelClient
-from alpha_research.agents.antigravity import (
+from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError, AntigravityModelClient,
 )
-from alpha_research.integrations.model import ConfiguredModelClient, DecisionRecorder
+from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.agents.recorder import DecisionRecorder
 
 
 def role_config(*, shared=False):
