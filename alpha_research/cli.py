@@ -13,7 +13,7 @@ from alpha_research.agents.registry import (
 )
 from alpha_research.agents.probe import run_model_probe
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-from alpha_research.state.paths import default_state_root, expand_path
+from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals, update_stop_flag
 from alpha_research.workflows.regular.scope import ScopeDiscoveryError
 from alpha_research.state.operation_lock import SubmissionGateError
@@ -33,9 +33,9 @@ from alpha_research.orchestration.runtime_context import CliRuntimeContext
 from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
 from alpha_research.config import is_default_config_path, load_config
 from alpha_research.progress import write_progress
-from alpha_research.cli_commands.parser import build_parser, _path_argument
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.cli_commands.orchestration import (
-    ORCHESTRATION_COMMANDS, run_orchestration_command, _resolve_simulation_manifest,
+    ORCHESTRATION_COMMANDS, run_orchestration_command,
 )
 from alpha_research.cli_commands.status import run_status_command
 from alpha_research.orchestration.execution_trace import inspect_execution_trace

@@ -39,7 +39,7 @@ flowchart TD
 | 组件 | 代码边界 | 职责 |
 | --- | --- | --- |
 | 入口与装配 | `alpha_research/cli.py`、`cli_commands/`、`workbench/` | 参数、配置、路由、状态展示 |
-| CLI 命令适配 | `alpha_research/cli_commands/` | 按研究、模型、知识、诊断、授权及编排领域注册命令；不承载研究算法 |
+| CLI 命令适配 | `alpha_research/cli_commands/`、`parser_sections/` | 命令执行适配与参数语法按领域分组；不承载研究算法 |
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
 | 研究任务管理 | `workbench/parallel_tasks.py` | 创建任务、队列持久化、启动、停止、恢复和退出 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
