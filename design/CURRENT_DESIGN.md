@@ -1,9 +1,11 @@
 # Alpha Research 系统设计
 
-**状态：当前功能分支的统一设计；架构整合以 `b20a7db7` 为起点。**
+**状态：当前功能分支的统一设计。第 1–11 节描述已有实现与约束；第 12 节为基于 `4baf993b` 源码审视后的面向对象目标设计，尚未实现或完成运行验收。对象边界调整以第 12 节为准，研究范围与安全约束不变。**
 研究业务规则由 [研究范围](RESEARCH_SCOPE.md) 与 [项目契约](../AGENTS.md) 定义。本文只定义系统设计与实现边界，不是操作手册、历史迭代记录、生产批准或测试通过证明。有效配置和持久化证据决定实际运行结果。
 
 ## 1. 系统边界与架构
+
+以下模块清单是当前实现快照，不表示已经完成对象职责治理。Mixin、长参数函数和整 Agent 依赖的替换方案见第 12 节。
 
 ### 1.1 依赖顺序与模块归属
 
@@ -281,3 +283,243 @@ Candidate/Preferred 评估账本保留所有失败及待核实结果。池索引
 6. 汇总失败再决定是否需要新增测试；不把静态检查或历史测试结果表述为本提交通过。
 
 本轮未获得 `/mnt/data/创建中文Alpha工作台.txt` 附件，工作台以现行研究范围、本文和仓库代码为准；附件内容如另有需求仍待核对。独立授权容器参考统一放在 `deploy/authority/`，旧阶段容器定义删除；未构建容器或部署。已有签名证据的状态值/schema 是审计契约，不因目录重构被静默改写或接受为新授权。
+
+## 12. 面向对象目标设计（设计稿，待实现）
+
+### 12.1 设计依据与边界
+
+本节回应用户要求：以面向对象思想构建 Agent，用对象组合明确职责、状态和协作关系，不再以拆脚本或增加 Mixin 作为架构完成标准。此次只形成设计，不修改实现，不新增测试代码，不运行测试或平台操作。
+
+基线源码暴露了以下具体问题：
+
+| 当前实现 | 对象边界问题 | 设计处理 |
+| --- | --- | --- |
+| `ResearchAgent` 继承七个 Mixin | 方法通过同一个 `self` 隐式共享网关、模型、配置与可变状态 | 替换为会话级 Agent 与独立工作流、领域服务的组合 |
+| `ResultProcessor(self)`、`FieldPlanWorkflow(self)` | 子对象可读取或调用整个 Agent，实际依赖不透明 | 注入资格、决策、执行、仓储等最小能力；不持有父 Agent |
+| `run_batches` 接收二十多个参数 | 调度状态、固定配置和外部服务混在同一调用中 | Campaign 对象管理状态；CampaignRunner 管理推进；依赖在构造时注入 |
+| `PlatformRuntime` 继承六个 Mixin | Session、Case、任务配额与在途 Job 混在同一实例 | 账号 Runtime 持有资源，任务 Binding 固定身份，提交/收集服务各自持有必要依赖 |
+| Super/Optimization 使用函数流程及 `SimpleNamespace` | 三类研究没有一致的执行生命周期接口 | 三个具体 Workflow 实现一个小型生命周期协议 |
+| `bind_batch`、`set_case` 改变共享对象当前身份 | 并发正确性依赖调用先后和外部约定 | 批次与 Case 身份随不可变请求显式传入，不修改共享客户端的“当前批次” |
+| 资格服务在构造函数中创建 Store、Pool、Publisher | 业务规则与文件布局、实例装配耦合 | CompositionRoot 构造，服务只声明依赖 |
+
+类的划分依据是状态所有权、业务不变量和生命周期，而不是函数数量。纯解析、摘要、无副作用计算保留为函数。禁止将现有脚本原样放进一个 `Manager` 类，禁止以一组静态方法冒充对象设计。
+
+### 12.2 总体对象关系
+
+```mermaid
+flowchart TD
+    Entry[CLI / Workbench HTTP] --> App[ResearchApplication]
+    App --> Supervisor[TaskSupervisor]
+    Supervisor --> Admission[AdmissionService / CapacityPort]
+    Supervisor --> Process[ResearchProcessLauncher]
+    Process --> Root[ResearchCompositionRoot]
+    Root --> Agent[ResearchAgent]
+    Agent --> Session[ResearchSession]
+    Agent --> Workflow[ResearchWorkflow 协议]
+    Workflow --> Regular[RegularWorkflow]
+    Workflow --> Super[SuperWorkflow]
+    Workflow --> Optimization[OptimizationWorkflow]
+    Regular --> Campaign[CampaignRunner / RegularBatchRunner]
+    Campaign --> Services[ScopeResolver / DiagnosticService / ProposalService]
+    Services --> Reasoner[ResearchReasoner]
+    Super --> Reasoner
+    Optimization --> Reasoner
+    Reasoner --> Invocation[ModelInvocationService]
+    Invocation --> Provider[ModelProvider 协议]
+    Regular --> Simulation[SimulationCoordinator]
+    Super --> Simulation
+    Optimization --> Simulation
+    Simulation --> Port[SimulationPort]
+    Port --> Brain[BrainAccountRuntime]
+    Regular --> Qualification[QualificationService]
+    Super --> Qualification
+    Optimization --> Qualification
+    Workflow --> Repositories[领域 Repository 协议]
+```
+
+图表示对象调用与组合，非模块继承图。具体 Workflow 不继承 ResearchAgent，也不彼此继承。ResearchAgent 只持有本次研究所需的一个 Workflow，不能根据字符串命令访问所有领域能力。
+
+各层只沿以下方向依赖：
+
+- CLI/HTTP → Application → Agent/Workflow → 领域服务、领域对象和端口协议。
+- BRAIN、模型、文件存储适配器实现消费方定义的端口。Workflow 不导入具体适配器，适配器不导入 Workflow。
+- CompositionRoot 是唯一同时了解具体 Workflow、Provider、文件 Repository 和 Runtime Client 的位置。
+- 不建立容纳所有服务的 `ServiceContainer`、万能 Context 或动态 `get_service(name)`；不把依赖查找延迟到业务方法内部。
+- `orchestration` 负责进程级准入、任务检查点和恢复协调；Workflow 负责研究语义；ModelProvider 负责模型传输。三者不共享一个通用执行引擎。
+
+### 12.3 状态与生命周期的唯一拥有者
+
+| 对象 | 生命周期 / 可变状态 | 对外行为 | 不负责 |
+| --- | --- | --- | --- |
+| ResearchApplication | 应用服务级，无当前研究状态 | `start(request)`、`stop(task_id)`、`resume(task_id)`、`query(task_id)` | 模型推理、研究循环、平台提交 |
+| TaskSupervisor | 服务级；任务队列、子进程和启动代际 | 完整配额准入、启动、停止请求、退出核实、恢复排队 | Dataset 预算、Candidate 判断 |
+| ResearchAgent | 一个已准入研究执行实例；独占 ResearchSession | `run()`、`resume(recovery_request)`，在边界检查停止与预算，保存执行终态 | 平台 HTTP、表达式算法、资格阈值 |
+| ResearchSession | 一次研究的执行身份与终止原因 | 显式 `start`、`request_stop`、`finish`、`mark_unresolved` | 进程队列、模型账单、各 Dataset 内部状态 |
+| RegularWorkflow / SuperWorkflow / OptimizationWorkflow | 一个研究会话；拥有对应领域运行对象 | `execute(session)`、`resume(session, recovery_request)` | 账号 Session、配额分配、凭证加载 |
+| RegularCampaign | 一个 Campaign；Dataset 顺序、轮次、批次预算、未覆盖范围 | 选择下一工作项、预留批次、登记完成/失败、登记待核实 | 调用模型或平台、自己写 JSON |
+| RegularBatch | 一次固定范围研究；阶段与证据引用 | 确认诊断、锁定提案、绑定回执、登记评估 | 修改父 Campaign、直接发 POST |
+| SuperRun / OptimizationRun | 对应工作流的当前运行与候选血缘 | 原生定义/源快照锁定、分支登记、结果登记 | 伪造 Regular Dataset 约束或修改源 Alpha |
+| SimulationIntent | 单次拟提交分组；请求摘要和结果状态 | 验证合法状态转换，保留 Unknown | 认证、自动重发 |
+| BrainAccountRuntime | 一个账号服务实例；唯一 HTTP Session、公共 worker、占用账本 | 向任务提供受控平台能力 | 保存当前研究的模型/提案状态 |
+| ModelInvocationService | 会话级；调用 journal、预算保留、响应结算 | 执行或协调一个准确绑定的调用 | 根据模型答案授权平台写操作 |
+| EvaluationPublisher | 一次评估发布操作；无“当前 Alpha”实例字段 | Candidate/Preferred 可恢复发布、索引更新 | 决定资格规则 |
+
+这些状态不可合并为一个大枚举：Task 的 `exited` 仅表示进程状态，Session 的结束原因表示研究推进结果，Intent 的 `unknown` 表示平台结果未决，Candidate 的状态表示证据资格。一个层面的完成不覆盖另一个层面的未决。
+
+构造函数只验证依赖和赋值，不启动线程、调用模型、扫描并重建缓存或写入状态。`open/start/close` 等资源生命周期由应用装配显式控制。只读查询与规划不创建 ResearchAgent 或 ModelProvider。
+
+### 12.4 值对象、上下文与接口
+
+下列是设计级接口，不是已存在的实现。优先使用具体类型和不可变值对象；仅在真实替换边界使用 `Protocol`，不为每个类机械创建接口和基类。
+
+| 类型 | 主要内容与约束 |
+| --- | --- |
+| ResearchRequest | 三种明确请求类型的联合；Regular 的 Region 与可选 Dataset/PPA、Super 原生范围、Optimization 源 Alpha ID 各自校验 |
+| ResearchIdentity | research/task/launch ID、工作区绑定；不存在任务的独立 CLI 使用明确身份类型，不用空字符串伪造 |
+| ResearchPolicySnapshot | 已批准配置和摘要；不会随外部配置刷新改变当前研究 |
+| ScopeSnapshot | 已核验范围、固定设置、目录证据引用和摘要；不能自行添加缺失平台事实 |
+| EvidenceRef | 所属研究、相对定位、schema、摘要；由 Repository 验证边界和完整性 |
+| DecisionRequest / DecisionResult | 身份、角色、任务类型、输入证据、预算绑定；响应携带 call ID、原始证据引用和实际用量 |
+| BatchContext | 当前批次身份、ScopeSnapshot、政策与输入证据；不携带 Gateway、Agent、Recorder 或任意服务字典 |
+| ValidatedProposal | 精确表达式/原生定义、有效设置、校验结果及证据摘要；只能从校验服务取得 |
+| SimulationRequest / SimulationHandle / SimulationReceipt | 提交意图、准确远端恢复位置、完整结果证据分别建模；Handle 不代表完成 |
+| QualificationResult | 失败、未决、RA/SC/PC/pairwise/PPA 与 Preferred 独立证据，绑定政策摘要 |
+| WorkflowOutcome | 已完成范围、未覆盖范围、失败与未决、停止原因、证据引用；不使用裸 `dict` 或整数表达多种返回语义 |
+
+不可变对象中的集合也使用不可变结构或防御性复制，不能仅依赖 `frozen=True` 包裹可变字典。平台原始 JSON 在适配器入口解析和验证，同时保留原始回执；领域层不反复猜测字典键。序列化集中到 Repository codec，不能散落在工作流内。
+
+核心协作接口：
+
+| 消费方 | 依赖行为 | 返回 |
+| --- | --- | --- |
+| ResearchAgent | Workflow 的 `execute(session)` / `resume(session, request)` | WorkflowOutcome |
+| ProposalService | Reasoner 的 `propose(batch_context, evidence)` | ProposalDraft，尚未通过校验 |
+| DiagnosticService | Reasoner 的 `plan_diagnostics(context)` | DiagnosticPlan；由诊断服务确定性审查 |
+| AttributionService | Reasoner 的 `attribute(results, prior_evidence)` | AttributionDraft，保留不确定性与引用 |
+| ResearchReasoner | ModelInvocationService 的 `invoke(decision_request)` | DecisionResult |
+| ModelInvocationService | ModelProvider 的 `complete(invocation)` | ProviderResponse；用量缺失显式 Unknown |
+| 各 Workflow | SimulationCoordinator 的 `submit(validated_request)` / `reconcile(handle)` | 提交结果联合类型 / 回执结果联合类型 |
+| QualificationService | AlphaAuditReader 的读回、LocalCorrelationPort、PlatformCorrelationPort | 类型化证据；缺失不能当作零 |
+| 领域服务 | Repository 的 `load(id)` / `save(aggregate, expected_revision)` | 快照或已保存版本 |
+
+提交结果用 `Accepted(handle)`、`RejectedBeforeSubmit(reason)`、`OutcomeUnknown(intent_ref)` 区分。未知结果不返回普通失败后进入自动重试。停止信号使用只读 StopToken；工作流只能观察停止，不能自行清除全局停止标记。
+
+### 12.5 Agent 与模型角色
+
+ResearchAgent 是研究执行会话的拥有者，ResearchReasoner 是经济推理能力的拥有者，Workflow 是领域顺序的拥有者。这三个对象各有职责，不能再次合并成一个包含所有方法的 Agent。
+
+ResearchAgent 的实际工作包括：检查准入绑定、进入会话执行锁、恢复已有检查点、将停止和预算约束交给 Workflow、保存正常/失败/未决终态、排空本任务在途操作。它不只是 `workflow.run()` 的别名，也不重新实现 Campaign 的循环。
+
+Research Lead 与 Research Executor 继续是业务角色，由 RoleRouter 解析不可变 RoleBinding。第一版不额外引入两个会相互发消息的 Agent 类；两者共享一个受控 ModelInvocationService，但每个调用独立记录角色、backend、上下文和调用结果。
+
+ResearchReasoner 持有 KnowledgeService 和 ModelInvocationService，返回领域草稿。Provider 返回完整 ProviderResponse，取代 `last_usage/last_model/last_response_text` 这样的旁路可变元数据；错误响应也须绑定本次调用。CLI/SDK/API 的会话续接属于各自 Provider 内部，不传播到研究领域。
+
+现有 DecisionRecorder 的 journal、保留、sealed response、结算与恢复顺序进入 ModelInvocationService，不能再让 ResearchDecisionSession、RoleRouter 和 Recorder 分别维护同一份当前批次身份。每次调用携带身份和值对象；预算所有者仍为既有账本，类封装不引入第二套计费规则。
+
+### 12.6 三类工作流的对象组合
+
+**Regular / PPA**
+
+- RegularWorkflow 组合 CampaignRunner、RegularBatchRunner、DatasetReviewService；只协调 Campaign 生命周期。
+- CampaignRunner 持有 CampaignRepository 和调度策略，通过 RegularCampaign 的行为推进轮次。每 Dataset 每轮一个有效组合、预算按 Dataset 计算，恢复活动批次优先。
+- RegularBatchRunner 组合 ScopeResolver、DiagnosticService、ProposalService、ExpressionValidator、SimulationCoordinator、QualificationService、AttributionService。它只串接阶段，不能访问其他服务的私有成员。
+- ScopeResolver 返回 ScopeSnapshot 与固定字段池；DiagnosticService 只产出诊断证据；ProposalService 使用已确认诊断构造草稿；ExpressionValidator 产生 ValidatedProposal。
+- DatasetReviewService 负责按既有证据归因并提出优化意图。已有优化意图先协调，不重新生成；优化执行使用独立 OptimizationRun，继承精确 scope 和预算约束，不额外申请未经授权的槽位或嵌套启动 TaskSupervisor。
+- PPA 是 ResearchProfile 中的策略值对象。普通 Regular 与 PPA 使用同一个 Workflow，不建立 PpaAgent 子类；PPA 额外规则独立记录，不能覆盖 Candidate 审核。
+
+**Super**
+
+SuperWorkflow 组合 SuperScopeResolver、SuperProposalService、SuperDefinitionValidator，以及共享 SimulationCoordinator、QualificationService、AttributionService。SuperRun 保存原生 selection/combo、输入池及平台设置证据。不能套用 Regular 的字段池或单 Dataset 接口。
+
+**Optimization**
+
+OptimizationWorkflow 组合 SourceSnapshotService、OptimizationPlanner、BranchFactory，以及共享执行/资格/归因服务。OptimizationRun 锁定源定义摘要，每个 CandidateBranch 只记录自身变更与证据；源类型决定调用 Regular 或 Super 的定义校验器。分支和源对象分开，更新分支不可能写回源 Alpha。
+
+三条 Workflow 共用生命周期协议和基础能力，不共用一个由大量 `if workflow == ...` 组成的万能模板方法。只读 prepare/plan 由相应范围服务直接提供，不能为了共享接口而构造模型会话。
+
+### 12.7 流水线、平台对象与并发
+
+StreamingFieldPipeline 改为持有三个实际对象，而非继承三个 Mixin：
+
+| 对象 | 唯一拥有的状态 | 依赖 |
+| --- | --- | --- |
+| FieldProposalProducer | 字段迭代位置、生成结束状态 | ProposalService、ExpressionValidator、PlanRepository |
+| DurableExpressionQueue | 已持久化分组引用、有界队列和背压 | PlanRepository、StopToken |
+| SimulationDispatcher | 本任务在途 handles、提交停止状态 | SimulationCoordinator、TaskCapacityBinding、StopToken |
+
+Producer 不持有 Dispatcher 的 job 字典，Dispatcher 不调用模型。队列只发布完整写入并校验摘要的分组；消费失败停止新提交并排空已有操作。消费结果作为不可变 Receipt 消息返回研究线程，由研究线程审核和归因。第一版保留已有线程模型，不额外引入 asyncio、Actor 框架或分布式消息队列。
+
+平台对象分工：
+
+- BrainAccountRuntime 组合 BrainHttpClient、SlotAllocator、SubmissionLedger、SimulationSubmissionService、SimulationCollector、CatalogReader、AlphaAuditReader。它持有账号资源并负责关闭资源。
+- TaskCapacityBinding 固定 task/launch/runtime ID、完整配额和 workspace。CaseBinding 固定 research/batch/有效设置，不通过共享对象上的 `set_case` 切换。
+- SimulationCoordinator 位于研究应用边界，管理领域 Intent 与预注册，调用 SimulationPort；真实 SimulationPort 的实现通过受控 Runtime 通道调用平台服务。
+- SimulationSubmissionService 在唯一 SubmissionGate 内重新核对 stop、授权绑定、去重和容量，写 `post_started` 后才执行 HTTP POST；SimulationCollector 只轮询已存在的 handle。
+- 领域 Intent 与账号 POST 账本各有含义，互相绑定但不合并成一份可随意覆盖的状态。未知 POST 保留占用；子进程退出不能直接释放远端占用。
+- 单任务和共享服务入口使用同一平台服务实现及资源所有权契约；托管任务禁止退回私有客户端。
+
+账号 HTTP Session 的借用者没有关闭所有者资源的权限。Provider、Session、Repository 不跨线程共享可变当前身份；需要共享的账本和缓存继续使用既有锁与并发校验。跨文件写入仍然可能部分成功，面向对象封装不意味着事务自动成立。
+
+### 12.8 资格、归因、知识与持久化
+
+QualificationService 组合 AlphaAuditReader、CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher。CandidatePolicy 与 PreferredPolicy 只做确定性判断；CorrelationCoordinator 严格执行 RA 完整通过 → 本地 SC → 平台相关性。不同来源的读回通过适用证据类型进入同一个资格服务，不另设 Regular 专属阈值表。
+
+现有 ResultProcessor 中的回执身份核验归到 SimulationReceiptVerifier，留存候选重审归到 RetainedCandidateService；资格判定调用共享 QualificationService。后续不保留 ResultProcessor 作为兼容转发对象。来源验证、资格判定、持久化发布三种职责不能再次混在一起。
+
+AttributionService 读取已保存结果形成 AttributionReport；模型归因只能解释证据和提出后续假设，不能修改确定性失败或把未决结果改成 Candidate。PairwiseConflictDecision 保存用户裁决；缺少裁决不能由对象内部选优绕过。
+
+KnowledgeService 组合 RuleCatalog、EvidenceRetriever 和 KnowledgePackRepository，按工作流与锁定范围提供知识包；原始 Dataset/字段/算子快照继续保存在 checkout 共享 knowledge。缺少平台证据返回明确缺口，禁止静态默认替代。
+
+Repository 以持久化聚合为边界：CampaignRepository、RunRepository（Super/Optimization 类型化记录）、BatchRepository、IntentRepository、EvaluationRepository、DecisionJournal、CatalogSnapshotRepository。避免为每个小值对象创建 Repository，也不暴露 `put(any_dict)` 给所有服务。
+
+每个聚合只有所属工作流协调者写入；Repository 负责原子文件写入、版本比较、路径与摘要核验，不做资格判断。Candidate/Preferred 继续采用暂存 Candidate → Preferred → 最终 Candidate → 索引的可恢复发布顺序。查询服务读取投影，不能通过查询对象触发模型或回测。
+
+### 12.9 Application、Workbench 与控制面统一
+
+CLI 和 Workbench 使用同一 ResearchApplication 命令模型与 QueryService。HTTP 状态码和 CLI 退出码只在入口适配，不进入领域返回类型。对象图在 CompositionRoot 构建，服务之间不相互创建具体 Repository 或 Provider。
+
+TaskSupervisor 整合当前工作台的单任务与并行管理路径：请求配额和凭证模式仍是显式配置，状态机只有一个拥有者。ResearchProcessLauncher 仅启动/等待子进程并读取回执，不决定容量释放或研究结果。当前命令行启动能力可继续由同一 launcher 使用，但不保留两个写入任务终态的管理实现。
+
+ResearchAgent 生命周期从完整任务配额已获得之后开始；等待队列期间不构造会产生模型调用的服务或启动研究进程。退出时 Supervisor 核实子进程回执和 Runtime 排空，再归还本地预留；无法归属的未知平台占用仍由账号账本计算。
+
+AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前者决定是否满足执行前提，授权策略验证证据与范围，恢复协调者识别领域目标后调用对应 Workflow/Intent 恢复接口。不得让一个通用 RecoveryManager 任意改写所有对象状态。
+
+控制面审计、独立签名授权与研究工作流保持隔离。目标对象设计不扩大生产权限，不自动提交 Alpha；允许的 Regular 溯源标签由独立 ProvenanceService 在已核实回执后执行并读回，不能混入通用属性修改接口。
+
+### 12.10 目标代码归属与迁移顺序
+
+沿用现有领域目录，不为“面向对象”整体再套一层无意义目录。下列为目标归属，不是当前文件已存在的声明：
+
+| 目录 | 目标对象 |
+| --- | --- |
+| `application/` | ResearchApplication、ResearchCompositionRoot、QueryService；只在这里装配具体适配器 |
+| `agents/` | ResearchAgent、ResearchSession、ResearchReasoner、ModelInvocationService、RoleRouter |
+| `orchestration/` | TaskSupervisor、AdmissionService、RecoveryCoordinator、受控执行与授权证据服务 |
+| `workflows/regular/` | RegularWorkflow、RegularCampaign、RegularBatch、CampaignRunner、阶段服务与实际流水线对象 |
+| `workflows/super_alpha/` | SuperWorkflow、SuperRun、原生范围和提案服务 |
+| `workflows/optimization/` | OptimizationWorkflow、OptimizationRun、SourceSnapshotService、CandidateBranch |
+| `simulation/` | SimulationCoordinator、SimulationIntent、ReceiptVerifier 与消费方端口 |
+| `qualification/` | QualificationService、Policies、CorrelationCoordinator、RetainedCandidateService、EvaluationPublisher |
+| `integrations/brain/`、`integrations/model/` | BRAIN 与模型端口的具体实现、传输、资源生命周期 |
+| `state/`、`knowledge/` | 文件 Repository 实现、codec、锁和知识能力；端口协议归消费方，避免基础设施反向依赖应用 |
+| 根 `workbench/` | HTTP、页面和子进程适配；应用用例归 application，任务管理归 orchestration |
+
+迁移按完整对象边界推进，每一步同时替换对应调用方，不引入旧 API shim：
+
+1. 确认请求、身份、证据、结果值对象和 Repository 协议；给现有存储布局建立明确 codec，不改变政策或自动转换历史证据。
+2. 建立 ResearchCompositionRoot 和显式资源生命周期；解决先构造/写状态再获取执行锁的问题。模型之外的查询、规划独立装配。
+3. 将 DecisionRecorder/ResearchDecisionSession 的实际行为整合到 ModelInvocationService 与 ResearchReasoner；Provider 改为完整响应值，删除当前身份旁路。
+4. 在 Regular 上完成整个垂直链：Campaign/Batch 对象 → 阶段服务 → 实际流水线组合 → 共享资格/归因；移除整 Agent 注入和七个业务 Mixin。不能只交付类定义而仍调用旧长函数。
+5. Super、Optimization 实现同一小型 Workflow 生命周期协议，删除 SimpleNamespace 和函数式主流程；复用已确定的服务，不硬套 Regular 算法。
+6. 用账号 Runtime、任务 Binding 和提交/收集对象替换平台 Mixin；维持唯一 POST 与 Session 所有者，逐条迁移调用方。
+7. TaskSupervisor/ResearchApplication 统一 CLI 与工作台生命周期，迁移查询和恢复入口；清除不再使用的函数、包装层、旧 import 和文档声明。
+
+这些是设计上的依赖顺序，不是本轮自动开始实施的授权。本轮不创建类骨架、实现代码或测试。进入实现后优先完成对象链路，再汇总离线验证；自动化测试仍需用户另行授权。
+
+### 12.11 设计完成条件与保留事项
+
+对象重构的完成条件：业务类不通过多重 Mixin 获取未声明字段；子服务不持有整个 Agent；方法入参是本次操作数据，构造参数是稳定依赖；没有 `**kwargs` 万能上下文；共享资源、领域状态和持久化写入各有唯一拥有者；三类 Workflow 都通过同一生命周期契约接入；不存在只为旧 API 存活的包装层。
+
+已确定的取舍：采用组合与小型 Protocol，保留 Python 和现有线程/文件持久化；不引入依赖注入框架、消息总线、事件溯源系统或新数据库；不新增 PPA 继承树；不把 Lead/Executor 自动变成并发自主 Agent。
+
+实施前仍需逐项确认的工程细节：当前 JSON 字段到类型化聚合的完整映射、异常路径上的资源关闭顺序、独立 CLI 的准入绑定方式、来源不同但适用审核相同的证据适配。它们必须从当前代码和证据契约核对，不能凭设计稿声称已经解决。工作台上传附件仍未取得，不能据此增加新产品需求。
