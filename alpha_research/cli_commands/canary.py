@@ -23,7 +23,7 @@ def run_canary_command(args, root: Path, *, gateway_factory):
     try:
         path = _canary_path(root, args.plan_id)
         if args.command == "canary-recordsets-review":
-            from alpha_research.cli_canary_recordsets_review import review_canary_recordsets
+            from alpha_research.workflows.regular.canary.recordsets_review import review_canary_recordsets
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = review_canary_recordsets(
                     root, args.plan_id, evidence_path=args.evidence_path)
@@ -36,13 +36,13 @@ def run_canary_command(args, root: Path, *, gateway_factory):
                 raise CanaryError("real BRAIN reads forbidden in mock workspace")
             if not os.environ.get("BRAIN_CREDENTIALS_FILE"):
                 raise CanaryError("BRAIN_CREDENTIALS_FILE is required for read-only observation")
-            from alpha_research.cli_canary_recordsets import observe_canary_recordsets
+            from alpha_research.workflows.regular.canary.recordsets import observe_canary_recordsets
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = observe_canary_recordsets(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-distribution-package":
-            from alpha_research.cli_canary_distribution_package import package_distribution
+            from alpha_research.workflows.regular.canary.distribution_package import package_distribution
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = package_distribution(
                     root, args.plan_id, evidence_dir=args.evidence_dir,
@@ -55,44 +55,44 @@ def run_canary_command(args, root: Path, *, gateway_factory):
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-distribution-audit":
-            from alpha_research.cli_canary_distribution import audit_distribution
+            from alpha_research.workflows.regular.canary.distribution import audit_distribution
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = audit_distribution(
                     root, args.plan_id, evidence_dir=args.evidence_dir)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-field-decision":
-            from alpha_research.cli_canary_field_decision import decide_fields_canary
+            from alpha_research.workflows.regular.canary.field_decision import decide_fields_canary
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = decide_fields_canary(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-field-review":
-            from alpha_research.cli_canary_field_review import review_fields_canary
+            from alpha_research.workflows.regular.canary.field_review import review_fields_canary
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = review_fields_canary(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-shortlist":
-            from alpha_research.cli_canary_shortlist import shortlist_canary
+            from alpha_research.workflows.regular.canary.shortlist import shortlist_canary
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = shortlist_canary(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-design":
-            from alpha_research.cli_canary_design import design_canary
+            from alpha_research.workflows.regular.canary.design import design_canary
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = design_canary(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-diagnose":
-            from alpha_research.cli_canary_diagnose import diagnose_canary
+            from alpha_research.workflows.regular.canary.canary_diagnosis import diagnose_canary
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = diagnose_canary(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-review":
-            from alpha_research.cli_canary_review import review_canary
+            from alpha_research.workflows.regular.canary.review import review_canary
             with SingleWriterLock(root / "state" / "agent.lock"):
                 result = review_canary(root, args.plan_id)
             print(json.dumps(result, ensure_ascii=True, indent=2))
