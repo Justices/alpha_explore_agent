@@ -12,7 +12,7 @@ from alpha_research.state.launch_lifecycle import (
     LAUNCH_ID_ENV, LAUNCH_ROOT_ENV, PROTOCOL, lifecycle_paths, read_receipt,
 )
 from workbench import serve
-from workbench.runtime_recovery import inspect_local_platform_evidence
+from workbench.platform.recovery import inspect_local_platform_evidence
 
 
 class WorkbenchChildLifecycleTests(unittest.TestCase):

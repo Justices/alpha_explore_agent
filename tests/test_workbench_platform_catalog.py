@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
-from workbench.platform_catalog import PlatformCatalog
+from workbench.platform.catalog import PlatformCatalog
 
 
 class PlatformCatalogTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class PlatformCatalogTests(unittest.TestCase):
             self._publish_fixture(scope, rows)
             return rows
         self.runtime.pull_catalog.side_effect = pull
-        patcher = patch("workbench.platform_catalog.PlatformRuntime", return_value=self.runtime)
+        patcher = patch("workbench.platform.catalog.PlatformRuntime", return_value=self.runtime)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -92,7 +92,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.catalog.settings()
         path = next(self.catalog.root.rglob("settings-*.json"))
         record = json.loads(path.read_text(encoding="utf-8"))
-        from workbench.platform_catalog import _digest
+        from workbench.platform.catalog import _digest
         record["fetched_at"] = (datetime.now(timezone.utc) - timedelta(days=7, seconds=1)).isoformat()
         record["sha256"] = _digest({k: record[k] for k in ("value", "fetched_at", "identity")})
         path.write_text(json.dumps(record), encoding="utf-8")
@@ -182,7 +182,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         path = next(self.catalog.root.rglob("datasets-*.json"))
         record = json.loads(path.read_text(encoding="utf-8"))
-        from workbench.platform_catalog import _digest
+        from workbench.platform.catalog import _digest
         record["fetched_at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
         record["sha256"] = _digest({k: record[k] for k in ("value", "fetched_at", "identity")})
         path.write_text(json.dumps(record), encoding="utf-8")

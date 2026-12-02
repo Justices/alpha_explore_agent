@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from alpha_research.state.launch_lifecycle import LAUNCH_ID_ENV, LAUNCH_ROOT_ENV
-from workbench.child_process import StatusReadError, agent_env, read_agent_status
+from workbench.process.child import StatusReadError, agent_env, read_agent_status
 from workbench import serve
-from workbench.parallel_tasks import ParallelTasks
+from workbench.tasks.manager import ResearchTaskManager
 
 
 class StatusTransportTests(unittest.TestCase):
@@ -23,18 +23,18 @@ class StatusTransportTests(unittest.TestCase):
             "sys.stdout.write(json.dumps({'status': '\\u7814\\u7a76'}, ensure_ascii=False)); "
             "sys.stdout.flush(); os.write(2, bytes([0xbb, 0xff]))"
         )
-        with patch("workbench.child_process.agent_command", return_value=[sys.executable, "-c", script]):
+        with patch("workbench.process.child.agent_command", return_value=[sys.executable, "-c", script]):
             self.assertEqual(read_agent_status([], cwd=Path.cwd()), {"status": "\u7814\u7a76"})
 
     def test_real_child_invalid_stdout_is_controlled_error(self):
-        with patch("workbench.child_process.agent_command",
+        with patch("workbench.process.child.agent_command",
                    return_value=[sys.executable, "-c", "import os; os.write(1, bytes([0xbb]))"]):
             with self.assertRaisesRegex(StatusReadError, "UTF-8 JSON"):
                 read_agent_status([], cwd=Path.cwd())
 
     def test_invalid_payloads_and_missing_stdout(self):
         for payload in (None, b"", b" ", b"null", b"[]", b"{", b"\xbb"):
-            with self.subTest(payload=payload), patch("workbench.child_process.subprocess.run",
+            with self.subTest(payload=payload), patch("workbench.process.child.subprocess.run",
                 return_value=subprocess.CompletedProcess([], 0, payload, b"")) as run:
                 with self.assertRaises(StatusReadError):
                     read_agent_status([], cwd=Path.cwd())
@@ -57,7 +57,7 @@ class StatusTransportTests(unittest.TestCase):
         for failure in (subprocess.TimeoutExpired(["status"], 20, stderr=b"secret"),
                         subprocess.CalledProcessError(2, ["status"], stderr=b"secret"),
                         OSError("secret")):
-            with patch("workbench.child_process.subprocess.run", side_effect=failure):
+            with patch("workbench.process.child.subprocess.run", side_effect=failure):
                 with self.assertRaises(StatusReadError) as ctx:
                     read_agent_status([], cwd=Path.cwd())
                 self.assertNotIn("secret", str(ctx.exception))
@@ -66,14 +66,14 @@ class StatusTransportTests(unittest.TestCase):
         payload = {"status": "ok", "name": "\u7814\u7a76"}
         output = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         with TemporaryDirectory() as directory:
-            manager = object.__new__(ParallelTasks)
+            manager = object.__new__(ResearchTaskManager)
             manager.root = Path(directory)
             manager.project = Path.cwd()
             task = "a" * 32
             workspace = manager._workspace(task)
             workspace.mkdir(parents=True)
             (workspace.parent / "task.json").write_text(json.dumps({"task_id": task}), encoding="utf-8")
-            with patch("workbench.child_process.subprocess.run",
+            with patch("workbench.process.child.subprocess.run",
                        return_value=subprocess.CompletedProcess([], 0, output, b"")):
                 self.assertEqual(serve.read_status([]), payload)
                 self.assertEqual(manager.status(task), payload)

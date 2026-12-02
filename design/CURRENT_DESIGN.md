@@ -44,12 +44,16 @@ flowchart TD
 | 状态读模型 | `cli_commands/status_queries/` | 批次、Campaign、Candidate、Preferred、Super 与 Optimization 的只读投影；不创建模型或平台连接 |
 | CLI 命令适配 | `alpha_research/cli_commands/`、`parser_sections/` | 命令执行适配与参数语法按领域分组；不承载研究算法 |
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
-| 研究任务管理 | `workbench/parallel_tasks.py` | 创建任务、队列持久化、启动、停止、恢复和退出 |
+| 研究任务管理 | `workbench/tasks/manager.py`（`ResearchTaskManager`） | 创建任务、队列持久化、启动、停止、恢复和退出；不依赖 HTTP Handler |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
 | 控制面 | `orchestration/` | Task 检查点、预算、独立授权审计、恢复协调 |
 | 平台适配 | `integrations/brain/gateway.py`、`service.py`、`runtime.py` | Session、命令契约、Worker、回执、去重 |
-| 工作台目录 | `workbench/platform_catalog.py` | 平台级联选择、账号隔离的文件缓存 |
+| 工作台目录 | `workbench/platform/catalog.py` | 平台级联选择、账号隔离的文件缓存 |
+| 工作台请求契约 | `workbench/api/requests.py` | Regular / Super / Optimization 请求校验与 CLI 参数转换 |
+| 工作台持久化 | `workbench/persistence/` | 用户记录、启动清单、子进程回执和恢复引用 |
+| 工作台 HTTP 适配 | `workbench/http/handler.py` | HTTP 路由、会话、请求响应；不拥有任务状态机 |
+| 工作台平台与进程适配 | `workbench/platform/`、`workbench/process/` | 模型选择、平台目录、子进程状态读取 |
 | 模型 | `agents/`、`integrations/model*.py` | 注册、角色路由、决策、调用证据及费用治理 |
 | 资格 | `expressions/`、`qualification/` | 表达式与确定性资格校验 |
 | 状态 | `state/`、`knowledge.py` | 文件、索引、锁、审计与恢复 |
@@ -132,7 +136,7 @@ stateDiagram-v2
 
 ## 6. 中文工作台与平台目录
 
-工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
+工作台以 `workbench/serve.py` 作为服务组合入口；请求契约、HTTP Handler、持久化、平台适配及 `ResearchTaskManager` 分属独立模块。工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
 
 Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category，再填写其余条件，Dataset 多选区域位于最后。Universe 依赖 Region + Delay；Category 从有效范围的 Dataset 目录提取；Dataset 依赖所有上游条件。Universe 留空时合并全部有效 Universe，Category 留空不过滤，Dataset 不选择即自动探索。上游改变清除不适用的下游选择；搜索、全选当前搜索结果和清空仅改变选择，不扩大查询范围。平台失败时禁止把静态伪数据当作有效选项。
 

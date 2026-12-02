@@ -25,8 +25,8 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.workflows.regular.campaign import load_saved_campaign, campaign_can_resume
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.integrations.brain.scheduler import can_allocate, effective_capacity, SlotAdmissionError
-from workbench.child_process import agent_command, agent_env, read_agent_status
-from workbench.runtime_models import (
+from workbench.process.child import agent_command, agent_env, read_agent_status
+from workbench.platform.models import (
     initialize_research_config, registry_path, checked_selection,
 )
 
@@ -35,7 +35,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-class ParallelTasks:
+class ResearchTaskManager:
     def __init__(self, root, agent_args, runtime, project):
         self.root = Path(root).resolve()
         self.agent_args = list(agent_args)
@@ -409,7 +409,7 @@ class ParallelTasks:
                         raise ValueError("Campaign 没有可恢复批次")
                     command = ["run-campaign", "--resume-campaign=" + target]
                 elif workflow in {"super", "optimization"}:
-                    from workbench.serve import recovery_intent_path
+                    from workbench.persistence.launches import recovery_intent_path
                     path = recovery_intent_path(workspace, target)
                     admission = RecoveryCoordinator(workspace).inspect_target(path, expected_workflow=workflow)
                     if admission["status"] != "RECOVERABLE":
@@ -434,7 +434,7 @@ class ParallelTasks:
         return read_agent_status(self._args(workspace), cwd=self.project)
 
     def events(self, task_id):
-        from workbench.serve import recent_progress
+        from workbench.persistence.launches import recent_progress
         with self.lock:
             row = self._load(task_id)
             return recent_progress(self._log_dir(self._workspace(task_id)) /
