@@ -17,7 +17,8 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
-from alpha_research.integrations.brain.runtime import PlatformRuntime, WorldQuantClient, ManualCatalogRequired
+from alpha_research.integrations.brain.runtime import PlatformRuntime, ManualCatalogRequired
+from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.gateway import WHITELIST
 from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, READONLY_PROBE_COMMANDS, guarded_request_allowed,
@@ -274,7 +275,7 @@ def running_service(root):
     if state.is_symlink() or endpoint.is_symlink():
         raise ValueError("runtime endpoint symlink forbidden")
     with SingleWriterLock(state / "brain-runtime.lock"), SingleWriterLock(state / "agent.lock"):
-        client = WorldQuantClient()
+        client = BrainHttpClient()
         try:
             client.catalog_account
             token = secrets.token_urlsafe(48)

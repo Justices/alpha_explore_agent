@@ -8,7 +8,8 @@ IMPORT_ROOT = Path(__file__).resolve().parents[3]
 if str(IMPORT_ROOT) not in sys.path:
     sys.path.insert(0, str(IMPORT_ROOT))
 
-from alpha_research.integrations.brain.runtime import PlatformRuntime, WorldQuantClient  # noqa: E402
+from alpha_research.integrations.brain.runtime import PlatformRuntime  # noqa: E402
+from alpha_research.integrations.brain.client import BrainHttpClient  # noqa: E402
 from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, GUARDED_FORBIDDEN_CLAIMS,
     READONLY_PROBE_COMMANDS,
@@ -88,7 +89,7 @@ def main():
     try:
         if remaining == ["--brain-credentials-stdin"]:
             credentials = json.loads(sys.stdin.readline())
-            runtime = PlatformRuntime(client=WorldQuantClient(credentials=credentials))
+            runtime = PlatformRuntime(client=BrainHttpClient(credentials=credentials))
         else:
             runtime = PlatformRuntime()
     except Exception as exc:

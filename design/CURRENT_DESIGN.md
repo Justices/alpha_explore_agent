@@ -45,10 +45,12 @@ flowchart TD
 | CLI 命令适配 | `alpha_research/cli_commands/`、`parser_sections/` | 命令执行适配与参数语法按领域分组；不承载研究算法 |
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
 | 研究任务管理 | `workbench/tasks/manager.py`（`ResearchTaskManager`） | 创建任务、队列持久化、启动、停止、恢复和退出；不依赖 HTTP Handler |
+| BRAIN HTTP 客户端 | `integrations/brain/client.py`（`BrainHttpClient`） | 唯一 Session、账号认证、请求串行化、账号身份固定；不承担 Simulation 轮询 |
+| BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、audit 四类能力 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
 | 控制面 | `orchestration/` | Task 检查点、预算、独立授权审计、恢复协调 |
-| 平台适配 | `integrations/brain/gateway.py`、`service.py`、`runtime.py` | Session、命令契约、Worker、回执、去重 |
+| 平台适配 | `integrations/brain/gateway.py`、`service.py`、`client.py`、`runtime/` | Gateway 命令契约、BrainRuntimeService、唯一 BrainHttpClient Session、PlatformRuntime 领域能力 |
 | 工作台目录 | `workbench/platform/catalog.py` | 平台级联选择、账号隔离的文件缓存 |
 | 工作台请求契约 | `workbench/api/requests.py` | Regular / Super / Optimization 请求校验与 CLI 参数转换 |
 | 工作台持久化 | `workbench/persistence/` | 用户记录、启动清单、子进程回执和恢复引用 |
@@ -128,7 +130,7 @@ stateDiagram-v2
 
 ## 5. 共享 BRAIN Runtime
 
-`BrainRuntimeService` 在并行工作台模式下持有一个账号的 `WorldQuantClient` 和公共八线程回测执行器。服务通过 loopback、随机令牌、协议版本、Runtime ID 及 Launch ID 绑定管理连接。每个连接有独立 PlatformRuntime 上下文，不能共享可变 case/run 绑定；所有 HTTP 请求复用唯一 Session。Session 认证、Cookie、请求串行化由客户端负责，远端轮询等待不占用 HTTP 请求锁。
+`BrainRuntimeService` 在并行工作台模式下持有一个账号的 `BrainHttpClient` 和公共八线程回测执行器。服务通过 loopback、随机令牌、协议版本、Runtime ID 及 Launch ID 绑定管理连接。每个连接有独立 PlatformRuntime 上下文，不能共享可变 case/run 绑定；所有 HTTP 请求复用唯一 Session。Session 认证、Cookie、请求串行化由客户端负责，远端轮询等待不占用 HTTP 请求锁。
 
 受控 GET/OPTIONS 可在 401 后重新认证并重试一次；非幂等 POST 不自动重试。所有提交路径在共享 SubmissionGate 下重新核对停止标记、缓存、重复 submission key、全局和任务槽位，再持久化 `post_started` 标记，最后执行 POST。缺失 Location、未知回执或未完成 children 均不可证明未提交。
 
