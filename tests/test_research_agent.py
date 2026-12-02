@@ -617,7 +617,7 @@ class TestResearchAgent(unittest.TestCase):
         self.assertNotIn("simulate_batch", calls)
 
     def test_campaign_samples_at_most_100_verified_fields_and_reuses_pool(self):
-        from alpha_research.workflows.regular.agent import _campaign_field_pool
+        from alpha_research.workflows.regular.field_catalog import _campaign_field_pool
 
         scope = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
         fields = [{"id": f"field_{index}", "type": "MATRIX", "dataset": {"id": "risk60"},
@@ -1346,7 +1346,7 @@ class TestResearchAgent(unittest.TestCase):
         corrected = {**plan, "probes": [{**probe, "expression": "signal_a != 0 ? 1 : 0"}]}
         self.model.decisions["plan_probes"] = [plan, corrected]
         agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        with patch("alpha_research.workflows.regular.agent.write_progress") as progress:
+        with patch("alpha_research.workflows.regular.agent.execution.write_progress") as progress:
             result = agent.run_once("diagnostic expression correction", dataset_id="risk60")
         feedback = self.model.contexts["plan_probes"]["validation_feedback"]
         self.assertEqual(feedback, {"probe_number": 1, "error_codes": ["E_FIELD_DIFF_RATIO"]})

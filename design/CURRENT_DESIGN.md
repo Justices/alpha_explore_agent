@@ -49,6 +49,7 @@ flowchart TD
 | BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、audit 四类能力 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
+| Regular Agent | `workflows/regular/agent/` | 组合根只负责依赖装配；context、batch、attribution、recovery、execution 分别承担研究上下文、批次生命周期、归因、恢复和执行 |
 | 控制面 | `orchestration/` | Task 检查点、预算、独立授权审计、恢复协调 |
 | 平台适配 | `integrations/brain/gateway.py`、`service.py`、`client.py`、`runtime/` | Gateway 命令契约、BrainRuntimeService、唯一 BrainHttpClient Session、PlatformRuntime 领域能力 |
 | 工作台目录 | `workbench/platform/catalog.py` | 平台级联选择、账号隔离的文件缓存 |
