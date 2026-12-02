@@ -112,8 +112,11 @@ class CliBoundaryTests(unittest.TestCase):
         status_adapter = package_root / "cli_commands" / "status.py"
         self.assertLessEqual(len(status_adapter.read_text(encoding="utf-8").splitlines()), 30)
         query_root = package_root / "cli_commands" / "status_queries"
-        for module in ("campaigns.py", "records.py", "service.py"):
+        for module in ("campaigns.py", "records.py", "record_details.py", "service.py"):
             self.assertTrue((query_root / module).is_file(), module)
+        self.assertLessEqual(
+            len((query_root / "records.py").read_text(
+                encoding="utf-8").splitlines()), 180)
 
     def test_entry_guards_use_the_declared_live_command_set(self):
         from types import SimpleNamespace
