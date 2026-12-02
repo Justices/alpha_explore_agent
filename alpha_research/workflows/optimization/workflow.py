@@ -1,5 +1,4 @@
-"""Read-only Optimization source baseline and independent branch records."""
-
+"""Optimization research workflow and candidate qualification."""
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -10,7 +9,9 @@ from alpha_research.state.store import atomic_write_json
 from alpha_research.knowledge import KnowledgeService
 from alpha_research.integrations.model import DecisionRecorder
 from alpha_research.simulation.matching import SETTING_KEYS
-from alpha_research.expressions.validator import Parser, ParseError, NON_FIELD_IDENTS, walk, validate, regular_operator_names
+from alpha_research.expressions.validator import (
+    Parser, ParseError, NON_FIELD_IDENTS, walk, validate, regular_operator_names,
+)
 from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.qualification.pending_audit import record_pending_audit
 from alpha_research.state.records import ResearchRecordStore
@@ -18,246 +19,14 @@ from alpha_research.qualification.service import CandidateQualificationService
 from alpha_research.simulation.intent import (
     create_simulation_intent, transition_simulation_intent, valid_single_readback,
 )
-
-
-def _emit(execution_context, event_type, **payload):
-    callback = (execution_context or {}).get("emit_event")
-    if isinstance(payload.get("run_id"), str):
-        payload.setdefault("research_id", "optimization:" + payload["run_id"])
-    if callable(callback):
-        callback(event_type, payload)
-
-
-class OptimizationError(ValueError):
-    pass
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _digest(value):
-    raw = json.dumps(value, ensure_ascii=False, sort_keys=True,
-                     separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _code(value):
-    return value.get("code") if isinstance(value, dict) else value
-
-
-def _source_properties(details):
-    """Only immutable Alpha definition fields, excluding changing performance metrics."""
-    family = str(details.get("type") or "").upper()
-    settings = details.get("settings") if isinstance(details.get("settings"), dict) else {}
-    if family == "REGULAR":
-        definition = {"regular": _code(details.get("regular"))}
-    else:
-        block = details.get("super") if isinstance(details.get("super"), dict) else {}
-        definition = {
-            "selection": _code(details.get("selection") or block.get("selection")),
-            "combo": _code(details.get("combo") or block.get("combo")),
-        }
-    return {"id": details.get("id"), "type": family,
-            "settings": settings, **definition}
-
-
-def _source_properties_digest(details):
-    return _digest(_source_properties(details))
-
-
-def _prior_optimization_findings(store, source_info, *, limit=5):
-    """Return bounded outcomes for the same immutable source definition only."""
-    if type(limit) is not int or limit < 1:
-        raise OptimizationError("optimization feedback limit must be positive")
-    source_alpha_id = source_info.get("alpha_id")
-    source_digest = source_info.get("source_properties_sha256")
-    if not isinstance(source_alpha_id, str) or not isinstance(source_digest, str):
-        raise OptimizationError("optimization feedback requires a verified source identity")
-    rows = [
-        row for row in store.list("candidate_branch")
-        if row.get("source_alpha_id") == source_alpha_id
-        and row.get("source_properties_sha256") == source_digest
-    ]
-    rows.sort(key=lambda row: (row.get("updated_at", ""), row.get("created_at", "")),
-              reverse=True)
-    findings = []
-    for row in rows[:limit]:
-        candidate = {}
-        if isinstance(row.get("candidate_id"), str):
-            try:
-                candidate = store.get("candidate", row["candidate_id"])
-            except (FileNotFoundError, ValueError):
-                candidate = {}
-        findings.append({
-            "branch_id": row["branch_id"],
-            "objective": row.get("objective"),
-            "rationale": row.get("rationale"),
-            "changes": row.get("changes", []),
-            "status": row.get("status"),
-            "candidate_status": row.get("candidate_status"),
-            "preferred_status": row.get("preferred_status"),
-            "proposal_sha256": row.get("proposal_sha256"),
-            "candidate_definition_sha256": row.get("candidate_definition_sha256"),
-            "failures": candidate.get("failures", []),
-            "pending": candidate.get("pending", []),
-            "metrics": candidate.get("metrics", {}),
-            "receipt_ref": row.get("receipt_ref"),
-            "audit_ref": row.get("audit_ref"),
-        })
-    return findings
-
-
-def _put_advanced(store, record):
-    """Persist a branch transition with a strictly increasing timestamp."""
-    previous = store.get("candidate_branch", record["branch_id"])
-    prior = previous["updated_at"]
-    now = datetime.now(timezone.utc)
-    last = datetime.fromisoformat(prior)
-    if now <= last:
-        from datetime import timedelta
-        now = last + timedelta(microseconds=1)
-    record["updated_at"] = now.isoformat()
-    return store.put("candidate_branch", record, expected_updated_at=prior)
-
-
-def prepare_source(gateway, state_root: Path, *, alpha_id: str,
-                   objective: str | None = None, region: str | None = None):
-    """Capture current platform details without changing the source Alpha."""
-    if not isinstance(alpha_id, str) or not alpha_id.strip():
-        raise OptimizationError("Alpha ID is required")
-    details = gateway.call("get_alpha_details", alpha_id=alpha_id)
-    if not isinstance(details, dict) or details.get("id") != alpha_id:
-        raise OptimizationError("source Alpha details are unavailable")
-    family = str(details.get("type") or "").upper()
-    if family not in ("REGULAR", "SUPER"):
-        raise OptimizationError("source Alpha family is unresolved")
-    settings = details.get("settings")
-    if not isinstance(settings, dict):
-        raise OptimizationError("source Alpha settings are unavailable")
-    source_region = settings.get("region")
-    if not isinstance(source_region, str) or not source_region:
-        raise OptimizationError("source Alpha Region is unresolved")
-    if region is not None and region != source_region:
-        raise OptimizationError("requested Region conflicts with source Alpha")
-    if family == "REGULAR":
-        expression = details.get("regular")
-        if not isinstance(_code(expression), str) or not _code(expression).strip():
-            raise OptimizationError("Regular source expression is unavailable")
-    else:
-        super_details = details.get("super") if isinstance(details.get("super"), dict) else {}
-        selection = _code(details.get("selection") or super_details.get("selection"))
-        combo = _code(details.get("combo") or super_details.get("combo"))
-        if not isinstance(selection, str) or not selection.strip() or not isinstance(combo, str) or not combo.strip():
-            raise OptimizationError("Super source expressions are unavailable")
-    source_id = uuid4().hex
-    observed_at = _now()
-    root = Path(state_root).resolve() / "state" / "research_v1_1" / "optimization"
-    snapshot_path = root / "snapshots" / f"{source_id}.json"
-    atomic_write_json(snapshot_path, details)
-    captured = {
-        "schema_version": 1, "source_id": source_id,
-        "alpha_id": alpha_id, "source_type": family.lower(),
-        "region": source_region, "objective": objective,
-        "snapshot_ref": str(snapshot_path), "details_sha256": _digest(details),
-        "source_properties_sha256": _source_properties_digest(details),
-        "observed_at": observed_at, "status": "captured",
-        "created_at": observed_at, "updated_at": observed_at}
-    path = ResearchRecordStore(state_root).put("optimization_source", captured)
-    return {"source_id": captured["source_id"], "source_type": captured["source_type"],
-            "alpha_id": alpha_id, "region": source_region,
-            "source_ref": str(path), "snapshot_ref": str(snapshot_path),
-            "details_sha256": captured["details_sha256"],
-            "source_properties_sha256": captured["source_properties_sha256"]}
-
-
-def create_branch(state_root: Path, *, source_ref: str, objective: str,
-                  rationale: str, changes: list, effective_settings: dict):
-    """Create an isolated draft. No Alpha or simulation endpoint is called."""
-    source_path = Path(source_ref).resolve()
-    store = ResearchRecordStore(state_root)
-    if not source_path.is_relative_to((store.root / "optimization_source").resolve()):
-        raise OptimizationError("source record must belong to this state root")
-    try:
-        source = store.get("optimization_source", source_path.stem)
-        snapshot_path = Path(source["snapshot_ref"]).resolve()
-        snapshot_root = (Path(state_root).resolve() / "state" /
-                         "research_v1_1" / "optimization" / "snapshots").resolve()
-        if not snapshot_path.is_relative_to(snapshot_root):
-            raise OptimizationError("source snapshot is outside this state root")
-        details = json.loads(snapshot_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise OptimizationError("source snapshot is unreadable") from exc
-    if (source.get("status") != "captured" or
-            source.get("details_sha256") != _digest(details)):
-        raise OptimizationError("source snapshot changed")
-    if not isinstance(objective, str) or not objective.strip():
-        raise OptimizationError("optimization objective is required")
-    if not isinstance(rationale, str) or not rationale.strip():
-        raise OptimizationError("candidate rationale is required")
-    if not isinstance(changes, list) or not changes:
-        raise OptimizationError("candidate needs a described change")
-    if not isinstance(effective_settings, dict):
-        raise OptimizationError("effective settings are required")
-    for key in ("region", "delay", "universe"):
-        source_value = details["settings"].get(key)
-        if effective_settings.get(key) != source_value:
-            raise OptimizationError(f"candidate {key} differs from the source Alpha")
-    branch = {
-        "schema_version": 1, "branch_id": uuid4().hex,
-        "workflow": "optimization",
-        "source_id": source["source_id"],
-        "source_alpha_id": source["alpha_id"],
-        "source_snapshot_ref": str(snapshot_path),
-        "source_snapshot_sha256": source["details_sha256"],
-        "source_properties_sha256": source["source_properties_sha256"],
-        "source_type": source["source_type"],
-        "objective": objective, "rationale": rationale,
-        "changes": changes, "effective_settings": effective_settings,
-        "prereg_ref": None, "simulation_intent_ref": None,
-        "receipt_ref": None, "audit_ref": None,
-        "simulation_invoked": False, "alpha_submission_invoked": False,
-        "status": "draft", "created_at": _now(), "updated_at": _now()}
-    path = store.put("candidate_branch", branch)
-    return {"branch_id": branch["branch_id"], "branch_ref": str(path),
-            "source_alpha_id": source["alpha_id"], "status": "draft"}
-
-
-def _fields(expression):
-    try:
-        return sorted({node.value for node, _ in walk(Parser(expression).parse())
-                       if node.kind == "ident" and node.value not in NON_FIELD_IDENTS})
-    except ParseError as exc:
-        raise OptimizationError("source or candidate expression cannot be parsed") from exc
-
-
-def _effective_settings(details):
-    inverse = {value: key for key, value in SETTING_KEYS.items()}
-    return {inverse.get(key, key): value for key, value in details["settings"].items()}
-
-
-def _source_dataset(gateway, settings, source_fields, expected_dataset=None):
-    scope = {key: settings[key] for key in
-             ("instrument_type", "region", "delay", "universe")}
-    datasets = gateway.call("get_datasets", **scope)
-    if not isinstance(datasets, list):
-        raise OptimizationError("exact-scope Dataset catalog is unavailable")
-    matches = []
-    for row in datasets:
-        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
-            continue
-        dataset_id = row["id"]
-        if expected_dataset is not None and dataset_id != expected_dataset:
-            continue
-        fields = gateway.call("get_datafields", dataset_id=dataset_id, **scope)
-        if not isinstance(fields, list):
-            raise OptimizationError("exact-scope field catalog is unavailable")
-        ids = {field.get("id") for field in fields if isinstance(field, dict)}
-        if set(source_fields) <= ids:
-            matches.append((dataset_id, fields))
-    if len(matches) != 1:
-        raise OptimizationError("source Dataset cannot be uniquely verified")
-    return matches[0]
+from alpha_research.workflows.optimization.contracts import (
+    _emit, OptimizationError, _now, _digest, _code,
+    _source_properties, _source_properties_digest,
+    _prior_optimization_findings, _put_advanced, _fields,
+    _effective_settings, _source_dataset,
+)
+from alpha_research.workflows.optimization.source import prepare_source
+from alpha_research.workflows.optimization.branch import create_branch
 
 
 def run_optimization(gateway, model, config: dict, state_root: Path, *,
@@ -640,3 +409,4 @@ def run_optimization(gateway, model, config: dict, state_root: Path, *,
             "proposal_sha256": proposal_sha256,
             "candidate_definition_sha256": candidate_definition_sha256,
             "status": branch["status"]}
+
