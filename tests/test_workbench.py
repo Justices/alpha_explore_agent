@@ -16,7 +16,7 @@ import unittest
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from alpha_research.cli_status import run_status_command
+from alpha_research.cli_commands.status import run_status_command
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.pool import policy_hash
 from workbench import serve
@@ -211,7 +211,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                 "updated_at": "2026-11-27T10:00:00+00:00",
             }), encoding="utf-8")
             output = StringIO()
-            with patch("alpha_research.cli_status.CandidatePool.build_index",
+            with patch("alpha_research.cli_commands.status.CandidatePool.build_index",
                        return_value={"entries": [], "candidate_count": 0, "preferred_count": 0}):
                 with redirect_stdout(output):
                     self.assertEqual(run_status_command(
@@ -244,7 +244,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                     "updated_at": f"{index:03d}",
                 }), encoding="utf-8")
             output = StringIO()
-            with patch("alpha_research.cli_status.CandidatePool.build_index",
+            with patch("alpha_research.cli_commands.status.CandidatePool.build_index",
                        return_value={"entries": [{"alpha_id": "ALPHA-0",
                            "candidate_id": "candidate-000",
                            "candidate_status": "RA_UNAVAILABLE",
@@ -285,9 +285,9 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                 "error": "evidence missing",
             }), encoding="utf-8")
             output = StringIO()
-            with patch("alpha_research.cli_status.CandidatePool.build_index",
+            with patch("alpha_research.cli_commands.status.CandidatePool.build_index",
                        return_value={"entries": []}), patch(
-                           "alpha_research.cli_status.campaign_can_resume",
+                           "alpha_research.cli_commands.status.campaign_can_resume",
                            return_value=True):
                 with redirect_stdout(output):
                     self.assertEqual(run_status_command(
@@ -343,7 +343,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                 }, "failures": [], "pending": ["ra_checks_unsettled_or_unavailable"],
             }), encoding="utf-8")
             output = StringIO()
-            with patch("alpha_research.cli_status.CandidatePool.build_index",
+            with patch("alpha_research.cli_commands.status.CandidatePool.build_index",
                        return_value={"status": "available", "entries": []}):
                 with redirect_stdout(output):
                     self.assertEqual(run_status_command(
@@ -367,7 +367,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                               encoding="utf-8")
             output = StringIO()
             args = SimpleNamespace(config=config)
-            with patch("alpha_research.cli_status.CandidatePool.build_index",
+            with patch("alpha_research.cli_commands.status.CandidatePool.build_index",
                        return_value={"status": "available", "entries": []}), \
                     redirect_stdout(output):
                 self.assertEqual(
@@ -424,7 +424,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
             }), encoding="utf-8")
             (records / "malformed.json").write_text("[]", encoding="utf-8")
             output = StringIO()
-            with patch("alpha_research.cli_status.CandidatePool.build_index",
+            with patch("alpha_research.cli_commands.status.CandidatePool.build_index",
                        return_value={"status": "available", "entries": []}):
                 with redirect_stdout(output):
                     self.assertEqual(run_status_command(

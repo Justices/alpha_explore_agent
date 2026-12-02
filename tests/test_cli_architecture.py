@@ -93,6 +93,21 @@ class CliBoundaryTests(unittest.TestCase):
                 self.assertNotIn("alpha_research.cli_commands", source, str(module))
                 self.assertNotIn("alpha_research.cli_", source, str(module))
 
+    def test_cli_and_status_are_thin_adapters(self):
+        package_root = Path(__file__).resolve().parents[1] / "alpha_research"
+        cli_source = (package_root / "cli.py").read_text(encoding="utf-8")
+        self.assertLessEqual(len(cli_source.splitlines()), 40)
+        application_root = package_root / "application"
+        for module in (
+                "cli.py", "cli_guards.py", "cli_registry.py",
+                "control_commands.py", "research_runtime.py", "dependencies.py"):
+            self.assertTrue((application_root / module).is_file(), module)
+        status_adapter = package_root / "cli_commands" / "status.py"
+        self.assertLessEqual(len(status_adapter.read_text(encoding="utf-8").splitlines()), 30)
+        query_root = package_root / "cli_commands" / "status_queries"
+        for module in ("campaigns.py", "records.py", "service.py"):
+            self.assertTrue((query_root / module).is_file(), module)
+
     def test_orchestration_requires_roles_not_live_transport(self):
         with tempfile.TemporaryDirectory() as location:
             config_path = Path(location) / "config" / "nastu_quant.json"

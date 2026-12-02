@@ -9,7 +9,8 @@
 
 ```mermaid
 flowchart TD
-    UI[中文 Workbench / CLI] --> TM[Task Manager]
+    UI[中文 Workbench / CLI] --> APP[Application Layer]
+    APP --> TM[Task Manager]
     UI --> CAT[Platform Catalog]
     TM --> SA[Global Slot Allocator]
     SA -->|完整配额| W[独立研究 Workspace]
@@ -38,7 +39,9 @@ flowchart TD
 
 | 组件 | 代码边界 | 职责 |
 | --- | --- | --- |
-| 入口与装配 | `alpha_research/cli.py`、`cli_commands/`、`workbench/` | 参数、配置、路由、状态展示 |
+| 入口与装配 | `alpha_research/cli.py`、`application/`、`cli_commands/`、`workbench/` | CLI 是组合根；应用层负责准入、注册选择、命令路由和运行时装配；Workbench 提供 HTTP 入口 |
+| 应用用例 | `alpha_research/application/` | 入口安全检查、注册解析、只读/维护命令分发、模型与 BRAIN Runtime 装配；不实现研究算法 |
+| 状态读模型 | `cli_commands/status_queries/` | 批次、Campaign、Candidate、Preferred、Super 与 Optimization 的只读投影；不创建模型或平台连接 |
 | CLI 命令适配 | `alpha_research/cli_commands/`、`parser_sections/` | 命令执行适配与参数语法按领域分组；不承载研究算法 |
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
 | 研究任务管理 | `workbench/parallel_tasks.py` | 创建任务、队列持久化、启动、停止、恢复和退出 |
