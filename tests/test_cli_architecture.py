@@ -81,6 +81,18 @@ class CliBoundaryTests(unittest.TestCase):
             self.assertNotIn("alpha_research.cli_commands", source, module.name)
             self.assertNotIn("alpha_research.cli_", source, module.name)
 
+    def test_domain_packages_do_not_depend_on_cli_adapters(self):
+        package_root = Path(__file__).resolve().parents[1] / "alpha_research"
+        domain_packages = (
+            "agents", "expressions", "integrations", "orchestration",
+            "qualification", "research_cycle", "simulation", "state", "workflows",
+        )
+        for package in domain_packages:
+            for module in (package_root / package).rglob("*.py"):
+                source = module.read_text(encoding="utf-8")
+                self.assertNotIn("alpha_research.cli_commands", source, str(module))
+                self.assertNotIn("alpha_research.cli_", source, str(module))
+
     def test_orchestration_requires_roles_not_live_transport(self):
         with tempfile.TemporaryDirectory() as location:
             config_path = Path(location) / "config" / "nastu_quant.json"
