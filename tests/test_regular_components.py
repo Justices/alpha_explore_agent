@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from alpha_research.workflows.regular.agent import ResearchAgent, ResearchError
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
-from alpha_research.workflows.regular.candidate_audit import CandidateAuditService
+from alpha_research.workflows.regular.result_processor import ResultProcessor
 from alpha_research.workflows.regular.decisions import ResearchDecisionSession
 from alpha_research.workflows.regular.field_catalog import (
     _admissible_field_rows, _campaign_field_pool, _rows,
@@ -121,13 +121,13 @@ class RegularBoundaryTests(unittest.TestCase):
 
     def test_agent_audit_wrapper_works_for_minimal_fixture_instance(self):
         agent = ResearchAgent.__new__(ResearchAgent)
-        with patch.object(CandidateAuditService, "audit",
+        with patch.object(ResultProcessor, "audit",
                           return_value={"safe": True}) as call:
             result = agent._apply_canonical_audit(
                 Path("batch"), {"dataset_id": "risk60"}, ["A1"], {}, {})
             self.assertEqual(result, {"safe": True})
             self.assertEqual(call.call_count, 1)
-        with patch.object(CandidateAuditService, "refresh_retained",
+        with patch.object(ResultProcessor, "refresh_retained",
                           return_value=([], {})):
             self.assertEqual(
                 agent._refresh_retained_contenders({}, [], {}, 0.7, Path("batch")),

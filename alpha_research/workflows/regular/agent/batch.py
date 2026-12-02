@@ -13,7 +13,7 @@ from alpha_research.qualification.ppa import (PPA_MAX_FIELDS, PPA_MAX_OPERATORS,
 from alpha_research.workflows.regular.diagnosis import DiagnosisError, diagnose_batch
 import json
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.candidate_audit import CandidateAuditService
+from alpha_research.workflows.regular.result_processor import ResultProcessor
 from alpha_research.workflows.regular.agent.support import _emit_execution_event
 
 
@@ -117,19 +117,19 @@ class ResearchBatchMixin:
     
     def _apply_canonical_audit(self, batch_dir, prereg, alpha_ids, readback, gate,
                                contender_ids=None, *, audit_id=None, error_dir=None):
-        return CandidateAuditService(self).audit(
+        return ResultProcessor(self).audit(
             batch_dir, prereg, alpha_ids, readback, gate, contender_ids,
             audit_id=audit_id, error_dir=error_dir,
         )
     
     def _refresh_retained_contenders(self, contenders, current_ids, scope, self_limit, batch_dir):
-        return CandidateAuditService(self).refresh_retained(
+        return ResultProcessor(self).refresh_retained(
             contenders, current_ids, scope, self_limit, batch_dir,
         )
     
     def _reaudit_retained_candidates(self, contenders, current_ids, prechecks, scope,
                                      batch_dir, unresolved):
-        return CandidateAuditService(self).reaudit_retained(
+        return ResultProcessor(self).reaudit_retained(
             contenders, current_ids, prechecks, scope, batch_dir, unresolved,
         )
     

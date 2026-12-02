@@ -19,7 +19,7 @@ from alpha_research.state.store import atomic_write_json, verify_prereg
 from alpha_research.workflows.regular.errors import ResearchError
 
 
-class CandidateAuditService:
+class ResultProcessor:
     def __init__(self, agent):
         self.agent = agent
 
