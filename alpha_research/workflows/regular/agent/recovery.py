@@ -1,4 +1,5 @@
 """Research batch and probe recovery responsibilities for ResearchAgent."""
+from alpha_research.workflows.regular.contracts import normalize_runner_result, platform_settings, production_runner_variant
 from datetime import datetime
 from pathlib import Path
 import hashlib
@@ -19,8 +20,8 @@ from alpha_research.workflows.regular.events import _emit_execution_event
 class ResearchRecoveryMixin:
     def recover(self, batch_dir: Path, *, completed_probes_only=False,
                 execution_context=None, resume_published=False) -> dict:
-        self._assert_gate_config()
-        self._assert_auth_mode()
+        self.scope_resolver.validate_policy()
+        self.scope_resolver.validate_authorization()
         batch_dir = Path(batch_dir).resolve()
         if not batch_dir.is_relative_to(self.runs_root.resolve()):
             raise ResearchError("batch path outside research runs")
@@ -28,7 +29,7 @@ class ResearchRecoveryMixin:
         context = read_json(context_path) if context_path.exists() else {}
         if not isinstance(context, dict):
             raise ResearchError("batch context is unreadable; research thread cannot be recovered")
-        self._begin_session(self._batch_research_id(batch_dir, context))
+        self.decisions.begin_session(self._batch_research_id(batch_dir, context))
         _emit_execution_event(execution_context, "regular.recovery_started",
                               research_id=self.recorder.research_id,
                               batch_ref=str(batch_dir),
@@ -66,13 +67,13 @@ class ResearchRecoveryMixin:
                                   alpha_ids=result.get("alpha_ids", []))
             simulation_settings = (intent.get("settings") or
                                    prereg.get("simulation_settings") or
-                                   self._platform_settings(prereg["scope"]))
-            self._record_completed_expressions(
+                                   platform_settings(prereg["scope"]))
+            self.simulation_cache.record_completed(
                 [item["expression"] for item in prereg["variants"]],
                 prereg["dataset_id"], prereg["scope"], simulation_settings)
-            case_path = self._case_path(prereg["objective"], prereg["scope"])
+            case_path = self.case_evidence.case_path(prereg["objective"], prereg["scope"])
             result.setdefault("batch_dir", str(batch_dir))
-            self._finalize_remedy_outcome(batch_dir, prereg)
+            self.attribution.finalize_remedy_outcome(batch_dir, prereg)
             self.campaigns.update(
                 case_path.stem, objective=prereg["objective"],
                 scope={key: prereg["scope"][key] for key in ("region", "universe", "delay")},
@@ -84,7 +85,7 @@ class ResearchRecoveryMixin:
                 status="batch_complete")
             if result.get("attribution_status") in {"pending", "unresolved"}:
                 if not str(context.get("research_id", "")).startswith("regular:campaign:"):
-                    return self.attribute_saved_batch(batch_dir, result)
+                    return self.attribution.attribute_saved_batch(batch_dir, result)
             return result
         expressions = intent["expressions"]
         raw_path = batch_dir / "simulation_raw.json"
@@ -110,11 +111,11 @@ class ResearchRecoveryMixin:
                                   batch_ref=str(batch_dir),
                                   simulation_intent_ref=str(production_intent))
             self.gateway.call("set_case", case_key=runner["case_key"], run_id=runner["run_id"])
-            runner_variants = [self._production_runner_variant(
+            runner_variants = [production_runner_variant(
                 prereg["proposal"], variant, prereg["dataset_id"], index + 1)
                 for index, variant in enumerate(variants)]
             try:
-                raw = self._simulate(runner_variants, intent["settings"],
+                raw = self.simulation.submit(runner_variants, intent["settings"],
                                      prereg["dataset_id"], batch_dir, "production")
             except Exception as exc:
                 _emit_execution_event(execution_context, "regular.recovery_simulation_outcome_unknown",
@@ -144,14 +145,14 @@ class ResearchRecoveryMixin:
                          if isinstance(row, dict) and row.get("alpha_id")]
             if len(alpha_ids) == len(expressions) and len(set(alpha_ids)) == len(alpha_ids):
                 prereg = json.loads(prereg_path.read_text(encoding="utf-8"))
-                self._record_completed_expressions(
+                self.simulation_cache.record_completed(
                     expressions, prereg["dataset_id"], prereg["scope"],
                     intent["settings"])
                 _emit_execution_event(execution_context, "regular.recovery_alpha_readback_resolved",
                                       research_id=self.recorder.research_id,
                                       batch_ref=str(batch_dir), alpha_ids=alpha_ids,
                                       response_ref=str(raw_path))
-                return self._complete(batch_dir, prereg, alpha_ids,
+                return self.completion.complete(batch_dir, prereg, alpha_ids,
                                       intent["prereg_sha256"],
                                       intent.get("settings"),
                                       execution_context=execution_context)
@@ -186,7 +187,7 @@ class ResearchRecoveryMixin:
                               simulation_intent_ref=str(Path(batch_dir) / f"{label}_intent.json")
                                   if label != "production" else str(Path(batch_dir) / "simulation_intent.json"))
         try:
-            raw = self._normalize_runner_result(
+            raw = normalize_runner_result(
                 self.gateway.call("resume_simulation_batch", **runner))
             atomic_write_json(raw_path, raw)
             _emit_execution_event(execution_context, "regular.canonical_runner_resume_completed",
@@ -227,7 +228,7 @@ class ResearchRecoveryMixin:
         if not plan_path.exists():
             if completed_only:
                 raise ResearchError("completed diagnostic probe plan is unavailable")
-            plan = self._decide("plan_probes", {
+            plan = self.decisions.decide("plan_probes", {
                 "objective": context["objective"], "scope": context["scope"],
                 "dataset_id": context["dataset_id"],
                 "fields": _field_summaries(context["fields"])},
@@ -254,7 +255,7 @@ class ResearchRecoveryMixin:
             expressions = [probe["expression"] for probe in group]
             if intent.get("expressions") != expressions:
                 raise ResearchError("diagnostic intent differs from saved plan")
-            expected_settings = self._platform_settings(context["scope"], probe=True)
+            expected_settings = platform_settings(context["scope"], probe=True)
             if intent.get("settings") != expected_settings:
                 raise ResearchError("diagnostic settings changed; recovery blocked")
             raw_path = batch_dir / f"{label}_raw.json"
@@ -277,7 +278,7 @@ class ResearchRecoveryMixin:
                                       batch_ref=str(batch_dir), probe_batch=label,
                                       simulation_intent_ref=str(intent_path))
                 try:
-                    raw = self._simulate(variants, expected_settings, context["dataset_id"], batch_dir, label)
+                    raw = self.simulation.submit(variants, expected_settings, context["dataset_id"], batch_dir, label)
                 except Exception as exc:
                     _emit_execution_event(execution_context, "regular.probe_recovery_outcome_unknown",
                                           research_id=self.recorder.research_id,
@@ -320,7 +321,7 @@ class ResearchRecoveryMixin:
                 raise ResearchError("diagnostic reconciliation returned invalid Alpha IDs")
             results.extend({"probe": probe, "simulation": row}
                            for probe, row in zip(group, rows))
-            self._record_probe_batch(context, expressions, rows,
+            self.simulation_cache.record_probe_batch(context, expressions, rows,
                                      expected_settings)
             atomic_write_json(intent_path, {
                 "status": "READ_BACK", "expressions": expressions,

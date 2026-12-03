@@ -1,4 +1,5 @@
 """Offline tests for shared HTTP authentication and the bounded field pipeline."""
+from alpha_research.workflows.regular.contracts import platform_settings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -126,7 +127,7 @@ class FieldPipelineTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             agent = Mock(stop_flag=None, simulation_slots=2)
-            agent._platform_settings.return_value = {"delay": 1}
+            platform_settings.return_value = {"delay": 1}
             ctx = {"dataset_id": "data", "scope": {"region": "USA"}}
             pipeline = StreamingFieldPipeline(agent, root / "20261129_120000_00000000", ctx)
             variants = [{"expression": f"rank(field{i})"} for i in range(17)]

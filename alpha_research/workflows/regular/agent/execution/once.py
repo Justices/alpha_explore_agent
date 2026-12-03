@@ -1,4 +1,5 @@
 """Single-batch Regular Alpha research planning and execution."""
+from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from pathlib import Path
 from uuid import uuid4
 from alpha_research.state.store import (
@@ -51,7 +52,7 @@ class ResearchOnceMixin:
                 or any(field_id not in catalog for field_id in core_fields)):
             write_progress("字段诊断计划未通过校验：core_fields 缺失或包含未获准的字段")
             if not resuming:
-                self.void_batch(batch_dir, "probe plan must choose live core fields")
+                self.batches.void_batch(batch_dir, "probe plan must choose live core fields")
                 write_progress(f"已归档未提交回测的无效探针草稿 · {batch_dir}")
             raise ResearchError("probe plan must choose live core fields")
         supported_dimensions = set(FIELD_EVIDENCE_KEYS)
@@ -76,7 +77,7 @@ class ResearchOnceMixin:
                      "expected", "failure_criterion")) or not isinstance(probe["expression"], str):
                     write_progress(f"第 {number} 条字段诊断缺少有效表达式、问题或预先声明的失败标准")
                     raise ResearchError("each diagnostic probe needs a question and ex-ante criterion")
-                if not self._has_complete_runner_research(probe.get("research")):
+                if not has_complete_runner_research(probe.get("research")):
                     write_progress(f"第 {number} 条字段诊断缺少完整的回测依据")
                     raise ResearchError("each diagnostic probe needs complete canonical runner research evidence")
                 if (probe["field_id"] not in core_fields or not isinstance(probe["measures"], list)
@@ -103,7 +104,7 @@ class ResearchOnceMixin:
                  allow_diagnostic_simulations=True) -> dict:
         if resume_batch_dir is not None:
             research_id = self._batch_research_id(resume_batch_dir, cached_context or {})
-        self._begin_session(research_id or f"regular:{uuid4().hex}")
+        self.decisions.begin_session(research_id or f"regular:{uuid4().hex}")
         _emit_execution_event(execution_context, "regular.research_batch_started",
                               research_id=self.recorder.research_id,
                               dataset_id=dataset_id, resume=resume_batch_dir is not None)
@@ -116,7 +117,7 @@ class ResearchOnceMixin:
         _emit_execution_event(execution_context, "regular.research_type_selected",
                               research_id=self.recorder.research_id,
                               research_type=research_type)
-        remedy_reference = self._resolve_remedy_reference(
+        remedy_reference = self.case_evidence.resolve_remedy_reference(
             objective, diagnosis_id, remedy_id, allow_remedy_round_overrun)
         if resume_batch_dir is not None:
             field_research = (cached_context or {}).get("field_research", False)
@@ -125,8 +126,8 @@ class ResearchOnceMixin:
             if dataset_id is not None and dataset_id != remedy_reference["dataset_id"]:
                 raise ResearchError("remedy must keep the diagnosis Dataset locked")
             dataset_id = remedy_reference["dataset_id"]
-        self._assert_gate_config()
-        self._assert_auth_mode()
+        self.scope_resolver.validate_policy()
+        self.scope_resolver.validate_authorization()
         (scope, dataset_id, dataset_selection, fields, operators, operator_catalog, batch_dir, prior_case, platform_case_key, platform_run_id, probe_plan, probe_context) = prepare_batch(self, diagnosis_id=diagnosis_id, remedy_id=remedy_id,
             objective=objective,
             dataset_id=dataset_id,
@@ -153,7 +154,7 @@ class ResearchOnceMixin:
             recovered_count=len(probe_results), resuming=resume_batch_dir is not None)
         if rejection and resume_batch_dir is None:
             write_progress("将表达式校验结果返回模型，修订字段诊断计划一次")
-            probe_plan = self._decide("plan_probes", {
+            probe_plan = self.decisions.decide("plan_probes", {
                 **probe_context, "previous_probe_plan": probe_plan,
                 "validation_feedback": rejection}, batch_dir=batch_dir)
             core_fields, required_dimensions, probes, rejection = self._validate_probe_plan(
@@ -217,7 +218,7 @@ class ResearchOnceMixin:
             operators=operators,
             dataset_selection=dataset_selection,
             fields=fields)
-        return self._execute_production(batch_dir, prereg, runner_variants,
+        return self.simulation.execute(batch_dir, prereg, runner_variants,
                                         platform_case_key, platform_run_id,
                                         execution_context=execution_context)
     

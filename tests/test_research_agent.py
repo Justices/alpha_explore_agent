@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.contracts import platform_settings
 import json
 from copy import deepcopy
 import sys
@@ -405,7 +406,7 @@ class TestResearchAgent(unittest.TestCase):
         actual_posts = []
         saved_results = {}
         interrupted = False
-        original_execute = agent._execute_production
+        original_execute = agent.simulation.execute
 
         def execute(child, prereg, variants, *args, **kwargs):
             submitted.append(variants)
@@ -599,7 +600,7 @@ class TestResearchAgent(unittest.TestCase):
                               Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
             agent.run_once("探索 PPA", dataset_id="risk60")
-        batch = agent._unfinished_batch()
+        batch = agent.batches.find_unfinished()
         stop_flag.unlink()
         result = agent.recover(batch)
         self.assertEqual(result["gate"]["A1"]["ppa_eligibility"]["status"], "PASS")
@@ -655,7 +656,7 @@ class TestResearchAgent(unittest.TestCase):
             "reason": "slow fundamental changes merit modest decay and broad weights"})
         agent = ResearchAgent(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        scope = agent._scope("fundamental forecast")
+        scope = agent.scope_resolver.resolve("fundamental forecast")
         self.assertEqual((scope["decay"], scope["truncation"],
                           scope["pasteurization"]), (3, 0.08, "ON"))
         self.assertIn("get_simulation_settings_schema",
@@ -670,7 +671,7 @@ class TestResearchAgent(unittest.TestCase):
             "test_period": "P0Y0M", "max_trade": "OFF",
         })
         agent = ResearchAgent(self.gateway, self.model, config, Path(self.tmp.name))
-        scope = agent._scope("fundamental forecast", scope_override={
+        scope = agent.scope_resolver.resolve("fundamental forecast", scope_override={
             "region": "GLB", "delay": 1, "universe": "TOP3000",
         })
         keys = ("neutralization", "decay", "truncation", "pasteurization",
@@ -712,7 +713,7 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_test_period_records_live_schema_evidence(self):
         agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        scope = agent._scope("fundamental forecast")
+        scope = agent.scope_resolver.resolve("fundamental forecast")
         self.assertEqual(scope["test_period"], "P0Y0M")
         self.assertEqual(scope["_test_period_evidence"]["minValue"], "P0Y0M0D")
         self.assertEqual(scope["_test_period_evidence"]["maxValue"], "P6Y0M0D")
@@ -964,7 +965,7 @@ class TestResearchAgent(unittest.TestCase):
                               Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
             agent.run_once("slow lending signal", dataset_id="risk60")
-        batch = agent._unfinished_batch()
+        batch = agent.batches.find_unfinished()
         intent = json.loads((batch / "simulation_intent.json").read_text(encoding="utf-8"))
         self.assertEqual(intent["status"], "STOPPED_BEFORE_SUBMISSION")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
@@ -1000,7 +1001,7 @@ class TestResearchAgent(unittest.TestCase):
         agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
             agent.run_once("slow lending signal", dataset_id="risk60")
-        batch = agent._unfinished_batch()
+        batch = agent.batches.find_unfinished()
         intent_path = batch / "probe_1_intent.json"
         self.assertEqual(json.loads(intent_path.read_text(encoding="utf-8"))["status"],
                          "STOPPED_BEFORE_SUBMISSION")
@@ -1096,17 +1097,17 @@ class TestResearchAgent(unittest.TestCase):
         self.model.fail_task_once = "construct_batch"
         with self.assertRaisesRegex(RuntimeError, "model response lost"):
             agent.run_once("slow lending signal", dataset_id="risk60")
-        batch = agent._unfinished_batch()
+        batch = agent.batches.find_unfinished()
         plan_path = batch / "probe_plan.json"
         saved_plan = json.loads(plan_path.read_text(encoding="utf-8"))
         saved_plan["required_dimensions"]["signal_a"].extend(
             ["refresh_rate", "scale_units", "typical_level", "distribution"])
         plan_path.write_text(json.dumps(saved_plan), encoding="utf-8")
-        self.assertIsNone(agent._unfinished_batch(objective="another research"))
+        self.assertIsNone(agent.batches.find_unfinished(objective="another research"))
         raw_path = batch / "probe_1_raw.json"
         saved_raw = raw_path.read_bytes()
         raw_path.unlink()
-        self.assertEqual(agent._unfinished_batch(objective="slow lending signal"), batch)
+        self.assertEqual(agent.batches.find_unfinished(objective="slow lending signal"), batch)
         raw_path.write_bytes(saved_raw)
         result = agent.recover(batch, completed_probes_only=True)
         self.assertEqual(result["alpha_ids"], ["A1"])
@@ -1218,11 +1219,11 @@ class TestResearchAgent(unittest.TestCase):
         agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
         with self.assertRaises(RuntimeError):
             agent.run_once("first research", dataset_id="risk60")
-        draft = agent._unfinished_batch()
+        draft = agent.batches.find_unfinished()
         self.assertIsNotNone(draft)
         result = agent.run_once("second research", dataset_id="risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
-        self.assertEqual(agent._unfinished_batch(), draft)
+        self.assertEqual(agent.batches.find_unfinished(), draft)
         self.assertFalse((draft / "void.json").exists())
 
     def test_run_case_continues_after_failed_batch_and_counts_only_completed_batches(self):
@@ -1265,12 +1266,12 @@ class TestResearchAgent(unittest.TestCase):
         with patch.object(agent, "_decide", side_effect=[
                 RuntimeError("AGY timed out"), {"summary": "second group"},
                 {"summary": "first group"}]) as decide:
-            agent._attribute_groups(batch, prereg, result, evidence)
+            agent.attribution.attribute_groups(batch, prereg, result, evidence)
             self.assertEqual(result["attribution_status"], "unresolved")
             self.assertEqual(result["attribution"]["summary"], "second group")
             self.assertEqual(result["attribution_error"]["alpha_ids"], ["A1", "A2", "A3", "A4"])
             saved = json.loads((batch / "results.json").read_text(encoding="utf-8"))
-            agent._attribute_groups(batch, prereg, saved, evidence)
+            agent.attribution.attribute_groups(batch, prereg, saved, evidence)
         self.assertEqual(saved["attribution_status"], "complete")
         self.assertEqual(saved["attribution"]["summary"], "first group\n\nsecond group")
         self.assertEqual([call.args[1]["results"] for call in decide.call_args_list],
@@ -1363,7 +1364,7 @@ class TestResearchAgent(unittest.TestCase):
         with self.assertRaises(ResearchError):
             agent.run_once("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
-        agent.void_batch(batch, "invalid model proposal")
+        agent.batches.void_batch(batch, "invalid model proposal")
         self.assertTrue((batch / "batch_context.json").exists())
         self.assertTrue((batch / "void.json").exists())
         self.model.decisions["construct_batch"]["variants"][0]["expression"] = "rank(signal_a)"
@@ -1378,8 +1379,8 @@ class TestResearchAgent(unittest.TestCase):
             agent.run_once("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("simulation_intent.json")).parent
         with self.assertRaises(ResearchError):
-            agent.void_batch(batch, "try to skip")
-        self.assertEqual(agent._unfinished_batch(), batch)
+            agent.batches.void_batch(batch, "try to skip")
+        self.assertEqual(agent.batches.find_unfinished(), batch)
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1)
 
     def test_completed_diagnostics_can_be_archived_if_alpha_draft_is_invalid(self):
@@ -1395,7 +1396,7 @@ class TestResearchAgent(unittest.TestCase):
         with self.assertRaises(ResearchError):
             agent.run_once("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("probe_1_intent.json")).parent
-        agent.void_batch(batch, "invalid alpha draft")
+        agent.batches.void_batch(batch, "invalid alpha draft")
         self.assertTrue((batch / "void.json").exists())
 
     def test_full_gate_candidate_requires_model_review(self):
@@ -1597,7 +1598,7 @@ class TestResearchAgent(unittest.TestCase):
         case = json.loads(Path(first["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
         agent._refresh_retained_contenders = original
-        recovered = agent.recover(agent._unfinished_batch())
+        recovered = agent.recover(agent.batches.find_unfinished())
         case = json.loads(Path(recovered["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 2)
@@ -1779,7 +1780,7 @@ class TestResearchAgent(unittest.TestCase):
         self.assertIsNotNone(cache)
         scope = {key: self.config["scope"][key]
                  for key in ("region", "universe", "delay")}
-        settings = agent._platform_settings(self.config["scope"])
+        settings = platform_settings(self.config["scope"])
         expression = "rank(signal_a)"
         self.assertIsNone(cache.find(expression, "risk60", scope, settings))
         cache.record(expression, "risk60", scope, settings)

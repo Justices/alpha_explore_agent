@@ -1204,7 +1204,7 @@ class TestIndependentRuntime(unittest.TestCase):
         with self.assertRaisesRegex(PlatformError, "stop"):
             agent.run_once("forecast future returns", dataset_id="analyst69")
         self.assertFalse(any(call[0] == "POST" for call in self.client.calls))
-        batch = agent._unfinished_batch()
+        batch = agent.batches.find_unfinished()
         stop_flag.unlink()
         runtime._admission = admission
         result = agent.recover(batch)

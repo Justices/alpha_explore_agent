@@ -1,4 +1,5 @@
 """Single-batch Regular Alpha research planning and execution."""
+from alpha_research.workflows.regular.contracts import platform_settings, production_runner_variant
 import hashlib
 import re
 import json
@@ -38,7 +39,7 @@ def construct_proposal(agent, *, diagnosis_id, remedy_id, objective, research_ty
         "available_evidence": {
             field_id: {dimension: sorted(values) for dimension, values in dimensions.items()}
             for field_id, dimensions in sources.items()}}
-    proposal = agent._decide("construct_batch", construction_context,
+    proposal = agent.decisions.decide("construct_batch", construction_context,
                             batch_dir=batch_dir)
     _emit_execution_event(execution_context, "regular.proposal_generated",
                           research_id=agent.recorder.research_id,
@@ -64,7 +65,7 @@ def construct_proposal(agent, *, diagnosis_id, remedy_id, objective, research_ty
     exact_operator_notes = draft_pack["l2_operator_notes"]
     related_evidence = draft_pack["l3_evidence"]
     if exact_operator_notes or related_evidence:
-        proposal = agent._decide("construct_batch", {
+        proposal = agent.decisions.decide("construct_batch", {
             **construction_context, "draft_proposal": proposal,
             "proposal": proposal, "operator_names": used_operators,
             "exact_operator_notes": exact_operator_notes,
@@ -123,19 +124,19 @@ def construct_proposal(agent, *, diagnosis_id, remedy_id, objective, research_ty
             write_progress(f"正式表达式使用了筛选结果之外的字段 · {', '.join(unscreened)}")
             raise ResearchError(f"expression uses fields outside the screened pool: {unscreened}")
         expressions.append(expr)
-        runner_variants.append(agent._production_runner_variant(
+        runner_variants.append(production_runner_variant(
             proposal, variant, dataset_id, len(runner_variants) + 1))
         operator_counts[expr] = verdict["operator_count"]
     if len(set(expressions)) != len(expressions):
         reason = "duplicate expressions in batch"
-        agent.void_batch(batch_dir, reason)
+        agent.batches.void_batch(batch_dir, reason)
         raise ResearchError(reason)
     prior_expressions = {expression for item in prior_case.get("batches", [])
                          if item.get("dataset_id") == dataset_id
                          for expression in item.get("expressions", [])}
     if prior_expressions.intersection(expressions):
         reason = "expression already tested in this case and Dataset"
-        agent.void_batch(batch_dir, reason)
+        agent.batches.void_batch(batch_dir, reason)
         raise ResearchError(reason)
     _emit_execution_event(execution_context, "regular.expressions_validated",
                           research_id=agent.recorder.research_id,
@@ -148,8 +149,8 @@ def construct_proposal(agent, *, diagnosis_id, remedy_id, objective, research_ty
                               "expression_sha256": hashlib.sha256(expression.encode("utf-8")).hexdigest(),
                               "operator_count": count,
                           } for expression, count in operator_counts.items()])
-    simulation_settings = agent._platform_settings(scope)
-    agent._ensure_expressions_uncached(
+    simulation_settings = platform_settings(scope)
+    agent.simulation_cache.ensure_uncached(
         expressions, dataset_id, scope, simulation_settings,
         batch_dir, label="production simulation")
 

@@ -13,11 +13,17 @@ from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import verify_prereg
 
 
+class SavedPilotAttribution:
+    def attribute_saved_batch(self, batch, result):
+        raise RecoveryError("saved Pilot batch attribution is missing")
+
+
 class SavedPilotEvidence:
     """Only local reads and verified response replay are exposed to recovery."""
 
     def __init__(self, root, task, config, call_id):
         self.runs_root = root / "runs"
+        self.attribution = SavedPilotAttribution()
         self.request = task["request"]
         self.research_id = (task.get("research_identity") or {}).get("research_id")
         self.call_id = call_id
@@ -70,9 +76,6 @@ class SavedPilotEvidence:
                        for row, expression, alpha in zip(rows, expressions, alphas))):
             raise RecoveryError("Pilot raw simulation receipt differs from preregistration")
         return result
-
-    def attribute_saved_batch(self, batch, result):
-        raise RecoveryError("saved Pilot batch attribution is missing")
 
     def _decide(self, task, context, *, batch_dir):
         return self.recorder.replay_saved_decision(

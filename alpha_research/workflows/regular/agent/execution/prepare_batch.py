@@ -1,4 +1,5 @@
 """Single-batch Regular Alpha research planning and execution."""
+from alpha_research.workflows.regular.contracts import platform_settings
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -29,16 +30,16 @@ def prepare_batch(agent, *, diagnosis_id, remedy_id, objective, dataset_id, fixe
             raise ResearchError("requested Dataset conflicts with configured scope")
         requested_dataset = dataset_id
         dataset_id = supplied_dataset or dataset_id
-        scope = agent._scope(objective, fixed_scope, options=scope_options)
+        scope = agent.scope_resolver.resolve(objective, fixed_scope, options=scope_options)
         if remedy_reference is not None and any(
                 scope.get(key) != value for key, value in
                 remedy_reference["scope"].items() if value is not None):
             raise ResearchError("remedy must keep the diagnosis Region/Delay/Universe locked")
-        prior_case = agent._read_case(objective, scope)
-        case_path = agent._case_path(objective, scope)
+        prior_case = agent.case_evidence.read_case(objective, scope)
+        case_path = agent.case_evidence.case_path(objective, scope)
         campaign_id = case_path.stem
         agent.gateway.call("validate_simulation_settings",
-                          settings=agent._platform_settings(scope))
+                          settings=platform_settings(scope))
         platform_case_key = campaign_id
         platform_run_id = agent.recorder.session_id
         agent.gateway.call("set_case", case_key=platform_case_key,
@@ -58,7 +59,7 @@ def prepare_batch(agent, *, diagnosis_id, remedy_id, objective, dataset_id, fixe
             datasets = _rows(agent.gateway.call("get_datasets", instrument_type="EQUITY", **context))
             available = {row.get("id"): row for row in datasets if isinstance(row, dict)}
             if dataset_id is None:
-                selection = agent._decide("select_dataset", {
+                selection = agent.decisions.decide("select_dataset", {
                     "objective": objective, "scope": scope, "datasets": datasets,
                     "prior_batches": prior_case.get("batches", [])})
                 dataset_id = selection.get("dataset_id")
@@ -163,7 +164,7 @@ def prepare_batch(agent, *, diagnosis_id, remedy_id, objective, dataset_id, fixe
             "operator_catalog": operator_rows,
             "started_at": datetime.now().astimezone().isoformat()})
         agent.recorder.bind_batch(batch_dir)
-        agent._write_batch_knowledge_packs(batch_dir)
+        agent.decisions.write_batch_knowledge_packs(batch_dir)
         _emit_execution_event(execution_context, "regular.batch_context_persisted",
                               research_id=agent.recorder.research_id,
                               dataset_id=dataset_id, batch_ref=str(batch_dir),
@@ -180,7 +181,7 @@ def prepare_batch(agent, *, diagnosis_id, remedy_id, objective, dataset_id, fixe
             probe_context["screening_only"] = True
         if prior_research:
             probe_context["prior_campaign_findings"] = prior_research
-        probe_plan = agent._decide("plan_probes", probe_context, batch_dir=batch_dir)
+        probe_plan = agent.decisions.decide("plan_probes", probe_context, batch_dir=batch_dir)
         if not isinstance(probe_plan, dict):
             raise ResearchError("model probe plan must be a JSON object")
         if type(allow_diagnostic_simulations) is not bool:
@@ -212,10 +213,10 @@ def prepare_batch(agent, *, diagnosis_id, remedy_id, objective, dataset_id, fixe
         operator_catalog = cached_context.get("operator_catalog", [])
         probe_plan = json.loads((batch_dir / "probe_plan.json").read_text(
             encoding="utf-8"))
-        prior_case = agent._read_case(objective, scope)
+        prior_case = agent.case_evidence.read_case(objective, scope)
         agent.recorder.bind_batch(batch_dir)
-        agent._write_batch_knowledge_packs(batch_dir)
-        campaign_id = agent._case_path(objective, scope).stem
+        agent.decisions.write_batch_knowledge_packs(batch_dir)
+        campaign_id = agent.case_evidence.case_path(objective, scope).stem
         platform_case_key = cached_context.get("platform_case_key")
         platform_run_id = cached_context.get("platform_run_id")
         if (not isinstance(platform_case_key, str) or not platform_case_key
@@ -230,7 +231,7 @@ def prepare_batch(agent, *, diagnosis_id, remedy_id, objective, dataset_id, fixe
             selection_mode=dataset_selection.get("mode"),
             locked=dataset_selection.get("mode") == "fixed",
             current_batch=str(batch_dir),
-            candidate_ledger_ref=str(agent._case_path(objective, scope)),
+            candidate_ledger_ref=str(agent.case_evidence.case_path(objective, scope)),
             auth_mode=(agent.config.get("auth") or {}).get("mode", "auto"),
             status="active")
     return scope, dataset_id, dataset_selection, fields, operators, operator_catalog, batch_dir, prior_case, platform_case_key, platform_run_id, probe_plan, probe_context

@@ -1,23 +1,15 @@
 """Rule-source resolution and deterministic rule injection responsibilities for KnowledgeService."""
 from pathlib import Path
-from alpha_research.state.paths import expand_path
 from alpha_research.knowledge.common import KnowledgeError, RULE_MAP, SCOPE_RULE_MAP, _sha256, _document_date, _heading_sections
 
 
-class KnowledgeRulesMixin:
-    def _resolve_path(self, value):
-        path = expand_path(value)
-        if not path.is_absolute():
-            path = self.state_root / path
-        return path.resolve()
-    
-    def _knowledge_path(self, key, *root_parts):
-        configured = self.cfg.get(key)
-        if configured:
-            return self._resolve_path(configured)
-        return None
-    
-    def _read_source(self, path: Path | None, *, required: bool):
+class RuleCatalog:
+    def __init__(self, *, canonical_path, scope_path, advisory_path):
+        self.canonical_path = canonical_path
+        self.scope_path = scope_path
+        self.advisory_path = advisory_path
+
+    def read_source(self, path: Path | None, *, required: bool):
         if path is None:
             if required:
                 raise KnowledgeError(
@@ -37,16 +29,17 @@ class KnowledgeRulesMixin:
             return None
         return {"text": text, "sha256": _sha256(raw),
                 "date": _document_date(text, path), "path": str(path.resolve())}
-    
+
+
     def inject_rules(self, task: str):
         if task == "construct_field_expressions":
             task = "construct_batch"
         selectors = RULE_MAP.get(task)
         if selectors is None:
             raise KnowledgeError(f"no deterministic rule mapping for decision task: {task}")
-        canonical = self._read_source(self.canonical_path, required=True)
-        scope = self._read_source(self.scope_path, required=True)
-        advisory = self._read_source(self.advisory_path, required=False)
+        canonical = self.read_source(self.canonical_path, required=True)
+        scope = self.read_source(self.scope_path, required=True)
+        advisory = self.read_source(self.advisory_path, required=False)
         sources = {"canonical": (canonical, "normative"),
                    "scope": (scope, "normative"),
                    "advisory": (advisory, "advisory_only")}

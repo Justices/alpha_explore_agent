@@ -44,7 +44,7 @@ def _reconcile_active(agent, state, recovery_batch=None):
         batch_dir, context = matches[0]
         if context.get("research_id") == research_id and is_pre_submission_draft(batch_dir):
             if not (batch_dir / "void.json").exists():
-                agent.void_batch(batch_dir, "Campaign retry after interruption before submission")
+                agent.batches.void_batch(batch_dir, "Campaign retry after interruption before submission")
             write_progress(f"已归档本 Campaign 未提交回测的草稿，将重新规划 · {batch_dir}")
             matches.clear()
         elif context.get("research_id") == research_id:

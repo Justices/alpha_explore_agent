@@ -1,4 +1,5 @@
 """ResearchProducer and publication lifecycle responsibilities for the streaming Regular field pipeline."""
+from alpha_research.workflows.regular.contracts import platform_settings
 import hashlib
 from queue import Queue, Empty, Full
 from threading import Event, Thread
@@ -19,7 +20,7 @@ class ResearchProducerMixin:
         """Publish complete groups before dispatch, leaving fewer than 8 queued."""
         if self._stopped():
             raise ResearchError("stopped before producing another simulation group")
-        settings = self.agent._platform_settings(self.context["scope"])
+        settings = platform_settings(self.context["scope"])
         new_groups = []
         offset = sum(row["size"] for row in self.groups)
         while len(variants) - offset >= GROUP_SIZE or (final and len(variants) > offset):

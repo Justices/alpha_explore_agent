@@ -4,11 +4,23 @@ import hashlib
 import json
 import math
 import re
-from alpha_research.state.store import atomic_write_json, verify_prereg
+from alpha_research.state.store import atomic_write_json
 from alpha_research.knowledge.common import KnowledgeError, VALIDITY, CORE_TAGS, _sha256, _document_date, _tokens, _heading_sections
 
 
-class KnowledgeRetrievalMixin:
+class EvidenceRetriever:
+    def __init__(self, *, runs_root, operator_root, field_root, prior_knowledge_path,
+                 operator_notes_path, field_notes_path, index_path, validity_path, rules):
+        self.runs_root = runs_root
+        self.operator_root = operator_root
+        self.field_root = field_root
+        self.prior_knowledge_path = prior_knowledge_path
+        self.operator_notes_path = operator_notes_path
+        self.field_notes_path = field_notes_path
+        self.index_path = index_path
+        self.validity_path = validity_path
+        self.rules = rules
+
     def lookup_operator(self, name: str):
         """Exact operator note lookup; broad question guides are not a match."""
         if not isinstance(name, str) or not name:
@@ -25,7 +37,7 @@ class KnowledgeRetrievalMixin:
         operator_json = (sorted(self.operator_root.rglob("*.json"))
                          if self.operator_root and self.operator_root.exists() else [])
         for path in operator_json:
-            source = self._read_source(path, required=False)
+            source = self.rules.read_source(path, required=False)
             if source is None:
                 continue
             try:
@@ -51,7 +63,7 @@ class KnowledgeRetrievalMixin:
         operator_markdown = (sorted(self.operator_root.rglob("*.md"))
                              if self.operator_root and self.operator_root.exists() else [])
         for path in operator_markdown:
-            source = self._read_source(path, required=False)
+            source = self.rules.read_source(path, required=False)
             if source is None:
                 continue
             sections = _heading_sections(source["text"])
@@ -63,7 +75,8 @@ class KnowledgeRetrievalMixin:
                             "source_kind": "operator_reference",
                             "sha256": source["sha256"]}
         return None
-    
+
+
     def lookup_field_note(self, field_id: str):
         if not isinstance(field_id, str) or not field_id:
             return None
@@ -98,9 +111,10 @@ class KnowledgeRetrievalMixin:
                             "validity": "pending", "reference_only": True,
                             "content": "Exact field identifier and type reference only; confirm facts with live scoped API."}
         return None
-    
+
+
     def _prior_knowledge_documents(self, overrides):
-        source = self._read_source(self.prior_knowledge_path, required=False)
+        source = self.rules.read_source(self.prior_knowledge_path, required=False)
         if source is None:
             return []
         known_datasets = ({path.stem for path in self.field_root.rglob("*.json")
@@ -159,101 +173,9 @@ class KnowledgeRetrievalMixin:
                          "scope": {"region": None, "delay": None, "universe": None},
                          "batch": None})
         return docs
-    
-    def build_pack(self, task: str, context: dict):
-        """Assemble deterministic L1/L2/L3 evidence for one model decision."""
-        fragments = self.inject_rules(task)
-        field_ids = set(context.get("core_fields") or context.get("target_field_ids") or [])
-        proposal = context.get("proposal") or {}
-        for row in proposal.get("field_report") or []:
-            if isinstance(row, dict) and row.get("field_id"):
-                field_ids.add(row["field_id"])
-        field_notes = []
-        for field_id in sorted(item for item in field_ids if isinstance(item, str)):
-            note = self.lookup_field_note(field_id)
-            if note is not None:
-                field_notes.append(note)
-    
-        expression_text = []
-        for row in (context.get("variants") or proposal.get("variants") or []):
-            if isinstance(row, dict) and isinstance(row.get("expression"), str):
-                expression_text.append(row["expression"])
-        operator_names = {name for name in context.get("operator_names", [])
-                          if isinstance(name, str)}
-        for expression in expression_text:
-            operator_names.update(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", expression))
-        operator_notes = []
-        for name in sorted(item for item in operator_names if isinstance(item, str)):
-            note = self.lookup_operator(name)
-            if note is not None:
-                operator_notes.append(note)
-    
-        dataset_id = context.get("dataset_id") or "*"
-        scope = context.get("scope") or {}
-        prior_batches = [row for row in context.get("prior_batches", [])
-                         if isinstance(row, dict) and
-                         (dataset_id == "*" or row.get("dataset_id") == dataset_id)]
-        mechanism = proposal.get("mechanism_tags") or context.get("mechanism_tags") or []
-        if not mechanism:
-            mechanism = sorted({tag for row in prior_batches
-                                for tag in (row.get("mechanism_tags") or [])})
-        if isinstance(mechanism, str):
-            mechanism = [mechanism]
-        generation = proposal.get("field_generation_tags") or context.get("field_generation_tags") or []
-        if not generation:
-            generation = sorted({tag for row in prior_batches
-                                 for tag in (row.get("field_generation_tags") or [])})
-        if isinstance(generation, str):
-            generation = [generation]
-        failures = context.get("failure_signatures") or []
-        if not failures:
-            failures = sorted({tag for row in prior_batches
-                               for tag in (row.get("failure_signatures") or [])})
-        if isinstance(failures, str):
-            failures = [failures]
-        query_tags = {"dataset_id": dataset_id,
-                      "mechanism": mechanism,
-                      "failure_signature": failures,
-                      "field_generation": generation,
-                      "scope": {key: scope.get(key) for key in
-                                ("region", "delay", "universe")}}
-        query_text = " ".join([*(str(context.get(key) or "") for key in
-                                 ("objective", "hypothesis", "query_text")),
-                                *(str(row.get("hypothesis") or "") for row in prior_batches)])
-        evidence = []
-        if task == "select_dataset":
-            indexed_docs = self._index_documents()
-            for row in context.get("datasets") or []:
-                candidate = row.get("id") if isinstance(row, dict) else None
-                if not candidate:
-                    continue
-                tags = {**query_tags, "dataset_id": candidate}
-                evidence.extend(self.search_evidence(tags, k=1, query_text=query_text,
-                                                     _documents=indexed_docs))
-        elif task in {"plan_probes", "construct_batch", "construct_field_expressions",
-                      "diagnose_failures", "decide_next"}:
-            evidence = self.search_evidence(query_tags, k=5, query_text=query_text)
-        unique = {item["id"]: item for item in evidence}
-        l3_rows = list(unique.values())
-        if task in {"select_dataset", "construct_field_expressions"}:
-            l3_rows = [{key: item[key] for key in
-                        ("id", "source", "date", "validity", "validity_reason",
-                         "tags", "scope", "score", "history_only") if key in item} | {
-                            "summary": item["content"][:800]}
-                        for item in l3_rows]
-        return {"schema_version": 1, "task": task,
-                "l1_rules": fragments, "l2_field_notes": field_notes,
-                "l2_operator_notes": operator_notes,
-                "l2_lookup_gaps": {"field_ids": sorted(field_ids -
-                                                        {row["field_id"] for row in field_notes
-                                                         if not row.get("reference_only")}),
-                                   "operator_names": sorted(operator_names -
-                                                            {row["name"] for row in operator_notes})},
-                "l3_evidence": sorted(l3_rows,
-                                      key=lambda row: (-row.get("score", 0),
-                                                       row["source"], row["id"]))}
-    
-    def _index_documents(self):
+
+
+    def index_documents(self):
         overrides = {}
         if self.validity_path.exists():
             try:
@@ -416,7 +338,8 @@ class KnowledgeRetrievalMixin:
                  "documents": docs}
         atomic_write_json(self.index_path, index)
         return docs
-    
+
+
     def search_evidence(self, query_tags: dict, k: int = 5,
                         query_text: str = "", include_history: bool = False,
                         _documents=None):
@@ -424,7 +347,7 @@ class KnowledgeRetrievalMixin:
             raise KnowledgeError(f"L3 query requires structured tags: {', '.join(CORE_TAGS)}")
         if not isinstance(k, int) or k < 1:
             raise KnowledgeError("evidence result count must be positive")
-        docs = self._index_documents() if _documents is None else _documents
+        docs = self.index_documents() if _documents is None else _documents
         eligible = []
         for doc in docs:
             if doc["validity"] != "valid" and not include_history:

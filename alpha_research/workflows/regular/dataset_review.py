@@ -67,7 +67,7 @@ def _single_batch_evidence(agent, dataset_id, receipt):
             or result.get("alpha_ids") != alpha_ids):
         raise DatasetReviewError("Dataset review requires matching verified simulation readback")
     if result.get("attribution_status") != "complete":
-        result = agent.attribute_saved_batch(path, result)
+        result = agent.attribution.attribute_saved_batch(path, result)
     receipt["attribution_status"] = result.get("attribution_status", "unresolved")
     if receipt["attribution_status"] != "complete":
         return None, None, "attribution_pending"
@@ -261,11 +261,11 @@ def review_dataset(agent, gateway, state_root, directory, request,
 
     if hasattr(agent, "_begin_session"):
         campaign_id = directory.parent.name
-        agent._begin_session(f"regular:campaign:{campaign_id}")
+        agent.decisions.begin_session(f"regular:campaign:{campaign_id}")
     _emit(execution_context, "regular.dataset_attribution_started",
           campaign_id=campaign_id, dataset_id=dataset_id,
           batch_count=len(batch_reports), review_ref=str(path))
-    response = agent._decide("review_dataset_results", {
+    response = agent.decisions.decide("review_dataset_results", {
         "objective": request["objective"],
         "dataset_id": dataset_id,
         "batch_attributions": batch_reports,

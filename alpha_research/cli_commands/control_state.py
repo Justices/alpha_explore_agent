@@ -3,7 +3,9 @@ import json
 import sys
 
 from alpha_research.config import is_default_config_path, load_config
-from alpha_research.workflows.regular.agent import ResearchAgent
+from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
+from alpha_research.workflows.regular.campaign_state import CampaignStore
 from alpha_research.state.operation_lock import SubmissionGateError
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import update_stop_flag
@@ -41,8 +43,10 @@ def dispatch_state_control(args, root, stop_flag):
     if args.command == "void":
         try:
             with SingleWriterLock(root / "state" / "agent.lock"):
-                agent = ResearchAgent(None, None, {}, root / "runs")
-                record = agent.void_batch(args.batch_dir, args.reason)
+                batches = BatchRepository(
+                    runs_root=root / "runs", case_evidence=CaseEvidenceStore(root / "runs"),
+                    campaigns=CampaignStore(root / "state"))
+                record = batches.void_batch(args.batch_dir, args.reason)
             print(json.dumps(record, ensure_ascii=False))
             return 0
         except Exception as exc:

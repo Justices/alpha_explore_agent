@@ -20,6 +20,7 @@ class Agent:
         self.stop_flag = None
         self.selection = selection
         self.calls = []
+        self.attribution = self
 
     def _begin_session(self, research_id):
         self.calls.append(("session", research_id))

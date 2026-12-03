@@ -19,7 +19,7 @@ def run_knowledge_command(args, root):
             cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
             with SingleWriterLock(root / "state" / "agent.lock"):
                 service = KnowledgeService(root / "state", root / "runs", cfg)
-                result = service.set_evidence_validity(
+                result = service.validity.set_evidence_validity(
                     args.evidence_id, args.status, args.reason, args.operator)
             print(json.dumps(result, ensure_ascii=False))
             return 0
@@ -38,16 +38,16 @@ def run_knowledge_command(args, root):
                     result = service.get_managed(args.kind, args.id)
                 elif args.knowledge_command == "note":
                     content = args.content_file.read_text(encoding="utf-8-sig")
-                    result = service.put_note(
+                    result = service.notes.put_note(
                         args.kind, args.key, content, args.source, date=args.date,
                         validity=args.validity, replace=args.replace, reason=args.reason,
                         operator=args.operator)
                 elif args.knowledge_command == "remedy":
                     if args.remedy_command == "add":
                         payload = json.loads(args.file.read_text(encoding="utf-8-sig"))
-                        result = service.add_remedy(payload, operator=args.operator)
+                        result = service.remedies.add_remedy(payload, operator=args.operator)
                     else:
-                        result = service.review_remedy(
+                        result = service.remedies.review_remedy(
                             args.id, args.status, reviewer=args.reviewer,
                             reason=args.reason)
                 else:
@@ -57,7 +57,7 @@ def run_knowledge_command(args, root):
                             "field_generation": args.field_generation,
                             "scope": {"region": args.region, "delay": args.delay,
                                       "universe": args.universe}}
-                    result = service.search_evidence(
+                    result = service.evidence.search_evidence(
                         tags, k=args.limit, query_text=args.text,
                         include_history=args.include_history)
             print(json.dumps(result, ensure_ascii=False))

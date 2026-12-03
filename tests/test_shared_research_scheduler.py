@@ -1,4 +1,5 @@
 """Offline first-version contracts: no platform calls or model calls."""
+from alpha_research.workflows.regular.contracts import platform_settings
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -47,7 +48,7 @@ class AsyncConsumerTests(unittest.TestCase):
     def test_publisher_does_not_wait_for_consumer_to_finish(self):
         with TemporaryDirectory() as directory:
             agent = Mock(stop_flag=None, simulation_slots=1)
-            agent._platform_settings.return_value = {"delay": 1}
+            platform_settings.return_value = {"delay": 1}
             pipeline = StreamingFieldPipeline(agent, Path(directory) / "20261129_120000_00000000",
                                               {"scope": {}, "dataset_id": "fixture"})
             entered, release = Event(), Event()

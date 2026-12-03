@@ -71,10 +71,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         atomic_write_json(intent, {"status": "SUBMITTING"})
         with self.assertRaisesRegex(ValueError, "requires recovery"):
             _reconcile_active(agent, state)
-        agent.void_batch.assert_not_called()
+        agent.batches.void_batch.assert_not_called()
         intent.unlink()
         _reconcile_active(agent, state)
-        self.assertEqual(agent.void_batch.call_args.args[0], batch)
+        self.assertEqual(agent.batches.void_batch.call_args.args[0], batch)
         self.assertEqual(state["status"], "planned")
         self.assertEqual(state["budget"]["reserved"]["batches"], 0)
 
@@ -113,7 +113,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                              for call in gateway.call.call_args_list), 1)
         self.assertTrue(all(call.kwargs["dataset_scope_proof"]["delay"] == 1
                             for call in agent.run_once.call_args_list))
-        agent._decide.assert_not_called()
+        agent.decisions.decide.assert_not_called()
         paths = [call.kwargs["field_pool_path"] for call in agent.run_once.call_args_list]
         self.assertEqual(len(set(paths)), 5)
         with self.assertRaisesRegex(ValueError, "Delay 1 only"):

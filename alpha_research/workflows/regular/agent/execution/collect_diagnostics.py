@@ -1,4 +1,5 @@
 """Single-batch Regular Alpha research planning and execution."""
+from alpha_research.workflows.regular.contracts import platform_settings
 import hashlib
 import re
 import json
@@ -15,11 +16,11 @@ from alpha_research.workflows.regular.events import _emit_execution_event
 
 def collect_diagnostics(agent, *, probes, probe_results, scope, dataset_id, batch_dir, platform_case_key, platform_run_id, execution_context, core_fields, field_rows, catalog, required_dimensions):
     if probes and len(probe_results) < len(probes):
-        probe_settings = agent._platform_settings(scope, probe=True)
+        probe_settings = platform_settings(scope, probe=True)
         agent.gateway.call("validate_simulation_settings", settings=probe_settings)
         if len(probe_results) % 8:
             raise ResearchError("recovered diagnostic prefix is incomplete")
-        agent._ensure_expressions_uncached(
+        agent.simulation_cache.ensure_uncached(
             [probe["expression"] for probe in probes[len(probe_results):]],
             dataset_id, scope,
             probe_settings, batch_dir, label="diagnostic probes")
@@ -39,7 +40,7 @@ def collect_diagnostics(agent, *, probes, probe_results, scope, dataset_id, batc
                 for index, probe in enumerate(group)]
             atomic_write_json(batch_dir / f"{label}_intent.json", {
                 "status": "PREPARED", "expressions": expressions,
-                "settings": agent._platform_settings(scope, probe=True),
+                "settings": platform_settings(scope, probe=True),
                 "runner": runner_ref})
             _emit_execution_event(execution_context, "regular.probe_simulation_intent_prepared",
                                   research_id=agent.recorder.research_id,
@@ -52,8 +53,8 @@ def collect_diagnostics(agent, *, probes, probe_results, scope, dataset_id, batc
                                   dataset_id=dataset_id, batch_ref=str(batch_dir),
                                   probe_batch=label)
             try:
-                raw_probe = agent._simulate(
-                    simulation_variants, agent._platform_settings(scope, probe=True),
+                raw_probe = agent.simulation.submit(
+                    simulation_variants, platform_settings(scope, probe=True),
                     dataset_id, batch_dir, label)
             except Exception as exc:
                 _emit_execution_event(execution_context, "regular.probe_simulation_outcome_unknown",
@@ -87,7 +88,7 @@ def collect_diagnostics(agent, *, probes, probe_results, scope, dataset_id, batc
                 raise ResearchError("diagnostic children unresolved; do not mark READ_BACK")
             probe_results.extend({"probe": probe, "simulation": row}
                                  for probe, row in zip(group, rows))
-            agent._record_probe_batch({
+            agent.simulation_cache.record_probe_batch({
                 "dataset_id": dataset_id, "scope": scope}, expressions, rows,
                 probe_settings)
             atomic_write_json(batch_dir / f"{label}_intent.json", {

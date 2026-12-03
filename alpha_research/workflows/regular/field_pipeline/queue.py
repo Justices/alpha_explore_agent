@@ -1,4 +1,5 @@
 """Expression queue, deduplication and backpressure responsibilities for the streaming Regular field pipeline."""
+from alpha_research.workflows.regular.contracts import platform_settings, production_runner_variant
 import time
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
@@ -19,7 +20,7 @@ class ExpressionQueueMixin:
         group = read_json(expected)
         if (not isinstance(group, dict) or group.get("group") != index
                 or group.get("dataset_id") != self.context["dataset_id"]
-                or group.get("simulation_settings") != self.agent._platform_settings(self.context["scope"])
+                or group.get("simulation_settings") != platform_settings(self.context["scope"])
                 or not isinstance(group.get("variants"), list)
                 or not 1 <= len(group["variants"]) <= GROUP_SIZE
                 or len(group["variants"]) != entry.get("size")):
@@ -78,7 +79,7 @@ class ExpressionQueueMixin:
         settings = group["simulation_settings"]
         validation = group["validation"]
         try:
-            self.agent._ensure_expressions_uncached(
+            self.agent.simulation_cache.ensure_uncached(
                 expressions, ctx["dataset_id"], ctx["scope"], settings, child,
                 label="production simulation")
         except ResearchError:
@@ -107,16 +108,16 @@ class ExpressionQueueMixin:
             "validation": validation,
             "operator_counts": {expr: verdict["operator_count"] for expr, verdict in validation.items()},
         }
-        runner_variants = [self.agent._production_runner_variant(
+        runner_variants = [production_runner_variant(
             proposal, item, ctx["dataset_id"], number)
             for number, item in enumerate(variants, start=1)]
         try:
             if self._abort.is_set() or self._stopped():
-                self.agent.void_batch(child, "stopped before preparing submission intent")
+                self.agent.batches.void_batch(child, "stopped before preparing submission intent")
                 atomic_write_json(child / "execution_failure.json", {
                     "status": "UNSUBMITTED", "reason": "stopped before submission intent"})
                 return False
-            result = self.agent._execute_production(
+            result = self.agent.simulation.execute(
                 child, prereg, runner_variants, ctx["platform_case_key"],
                 ctx["platform_run_id"], deferred=True)
             if (not isinstance(result, dict) or result.get("status") != "SUBMITTED"

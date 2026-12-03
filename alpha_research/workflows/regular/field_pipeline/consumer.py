@@ -1,4 +1,5 @@
 """Simulation consumer, polling and child qualification responsibilities for the streaming Regular field pipeline."""
+from alpha_research.workflows.regular.contracts import normalize_runner_result, platform_settings
 from queue import Queue, Empty, Full
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
@@ -58,7 +59,7 @@ class SimulationConsumerMixin:
         try:
             if response.get("status") != "COMPLETE":
                 raise BatchRecoveryRequired("deferred simulation result unresolved")
-            raw = self.agent._normalize_runner_result(response.get("result"))
+            raw = normalize_runner_result(response.get("result"))
             if not isinstance(raw, dict) or raw.get("error"):
                 raise BatchRecoveryRequired("deferred simulation result is unreadable")
             atomic_write_json(child / "simulation_raw.json", raw)
@@ -117,7 +118,7 @@ class SimulationConsumerMixin:
         if (not isinstance(groups, list) or not isinstance(variants, list)
                 or not isinstance(validation, dict)
                 or plan.get("dataset_id") != self.context["dataset_id"]
-                or plan.get("simulation_settings") != self.agent._platform_settings(self.context["scope"])
+                or plan.get("simulation_settings") != platform_settings(self.context["scope"])
                 or type(plan.get("generation_complete")) is not bool):
             raise BatchRecoveryRequired("streaming field plan identity or group index invalid")
         completed_by_group, failures = {}, []
@@ -197,12 +198,12 @@ class SimulationConsumerMixin:
                 if entry["group"] not in completed_by_group and child not in failed_paths:
                     failures.append({"batch_dir": child, "reason": "group not submitted"})
         finally:
-            self.agent._begin_session(self.context["research_id"])
+            self.agent.decisions.begin_session(self.context["research_id"])
             self.agent.recorder.bind_batch(self.batch)
         completed = [completed_by_group[key] for key in sorted(completed_by_group)]
         alpha_ids = list(dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"]))
         scope = self.context["scope"]
-        contenders = self.agent._read_case(self.context["objective"], scope).get("contenders", {})
+        contenders = self.agent.case_evidence.read_case(self.context["objective"], scope).get("contenders", {})
         status = ("user_stopped" if self._stopped() else "unresolved" if not alpha_ids else
                   "partial" if (plan.get("generation_complete") is not True or failures
                                 or plan.get("field_failures")) else "complete")

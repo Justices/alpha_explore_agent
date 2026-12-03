@@ -83,7 +83,7 @@ class ResearchCaseMixin:
             if number + 1 == max_batches:
                 continue
             try:
-                decision = self._decide("decide_next", {
+                decision = self.decisions.decide("decide_next", {
                     "objective": objective, "dataset_id": result["dataset_id"],
                     "scope": result["scope"], "last_result": {
                         "dataset_id": result["dataset_id"],

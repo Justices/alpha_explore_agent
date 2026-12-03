@@ -66,7 +66,7 @@ class CaseEvidenceStore:
                 signatures, facts = row.get("signatures", []), row.get("field_facts", {})
                 selected_signatures = list(signatures)
                 if not any(item.get("remedy_id") == remedy_id for item in
-                           self.knowledge.lookup_remedies(signatures, facts)["verified"]):
+                           self.knowledge.remedies.lookup_remedies(signatures, facts)["verified"]):
                     selected = None
                     break
                 break

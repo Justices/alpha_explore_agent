@@ -4,6 +4,7 @@ This collaborator owns only construction/repair and child batch sequencing.
 It delegates all gateway writes and recovery to the existing ResearchAgent
 Simulation Intent controls, and never invokes a model directly.
 """
+from alpha_research.workflows.regular.contracts import has_complete_runner_research, platform_settings, production_runner_variant
 import hashlib
 import json
 
@@ -34,7 +35,7 @@ class FieldPlanWorkflow:
                               *, execution_context=None):
         dataset_id = context["dataset_id"]
         description = context["dataset_selection"].get("description")
-        settings = self.agent._platform_settings(context["scope"])
+        settings = platform_settings(context["scope"])
         seen = {expression for batch in prior_case.get("batches", [])
                 if batch.get("dataset_id") == dataset_id
                 for expression in batch.get("expressions", [])}
@@ -71,7 +72,7 @@ class FieldPlanWorkflow:
                     if context.get("prior_research"):
                         request["prior_campaign_findings"] = context["prior_research"]
                     try:
-                        response = self.agent._decide("construct_field_expressions", request, batch_dir=batch_dir)
+                        response = self.agent.decisions.decide("construct_field_expressions", request, batch_dir=batch_dir)
                         _emit(execution_context, "regular.field_expression_proposal_generated",
                               research_id=self.agent.recorder.research_id,
                               dataset_id=dataset_id, batch_ref=str(batch_dir),
@@ -122,7 +123,7 @@ class FieldPlanWorkflow:
                             failure = None
                             if (not isinstance(expression, str) or not expression.strip()
                                     or not isinstance(reason, str) or not reason.strip()
-                                    or not self.agent._has_complete_runner_research(research)):
+                                    or not has_complete_runner_research(research)):
                                 failure = "missing expression or per-variant research"
                             elif expression in seen:
                                 failure = "duplicate or previously tested expression"
@@ -200,7 +201,7 @@ class FieldPlanWorkflow:
               field_plan_sha256=digest, planned_variant_count=len(plan.get("variants", [])))
         dataset_id, scope = context["dataset_id"], context["scope"]
         settings = plan["simulation_settings"]
-        if plan["dataset_id"] != dataset_id or settings != self.agent._platform_settings(scope):
+        if plan["dataset_id"] != dataset_id or settings != platform_settings(scope):
             raise ResearchError("field plan does not match its saved scope and settings")
         plan_variants = plan["variants"]
         case_key, run_id = context["platform_case_key"], context["platform_run_id"]
@@ -247,10 +248,10 @@ class FieldPlanWorkflow:
                     self.agent.gateway.call("set_case", case_key=case_key, run_id=run_id)
                     # The child references the saved plan. Its audit calls have their own
                     # evidence session while Codex still uses the Campaign research ID.
-                    self.agent._begin_session(context["research_id"])
+                    self.agent.decisions.begin_session(context["research_id"])
                     self.agent.recorder.bind_batch(child)
                     expressions = [item["expression"] for item in group]
-                    self.agent._ensure_expressions_uncached(
+                    self.agent.simulation_cache.ensure_uncached(
                         expressions, dataset_id, scope, settings, child, label="production simulation")
                     validation = {expr: plan["validation"][expr] for expr in expressions}
                     used_fields = {field_id for verdict in validation.values()
@@ -271,11 +272,11 @@ class FieldPlanWorkflow:
                         "validation": validation, "operator_counts": {
                             expr: verdict["operator_count"] for expr, verdict in validation.items()},
                     }
-                    runner_variants = [self.agent._production_runner_variant(proposal, item, dataset_id, number)
+                    runner_variants = [production_runner_variant(proposal, item, dataset_id, number)
                                        for number, item in enumerate(group, start=1)]
-                    result = (self.agent._execute_production(
+                    result = (self.agent.simulation.execute(
                         child, prereg, runner_variants, case_key, run_id)
-                        if execution_context is None else self.agent._execute_production(
+                        if execution_context is None else self.agent.simulation.execute(
                             child, prereg, runner_variants, case_key, run_id,
                             execution_context=execution_context))
             except Exception as exc:
@@ -306,7 +307,7 @@ class FieldPlanWorkflow:
                   execution_group=index, alpha_ids=result["alpha_ids"],
                   candidate_status=result["candidate_status"],
                   attribution_status=result.get("attribution_status", "complete"))
-        self.agent._begin_session(context["research_id"])
+        self.agent.decisions.begin_session(context["research_id"])
         self.agent.recorder.bind_batch(batch_dir)
         alpha_ids = list(dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"]))
         status = "complete"
@@ -322,7 +323,7 @@ class FieldPlanWorkflow:
             else "complete" if completed else "pending")
         # Child qualification already ran against the case ledger. Use its current
         # contender status, since a later group can revise an earlier pairwise result.
-        contenders = self.agent._read_case(context["objective"], scope).get("contenders", {})
+        contenders = self.agent.case_evidence.read_case(context["objective"], scope).get("contenders", {})
         candidate_status = ("CANDIDATE" if any(
             contenders.get(alpha_id, {}).get("status") == "CANDIDATE"
             for alpha_id in alpha_ids) else "PENDING_FULL_GATE")

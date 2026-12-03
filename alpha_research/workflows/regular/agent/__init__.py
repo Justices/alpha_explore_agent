@@ -3,6 +3,7 @@
 Decision, batch lifecycle, attribution, recovery and execution live in separate
 cohesive mixins; this class owns construction and dependency wiring only.
 """
+from alpha_research.workflows.regular.contracts import platform_settings
 from pathlib import Path
 from alpha_research.simulation.cache import BacktestCache, BacktestCacheError
 from alpha_research.state.store import (
@@ -22,19 +23,21 @@ from alpha_research.workflows.regular.batch_qualification import RegularBatchQua
 from alpha_research.workflows.regular.retained_candidates import RetainedCandidateService
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
 from alpha_research.qualification.service import CandidateQualificationService
-from alpha_research.workflows.regular.agent.context import ResearchContextMixin
-from alpha_research.workflows.regular.agent.batch import ResearchBatchMixin
-from alpha_research.workflows.regular.agent.attribution import ResearchAttributionMixin
+from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
+from alpha_research.workflows.regular.simulation_cache import ResearchSimulationCache
+from alpha_research.workflows.regular.simulation import RegularSimulationCoordinator
+from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.batch_completion import BatchCompletionService
+from alpha_research.workflows.regular.failure_diagnosis import FailureDiagnosisService
+from alpha_research.workflows.regular.attribution import AttributionService
 from alpha_research.workflows.regular.agent.recovery import ResearchRecoveryMixin
 from alpha_research.workflows.regular.agent.execution.once import ResearchOnceMixin
-from alpha_research.workflows.regular.agent.execution.production import ResearchProductionMixin
 from alpha_research.workflows.regular.agent.execution.case import ResearchCaseMixin
 from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 class ResearchAgent(
-        ResearchContextMixin, ResearchBatchMixin, ResearchAttributionMixin,
-        ResearchRecoveryMixin, ResearchOnceMixin, ResearchProductionMixin, ResearchCaseMixin):
+        ResearchRecoveryMixin, ResearchOnceMixin, ResearchCaseMixin):
     def __init__(self, gateway, model, config: dict, runs_root: Path,
                  stop_flag: Path = None):
         self.gateway = gateway
@@ -55,12 +58,14 @@ class ResearchAgent(
         try:
             if cache_missing or self.backtest_cache.needs_rebuild:
                 self.backtest_cache.sync_closed_runs(self.runs_root,
-                                                     self._platform_settings)
+                                                     platform_settings)
         except BacktestCacheError as exc:
             raise ResearchError(f"backtest cache initialization failed: {exc}") from exc
-        self._decisions = ResearchDecisionSession(
+        self.decisions = ResearchDecisionSession(
             self.knowledge, self.recorder, self.state_root,
         )
+        self.attribution = AttributionService(
+            runs_root=self.runs_root, decisions=self.decisions, remedies=self.knowledge.remedies)
         self.case_evidence = CaseEvidenceStore(self.runs_root, self.knowledge)
         self.receipts = ReceiptVerifier(
             gateway=gateway, config=config,
@@ -68,17 +73,32 @@ class ResearchAgent(
         )
         self.retained_candidates = RetainedCandidateService(
             gateway=gateway, config=config, runs_root=self.runs_root,
-            case_evidence=self.case_evidence, decisions=self._decisions,
+            case_evidence=self.case_evidence, decisions=self.decisions,
             receipts=self.receipts,
         )
         self.batch_qualification = RegularBatchQualification(
             gateway=gateway, config=config, case_evidence=self.case_evidence,
-            decisions=self._decisions, retained_candidates=self.retained_candidates,
+            decisions=self.decisions, retained_candidates=self.retained_candidates,
             receipts=self.receipts,
         )
+        self.batches = BatchRepository(
+            runs_root=self.runs_root, case_evidence=self.case_evidence, campaigns=self.campaigns)
+        self.diagnosis = FailureDiagnosisService(
+            config=config, remedies=self.knowledge.remedies, decisions=self.decisions,
+            attribution=self.attribution)
+        self.completion = BatchCompletionService(
+            config=config, qualification=self.batch_qualification, diagnosis=self.diagnosis,
+            attribution=self.attribution, campaigns=self.campaigns)
+        self.scope_resolver = RegularScopeResolver(
+            gateway=gateway, config=config, decisions=self.decisions)
+        self.simulation_cache = ResearchSimulationCache(
+            cache=self.backtest_cache, gateway=gateway, batches=self.batches)
+        self.simulation = RegularSimulationCoordinator(
+            gateway=gateway, stop_flag=self.stop_flag, cache=self.simulation_cache,
+            completion=self.completion)
         self.field_plans = FieldPlanWorkflow(self)
         if hasattr(gateway, "alpha_lookup"):
-            gateway.alpha_lookup = self._lookup_alpha_state
+            gateway.alpha_lookup = self.case_evidence.lookup_alpha_state
 
 
 __all__ = ["ResearchAgent", "ResearchError", "_emit_execution_event"]

@@ -20,7 +20,7 @@ from alpha_research.qualification.gates import evaluate_candidate
 class TestBrainFlowRecovery(unittest.TestCase):
     def test_legacy_probe_draft_without_runner_ids_stops_before_model_call(self):
         agent = ResearchAgent.__new__(ResearchAgent)
-        agent._decide = lambda *args, **kwargs: self.fail("model must not be called")
+        agent.decisions.decide = lambda *args, **kwargs: self.fail("model must not be called")
         with tempfile.TemporaryDirectory() as tmp:
             batch = Path(tmp)
             (batch / "batch_context.json").write_text(json.dumps({
@@ -268,23 +268,23 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         self.assertIn("sharpe", verdict["failures"])
 
     def test_custom_gate_configuration_is_validated_without_forcing_defaults(self):
-        self.agent._assert_gate_config()
+        self.agent.scope_resolver.validate_policy()
         self.config["gate"].pop("risk_neutralized_sharpe_min")
         self.config["gate"].pop("risk_neutralized_fitness_min")
-        self.agent._assert_gate_config()
+        self.agent.scope_resolver.validate_policy()
         for value in (float("nan"), float("inf"), True, "0.7"):
             with self.subTest(value=value):
                 self.config["gate"]["prod_corr_max"] = value
                 with self.assertRaises(ResearchError):
-                    self.agent._assert_gate_config()
+                    self.agent.scope_resolver.validate_policy()
         self.config["gate"]["prod_corr_max"] = 1.01
         with self.assertRaises(ResearchError):
-            self.agent._assert_gate_config()
+            self.agent.scope_resolver.validate_policy()
         self.config["gate"]["prod_corr_max"] = 0.7
         self.config["gate"]["turnover_min"] = 0.4
         self.config["gate"]["turnover_max"] = 0.3
         with self.assertRaises(ResearchError):
-            self.agent._assert_gate_config()
+            self.agent.scope_resolver.validate_policy()
 
     def test_stricter_project_metric_threshold_is_never_overridden(self):
         self.config["gate"]["sharpe_min"] = 1.6

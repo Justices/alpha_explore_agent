@@ -68,26 +68,26 @@ class TestKnowledgeAdmin(unittest.TestCase):
         return batch_dir
 
     def test_note_updates_require_reason_and_preserve_change_log(self):
-        self.service.put_note("operator", "ts_mean", "Exact meaning.",
+        self.service.notes.put_note("operator", "ts_mean", "Exact meaning.",
                               "operator handbook#ts_mean", operator="researcher")
-        self.assertEqual(self.service.lookup_operator("ts_mean")["content"],
+        self.assertEqual(self.service.evidence.lookup_operator("ts_mean")["content"],
                          "Exact meaning.")
         with self.assertRaises(KnowledgeError):
-            self.service.put_note("operator", "ts_mean", "Updated meaning.",
+            self.service.notes.put_note("operator", "ts_mean", "Updated meaning.",
                                   "operator handbook#ts_mean", operator="researcher")
 
-        self.service.put_note("operator", "ts_mean", "Updated meaning.",
+        self.service.notes.put_note("operator", "ts_mean", "Updated meaning.",
                               "operator handbook#ts_mean", replace=True,
                               reason="source correction", operator="researcher")
-        self.assertEqual(self.service.lookup_operator("ts_mean")["content"],
+        self.assertEqual(self.service.evidence.lookup_operator("ts_mean")["content"],
                          "Updated meaning.")
-        events = (self.service.knowledge_root / "management_log.jsonl").read_text(
+        events = (self.service.journal.knowledge_root / "management_log.jsonl").read_text(
             encoding="utf-8").splitlines()
         self.assertEqual(len(events), 2)
 
     def test_remedies_require_explicit_review_and_matching_facts(self):
         batch_dir = self._write_closed_batch()
-        entry = self.service.add_remedy({
+        entry = self.service.remedies.add_remedy({
             "remedy_id": "R-TEST", "applies_to": ["S_TURNOVER_HI"],
             "preconditions": {"field_catalog": {"field_a": {
                 "updateFrequency": "Daily"}}},
@@ -97,34 +97,34 @@ class TestKnowledgeAdmin(unittest.TestCase):
                 "measured_change": "turnover 0.42 to 0.25"}],
         }, operator="researcher")
         self.assertEqual(entry["status"], "pending_review")
-        self.assertEqual(self.service.lookup_remedies(
+        self.assertEqual(self.service.remedies.lookup_remedies(
             ["S_TURNOVER_HI"], {"field_catalog": {"field_a": {
                 "updateFrequency": "Daily"}}})["verified"], [])
 
-        reviewed = self.service.review_remedy(
+        reviewed = self.service.remedies.review_remedy(
             "R-TEST", "verified", reviewer="researcher",
             reason="evidence reviewed")
         evidence_ref = reviewed["review_history"][-1]["evidence_refs"][0]
         self.assertEqual(evidence_ref["batch"], str(batch_dir.resolve()))
         self.assertEqual(len(evidence_ref["prereg_sha256"]), 64)
         self.assertEqual(len(evidence_ref["results_sha256"]), 64)
-        matching = self.service.lookup_remedies(
+        matching = self.service.remedies.lookup_remedies(
             ["S_TURNOVER_HI"], {"field_catalog": {"field_a": {
                 "updateFrequency": "Daily"}}})["verified"]
         self.assertEqual([row["remedy_id"] for row in matching], ["R-TEST"])
-        missing = self.service.lookup_remedies(
+        missing = self.service.remedies.lookup_remedies(
             ["S_TURNOVER_HI"], {"field_catalog": {"field_a": {}}})["verified"]
         self.assertEqual(missing, [])
 
     def test_verified_remedy_requires_structured_historical_evidence(self):
-        self.service.add_remedy({
+        self.service.remedies.add_remedy({
             "remedy_id": "R-NO-EVIDENCE", "applies_to": ["S_SHARPE"],
             "preconditions": {}, "action": "change structure",
             "rationale": "test", "expected_effect": "improve Sharpe",
             "evidence": [],
         }, operator="researcher")
         with self.assertRaises(KnowledgeError):
-            self.service.review_remedy("R-NO-EVIDENCE", "verified",
+            self.service.remedies.review_remedy("R-NO-EVIDENCE", "verified",
                                        reviewer="researcher", reason="reviewed")
 
     def test_verified_remedy_rejects_missing_open_and_unmatched_batch_evidence(self):
@@ -136,7 +136,7 @@ class TestKnowledgeAdmin(unittest.TestCase):
         for remedy_id, batch_dir in (
                 ("R-MISSING", self.service.runs_root / "missing-batch"),
                 ("R-OPEN", open_batch), ("R-UNMATCHED", unmatched_batch)):
-            self.service.add_remedy({
+            self.service.remedies.add_remedy({
                 "remedy_id": remedy_id, "applies_to": ["S_SHARPE"],
                 "preconditions": {}, "action": "change structure",
                 "rationale": "test", "expected_effect": "improve Sharpe",
@@ -145,7 +145,7 @@ class TestKnowledgeAdmin(unittest.TestCase):
             }, operator="researcher")
             with self.subTest(remedy_id=remedy_id):
                 with self.assertRaises(KnowledgeError):
-                    self.service.review_remedy(
+                    self.service.remedies.review_remedy(
                         remedy_id, "verified", reviewer="researcher",
                         reason="reviewed")
                 self.assertEqual(self.service.get_managed(
@@ -153,16 +153,16 @@ class TestKnowledgeAdmin(unittest.TestCase):
 
     def test_verified_remedy_is_disabled_when_its_batch_changes_after_review(self):
         batch_dir = self._write_closed_batch()
-        self.service.add_remedy({
+        self.service.remedies.add_remedy({
             "remedy_id": "R-CHANGED-BATCH", "applies_to": ["S_SHARPE"],
             "preconditions": {}, "action": "change structure",
             "rationale": "test", "expected_effect": "improve Sharpe",
             "evidence": [{"batch": str(batch_dir), "alpha_id": "alpha-1",
                           "measured_change": "turnover 0.42 to 0.25"}],
         })
-        self.service.review_remedy("R-CHANGED-BATCH", "verified",
+        self.service.remedies.review_remedy("R-CHANGED-BATCH", "verified",
                                    reviewer="researcher", reason="reviewed")
-        self.assertEqual(len(self.service.lookup_remedies(["S_SHARPE"])["verified"]), 1)
+        self.assertEqual(len(self.service.remedies.lookup_remedies(["S_SHARPE"])["verified"]), 1)
 
         changed_gate = {"alpha-1": {"status": "PASS", "metrics": {"turnover": 0.20}}}
         (batch_dir / "gate.json").write_text(json.dumps(changed_gate), encoding="utf-8")
@@ -172,8 +172,8 @@ class TestKnowledgeAdmin(unittest.TestCase):
                 "checks": {"checks": []}}},
             "gate": changed_gate,
         }), encoding="utf-8")
-        self.assertEqual(self.service.lookup_remedies(["S_SHARPE"])["verified"], [])
-        historical = self.service.lookup_remedies(
+        self.assertEqual(self.service.remedies.lookup_remedies(["S_SHARPE"])["verified"], [])
+        historical = self.service.remedies.lookup_remedies(
             ["S_SHARPE"], include_historical=True)["historical"]
         self.assertEqual(historical[0]["validity"], "evidence_invalid")
         shown = self.service.get_managed("remedy", "R-CHANGED-BATCH")
@@ -181,16 +181,16 @@ class TestKnowledgeAdmin(unittest.TestCase):
 
     def test_verified_remedy_accepts_closed_recovery_mapping_without_raw_response(self):
         batch_dir = self._write_closed_batch(simulation_response=False)
-        self.service.add_remedy({
+        self.service.remedies.add_remedy({
             "remedy_id": "R-RECOVERED", "applies_to": ["S_SHARPE"],
             "preconditions": {}, "action": "change structure",
             "rationale": "test", "expected_effect": "improve Sharpe",
             "evidence": [{"batch": str(batch_dir), "alpha_id": "alpha-1",
                           "measured_change": "turnover 0.42 to 0.25"}],
         })
-        self.service.review_remedy("R-RECOVERED", "verified",
+        self.service.remedies.review_remedy("R-RECOVERED", "verified",
                                    reviewer="researcher", reason="reviewed")
-        matching = self.service.lookup_remedies(["S_SHARPE"])["verified"]
+        matching = self.service.remedies.lookup_remedies(["S_SHARPE"])["verified"]
         self.assertEqual([row["remedy_id"] for row in matching], ["R-RECOVERED"])
         ref = matching[0]["review_history"][-1]["evidence_refs"][0]
         self.assertEqual(len(ref["recovery_sha256"]), 64)
@@ -198,29 +198,29 @@ class TestKnowledgeAdmin(unittest.TestCase):
 
     def test_reviewed_measurement_claim_cannot_change_after_review(self):
         batch_dir = self._write_closed_batch()
-        self.service.add_remedy({
+        self.service.remedies.add_remedy({
             "remedy_id": "R-CHANGED-CLAIM", "applies_to": ["S_SHARPE"],
             "preconditions": {}, "action": "change structure",
             "rationale": "test", "expected_effect": "improve Sharpe",
             "evidence": [{"batch": str(batch_dir), "alpha_id": "alpha-1",
                           "measured_change": "turnover 0.42 to 0.25"}],
         })
-        self.service.review_remedy("R-CHANGED-CLAIM", "verified",
+        self.service.remedies.review_remedy("R-CHANGED-CLAIM", "verified",
                                    reviewer="researcher", reason="reviewed")
-        payload = json.loads(self.service.remedies_path.read_text(encoding="utf-8"))
+        payload = json.loads(self.service.remedies.remedies_path.read_text(encoding="utf-8"))
         payload["entries"][0]["evidence"][0]["measured_change"] = "turnover 0.50 to 0.10"
-        self.service.remedies_path.write_text(json.dumps(payload), encoding="utf-8")
-        self.assertEqual(self.service.lookup_remedies(["S_SHARPE"])["verified"], [])
+        self.service.remedies.remedies_path.write_text(json.dumps(payload), encoding="utf-8")
+        self.assertEqual(self.service.remedies.lookup_remedies(["S_SHARPE"])["verified"], [])
 
     def test_audit_failures_roll_back_each_managed_mutation(self):
         fail_audit = patch.object(
-            self.service, "_append_management_event",
+            self.service.journal, "_append_management_event",
             side_effect=OSError("simulated audit write failure"))
 
         with fail_audit, self.assertRaises(KnowledgeError):
-            self.service.put_note("operator", "ts_mean", "Meaning.",
+            self.service.notes.put_note("operator", "ts_mean", "Meaning.",
                                   "operator handbook#ts_mean")
-        self.assertFalse(self.service.operator_notes_path.exists())
+        self.assertFalse(self.service.notes.operator_notes_path.exists())
 
         remedy = {
             "remedy_id": "R-AUDIT", "applies_to": ["S_SHARPE"],
@@ -228,54 +228,54 @@ class TestKnowledgeAdmin(unittest.TestCase):
             "rationale": "test", "expected_effect": "improve Sharpe",
             "evidence": [],
         }
-        with patch.object(self.service, "_append_management_event",
+        with patch.object(self.service.journal, "_append_management_event",
                           side_effect=OSError("simulated audit write failure")), \
                 self.assertRaises(KnowledgeError):
-            self.service.add_remedy(remedy)
-        self.assertEqual(self.service._load_remedies(), [])
+            self.service.remedies.add_remedy(remedy)
+        self.assertEqual(self.service.remedies.load(), [])
 
-        self.service.add_remedy(remedy)
+        self.service.remedies.add_remedy(remedy)
         before = self.service.get_managed("remedy", "R-AUDIT")
-        with patch.object(self.service, "_append_management_event",
+        with patch.object(self.service.journal, "_append_management_event",
                           side_effect=OSError("simulated audit write failure")), \
                 self.assertRaises(KnowledgeError):
-            self.service.review_remedy("R-AUDIT", "void", reviewer="researcher",
+            self.service.remedies.review_remedy("R-AUDIT", "void", reviewer="researcher",
                                        reason="review test")
         self.assertEqual(self.service.get_managed("remedy", "R-AUDIT"), before)
 
         evidence_id = self.service.list_managed("evidence")["evidence"][0]["id"]
-        with patch.object(self.service, "_append_management_event",
+        with patch.object(self.service.journal, "_append_management_event",
                           side_effect=OSError("simulated audit write failure")), \
                 self.assertRaises(KnowledgeError):
-            self.service.set_evidence_validity(evidence_id, "void", "test")
-        self.assertFalse(self.service.validity_path.exists())
+            self.service.validity.set_evidence_validity(evidence_id, "void", "test")
+        self.assertFalse(self.service.validity.validity_path.exists())
 
     def test_log_replace_failure_preserves_previous_log_and_note(self):
-        self.service.put_note("operator", "ts_mean", "Original meaning.",
+        self.service.notes.put_note("operator", "ts_mean", "Original meaning.",
                               "operator handbook#ts_mean")
-        log_path = self.service.knowledge_root / "management_log.jsonl"
+        log_path = self.service.journal.knowledge_root / "management_log.jsonl"
         original_log = log_path.read_bytes()
-        with patch.object(self.service, "_replace_management_log",
+        with patch.object(self.service.journal, "_replace_management_log",
                           side_effect=OSError("simulated atomic replace failure")), \
                 self.assertRaises(KnowledgeError):
-            self.service.put_note(
+            self.service.notes.put_note(
                 "operator", "ts_mean", "Changed meaning.",
                 "operator handbook#ts_mean", replace=True,
                 reason="test replacement")
         self.assertEqual(log_path.read_bytes(), original_log)
-        self.assertEqual(self.service.lookup_operator("ts_mean")["content"],
+        self.assertEqual(self.service.evidence.lookup_operator("ts_mean")["content"],
                          "Original meaning.")
 
     def test_evidence_validity_requires_existing_id_and_preserves_history(self):
         evidence = self.service.list_managed("evidence")["evidence"]
         evidence_id = evidence[0]["id"]
         with self.assertRaises(KnowledgeError):
-            self.service.set_evidence_validity("unknown-id", "void", "bad reference")
+            self.service.validity.set_evidence_validity("unknown-id", "void", "bad reference")
 
-        self.service.set_evidence_validity(evidence_id, "void", "old conclusion")
-        self.service.set_evidence_validity(evidence_id, "valid", "evidence restored")
+        self.service.validity.set_evidence_validity(evidence_id, "void", "old conclusion")
+        self.service.validity.set_evidence_validity(evidence_id, "valid", "evidence restored")
         import json
-        validity = json.loads(self.service.validity_path.read_text(encoding="utf-8"))
+        validity = json.loads(self.service.validity.validity_path.read_text(encoding="utf-8"))
         record = validity[evidence_id]
         self.assertEqual(record["validity"], "valid")
         self.assertEqual([event["validity"] for event in record["history"]],

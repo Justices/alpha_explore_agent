@@ -1,15 +1,19 @@
 """Result attribution and remedy outcome processing responsibilities for ResearchAgent."""
 from pathlib import Path
 from alpha_research.state.store import (
-    StopSignals, atomic_write_json, has_only_completed_probes,
-    lock_prereg, read_json, verify_prereg,
+    atomic_write_json, read_json, verify_prereg,
 )
 from alpha_research.progress import write_progress
 import json
 from alpha_research.workflows.regular.errors import ResearchError
 
 
-class ResearchAttributionMixin:
+class AttributionService:
+    def __init__(self, *, runs_root, decisions, remedies):
+        self.runs_root = Path(runs_root).resolve()
+        self.decisions = decisions
+        self.remedies = remedies
+
     def attribute_saved_batch(self, batch_dir, result):
         """Attribute one verified receipt without entering simulation recovery."""
         batch_dir = Path(batch_dir).resolve()
@@ -23,10 +27,10 @@ class ResearchAttributionMixin:
             raise ResearchError("saved attribution inputs do not match the simulation receipt")
         if result.get("attribution_status") == "complete" and result.get("attribution"):
             return result
-        return self._attribute_completed_batch(
+        return self.attribute_completed_batch(
             batch_dir, read_json(prereg_path), result, read_json(batch_dir / "diagnosis.json"))
     
-    def _attribute_completed_batch(self, batch_dir, prereg, result, diagnosis):
+    def attribute_completed_batch(self, batch_dir, prereg, result, diagnosis):
         """Record the model report separately from the durable simulation receipt."""
         proposal = prereg["proposal"]
         try:
@@ -53,14 +57,14 @@ class ResearchAttributionMixin:
             result.update(attribution=None, attribution_status="unresolved",
                           attribution_error={"type": type(exc).__name__, "reason": str(exc)})
         else:
-            self._attribute_groups(batch_dir, prereg, result, evidence)
+            self.attribute_groups(batch_dir, prereg, result, evidence)
         if result["attribution_status"] == "unresolved":
             write_progress(f"{prereg['dataset_id']} · 回测结果已保存，归因待补 · "
                            f"{result['attribution_error']['type']}")
         atomic_write_json(batch_dir / "results.json", result)
         return result
     
-    def _attribute_groups(self, batch_dir, prereg, result, evidence):
+    def attribute_groups(self, batch_dir, prereg, result, evidence):
         # Shorter model requests keep a slow attribution from losing the whole batch.
         group_size = 4
         completed = {tuple(part["alpha_ids"]): part["report"]
@@ -73,7 +77,7 @@ class ResearchAttributionMixin:
             report = completed.get(alpha_ids)
             if report is None:
                 try:
-                    report = self._decide("attribute_results", {
+                    report = self.decisions.decide("attribute_results", {
                         "objective": prereg["objective"],
                         "dataset_id": prereg["dataset_id"], "scope": prereg["scope"],
                         "results": group}, batch_dir=batch_dir)
@@ -107,7 +111,7 @@ class ResearchAttributionMixin:
             result.pop("attribution_error", None)
             result.pop("attribution_errors", None)
     
-    def _finalize_remedy_outcome(self, batch_dir, prereg, diagnosis=None):
+    def finalize_remedy_outcome(self, batch_dir, prereg, diagnosis=None):
         """Idempotently record remedy outcomes only after the batch is closed."""
         reference = prereg.get("remedy_reference") or None
         if reference is None:
@@ -121,7 +125,7 @@ class ResearchAttributionMixin:
         if (diagnosis.get("remedy_outcome") or {}).get("status") == "recorded":
             return diagnosis
         try:
-            entry = self.knowledge.record_remedy_outcome(reference, diagnosis, batch_dir)
+            entry = self.remedies.record_remedy_outcome(reference, diagnosis, batch_dir)
             batch_ref = str(Path(batch_dir).resolve())
             outcomes = [row for row in entry.get("outcomes", [])
                         if isinstance(row, dict)]
@@ -152,7 +156,7 @@ class ResearchAttributionMixin:
         return diagnosis
     
     @staticmethod
-    def _apply_diagnosis_model(diagnosis, response):
+    def apply_diagnosis_model(diagnosis, response):
         rows = response.get("alphas") if isinstance(response, dict) else None
         if not isinstance(rows, dict):
             raise ResearchError("diagnose_failures response is missing per-Alpha results")
