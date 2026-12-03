@@ -25,7 +25,7 @@ from alpha_research.state.store import StopSignals
 _SIMULATION = frozenset(("simulate_batch", "simulate_super", "simulate_canary_once"))
 _MUTATIONS = frozenset(("tag_alpha", "sync_backtest_cache", "submit_alpha",
                         "set_alpha_properties"))
-_READ_SETUP = frozenset(("set_case", "validate_simulation_settings"))
+_READ_SETUP = frozenset(("validate_simulation_settings",))
 
 
 class BoundedSimulationGateway:

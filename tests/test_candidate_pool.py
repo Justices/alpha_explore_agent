@@ -28,8 +28,6 @@ class DummyGateway:
 
     def call(self, command, **kwargs):
         self.commands.append(command)
-        if command == "set_case":
-            return None
         if command == "get_alpha_details":
             return self.details
         raise AssertionError("unexpected platform call " + command)
@@ -44,8 +42,6 @@ class PairwiseGateway:
 
     def call(self, command, **kwargs):
         self.commands.append((command, kwargs))
-        if command == "set_case":
-            return None
         if command == "get_alpha_details":
             return copy.deepcopy(self.details)
         if command == "check_local_self_correlation":
@@ -183,7 +179,7 @@ class TestGlobalCandidatePool(unittest.TestCase):
             candidate_ref="run-1", source_ref="readback.json")
         self.assertEqual(verdict["candidate_status"], "RA_FAILED")
         self.assertEqual(gateway.commands,
-                         ["set_case", "get_alpha_details"])
+                         ["get_alpha_details"])
 
     def test_missing_preferred_is_pending_not_not_candidate(self):
         identity = "1" * 32

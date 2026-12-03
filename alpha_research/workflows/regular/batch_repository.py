@@ -1,5 +1,7 @@
 """Durable Regular batch discovery and retirement."""
 
+from alpha_research.simulation.ports import CaseBinding
+
 from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.workflows.regular.contracts import saved_research_id
 
@@ -15,6 +17,13 @@ from alpha_research.workflows.regular.errors import ResearchError
 
 
 class BatchRepository:
+    @staticmethod
+    def platform_binding(batch_dir):
+        context = read_json(Path(batch_dir) / "batch_context.json")
+        if not isinstance(context, dict):
+            raise ResearchError("batch platform identity is unavailable")
+        return CaseBinding(context.get("platform_case_key"), context.get("platform_run_id"))
+
     @staticmethod
     def decision_identity(batch_dir):
         context = read_json(Path(batch_dir) / "batch_context.json")

@@ -14,7 +14,7 @@ RESEARCH_CATALOG_READS = frozenset({
 })
 _MUTATING = frozenset({
     "simulate_batch", "simulate_super", "resume_simulation_batch",
-    "set_case", "tag_alpha", "sync_backtest_cache",
+    "tag_alpha", "sync_backtest_cache",
     "check_simulation_cache", "validate_simulation_settings",
 })
 _SCOPE = frozenset({"region", "delay", "universe", "instrument_type"})

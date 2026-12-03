@@ -6,11 +6,10 @@ from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 
 class FieldGroupRecovery:
-    def __init__(self, *, repository, dispatcher, recovery, gateway, case_evidence):
+    def __init__(self, *, repository, dispatcher, recovery, case_evidence):
         self.repository = repository
         self.dispatcher = dispatcher
         self.recovery = recovery
-        self.gateway = gateway
         self.case_evidence = case_evidence
 
     def _qualify_child(self, entry, child):
@@ -32,11 +31,6 @@ class FieldGroupRecovery:
             )
         ):
             raise BatchRecoveryRequired("child group lineage changed")
-        self.gateway.call(
-            "set_case",
-            case_key=self.repository.context["platform_case_key"],
-            run_id=self.repository.context["platform_run_id"],
-        )
         result = self.recovery.recover(child)
         return {
             "batch_dir": str(child),

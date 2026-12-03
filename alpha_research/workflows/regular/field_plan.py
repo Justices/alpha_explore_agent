@@ -445,7 +445,6 @@ class FieldPlanService:
                         )
                     )
                 else:
-                    self.gateway.call("set_case", case_key=case_key, run_id=run_id)
                     # The child references the saved plan. Its audit calls have their own
                     # evidence session while Codex still uses the Campaign research ID.
 

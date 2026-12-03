@@ -1,0 +1,36 @@
+"""SubmissionLedger owns its injected platform capabilities."""
+
+from alpha_research.state.store import read_json
+from alpha_research.state.task_workspace import platform_roots
+from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.runtime.evidence import read_platform_json
+
+
+class SubmissionLedger:
+    def __init__(self, shared_state):
+        self.shared_state = shared_state
+
+    def pending(self, account):
+        for marker_path in (
+            marker
+            for root in platform_roots(self.shared_state)
+            for marker in (root / "cases").glob(
+                "*/sessions/*/batches/*.post_started.json"
+            )
+        ):
+            marker = read_platform_json(marker_path)
+            if not isinstance(marker, dict):
+                raise PlatformError("pending simulation marker is unreadable")
+            if marker.get("account_namespace") not in (None, account):
+                continue
+            progress = read_json(
+                marker_path.with_suffix("").with_suffix(".progress.json")
+            )
+            if (
+                isinstance(progress, dict)
+                and progress.get("status") == "COMPLETE"
+                and progress.get("request_sha256") == marker.get("request_sha256")
+                and marker.get("request_sha256")
+            ):
+                continue
+            yield marker_path, marker

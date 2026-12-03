@@ -1,5 +1,7 @@
 """P4.25-29 offline trust-boundary integration and negative-permission tests."""
 
+from tests.runtime_fixture import query_resources
+
 from alpha_research.orchestration.evidence.driver_gate import inspect_evidence_bound_driver_frame
 import base64
 import copy
@@ -761,7 +763,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
                 ledger_evidence, ledger_trust,
                 session_evidence if session is None else session,
                 session_trust, frame, now=self.now)
-        with (patch.object(driver, "PlatformRuntime",
+        with (patch.object(driver, "build_platform_query",
                            side_effect=AssertionError("BRAIN client forbidden")),
               patch.object(driver, "BrainHttpClient",
                            side_effect=AssertionError("credentials forbidden"))):

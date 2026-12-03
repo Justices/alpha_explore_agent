@@ -61,7 +61,7 @@ class FakeGateway:
                              "success": True, "is": {"sharpe": 1.2}}],
                 "runner": {"status": "COMPLETE"},
             }
-        if command in ("set_case", "validate_simulation_settings",
+        if command in ("validate_simulation_settings",
                        "check_simulation_cache"):
             return {"status": "clear"}
         raise AssertionError("unexpected Gateway command: " + command)

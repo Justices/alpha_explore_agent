@@ -17,7 +17,7 @@ from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from types import SimpleNamespace
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
-from alpha_research.integrations.brain.runtime import PlatformRuntime
+from tests.runtime_fixture import RuntimeFixture
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.gates import evaluate_candidate
 
@@ -64,8 +64,6 @@ class TestBrainFlowRecovery(unittest.TestCase):
 
         class Gateway:
             def call(self, command, **params):
-                if command == "set_case":
-                    return {}
                 if command != "resume_simulation_batch" or params != runner:
                     raise AssertionError("unexpected recovery request")
                 return {"results": [row], "runner": metadata}
@@ -141,11 +139,11 @@ class TestIndependentSettings(unittest.TestCase):
             def close(self):
                 pass
         self.client = Client()
-        self.runtime = PlatformRuntime(Path(self.tmp.name), client=self.client)
+        self.runtime = RuntimeFixture(Path(self.tmp.name), client=self.client)
         self.addCleanup(self.runtime.close)
-        self.runtime.set_case("case", "run")
-        self.runtime._admission = lambda request: []
-        self.runtime._finish = lambda request, paths, progress: self.client.payload
+        self.runtime.bind_case("case", "run")
+        self.runtime.services.catalog.admit = lambda request: []
+        self.runtime.services.submission.collector.finish = lambda request, paths, progress: self.client.payload
         self.settings = {
             "instrument_type": "EQUITY", "region": "GLB", "universe": "TOP3000",
             "delay": 1, "decay": 4, "neutralization": "MARKET",
@@ -155,7 +153,7 @@ class TestIndependentSettings(unittest.TestCase):
         }
 
     def _run(self):
-        return self.runtime.run_simulation_batch({
+        return self.runtime.services.submission.regular({
             "batch_id": "20261028_120000_abcdef12", "label": "production",
             "dataset_id": "analyst69", "settings": self.settings,
             "variants": [{"name": "variant_1", "expression": "rank(field_a)"},

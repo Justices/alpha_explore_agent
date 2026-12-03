@@ -1,9 +1,11 @@
-from alpha_research.application.workflow_composition import build_workflow_recovery
 """CLI-facing routing for V1.1 workflows.
 
 The CLI owns authentication and locking. Each workflow package owns research
 behavior and persisted results.
 """
+
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+from alpha_research.application.workflow_composition import build_workflow_recovery
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.state.records import ResearchRecordStore
 
@@ -83,7 +85,9 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
                                                          region=region,
                                                          execution_context=execution_context,
                                                          research_id=research_id))
-        return build_source_snapshots(gateway, root).capture(alpha_id=args.alpha_id,
+        source_run_id = uuid4().hex
+        return build_source_snapshots(gateway, root).capture(
+                   binding=CaseBinding(source_run_id, source_run_id), alpha_id=args.alpha_id,
                    objective=args.objective,
                    region=region)
     if command in {"plan-super", "run-super"}:
@@ -123,7 +127,7 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
             ppa_profile=args.ppa, execution_context=execution_context, **_regular_scope(args, cfg))
     scope = _regular_scope(args, cfg)
     plan_id = uuid4().hex
-    gateway.call("set_case", case_key=plan_id, run_id=uuid4().hex)
+    gateway = PlatformCasePort(gateway, CaseBinding(case_key=plan_id, run_id=uuid4().hex))
     result = discover_regular_scope(gateway, **scope)
     result["plan_id"] = plan_id
     result["status"] = "planned" if result["coverage_complete"] else "unresolved"

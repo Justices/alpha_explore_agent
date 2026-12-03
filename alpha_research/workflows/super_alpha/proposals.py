@@ -1,6 +1,7 @@
 """Super proposal construction and validation using supplied native scope evidence."""
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 from dataclasses import dataclass
 from copy import deepcopy
 from pathlib import Path
@@ -51,8 +52,9 @@ class SuperProposalService:
         research_id,
         execution_context=None,
     ):
-        gateway, config, store = self.gateway, self.config, self.records
+        config, store = self.config, self.records
         run_id = run["run_id"]
+        gateway = PlatformCasePort(self.gateway, CaseBinding(run_id, run_id))
         operators = gateway.call("get_operators")
         if not isinstance(operators, list):
             raise SuperScopeError("live operator catalog is unavailable")

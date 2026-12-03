@@ -29,12 +29,13 @@ class TestDriver(unittest.TestCase):
 
     def test_driver_starts_without_reference_repository_or_interpreter(self):
         proc, responses = self.run_driver([
-            {"cmd": "set_case", "case_key": "case_1", "run_id": "run_1"},
+            {"cmd": "validate_simulation_settings", "settings": {}},
             {"cmd": "create_simulation"}, {"cmd": "submit_alpha"},
             {"cmd": "shutdown"}])
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(responses[0]["stage"], "ready")
-        self.assertTrue(Path(responses[1]["result"]["run_root"]).is_relative_to(Path(self.tmp.name)))
+        self.assertFalse(responses[1]["ok"])
+        self.assertIn("effective simulation settings", responses[1]["error"])
         self.assertFalse(responses[2]["ok"])
         self.assertFalse(responses[3]["ok"])
         self.assertEqual(responses[4]["stage"], "shutdown")

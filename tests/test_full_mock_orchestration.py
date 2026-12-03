@@ -45,8 +45,6 @@ class ScriptedGateway:
 
     def call(self, command, **kwargs):
         self.calls.append(command)
-        if command == "set_case":
-            return {}
         if command == "get_platform_setting_options":
             return {
                 "instrument_options": [

@@ -1,4 +1,6 @@
 """P4.19 two-sided research Catalog enforcement with no live BRAIN startup."""
+
+from tests.runtime_fixture import query_resources
 import io
 import json
 import unittest
@@ -53,7 +55,7 @@ class ResearchCatalogWireTests(unittest.TestCase):
                 with (patch.object(d.sys, "argv", argv),
                       patch.object(d.sys, "stdin", io.StringIO('{"secret":"x"}\n')),
                       patch.object(d.sys, "stdout", output),
-                      patch.object(d, "PlatformRuntime",
+                      patch.object(d, "build_platform_query",
                                    side_effect=AssertionError("live runtime forbidden")),
                       patch.object(d, "BrainHttpClient",
                                    side_effect=AssertionError("credentials forbidden"))):
@@ -69,7 +71,7 @@ class ResearchCatalogWireTests(unittest.TestCase):
             with (patch.object(d.sys, "argv",
                                ["driver.py", "--research-catalog", other]),
                   patch.object(d.sys, "stdout", out),
-                  patch.object(d, "PlatformRuntime",
+                  patch.object(d, "build_platform_query",
                                side_effect=AssertionError("runtime forbidden"))):
                 self.assertEqual(d.main(), 2)
             self.assertEqual(json.loads(out.getvalue())["stage"], "configuration")

@@ -35,7 +35,6 @@ class BatchRecoveryService:
         self,
         *,
         runs_root,
-        gateway,
         config,
         decisions,
         stop_flag,
@@ -47,7 +46,6 @@ class BatchRecoveryService:
         attribution,
     ):
         self.runs_root = Path(runs_root).resolve()
-        self.gateway = gateway
         self.config = config
         self.decisions = decisions
         self.stop_flag = stop_flag
@@ -191,7 +189,6 @@ class BatchRecoveryService:
             raise ResearchError(
                 "simulation intent differs from locked research evidence"
             )
-        self.gateway.call("set_case", case_key=runner["case_key"], run_id=runner["run_id"])
         if intent["status"] in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
             if self.stop_flag and self.stop_flag.exists():
                 raise ResearchError("stop flag is set; no new simulation posted")
@@ -270,11 +267,6 @@ class BatchRecoveryService:
             raise ResearchError(
                 "probe recovery runner reference is missing; reconcile or void the draft before restarting"
             )
-        self.gateway.call(
-            "set_case",
-            case_key=context["platform_case_key"],
-            run_id=context["platform_run_id"],
-        )
         if not plan_path.exists():
             if completed_only:
                 raise ResearchError("completed diagnostic probe plan is unavailable")

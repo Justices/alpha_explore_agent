@@ -1,5 +1,7 @@
 """Single-batch Regular Alpha research planning and execution."""
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+
 from alpha_research.workflows.regular.contracts import platform_settings
 from datetime import datetime
 from pathlib import Path
@@ -70,6 +72,7 @@ class BatchPreparationService:
         cached_context,
         recovered_probe_results,
     ):
+        gateway = self.gateway
         probe_context = None
         if resume_batch_dir is None:
             supplied_dataset = (self.config.get("scope") or {}).get("dataset_id")
@@ -91,14 +94,12 @@ class BatchPreparationService:
             prior_case = self.case_evidence.read_case(objective, scope)
             case_path = self.case_evidence.case_path(objective, scope)
             campaign_id = case_path.stem
-            self.gateway.call(
+            gateway.call(
                 "validate_simulation_settings", settings=platform_settings(scope)
             )
             platform_case_key = campaign_id
             platform_run_id = uuid4().hex
-            self.gateway.call(
-                "set_case", case_key=platform_case_key, run_id=platform_run_id
-            )
+            gateway = PlatformCasePort(self.gateway, CaseBinding(case_key=platform_case_key, run_id=platform_run_id))
             self.campaigns.update(
                 campaign_id,
                 objective=objective,
@@ -116,7 +117,7 @@ class BatchPreparationService:
             detail = None
             if dataset_scope_proof is None:
                 datasets = _rows(
-                    self.gateway.call(
+                    gateway.call(
                         "get_datasets", instrument_type="EQUITY", **context
                     )
                 )
@@ -174,7 +175,7 @@ class BatchPreparationService:
                     expected_category is not None
                     and dataset_category(category_value) is None
                 ):
-                    detail = self.gateway.call(
+                    detail = gateway.call(
                         "get_dataset_details", dataset_id=dataset_id
                     )
                     if not isinstance(detail, dict) or detail.get("id") != dataset_id:
@@ -239,7 +240,7 @@ class BatchPreparationService:
                 if detail is None and (
                     not isinstance(description, str) or not description.strip()
                 ):
-                    detail = self.gateway.call(
+                    detail = gateway.call(
                         "get_dataset_details", dataset_id=dataset_id
                     )
                     if isinstance(detail, dict) and detail.get("id") == dataset_id:
@@ -264,7 +265,7 @@ class BatchPreparationService:
             )
             write_progress("正在读取字段和算子目录")
             fields = _rows(
-                self.gateway.call(
+                gateway.call(
                     "get_datafields",
                     instrument_type="EQUITY",
                     dataset_id=dataset_id,
@@ -277,7 +278,7 @@ class BatchPreparationService:
                 )
             else:
                 write_progress(f"本批研究字段目录共 {len(fields)} 条")
-            operator_rows = _rows(self.gateway.call("get_operators", **context))
+            operator_rows = _rows(gateway.call("get_operators", **context))
             operators = regular_operator_names(operator_rows)
             operator_catalog = [
                 row
@@ -411,9 +412,7 @@ class BatchPreparationService:
                 raise ResearchError(
                     "saved batch lacks its local platform case reference"
                 )
-            self.gateway.call(
-                "set_case", case_key=platform_case_key, run_id=platform_run_id
-            )
+            gateway = PlatformCasePort(self.gateway, CaseBinding(case_key=platform_case_key, run_id=platform_run_id))
             self.campaigns.update(
                 campaign_id,
                 objective=objective,

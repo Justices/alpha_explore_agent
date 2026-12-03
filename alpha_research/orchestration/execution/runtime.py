@@ -7,6 +7,8 @@ journals the model attempt BEFORE the scripted response. On a lost outcome,
 do not replay. This is a rehearsal for a future externally admitted runtime,
 NOT its live implementation or an operator authorization.
 """
+
+from alpha_research.simulation.ports import CaseBinding
 import json
 from alpha_research.orchestration.execution.context import _RUNTIME
 import re
@@ -127,20 +129,16 @@ class _ScopedScriptedCatalog:
                               if task["workflow"] == "optimization" else None)
         self._task_id = task["task_id"]
         self.calls = []
-        self.local_case_id = None
+        self.case_binding = None
 
     def call(self, command, **params):
-        # set_case is LOCAL bookkeeping, not a BRAIN Catalog operation.
-        # Never forward it to the transport; do not add it to the wire policy.
-        if command == "set_case":
-            case, run_id = params.get("case_key"), params.get("run_id")
-            if (set(params) != {"case_key", "run_id"}
-                    or not isinstance(case, str)
-                    or _HEX32.fullmatch(case) is None
-                    or case != run_id or self.local_case_id is not None):
-                raise ResearchControlError("offline local case identity invalid")
-            self.local_case_id = case
-            return {}
+        binding = CaseBinding.from_params(params)
+        if binding is not None:
+            if (any(_HEX32.fullmatch(value) is None for value in binding.parameters.values())
+                    or self.case_binding is not None and binding != self.case_binding):
+                raise ResearchControlError("offline case identity differs from its execution binding")
+            self.case_binding = binding
+        params = {key: value for key, value in params.items() if key not in {"case_key", "run_id"}}
         wire = dict(params)
         if command in {"get_operators", "get_datasets", "get_datafields",
                        "readonly_probe_datasets"}:
@@ -307,7 +305,7 @@ class OfflineResearchRuntimeAdapter:
         result = inspect_runtime_attempt(self.orchestrator, self.task_id)
         if (result["status"] != _FINAL or self._model_calls != 1
                 or result.get("policy_sha256") != fingerprint_json(self.policy)
-                or self.gateway.local_case_id is None):
+                or self.gateway.case_binding is None):
             raise ResearchControlError(
                 "offline research runtime attempt incomplete; no retry permitted")
         return {

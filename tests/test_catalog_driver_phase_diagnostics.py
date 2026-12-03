@@ -1,4 +1,6 @@
 """Offline proof that driver-level Catalog failures expose only safe metadata."""
+
+from tests.runtime_fixture import query_resources
 import io
 import json
 import sys
@@ -42,7 +44,7 @@ class DriverBoundaryDiagnostics(unittest.TestCase):
         requests = io.StringIO('{"cmd":"get_datasets"}\\n{"cmd":"shutdown"}\\n'.replace("\\n", "\n"))
         with (patch.object(sys, "argv", ["driver"]),
               patch.object(sys, "stdin", requests),
-              patch.object(driver, "PlatformRuntime", return_value=runtime),
+              patch.object(driver, "build_platform_query", return_value=query_resources(runtime)),
               patch.object(driver, "write", side_effect=safe_write)):
             result = driver.main()
         self.assertEqual(result, 0)

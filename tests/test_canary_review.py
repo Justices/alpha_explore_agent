@@ -12,7 +12,7 @@ from alpha_research.workflows.regular.canary.service import EXPRESSION, SCOPE, _
 from alpha_research.cli_commands.canary import run_canary_command
 from alpha_research.workflows.regular.canary.review import review_canary
 from alpha_research.workflows.regular.canary.canary_diagnosis import diagnose_canary
-from alpha_research.integrations.brain.runtime import PlatformRuntime
+from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.state.store import atomic_write_json, file_sha256
 from alpha_research.simulation.platform_cache import submission_key
 
@@ -76,7 +76,7 @@ class CanaryReviewTests(unittest.TestCase):
             "id": self.alpha_id,
             "type": "REGULAR",
             "regular": {"code": EXPRESSION},
-            "settings": PlatformRuntime._platform_settings(self.settings),
+            "settings": SimulationSettings.to_platform(self.settings),
             "is": {"sharpe": 0.09, "fitness": 0.01,
                    "turnover": 1.791, "returns": 0.0188,
                    "drawdown": 0.6741},
@@ -89,7 +89,7 @@ class CanaryReviewTests(unittest.TestCase):
         })
         atomic_write_json(self.receipt_path, {
             "dataset": "analyst10",
-            "settings": PlatformRuntime._platform_settings(self.settings),
+            "settings": SimulationSettings.to_platform(self.settings),
             "variants": [_variant()], "field_admissions": [{
                 "passed": True, "dataset": "analyst10",
                 "validation": {"verdict": "PASS", "fields": [
@@ -114,7 +114,7 @@ class CanaryReviewTests(unittest.TestCase):
             "receipt_sha256": file_sha256(self.receipt_path),
             "submission_keys": [submission_key({
                 "type": "REGULAR",
-                "settings": PlatformRuntime._platform_settings(self.settings),
+                "settings": SimulationSettings.to_platform(self.settings),
                 "regular": EXPRESSION,
             })],
         })

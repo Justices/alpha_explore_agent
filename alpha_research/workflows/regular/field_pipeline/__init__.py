@@ -57,7 +57,6 @@ class FieldPipelineFactory:
             repository=groups,
             dispatcher=dispatcher,
             recovery=self.recovery,
-            gateway=self.gateway,
             case_evidence=self.case_evidence,
         )
         return FieldExecutionRun(producer, dispatcher, recovery)

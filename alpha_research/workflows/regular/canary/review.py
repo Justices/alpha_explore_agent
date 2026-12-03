@@ -12,7 +12,7 @@ from pathlib import Path
 from alpha_research.workflows.regular.canary.service import (
     CanaryError, DATASET, EXPRESSION, SCOPE, _read, _canary_path, _verify_plan, _variant
 )
-from alpha_research.integrations.brain.runtime import PlatformRuntime
+from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.simulation.platform_cache import submission_key
 from alpha_research.qualification.gates import ra_correlation_check_state
 from alpha_research.state.store import atomic_write_json, file_sha256
@@ -141,7 +141,7 @@ def review_canary(root, plan_id):
             or len(marker["submission_keys"]) != 1
             or not isinstance(rows, list) or len(rows) != 1):
         raise CanaryError("platform pre-registration or single-request evidence differs")
-    platform_settings = PlatformRuntime._platform_settings(canary["settings"])
+    platform_settings = SimulationSettings.to_platform(canary["settings"])
     payload = {"type": "REGULAR", "settings": platform_settings,
                "regular": EXPRESSION}
     if marker["submission_keys"] != [submission_key(payload)]:

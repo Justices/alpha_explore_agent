@@ -8,7 +8,8 @@ from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_FAILURE_STAGES, catalog_stage, catalog_failure_stage,
     catalog_exception_kind, classify_catalog_failure,
 )
-from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime
+from tests.runtime_fixture import RuntimeFixture
+from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.state.writer_lock import WriterLockError
 from alpha_research.workflows.regular.scope import discover_regular_scope
@@ -45,9 +46,9 @@ class CatalogStageDiagnosticTests(unittest.TestCase):
     def test_live_runtime_failure_marks_pagination_without_network(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            runtime = PlatformRuntime(root / "state", client=DummyClient())
-            runtime._snapshot_root = root / "knowledge"
-            runtime.set_case("case", "run")
+            runtime = RuntimeFixture(root / "state", client=DummyClient())
+            runtime.account.snapshot_root = root / "knowledge"
+            runtime.bind_case("case", "run")
             with self.assertRaises(PlatformError) as ctx:
                 runtime.dispatch("get_datasets", {
                     "instrument_type": "EQUITY", "region": "USA",
@@ -60,10 +61,10 @@ class CatalogStageDiagnosticTests(unittest.TestCase):
     def test_full_read_unexpected_platform_error_carries_stage(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            runtime = PlatformRuntime(root / "state", client=DummyClient())
-            runtime._snapshot_root = root / "knowledge"
-            runtime.set_case("case", "run")
-            with patch.object(runtime, "_cached_catalog",
+            runtime = RuntimeFixture(root / "state", client=DummyClient())
+            runtime.account.snapshot_root = root / "knowledge"
+            runtime.bind_case("case", "run")
+            with patch.object(runtime.services.catalog, "cached",
                               side_effect=TypeError("secret-sentinel")):
                 with self.assertRaises(TypeError) as ctx:
                     runtime.dispatch("get_datasets", {

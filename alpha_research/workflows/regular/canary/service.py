@@ -4,6 +4,8 @@ This is an explicitly authorized legacy-domain integration test, NOT a P7
 production-orchestrator grant. No model invocation, auto retry, tag PATCH or
 Alpha submission. An ambiguous POST outcome is never automatically replayed.
 """
+
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 import json
 import re
 from datetime import datetime
@@ -157,7 +159,7 @@ def _prepare(root, plan_id, gateway):
     path = _canary_path(root, plan_id)
     if path.exists() or path.is_symlink():
         raise CanaryError("canary already prepared; inspect status, never replace it")
-    gateway.call("set_case", case_key="canary_" + plan_id, run_id="single_" + plan_id)
+    gateway = PlatformCasePort(gateway, CaseBinding(case_key='canary_' + plan_id, run_id='single_' + plan_id))
     settings = _effective_settings(
         gateway.call("get_platform_setting_options", include_schema=True))
     gateway.call("validate_simulation_settings", settings=settings)
@@ -201,7 +203,7 @@ def _execute(root, plan_id, gateway):
             or record.get("alpha_submission") is not False
             or record.get("auto_tags") is not False):
         raise CanaryError("canary was used or its pre-registered identity changed")
-    gateway.call("set_case", case_key=record["case_key"], run_id=record["run_id"])
+    gateway = PlatformCasePort(gateway, CaseBinding(case_key=record['case_key'], run_id=record['run_id']))
     settings = _effective_settings(
         gateway.call("get_platform_setting_options", include_schema=True))
     if settings != record.get("settings"):

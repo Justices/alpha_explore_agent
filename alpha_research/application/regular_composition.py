@@ -1,7 +1,8 @@
+"""Assemble the Regular workflow from explicit domain service owners."""
+
 from alpha_research.simulation.coordinator import SimulationCoordinator
 from alpha_research.simulation.repository import IntentRepository
 
-"""Assemble the Regular workflow from explicit domain service owners."""
 
 from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
@@ -138,7 +139,6 @@ def build_regular_batch_runner(
     )
     recovery = BatchRecoveryService(
         runs_root=runs_root,
-        gateway=gateway,
         config=config,
         decisions=decisions,
         stop_flag=stop_flag,

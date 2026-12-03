@@ -53,7 +53,6 @@ def build_super_workflow(gateway, model, config, state_root, *, stop_flag=None):
         simulation=SimulationCoordinator(
             gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag
         ),
-        gateway=gateway,
         state_root=root,
         records=records,
         proposals=proposals,

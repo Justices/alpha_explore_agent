@@ -64,7 +64,7 @@ flowchart TD
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
 | 研究任务管理 | `workbench/tasks/manager.py`（`ResearchTaskManager`） | 创建任务、队列持久化、启动、停止、恢复和退出；不依赖 HTTP Handler |
 | BRAIN HTTP 客户端 | `integrations/brain/client.py`（`BrainHttpClient`） | 唯一 Session、账号认证、请求串行化、账号身份固定；不承担 Simulation 轮询 |
-| BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、jobs、history、audit；jobs 管理占用和异步收集，history 管理已完成缓存，simulation 唯一负责提交与恢复 |
+| BRAIN Runtime | `integrations/brain/runtime/` | `BrainAccountRuntime` 唯一拥有 HTTP/worker/准入资源；TaskCapacityBinding 固定配额，CaseBinding 随操作传入；目录、审核、提交、收集、占用账本与历史缓存均为独立服务 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
 | Regular 执行 | `workflows/regular/` | RegularWorkflow 协调 Campaign；CampaignRunner 通过 RegularCampaign 推进轮次/预算；RegularBatchRunner 串接准备、诊断、提案、执行与恢复服务；DatasetReviewService 管理数据集归因和优化意图 |
@@ -74,7 +74,7 @@ flowchart TD
 | Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |
 | Optimization | `workflows/optimization/` | `source.py` 固化源 Alpha 快照，`branch.py` 管理独立候选分支，`contracts.py` 管理摘要/反馈/字段解析，`workflow.py` 负责优化研究和资格 |
 | 控制面 | `orchestration/`、`orchestration/recovery/` | engine 管理 Task 检查点；admission、authorization、execution、evidence、release、authority、governance、recovery 按责任分包，取消阶段命名模块和纯转发层 |
-| 平台适配 | `integrations/brain/gateway.py`、`service.py`、`client.py`、`runtime/` | Gateway 命令契约、BrainRuntimeService、唯一 BrainHttpClient Session、PlatformRuntime 领域能力 |
+| 平台适配 | `integrations/brain/gateway.py`、`service.py`、`client.py`、`runtime/` | Gateway 命令契约、RuntimeTransportServer、唯一 BrainHttpClient Session、BrainAccountRuntime 及显式服务 |
 | 工作台应用服务 | `workbench/application/` | launches 拥有单进程启动、退出回执与恢复状态；actions 拥有停止、继续、人工核实和删除用例；HTTP 只调用用例并返回响应 |
 | 工作台目录 | `workbench/platform/catalog.py` | 平台级联选择、账号隔离的文件缓存 |
 | 工作台请求契约 | `workbench/api/requests.py` | Regular / Super / Optimization 请求校验与 CLI 参数转换 |
@@ -155,7 +155,7 @@ stateDiagram-v2
 
 ## 5. 共享 BRAIN Runtime
 
-`BrainRuntimeService` 在并行工作台模式下持有一个账号的 `BrainHttpClient` 和公共八线程回测执行器。服务通过 loopback、随机令牌、协议版本、Runtime ID 及 Launch ID 绑定管理连接。每个连接有独立 PlatformRuntime 上下文，不能共享可变 case/run 绑定；所有 HTTP 请求复用唯一 Session。Session 认证、Cookie、请求串行化由客户端负责，远端轮询等待不占用 HTTP 请求锁。
+`RuntimeTransportServer` 只管理本地连接，注入的 `BrainAccountRuntime` 持有账号的 `BrainHttpClient` 和公共八线程执行器。服务通过 loopback、随机令牌、协议版本、Runtime ID 及 Launch ID 绑定管理连接。每个连接取得不可变 TaskCapacityBinding；案例身份通过每个请求的 case_key/run_id 显式传入，运行时不维护可切换的当前 case。所有 HTTP 请求复用唯一 Session。Session 认证、Cookie、请求串行化由客户端负责，远端轮询等待不占用 HTTP 请求锁。
 
 受控 GET/OPTIONS 可在 401 后重新认证并重试一次；非幂等 POST 不自动重试。所有提交路径在共享 SubmissionGate 下重新核对停止标记、缓存、重复 submission key、全局和任务槽位，再持久化 `post_started` 标记，最后执行 POST。缺失 Location、未知回执或未完成 children 均不可证明未提交。
 
@@ -452,7 +452,7 @@ Producer 不持有 Dispatcher 的 job 字典，Dispatcher 不调用模型。队�
 平台对象分工：
 
 - BrainAccountRuntime 组合 BrainHttpClient、SlotAllocator、SubmissionLedger、SimulationSubmissionService、SimulationCollector、CatalogReader、AlphaAuditReader。它持有账号资源并负责关闭资源。
-- TaskCapacityBinding 固定 task/launch/runtime ID、完整配额和 workspace。CaseBinding 固定 research/batch/有效设置，不通过共享对象上的 `set_case` 切换。
+- TaskCapacityBinding 固定 task/launch/runtime ID、完整配额和 workspace。CaseBinding 固定平台 case/run 身份；research/batch/有效设置归不可变研究请求与 SimulationIntent，避免另存一套可漂移设置。平台操作显式携带绑定，不通过共享对象切换。
 - SimulationCoordinator 位于研究应用边界，管理领域 Intent 与预注册，调用 SimulationPort；真实 SimulationPort 的实现通过受控 Runtime 通道调用平台服务。
 - SimulationSubmissionService 在唯一 SubmissionGate 内重新核对 stop、授权绑定、去重和容量，写 `post_started` 后才执行 HTTP POST；SimulationCollector 只轮询已存在的 handle。
 - 领域 Intent 与账号 POST 账本各有含义，互相绑定但不合并成一份可随意覆盖的状态。未知 POST 保留占用；子进程退出不能直接释放远端占用。
@@ -583,7 +583,7 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 | ModelInvocationService (`agents/invocation.py`) | RoleRouter、ProviderRegistry、DecisionJournal、ModelCallLedger、DecisionReplayReader、调用锁 | `invoke(DecisionRequest) → DecisionResult`；`reconcile(CallRef) → ReconciliationResult` 仅核对持久化响应；预算 reserve 后才能进入 provider，Unknown/Error 不自动重发 |
 | ModelProvider (`agents/ports.py`) | 具体适配器的 transport/config、凭证环境读取器 | `complete(ModelInvocation) → ProviderResponse`：返回解析结果、原始响应引用、实际模型、usage/unknown 和 provider session ref；不写研究账本、不调用 BRAIN |
 | SimulationCoordinator (`simulation/coordinator.py`) | IntentRepository、SimulationReceiptVerifier、SimulationPort、InFlightRegistry、StopToken | `prepare(ValidatedProposal, Binding) → IntentRef`；`submit(IntentRef) → SubmissionResult`；`reconcile(IntentRef) → ReceiptResult`；`drain(TaskBinding) → DrainReport`；目的类型和 prereg 摘要必须匹配 |
-| BrainAccountRuntime (`integrations/brain/runtime/account.py`) | BrainHttpClient、SlotAllocator、SubmissionLedger、提交/收集/目录/审核服务 | `open_task(AdmittedExecution) → TaskRuntimeBinding`；`retire_task` 仅在连接排空后归还预留；`close` 拒绝新连接并等待现有 worker；不接受任意 set_case |
+| BrainAccountRuntime (`integrations/brain/runtime/account.py`) | BrainHttpClient、SlotAllocator、SubmissionLedger、提交/收集/目录/审核服务 | `open_task(TaskCapacityBinding, StopToken) → BrainTaskRuntime`；`retire_task` 仅在连接排空后归还预留；`close` 拒绝新连接并等待现有 worker；不接受任意 set_case |
 | SimulationSubmissionService / SimulationCollector | 前者：HTTP、SubmissionGate、SubmissionLedger、缓存、授权验证器；后者：HTTP、SubmissionLedger、ReceiptStore | `submit(request, binding)` 在锁内再核验并只 POST 一次；`collect(handle)` 只 GET/读回已有任务；handle 不合法则 Unknown，不推断未提交 |
 | QualificationService (`qualification/service.py`) | ReceiptVerifier、AlphaAuditReader、CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher | `qualify(QualificationInput) → QualificationResult`；`reevaluate(EvaluationRef, FreshEvidence) → QualificationResult`：重审不保留旧成功状态；来源不同仅改变证据适配 |
 | CorrelationCoordinator | LocalCorrelationPort、PlatformCorrelationPort、PairwiseDecisionRepository、政策快照 | `collect(VerifiedAlphaEvidence) → CorrelationEvidence`：RA 完整通过才本地 SC，满足前置条件才平台 PC/SC；pairwise 冲突保留 WaitingUser，不自动选优 |
@@ -825,3 +825,5 @@ Agent/Session、账号 Runtime 组合、统一 Supervisor/Workbench、资格依�
 第六组落实 ModelInvocationService 与 ResearchReasoner：调用方通过 DecisionIdentity/DecisionRequest 显式传入研究和批次，返回 DecisionResult 的 call_id；删除 begin_session/bind_batch、Recorder 当前身份和 journal 的进程内 session_calls。模型会话是 research_id 的稳定命名空间，研究执行会话的 Agent 所有权仍待后续迁移。组合根注入 journal/预算账本，Reasoner 只负责知识增强与证据关联；Regular/Super/Optimization、保存响应恢复、离线模型夹具均已迁移接口。Regular 的活动批次由 BatchRunner 自己记录，准备阶段通过显式批次创建通知登记恢复路径。
 
 第七组首先收拢原生工作流回测：SimulationIntent 持有当前 schema、请求摘要与状态转换，IntentRepository 执行工作区约束、写入锁和比较转换；SimulationCoordinator 统一 Super/Optimization 的写前意图、唯一提交、响应保存、读回身份/摘要核验和未知结果处理。工作流继续拥有 Candidate/分支记录，恢复转入注入记录库与审核服务的 WorkflowRecoveryService，simulation 不再反向依赖领域工作流或资格服务。Regular/诊断现已使用同一 Intent schema；异步收集经统一响应持久化和读回核验，原始平台 response 与领域 raw 投影分开存储。READ_BACK 只表示平台回执已核实，结果记录/资格审核尚未完成时由工作流恢复接续。SimulationReceiptStore 统一本地回执核验，BatchEvidenceInspector 拥有 Regular 草稿/诊断证据分类，State 不再包含领域判断。回测缓存重建只读取当前格式的已核实回执，不要求后续资格记录已完成，不从缺失设置推导默认值。复核修正同时保证 saved-call 使用原始模型 session，平台 run 每批独立生成并从保存证据恢复。
+
+第八组完成账号 Runtime 的主体迁移：BrainAccountRuntime 拥有 HTTP、八线程池、SlotAllocator、SubmissionLedger 和连接生命周期；BrainTaskRuntime 持有固定 TaskCapacityBinding 与自身 Job 注册表。CaseWorkspace/PlatformCasePort 使用不可变 CaseBinding，平台请求显式传入 case/run，删除 PlatformRuntime、六个 Mixin、set_case、SharedClient 及私有 ownership 字段互改。CatalogReader、AlphaAuditReader、SimulationSubmissionService、SimulationCollector、SimulationHistory、ResearchTagService 与 BrainTransport 按职责装配。关闭时先停止接纳并排空任务调用/在途 Job，再排空 HTTP 请求，最后由账号所有者关闭 Session。工作台目录直接消费账号目录服务；独立 driver 仅装配零回测配额的 QueryResources，独立 CLI 自动进入统一 Supervisor 的准入迁移仍待下一组完成。本组已通过静态复核：477 个 Python 文件语法/编译、内部导入与符号、全依赖图、调用签名和差异格式检查通过；1252 个现有用例与 84 个 CLI 声明保持不变。审查发现的原生工作流案例绑定及测试 patch 目标遗漏已修复；未执行任何自动测试或外部调用。

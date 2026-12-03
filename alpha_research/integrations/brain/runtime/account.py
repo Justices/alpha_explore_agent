@@ -1,0 +1,231 @@
+"""Own the account HTTP session, workers, capacity and admitted task bindings."""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event, Lock, RLock
+from uuid import uuid4
+
+from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.scheduler import SlotAllocator
+from alpha_research.integrations.brain.runtime.audit import AlphaAuditReader
+from alpha_research.integrations.brain.runtime.bindings import (
+    TaskCapacityBinding,
+    RuntimeStopToken,
+)
+from alpha_research.integrations.brain.runtime.capacity import TaskSimulationCapacity
+from alpha_research.integrations.brain.runtime.catalog import CatalogReader
+from alpha_research.integrations.brain.runtime.collector import SimulationCollector
+from alpha_research.integrations.brain.runtime.history import SimulationHistory
+from alpha_research.integrations.brain.runtime.identity import AccountIdentity
+from alpha_research.integrations.brain.runtime.jobs import SimulationJobs
+from alpha_research.integrations.brain.runtime.ledger import SubmissionLedger
+from alpha_research.integrations.brain.runtime.submission import (
+    SimulationSubmissionService,
+)
+from alpha_research.integrations.brain.runtime.tags import ResearchTagService
+from alpha_research.integrations.brain.runtime.task import (
+    BrainTaskRuntime,
+    CaseServices,
+)
+from alpha_research.integrations.brain.runtime.transport import BrainTransport
+from alpha_research.integrations.brain.runtime.workspace import CaseWorkspace
+from alpha_research.state.operation_lock import SubmissionGate
+from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
+
+
+class BrainAccountRuntime:
+    def __init__(self, state_root, *, client, snapshot_root=None, poll_timeout=1200):
+        self.state_root = Path(state_root).resolve()
+        self.snapshot_root = Path(snapshot_root or CATALOG_SNAPSHOT_ROOT).resolve()
+        self.runtime_id = uuid4().hex
+        self.client = client
+        self.transport = BrainTransport(client)
+        self.identity = AccountIdentity(client, self.state_root)
+        self.ledger = SubmissionLedger(self.state_root)
+        self.history = SimulationHistory(
+            transport=self.transport,
+            identity=self.identity,
+            ledger=self.ledger,
+            shared_state=self.state_root,
+        )
+        self.catalog = CatalogReader(
+            transport=self.transport,
+            identity=self.identity,
+            workspace=CaseWorkspace(self.state_root, self.snapshot_root, None),
+            snapshot_root=self.snapshot_root,
+        )
+        self.allocator = SlotAllocator(8)
+        self.executor = ThreadPoolExecutor(
+            max_workers=8, thread_name_prefix="brain-account"
+        )
+        self.poll_timeout = poll_timeout
+        self.closing = Event()
+        self._lock = RLock()
+        self._close_lock = Lock()
+        self._sessions = {}
+        self._task_connections = set()
+        self._retired_tasks = set()
+        self._closed = False
+
+    def open_task(self, binding, *, stop_signals):
+        if not isinstance(binding, TaskCapacityBinding):
+            raise TypeError("task runtime requires a TaskCapacityBinding")
+        if (
+            binding.runtime_id != self.runtime_id
+            or binding.shared_state != self.state_root
+        ):
+            raise PlatformError("task binding belongs to a different account runtime")
+        with self._lock:
+            if self.closing.is_set():
+                raise PlatformError("account runtime is closing")
+            if binding.slots:
+                if (
+                    binding.task_id in self._task_connections
+                    or binding.task_id in self._retired_tasks
+                    or self.allocator.snapshot()["allocations"].get(binding.task_id)
+                    != binding.slots
+                ):
+                    raise PlatformError(
+                        "task has no exclusive full capacity reservation"
+                    )
+                self._task_connections.add(binding.task_id)
+            session_id = uuid4().hex
+            jobs = SimulationJobs(self.executor, binding.slots)
+            capacity = TaskSimulationCapacity(
+                binding=binding, ledger=self.ledger, identity=self.identity
+            )
+            tags = ResearchTagService(
+                transport=self.transport,
+                identity=self.identity,
+                state_root=binding.state_root,
+            )
+
+            def case_factory(case):
+                workspace = CaseWorkspace(binding.state_root, self.snapshot_root, case)
+                catalog = CatalogReader(
+                    transport=self.transport,
+                    identity=self.identity,
+                    workspace=workspace,
+                    snapshot_root=self.snapshot_root,
+                    manual_catalog_only=binding.manual_catalog_only,
+                )
+                collector = SimulationCollector(
+                    transport=self.transport,
+                    workspace=workspace,
+                    history=self.history,
+                    tags=tags,
+                    poll_timeout=self.poll_timeout,
+                )
+                submission = SimulationSubmissionService(
+                    transport=self.transport,
+                    workspace=workspace,
+                    identity=self.identity,
+                    catalog=catalog,
+                    history=self.history,
+                    collector=collector,
+                    jobs=jobs,
+                    tags=tags,
+                    capacity=capacity,
+                    shared_state=self.state_root,
+                    stop_signals=RuntimeStopToken(stop_signals, self.closing),
+                    poll_timeout=self.poll_timeout,
+                )
+                return CaseServices(
+                    workspace,
+                    catalog,
+                    AlphaAuditReader(transport=self.transport, workspace=workspace),
+                    submission,
+                )
+
+            task = BrainTaskRuntime(
+                binding=binding,
+                transport=self.transport,
+                history=self.history,
+                tags=tags,
+                jobs=jobs,
+                capacity=capacity,
+                case_factory=case_factory,
+                on_close=lambda: self._release_connection(session_id, binding),
+                closing=self.closing,
+            )
+            self._sessions[session_id] = task
+            return task
+
+    def _release_connection(self, session_id, binding):
+        with self._lock:
+            self._sessions.pop(session_id, None)
+            if binding.slots:
+                self._task_connections.discard(binding.task_id)
+                if binding.task_id in self._retired_tasks:
+                    self._retired_tasks.discard(binding.task_id)
+                    self.allocator.release(binding.task_id)
+
+    def retire_task(self, task_id):
+        with self._lock:
+            if task_id in self._task_connections:
+                self._retired_tasks.add(task_id)
+            else:
+                self.allocator.release(task_id)
+
+    def capacity_snapshot(self):
+        by_task = {}
+        markers = list(self.ledger.pending(self.identity.namespace()))
+        for path, _ in markers:
+            relative = path.relative_to(self.state_root)
+            if relative.parts[0] == "research_tasks":
+                task_id = relative.parts[1]
+                by_task[task_id] = by_task.get(task_id, 0) + 1
+        return {
+            "limit": 8,
+            "pending": len(markers),
+            "available": max(0, 8 - len(markers)),
+            "by_task": by_task,
+        }
+
+    def begin_shutdown(self):
+        with SubmissionGate(self.state_root):
+            self.closing.set()
+        self.allocator.close()
+
+    def close(self):
+        with self._close_lock:
+            self._close()
+
+    def _close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        failures = []
+        try:
+            self.begin_shutdown()
+        except BaseException as exc:
+            failures.append(exc)
+            self.closing.set()
+            self.allocator.close()
+        with self._lock:
+            sessions = tuple(self._sessions.values())
+        for session in sessions:
+            try:
+                session.close()
+            except BaseException as exc:
+                failures.append(exc)
+        try:
+            self.executor.shutdown(wait=True)
+        except BaseException as exc:
+            failures.append(exc)
+        try:
+            self.transport.drain()
+        except BaseException as exc:
+            failures.append(exc)
+        try:
+            self.client.close()
+        except BaseException as exc:
+            failures.append(exc)
+        if failures:
+            first = failures[0]
+            for failure in failures[1:]:
+                first.add_note(
+                    "Additional runtime cleanup failure: " + type(failure).__name__
+                )
+            raise first

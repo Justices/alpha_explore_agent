@@ -1,5 +1,8 @@
 """Offline tests for shared HTTP authentication and the bounded field pipeline."""
 
+from alpha_research.integrations.brain.runtime.collector import SimulationCollector
+from alpha_research.integrations.brain.runtime.workspace import CaseWorkspace
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,11 +11,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from alpha_research.integrations.brain.runtime import (
-    PlatformRuntime,
-    PlatformError,
-    BrainHttpClient,
-)
+from tests.runtime_fixture import RuntimeFixture
+from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.field_pipeline import (
     FieldPipelineFactory,
@@ -28,8 +29,8 @@ class SimulationPoolTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.client = Mock()
-        self.runtime = PlatformRuntime(self.root, client=self.client)
-        self.runtime._account_namespace = Mock(return_value="account-a")
+        self.runtime = RuntimeFixture(self.root, client=self.client)
+        self.runtime.account.identity.namespace = Mock(return_value="account-a")
 
     def marker(self, index, *, account="account-a", complete=False):
         base = (
@@ -58,28 +59,28 @@ class SimulationPoolTests(unittest.TestCase):
         self.marker(20, account="other")
         self.marker(21, complete=True)
         self.assertEqual(
-            self.runtime.simulation_slots(), {"limit": 8, "pending": 8, "available": 0}
+            self.runtime.task.capacity.snapshot(), {"limit": 8, "pending": 8, "available": 0}
         )
         paths = {
             name: self.root / f"new.{name}.json"
             for name in ("post_started", "progress")
         }
-        self.runtime._simulation_payloads = Mock(
+        self.runtime.account.history.payloads = Mock(
             return_value=[
                 {"type": "SUPER", "settings": {}, "selection": "x", "combo": "y"}
             ]
         )
-        self.runtime._request = Mock()
+        self.runtime.account.transport.request = Mock()
         # Capacity is checked before writing a new durable POST marker.
         with self.assertRaisesRegex(PlatformError, "eight simulation slots"):
-            self.runtime._post_prepared(
+            self.runtime.services.submission._post_prepared(
                 {"type": "SUPER"}, paths, {"request_sha256": "r", "receipt_sha256": "s"}
             )
-        self.runtime._request.assert_not_called()
+        self.runtime.account.transport.request.assert_not_called()
         self.assertFalse(paths["post_started"].exists())
         # Completion releases exactly one durable slot; foreign accounts do not count.
         self.marker(0, complete=True)
-        self.assertEqual(self.runtime.simulation_slots()["available"], 1)
+        self.assertEqual(self.runtime.task.capacity.snapshot()["available"], 1)
 
     def test_polling_workers_share_client_and_collect_first_completed(self):
         slow = Event()
@@ -88,20 +89,20 @@ class SimulationPoolTests(unittest.TestCase):
         self.addCleanup(fast.set)
 
         def finish(worker, request, paths, progress):
-            self.assertIs(worker.client, self.client)
-            self.assertEqual(worker.case_key, request["case_key"])
+            self.assertIs(worker.transport.client, self.client)
+            self.assertEqual(worker.workspace.case_key, request["case_key"])
             event = slow if request["batch_id"] == "slow" else fast
             if not event.wait(5):
                 raise RuntimeError("fixture timed out")
             return {"results": [{"alpha_id": request["batch_id"]}]}
 
         with (
-            patch.object(PlatformRuntime, "_finish", finish),
+            patch.object(SimulationCollector, "finish", finish),
             patch.object(
-                self.runtime, "_metadata", return_value={"status": "SUBMITTED"}
+                CaseWorkspace, 'metadata', return_value={"status": "SUBMITTED"}
             ),
         ):
-            first = self.runtime._enqueue_finish(
+            first = self.runtime.enqueue(
                 {
                     "case_key": "one",
                     "run_id": "r1",
@@ -111,7 +112,7 @@ class SimulationPoolTests(unittest.TestCase):
                 {},
                 {},
             )
-            second = self.runtime._enqueue_finish(
+            second = self.runtime.enqueue(
                 {
                     "case_key": "two",
                     "run_id": "r2",
@@ -123,12 +124,12 @@ class SimulationPoolTests(unittest.TestCase):
             )
             try:
                 fast.set()
-                result = self.runtime.collect_simulation_job(
+                result = self.runtime.task.jobs.collect(
                     {"job_ids": [first["job_id"], second["job_id"]], "wait_seconds": 3}
                 )
                 self.assertEqual(result["job_id"], second["job_id"])
                 self.assertEqual(result["status"], "COMPLETE")
-                self.assertIn(first["job_id"], self.runtime._simulation_jobs)
+                self.assertIn(first["job_id"], self.runtime.task.jobs._futures)
             finally:
                 slow.set()
                 fast.set()

@@ -59,7 +59,7 @@ class CanaryRoundTwoDesignTests(unittest.TestCase):
         atomic_write_json(canary_path, record)
 
     def _save_catalogs(self, *, namespace="offline-namespace"):
-        # Mirror PlatformRuntime._require_case() reference-write location:
+        # Mirror CaseWorkspace.require_case() reference-write location:
         # run_root = cases/<case_key>/sessions/<run_id>.
         session = (self.root / "state" / "platform" / "cases" /
                    ("canary_" + self.plan_id) / "sessions" /

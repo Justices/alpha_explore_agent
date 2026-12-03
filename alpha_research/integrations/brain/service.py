@@ -1,7 +1,7 @@
 """Long-lived local BRAIN session service.
 
-One service owns authentication and HTTP transport. Each connection has its
-own PlatformRuntime context; remote simulation capacity is fenced by the
+The account runtime owns authentication and HTTP transport. Each connection has an
+immutable task binding; remote simulation capacity is fenced by the
 existing durable POST ledger and SubmissionGate.
 """
 import argparse
@@ -14,10 +14,12 @@ import socketserver
 from threading import BoundedSemaphore, Lock, Thread, Event
 from contextlib import contextmanager
 import socket
-from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
-from alpha_research.integrations.brain.runtime import PlatformRuntime, ManualCatalogRequired
+from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
+from alpha_research.integrations.brain.runtime.bindings import TaskCapacityBinding
+from alpha_research.integrations.brain.common import ManualCatalogRequired, PlatformError
+from alpha_research.state.store import StopSignals
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.gateway import WHITELIST
 from alpha_research.integrations.brain.guarded_protocol import (
@@ -25,101 +27,28 @@ from alpha_research.integrations.brain.guarded_protocol import (
 )
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state.task_workspace import task_workspace, task_stop_flag
-from alpha_research.state.operation_lock import SubmissionGate
-from alpha_research.integrations.brain.scheduler import SlotAllocator, SlotAdmissionError
+from alpha_research.integrations.brain.scheduler import SlotAdmissionError
 
 MAX_FRAME = 16 * 1024 * 1024
 
 
-class SharedClient:
-    """Borrowed client: closing a research context never closes the service."""
-    def __init__(self, client):
-        self._client = client
-
-    @property
-    def base_url(self):
-        return self._client.base_url
-
-    @property
-    def catalog_account(self):
-        return self._client.catalog_account
-
-    def request(self, *args, **kwargs):
-        return self._client.request(*args, **kwargs)
-
-    def close(self):
-        pass
-
-
-class BrainRuntimeService(socketserver.ThreadingTCPServer):
+class RuntimeTransportServer(socketserver.ThreadingTCPServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, state_root, client, token):
-        self.state_root = Path(state_root).resolve()
-        self.client = client
+    def __init__(self, account, token):
+        self.account = account
+        self.state_root = account.state_root
         self.token = token
-        self.runtime_id = uuid4().hex
-        self.closing = Event()
         self.connections = BoundedSemaphore(32)
-        self.allocator = SlotAllocator(8)
         self._clients = set()
-        self._task_connections = set()
-        self._retired_tasks = set()
         self._clients_lock = Lock()
         self._closing = False
-        # Initialize the namespace before serving concurrent readers.
-        namespace = PlatformRuntime(self.state_root, client=SharedClient(client))
-        namespace._owns_client = False
-        namespace._account_namespace()
-        self.executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="brain-global")
         super().__init__(("127.0.0.1", 0), ResearchConnection)
 
-    def claim_connection(self, task_id):
-        with self._clients_lock:
-            if (task_id in self._task_connections or task_id in self._retired_tasks
-                    or self._closing or task_id not in self.allocator.snapshot()["allocations"]):
-                raise ValueError("duplicate or closing task connection")
-            self._task_connections.add(task_id)
-
-    def release_connection(self, task_id):
-        with self._clients_lock:
-            self._task_connections.discard(task_id)
-            if task_id in self._retired_tasks:
-                self._retired_tasks.discard(task_id)
-                self.allocator.release(task_id)
-
-    def retire_task(self, task_id):
-        """Release only after the child and its Runtime polling have drained."""
-        with self._clients_lock:
-            if task_id in self._task_connections:
-                self._retired_tasks.add(task_id)
-            else:
-                self.allocator.release(task_id)
-
-    def capacity_snapshot(self):
-        runtime = PlatformRuntime(self.state_root, client=SharedClient(self.client))
-        runtime._owns_client = False
-        account = runtime._account_namespace()
-        by_task = {}
-        pending = 0
-        for marker, _ in runtime._pending_post_markers(account):
-            pending += 1
-            relative = marker.relative_to(self.state_root)
-            if relative.parts[0] == "research_tasks":
-                task = relative.parts[1]
-                by_task[task] = by_task.get(task, 0) + 1
-        return {"limit": 8, "pending": pending, "available": max(0, 8 - pending), "by_task": by_task}
-
-    def begin_shutdown(self):
-        # Serialize the shutdown fence against the start of a platform POST.
-        with SubmissionGate(self.state_root):
-            self.closing.set()
-        self.allocator.close()
-
     def server_close(self):
-        if not self.closing.is_set():
-            self.begin_shutdown()
+        if not self.account.closing.is_set():
+            self.account.begin_shutdown()
         with self._clients_lock:
             self._closing = True
             for request in self._clients:
@@ -128,7 +57,7 @@ class BrainRuntimeService(socketserver.ThreadingTCPServer):
                 except OSError:
                     pass
         super().server_close()
-        self.executor.shutdown(wait=True)
+        self.account.close()
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):
@@ -175,14 +104,13 @@ class ResearchConnection(socketserver.StreamRequestHandler):
 
     def handle(self):
         runtime = None
-        allocation = None
         try:
             self.request.settimeout(10)
             hello = self.read_frame()
             if (not hello or not isinstance(hello.get("token"), str)
                     or not hmac.compare_digest(hello["token"], self.server.token)
-                    or hello.get("runtime_id") != self.server.runtime_id
-                    or self.server.closing.is_set()
+                    or hello.get("runtime_id") != self.server.account.runtime_id
+                    or self.server.account.closing.is_set()
                     or hello.get("mode") not in {"regular", "read_only", "guarded"}):
                 return
             mode = hello["mode"]
@@ -195,7 +123,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     raise ValueError("task manifest symlink forbidden")
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 if (manifest.get("task_id") != task_id or manifest.get("slots") != slots
-                        or manifest.get("runtime_id") != self.server.runtime_id
+                        or manifest.get("runtime_id") != self.server.account.runtime_id
                         or not isinstance(hello.get("launch_id"), str)
                         or manifest.get("launch_id") != hello["launch_id"]
                         or manifest.get("status") not in {"running", "recovering"}):
@@ -203,23 +131,16 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 state = workspace / "state"
             else:
                 state = self.server.state_root
-            runtime = PlatformRuntime(state, client=SharedClient(self.server.client))
-            runtime._shared_state = self.server.state_root
-            runtime.manual_catalog_only = task_id is not None
-            runtime._stop_signals.global_flag = self.server.state_root / "stop.flag"
-            runtime._stop_signals.launch_flag = (task_stop_flag(self.server.state_root.parent, task_id)
-                                                   if task_id else None)
-            runtime._stop_signals.extra_stop = self.server.closing.is_set
-            if mode == "regular":
-                if task_id is None:
-                    raise ValueError("mutating connection requires isolated task")
-                if self.server.allocator.snapshot()["allocations"].get(task_id) != slots:
-                    raise ValueError("task has no active slot reservation")
-                runtime._slot_allocation = slots
-                self.server.claim_connection(task_id)
-                allocation = task_id
-            runtime._simulation_executor = self.server.executor
-            runtime._owns_executor = False
+            if mode == "regular" and task_id is None:
+                raise ValueError("mutating connection requires isolated task")
+            stop_signals = StopSignals(state)
+            stop_signals.global_flag = self.server.state_root / "stop.flag"
+            stop_signals.launch_flag = (task_stop_flag(self.server.state_root.parent, task_id) if task_id else None)
+            stop_signals.extra_stop = self.server.account.closing.is_set
+            binding = TaskCapacityBinding(state, self.server.state_root,
+                slots if mode == "regular" else 0, task_id, hello.get("launch_id"),
+                self.server.account.runtime_id, manual_catalog_only=task_id is not None)
+            runtime = self.server.account.open_task(binding, stop_signals=stop_signals)
             self.request.settimeout(None)
             self.send_frame({"ok": True, "stage": "ready", "connection_id": uuid4().hex})
             while True:
@@ -229,7 +150,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 command = frame.get("cmd")
                 params = {k: v for k, v in frame.items() if k != "cmd"}
                 try:
-                    if self.server.closing.is_set():
+                    if self.server.account.closing.is_set():
                         raise ValueError("shared runtime is shutting down")
                     if command not in WHITELIST:
                         raise ValueError("command forbidden")
@@ -239,13 +160,13 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                                               or not guarded_request_allowed(command, params)):
                         raise ValueError("guarded command forbidden")
                     if command == "simulation_slots":
-                        result = {**runtime.simulation_slots(),
-                                  "scheduler": self.server.allocator.snapshot()}
+                        result = {**runtime.capacity.snapshot(),
+                                  "scheduler": self.server.account.allocator.snapshot()}
                     elif command in {"simulate_batch", "simulate_canary_once", "simulate_super",
                                      "resume_simulation_batch"}:
-                        if any(not job.done() for job in runtime._simulation_jobs.values()):
+                        if runtime.jobs.active_count:
                             raise ValueError("collect outstanding jobs before synchronous simulation")
-                        result = self.server.executor.submit(runtime.dispatch, command, params).result()
+                        result = self.server.account.executor.submit(runtime.dispatch, command, params).result()
                     else:
                         result = runtime.dispatch(command, params)
                     response = {"ok": True, "result": result}
@@ -255,15 +176,11 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 except Exception:
                     response = {"ok": False, "error": "shared runtime operation failed"}
                 self.send_frame(response)
-        except (OSError, ValueError, SlotAdmissionError):
+        except (OSError, ValueError, SlotAdmissionError, PlatformError):
             pass
         finally:
-            try:
-                if runtime is not None:
-                    runtime.close()
-            finally:
-                if allocation is not None:
-                    self.server.release_connection(allocation)
+            if runtime is not None:
+                runtime.close()
 
 
 @contextmanager
@@ -276,17 +193,20 @@ def running_service(root):
         raise ValueError("runtime endpoint symlink forbidden")
     with SingleWriterLock(state / "brain-runtime.lock"), SingleWriterLock(state / "agent.lock"):
         client = BrainHttpClient()
+        account = None
         try:
             client.catalog_account
             token = secrets.token_urlsafe(48)
-            with BrainRuntimeService(state, client, token) as server:
+            account = BrainAccountRuntime(state, client=client)
+            account.identity.namespace()
+            with RuntimeTransportServer(account, token) as server:
                 temporary = state / ("brain-runtime-" + uuid4().hex + ".tmp")
                 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8") as stream:
                         json.dump({"port": server.server_address[1], "token": token,
                                    "pid": os.getpid(), "protocol": 2,
-                                   "runtime_id": server.runtime_id}, stream)
+                                   "runtime_id": server.account.runtime_id}, stream)
                         stream.flush()
                         os.fsync(stream.fileno())
                     os.replace(temporary, endpoint)
@@ -295,21 +215,23 @@ def running_service(root):
                     try:
                         yield server
                     finally:
-                        server.begin_shutdown()
+                        server.account.begin_shutdown()
                         server.shutdown()
                         thread.join()
                         endpoint.unlink(missing_ok=True)
                 finally:
                     temporary.unlink(missing_ok=True)
         finally:
-            client.close()
+            if account is not None:
+                account.close()
+            else:
+                client.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-root", required=True, type=Path)
     args = parser.parse_args()
-    from threading import Event
     with running_service(args.state_root):
         try:
             Event().wait()

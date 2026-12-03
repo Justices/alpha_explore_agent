@@ -1,4 +1,6 @@
 """P4.4 isolated read-only BRAIN contract: NO external connection."""
+
+from tests.runtime_fixture import query_resources
 import io
 import json
 import os
@@ -257,7 +259,7 @@ class ReadonlyBrainProbeTests(unittest.TestCase):
         with (patch.object(driver.sys, "argv", ["driver.py", "--read-only"]),
               patch.object(driver.sys, "stdin", stdin),
               patch.object(driver.sys, "stdout", stdout),
-              patch.object(driver, "PlatformRuntime", return_value=fake)):
+              patch.object(driver, "build_platform_query", return_value=query_resources(fake))):
             code = driver.main()
         self.assertEqual(code, 0)
         responses = [json.loads(x) for x in stdout.getvalue().splitlines()]

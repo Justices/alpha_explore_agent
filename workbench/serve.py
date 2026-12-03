@@ -52,7 +52,7 @@ if __name__ == "__main__":
             with runtime_context as runtime, ThreadingHTTPServer(("127.0.0.1", args.port),
                                      handler_for(agent_args, args.port,
                                          credentials_from_config=args.credentials_from_config,
-                                         parallel_runtime=runtime)) as server:
+                                         parallel_runtime=runtime.account if runtime else None)) as server:
                 print(f"Open http://127.0.0.1:{args.port}/", flush=True)
                 try:
                     server.serve_forever()

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.optimization.contracts import (
     OptimizationError,
@@ -34,12 +35,14 @@ class SourceSnapshotService:
         self.records = records
 
     def capture(
-        self, *, alpha_id: str, objective: str | None = None, region: str | None = None
+        self, *, binding: CaseBinding, alpha_id: str,
+        objective: str | None = None, region: str | None = None
     ):
         """Capture current platform details without changing the source Alpha."""
         if not isinstance(alpha_id, str) or not alpha_id.strip():
             raise OptimizationError("Alpha ID is required")
-        details = self.gateway.call("get_alpha_details", alpha_id=alpha_id)
+        gateway = PlatformCasePort(self.gateway, binding)
+        details = gateway.call("get_alpha_details", alpha_id=alpha_id)
         if not isinstance(details, dict) or details.get("id") != alpha_id:
             raise OptimizationError("source Alpha details are unavailable")
         family = str(details.get("type") or "").upper()
@@ -115,9 +118,10 @@ class SourceSnapshotService:
         expected_dataset,
         execution_context=None,
     ):
-        gateway = self.gateway
+        binding = CaseBinding(run_id, run_id)
+        gateway = PlatformCasePort(self.gateway, binding)
         source_info = self.capture(
-            alpha_id=alpha_id, objective=objective, region=region
+            binding=binding, alpha_id=alpha_id, objective=objective, region=region
         )
         _emit(
             execution_context,

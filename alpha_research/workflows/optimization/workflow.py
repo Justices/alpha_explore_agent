@@ -1,5 +1,7 @@
 """Optimization research workflow and candidate qualification."""
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -82,7 +84,7 @@ class OptimizationWorkflow:
             raise OptimizationError(
                 "existing optimization simulation must be recovered"
             )
-        gateway.call("set_case", case_key=run_id, run_id=run_id)
+        gateway = PlatformCasePort(gateway, CaseBinding(case_key=run_id, run_id=run_id))
         source = self.sources.resolve(
             alpha_id=alpha_id,
             objective=objective,
@@ -221,9 +223,10 @@ class OptimizationWorkflow:
                 "simulation_invoked": False,
                 "alpha_submission_invoked": False,
             }
-        check_cache = getattr(gateway, "check_simulation_cache", None)
+        check_cache = getattr(self.gateway, "check_simulation_cache", None)
         if family == "regular" and callable(check_cache):
-            check_cache(settings=settings, expressions=[expression])
+            check_cache(settings=settings, expressions=[expression],
+                        **gateway.binding.parameters)
         if stop_flag is not None and stop_flag.exists():
             branch.update(status="user_stopped", prereg_ref=str(prereg_path))
             _put_advanced(store, branch)

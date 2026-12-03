@@ -18,7 +18,6 @@ class SuperWorkflow:
         self,
         *,
         simulation,
-        gateway,
         records,
         proposals,
         qualification,
@@ -27,7 +26,6 @@ class SuperWorkflow:
         state_root,
     ):
         self.simulation = simulation
-        self.gateway = gateway
         self.records = records
         self.proposals = proposals
         self.qualification = qualification
@@ -46,14 +44,13 @@ class SuperWorkflow:
         research_id=None,
     ):
         """Generate a Super candidate; optionally stop before Simulation for handoff."""
-        gateway, stop_flag = self.gateway, self.stop_flag
+        stop_flag = self.stop_flag
         run_id = uuid4().hex
         active_research_id = research_id or f"super:{run_id}"
         if execution_context is not None:
             bind_identity = execution_context.get("bind_research_identity")
             if callable(bind_identity):
                 bind_identity(active_research_id)
-        gateway.call("set_case", case_key=run_id, run_id=run_id)
         _emit(
             execution_context,
             "super.research_started",

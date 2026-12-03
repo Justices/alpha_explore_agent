@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 from threading import RLock
 from alpha_research.state.store import atomic_write_json
-from alpha_research.integrations.brain.runtime import PlatformRuntime, PlatformError
-from alpha_research.integrations.brain.service import SharedClient
+from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.workflows.regular.scope import dataset_category, category_matches
 
 
@@ -87,14 +87,14 @@ class PlatformCatalog:
         if key[0] != "datasets":
             return None
         _, region, delay, universe = key
-        scope = runtime._scope({"region": region, "delay": delay, "universe": universe})
+        scope = SimulationSettings.scope({"region": region, "delay": delay, "universe": universe})
         relative = Path("catalogs", scope["region"], str(scope["delay"]), scope["universe"], "datasets.json")
-        path = runtime._catalog_snapshot_path(relative)
+        path = runtime.snapshot_path(relative)
         if not path.is_file() or path.is_symlink():
             return None
         expected = {"region": region, "delay": delay, "universe": universe,
-                    "instrument_type": "EQUITY", "source": runtime.client.base_url + "/data-sets"}
-        snapshot, _, _ = runtime._cached_catalog(path, expected, "rows")
+                    "instrument_type": "EQUITY", "source": runtime.transport.client.base_url + "/data-sets"}
+        snapshot, _, _ = runtime.cached(path, expected, "rows")
         if snapshot is None:
             return None
         observed = snapshot["metadata"]["fetched_at"]
@@ -106,59 +106,56 @@ class PlatformCatalog:
         with self.lock:
             if self.service.closing.is_set():
                 raise PlatformError("shared runtime closing")
-            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
-            try:
-                account = runtime._account_namespace()
-                origin = runtime.client.base_url
-                if (not isinstance(account, str) or len(account) != 64
-                        or any(ch not in "0123456789abcdef" for ch in account)
-                        or not isinstance(origin, str) or not origin):
-                    raise PlatformError("catalog account identity unavailable")
-                identity = {"account_namespace": account, "origin": origin, "query": list(key)}
-                path = self._cache_path(account, origin, key)
-                if not refresh:
-                    cached = self._file_value(path, identity, key)
-                    if key[0] == "settings" and cached is not None:
-                        return cached[0], cached[1], "file_cache"
-                    canonical = self._existing_dataset_snapshot(runtime, key)
-                    if canonical is not None:
-                        if cached == canonical:
-                            return canonical[0], canonical[1], "file_cache"
-                        cached = canonical
-                    elif cached is not None:
-                        # Legacy workbench cache can populate choices but is not
-                        # an executable research snapshot.
-                        return cached[0], cached[1], "legacy_cache"
-                else:
-                    cached = None
-                if cached is None:
-                    if key[0] != "settings" and not refresh:
-                        return None, None, "missing"
-                    value = load(runtime)
-                    canonical = self._existing_dataset_snapshot(runtime, key)
-                    if key[0] == "datasets" and (canonical is None or canonical[0] != value):
-                        raise PlatformError("manual pull did not publish canonical dataset snapshot")
-                    observed = canonical[1] if canonical is not None else datetime.now(timezone.utc).isoformat()
-                    source = "brain_api"
-                else:
-                    value, observed = cached
-                    source = "research_snapshot"
-                if not self._valid_value(key, value):
-                    raise PlatformError("platform catalog response invalid or incomplete")
-                if path.is_symlink() or any(parent.is_symlink() for parent in path.parents
-                                            if parent == self.root or self.root in parent.parents):
-                    raise PlatformError("catalog cache path is symlinked")
-                atomic_write_json(path, {"schema_version": 1, "identity": identity,
-                                         "complete": True, "fetched_at": observed, "value": value,
-                                         "sha256": _digest({"value": value, "fetched_at": observed,
-                                                            "identity": identity})})
-                return value, observed, source
-            finally:
-                runtime.close()
+            runtime = self.service.catalog
+            account = runtime.identity.namespace()
+            origin = runtime.transport.client.base_url
+            if (not isinstance(account, str) or len(account) != 64
+                    or any(ch not in "0123456789abcdef" for ch in account)
+                    or not isinstance(origin, str) or not origin):
+                raise PlatformError("catalog account identity unavailable")
+            identity = {"account_namespace": account, "origin": origin, "query": list(key)}
+            path = self._cache_path(account, origin, key)
+            if not refresh:
+                cached = self._file_value(path, identity, key)
+                if key[0] == "settings" and cached is not None:
+                    return cached[0], cached[1], "file_cache"
+                canonical = self._existing_dataset_snapshot(runtime, key)
+                if canonical is not None:
+                    if cached == canonical:
+                        return canonical[0], canonical[1], "file_cache"
+                    cached = canonical
+                elif cached is not None:
+                    # Legacy workbench cache can populate choices but is not
+                    # an executable research snapshot.
+                    return cached[0], cached[1], "legacy_cache"
+            else:
+                cached = None
+            if cached is None:
+                if key[0] != "settings" and not refresh:
+                    return None, None, "missing"
+                value = load(runtime)
+                canonical = self._existing_dataset_snapshot(runtime, key)
+                if key[0] == "datasets" and (canonical is None or canonical[0] != value):
+                    raise PlatformError("manual pull did not publish canonical dataset snapshot")
+                observed = canonical[1] if canonical is not None else datetime.now(timezone.utc).isoformat()
+                source = "brain_api"
+            else:
+                value, observed = cached
+                source = "research_snapshot"
+            if not self._valid_value(key, value):
+                raise PlatformError("platform catalog response invalid or incomplete")
+            if path.is_symlink() or any(parent.is_symlink() for parent in path.parents
+                                        if parent == self.root or self.root in parent.parents):
+                raise PlatformError("catalog cache path is symlinked")
+            atomic_write_json(path, {"schema_version": 1, "identity": identity,
+                                     "complete": True, "fetched_at": observed, "value": value,
+                                     "sha256": _digest({"value": value, "fetched_at": observed,
+                                                        "identity": identity})})
+            return value, observed, source
 
     def settings(self, refresh=False):
         def load(runtime):
-            result = runtime.dispatch("get_platform_setting_options", {})
+            result = runtime.setting_options()
             scopes = {}
             if not isinstance(result, dict) or not isinstance(result.get("instrument_options"), list):
                 raise PlatformError("invalid platform settings envelope")
@@ -194,7 +191,7 @@ class PlatformCatalog:
         missing = []
         for current in requested:
             def load(runtime, current=current):
-                return runtime.pull_catalog("get_datasets",
+                return runtime.pull("get_datasets",
                     {"region": region, "delay": delay, "universe": current})
             rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
             cache_sources.append(cache_status)
@@ -251,27 +248,21 @@ class PlatformCatalog:
         if any(dataset not in rows for dataset in dataset_ids):
             raise ValueError("Dataset 不属于当前范围")
         with self.lock:
-            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
-            try:
-                output = []
-                for dataset in dataset_ids:
-                    runtime.pull_catalog("get_dataset_details", {"dataset_id": dataset})
-                    for current in rows[dataset]["universes"]:
-                        fields = runtime.pull_catalog("get_datafields", {"region": region,
-                            "delay": delay, "universe": current, "dataset_id": dataset})
-                        output.append({"dataset_id": dataset, "universe": current,
-                                       "field_count": len(fields)})
-                return {"items": output}
-            finally:
-                runtime.close()
+            runtime = self.service.catalog
+            output = []
+            for dataset in dataset_ids:
+                runtime.pull("get_dataset_details", {"dataset_id": dataset})
+                for current in rows[dataset]["universes"]:
+                    fields = runtime.pull("get_datafields", {"region": region,
+                        "delay": delay, "universe": current, "dataset_id": dataset})
+                    output.append({"dataset_id": dataset, "universe": current,
+                                   "field_count": len(fields)})
+            return {"items": output}
 
     def pull_operators(self):
         with self.lock:
-            runtime = PlatformRuntime(self.service.state_root, client=SharedClient(self.service.client))
-            try:
-                return {"operator_count": len(runtime.pull_catalog("get_operators", {}))}
-            finally:
-                runtime.close()
+            runtime = self.service.catalog
+            return {"operator_count": len(runtime.pull("get_operators", {}))}
 
     def validate_request(self, workflow, request):
         region = request.get("region")

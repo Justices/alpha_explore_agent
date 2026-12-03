@@ -1,5 +1,7 @@
 """Regular Campaign application workflow and multi-dataset execution."""
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+
 from alpha_research.workflows.regular.campaign.runner import CampaignRunner
 from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
 from pathlib import Path
@@ -164,8 +166,7 @@ class RegularWorkflow:
                         "iterations_completed": iteration_ledger.record["budget"]["used"]}
         else:
             write_progress("正在核验 BRAIN 数据集与研究范围")
-            gateway.call("set_case", case_key=campaign_id,
-                         run_id=campaign_id)
+            gateway = PlatformCasePort(gateway, CaseBinding(case_key=campaign_id, run_id=campaign_id))
             scope_options = gateway.call("get_platform_setting_options", include_schema=True)
             plan = discover_regular_scope(
                 gateway, region=region, dataset_ids=dataset_ids,

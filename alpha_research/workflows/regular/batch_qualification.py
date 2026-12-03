@@ -1,5 +1,7 @@
 """Readback and ordered qualification of a completed Regular batch."""
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from pathlib import Path
 from copy import deepcopy
@@ -41,10 +43,11 @@ class RegularBatchQualification:
     def qualify(
         self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context
     ):
+        gateway = PlatformCasePort(self.gateway, BatchRepository.platform_binding(batch_dir))
         identity = BatchRepository.decision_identity(batch_dir)
         readback = {}
         for alpha_id in alpha_ids:
-            details = self.gateway.call("get_alpha_details", alpha_id=alpha_id)
+            details = gateway.call("get_alpha_details", alpha_id=alpha_id)
             if not isinstance(details, dict) or details.get("id") != alpha_id:
                 raise ResearchError("Alpha read-back ID mismatch; gate remains pending")
             is_data = details.get("is") if isinstance(details, dict) else None
@@ -142,7 +145,7 @@ class RegularBatchQualification:
             }
             self.case_evidence.register_alpha_state(alpha_id, state)
             try:
-                prefilter = self.gateway.call(
+                prefilter = gateway.call(
                     "check_local_self_correlation",
                     alpha_id=alpha_id,
                     self_corr_max=self_limit,
@@ -246,7 +249,7 @@ class RegularBatchQualification:
                 preliminary["correlation_allowed"]
                 and local_self_correlation_state(prefilter, self_limit) == "pass"
             ):
-                raw_correlation = self.gateway.call(
+                raw_correlation = gateway.call(
                     "check_correlation",
                     alpha_id=alpha_id,
                     contender_ids=expected,

@@ -108,8 +108,6 @@ class SimulationDispatcher:
         if self._abort.is_set() or self.stopped():
             raise ResearchError("stopped before preparing simulation group")
         atomic_write_json(child / "batch_context.json", child_context)
-        self.gateway.call("set_case", case_key=ctx["platform_case_key"],
-                                run_id=ctx["platform_run_id"])
         variants = group["variants"]
         expressions = [item["expression"] for item in variants]
         settings = group["simulation_settings"]

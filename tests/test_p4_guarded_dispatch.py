@@ -1,4 +1,6 @@
 """P4.5 guarded production boundary: no real BRAIN or paid model calls."""
+
+from tests.runtime_fixture import query_resources
 import io
 import json
 import tempfile
@@ -78,7 +80,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", fake_stdin),
               patch.object(driver.sys, "stdout", out),
-              patch.object(driver, "PlatformRuntime", return_value=FakeRuntime())):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
             rc = driver.main()
         self.assertEqual(rc, 0)
         responses = [json.loads(row) for row in out.getvalue().splitlines()]
@@ -111,7 +113,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", stream),
               patch.object(driver.sys, "stdout", output),
-              patch.object(driver, "PlatformRuntime", return_value=FakeRuntime())):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
             result = driver.main()
         self.assertEqual(result, 0)
         responses = [json.loads(row) for row in output.getvalue().splitlines()]
@@ -160,7 +162,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", input_stream),
               patch.object(driver.sys, "stdout", output),
-              patch.object(driver, "PlatformRuntime", return_value=FakeRuntime())):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
             self.assertEqual(driver.main(), 0)
         responses = [json.loads(row) for row in output.getvalue().splitlines()]
         self.assertFalse(responses[1]["ok"])
@@ -182,7 +184,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", input_stream),
               patch.object(driver.sys, "stdout", output),
-              patch.object(driver, "PlatformRuntime", return_value=FakeRuntime())):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
             result = driver.main()
         self.assertEqual(result, 0)
         self.assertNotIn("sensitive-account-secret", output.getvalue())

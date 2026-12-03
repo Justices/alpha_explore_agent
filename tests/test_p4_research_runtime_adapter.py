@@ -78,13 +78,8 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
         claim_mock_workspace(self.root)
         with self.adapter() as runtime:
             run = "e" * 32
-            self.assertEqual(
-                runtime.gateway.call("set_case", case_key=run, run_id=run), {}
-            )
-            self.assertEqual(runtime.gateway.local_case_id, run)
-            # Local set_case never crosses the mocked transport.
-            self.assertNotIn("set_case", self.gateway.calls)
-            self.assertEqual(len(runtime.gateway.call("get_operators")), 1)
+            self.assertEqual(len(runtime.gateway.call("get_operators", case_key=run, run_id=run)), 1)
+            self.assertEqual(runtime.gateway.case_binding.parameters, {"case_key": run, "run_id": run})
             self.assertEqual(
                 len(
                     runtime.gateway.call(
@@ -122,8 +117,8 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
                     with self.assertRaises(ResearchControlError):
                         runtime.gateway.call(command, **params)
             self.assertEqual(self.gateway.calls, before)
-            with self.assertRaisesRegex(ResearchControlError, "local case"):
-                runtime.gateway.call("set_case", case_key=run, run_id=run)
+            with self.assertRaisesRegex(ResearchControlError, "case identity"):
+                runtime.gateway.call("get_operators", case_key="f" * 32, run_id="f" * 32)
         self.assertEqual(
             inspect_runtime_attempt(self.runner, self.task_id)["status"],
             "NO_MODEL_ATTEMPT",
@@ -228,7 +223,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
         claim_mock_workspace(self.root)
         before = self.runner.load(self.task_id)
         with self.adapter() as runtime:
-            runtime.gateway.call("set_case", case_key="a" * 32, run_id="a" * 32)
+            runtime.gateway.call("get_operators", case_key="a" * 32, run_id="a" * 32)
             recorder = DomainMockRecorder(self.model, self.root)
             identity = DecisionIdentity.for_research(self.task_id)
             result = recorder.invoke(

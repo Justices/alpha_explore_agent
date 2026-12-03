@@ -1,5 +1,7 @@
 """One write-ahead submission and receipt boundary for research workflows."""
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+
 import hashlib
 import json
 
@@ -58,7 +60,9 @@ class SimulationCoordinator:
             raise ValueError("simulation response must be next to its intent")
         self.intents.transition(path, expected_status=intent.status, status="POSTING")
         try:
-            result = self.gateway.call(
+            gateway = PlatformCasePort(self.gateway, CaseBinding(
+                record["metadata"]["runner"]["case_key"], record["metadata"]["runner"]["run_id"]))
+            result = gateway.call(
                 command,
                 batch_id=record["batch_id"],
                 settings=record["settings"],
@@ -216,10 +220,8 @@ class SimulationCoordinator:
             raise SimulationReadbackError(
                 "simulation intent lacks its original runner identity"
             )
-        self.gateway.call(
-            "set_case", case_key=runner["case_key"], run_id=runner["run_id"]
-        )
-        result = self.gateway.call("resume_simulation_batch", **runner)
+        gateway = PlatformCasePort(self.gateway, CaseBinding(runner["case_key"], runner["run_id"]))
+        result = gateway.call("resume_simulation_batch", **runner)
         response = self.record_response(path, result, response_path=response_path)
         receipt = self.accept_readback(
             path,

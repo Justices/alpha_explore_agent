@@ -13,7 +13,7 @@ from pathlib import Path
 
 from alpha_research.workflows.regular.canary.service import CanaryError, EXPRESSION, SCOPE, _canary_path, _read
 from alpha_research.workflows.regular.canary.field_decision import decide_fields_canary
-from alpha_research.integrations.brain.runtime import BrainHttpClient
+from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.state.store import atomic_write_json, file_sha256
 
 RECORDSETS = ("coverage", "coverage-by-sector", "turnover",

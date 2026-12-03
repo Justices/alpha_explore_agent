@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 from alpha_research.state.store import atomic_write_json
 from alpha_research.expressions.super_alpha import SuperScopeError
 
@@ -18,7 +19,9 @@ class SuperScopeResolver:
             raise SuperScopeError("Region is required")
         if not isinstance(objective, str) or not objective.strip():
             raise SuperScopeError("objective is required")
-        options = self.gateway.call("get_platform_setting_options")
+        run_id = run_id or uuid4().hex
+        gateway = PlatformCasePort(self.gateway, CaseBinding(run_id, run_id))
+        options = gateway.call("get_platform_setting_options")
         rows = options.get("instrument_options") if isinstance(options, dict) else None
         if not isinstance(rows, list):
             raise SuperScopeError("platform settings are unreadable")
@@ -28,7 +31,7 @@ class SuperScopeResolver:
                                  and isinstance(row.get("Delay"), int)})
         if not allowed_delays or delay is not None and delay not in allowed_delays:
             raise SuperScopeError("Region/Delay is not supported by platform settings")
-        schema = self.gateway.call("get_simulation_settings_schema")
+        schema = gateway.call("get_simulation_settings_schema")
         if not isinstance(schema, dict):
             raise SuperScopeError("Super settings schema is unavailable")
         super_keys = ("selectionHandling", "selectionLimit", "componentActivation")
@@ -39,7 +42,7 @@ class SuperScopeResolver:
         offset = 0
         page_size = 100
         while True:
-            page = self.gateway.call("get_user_alphas", stage="OS",
+            page = gateway.call("get_user_alphas", stage="OS",
                                 limit=page_size, offset=offset)
             if not isinstance(page, dict) or not isinstance(page.get("results"), list):
                 raise SuperScopeError("submitted Alpha catalog is unreadable")
@@ -76,7 +79,6 @@ class SuperScopeResolver:
                 continue
             eligible.append({"alpha_id": row["id"], "type": row.get("type"),
                              "region": settings["region"], "delay": settings.get("delay")})
-        run_id = run_id or uuid4().hex
         record = {"schema_version": 1, "run_id": run_id,
                   "workflow": "super", "region": region, "objective": objective,
                   "requested_delay": delay, "allowed_delays": allowed_delays,

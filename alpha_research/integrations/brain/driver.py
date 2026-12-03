@@ -8,8 +8,7 @@ IMPORT_ROOT = Path(__file__).resolve().parents[3]
 if str(IMPORT_ROOT) not in sys.path:
     sys.path.insert(0, str(IMPORT_ROOT))
 
-from alpha_research.integrations.brain.runtime import PlatformRuntime  # noqa: E402
-from alpha_research.integrations.brain.client import BrainHttpClient  # noqa: E402
+from alpha_research.application.platform_query import build_platform_query  # noqa: E402
 from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, GUARDED_FORBIDDEN_CLAIMS,
     READONLY_PROBE_COMMANDS,
@@ -64,11 +63,10 @@ def main():
                "error": "independent research grant consumer unavailable"})
         return 2
     try:
-        if remaining == ["--brain-credentials-stdin"]:
-            credentials = json.loads(sys.stdin.readline())
-            runtime = PlatformRuntime(client=BrainHttpClient(credentials=credentials))
-        else:
-            runtime = PlatformRuntime()
+        credentials = (json.loads(sys.stdin.readline())
+                       if remaining == ["--brain-credentials-stdin"] else None)
+        resources = build_platform_query(credentials=credentials)
+        runtime = resources.runtime
     except Exception as exc:
         # Do not reflect credential/account/provider details in guarded
         # orchestration session responses. The Gateway also redacts errors.
@@ -146,7 +144,7 @@ def main():
                         failure["error_stage"] = stage
                 write(failure)
     finally:
-        runtime.close()
+        resources.close()
     return 0
 
 

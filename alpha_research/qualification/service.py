@@ -4,6 +4,8 @@ The service enforces RA -> correlation ordering for all workflows. It is
 read-only with respect to BRAIN: it fetches Alpha evidence and never submits
 or mutates an Alpha.
 """
+
+from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 from pathlib import Path
 
 from alpha_research.qualification.gates import (evaluate_candidate, parse_correlations,
@@ -109,9 +111,9 @@ class CandidateQualificationService:
         """Read BRAIN evidence in strict RA -> correlation order; never writes Alpha."""
         if workflow not in {"regular", "super", "optimization"}:
             raise ValueError("unsupported Candidate workflow")
-        self.gateway.call("set_case", case_key=str(candidate_ref), run_id=str(candidate_ref))
+        gateway = PlatformCasePort(self.gateway, CaseBinding(case_key=str(candidate_ref), run_id=str(candidate_ref)))
         try:
-            details = self.gateway.call("get_alpha_details", alpha_id=alpha_id)
+            details = gateway.call("get_alpha_details", alpha_id=alpha_id)
         except Exception:
             details = None
         if not isinstance(details, dict) or details.get("id") != alpha_id:
@@ -136,7 +138,7 @@ class CandidateQualificationService:
         try:
             if callable(bind):
                 bind(details, limit)
-            local = self.gateway.call(
+            local = gateway.call(
                 "check_local_self_correlation", alpha_id=alpha_id,
                 self_corr_max=limit)
         except Exception as exc:
@@ -178,7 +180,7 @@ class CandidateQualificationService:
                 external_pending=["local_self_correlation_precheck_unresolved"])
         if contender_ids is None and workflow in {"super", "optimization"}:
             try:
-                contender_ids = discover_pairwise_contenders(self.gateway, alpha_id, details)
+                contender_ids = discover_pairwise_contenders(gateway, alpha_id, details)
             except Exception as exc:
                 return self.qualify_from_evidence(
                     workflow=workflow, alpha_id=alpha_id, candidate_ref=candidate_ref,
@@ -192,7 +194,7 @@ class CandidateQualificationService:
         try:
             if callable(bind):
                 bind(details, limit, local)
-            raw = self.gateway.call(
+            raw = gateway.call(
                 "check_correlation", alpha_id=alpha_id,
                 contender_ids=contender_ids or [],
                 self_corr_max=limit)
@@ -206,7 +208,7 @@ class CandidateQualificationService:
         # Re-read details after the correlation request so the final Candidate
         # record is bound to current RA/metric evidence, not a stale snapshot.
         try:
-            latest = self.gateway.call("get_alpha_details", alpha_id=alpha_id)
+            latest = gateway.call("get_alpha_details", alpha_id=alpha_id)
         except Exception as exc:
             latest = None
             readback_error = type(exc).__name__

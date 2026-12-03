@@ -25,8 +25,6 @@ class ReadBackGateway:
 
     def call(self, command, **kwargs):
         self.commands.append(command)
-        if command == "set_case":
-            return None
         if command == "get_alpha_details":
             if self.source_details and kwargs.get("alpha_id") == self.source_details.get("id"):
                 return self.source_details

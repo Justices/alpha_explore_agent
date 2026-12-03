@@ -103,7 +103,7 @@ def _load_snapshot(root, relative, snapshot_root, required_meta, rows_key):
 
 
 def _catalogs(root, plan_id, *, snapshot_root):
-    # PlatformRuntime.set_case stores catalog *.ref.json under run_root,
+    # CaseWorkspace stores catalog *.ref.json under run_root,
     # not case_root: cases/<case_key>/sessions/<run_id>/.
     # Pin both components to the previously verified Canary identity; never
     # search sibling sessions or fall back to an unaudited reference file.

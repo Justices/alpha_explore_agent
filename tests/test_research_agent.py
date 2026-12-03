@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.application.regular_composition import build_regular_batch_runner
 from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.integrations.brain.runtime import PlatformRuntime
+from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.state.store import atomic_write_json
@@ -136,11 +136,10 @@ class FakeGateway:
 
     def call(self, cmd, **params):
         self.calls.append((cmd, params))
-        if cmd == "set_case":
+        if "case_key" in params:
             self.case_key, self.run_id = params["case_key"], params["run_id"]
-            return {"case_key": self.case_key, "run_id": self.run_id}
         if cmd == "validate_simulation_settings":
-            return PlatformRuntime.validate_simulation_settings(params["settings"])
+            return SimulationSettings.validate(params["settings"])
         if cmd == "get_platform_setting_options":
             return {
                 "instrument_options": [
@@ -719,7 +718,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             if command == "resume_simulation_batch":
                 return saved_results[params["batch_id"]]
             if (
-                command == "set_case"
+                command == "get_alpha_details"
                 and submitted
                 and not interrupted
                 and list(Path(self.tmp.name).rglob("execution_failure.json"))

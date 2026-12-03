@@ -4,7 +4,7 @@ import unittest
 from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_FAILURE_CODES, classify_catalog_failure,
 )
-from alpha_research.integrations.brain.runtime import PlatformError
+from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 from alpha_research.workflows.regular.scope import discover_regular_scope
 
