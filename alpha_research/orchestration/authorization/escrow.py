@@ -170,7 +170,7 @@ def _evidence(orchestrator, task_id, governance_policy):
         raise ResearchControlError("pre-dispatch escrow evidence identity drift")
     research_id = staged["research_id"]
     policy = validate_policy(governance_policy)
-    ledger = ModelCallLedger(orchestrator.state_root, policy)
+    ledger = ModelCallLedger(orchestrator.execution_workspace(task) / "state", policy)
     budget_path, _ = ledger._paths(research_id)
     if budget_path.is_symlink() or budget_path.parent.is_symlink():
         raise ResearchControlError("pre-dispatch escrow model ledger symlinked")

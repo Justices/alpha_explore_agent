@@ -28,7 +28,7 @@ def inspect_task_recovery_preflight(orchestrator, task_id, model_config, policy)
     kind = "regular_batch" if task["workflow"] == "regular" else "simulation_intent"
     if target.get("kind") != kind:
         raise ResearchControlError("recovery target kind does not match workflow")
-    coordinator = RecoveryCoordinator(orchestrator.state_root)
+    coordinator = RecoveryCoordinator(orchestrator.execution_workspace(task))
     try:
         path = coordinator._resolve_target(target["ref"])
         workflow, _, intent, _ = coordinator._inspect(path)

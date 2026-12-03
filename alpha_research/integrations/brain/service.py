@@ -26,8 +26,9 @@ from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS, READONLY_PROBE_COMMANDS, guarded_request_allowed,
 )
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.state.task_workspace import task_workspace, task_stop_flag
-from alpha_research.integrations.brain.scheduler import SlotAdmissionError
+from alpha_research.orchestration.tasks.capacity import SlotAdmissionError
 
 MAX_FRAME = 16 * 1024 * 1024
 
@@ -44,7 +45,14 @@ class RuntimeTransportServer(socketserver.ThreadingTCPServer):
         self._clients = set()
         self._clients_lock = Lock()
         self._closing = False
+        self.task_control = None
         super().__init__(("127.0.0.1", 0), ResearchConnection)
+
+    def attach_task_control(self, control):
+        with self._clients_lock:
+            if self._closing or self.task_control is not None:
+                raise RuntimeError("runtime already owns a task control endpoint")
+            self.task_control = control
 
     def server_close(self):
         if not self.account.closing.is_set():
@@ -111,17 +119,29 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     or not hmac.compare_digest(hello["token"], self.server.token)
                     or hello.get("runtime_id") != self.server.account.runtime_id
                     or self.server.account.closing.is_set()
-                    or hello.get("mode") not in {"regular", "read_only", "guarded"}):
+                    or hello.get("mode") not in {"regular", "read_only", "guarded", "tasks"}):
                 return
             mode = hello["mode"]
+            if mode == "tasks":
+                if hello.get("request") == {"operation": "health"}:
+                    self.send_frame({"ok": True, "result": {
+                        "runtime_id": self.server.account.runtime_id,
+                        "task_control_ready": self.server.task_control is not None}})
+                    return
+                if self.server.task_control is None:
+                    self.send_frame({"ok": False, "error": "task supervisor unavailable"})
+                    return
+                try:
+                    result = self.server.task_control.handle(hello.get("request"))
+                    self.send_frame({"ok": True, "result": result})
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                    self.send_frame({"ok": False, "error": "task admission failed"})
+                return
             task_id = hello.get("task_id")
             slots = hello.get("slots", 1)
             if task_id is not None:
                 workspace = task_workspace(self.server.state_root.parent, task_id)
-                manifest_path = workspace.parent / "task.json"
-                if manifest_path.is_symlink():
-                    raise ValueError("task manifest symlink forbidden")
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest = TaskRepository(self.server.state_root.parent).load(task_id)
                 if (manifest.get("task_id") != task_id or manifest.get("slots") != slots
                         or manifest.get("runtime_id") != self.server.account.runtime_id
                         or not isinstance(hello.get("launch_id"), str)
@@ -184,7 +204,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
 
 
 @contextmanager
-def running_service(root):
+def running_service(root, *, credentials=None):
     """Own one session and endpoint for the entire workspace lifetime."""
     state = Path(root).resolve() / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -192,7 +212,7 @@ def running_service(root):
     if state.is_symlink() or endpoint.is_symlink():
         raise ValueError("runtime endpoint symlink forbidden")
     with SingleWriterLock(state / "brain-runtime.lock"), SingleWriterLock(state / "agent.lock"):
-        client = BrainHttpClient()
+        client = BrainHttpClient(credentials=credentials)
         account = None
         try:
             client.catalog_account

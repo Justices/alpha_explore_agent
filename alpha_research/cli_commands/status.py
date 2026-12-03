@@ -4,7 +4,7 @@ import json
 from alpha_research.qualification.pool import CandidatePool, policy_hash
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.regular.campaign import campaign_can_resume
-from alpha_research.cli_commands.status_queries.service import build_status_report
+from alpha_research.application.queries.research.service import build_status_report
 
 
 def run_status_command(args, root, stop_flag):

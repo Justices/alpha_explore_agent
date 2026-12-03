@@ -12,12 +12,12 @@ class ResearchCommandApplication:
         self.composition = ResearchCompositionRoot(dependencies)
         self.executor = ResearchCommandExecutor()
 
-    def run(self, args, root, identity, registry_path, registry_assignments):
+    def run(self, args, root, identity, registry_path, registry_assignments, *, environment=None):
         resources = None
         exit_code = 2
         try:
             resources = self.composition.open(
-                args, root, identity, registry_path, registry_assignments)
+                args, root, identity, registry_path, registry_assignments, environment=environment)
             exit_code = 1
             write_progress("正在启动 BRAIN 连接")
             resources.start()

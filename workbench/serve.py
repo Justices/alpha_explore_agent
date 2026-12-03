@@ -11,7 +11,7 @@ if not __package__:
 
 from alpha_research.state.paths import default_state_root, expand_path
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-from workbench.platform.models import (
+from alpha_research.application.task_configuration import (
     initialize_research_config,
 )
 from workbench.http.handler import handler_for
@@ -52,7 +52,7 @@ if __name__ == "__main__":
             with runtime_context as runtime, ThreadingHTTPServer(("127.0.0.1", args.port),
                                      handler_for(agent_args, args.port,
                                          credentials_from_config=args.credentials_from_config,
-                                         parallel_runtime=runtime.account if runtime else None)) as server:
+                                         runtime_transport=runtime)) as server:
                 print(f"Open http://127.0.0.1:{args.port}/", flush=True)
                 try:
                     server.serve_forever()
@@ -60,7 +60,7 @@ if __name__ == "__main__":
                     pass
                 finally:
                     if server.RequestHandlerClass.parallel_manager is not None:
-                        server.RequestHandlerClass.parallel_manager.close()
+                        server.RequestHandlerClass.parallel_manager.supervisor.close()
     except (WriterLockError, OSError, ValueError) as exc:
         detail = str(exc) if type(exc) is ValueError else type(exc).__name__
         print(f"工作台无法启动：{detail}；请检查端口、状态目录、研究配置及已有服务进程",

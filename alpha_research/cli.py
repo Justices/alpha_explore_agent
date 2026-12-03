@@ -13,7 +13,16 @@ from alpha_research.application.cli import run_application
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    args = build_parser().parse_args(arguments)
+    index = 0
+    while index < len(arguments) and arguments[index].startswith("--"):
+        index += 1 if "=" in arguments[index] else 2
+    args.command_arguments = tuple(arguments[index:])
+    if args.command == "orchestration-local-pilot-regular":
+        args.command_arguments = (args.command, args.task_id,
+            *(flag for flag, enabled in (("--allow-model-call", args.allow_model_call),
+                ("--allow-brain-simulation", args.allow_brain_simulation)) if enabled))
     dependencies = CliDependencies(
         gateway_factory=Gateway,
         model_client_factory=build_model_runtime,

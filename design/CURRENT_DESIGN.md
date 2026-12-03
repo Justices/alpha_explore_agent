@@ -59,13 +59,13 @@ flowchart TD
 | --- | --- | --- |
 | 入口与装配 | `alpha_research/cli.py`、`application/`、`cli_commands/`、`workbench/` | CLI 是组合根；应用层负责准入、注册选择、命令路由和运行时装配；Workbench 提供 HTTP 入口 |
 | 应用用例 | `alpha_research/application/` | 入口安全检查、注册解析、只读/维护命令分发、模型与 BRAIN Runtime 装配；不实现研究算法 |
-| 状态读模型 | `cli_commands/status_queries/` | `campaigns.py` 管理 Campaign 视图，`records.py` 组织记录投影，`record_details.py` 加载 Super/Optimization 补充证据，`service.py` 汇总只读状态；不创建模型或平台连接 |
+| 状态读模型 | `application/queries/` | QueryService 与 research 投影供 CLI/HTTP 共用；读取任务、Campaign、评估、队列与容量快照，不调度、不修复状态、不创建模型或平台连接 |
 | CLI 命令适配 | `alpha_research/cli_commands/`、`parser_sections/` | Parser 按领域注册；`control_dispatch.py` 只做路由，Orchestration、状态维护和辅助命令分别由独立适配模块处理；不承载研究算法 |
 | Regular Canary 研究 | `workflows/regular/canary/` | Canary 执行服务、研究设计、证据分析与诊断；不依赖 CLI 层 |
-| 研究任务管理 | `workbench/tasks/manager.py`（`ResearchTaskManager`） | 创建任务、队列持久化、启动、停止、恢复和退出；不依赖 HTTP Handler |
+| 研究任务管理 | `orchestration/tasks/`、`application/service.py` | TaskSupervisor 唯一推进受管任务状态；ResearchApplication 固定请求/配置；TaskRepository 与操作回执支持部分创建恢复；CLI 与工作台受管路径共用准入和队列 |
 | BRAIN HTTP 客户端 | `integrations/brain/client.py`（`BrainHttpClient`） | 唯一 Session、账号认证、请求串行化、账号身份固定；不承担 Simulation 轮询 |
 | BRAIN Runtime | `integrations/brain/runtime/` | `BrainAccountRuntime` 唯一拥有 HTTP/worker/准入资源；TaskCapacityBinding 固定配额，CaseBinding 随操作传入；目录、审核、提交、收集、占用账本与历史缓存均为独立服务 |
-| 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
+| 配额与容量 | `orchestration/tasks/capacity.py`、`orchestration/admission/service.py` | 完整槽位分配、FIFO、未决容量核算；模型构造和工作必须在全配额准入之后 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
 | Regular 执行 | `workflows/regular/` | RegularWorkflow 协调 Campaign；CampaignRunner 通过 RegularCampaign 推进轮次/预算；RegularBatchRunner 串接准备、诊断、提案、执行与恢复服务；DatasetReviewService 管理数据集归因和优化意图 |
 | 结果处理 | `workflows/regular/batch_qualification.py`、`receipt_verifier.py`、`retained_candidates.py`、`qualification/` | RegularBatchQualification 管理审核顺序；ReceiptVerifier 核验回执并调用注入的共享资格服务；RetainedCandidateService 负责保留候选复核，三者均不持有 Agent；publication 管理评估发布 |
@@ -827,3 +827,10 @@ Agent/Session、账号 Runtime 组合、统一 Supervisor/Workbench、资格依�
 第七组首先收拢原生工作流回测：SimulationIntent 持有当前 schema、请求摘要与状态转换，IntentRepository 执行工作区约束、写入锁和比较转换；SimulationCoordinator 统一 Super/Optimization 的写前意图、唯一提交、响应保存、读回身份/摘要核验和未知结果处理。工作流继续拥有 Candidate/分支记录，恢复转入注入记录库与审核服务的 WorkflowRecoveryService，simulation 不再反向依赖领域工作流或资格服务。Regular/诊断现已使用同一 Intent schema；异步收集经统一响应持久化和读回核验，原始平台 response 与领域 raw 投影分开存储。READ_BACK 只表示平台回执已核实，结果记录/资格审核尚未完成时由工作流恢复接续。SimulationReceiptStore 统一本地回执核验，BatchEvidenceInspector 拥有 Regular 草稿/诊断证据分类，State 不再包含领域判断。回测缓存重建只读取当前格式的已核实回执，不要求后续资格记录已完成，不从缺失设置推导默认值。复核修正同时保证 saved-call 使用原始模型 session，平台 run 每批独立生成并从保存证据恢复。
 
 第八组完成账号 Runtime 的主体迁移：BrainAccountRuntime 拥有 HTTP、八线程池、SlotAllocator、SubmissionLedger 和连接生命周期；BrainTaskRuntime 持有固定 TaskCapacityBinding 与自身 Job 注册表。CaseWorkspace/PlatformCasePort 使用不可变 CaseBinding，平台请求显式传入 case/run，删除 PlatformRuntime、六个 Mixin、set_case、SharedClient 及私有 ownership 字段互改。CatalogReader、AlphaAuditReader、SimulationSubmissionService、SimulationCollector、SimulationHistory、ResearchTagService 与 BrainTransport 按职责装配。关闭时先停止接纳并排空任务调用/在途 Job，再排空 HTTP 请求，最后由账号所有者关闭 Session。工作台目录直接消费账号目录服务；独立 driver 仅装配零回测配额的 QueryResources，独立 CLI 自动进入统一 Supervisor 的准入迁移仍待下一组完成。本组已通过静态复核：477 个 Python 文件语法/编译、内部导入与符号、全依赖图、调用签名和差异格式检查通过；1252 个现有用例与 84 个 CLI 声明保持不变。审查发现的原生工作流案例绑定及测试 patch 目标遗漏已修复；未执行任何自动测试或外部调用。
+
+
+第九组迁移统一任务核心：TaskSupervisor、AdmissionService、TaskRepository、ResearchApplication 与 QueryService 取代工作台内的 ResearchTaskManager。启动先保存 OperationReceipt，再固定配置与注册快照；同请求重试只补齐缺失关联，冲突拒绝。任务记录采用当前 schema=2 与内容 revision，Supervisor 持写锁后进行一次性 schema=1 元数据迁移并保存原记录；查询不执行迁移。Task.Exited 由已核实进程回执决定，研究失败和未决平台占用独立保存。
+
+独立 CLI 通过 InProcessLauncher 执行已准入任务；已有服务通过认证的 TaskControlEndpoint 提供同一队列和配额，AttachedExecutionMonitor 只核实调用方进程回执。遗留端点只有在旧账号/Agent 写锁均已释放后才可接管。全局停止下可显式恢复原回执，所有新 POST 仍受 StopToken 阻断；任务停止会从等待队列取消。工作台状态查询直接使用 QueryService，不再启动查询子进程。Local Regular 控制面与隔离执行工作区分别绑定，原 Task/授权记录留在控制根，研究证据及恢复日记归属执行工作区。当前仅静态校验；没有运行测试、模型或平台调用。
+
+该组不代表全部迁移完成：工作台单任务启动实现仍需并入同一应用服务；ResearchAgent/ResearchSession、原生运行聚合、资格依赖注入、控制面组合与历史命名清理继续实施。现有用例只迁移装配与引用，不新增案例；运行验收仍待用户授权后的统一离线验证。

@@ -14,7 +14,7 @@ from unittest.mock import patch
 from alpha_research import cli as entry
 from alpha_research.preflight import local_preflight
 from alpha_research.config import DEFAULT_CONFIG
-from workbench.platform.models import (
+from alpha_research.application.task_configuration import (
     checked_selection, listed_models, registry_path, research_config_path,
 )
 

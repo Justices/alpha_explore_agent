@@ -28,7 +28,9 @@ from alpha_research.state.records import ResearchRecordStore
 def inspect_execution_trace(state_root, task_id):
     """Verify the Task event chain and correlate existing model/domain records."""
     root = Path(state_root).resolve()
-    task = MainOrchestrator(root).load(task_id)
+    runner = MainOrchestrator(root)
+    task = runner.load(task_id)
+    workspace = runner.execution_workspace(task)
     journal = ExecutionEventJournal(root, task_id)
     events = journal.read_events()
     verification = journal.verify()
@@ -63,15 +65,15 @@ def inspect_execution_trace(state_root, task_id):
         + event_research_ids))
 
     calls = []
-    calls_root = root / "state" / "logs" / "model_calls"
+    calls_root = workspace / "state" / "logs" / "model_calls"
     if calls_root.exists() and research_ids:
         for path in sorted(calls_root.glob("*.record.json")):
-            record = _read_object(path, root=root)
+            record = _read_object(path, root=workspace)
             if record and record.get("research_id") in set(research_ids):
                 calls.append(_safe_model_call(path, record))
 
     model_budgets = [
-        _model_budget_trace(root, current_id, any(
+        _model_budget_trace(workspace, current_id, any(
             row.get("research_id") == current_id for row in calls))
         for current_id in research_ids
     ]
@@ -97,8 +99,8 @@ def inspect_execution_trace(state_root, task_id):
                           if isinstance(row.get("session_id"), str)})
     sessions = []
     for session_id in session_ids:
-        path = root / "state" / "logs" / "model_sessions" / f"{session_id}.json"
-        index = _read_object(path, root=root)
+        path = workspace / "state" / "logs" / "model_sessions" / f"{session_id}.json"
+        index = _read_object(path, root=workspace)
         raw_call_ids = index.get("call_ids") if index else None
         expected_calls = set(raw_call_ids) if isinstance(raw_call_ids, list) else set()
         actual_calls = {row.get("call_id") for row in calls
@@ -118,7 +120,7 @@ def inspect_execution_trace(state_root, task_id):
         events=events,
         research_id=research_id,
         research_ids=research_ids,
-        root=root)
+        root=workspace)
 
     candidate_ids = set()
     for event in events:
@@ -136,7 +138,7 @@ def inspect_execution_trace(state_root, task_id):
     candidate_ids = {value for value in candidate_ids
                      if re.fullmatch(r"[0-9a-f]{32}", value)}
     try:
-        store = ResearchRecordStore(root)
+        store = ResearchRecordStore(workspace)
         candidate_rows, preferred_rows = [], []
         for candidate_id in sorted(candidate_ids):
             try:
@@ -279,6 +281,7 @@ def inspect_execution_trace(state_root, task_id):
             "status": task.get("status"), "steps": task.get("steps"),
             "budget": task.get("budget"), "request_sha256": task.get("request_sha256"),
             "research_id": research_id,
+            "execution_workspace": str(workspace),
             "research_ids": research_ids,
             "recovery_target": task.get("recovery_target"),
             "trace_ref": trace_ref,

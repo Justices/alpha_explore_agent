@@ -13,8 +13,8 @@ from alpha_research.state.launch_lifecycle import (
     LAUNCH_ID_ENV, LAUNCH_ROOT_ENV, PROTOCOL, lifecycle_paths, read_receipt,
     project_outcome,
 )
-from workbench.process.child import agent_command, agent_env
-from workbench.persistence.launches import (
+from alpha_research.integrations.process.transport import agent_command, agent_env
+from alpha_research.orchestration.tasks.launch_evidence import (
     launch_manifest_path, write_launch_manifest,
     persist_outcome_links, restore_launch_state,
 )

@@ -1,8 +1,8 @@
 """Offline subprocess and restart contracts; no BRAIN or provider calls."""
 
 from workbench.application.launches import PROJECT
-from workbench.persistence.launches import restore_launch_state
-from workbench.persistence.launches import write_launch_manifest
+from alpha_research.orchestration.tasks.launch_evidence import restore_launch_state
+from alpha_research.orchestration.tasks.launch_evidence import write_launch_manifest
 import json
 import os
 from pathlib import Path
@@ -19,7 +19,7 @@ from alpha_research.state.launch_lifecycle import (
     lifecycle_paths,
     read_receipt,
 )
-from workbench.platform.recovery import inspect_local_platform_evidence
+from alpha_research.simulation.evidence_scan import inspect_local_platform_evidence
 
 
 class WorkbenchChildLifecycleTests(unittest.TestCase):

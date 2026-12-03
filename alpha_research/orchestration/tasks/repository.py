@@ -1,0 +1,136 @@
+"""Current task records, isolated workspaces and launch manifests."""
+
+import json
+import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+
+from alpha_research.state.launch_lifecycle import lifecycle_paths
+from alpha_research.state.store import atomic_write_json
+from alpha_research.state.task_workspace import TASKS_DIR, task_workspace
+from alpha_research.state.writer_lock import SingleWriterLock
+
+
+class TaskRepository:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+
+    def workspace(self, task_id):
+        return task_workspace(self.root, task_id)
+
+    def load(self, task_id):
+        path = self.workspace(task_id).parent / "task.json"
+        if path.is_symlink():
+            raise ValueError("task record symlink forbidden")
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(row, dict)
+            or row.get("task_id") != task_id
+            or row.get("schema_version") != 2
+            or row.get("revision") != self.revision(row)
+        ):
+            raise ValueError("task record identity or schema is invalid")
+        return row
+
+    def save(self, row):
+        task_id = row["task_id"]
+        path = self.workspace(task_id).parent / "task.json"
+        with SingleWriterLock(path.with_suffix(".lock")):
+            expected = row.get("revision")
+            if path.exists():
+                if self.load(task_id)["revision"] != expected:
+                    raise ValueError("task was changed by another writer")
+            elif expected is not None:
+                raise ValueError("task disappeared before save")
+            updated = {
+                **row,
+                "schema_version": 2,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            updated["revision"] = self.revision(updated)
+            atomic_write_json(path, updated)
+            row.update(updated)
+
+    @staticmethod
+    def revision(row):
+        value = {key: value for key, value in row.items() if key != "revision"}
+        return hashlib.sha256(
+            json.dumps(
+                value,
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+
+    def list(self):
+        directory = self.root / "state" / TASKS_DIR
+        if directory.is_symlink():
+            raise ValueError("task directory symlink forbidden")
+        if not directory.exists():
+            return []
+        return [
+            self.load(item.name)
+            for item in sorted(directory.iterdir())
+            if re.fullmatch(r"[0-9a-f]{32}", item.name)
+            and (item / "task.json").is_file()
+        ]
+
+    def stop_path(self, task_id):
+        self.workspace(task_id)  # Validate the identifier and path boundary.
+        return self.root / "state" / ("task-" + task_id + ".stop")
+
+    def logs(self, task_id):
+        return self.workspace(task_id) / "state" / "logs" / "workbench"
+
+    def launch_paths(self, task_id, launch_id):
+        return lifecycle_paths(self.logs(task_id), launch_id)
+
+    def arguments(self, task_id):
+        workspace = self.workspace(task_id)
+        return [
+            "--state-root",
+            str(workspace),
+            "--config",
+            str(workspace / "config" / "nastu_quant.json"),
+            "--registry",
+            str(workspace / "config" / "model_registry.json"),
+        ]
+
+    def operation(self, operation_id):
+        self.workspace(operation_id)
+        path = self.root / "state" / "research_operations" / (operation_id + ".json")
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ValueError("operation receipt symlink forbidden")
+        if not path.exists():
+            return None
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            saved.get("schema_version") != 1
+            or saved.get("task_id") != operation_id
+            or saved.get("request_sha256") != self.revision(saved["request"])
+        ):
+            raise ValueError("operation receipt identity or request digest is invalid")
+        return saved
+
+    def reserve_operation(self, operation_id, request, configuration):
+        self.workspace(operation_id)
+        path = self.root / "state" / "research_operations" / (operation_id + ".json")
+        with SingleWriterLock(path.with_suffix(".lock")):
+            existing = self.operation(operation_id)
+            if existing is not None:
+                if existing["request"] != request:
+                    raise ValueError("operation ID belongs to another request")
+                return existing
+            receipt = {
+                "schema_version": 1,
+                "task_id": operation_id,
+                "request": request,
+                "request_sha256": self.revision(request),
+                "configuration": configuration,
+                "accepted_at": datetime.now(timezone.utc).isoformat(),
+            }
+            atomic_write_json(path, receipt)
+            return receipt

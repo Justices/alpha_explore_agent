@@ -23,6 +23,7 @@ from alpha_research.orchestration.contracts.workflow import project_existing_qua
 from alpha_research.orchestration.contracts.workflow import validate_workflow_request
 from alpha_research.orchestration.execution.dispatch import dispatch
 from alpha_research.state.store import StopSignals
+from alpha_research.state.task_workspace import task_identity
 
 _ALLOWED_REQUEST = frozenset({
     "objective", "region", "dataset_ids", "category", "delay",
@@ -102,7 +103,7 @@ class _SinglePostGateway:
         return self._gateway.call(command, **params)
 
 
-def validate_local_pilot_task(runner, task_id, model_config, governance_policy):
+def validate_local_pilot_task(runner, task_id, model_config, governance_policy, *, workspace=None):
     """Read-only identity and one-batch safety check used by audit AND dispatch.
 
     No Gateway, model SDK, platform session or Simulation is instantiated.
@@ -130,7 +131,7 @@ def validate_local_pilot_task(runner, task_id, model_config, governance_policy):
         "ppa_profile": request.get("ppa_profile", False),
     }
     campaign_id = _key({**campaign_request, "batch_budget": "per_dataset"})
-    campaign_path = (runner.state_root / "state" / "research_v1_1"
+    campaign_path = (Path(workspace or runner.state_root) / "state" / "research_v1_1"
                      / "campaign_runs" / (campaign_id + ".json"))
     if campaign_path.exists() or campaign_path.is_symlink():
         raise ResearchControlError(
@@ -144,7 +145,9 @@ class LocalRegularPilotAdapter:
     def __init__(self, runner, runtime, task_id, model_config, governance_policy):
         if type(runtime) is not CliRuntimeContext:
             raise ResearchControlError("pilot requires existing CLI runtime context")
-        if Path(runtime.state_root).resolve() != runner.state_root:
+        identity = task_identity(runtime.state_root)
+        if Path(runtime.state_root).resolve() != runner.state_root and (
+                identity is None or identity[0] != runner.state_root):
             raise ResearchControlError("pilot runtime state-root identity mismatch")
         if (runtime.gateway is None or runtime.model is None
                 or runtime.agent is None
@@ -157,7 +160,9 @@ class LocalRegularPilotAdapter:
         self.config = runtime.config
         self.gateway = _SinglePostGateway(runtime.gateway, runner.state_root)
         self.request = validate_local_pilot_task(
-            runner, task_id, model_config, governance_policy)
+            runner, task_id, model_config, governance_policy, workspace=runtime.state_root)
+        if identity:
+            runner.bind_execution_workspace(task_id, runtime.state_root)
 
     def run(self, workflow, step, request, checkpoints, context=None):
         if workflow != "regular" or request != self.request:
@@ -180,8 +185,9 @@ class LocalRegularPilotAdapter:
             from alpha_research.application.regular_composition import build_regular_batch_runner
             agent = build_regular_batch_runner(
                 self.gateway, self.runtime.model, self.config,
-                self.runner.state_root / "runs",
+                self.runtime.state_root / "runs",
                 stop_flag=self.runtime.stop_signals,
+                simulation_slots=self.runtime.simulation_slots,
             )
             # The only reserved Simulation is the production batch.
             domain_context = {
@@ -189,7 +195,7 @@ class LocalRegularPilotAdapter:
                 "allow_dataset_optimization": False,
             }
             outcome = dispatch(
-                command, args, self.config, self.runner.state_root,
+                command, args, self.config, self.runtime.state_root,
                 self.gateway, agent, execution_context=domain_context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("pilot domain executor returned invalid result")
@@ -217,7 +223,7 @@ class LocalRegularPilotAdapter:
             return {
                 "qualification": checkpoints.get("qualify"),
                 "dataset_reviews": checkpoints["execute"].get("dataset_reviews", {}),
-                "pool": pool_snapshot(self.runner.state_root, self.config),
+                "pool": pool_snapshot(self.runtime.state_root, self.config),
                 "mode": "supervised_local_real_pilot",
                 "production_release_authorized": False,
             }

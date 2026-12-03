@@ -208,6 +208,36 @@ class MainOrchestrator:
             "research_id": research_id})
         return saved
 
+    def execution_workspace(self, task):
+        from alpha_research.state.task_workspace import task_identity
+        reference = task.get("execution_workspace")
+        if reference is None:
+            return self.state_root
+        workspace = (self.state_root / reference).resolve()
+        identity = task_identity(workspace)
+        if identity is None or identity[0] != self.state_root:
+            raise ResearchControlError("execution workspace is outside the control-plane root")
+        return workspace
+
+    def bind_execution_workspace(self, task_id, workspace):
+        from alpha_research.state.task_workspace import task_identity
+        from alpha_research.orchestration.tasks.repository import TaskRepository
+        workspace = Path(workspace).resolve()
+        identity = task_identity(workspace)
+        if identity is None or identity[0] != self.state_root:
+            raise ResearchControlError("execution workspace has no managed task binding")
+        admitted = TaskRepository(self.state_root).load(identity[1])
+        if (admitted["status"] != "running" or len(admitted["active_args"]) < 2
+                or admitted["active_args"][:2] != ["orchestration-local-pilot-regular", task_id]):
+            raise ResearchControlError("admitted launch does not own this control-plane task")
+        task = self.load(task_id)
+        reference = str(workspace.relative_to(self.state_root))
+        if task.get("execution_workspace") not in (None, reference):
+            raise ResearchControlError("control-plane task already owns another execution workspace")
+        if task.get("status") != "CREATED":
+            raise ResearchControlError("execution workspace must be fixed before execution")
+        return self._transition(task, execution_workspace=reference)
+
     def bind_recovery_target(self, task_id, kind, reference):
         """Persist the exact workflow artifact needed to recover an execute step."""
         task = self.load(task_id)
@@ -220,7 +250,7 @@ class MainOrchestrator:
         if original.is_symlink() or original.parent.is_symlink():
             raise ResearchControlError("recovery target cannot be a symlink")
         path = original.resolve()
-        if not path.is_relative_to(self.state_root) or not path.exists():
+        if not path.is_relative_to(self.execution_workspace(task)) or not path.exists():
             raise ResearchControlError("recovery target must exist under the configured state root")
         if kind == "regular_batch":
             if not path.is_dir() or not (path / "simulation_intent.json").is_file():
@@ -369,7 +399,7 @@ class MainOrchestrator:
         if not receipt_ref or not receipt_sha256:
             raise ResearchControlError("a verified recovery receipt is required")
         receipt_path = Path(receipt_ref).expanduser().resolve()
-        receipt_root = (self.state_root / "state" / "research_v1_1" /
+        receipt_root = (self.execution_workspace(task) / "state" / "research_v1_1" /
                         "recoveries" / "tasks").resolve()
         if not receipt_path.is_relative_to(receipt_root) or not receipt_path.is_file():
             raise ResearchControlError("recovery receipt must be under the task recovery journal")
@@ -384,7 +414,7 @@ class MainOrchestrator:
         journal_ref = receipt.get("recovery_journal_ref")
         if not isinstance(journal_ref, str) or not journal_ref:
             raise ResearchControlError("domain recovery journal reference is invalid")
-        journal_root = (self.state_root / "state" / "research_v1_1" / "recoveries").resolve()
+        journal_root = (self.execution_workspace(task) / "state" / "research_v1_1" / "recoveries").resolve()
         journal_path = Path(journal_ref).expanduser().resolve()
         if (not journal_path.is_relative_to(journal_root)
                 or not journal_path.is_file()):

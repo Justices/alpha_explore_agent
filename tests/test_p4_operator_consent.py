@@ -460,7 +460,7 @@ class ExternalConsentTests(unittest.TestCase):
         from alpha_research.agents.governance import ModelCallLedger
         from alpha_research.orchestration.authorization.escrow import reserve_pre_dispatch_escrow
         self.reserve()
-        ModelCallLedger(self.root, self.policy).reserve(
+        ModelCallLedger(self.root / "state", self.policy).reserve(
             self.plan["research_id"], "preexisting-model-call",
             task="offline", role="research_lead",
             backend="registry:deepseek", backend_sha256="a" * 64)
@@ -497,7 +497,7 @@ class ExternalConsentTests(unittest.TestCase):
         self.reserve()
         escrow.reserve_pre_dispatch_escrow(
             self.runner, self.task["task_id"], self.policy)
-        ModelCallLedger(self.root, self.policy).reserve(
+        ModelCallLedger(self.root / "state", self.policy).reserve(
             self.plan["research_id"], "late-budget-attempt",
             task="offline", role="research_lead",
             backend="registry:deepseek", backend_sha256="a" * 64)

@@ -1,4 +1,5 @@
 """UTF-8 JSON boundary for workbench-owned Python child processes."""
+
 import json
 import os
 import subprocess
@@ -12,13 +13,24 @@ class StatusReadError(RuntimeError):
 
 
 def agent_command(agent_args, command):
-    return [sys.executable, "-X", "utf8", "-B", "-m", "alpha_research",
-            *agent_args, *command]
+    return [
+        sys.executable,
+        "-X",
+        "utf8",
+        "-B",
+        "-m",
+        "alpha_research",
+        *agent_args,
+        *command,
+    ]
 
 
 def agent_env():
-    env = {key: value for key, value in os.environ.items()
-           if key not in (LAUNCH_ID_ENV, LAUNCH_ROOT_ENV)}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in (LAUNCH_ID_ENV, LAUNCH_ROOT_ENV)
+    }
     env.update(PYTHONIOENCODING="utf-8:strict", PYTHONUTF8="1")
     return env
 
@@ -32,9 +44,13 @@ def read_agent_status(agent_args, *, cwd, timeout=20):
     """
     try:
         result = subprocess.run(
-            agent_command(agent_args, ["status"]), cwd=cwd,
-            env=agent_env(), stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=timeout, check=True,
+            agent_command(agent_args, ["status"]),
+            cwd=cwd,
+            env=agent_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+            check=True,
         )
     except subprocess.TimeoutExpired:
         raise StatusReadError("状态查询超时") from None

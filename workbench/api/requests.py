@@ -1,13 +1,17 @@
 """Validated request-to-command translation for the Chinese Workbench API."""
 from pathlib import Path
 
-from workbench.process.child import read_agent_status, StatusReadError
+from alpha_research.application.queries.service import QueryService
+from alpha_research.application.task_configuration import _argument, research_config_path
+from alpha_research.state.paths import default_state_root, expand_path
+from alpha_research.integrations.process.transport import StatusReadError
 
 PROJECT = Path(__file__).resolve().parents[2]
 
 
 def read_status(agent_args):
-    return read_agent_status(agent_args, cwd=PROJECT)
+    root = expand_path(_argument(agent_args, "--state-root") or default_state_root()).resolve()
+    return QueryService(root=root).research(config=research_config_path(agent_args, root))
 
 
 def campaign_arguments(data):

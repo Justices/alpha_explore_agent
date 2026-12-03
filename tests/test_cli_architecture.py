@@ -111,7 +111,7 @@ class CliBoundaryTests(unittest.TestCase):
             self.assertNotIn("alpha_research.cli_commands", source, str(module))
         status_adapter = package_root / "cli_commands" / "status.py"
         self.assertLessEqual(len(status_adapter.read_text(encoding="utf-8").splitlines()), 30)
-        query_root = package_root / "cli_commands" / "status_queries"
+        query_root = package_root / "application" / "queries" / "research"
         for module in ("campaigns.py", "records.py", "record_details.py", "service.py"):
             self.assertTrue((query_root / module).is_file(), module)
         self.assertLessEqual(

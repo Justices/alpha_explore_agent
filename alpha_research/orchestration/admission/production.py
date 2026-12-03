@@ -398,7 +398,7 @@ def inspect_production_admission(orchestrator, task_id, model_config,
                                      platform_read_evidence_id=None):
     """Verify iteration, qualification and recovery evidence without side effects."""
     task = orchestrator.load(task_id)
-    state_root = orchestrator.state_root
+    state_root = orchestrator.execution_workspace(task)
     baseline = inspect_production_release_gate(
         orchestrator, task_id, model_config, governance_policy,
         config_source=config_source,

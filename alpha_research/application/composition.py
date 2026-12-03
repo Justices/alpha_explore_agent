@@ -12,6 +12,8 @@ from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_stop_flag
 from alpha_research.application.regular_composition import build_regular_batch_runner
+from alpha_research.application.task_configuration import TaskConfiguration
+from alpha_research.orchestration.tasks.repository import TaskRepository
 
 
 class ResearchSetupError(ValueError):
@@ -22,7 +24,7 @@ class ResearchCompositionRoot:
     def __init__(self, dependencies):
         self.dependencies = dependencies
 
-    def open(self, args, root, identity, registry_path, registry_assignments):
+    def open(self, args, root, identity, registry_path, registry_assignments, *, environment=None):
         root = Path(root).resolve()
         stop_signals = StopSignals(root / "state")
         if identity:
@@ -36,7 +38,17 @@ class ResearchCompositionRoot:
         resources = ExecutionResources(root, stop_signals)
         resources.acquire()
         try:
-            self._assemble(resources, args, registry_path, registry_assignments)
+            if identity:
+                shared, task_id = identity
+                binding_environment = os.environ if environment is None else environment
+                admitted = TaskRepository(shared).load(task_id)
+                if (admitted["status"] not in {"running", "recovering"}
+                        or admitted["launch_id"] != binding_environment.get("ALPHA_RESEARCH_TASK_LAUNCH_ID")
+                        or admitted["task_id"] != binding_environment.get("ALPHA_RESEARCH_TASK_ID")
+                        or str(admitted["slots"]) != binding_environment.get("ALPHA_SIMULATION_SLOTS")):
+                    raise ResearchSetupError("execution does not have the current full task admission")
+                TaskConfiguration(root=shared, arguments=()).verify(root, admitted)
+            self._assemble(resources, args, registry_path, registry_assignments, environment)
         except BaseException as exc:
             try:
                 resources.close()
@@ -45,7 +57,7 @@ class ResearchCompositionRoot:
             raise
         return resources
 
-    def _assemble(self, resources, args, registry_path, registry_assignments):
+    def _assemble(self, resources, args, registry_path, registry_assignments, environment):
         root = resources.root
         config_path = args.config or root / "config" / "nastu_quant.json"
         cfg = load_config(
@@ -68,7 +80,7 @@ class ResearchCompositionRoot:
         resources.config = cfg
         # A private environment snapshot belongs to this transport. Preparing
         # another execution must not redirect an already-assembled gateway.
-        environ = dict(os.environ)
+        environ = dict(os.environ if environment is None else environment)
         environ["NASTU_QUANT_STATE_DIR"] = str(root / "state")
         credential_env = (cfg.get("auth") or {}).get("credential_env", "BRAIN_CREDENTIALS_FILE")
         if not environ.get("BRAIN_CREDENTIALS_FILE") and credential_env:

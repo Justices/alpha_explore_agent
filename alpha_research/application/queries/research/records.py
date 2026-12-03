@@ -1,6 +1,6 @@
 """Read-only projections of candidate, preferred and optimization evidence."""
 import json
-from alpha_research.cli_commands.status_queries.record_details import (
+from alpha_research.application.queries.research.record_details import (
     read_optimization_snapshot, metric_snapshot, build_record_extra,
 )
 

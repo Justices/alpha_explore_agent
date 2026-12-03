@@ -6,11 +6,11 @@ from workbench.api.requests import plan_arguments
 from workbench.api.requests import research_arguments
 from workbench.http import handler as http_handler
 from workbench.http.handler import handler_for
-from workbench.persistence.launches import launch_manifest_path
-from workbench.persistence.launches import read_launch_history
-from workbench.persistence.launches import recovery_intent_path
-from workbench.persistence.launches import restore_launch_state
-from workbench.persistence.launches import write_launch_manifest
+from alpha_research.orchestration.tasks.launch_evidence import launch_manifest_path
+from alpha_research.orchestration.tasks.launch_evidence import read_launch_history
+from alpha_research.orchestration.tasks.launch_evidence import recovery_intent_path
+from alpha_research.orchestration.tasks.launch_evidence import restore_launch_state
+from alpha_research.orchestration.tasks.launch_evidence import write_launch_manifest
 from workbench.persistence.records import WorkbenchRecordConflict
 from workbench.persistence.records import _validate_workbench_records
 from workbench.persistence.records import load_workbench_records

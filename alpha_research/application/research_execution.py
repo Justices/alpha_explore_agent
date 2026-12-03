@@ -8,6 +8,7 @@ from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.application.runtime_context import CliRuntimeContext
 from alpha_research.orchestration.execution.dispatch import COMMANDS as RESEARCH_COMMANDS
 from alpha_research.orchestration.execution import dispatch as research_dispatch_module
+from alpha_research.state.task_workspace import task_identity
 
 
 class ResearchCommandExecutor:
@@ -21,7 +22,10 @@ class ResearchCommandExecutor:
         agent = resources.agent
         lock = resources.lock
         runtime = CliRuntimeContext.from_active_cli(
-            root, cfg, gateway, model, agent, lock, stop_signals=resources.stop_signals)
+            root, cfg, gateway, model, agent, lock, stop_signals=resources.stop_signals,
+            simulation_slots=getattr(args, "simulation_slots", None))
+        identity = task_identity(root)
+        control_root = identity[0] if identity else root
         if args.command == "sync-backtest-cache":
             print(json.dumps(gateway.call("sync_backtest_cache"), ensure_ascii=False))
             return 0
@@ -38,14 +42,14 @@ class ResearchCommandExecutor:
             return 0
         if args.command == "recover-task":
             result = RecoveryCoordinator(root, simulation_recover=build_workflow_recovery(gateway, root, cfg).recover).recover_task(
-                MainOrchestrator(root), args.task_id, gateway=gateway,
+                MainOrchestrator(control_root), args.task_id, gateway=gateway,
                 agent=agent, config=cfg, expected_workflow=args.workflow)
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == "orchestration-local-pilot-regular":
             from alpha_research.orchestration.execution.pilot import run_local_regular_pilot
             result = run_local_regular_pilot(
-                root, runtime, args.task_id,
+                control_root, runtime, args.task_id,
                 model_config=cfg["model"],
                 governance_policy=cfg["model_governance"])
             print(json.dumps(result, ensure_ascii=False))
@@ -73,7 +77,7 @@ class ResearchCommandExecutor:
         if args.command == "run":
             print(json.dumps(result, ensure_ascii=False))
         else:
-            summary = {"dataset_id": result["dataset_id"],
+            summary = {"status": "BATCH_EVALUATED", "dataset_id": result["dataset_id"],
                        "alpha_ids": result["alpha_ids"],
                        "candidate_status": result["candidate_status"]}
             ppa = {alpha_id: verdict["ppa_eligibility"]

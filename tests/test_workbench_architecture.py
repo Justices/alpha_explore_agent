@@ -17,26 +17,21 @@ class WorkbenchArchitectureTests(unittest.TestCase):
         expected = (
             "api/requests.py",
             "persistence/records.py",
-            "persistence/launches.py",
             "http/handler.py",
-            "tasks/manager.py",
             "platform/catalog.py",
-            "platform/models.py",
-            "platform/recovery.py",
-            "process/child.py",
         )
         for relative in expected:
             self.assertTrue((self.workbench / relative).is_file(), relative)
         for legacy in (
                 "parallel_tasks.py", "platform_catalog.py", "runtime_models.py",
-                "runtime_recovery.py", "child_process.py"):
+                "runtime_recovery.py", "child_process.py", "tasks/manager.py",
+                "platform/models.py", "platform/recovery.py", "process/child.py"):
             self.assertFalse((self.workbench / legacy).exists(), legacy)
 
     def test_task_manager_does_not_depend_on_http_entrypoints(self):
-        source = (self.workbench / "tasks" / "manager.py").read_text(encoding="utf-8")
-        self.assertIn("class ResearchTaskManager:", source)
-        self.assertNotIn("workbench.serve", source)
-        self.assertNotIn("workbench.http", source)
+        source = (self.project / "alpha_research" / "orchestration" / "tasks" / "supervisor.py").read_text(encoding="utf-8")
+        self.assertIn("class TaskSupervisor:", source)
+        self.assertNotIn("from workbench", source)
 
 
 if __name__ == "__main__":

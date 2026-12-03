@@ -1,4 +1,5 @@
 """FIFO research slot reservations; remote capacity is governed by POST evidence."""
+
 from collections import deque
 from threading import Condition
 from time import monotonic
@@ -22,15 +23,23 @@ class SlotAllocator:
         ticket = (task, slots)
         deadline = monotonic() + timeout
         with self._condition:
-            if self._closed or task in self._active or any(t[0] == task for t in self._waiting):
-                raise SlotAdmissionError("research allocation unavailable or duplicated")
+            if (
+                self._closed
+                or task in self._active
+                or any(t[0] == task for t in self._waiting)
+            ):
+                raise SlotAdmissionError(
+                    "research allocation unavailable or duplicated"
+                )
             self._waiting.append(ticket)
             try:
                 while True:
                     if self._closed or stopped():
                         raise SlotAdmissionError("research admission stopped")
-                    if (self._waiting[0] == ticket
-                            and sum(self._active.values()) + slots <= self.limit):
+                    if (
+                        self._waiting[0] == ticket
+                        and sum(self._active.values()) + slots <= self.limit
+                    ):
                         self._active[task] = slots
                         return
                     remaining = deadline - monotonic()
@@ -48,10 +57,14 @@ class SlotAllocator:
 
     def snapshot(self):
         with self._condition:
-            return {"limit": self.limit, "reserved": sum(self._active.values()),
-                    "allocations": dict(self._active),
-                    "waiting": [{"task_id": task, "slots": slots}
-                                for task, slots in self._waiting]}
+            return {
+                "limit": self.limit,
+                "reserved": sum(self._active.values()),
+                "allocations": dict(self._active),
+                "waiting": [
+                    {"task_id": task, "slots": slots} for task, slots in self._waiting
+                ],
+            }
 
     def close(self):
         with self._condition:
@@ -59,13 +72,14 @@ class SlotAllocator:
             self._condition.notify_all()
 
 
-
 def effective_capacity(allocations, platform, limit=8):
     """Unowned durable POSTs keep physical slots even after a child exits."""
     by_task = platform["by_task"]
     legacy = max(0, platform["pending"] - sum(by_task.values()))
-    used = legacy + sum(max(allocations.get(task, 0), by_task.get(task, 0))
-                        for task in set(allocations) | set(by_task))
+    used = legacy + sum(
+        max(allocations.get(task, 0), by_task.get(task, 0))
+        for task in set(allocations) | set(by_task)
+    )
     return max(0, limit - used)
 
 

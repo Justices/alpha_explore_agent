@@ -1,0 +1,408 @@
+"""The sole owner of task queue, launch generations and terminal task state."""
+
+from collections import deque
+from datetime import datetime, timezone
+import json
+from threading import Event, RLock, Thread
+from uuid import uuid4
+
+from alpha_research.orchestration.tasks.capacity import SlotAdmissionError
+from alpha_research.orchestration.tasks.contracts import LaunchSpec
+from alpha_research.state.launch_lifecycle import PROTOCOL, read_receipt
+from alpha_research.state.store import atomic_write_json, update_stop_flag
+from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class TaskSupervisor:
+    def __init__(
+        self, *, tasks, admission, launcher, configuration, recovery, migrations
+    ):
+        self.tasks = tasks
+        self.admission = admission
+        self.launcher = launcher
+        self.configuration = configuration
+        self.recovery = recovery
+        self.migrations = migrations
+        self.lock = RLock()
+        self.threads = {}
+        self.pending = deque()
+        self.closed = False
+        self.accepting = True
+        self.queue_paused = False
+        self._wake = Event()
+        self._scheduler = None
+        self._lease = None
+
+    def open(self, *, background=True, restore_waiting=True):
+        if self._lease is not None or self.closed:
+            raise RuntimeError("task supervisor cannot be reopened")
+        lease = SingleWriterLock(self.tasks.root / "state" / "task-supervisor.lock")
+        lease.__enter__()
+        self._lease = lease
+        try:
+            self.migrations.run()
+            self._restore_waiting(restore_waiting)
+            if background:
+                self._scheduler = Thread(
+                    target=self._schedule, name="research-admission", daemon=True
+                )
+                self._scheduler.start()
+        except BaseException:
+            lease.__exit__(None, None, None)
+            self._lease = None
+            raise
+        return self
+
+    def _restore_waiting(self, restore_waiting):
+        rows = []
+        for row in self.tasks.list():
+            if row["status"] == "queued":
+                if not restore_waiting:
+                    continue
+                manifest, receipt, lease = self.tasks.launch_paths(
+                    row["task_id"], row["launch_id"]
+                )
+                with SingleWriterLock(lease):
+                    saved = json.loads(manifest.read_text(encoding="utf-8"))
+                    if (
+                        saved.get("status") == "queued"
+                        and read_receipt(receipt, row["launch_id"]) is None
+                    ):
+                        rows.append(row)
+                    else:
+                        row["status"] = "execution_unknown"
+                        self.tasks.save(row)
+            else:
+                self.reconcile_exit(row)
+        self.pending.extend(
+            row["task_id"]
+            for row in sorted(
+                rows,
+                key=lambda item: (
+                    item.get("queued_at", item["created_at"]),
+                    item["task_id"],
+                ),
+            )
+        )
+        # Restart is not authorization to run previously queued model work.
+        self.queue_paused = bool(rows)
+
+    def _schedule(self):
+        while not self._wake.wait(0.5):
+            try:
+                self.dispatch_ready()
+            except (OSError, ValueError, RuntimeError):
+                with self.lock:
+                    self.queue_paused = True
+
+    def enqueue(self, row, command, workflow):
+        with self.lock:
+            if self.closed or not self.accepting or self._lease is None:
+                raise RuntimeError("task supervisor is not accepting work")
+            launch_id = uuid4().hex
+            manifest, _, _ = self.tasks.launch_paths(row["task_id"], launch_id)
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(
+                manifest,
+                {
+                    "schema_version": 1,
+                    "launch_id": launch_id,
+                    "lifecycle_protocol": PROTOCOL,
+                    "status": "queued",
+                    "workflow": workflow,
+                    "args": list(command),
+                    "started_at": now(),
+                    "updated_at": now(),
+                },
+            )
+            row.update(
+                launch_id=launch_id,
+                active_workflow=workflow,
+                active_args=list(command),
+                status="queued",
+                queued_at=now(),
+                stop_requested=False,
+                local_exit_verified=False,
+            )
+            row.pop("old_process_may_be_running", None)
+            row.pop("runtime_id", None)
+            self.tasks.save(row)
+            self.pending.append(row["task_id"])
+        if self._scheduler is not None:
+            self.dispatch_ready()
+        return self.tasks.load(row["task_id"])
+
+    def dispatch_ready(self, *, background=True):
+        with self.lock:
+            runtime = self.admission.runtime
+            if self.closed or self.queue_paused or runtime.closing.is_set():
+                return
+            stop = self.tasks.root / "state" / "stop.flag"
+            stopped = stop.exists() or stop.is_symlink()
+            for pending_id in tuple(self.pending):
+                task_stop = self.tasks.stop_path(pending_id)
+                if task_stop.exists() or task_stop.is_symlink():
+                    stopped_row = self.tasks.load(pending_id)
+                    stopped_row.update(
+                        status="cancelled",
+                        stop_requested=True,
+                        local_exit_verified=True,
+                    )
+                    self.tasks.save(stopped_row)
+                    self.pending.remove(pending_id)
+            while self.pending:
+                task_id = self.pending[0]
+                row = self.tasks.load(task_id)
+                if row["status"] != "queued":
+                    self.pending.popleft()
+                    continue
+                if stopped and row.get("recovery_requested") is not True:
+                    row = next(
+                        (
+                            saved
+                            for key in self.pending
+                            if (saved := self.tasks.load(key)).get("recovery_requested")
+                            is True
+                        ),
+                        None,
+                    )
+                    if row is None:
+                        return
+                    task_id = row["task_id"]
+                inspection = self.admission.inspect(row)
+                if not inspection["can_admit"]:
+                    # Only explicit recovery may bypass FIFO to reclaim its
+                    # own unresolved remote occupancy and unblock the queue.
+                    recoverable = [
+                        self.tasks.load(key) for key in list(self.pending)[1:]
+                    ]
+                    row = next(
+                        (
+                            item
+                            for item in recoverable
+                            if item["status"] == "queued"
+                            and item.get("recovery_requested") is True
+                            and inspection["platform"]["by_task"].get(
+                                item["task_id"], 0
+                            )
+                            and self.admission.inspect(item)["can_admit"]
+                        ),
+                        None,
+                    )
+                    if row is None:
+                        return
+                    task_id = row["task_id"]
+                try:
+                    self.configuration.verify(self.tasks.workspace(task_id), row)
+                    binding = self.admission.reserve(row)
+                    if binding is None:
+                        return
+                except SlotAdmissionError:
+                    return
+                try:
+                    manifest, _, lease = self.tasks.launch_paths(
+                        task_id, row["launch_id"]
+                    )
+                    with SingleWriterLock(lease):
+                        saved = json.loads(manifest.read_text(encoding="utf-8"))
+                        if saved.get("status") != "queued":
+                            raise ValueError("task launch is no longer queued")
+                        row.update(status="running", runtime_id=binding.runtime_id)
+                        self.tasks.save(row)
+                        atomic_write_json(
+                            manifest,
+                            {
+                                **saved,
+                                "status": "running",
+                                "runtime_id": binding.runtime_id,
+                            },
+                        )
+                    self.pending.remove(task_id)
+                    spec = LaunchSpec(
+                        binding,
+                        row["active_workflow"],
+                        tuple(row["active_args"]),
+                        json.dumps(row.get("models")),
+                        row.get("attached") is True,
+                    )
+                    if background:
+                        thread = Thread(
+                            target=self._run,
+                            args=(spec,),
+                            name="research-" + task_id[:8],
+                            daemon=True,
+                        )
+                        self.threads[task_id] = thread
+                        thread.start()
+                    else:
+                        self._run(spec)
+                except BaseException:
+                    self.threads.pop(task_id, None)
+                    self.admission.retire(task_id)
+                    if task_id in self.pending:
+                        self.pending.remove(task_id)
+                    latest = self.tasks.load(task_id)
+                    latest["status"] = "execution_unknown"
+                    self.tasks.save(latest)
+                    raise
+
+    def _run(self, spec):
+        task_id = spec.binding.task_id
+        try:
+            self.launcher.run(spec)
+        finally:
+            with self.lock:
+                try:
+                    self.threads.pop(task_id, None)
+                    self.reconcile_exit(self.tasks.load(task_id))
+                finally:
+                    self.admission.retire(task_id)
+
+    def reconcile_exit(self, row, *, lease_held=False):
+        task_id = row["task_id"]
+        if (
+            row["status"] not in {"running", "recovering", "execution_unknown"}
+            or task_id in self.threads
+        ):
+            return row
+        _, receipt, lease = self.tasks.launch_paths(task_id, row["launch_id"])
+        try:
+            evidence = read_receipt(receipt, row["launch_id"])
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            evidence = None
+            row["receipt_error"] = type(exc).__name__
+        row["local_exit_verified"] = False
+        if evidence and evidence["status"] == "exited":
+            row["outcome"] = evidence["outcome"]
+            row["status"] = "exited"
+            row["local_exit_verified"] = True
+        else:
+            row["status"] = "execution_unknown"
+            if not lease_held:
+                try:
+                    with SingleWriterLock(lease):
+                        row.pop("old_process_may_be_running", None)
+                except WriterLockError:
+                    row["old_process_may_be_running"] = True
+            else:
+                row.pop("old_process_may_be_running", None)
+        self.tasks.save(row)
+        return row
+
+    def resume_queue(self):
+        with self.lock:
+            self.queue_paused = False
+        self.dispatch_ready()
+        return {"queue_paused": self.queue_paused}
+
+    def request_stop(self, task_id):
+        with self.lock:
+            row = self.tasks.load(task_id)
+            if row["status"] not in {
+                "queued",
+                "running",
+                "recovering",
+                "execution_unknown",
+            }:
+                raise ValueError("task has already exited")
+            update_stop_flag(self.tasks.stop_path(task_id), True)
+            row["stop_requested"] = True
+            if task_id in self.pending:
+                self.pending.remove(task_id)
+                row.update(status="cancelled", local_exit_verified=True)
+            self.tasks.save(row)
+            return row
+
+    def resume(self, task_id, target, workflow):
+        return self._resume(
+            task_id,
+            lambda workspace, row: self.recovery.command(
+                workspace, row, target, workflow
+            ),
+        )
+
+    def resume_cli(self, task_id, args, *, attached=False):
+        return self._resume(
+            task_id,
+            lambda workspace, row: self.recovery.cli_command(workspace, row, args),
+            attached=attached,
+        )
+
+    def _resume(self, task_id, plan, *, attached=False):
+        with self.lock:
+            row = self.tasks.load(task_id)
+            if (
+                task_id in self.threads
+                or task_id in self.admission.runtime.allocator.snapshot()["allocations"]
+            ):
+                raise ValueError("task is still executing")
+            workspace = self.tasks.workspace(task_id)
+            manifest, _, lease = self.tasks.launch_paths(task_id, row["launch_id"])
+            with (
+                SingleWriterLock(lease),
+                SingleWriterLock(workspace / "state" / "agent.lock"),
+            ):
+                row = self.reconcile_exit(row, lease_held=True)
+                if row["status"] not in {"exited", "execution_unknown"}:
+                    raise ValueError("task has no recoverable execution generation")
+                command, active_workflow = plan(workspace, row)
+                self.configuration.verify(workspace, row)
+                saved = json.loads(manifest.read_text(encoding="utf-8"))
+                atomic_write_json(manifest, {**saved, "status": "superseded"})
+                update_stop_flag(self.tasks.stop_path(task_id), False)
+            row["recovery_requested"] = True
+            row["attached"] = attached
+            return self.enqueue(row, command, active_workflow)
+
+    def queue_snapshot(self):
+        with self.lock:
+            return {"paused": self.queue_paused, "waiting": tuple(self.pending)}
+
+    def retire_if_idle(self):
+        with self.lock:
+            stopped = (self.tasks.root / "state" / "stop.flag").exists()
+            if self.threads or (self.pending and not self.queue_paused and not stopped):
+                return False
+            self.accepting = False
+            return True
+
+    def restore_operation(self, task_id, *, attached):
+        with self.lock:
+            row = self.tasks.load(task_id)
+            if row["status"] != "queued" or task_id in self.pending:
+                return row
+            manifest, receipt, lease = self.tasks.launch_paths(
+                task_id, row["launch_id"]
+            )
+            with SingleWriterLock(lease):
+                saved = json.loads(manifest.read_text(encoding="utf-8"))
+                if saved.get("status") != "queued" or receipt.exists():
+                    raise ValueError("queued operation already has execution evidence")
+                row["attached"] = attached
+                self.tasks.save(row)
+                self.pending.append(task_id)
+            return row
+
+    def close(self):
+        with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            self.accepting = False
+            self._wake.set()
+            threads = tuple(self.threads.values())
+            for task_id in self.threads:
+                update_stop_flag(self.tasks.stop_path(task_id), True)
+        try:
+            if self._scheduler is not None:
+                self._scheduler.join()
+            for thread in threads:
+                thread.join()
+        finally:
+            if self._lease is not None:
+                self._lease.__exit__(None, None, None)
+                self._lease = None

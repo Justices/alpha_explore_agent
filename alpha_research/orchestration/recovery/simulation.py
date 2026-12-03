@@ -85,7 +85,7 @@ def inspect_simulation_recovery_evidence(orchestrator, task_id, policy):
         research_id = staged.get("research_id")
     if isinstance(research_id, str) and research_id:
         try:
-            ledger = ModelCallLedger(orchestrator.state_root, policy)
+            ledger = ModelCallLedger(orchestrator.execution_workspace(task) / "state", policy)
             path, _ = ledger._paths(research_id)
             if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
                 reasons.append("MODEL_BUDGET_HISTORY_NOT_PROVABLE")

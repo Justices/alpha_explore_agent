@@ -118,7 +118,7 @@ def project_outcome(exit_code, stdout, workflow, root):
 
 
 def run_child(main):
-    """Wrap only a workbench-owned CLI invocation; ordinary CLI is unchanged."""
+    """Validate the process boundary before entering the shared launch lifecycle."""
     launch_id = os.environ.get(LAUNCH_ID_ENV)
     root_value = os.environ.get(LAUNCH_ROOT_ENV)
     if launch_id is None and root_value is None:
@@ -133,36 +133,47 @@ def run_child(main):
     index = args.index("--state-root")
     if index + 1 >= len(args) or expand_path(args[index + 1]).resolve() != root:
         raise ValueError("workbench child state root mismatch")
-    manifest, receipt, lease = lifecycle_paths(root / "state" / "logs" / "workbench", launch_id)
-    with SingleWriterLock(lease):
-        saved = json.loads(manifest.read_text(encoding="utf-8"))
-        if (saved.get("launch_id") != launch_id
-                or saved.get("lifecycle_protocol") != PROTOCOL
-                or saved.get("status") not in ("starting", "running")
-                or receipt.exists() or not isinstance(saved.get("workflow"), str)):
-            raise ValueError("workbench child launch not admitted or already used")
-        row = {"protocol": PROTOCOL, "launch_id": launch_id,
-               "pid": os.getpid(), "started_at": now(), "status": "running"}
-        write_sealed_json(receipt, row)
-        # Descendants are not independent workbench launches.
-        os.environ.pop(LAUNCH_ID_ENV, None)
-        os.environ.pop(LAUNCH_ROOT_ENV, None)
-        output = io.StringIO()
-        # Abnormal termination leaves a running receipt, never a fabricated exit.
-        with redirect_stdout(output):
-            code = main()
-        if type(code) is not int:
-            raise ValueError("CLI did not return an exit code")
-        stdout = output.getvalue()
-        outcome = project_outcome(code, stdout, saved["workflow"], root)
-        write_sealed_json(receipt, {
-            **row, "status": "exited", "finished_at": now(),
-            "exit_code": code, "outcome": outcome,
-        })
-    try:
-        sys.stdout.write(stdout)
-        sys.stdout.flush()
-    except BrokenPipeError:
-        # Parent is gone, but local result evidence is durable.
-        pass
-    return code
+    # Descendants are not independent launches.
+    os.environ.pop(LAUNCH_ID_ENV, None)
+    os.environ.pop(LAUNCH_ROOT_ENV, None)
+    return LaunchExecution(root, launch_id).run(main)
+
+
+class LaunchExecution:
+    """Own one local execution lease and publish a sealed terminal receipt."""
+    def __init__(self, root, launch_id):
+        self.root = Path(root).resolve()
+        self.launch_id = launch_id
+
+    def run(self, main):
+        root, launch_id = self.root, self.launch_id
+        manifest, receipt, lease = lifecycle_paths(root / "state" / "logs" / "workbench", launch_id)
+        with SingleWriterLock(lease):
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+            if (saved.get("launch_id") != launch_id
+                    or saved.get("lifecycle_protocol") != PROTOCOL
+                    or saved.get("status") not in ("starting", "running")
+                    or receipt.exists() or not isinstance(saved.get("workflow"), str)):
+                raise ValueError("workbench child launch not admitted or already used")
+            row = {"protocol": PROTOCOL, "launch_id": launch_id,
+                   "pid": os.getpid(), "started_at": now(), "status": "running"}
+            write_sealed_json(receipt, row)
+            output = io.StringIO()
+            # Abnormal termination leaves a running receipt, never a fabricated exit.
+            with redirect_stdout(output):
+                code = main()
+            if type(code) is not int:
+                raise ValueError("CLI did not return an exit code")
+            stdout = output.getvalue()
+            outcome = project_outcome(code, stdout, saved["workflow"], root)
+            write_sealed_json(receipt, {
+                **row, "status": "exited", "finished_at": now(),
+                "exit_code": code, "outcome": outcome,
+            })
+        try:
+            sys.stdout.write(stdout)
+            sys.stdout.flush()
+        except BrokenPipeError:
+            # Parent is gone, but local result evidence is durable.
+            pass
+        return code

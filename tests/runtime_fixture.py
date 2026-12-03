@@ -2,6 +2,8 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
 
 from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
 from alpha_research.integrations.brain.runtime.bindings import TaskCapacityBinding
@@ -48,3 +50,21 @@ class RuntimeFixture:
 
 def query_resources(runtime):
     return SimpleNamespace(runtime=runtime, close=runtime.close)
+
+
+@contextmanager
+def admitted_cli_runtime():
+    """Supply only local account resources to the existing CLI execution cases."""
+    @contextmanager
+    def service(root, *, credentials=None):
+        account = BrainAccountRuntime(Path(root) / "state",
+            client=Mock(catalog_account="fixture-account"), snapshot_root=Path(root) / "knowledge")
+        try:
+            yield SimpleNamespace(account=account, attach_task_control=lambda control: None)
+        finally:
+            account.close()
+
+    with patch("alpha_research.application.standalone.running_service", service), patch(
+            "alpha_research.application.task_configuration.inspect_live_model_roles",
+            return_value={"status": "READY_LOCAL", "profile_sha256": "fixture-profile", "roles": {}}):
+        yield

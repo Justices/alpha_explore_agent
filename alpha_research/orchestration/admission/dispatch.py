@@ -70,7 +70,7 @@ def inspect_simulation_dispatch_gate(orchestrator, task_id, policy):
         try:
             # The ordinary status() takes a writer lock and updates its
             # metadata file. Audit must remain genuinely read-only.
-            ledger = ModelCallLedger(root, policy)
+            ledger = ModelCallLedger(orchestrator.execution_workspace(task) / "state", policy)
             record_path, _ = ledger._paths(research_id)
             history_present = record_path.is_file() and not record_path.is_symlink()
             if not history_present:

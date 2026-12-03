@@ -156,6 +156,8 @@ def recover_saved_pilot(root, task_id, call_id, config):
         root, adapter=SavedPilotProjection(root, config), config=config
     )
     task = runner.load(task_id)
+    workspace = runner.execution_workspace(task)
+    runner.adapter = SavedPilotProjection(workspace, config)
     if (
         task["workflow"] != "regular"
         or (task["checkpoints"].get("validate") or {}).get("mode")
@@ -185,8 +187,8 @@ def recover_saved_pilot(root, task_id, call_id, config):
             "saved Pilot execution identity differs from current configuration"
         )
     if task["steps"]["execute"] != "DONE":
-        evidence = SavedPilotEvidence(root, task, config, call_id)
-        RecoveryCoordinator(root).recover_task(
+        evidence = SavedPilotEvidence(workspace, task, config, call_id)
+        RecoveryCoordinator(workspace).recover_task(
             runner,
             task_id,
             gateway=None,

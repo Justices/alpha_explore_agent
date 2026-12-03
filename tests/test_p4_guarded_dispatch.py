@@ -230,7 +230,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         self.assertFalse(status["automatic_retry_allowed"])
         self.assertIn("TRUSTED_LIVE_GRANT_CONSUMER_NOT_IMPLEMENTED",
                       status["blockers"])
-        self.assertFalse((self.root / "logs" / "model_budget").exists(),
+        self.assertFalse((self.root / "state" / "logs" / "model_budget").exists(),
                          "read-only audit must not create budget lock files")
 
     def test_missing_model_budget_history_is_explicitly_not_provable(self):
@@ -313,7 +313,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
     def test_p4_7_unresolved_model_attempt_is_visible_and_blocks(self):
         from alpha_research.agents.governance import ModelCallLedger
         research_id = self._bind_domain_research_for_audit()
-        ModelCallLedger(self.root, self.policy).reserve(
+        ModelCallLedger(self.root / "state", self.policy).reserve(
             research_id, "test-inflight-model-attempt",
             task="offline-audit", role="research_lead",
             backend="registry:deepseek", backend_sha256="a" * 64)
@@ -335,7 +335,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
     def test_p4_7_unknown_token_usage_is_not_treated_as_free(self):
         from alpha_research.agents.governance import ModelCallLedger
         research_id = self._bind_domain_research_for_audit()
-        ledger = ModelCallLedger(self.root, self.policy)
+        ledger = ModelCallLedger(self.root / "state", self.policy)
         ledger.reserve(
             research_id, "completed-unknown-tokens",
             task="offline-audit", role="research_lead",

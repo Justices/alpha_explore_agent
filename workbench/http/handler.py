@@ -19,8 +19,8 @@ from alpha_research.state.launch_lifecycle import (
     lifecycle_paths, read_receipt,
 )
 
-from workbench.platform.models import checked_selection, listed_models
-from workbench.process.child import StatusReadError
+from alpha_research.application.task_configuration import checked_selection, listed_models
+from alpha_research.integrations.process.transport import StatusReadError
 from workbench.api.requests import (
     read_status, research_arguments, plan_arguments,
 )
@@ -28,7 +28,7 @@ from workbench.persistence.records import (
     load_workbench_records, save_workbench_records, workbench_revision,
     WorkbenchRecordConflict,
 )
-from workbench.persistence.launches import (
+from alpha_research.orchestration.tasks.launch_evidence import (
     recent_progress, read_launch_history,
 )
 
@@ -41,7 +41,7 @@ SESSION_SECONDS = 86400
 from workbench.application.launches import WorkbenchLaunchService
 from workbench.application.actions import research_action
 
-def handler_for(agent_args, port, *, credentials_from_config=False, parallel_runtime=None, monotonic_fn=None):
+def handler_for(agent_args, port, *, credentials_from_config=False, runtime_transport=None, monotonic_fn=None):
     monotonic_fn = monotonic if monotonic_fn is None else monotonic_fn
     origin = f"http://127.0.0.1:{port}"
     session_lock = Lock()
@@ -51,10 +51,14 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
     log_dir = root / "state" / "logs" / "workbench"
     parallel = None
     catalog = None
+    parallel_runtime = runtime_transport.account if runtime_transport is not None else None
     if parallel_runtime is not None:
-        from workbench.tasks.manager import ResearchTaskManager
+        from alpha_research.application.task_composition import build_task_application
         from workbench.platform.catalog import PlatformCatalog
-        parallel = ResearchTaskManager(root, agent_args, parallel_runtime, PROJECT)
+        parallel = build_task_application(root, agent_args, parallel_runtime, PROJECT)
+        parallel.supervisor.open()
+        from alpha_research.application.task_control import TaskControlEndpoint
+        runtime_transport.attach_task_control(TaskControlEndpoint(parallel))
         catalog = PlatformCatalog(parallel_runtime)
         try:
             catalog.settings()
@@ -170,7 +174,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                         raise ValueError("目录拉取参数无效")
                     # Canonical snapshot paths are referenced by running cases.
                     # Do not replace them while any managed reservation is held.
-                    with parallel.lock:
+                    with parallel.supervisor.lock:
                         if parallel_runtime.allocator.snapshot()["reserved"]:
                             self.respond_json(409, {"error": "存在运行中研究，暂不能刷新研究快照"})
                             return
@@ -193,11 +197,11 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                         raise ValueError("并行任务模式未启用")
                     action, task_id = request.get("action"), request.get("task_id")
                     if action == "resume-queue" and set(request) == {"action"}:
-                        result = parallel.resume_queue()
+                        result = parallel.supervisor.resume_queue()
                     elif action == "stop" and set(request) == {"action", "task_id"}:
                         result = parallel.stop(task_id)
                     elif action == "recover" and set(request) == {"action", "task_id", "workflow", "target"}:
-                        result = parallel.recover(task_id, request["target"], request["workflow"])
+                        result = parallel.resume(task_id, request["target"], request["workflow"])
                     else:
                         raise ValueError("并行任务操作无效")
                     self.respond_json(202, result)
@@ -287,13 +291,13 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                                                   params.get("universe") or None,
                                                   params.get("category") or None)
                     else:
-                        from alpha_research.integrations.brain.scheduler import effective_capacity
+                        from alpha_research.orchestration.tasks.capacity import effective_capacity
                         allocation = parallel_runtime.allocator.snapshot()
                         platform = parallel_runtime.capacity_snapshot()
                         result = {"limit": allocation["limit"], "reserved": allocation["reserved"],
                                   "allocations": allocation["allocations"], "pending": platform["pending"],
                                   "available": effective_capacity(allocation["allocations"], platform),
-                                  "queue_paused": parallel.queue_paused, "waiting": len(parallel.pending)}
+                                  "queue_paused": parallel.supervisor.queue_snapshot()["paused"], "waiting": len(parallel.supervisor.queue_snapshot()["waiting"])}
                     self.respond_json(200, result)
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})
@@ -311,7 +315,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
                     _, _, _, task_id, action = self.path.split("/")
                     if parallel is None or action not in {"status", "events"}:
                         raise ValueError("任务接口不可用")
-                    result = parallel.status(task_id) if action == "status" else {"events": parallel.events(task_id)}
+                    result = parallel.query(task_id) if action == "status" else {"events": parallel.events(task_id)}
                     self.respond_json(200, result)
                 except StatusReadError as exc:
                     self.respond_json(503, {"error": str(exc)})

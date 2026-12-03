@@ -24,7 +24,7 @@ def resolve_stop_flag(root, identity):
 def validate_entry_guards(args, root, identity):
     # A mock workspace is permanently excluded from every existing live
     # workflow entrypoint; the marker is not a dispatch authorization.
-    if identity and args.command in LIVE_COMMANDS:
+    if identity and args.command in LIVE_COMMANDS and os.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"):
         shared, task_id = identity
         expected = {
             "ALPHA_RESEARCH_TASK_ID": task_id,
@@ -33,7 +33,7 @@ def validate_entry_guards(args, root, identity):
         }
         if (any(os.environ.get(key) != value for key, value in expected.items())
                 or not os.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID")):
-            print("managed research task requires workbench admission; no private driver fallback",
+            print("managed research task has a conflicting admission binding",
                   file=sys.stderr)
             return 2
     if args.command in LIVE_COMMANDS and (
@@ -57,7 +57,7 @@ def validate_entry_guards(args, root, identity):
             return 2
         try:
             from alpha_research.orchestration.execution.pilot import _assert_single_regular
-            _assert_single_regular(MainOrchestrator(root).load(args.task_id))
+            _assert_single_regular(MainOrchestrator(identity[0] if identity else root).load(args.task_id))
         except (OSError, ValueError, TypeError, KeyError) as exc:
             print(f"local pilot preflight blocked: {exc}", file=sys.stderr)
             return 2

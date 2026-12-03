@@ -3,8 +3,8 @@ import json
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
-from alpha_research.cli_commands.status_queries.campaigns import collect_campaign_state
-from alpha_research.cli_commands.status_queries.records import record_summaries
+from alpha_research.application.queries.research.campaigns import collect_campaign_state
+from alpha_research.application.queries.research.records import record_summaries
 
 
 def build_status_report(args, root, stop_flag, *, candidate_pool_type,

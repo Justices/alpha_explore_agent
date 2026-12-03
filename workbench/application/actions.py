@@ -12,9 +12,9 @@ from alpha_research.state.launch_lifecycle import (
     lifecycle_paths,
 )
 from alpha_research.workflows.regular.campaign import campaign_can_resume
-from workbench.platform.models import checked_selection
-from workbench.platform.recovery import inspect_local_platform_evidence
-from workbench.persistence.launches import (
+from alpha_research.application.task_configuration import checked_selection
+from alpha_research.simulation.evidence_scan import inspect_local_platform_evidence
+from alpha_research.orchestration.tasks.launch_evidence import (
     launch_manifest_path, write_launch_manifest,
     restore_launch_state, recovery_intent_path,
 )

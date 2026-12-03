@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
+from tests.runtime_fixture import admitted_cli_runtime
 
 ROOT = Path(__file__).parent.parent
 
@@ -28,9 +29,9 @@ class TestCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / "config.json"
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
-            with patch.object(entry, "build_model_runtime") as build, patch.object(entry, "Gateway"), \
+            with admitted_cli_runtime(), patch.object(entry, "build_model_runtime") as build, patch.object(entry, "Gateway"), \
                     patch("alpha_research.application.composition.build_regular_batch_runner") as regular, \
-                    patch("alpha_research.orchestration.execution.dispatch.dispatch", return_value={}) as dispatch, \
+                    patch("alpha_research.orchestration.execution.dispatch.dispatch", return_value={"status": "COMPLETED"}) as dispatch, \
                     patch.dict(os.environ), redirect_stdout(StringIO()):
                 code = entry.main(["--state-root", temp, "--config", str(config),
                                    "--lead", "deepseek", "--executor", "deepseek",
@@ -46,7 +47,7 @@ class TestCli(unittest.TestCase):
             config = Path(temp) / "config.json"
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
             output = StringIO()
-            with patch.object(entry, "build_model_runtime"), patch.object(entry, "Gateway"), \
+            with admitted_cli_runtime(), patch.object(entry, "build_model_runtime"), patch.object(entry, "Gateway"), \
                     patch("alpha_research.application.composition.build_regular_batch_runner") as agent, patch.dict(os.environ), \
                     redirect_stdout(output):
                 agent.return_value.execute.return_value = {
@@ -159,7 +160,7 @@ class TestCli(unittest.TestCase):
         sys.path.insert(0, str(ROOT))
         from alpha_research import cli as entry
         with tempfile.TemporaryDirectory() as temp:
-            with patch.object(entry, "SingleWriterLock") as lock, \
+            with patch("alpha_research.cli_commands.control_state.SingleWriterLock") as lock, \
                     redirect_stdout(StringIO()):
                 result = entry.main(["--state-root", temp, "rebuild-pools"])
             self.assertEqual(result, 0)
