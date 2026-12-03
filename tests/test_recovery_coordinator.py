@@ -463,18 +463,12 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         (batch / "prereg.json").write_text('{"variants":[]}', encoding="utf-8")
         (batch / "simulation_intent.json").write_text(
             json.dumps(
-                {
-                    "status": status,
-                    "expressions": ["rank(x)"],
-                    "settings": {"region": "GLB"},
-                    "runner": {
+                {"status": status, "request": {"variants": [{"expression": expression} for expression in ["rank(x)"]], "dataset_id": "analyst69", "label": "production"}, "settings": {"region": "GLB"}, "metadata": {"runner": {
                         "case_key": "case",
                         "run_id": "run",
                         "batch_id": "batch-001",
                         "label": "production",
-                    },
-                    "prereg_sha256": "a" * 64,
-                }
+                    }, "prereg_sha256": "a" * 64}}
             ),
             encoding="utf-8",
         )
@@ -715,18 +709,12 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         )
         atomic_write_json(
             batch / "simulation_intent.json",
-            {
-                "status": "POSTING",
-                "expressions": ["rank(x)"],
-                "settings": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
-                "runner": {
+            {"status": "POSTING", "request": {"variants": [{"expression": expression} for expression in ["rank(x)"]], "dataset_id": "analyst69", "label": "production"}, "settings": {"region": "GLB", "delay": 1, "universe": "TOP3000"}, "metadata": {"runner": {
                     "case_key": "case",
                     "run_id": "run",
                     "batch_id": "batch-regular",
                     "label": "production",
-                },
-                "prereg_sha256": "a" * 64,
-            },
+                }, "prereg_sha256": "a" * 64}},
         )
         plan_path = (
             self.root
