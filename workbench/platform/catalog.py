@@ -89,12 +89,12 @@ class PlatformCatalog:
         _, region, delay, universe = key
         scope = SimulationSettings.scope({"region": region, "delay": delay, "universe": universe})
         relative = Path("catalogs", scope["region"], str(scope["delay"]), scope["universe"], "datasets.json")
-        path = runtime.snapshot_path(relative)
+        path = runtime.snapshots.path_for(relative)
         if not path.is_file() or path.is_symlink():
             return None
         expected = {"region": region, "delay": delay, "universe": universe,
                     "instrument_type": "EQUITY", "source": runtime.transport.client.base_url + "/data-sets"}
-        snapshot, _, _ = runtime.cached(path, expected, "rows")
+        snapshot, _, _ = runtime.snapshots.cached(path, expected, "rows")
         if snapshot is None:
             return None
         observed = snapshot["metadata"]["fetched_at"]
@@ -107,7 +107,7 @@ class PlatformCatalog:
             if self.service.closing.is_set():
                 raise PlatformError("shared runtime closing")
             runtime = self.service.catalog
-            account = runtime.identity.namespace()
+            account = self.service.identity.namespace()
             origin = runtime.transport.client.base_url
             if (not isinstance(account, str) or len(account) != 64
                     or any(ch not in "0123456789abcdef" for ch in account)
@@ -191,7 +191,7 @@ class PlatformCatalog:
         missing = []
         for current in requested:
             def load(runtime, current=current):
-                return runtime.pull("get_datasets",
+                return self.service.catalog_maintenance.pull("get_datasets",
                     {"region": region, "delay": delay, "universe": current})
             rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
             cache_sources.append(cache_status)
@@ -251,9 +251,9 @@ class PlatformCatalog:
             runtime = self.service.catalog
             output = []
             for dataset in dataset_ids:
-                runtime.pull("get_dataset_details", {"dataset_id": dataset})
+                self.service.catalog_maintenance.pull("get_dataset_details", {"dataset_id": dataset})
                 for current in rows[dataset]["universes"]:
-                    fields = runtime.pull("get_datafields", {"region": region,
+                    fields = self.service.catalog_maintenance.pull("get_datafields", {"region": region,
                         "delay": delay, "universe": current, "dataset_id": dataset})
                     output.append({"dataset_id": dataset, "universe": current,
                                    "field_count": len(fields)})
@@ -262,7 +262,7 @@ class PlatformCatalog:
     def pull_operators(self):
         with self.lock:
             runtime = self.service.catalog
-            return {"operator_count": len(runtime.pull("get_operators", {}))}
+            return {"operator_count": len(self.service.catalog_maintenance.pull("get_operators", {}))}
 
     def validate_request(self, workflow, request):
         region = request.get("region")

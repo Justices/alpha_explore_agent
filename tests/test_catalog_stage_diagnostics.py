@@ -46,11 +46,10 @@ class CatalogStageDiagnosticTests(unittest.TestCase):
     def test_live_runtime_failure_marks_pagination_without_network(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            runtime = RuntimeFixture(root / "state", client=DummyClient())
-            runtime.account.snapshot_root = root / "knowledge"
+            runtime = RuntimeFixture(root / "state", client=DummyClient(), snapshot_root=root / "knowledge")
             runtime.bind_case("case", "run")
             with self.assertRaises(PlatformError) as ctx:
-                runtime.dispatch("get_datasets", {
+                runtime.prepare_catalog("get_datasets", {
                     "instrument_type": "EQUITY", "region": "USA",
                     "delay": 1, "universe": "TOP3000"})
             self.assertEqual(catalog_failure_stage(ctx.exception), "CATALOG_REMOTE_PAGINATION")
@@ -61,10 +60,9 @@ class CatalogStageDiagnosticTests(unittest.TestCase):
     def test_full_read_unexpected_platform_error_carries_stage(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            runtime = RuntimeFixture(root / "state", client=DummyClient())
-            runtime.account.snapshot_root = root / "knowledge"
+            runtime = RuntimeFixture(root / "state", client=DummyClient(), snapshot_root=root / "knowledge")
             runtime.bind_case("case", "run")
-            with patch.object(runtime.services.catalog, "cached",
+            with patch.object(runtime.services.catalog.snapshots, "cached",
                               side_effect=TypeError("secret-sentinel")):
                 with self.assertRaises(TypeError) as ctx:
                     runtime.dispatch("get_datasets", {

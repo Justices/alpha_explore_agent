@@ -7,17 +7,14 @@ from alpha_research.simulation.receipts import SimulationReceiptStore
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.sealed import is_sealed_state
-from alpha_research.state.records import validate_record
-from alpha_research.qualification.contracts import UNRESOLVED_STATUSES
 
 
 class OperationEvidenceReader:
-    def __init__(self, binding, *, model_budget, pool, policy_sha256):
+    def __init__(self, binding, *, model_budget, evaluations):
         self.binding = binding
         self.root = binding.root
         self.model_budget = model_budget
-        self.pool = pool
-        self.policy_sha256 = policy_sha256
+        self.evaluations = evaluations
         self.intents = IntentRepository(self.root)
         self.receipts = SimulationReceiptStore(self.intents)
 
@@ -62,10 +59,8 @@ class OperationEvidenceReader:
                         / (call["call_id"] + ".record.json"),
                         "model",
                     )
-        for path in (self.root / "state/research_v1_1/candidate").glob("*.json"):
-            row = read_strict_object(path, "Candidate evaluation")
-            if self.binding.includes_record(row):
-                yield path, "evaluation"
+        for path in self.evaluations.references(self.binding):
+            yield path, "evaluation"
 
     def settlement(self, reference, kind):
         path = self.resolve(reference)
@@ -130,31 +125,7 @@ class OperationEvidenceReader:
             ):
                 raise ValueError("model response usage differs from the recorded call")
         elif kind == "evaluation":
-            validate_record("candidate", row)
-            if row.get("status") == "EVALUATION_PENDING":
-                return None
-            companion = read_strict_object(
-                self.resolve(path.parent.parent / "preferred" / path.name),
-                "Preferred evaluation",
-            )
-            validate_record("preferred", companion)
-            if any(
-                row.get(key) != companion.get(key)
-                for key in (
-                    "candidate_id",
-                    "alpha_id",
-                    "workflow",
-                    "candidate_ref",
-                    "source_ref",
-                    "evidence_sha256",
-                    "policy_sha256",
-                )
-            ):
-                return None
-            if row.get("preferred_status") != companion["status"]:
-                return None
-            if not self.pool.publication_verified(self.policy_sha256):
-                return None
+            return self.evaluations.settlement(path)
         else:
             raise ValueError("unsupported operation evidence")
         return fingerprint_json(row)
@@ -163,16 +134,4 @@ class OperationEvidenceReader:
         """A published assessment can still contain explicitly unresolved gates."""
         if kind != "evaluation":
             return False
-        row = read_strict_object(self.resolve(reference), "Candidate evaluation")
-        validate_record("candidate", row)
-        companion = read_strict_object(
-            self.resolve(self.pool.store.path_for("preferred", row["candidate_id"])),
-            "Preferred evaluation",
-        )
-        validate_record("preferred", companion)
-        return (
-            bool(row.get("pending"))
-            or row["status"] in UNRESOLVED_STATUSES
-            or bool(companion.get("pending"))
-            or companion["status"] in UNRESOLVED_STATUSES
-        )
+        return self.evaluations.research_pending(self.resolve(reference))

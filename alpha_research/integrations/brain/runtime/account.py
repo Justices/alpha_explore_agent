@@ -14,6 +14,9 @@ from alpha_research.integrations.brain.runtime.bindings import (
 )
 from alpha_research.integrations.brain.runtime.capacity import TaskSimulationCapacity
 from alpha_research.integrations.brain.runtime.catalog import CatalogReader
+from alpha_research.integrations.brain.runtime.catalog_snapshots import CatalogSnapshotRepository
+from alpha_research.integrations.brain.runtime.catalog_maintenance import CatalogMaintenanceService
+from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
 from alpha_research.integrations.brain.runtime.collector import SimulationCollector
 from alpha_research.integrations.brain.runtime.history import SimulationHistory
 from alpha_research.integrations.brain.runtime.identity import AccountIdentity
@@ -48,13 +51,16 @@ class BrainAccountRuntime:
             ledger=self.ledger,
             shared_state=self.state_root,
         )
+        self.snapshots = CatalogSnapshotRepository(self.snapshot_root, self.identity)
         self.catalog = CatalogReader(
             transport=self.transport,
-            identity=self.identity,
+            snapshots=self.snapshots,
             workspace=CaseWorkspace(self.state_root, self.snapshot_root, None),
-            snapshot_root=self.snapshot_root,
         )
         self.allocator = SlotAllocator(8)
+        self.catalog_maintenance = CatalogMaintenanceService(
+            transport=self.transport, snapshots=self.snapshots,
+            allocator=self.allocator, occupancy=self.capacity_snapshot)
         self.executor = ThreadPoolExecutor(
             max_workers=8, thread_name_prefix="brain-account"
         )
@@ -104,10 +110,8 @@ class BrainAccountRuntime:
                 workspace = CaseWorkspace(binding.state_root, self.snapshot_root, case)
                 catalog = CatalogReader(
                     transport=self.transport,
-                    identity=self.identity,
                     workspace=workspace,
-                    snapshot_root=self.snapshot_root,
-                    manual_catalog_only=binding.manual_catalog_only,
+                    snapshots=self.snapshots,
                 )
                 collector = SimulationCollector(
                     transport=self.transport,
@@ -120,7 +124,8 @@ class BrainAccountRuntime:
                     transport=self.transport,
                     workspace=workspace,
                     identity=self.identity,
-                    catalog=catalog,
+                    admission=SimulationAdmission(catalog=catalog, workspace=workspace,
+                        snapshots=self.snapshots, origin=self.transport.client.base_url),
                     history=self.history,
                     collector=collector,
                     jobs=jobs,

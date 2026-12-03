@@ -1,9 +1,8 @@
+from alpha_research.knowledge.history import ResearchHistoryReader
+from alpha_research.knowledge.common import KnowledgeError
 """Regression tests for source-bound optimization feedback."""
 import unittest
 
-from alpha_research.workflows.optimization.contracts import (
-    OptimizationError, _prior_optimization_findings,
-)
 
 
 class FakeRecordStore:
@@ -43,8 +42,7 @@ class OptimizationFeedbackTests(unittest.TestCase):
             "source_alpha_id": "ALPHA-2",
             "source_properties_sha256": "a" * 64,
         })
-        findings = _prior_optimization_findings(
-            FakeRecordStore(rows), {
+        findings = ResearchHistoryReader(FakeRecordStore(rows)).optimization_findings({
                 "alpha_id": "ALPHA-1",
                 "source_properties_sha256": "a" * 64,
             }, limit=3)
@@ -53,8 +51,8 @@ class OptimizationFeedbackTests(unittest.TestCase):
         self.assertNotIn("must not leak", repr(findings))
 
     def test_feedback_requires_verified_source_identity(self):
-        with self.assertRaises(OptimizationError):
-            _prior_optimization_findings(FakeRecordStore([]), {
+        with self.assertRaises(KnowledgeError):
+            ResearchHistoryReader(FakeRecordStore([])).optimization_findings({
                 "alpha_id": "ALPHA-1",
             })
 

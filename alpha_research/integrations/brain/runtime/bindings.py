@@ -12,7 +12,6 @@ class TaskCapacityBinding:
     task_id: str | None
     launch_id: str | None
     runtime_id: str
-    manual_catalog_only: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, "state_root", Path(self.state_root).resolve())

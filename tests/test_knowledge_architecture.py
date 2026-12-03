@@ -9,9 +9,9 @@ class KnowledgeArchitectureTests(unittest.TestCase):
 
     def test_knowledge_service_is_a_composition_root(self):
         package = self.root / "knowledge"
-        source = (package / "__init__.py").read_text(encoding="utf-8")
-        self.assertLessEqual(len(source.splitlines()), 70)
-        self.assertIn("class KnowledgeService(", source)
+        source = (self.root / "application" / "knowledge_composition.py").read_text(encoding="utf-8")
+        self.assertLessEqual(len(source.splitlines()), 90)
+        self.assertIn("class KnowledgeComposition:", source)
         self.assertFalse((self.root / "knowledge.py").exists())
 
     def test_knowledge_capabilities_are_separated(self):

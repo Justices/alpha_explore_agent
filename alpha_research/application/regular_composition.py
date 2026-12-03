@@ -15,7 +15,7 @@ from alpha_research.state.store import (
     StopSignals,
 )
 from alpha_research.workflows.regular.case_repository import CaseRepository
-from alpha_research.knowledge import KnowledgeService
+from alpha_research.application.knowledge_composition import KnowledgeComposition
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.agents.reasoner import ResearchReasoner
@@ -70,7 +70,8 @@ def build_regular_batch_runner(
         if stop_flag
         else None
     )
-    knowledge = KnowledgeService(state_root, runs_root, config)
+    knowledge_graph = KnowledgeComposition(state_root, runs_root, config)
+    knowledge = knowledge_graph.research()
     recorder = build_model_invocations(
         model,
         state_root,
@@ -89,12 +90,12 @@ def build_regular_batch_runner(
     decisions = ResearchReasoner(
         knowledge,
         recorder,
-        state_root,
+        knowledge_graph.packs,
     )
     attribution = AttributionService(
-        runs_root=runs_root, decisions=decisions, remedies=knowledge.remedies
+        runs_root=runs_root, decisions=decisions, remedies=knowledge_graph.remedies
     )
-    case_evidence = CaseEvidenceStore(runs_root, knowledge)
+    case_evidence = CaseEvidenceStore(runs_root, knowledge_graph.remedies)
     receipts = ReceiptVerifier(
         gateway=gateway,
         config=config,
@@ -123,7 +124,7 @@ def build_regular_batch_runner(
     )
     diagnosis = FailureDiagnosisService(
         config=config,
-        remedies=knowledge.remedies,
+        remedies=knowledge_graph.remedies,
         decisions=decisions,
         attribution=attribution,
     )

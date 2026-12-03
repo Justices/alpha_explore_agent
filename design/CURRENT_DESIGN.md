@@ -190,7 +190,7 @@ Region / Delay / Universe 平台设置在工作台初始化时预加载；七天
 | 算子 | 单独手动 POST |
 | 回测状态 | 实时，不属于静态目录 |
 
-POST /api/catalog/pull 负责明确授权的目录维护。拉取写入 canonical research snapshots 与适用工作台缓存，保留账号、范围、完整性及 UTC 拉取时间；失败不替换该项有效文件。已有研究快照七天内可复用，读取不续期。研究使用 canonical 快照，旧版工作台专属缓存只能展示，不能替代研究快照；缺少 canonical 快照必须显式拉取。运行中研究持有 canonical 快照引用，存在活动预留时拒绝手动刷新，防止覆盖研究证据。工作台管理的研究 Runtime 对 Dataset、字段、算子和 Dataset Detail 实施仅本地读取；缺失/过期提示手动拉取，不以研究启动作为隐式目录更新授权。传统 CLI 与明确授权的只读平台审计保留原契约；实际回测、Alpha 状态与资格审计仍使用对应实时接口。
+POST /api/catalog/pull 负责明确授权的目录维护。拉取写入 canonical research snapshots 与适用工作台缓存，保留账号、范围、完整性及 UTC 拉取时间；失败不替换该项有效文件。已有研究快照七天内可复用，读取不续期。研究使用 canonical 快照，工作台选项缓存只能展示，不能替代研究快照；缺少 canonical 快照必须显式拉取。运行中研究持有 canonical 快照引用，存在活动预留时拒绝手动刷新，防止覆盖研究证据。所有研究 Runtime 对 Dataset、字段、算子和 Dataset Detail 实施仅本地读取；缺失/过期提示手动拉取，不以研究启动作为隐式目录更新授权。明确的只读平台探测通过独立读接口；实际回测、Alpha 状态与资格审计仍使用对应实时接口。
 
 ## 7. 模型角色和调用契约
 
@@ -468,7 +468,7 @@ QualificationService 组合 AlphaAuditReader、CorrelationCoordinator、Candidat
 
 AttributionService 读取已保存结果形成 AttributionReport；模型归因只能解释证据和提出后续假设，不能修改确定性失败或把未决结果改成 Candidate。PairwiseConflictDecision 保存用户裁决；缺少裁决不能由对象内部选优绕过。
 
-KnowledgeService 组合 RuleCatalog、EvidenceRetriever 和 KnowledgePackRepository，按工作流与锁定范围提供知识包；原始 Dataset/字段/算子快照继续保存在 checkout 共享 knowledge。缺少平台证据返回明确缺口，禁止静态默认替代。
+KnowledgeComposition 装配 RuleCatalog、EvidenceRetriever 和 KnowledgePackRepository；KnowledgeService 按工作流与锁定范围构建知识包，ResearchReasoner 与原生提案服务通过同一 KnowledgePackRepository 固定引用；原始 Dataset/字段/算子快照继续保存在 checkout 共享 knowledge。缺少平台证据返回明确缺口，禁止静态默认替代。
 
 Repository 以持久化聚合为边界：CampaignRepository、RunRepository（Super/Optimization 类型化记录）、BatchRepository、IntentRepository、EvaluationRepository、DecisionJournal、CatalogSnapshotRepository。避免为每个小值对象创建 Repository，也不暴露 `put(any_dict)` 给所有服务。
 
@@ -590,7 +590,7 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 | EvaluationPublisher | EvaluationRepository、PoolIndexRepository | `publish(Evaluation) → EvaluationRefs`；`reconcile(EvaluationId) → PublicationState`：只能使用相同 evidence/policy 摘要完成中断发布，不能发布旧成功到当前索引 |
 | QueryService (`application/queries/service.py`) | 各 Repository 的只读视图 | `get_task/get_campaign/list_evaluations/get_capacity` 返回快照时间、完整性与错误；不得为查询修复状态、刷新目录或启动进程 |
 
-`KnowledgeService` 的公共行为固定为 `build_pack(DecisionTask, ScopeSnapshot, EvidenceRefs) → KnowledgePack`；`RuleCatalog` 仅加载当前项目规则，`EvidenceRetriever` 只按精确历史范围检索；`CatalogMaintenanceService.pull(Scope, RefreshRequest)` 是独立显式用例，在活动预留期间拒绝覆盖 canonical 快照。服务不因缓存 miss 自动调用远端目录。
+`KnowledgeService` 的公共行为固定为 `build_pack(task, context) → KnowledgePack`，其中 context 明确携带锁定 scope 与证据引用；`RuleCatalog` 仅加载当前项目规则，`EvidenceRetriever` 只按精确历史范围检索；`CatalogMaintenanceService.pull(Scope, RefreshRequest)` 是独立显式用例，在活动预留期间拒绝覆盖 canonical 快照。服务不因缓存 miss 自动调用远端目录。
 
 `ResearchWorkflow` 只有 execute/resume，不要求三个工作流有相同内部阶段。`ExecutionLauncher` 有 `start(LaunchSpec) → LaunchHandle`、`inspect(handle) → ProcessEvidence`，实现为 SubprocessLauncher 和 InProcessLauncher：独立 CLI 使用后者，仍经同一个 Supervisor/Runtime 准入；不再创建无配额的私有 Runtime。模型只读规划仍走独立 Query/Planning 装配。
 
@@ -766,7 +766,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | agents/router/configuration/registry、model/client/providers | RoleRouter、ProviderRegistry、ProviderResponse；具体 Provider 在组合根注册，角色路由不偷偷创建默认 provider |
 | model/journal/sessions/replay/evidence、agents/governance | InvocationService 的明确依赖；保留严格读取、锁和账本行为，删除可变 last_* 结果旁路 |
 | qualification/service/gates/preferred/publication/pool/comparators | Policy/Coordinator/Publisher/Repository；门槛单一配置；纯计算 gates 函数可由 Policy 调用，不复制一份规则 |
-| knowledge 的规则/检索/笔记/补救 Mixin | KnowledgeService 组合 RuleCatalog、EvidenceRetriever、Note/Remedy repositories；不把整个 config/state_root 散给各服务 |
+| knowledge 的规则/检索/笔记/补救 Mixin | KnowledgeService 组合 RuleCatalog/EvidenceRetriever，KnowledgeAdministration 管理 Note/Remedy repositories；不把整个 config/state_root 散给各服务 |
 | state/store/records/paths/locks/launch_lifecycle | 低层文件能力保留，ResearchRecordStore 不再由领域类自行创建；各 Repository codec 验证当前 schema 与不可变字段 |
 | workbench/tasks/manager、application/launches/actions | TaskSupervisor、ResearchApplication、ExecutionLauncher；单任务/并行采用同一状态拥有者，保留显式配额与凭证策略 |
 | workbench/http/api/platform/process/persistence | 请求与视图适配、CatalogMaintenance/Query、ProcessLauncher 和 Repository 实现；HTTP 不修改 launch/task 字典 |
@@ -822,6 +822,8 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | 离线演练 | MockResearchExecution 通过同一 WorkflowFactory 使用明确 synthetic SessionView，不创建真实准入；mock 模型禁止附着真实在途登记。纯 fixture/transport 留在 Orchestration，演练装配和 OfflineResearchPreparation 位于 Application，PreparationEvidence 独立管理封存记录与只读投影。删除旧分派器和运行时服务袋，没有反向导入 Application。 |
 | 恢复 | RecoveryInspector 只读核验目标与回执；RecoveryJournalRepository 管理恢复记录；RecoveryCoordinator 在独立目标锁下调用固定 Regular/原生恢复服务；IterationRecovery 对账原迭代预算；TaskRecoveryService 仅用验证过的回执对账控制任务。ManualRecoveryDisposition 只记录人工处置。移除全部 Recovery Mixin 与包根转发，Saved Pilot 装配移到 Application。 |
 | 原工作区接续 | WorkspaceBinding 分开任务元数据、固定配置和证据位置；共享目录使用独立执行租约。明确恢复依据原始研究身份、Intent 和平台会话收编；绑定迁移保存前后摘要，拒绝跨研究和多 Task 冲突，不改写原准入请求、预登记、模型响应或平台回执。状态查询不执行迁移。 |
+| Knowledge / 证据 | KnowledgeComposition 只在 Application 装配；KnowledgeService 仅组合规则与限定证据读取，KnowledgeAdministration 管理笔记/补救/有效性。KnowledgePackRepository 是三种工作流知识包的唯一保存者，已有内容摘要冲突拒绝覆盖；ResearchHistoryReader 按 Region/目标或来源摘要限定历史反馈。EvaluationEvidenceReader 通过 EvaluationRepository 核对资格发布，不跨层访问 Pool 的底层存储。 |
+| Catalog | AccountRuntime 共享 CatalogSnapshotRepository；CatalogReader 只读既有账号/范围/七天内快照并保存引用，SimulationAdmission 核对该引用后验证表达式和设置。CatalogMaintenanceService 是唯一远程拉取/快照写入者，其容量租约阻止并发准入，并拒绝活动预留或未决平台占用。Workbench 与独立 CLI 使用同一研究读取契约；不因缓存缺失自动刷新。 |
 | 在途与退出 | InFlightRegistry 登记模型、Simulation、资格发布引用并核对各自 owner 的回执，不拥有容量。Agent 排空连接后再次检查研究证据，保存明确终态，再释放工作区租约。发布完成但资格仍缺证据时保持 Unresolved。 |
 
 原生记录 codec 只映射当前有效存储格式。此前 v1 Optimization branch 未直接保存 run_id、hypothesis、dataset_id：run 由唯一原始 Intent 核验，假设与 Dataset 从摘要相符的原 prereg/report 读取，冲突阻断。首次接续可登记 OptimizationRun，但不会凭空补造来源或改写原始证据。已收编的原生 run 绑定只在证明原 Intent 和新 research_id 属于同一研究后迁移；只有已核验原准入回执的部分写入可以补齐绑定。
@@ -832,7 +834,7 @@ Regular 的原 schema 1 整体字段计划在明确执行/接续时只生成独�
 
 剩余开发与迁移按依赖继续进行：
 
-1. Catalog/Knowledge/EvidenceReader 的限定仓库接口，历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
+1. 历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
 2. 全仓引用、打包、CLI、文档与现有测试引用收口，再形成集中离线验收清单。
 
 当前静态核对覆盖 Python 解析/编译、内部模块和导入符号、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。84 个 CLI 声明与 1252 个现有测试用例保持不变；仅迁移现有调用与夹具，没有新增或运行自动化测试。没有导入执行项目、调用真实模型/BRAIN Simulation、提交 Alpha、部署或合并。运行验收仍需在开发迁移完成后另行取得用户授权；静态通过不代表运行行为已验证。

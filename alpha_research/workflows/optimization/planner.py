@@ -11,7 +11,6 @@ from alpha_research.workflows.optimization.contracts import (
     OptimizationError,
     _fields,
     _digest,
-    _prior_optimization_findings,
 )
 from alpha_research.domain.events import emit_execution_event
 
@@ -35,10 +34,11 @@ class ValidatedOptimizationProposal:
 
 
 class OptimizationPlanner:
-    def __init__(self, *, state_root, records, knowledge, recorder):
+    def __init__(self, *, state_root, history, knowledge, packs, recorder):
         self.state_root = Path(state_root).resolve()
-        self.records = records
+        self.history = history
         self.knowledge = knowledge
+        self.packs = packs
         self.recorder = recorder
 
     def construct(
@@ -67,8 +67,7 @@ class OptimizationPlanner:
         fields, source_fields = resolved["fields"], resolved["source_fields"]
         source_expression = resolved["source_expression"]
         knowledge = self.knowledge
-        store = self.records
-        prior_optimization_findings = _prior_optimization_findings(store, source_info)
+        prior_optimization_findings = self.history.optimization_findings(source_info)
         context = {
             "objective": objective,
             "source_alpha": details,
@@ -83,14 +82,8 @@ class OptimizationPlanner:
         if ppa_profile:
             context["ppa_expression_limits"] = {"operators": 8, "fields": 3}
         pack = knowledge.build_pack("optimize_alpha", context)
-        pack_path = (
-            root
-            / "state"
-            / "research_v1_1"
-            / "optimization"
-            / f"{run_id}_knowledge.json"
-        )
-        atomic_write_json(pack_path, pack)
+        identity = DecisionIdentity.for_research(research_id)
+        pack_path = Path(self.packs.retain(pack, identity=identity)["source_ref"])
         emit_execution_event(
             execution_context,
             "optimization.knowledge_pack_persisted",
@@ -100,7 +93,6 @@ class OptimizationPlanner:
             dataset_id=dataset_id,
         )
         recorder = self.recorder
-        identity = DecisionIdentity.for_research(research_id)
         proposal = (
             _decision := recorder.invoke(
                 DecisionRequest.create(

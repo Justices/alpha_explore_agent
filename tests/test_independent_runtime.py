@@ -1,5 +1,6 @@
 from alpha_research.workflows.regular.batch_context import BatchSpec
-from alpha_research.integrations.brain.runtime.catalog import CatalogReader
+from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
+from alpha_research.integrations.brain.common import ManualCatalogRequired
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 
 """Offline checks for the agent's own BRAIN runtime."""
@@ -307,10 +308,10 @@ class TestIndependentRuntime(unittest.TestCase):
         self._set_case_pnl()
 
     def _admit(self):
-        self.runtime.dispatch(
+        self.runtime.prepare_catalog(
             "get_datafields", {**self.scope, "dataset_id": "analyst69"}
         )
-        self.runtime.dispatch("get_operators", self.scope)
+        self.runtime.prepare_catalog("get_operators", self.scope)
 
     def _request(self):
         return {
@@ -344,7 +345,7 @@ class TestIndependentRuntime(unittest.TestCase):
         ]
 
     def test_catalogs_and_case_are_local_without_brain_flow(self):
-        rows = self.runtime.dispatch("get_datasets", self.scope)
+        rows = self.runtime.prepare_catalog("get_datasets", self.scope)
         self.assertEqual(rows, [{"id": "analyst69"}])
         self._admit()
         self.assertTrue(
@@ -355,7 +356,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertNotIn("dataset.id", self.client.calls[0][2])
         self.assertEqual(self.client.calls[1][2]["dataset.id"], "analyst69")
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
-        field_path = self.runtime.services.catalog.snapshot_path(relative)
+        field_path = self.runtime.services.catalog.snapshots.path_for(relative)
         self.assertEqual(
             field_path.relative_to(self.snapshot_root),
             Path("data_fields/GLB/1/TOP3000/analyst69.json"),
@@ -373,10 +374,10 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_dataset_catalogs_keep_complete_evidence_for_each_exact_scope(self):
         for universe in ("TOP3000", "TOP1000"):
-            self.runtime.dispatch("get_datasets", {**self.scope, "universe": universe})
+            self.runtime.prepare_catalog("get_datasets", {**self.scope, "universe": universe})
         for universe in ("TOP3000", "TOP1000"):
             relative = Path("catalogs", "GLB", "1", universe, "datasets.json")
-            path = self.runtime.services.catalog.snapshot_path(relative)
+            path = self.runtime.services.catalog.snapshots.path_for(relative)
             self.assertEqual(
                 path.relative_to(self.snapshot_root),
                 Path("datasets", "GLB", "1", universe, "datasets.json"),
@@ -395,8 +396,8 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_catalog_snapshots_survive_restart_and_are_account_and_scope_specific(self):
         request = {**self.scope, "dataset_id": "analyst69"}
-        original = self.runtime.dispatch("get_datafields", request)
-        datasets = self.runtime.dispatch("get_datasets", self.scope)
+        original = self.runtime.prepare_catalog("get_datafields", request)
+        datasets = self.runtime.prepare_catalog("get_datasets", self.scope)
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
         first_path = self.runtime.services.workspace.run_root / relative.with_suffix(
             ".ref.json"
@@ -417,34 +418,36 @@ class TestIndependentRuntime(unittest.TestCase):
             json.loads(second_path.read_text(encoding="utf-8")),
         )
         self.assertEqual(
-            self.runtime.services.catalog.CATALOG_MAX_AGE, timedelta(days=7)
+            self.runtime.services.catalog.snapshots.CATALOG_MAX_AGE, timedelta(days=7)
         )
         self.assertEqual(client.calls, [])
-        restarted.dispatch("get_datafields", {**request, "refresh": True})
-        restarted.dispatch("get_datafields", {**request, "universe": "TOP1000"})
+        restarted.prepare_catalog("get_datafields", request)
+        restarted.prepare_catalog("get_datafields", {**request, "universe": "TOP1000"})
         self.assertEqual([call[1] for call in client.calls], ["/data-fields"] * 2)
-        with patch.object(restarted.services.catalog, "CATALOG_MAX_AGE", timedelta(0)):
-            restarted.dispatch("get_datasets", self.scope)
+        with patch.object(restarted.services.catalog.snapshots, "CATALOG_MAX_AGE", timedelta(0)):
+            with self.assertRaises(ManualCatalogRequired):
+                restarted.dispatch("get_datasets", self.scope)
+        restarted.prepare_catalog("get_datasets", self.scope)
         self.assertEqual([call[1] for call in client.calls][-1], "/data-sets")
         other = FakeClient()
         other.catalog_account = "other-fixture-account"
         other_runtime = RuntimeFixture(Path(self.tmp.name), client=other)
         self.addCleanup(other_runtime.close)
         other_runtime.bind_case("case_3", "run_1")
-        other_runtime.dispatch("get_datafields", request)
+        other_runtime.prepare_catalog("get_datafields", request)
         self.assertEqual([call[1] for call in other.calls], ["/data-fields"])
         self.assertEqual(
-            other_runtime.services.catalog.snapshot_path(relative),
-            restarted.services.catalog.snapshot_path(relative),
+            other_runtime.services.catalog.snapshots.path_for(relative),
+            restarted.services.catalog.snapshots.path_for(relative),
         )
-        restarted.dispatch("get_datafields", request)
+        restarted.prepare_catalog("get_datafields", request)
         self.assertEqual([call[1] for call in client.calls][-1], "/data-fields")
 
     def test_operator_snapshot_is_reused_and_referenced_across_runs(self):
-        operators = self.runtime.dispatch("get_operators", self.scope)
+        operators = self.runtime.prepare_catalog("get_operators", self.scope)
         relative = Path("catalogs", "operators.json")
         self.assertEqual(
-            self.runtime.services.catalog.snapshot_path(relative).relative_to(
+            self.runtime.services.catalog.snapshots.path_for(relative).relative_to(
                 self.snapshot_root
             ),
             Path("operator/operators.json"),
@@ -467,26 +470,30 @@ class TestIndependentRuntime(unittest.TestCase):
             json.loads(second_ref.read_text(encoding="utf-8")),
         )
         self.assertEqual(client.calls, [])
-        restarted.dispatch("get_operators", {"refresh": True})
+        restarted.prepare_catalog("get_operators", {})
         self.assertEqual([call[1] for call in client.calls], ["/operators"])
 
     def test_catalog_progress_distinguishes_fetch_hit_and_expiration(self):
         progress = Path(self.tmp.name) / "progress.jsonl"
         request = {**self.scope, "dataset_id": "analyst69"}
         with patch.dict(os.environ, {"ALPHA_RESEARCH_PROGRESS_FILE": str(progress)}):
-            self.runtime.dispatch("get_datafields", request)
+            with self.assertRaises(ManualCatalogRequired):
+                self.runtime.dispatch("get_datafields", request)
+            self.runtime.prepare_catalog("get_datafields", request)
             self.runtime.dispatch("get_datafields", request)
             with patch.object(
-                self.runtime.services.catalog, "CATALOG_MAX_AGE", timedelta(0)
+                self.runtime.services.catalog.snapshots, "CATALOG_MAX_AGE", timedelta(0)
             ):
-                self.runtime.dispatch("get_datafields", request)
+                with self.assertRaises(ManualCatalogRequired):
+                    self.runtime.dispatch("get_datafields", request)
+            self.runtime.prepare_catalog("get_datafields", request)
         messages = [
             json.loads(line)["message"]
             for line in progress.read_text(encoding="utf-8").splitlines()
         ]
         for expected in ("缓存不存在", "命中缓存", "缓存已过期", "快照已写入"):
             self.assertTrue(any(expected in message for message in messages), messages)
-        path = self.runtime.services.catalog.snapshot_path(
+        path = self.runtime.services.catalog.snapshots.path_for(
             Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
         )
         self.assertTrue(
@@ -506,12 +513,12 @@ class TestIndependentRuntime(unittest.TestCase):
 
         self.client.request = duplicate
         with self.assertRaises(PlatformError):
-            self.runtime.dispatch("get_datasets", self.scope)
+            self.runtime.prepare_catalog("get_datasets", self.scope)
 
     def test_changed_canonical_field_snapshot_blocks_old_admission(self):
         self._admit()
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
-        path = self.runtime.services.catalog.snapshot_path(relative)
+        path = self.runtime.services.catalog.snapshots.path_for(relative)
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["fields"][0]["description"] = "changed field semantics"
         path.write_text(json.dumps(payload), encoding="utf-8")
@@ -523,7 +530,7 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_changed_canonical_operator_snapshot_blocks_old_admission(self):
         self._admit()
-        path = self.runtime.services.catalog.snapshot_path(
+        path = self.runtime.services.catalog.snapshots.path_for(
             Path("catalogs", "operators.json")
         )
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -844,13 +851,13 @@ class TestIndependentRuntime(unittest.TestCase):
         self._admit()
         request = self._request()
         request["variants"][0]["expression"] = "rank(" * 9 + "field_a" + ")" * 9
-        admission = self.runtime.services.catalog.admit(request)
+        admission = self.runtime.services.submission.admission.admit(request)
         self.assertTrue(admission[0]["passed"])
         self.assertEqual(admission[0]["validation"]["operator_count"], 9)
 
     def test_stop_during_admission_prevents_new_simulation_post(self):
         self._admit()
-        original = self.runtime.services.catalog.admit
+        original = self.runtime.services.submission.admission.admit
         stop_flag = self.runtime.task.binding.state_root / "stop.flag"
 
         def stop_after_admission(request):
@@ -858,7 +865,7 @@ class TestIndependentRuntime(unittest.TestCase):
             stop_flag.write_text("stop\n", encoding="utf-8")
             return admission
 
-        self.runtime.services.catalog.admit = stop_after_admission
+        self.runtime.services.submission.admission.admit = stop_after_admission
 
         with self.assertRaisesRegex(PlatformError, "stop"):
             self.runtime.services.submission.regular(self._request())
@@ -920,8 +927,8 @@ class TestIndependentRuntime(unittest.TestCase):
         root = Path(self.tmp.name) / "app"
         runtime = RuntimeFixture(root / "state", client=self.client)
         runtime.bind_case("case_1", "run_1")
-        runtime.dispatch("get_datafields", {**self.scope, "dataset_id": "analyst69"})
-        runtime.dispatch("get_operators", self.scope)
+        runtime.prepare_catalog("get_datafields", {**self.scope, "dataset_id": "analyst69"})
+        runtime.prepare_catalog("get_operators", self.scope)
         started, release = threading.Event(), threading.Event()
         original = self.client.request
         observed = {}
@@ -993,7 +1000,7 @@ class TestIndependentRuntime(unittest.TestCase):
     def test_competing_same_batch_submissions_post_at_most_once(self):
         self._admit()
         barrier = threading.Barrier(2)
-        admission = self.runtime.services.catalog.admit
+        admission = self.runtime.services.submission.admission.admit
         observed = []
 
         def simultaneous_admission(request):
@@ -1001,7 +1008,7 @@ class TestIndependentRuntime(unittest.TestCase):
             barrier.wait(timeout=5)
             return result
 
-        self.runtime.services.catalog.admit = simultaneous_admission
+        self.runtime.services.submission.admission.admit = simultaneous_admission
 
         def execute():
             try:
@@ -1743,6 +1750,10 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_complete_independent_research_batch_with_mocked_platform(self):
         runtime = RuntimeFixture(Path(self.tmp.name) / "state", client=self.client)
+        for command, params in (("get_datasets", self.scope),
+                ("get_datafields", {**self.scope, "dataset_id": "analyst69"}),
+                ("get_dataset_details", {"dataset_id": "analyst69"}), ("get_operators", {})):
+            runtime.prepare_catalog(command, params)
         self.addCleanup(runtime.close)
         gateway = Gateway()
         gateway.proc = type("Process", (), {"poll": lambda self: None})()
@@ -1835,14 +1846,14 @@ class TestIndependentRuntime(unittest.TestCase):
         agent = build_regular_batch_runner(
             gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag
         )
-        admission = CatalogReader.admit
+        admission = SimulationAdmission.admit
 
         def stop_after_admission(reader, request):
             result = admission(reader, request)
             stop_flag.write_text("stop\n", encoding="utf-8")
             return result
 
-        with patch.object(CatalogReader, "admit", stop_after_admission):
+        with patch.object(SimulationAdmission, "admit", stop_after_admission):
             with self.assertRaisesRegex(PlatformError, "stop"):
                 agent.execute(
                     BatchSpec("forecast future returns", dataset_id="analyst69")
@@ -1884,6 +1895,10 @@ class TestIndependentRuntime(unittest.TestCase):
         }
         self.client.single_alpha_ids = ["A1", "A2", "A3"]
         runtime = RuntimeFixture(Path(self.tmp.name) / "state", client=self.client)
+        for command, params in (("get_datasets", self.scope),
+                ("get_datafields", {**self.scope, "dataset_id": "analyst69"}),
+                ("get_dataset_details", {"dataset_id": "analyst69"}), ("get_operators", {})):
+            runtime.prepare_catalog(command, params)
         self.addCleanup(runtime.close)
         gateway = Gateway()
         gateway.proc = type("Process", (), {"poll": lambda self: None})()

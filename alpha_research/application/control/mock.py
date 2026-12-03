@@ -39,7 +39,7 @@ def mock_domain_boundary(region):
         # Regular Dataset review executes its real evidence checks against
         # synthetic prereg, intent, readback and attribution records.
         module = "alpha_research.application.workflow_composition"
-        stack.enter_context(patch(module + ".KnowledgeService", DomainMockKnowledge))
+        stack.enter_context(patch(module + ".KnowledgeComposition.research", side_effect=DomainMockKnowledge))
         stack.enter_context(patch(module + ".build_model_invocations", RegionRecorder))
         yield
 

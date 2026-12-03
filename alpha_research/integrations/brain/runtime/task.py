@@ -8,7 +8,6 @@ from alpha_research.integrations.brain.common import PlatformError, _component
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
-from alpha_research.state.writer_lock import SingleWriterLock
 
 
 @dataclass(frozen=True)
@@ -97,7 +96,7 @@ class BrainTaskRuntime:
         if command in {"get_datasets", "get_datafields", "get_operators"}:
             with (
                 catalog_stage("CATALOG_LOCK"),
-                SingleWriterLock(services.catalog.snapshot_root / ".catalog.lock"),
+                services.catalog.snapshots.lease(),
             ):
                 return services.catalog.read(command, payload)
         if command == "get_platform_setting_options":
@@ -107,14 +106,8 @@ class BrainTaskRuntime:
         if command == "get_simulation_settings_schema":
             return services.catalog.settings_schema()
         if command == "get_dataset_details":
-            if self.binding.manual_catalog_only:
-                return services.catalog.dataset_detail(payload)
-            return self.transport.json(
-                self.transport.request(
-                    "GET",
-                    "/data-sets/" + _component(payload.get("dataset_id"), "Dataset ID"),
-                )
-            )
+            with services.catalog.snapshots.lease():
+                return services.catalog.read(command, payload)
         if command in {
             "simulate_batch",
             "enqueue_regular_batch",

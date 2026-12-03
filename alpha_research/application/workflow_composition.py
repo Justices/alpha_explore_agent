@@ -1,3 +1,4 @@
+from alpha_research.knowledge.history import ResearchHistoryReader
 from alpha_research.simulation.coordinator import SimulationCoordinator
 from alpha_research.simulation.repository import IntentRepository
 
@@ -8,7 +9,7 @@ from alpha_research.workflows.super_alpha.proposals import SuperProposalService
 from pathlib import Path
 
 from alpha_research.application.model_factory import build_model_invocations
-from alpha_research.knowledge import KnowledgeService
+from alpha_research.application.knowledge_composition import KnowledgeComposition
 from alpha_research.application.qualification_composition import build_qualification
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.runs import RunRepository
@@ -41,11 +42,13 @@ def build_super_run_runner(
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
     runs = RunRepository(records)
+    knowledge_graph = KnowledgeComposition(root / "state", root / "runs", config)
     proposals = SuperProposalService(
         gateway=gateway,
         config=config,
-        records=records,
-        knowledge=KnowledgeService(root / "state", root / "runs", config),
+        history=ResearchHistoryReader(records),
+        knowledge=knowledge_graph.research(),
+        packs=knowledge_graph.packs,
         recorder=build_model_invocations(
             model,
             root / "state",
@@ -80,10 +83,12 @@ def build_optimization_run_runner(
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
     runs = RunRepository(records)
+    knowledge_graph = KnowledgeComposition(root / "state", root / "runs", config)
     planner = OptimizationPlanner(
         state_root=root,
-        records=records,
-        knowledge=KnowledgeService(root / "state", root / "runs", config),
+        history=ResearchHistoryReader(records),
+        knowledge=knowledge_graph.research(),
+        packs=knowledge_graph.packs,
         recorder=build_model_invocations(
             model,
             root / "state",

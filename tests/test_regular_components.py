@@ -1,3 +1,4 @@
+from alpha_research.knowledge.packs import KnowledgePackRepository
 """Component-level regression tests for extracted Regular workflow boundaries.
 
 No model CLI, HTTP provider, BRAIN Gateway or Simulation calls occur here.
@@ -81,7 +82,7 @@ class RegularBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             recorder = FakeRecorder()
-            session = ResearchReasoner(FakeKnowledge(), recorder, root)
+            session = ResearchReasoner(FakeKnowledge(), recorder, KnowledgePackRepository(root / "logs" / "knowledge_packs"))
             identity = DecisionIdentity.for_research("R1", batch_dir=root / "batch")
             batch = root / "batch"
             outcome = session.decide(

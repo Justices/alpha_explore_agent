@@ -1,4 +1,4 @@
-"""Managed note storage and user-authored knowledge responsibilities for KnowledgeService."""
+"""Managed authored operator and field notes."""
 from datetime import datetime
 import json
 from alpha_research.knowledge.common import KnowledgeError, VALIDITY, _sha256

@@ -1,8 +1,8 @@
+from alpha_research.knowledge.history import ResearchHistoryReader
+from alpha_research.knowledge.common import KnowledgeError
 """Regression tests for scope-bound Super research feedback."""
 import unittest
 
-from alpha_research.expressions.super_alpha import SuperScopeError
-from alpha_research.workflows.super_alpha.contracts import _prior_super_findings
 
 
 class FakeRecordStore:
@@ -32,8 +32,7 @@ class SuperFeedbackTests(unittest.TestCase):
         ])
         rows.append({**rows[-1], "run_id": "current",
                      "updated_at": "2026-11-30T00:00:00+00:00"})
-        feedback = _prior_super_findings(
-            FakeRecordStore(rows), "USA", "quality alpha",
+        feedback = ResearchHistoryReader(FakeRecordStore(rows)).super_findings("USA", "quality alpha",
             exclude_run_id="current", limit=3)
         self.assertEqual([row["run_id"] for row in feedback],
                          ["run-6", "run-5", "run-4"])
@@ -41,8 +40,8 @@ class SuperFeedbackTests(unittest.TestCase):
         self.assertNotIn("other-objective", repr(feedback))
 
     def test_feedback_limit_must_be_positive(self):
-        with self.assertRaises(SuperScopeError):
-            _prior_super_findings(FakeRecordStore([]), "USA", "quality alpha", limit=0)
+        with self.assertRaises(KnowledgeError):
+            ResearchHistoryReader(FakeRecordStore([])).super_findings("USA", "quality alpha", limit=0)
 
 
 if __name__ == "__main__":

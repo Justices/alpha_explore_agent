@@ -148,7 +148,7 @@ class TestIndependentSettings(unittest.TestCase):
         self.runtime = RuntimeFixture(Path(self.tmp.name), client=self.client)
         self.addCleanup(self.runtime.close)
         self.runtime.bind_case("case", "run")
-        self.runtime.services.catalog.admit = lambda request: []
+        self.runtime.services.submission.admission.admit = lambda request: []
         self.runtime.services.submission.collector.finish = (
             lambda request, paths, progress: self.client.payload
         )

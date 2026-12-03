@@ -24,7 +24,7 @@ class SimulationSubmissionService:
         transport,
         workspace,
         identity,
-        catalog,
+        admission,
         history,
         collector,
         jobs,
@@ -38,7 +38,7 @@ class SimulationSubmissionService:
         self.transport = transport
         self.workspace = workspace
         self.identity = identity
-        self.catalog = catalog
+        self.admission = admission
         self.history = history
         self.collector = collector
         self.jobs = jobs
@@ -118,7 +118,7 @@ class SimulationSubmissionService:
             raise PlatformError(
                 "prior simulation may have been submitted; recover without reposting"
             )
-        admissions = self.catalog.admit(request)
+        admissions = self.admission.admit(request)
         settings = SimulationSettings.to_platform(request["settings"])
         receipt = {
             "dataset": request["dataset_id"],
@@ -173,7 +173,7 @@ class SimulationSubmissionService:
         """Run one BRAIN-native Super simulation with the same recovery ledger."""
         paths = self.workspace.batch_paths(params.get("batch_id"), "super")
         settings = params.get("settings")
-        self.catalog.validate_super(settings)
+        self.admission.validate_super(settings)
         selection, combo = params.get("selection"), params.get("combo")
         if any(
             not isinstance(code, str) or not code.strip() for code in (selection, combo)

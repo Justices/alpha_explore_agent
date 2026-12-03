@@ -161,8 +161,8 @@ class FullMockWorkflowTests(unittest.TestCase):
         task = runner.create(workflow, request)
         patches = [
             patch(
-                "alpha_research.application.workflow_composition.KnowledgeService",
-                FakeKnowledge,
+                "alpha_research.application.workflow_composition.KnowledgeComposition.research",
+                side_effect=FakeKnowledge,
             ),
             patch(
                 "alpha_research.application.workflow_composition.build_model_invocations",

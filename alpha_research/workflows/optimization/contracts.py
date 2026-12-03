@@ -53,53 +53,6 @@ def _source_properties_digest(details):
     return _digest(_source_properties(details))
 
 
-def _prior_optimization_findings(store, source_info, *, limit=5):
-    """Return bounded outcomes for the same immutable source definition only."""
-    if type(limit) is not int or limit < 1:
-        raise OptimizationError("optimization feedback limit must be positive")
-    source_alpha_id = source_info.get("alpha_id")
-    source_digest = source_info.get("source_properties_sha256")
-    if not isinstance(source_alpha_id, str) or not isinstance(source_digest, str):
-        raise OptimizationError(
-            "optimization feedback requires a verified source identity"
-        )
-    rows = [
-        row
-        for row in store.list("candidate_branch")
-        if row.get("source_alpha_id") == source_alpha_id
-        and row.get("source_properties_sha256") == source_digest
-    ]
-    rows.sort(
-        key=lambda row: (row.get("updated_at", ""), row.get("created_at", "")),
-        reverse=True,
-    )
-    findings = []
-    for row in rows[:limit]:
-        candidate = {}
-        if isinstance(row.get("candidate_id"), str):
-            try:
-                candidate = store.get("candidate", row["candidate_id"])
-            except (FileNotFoundError, ValueError):
-                candidate = {}
-        findings.append(
-            {
-                "branch_id": row["branch_id"],
-                "objective": row.get("objective"),
-                "rationale": row.get("rationale"),
-                "changes": row.get("changes", []),
-                "status": row.get("status"),
-                "candidate_status": row.get("candidate_status"),
-                "preferred_status": row.get("preferred_status"),
-                "proposal_sha256": row.get("proposal_sha256"),
-                "candidate_definition_sha256": row.get("candidate_definition_sha256"),
-                "failures": candidate.get("failures", []),
-                "pending": candidate.get("pending", []),
-                "metrics": candidate.get("metrics", {}),
-                "receipt_ref": row.get("receipt_ref"),
-                "audit_ref": row.get("audit_ref"),
-            }
-        )
-    return findings
 
 
 def _fields(expression):

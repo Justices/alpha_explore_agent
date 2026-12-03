@@ -48,6 +48,15 @@ class RuntimeFixture:
             command, {**params, **(binding.parameters if binding else {})}
         )
 
+    def prepare_catalog(self, command, params):
+        """Advance synthetic catalog setup before restoring the fixture admission."""
+        self.account.allocator.release("fixture-task")
+        try:
+            self.account.catalog_maintenance.pull(command, params)
+        finally:
+            self.account.allocator.acquire("fixture-task", 8, timeout=0)
+        return self.dispatch(command, params)
+
     def enqueue(self, request, paths, progress):
         services = self.task.case(CaseBinding.from_params(request))
         return self.task.jobs.enqueue(

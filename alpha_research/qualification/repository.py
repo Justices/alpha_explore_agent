@@ -19,10 +19,14 @@ class EvaluationRepository:
         return kind
 
     def get(self, kind, candidate_id):
+        self.path_for(kind, candidate_id)
         return self.records.get(self._kind(kind), candidate_id)
 
     def path_for(self, kind, candidate_id):
-        return self.records.path_for(self._kind(kind), candidate_id)
+        path = self.records.path_for(self._kind(kind), candidate_id)
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            raise ValueError("evaluation repository path is symlinked")
+        return path
 
     def list(self, kind):
         return self.records.list(self._kind(kind))

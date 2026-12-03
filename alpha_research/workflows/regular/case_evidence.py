@@ -12,9 +12,9 @@ from alpha_research.workflows.regular.errors import ResearchError
 
 
 class CaseEvidenceStore:
-    def __init__(self, runs_root, knowledge=None):
+    def __init__(self, runs_root, remedies=None):
         self.runs_root = Path(runs_root)
-        self.knowledge = knowledge
+        self.remedies = remedies
 
     def lookup_alpha_state(self, alpha_id):
         path = self.runs_root / "alpha_states.json"
@@ -66,7 +66,7 @@ class CaseEvidenceStore:
                 signatures, facts = row.get("signatures", []), row.get("field_facts", {})
                 selected_signatures = list(signatures)
                 if not any(item.get("remedy_id") == remedy_id for item in
-                           self.knowledge.remedies.lookup_remedies(signatures, facts)["verified"]):
+                           self.remedies.lookup_remedies(signatures, facts)["verified"]):
                     selected = None
                     break
                 break

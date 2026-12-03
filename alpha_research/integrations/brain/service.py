@@ -193,7 +193,6 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 task_id,
                 hello.get("launch_id"),
                 self.server.account.runtime_id,
-                manual_catalog_only=task_id is not None,
             )
             runtime = self.server.account.open_task(binding, stop_signals=stop_signals)
             self.request.settimeout(None)

@@ -1,3 +1,5 @@
+from alpha_research.qualification.evidence import EvaluationEvidenceReader
+from alpha_research.qualification.repository import EvaluationRepository
 """Assemble every admitted Agent through the same session and resource owners."""
 
 import json
@@ -73,8 +75,9 @@ class ResearchAgentFactory:
             evidence=OperationEvidenceReader(
                 binding,
                 model_budget=budget,
-                pool=CandidatePool(ResearchRecordStore(self.root)),
-                policy_sha256=policy_hash(config),
+                evaluations=EvaluationEvidenceReader(
+                    EvaluationRepository(ResearchRecordStore(self.root)),
+                    CandidatePool(ResearchRecordStore(self.root)), policy_hash(config)),
             ),
         )
         batches = campaigns = None

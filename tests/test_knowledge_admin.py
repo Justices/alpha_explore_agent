@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.knowledge import KnowledgeError, KnowledgeService
+from alpha_research.knowledge.common import KnowledgeError
+from alpha_research.application.knowledge_composition import KnowledgeComposition
 
 
 class TestKnowledgeAdmin(unittest.TestCase):
@@ -15,11 +16,11 @@ class TestKnowledgeAdmin(unittest.TestCase):
         self.prior = root / "prior.md"
         self.prior.write_text("# Prior case\nA scoped historical observation.",
                               encoding="utf-8")
-        self.service = KnowledgeService(
+        self.service = KnowledgeComposition(
             root / "state", root / "runs",
             {"knowledge": {"prior_knowledge_path": str(self.prior),
                            "field_root": str(root / "fields"),
-                           "operator_root": str(root / "operators")}})
+                           "operator_root": str(root / "operators")}}).administration()
 
     def tearDown(self):
         self.temp.cleanup()
@@ -31,7 +32,7 @@ class TestKnowledgeAdmin(unittest.TestCase):
         alpha_ids = alpha_ids or ["alpha-1"]
         readback_ids = alpha_ids if readback_ids is None else readback_ids
         gate_ids = alpha_ids if gate_ids is None else gate_ids
-        batch_dir = (self.service.runs_root / "GLB" / "TOP300" / "1" /
+        batch_dir = (self.service.evidence.runs_root / "GLB" / "TOP300" / "1" /
                      "dataset-1" / batch_name)
         batch_dir.mkdir(parents=True, exist_ok=True)
         prereg_path = batch_dir / "prereg.json"
@@ -137,7 +138,7 @@ class TestKnowledgeAdmin(unittest.TestCase):
             batch_name="20261027_120002_abcd1236",
         )
         for remedy_id, batch_dir in (
-            ("R-MISSING", self.service.runs_root / "missing-batch"),
+            ("R-MISSING", self.service.evidence.runs_root / "missing-batch"),
             ("R-OPEN", open_batch),
             ("R-UNMATCHED", unmatched_batch),
         ):

@@ -1,4 +1,4 @@
-"""Remedy lifecycle, review and evidence provenance responsibilities for KnowledgeService."""
+"""Remedy lifecycle, review and evidence provenance."""
 import copy
 from datetime import datetime
 import json

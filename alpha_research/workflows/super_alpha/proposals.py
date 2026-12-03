@@ -12,7 +12,6 @@ from alpha_research.expressions.super_alpha import (
     SuperScopeError,
     validate_super_expressions,
 )
-from alpha_research.workflows.super_alpha.contracts import _prior_super_findings
 from alpha_research.domain.events import emit_execution_event
 
 
@@ -35,11 +34,12 @@ class ValidatedSuperProposal:
 
 
 class SuperProposalService:
-    def __init__(self, *, gateway, config, records, knowledge, recorder):
+    def __init__(self, *, gateway, config, history, knowledge, packs, recorder):
         self.gateway = gateway
         self.config = deepcopy(config)
-        self.records = records
+        self.history = history
         self.knowledge = knowledge
+        self.packs = packs
         self.recorder = recorder
 
     def construct(
@@ -53,15 +53,15 @@ class SuperProposalService:
         research_id,
         execution_context=None,
     ):
-        config, store = self.config, self.records
+        config = self.config
         run_id = run["run_id"]
         gateway = PlatformCasePort(self.gateway, CaseBinding(run_id, run_id))
         operators = gateway.call("get_operators")
         if not isinstance(operators, list):
             raise SuperScopeError("live operator catalog is unavailable")
         knowledge = self.knowledge
-        prior_super_findings = _prior_super_findings(
-            store, region, objective, exclude_run_id=run_id
+        prior_super_findings = self.history.super_findings(
+            region, objective, exclude_run_id=run_id
         )
         context = {
             "objective": objective,
@@ -79,8 +79,8 @@ class SuperProposalService:
             ],
         }
         rule_pack = knowledge.build_pack("construct_super", context)
-        pack_path = run_path.with_name(f"{run_id}_knowledge_pack.json")
-        atomic_write_json(pack_path, rule_pack)
+        identity = DecisionIdentity.for_research(research_id)
+        pack_path = Path(self.packs.retain(rule_pack, identity=identity)["source_ref"])
         emit_execution_event(
             execution_context,
             "super.knowledge_pack_persisted",
@@ -89,7 +89,6 @@ class SuperProposalService:
             knowledge_pack_ref=str(pack_path),
         )
         recorder = self.recorder
-        identity = DecisionIdentity.for_research(research_id)
         proposal = (
             _decision := recorder.invoke(
                 DecisionRequest.create(

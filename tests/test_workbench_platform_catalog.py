@@ -18,16 +18,16 @@ class PlatformCatalogTests(unittest.TestCase):
         self.service = service
         self.catalog = PlatformCatalog(service)
         self.runtime = Mock()
-        self.runtime.identity.namespace.return_value = "a" * 64
+        self.service.identity.namespace.return_value = "a" * 64
         self.runtime.transport.client.base_url = "https://api.worldquantbrain.com"
         self.snapshots = {}
-        self.runtime.snapshot_path.side_effect = lambda relative: service.state_root / relative
+        self.runtime.snapshots.path_for.side_effect = lambda relative: service.state_root / relative
         def cached(path, expected, rows_key):
             record = self.snapshots.get(path)
             if record is None:
                 return None, None, "missing"
             return record, "digest", None
-        self.runtime.cached.side_effect = cached
+        self.runtime.snapshots.cached.side_effect = cached
         self.runtime.setting_options.return_value = {"instrument_options": [
             {"InstrumentType": "EQUITY", "Region": "USA", "Delay": 1, "Universe": ["TOP3000", "TOP1000"]},
             {"InstrumentType": "EQUITY", "Region": "CHN", "Delay": 1, "Universe": ["TOP2000"]},
@@ -38,7 +38,7 @@ class PlatformCatalogTests(unittest.TestCase):
                     [{"id": "b", "category": {"id": "fundamental", "name": "Fundamental"}}])
             self._publish_fixture(scope, rows)
             return rows
-        self.runtime.pull.side_effect = pull
+        self.service.catalog_maintenance.pull.side_effect = pull
         service.catalog = self.runtime
 
     def _publish_fixture(self, scope, rows):
@@ -53,7 +53,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows["datasets"]], ["a", "b"])
         self.assertEqual([r["id"] for r in self.catalog.datasets("USA", 1, "TOP3000")["datasets"]], ["a"])
         self.assertEqual([r["id"] for r in self.catalog.datasets("USA", 1, category="analyst")["datasets"]], ["a"])
-        self.assertEqual(self.runtime.pull.call_count, 2)
+        self.assertEqual(self.service.catalog_maintenance.pull.call_count, 2)
         with self.assertRaises(ValueError):
             self.catalog.datasets("CHN", 1, "TOP3000")
 
@@ -71,19 +71,19 @@ class PlatformCatalogTests(unittest.TestCase):
             self.catalog.validate_request("regular", {"region": "UNKNOWN"})
 
     def test_catalog_failure_is_not_an_empty_success(self):
-        self.runtime.pull.side_effect = RuntimeError("fixture unavailable")
+        self.service.catalog_maintenance.pull.side_effect = RuntimeError("fixture unavailable")
         with self.assertRaises(RuntimeError):
             self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
 
     def test_restart_reads_files_and_preserves_fetched_time(self):
         first = self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.runtime.setting_options.reset_mock()
-        self.runtime.pull.reset_mock()
+        self.service.catalog_maintenance.pull.reset_mock()
         second = PlatformCatalog(self.service).datasets("USA", 1, "TOP3000")
         self.assertEqual(first["datasets"], second["datasets"])
         self.assertEqual(first["observed_at"], second["observed_at"])
         self.runtime.setting_options.assert_not_called()
-        self.runtime.pull.assert_not_called()
+        self.service.catalog_maintenance.pull.assert_not_called()
 
     def test_expired_and_corrupt_files_refresh(self):
         self.catalog.settings()
@@ -107,7 +107,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.catalog.settings(refresh=True)
         self.runtime.setting_options.assert_called_once()
         self.runtime.setting_options.reset_mock()
-        self.runtime.identity.namespace.return_value = "b" * 64
+        self.service.identity.namespace.return_value = "b" * 64
         self.catalog.settings()
         self.runtime.setting_options.assert_called_once()
         self.assertEqual(len(list(self.catalog.root.rglob("settings-*.json"))), 2)
@@ -115,16 +115,16 @@ class PlatformCatalogTests(unittest.TestCase):
     def test_reuse_existing_snapshot_without_rewriting(self):
         path = self.service.state_root / "existing.json"
         path.write_text("original bytes", encoding="utf-8")
-        self.runtime.snapshot_path.side_effect = None
-        self.runtime.snapshot_path.return_value = path
+        self.runtime.snapshots.path_for.side_effect = None
+        self.runtime.snapshots.path_for.return_value = path
         observed = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
-        self.runtime.cached.side_effect = None
-        self.runtime.cached.return_value = (
+        self.runtime.snapshots.cached.side_effect = None
+        self.runtime.snapshots.cached.return_value = (
             {"metadata": {"fetched_at": observed},
              "rows": [{"id": "a", "category": "analyst"}]}, "digest", None)
         result = self.catalog.datasets("USA", 1, "TOP3000")
         self.assertEqual(result["observed_at"], observed)
-        self.runtime.pull.assert_not_called()
+        self.service.catalog_maintenance.pull.assert_not_called()
         self.assertEqual(path.read_text(encoding="utf-8"), "original bytes")
 
     def test_refresh_failure_does_not_overwrite_valid_file(self):
@@ -158,7 +158,7 @@ class PlatformCatalogTests(unittest.TestCase):
                     {"id": "uncategorized-2", "name": "Two"}]
             self._publish_fixture(scope, rows)
             return rows
-        self.runtime.pull.side_effect = pull
+        self.service.catalog_maintenance.pull.side_effect = pull
         result = self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.assertEqual(result["uncategorized_count"], 2)
         # Only the settings read is dispatched; no detail call per Dataset.
@@ -170,10 +170,10 @@ class PlatformCatalogTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertEqual(result["missing_universes"], ["TOP1000", "TOP3000"])
         self.assertEqual(result["datasets"], [])
-        self.runtime.pull.assert_not_called()
+        self.service.catalog_maintenance.pull.assert_not_called()
         with self.assertRaisesRegex(ValueError, "手动拉取"):
             self.catalog.validate_request("regular", {"region": "USA"})
-        self.runtime.pull.assert_not_called()
+        self.service.catalog_maintenance.pull.assert_not_called()
 
     def test_expired_dataset_cache_requires_manual_pull(self):
         self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
@@ -184,17 +184,17 @@ class PlatformCatalogTests(unittest.TestCase):
         record["sha256"] = _digest({k: record[k] for k in ("value", "fetched_at", "identity")})
         path.write_text(json.dumps(record), encoding="utf-8")
         self.snapshots.clear()
-        self.runtime.pull.reset_mock()
+        self.service.catalog_maintenance.pull.reset_mock()
         result = self.catalog.datasets("USA", 1, "TOP3000")
         self.assertFalse(result["complete"])
-        self.runtime.pull.assert_not_called()
+        self.service.catalog_maintenance.pull.assert_not_called()
 
     def test_legacy_workbench_cache_does_not_authorize_research(self):
         self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.snapshots.clear()
-        self.runtime.pull.reset_mock()
+        self.service.catalog_maintenance.pull.reset_mock()
         result = self.catalog.datasets("USA", 1, "TOP3000")
         self.assertEqual(result["cache_status"], "legacy_cache")
         self.assertEqual([row["id"] for row in result["datasets"]], ["a"])
         self.assertFalse(result["complete"])
-        self.runtime.pull.assert_not_called()
+        self.service.catalog_maintenance.pull.assert_not_called()

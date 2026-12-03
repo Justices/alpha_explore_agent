@@ -1,12 +1,12 @@
 """Knowledge and evidence validity operations with a single writer lock.
 
-All mutations run through KnowledgeService; no BRAIN or model session is
+All mutations run through KnowledgeAdministration; no BRAIN or model session is
 created by these commands.
 """
 import json
 import sys
 
-from alpha_research.knowledge import KnowledgeService
+from alpha_research.application.knowledge_composition import KnowledgeComposition
 from alpha_research.state.writer_lock import SingleWriterLock
 
 KNOWLEDGE_COMMANDS = frozenset(("knowledge", "evidence-validity"))
@@ -18,7 +18,7 @@ def run_knowledge_command(args, root):
             cfg_path = args.config or root / "config" / "nastu_quant.json"
             cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
             with SingleWriterLock(root / "state" / "agent.lock"):
-                service = KnowledgeService(root / "state", root / "runs", cfg)
+                service = KnowledgeComposition(root / "state", root / "runs", cfg).administration()
                 result = service.validity.set_evidence_validity(
                     args.evidence_id, args.status, args.reason, args.operator)
             print(json.dumps(result, ensure_ascii=False))
@@ -31,7 +31,7 @@ def run_knowledge_command(args, root):
             cfg_path = args.config or root / "config" / "nastu_quant.json"
             cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
             with SingleWriterLock(root / "state" / "agent.lock"):
-                service = KnowledgeService(root / "state", root / "runs", cfg)
+                service = KnowledgeComposition(root / "state", root / "runs", cfg).administration()
                 if args.knowledge_command == "list":
                     result = service.list_managed(args.kind)
                 elif args.knowledge_command == "show":
