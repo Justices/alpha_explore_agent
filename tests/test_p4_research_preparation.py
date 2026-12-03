@@ -12,9 +12,7 @@ from alpha_research.cli import main
 from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.manifest import inspect_generated_manifest
 from alpha_research.orchestration.evidence.manifest import read_generated_manifest
-from alpha_research.orchestration.execution.preparation import (
-    inspect_research_preparation,
-)
+from alpha_research.orchestration.evidence.preparation import PreparationEvidence
 
 
 class ResearchPreparationCliTests(unittest.TestCase):
@@ -142,7 +140,7 @@ class ResearchPreparationCliTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("RuntimeError", error)
         self.assertNotIn("synthetic interrupted planning", error)
-        report = inspect_research_preparation(self.runner, task_id)
+        report = PreparationEvidence(self.runner).inspect(task_id)
         self.assertEqual(report["status"], "BLOCKED_MANUAL_REVIEW")
         self.assertEqual(report["failure_type"], "RuntimeError")
         self.assertFalse(report["automatic_retry_allowed"])

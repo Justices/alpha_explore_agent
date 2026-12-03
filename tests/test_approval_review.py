@@ -75,7 +75,7 @@ class ApprovalReviewTests(unittest.TestCase):
         self.assertEqual(self.runner.load(self.task["task_id"]), self.task)
 
     def test_completed_review_never_unlocks_production_adapter(self):
-        from alpha_research.orchestration.execution.production import (ProductionWorkflowAdapter,
+        from alpha_research.application.control.production import (ProductionWorkflowAdapter,
         )
 
         reserve_review_receipt(

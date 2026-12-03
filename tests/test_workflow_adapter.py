@@ -2,6 +2,7 @@
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -9,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+from alpha_research.application.control.offline import MockWorkflowAdapter
 
 
 class FakeGateway:
@@ -28,12 +29,12 @@ class WorkflowAdapterTests(unittest.TestCase):
         self.calls = []
 
     def _adapter(self, output):
-        def fake_dispatch(command, args, cfg, root, gateway, agent):
+        def fake_dispatch(command, args, *, execution_context=None):
             self.calls.append((command, args.objective, args.alpha_id,
                                args.max_batches))
             return output
         return MockWorkflowAdapter(self.root, DEFAULT_CONFIG, FakeGateway(),
-                                   object(), dispatcher=fake_dispatch)
+                                   object(), executor=SimpleNamespace(execute=fake_dispatch))
 
     def test_actual_dispatch_routes_existing_executor_functions(self):
         # Exercise real entrypoints.dispatch, not a replacement dispatcher.
@@ -60,7 +61,7 @@ class WorkflowAdapterTests(unittest.TestCase):
                 agent.batches = agent.dataset_reviews = None
                 adapter = MockWorkflowAdapter(self.root, DEFAULT_CONFIG,
                                               FakeGateway(), agent)
-                request = {"objective": "offline"}
+                request = {"objective": "offline", "region": "GLB", "delay": 1}
                 if workflow == "optimization":
                     request["alpha_id"] = "SOURCE"
                 with patch(functions[workflow],
@@ -111,7 +112,7 @@ class WorkflowAdapterTests(unittest.TestCase):
                 self.calls.clear()
                 adapter = self._adapter(output)
                 runner = ControlTaskService(self.root, adapter=adapter)
-                request = {"objective": "offline"}
+                request = {"objective": "offline", "region": "GLB", "delay": 1}
                 if workflow == "optimization":
                     request["alpha_id"] = "source-id"
                 task = runner.create(workflow, request)
@@ -128,7 +129,7 @@ class WorkflowAdapterTests(unittest.TestCase):
     def test_empty_regular_campaign_blocks_without_replay(self):
         adapter = self._adapter({"status": "unresolved", "completed": []})
         runner = ControlTaskService(self.root, adapter=adapter)
-        task = runner.create("regular", {"objective": "offline"})
+        task = runner.create("regular", {"objective": "offline", "region": "GLB", "delay": 1})
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["steps"]["execute"], "DONE")
@@ -141,7 +142,7 @@ class WorkflowAdapterTests(unittest.TestCase):
     def test_missing_qualification_blocks_without_reexecution(self):
         adapter = self._adapter({"status": "unresolved"})
         runner = ControlTaskService(self.root, adapter=adapter)
-        task = runner.create("super", {"objective": "offline"})
+        task = runner.create("super", {"objective": "offline", "region": "GLB", "delay": 1})
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["steps"]["execute"], "DONE")

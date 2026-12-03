@@ -19,10 +19,8 @@ from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.state.mock_workspace import claim_mock_workspace
 from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
 from alpha_research.orchestration.execution.runtime import inspect_runtime_attempt
-from alpha_research.orchestration.execution.preparation import prepare_offline_research
-from alpha_research.orchestration.execution.preparation import (
-    inspect_research_preparation,
-)
+from alpha_research.application.control.preparation import OfflineResearchPreparation
+from alpha_research.orchestration.evidence.preparation import PreparationEvidence
 from alpha_research.state.sealed import write_sealed_json
 
 
@@ -404,7 +402,7 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
                 # One isolated marker covers multiple synthetic Tasks.
                 if workflow == "super":
                     claim_mock_workspace(self.root)
-                result = prepare_offline_research(self.runner, task["task_id"])
+                result = OfflineResearchPreparation(self.runner).prepare(task['task_id'])
                 self.assertEqual(result["status"], "RESEARCH_PREPARED_OFFLINE")
                 self.assertEqual(
                     result["catalog_reads"][0],
@@ -425,7 +423,7 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
                 )
                 self.assertFalse(list(self.root.rglob("*simulation_intent.json")))
                 self.assertEqual(
-                    inspect_research_preparation(self.runner, task["task_id"])[
+                    PreparationEvidence(self.runner).inspect(task['task_id'])[
                         "status"
                     ],
                     "RESEARCH_PREPARED_OFFLINE",
@@ -442,7 +440,7 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
             },
         )
         claim_mock_workspace(self.root)
-        report = prepare_offline_research(self.runner, task["task_id"])
+        report = OfflineResearchPreparation(self.runner).prepare(task['task_id'])
         self.assertEqual(report["status"], "RESEARCH_PREPARED_OFFLINE")
         journal = (
             self.root
@@ -456,9 +454,9 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
         raw["manifest_sha256"] = "f" * 64
         journal.write_text(json.dumps(raw), encoding="utf-8")
         with self.assertRaisesRegex(ResearchControlError, "integrity drift"):
-            inspect_research_preparation(self.runner, task["task_id"])
+            PreparationEvidence(self.runner).inspect(task['task_id'])
         with self.assertRaisesRegex(ResearchControlError, "integrity drift"):
-            prepare_offline_research(self.runner, task["task_id"])
+            OfflineResearchPreparation(self.runner).prepare(task['task_id'])
         self.assertEqual(self.runner.load(task["task_id"])["status"], "CREATED")
         self.assertFalse(list(self.root.rglob("*simulation_intent.json")))
 
@@ -468,7 +466,7 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
             {"objective": "tamper", "region": "USA", "delay": 1, "universe": "TOP3000"},
         )
         claim_mock_workspace(self.root)
-        prepare_offline_research(self.runner, task["task_id"])
+        OfflineResearchPreparation(self.runner).prepare(task['task_id'])
         attempt_path = (
             self.root
             / "state"
@@ -480,9 +478,9 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
         body["response_sha256"] = "f" * 64
         write_sealed_json(attempt_path, body)
         with self.assertRaisesRegex(ResearchControlError, "attempt evidence drift"):
-            inspect_research_preparation(self.runner, task["task_id"])
+            PreparationEvidence(self.runner).inspect(task['task_id'])
         with self.assertRaisesRegex(ResearchControlError, "attempt evidence drift"):
-            prepare_offline_research(self.runner, task["task_id"])
+            OfflineResearchPreparation(self.runner).prepare(task['task_id'])
 
 
 if __name__ == "__main__":

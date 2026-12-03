@@ -12,7 +12,7 @@ from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.release.control_plane import (inspect_research_control_plane,
 )
 from alpha_research.state.mock_workspace import claim_mock_workspace
-from alpha_research.orchestration.execution.preparation import prepare_offline_research
+from alpha_research.application.control.preparation import OfflineResearchPreparation
 from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.agents.registry import bundled_registry_path
 from alpha_research.orchestration.authorization.identity import (persist_execution_identity,
@@ -79,7 +79,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
         claim_mock_workspace(self.root)
         before = self.summary(task_id)
         self.assertEqual(before["status"], "RESEARCH_OUTPUT_NOT_READY_LIVE_BLOCKED")
-        completed = prepare_offline_research(self.runner, task_id)
+        completed = OfflineResearchPreparation(self.runner).prepare(task_id)
         self.assertEqual(completed["status"], "RESEARCH_PREPARED_OFFLINE")
         paths_before = sorted(str(p) for p in self.root.rglob("*"))
         report = self.summary(task_id)
@@ -101,7 +101,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
     def test_damaged_terminal_journal_requires_reconciliation(self):
         task_id = self.fresh()
         claim_mock_workspace(self.root)
-        prepare_offline_research(self.runner, task_id)
+        OfflineResearchPreparation(self.runner).prepare(task_id)
         path = (self.root / "state" / "research_v1_1" /
                 "research_preparation" / (task_id + ".json"))
         row = json.loads(path.read_text(encoding="utf-8"))
@@ -180,7 +180,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
             "permission_to_dispatch": False,
         }
         with patch(
-            "alpha_research.orchestration.release.control_plane.inspect_research_preparation",
+            "alpha_research.orchestration.release.control_plane.PreparationEvidence.inspect",
             return_value=stub,
         ):
             report = self.summary(task_id)

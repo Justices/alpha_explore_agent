@@ -8,7 +8,7 @@ from unittest.mock import patch
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+from alpha_research.application.control.offline import MockWorkflowAdapter
 
 
 class FakeGateway:
@@ -45,23 +45,19 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                 agent.batches = agent.dataset_reviews = None
                 adapter = MockWorkflowAdapter(root, DEFAULT_CONFIG, FakeGateway(), agent)
                 runner = ControlTaskService(root, adapter=adapter)
-                request = {"objective": "offline domain handoff"}
+                request = {"objective": "offline domain handoff", "region": "GLB", "delay": 1}
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
                 task = runner.create(workflow, request)
-                expected_id = {
-                    "regular": "regular:campaign:",
-                    "super": "super:",
-                    "optimization": "optimization:",
-                }[workflow] + "a" * 32
                 calls = []
                 targets = []
 
                 def fake_domain(*args, **kwargs):
-                    calls.append(1)
                     context = kwargs["execution_context"]
-                    context.bind_research_identity(expected_id)
-                    context.bind_research_identity(expected_id)
+                    research_id = runner.load(context.task_id)["research_identity"]["research_id"]
+                    calls.append(research_id)
+                    context.bind_research_identity(research_id)
+                    context.bind_research_identity(research_id)
                     if workflow == "regular":
                         target = root / "state" / "research_v1_1" / "mock-batch"
                         target.mkdir(parents=True)
@@ -81,7 +77,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                            side_effect=fake_domain):
                     done = runner.execute(task["task_id"])
                 self.assertEqual(done["status"], "COMPLETED")
-                self.assertEqual(done["research_identity"]["research_id"], expected_id)
+                self.assertEqual(done["research_identity"]["research_id"], calls[0])
                 self.assertEqual(done["recovery_target"]["ref"], str(targets[0]))
                 self.assertEqual(done["budget"]["reserved"], 0)
                 self.assertEqual(done["budget"]["used"], 1)
@@ -97,16 +93,16 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
             agent.batches = agent.dataset_reviews = None
             adapter = MockWorkflowAdapter(root, DEFAULT_CONFIG, FakeGateway(), agent)
             runner = ControlTaskService(root, adapter=adapter)
-            task = runner.create("super", {"objective": "mock failure"})
+            task = runner.create("super", {"objective": "mock failure", "region": "GLB", "delay": 1})
             intent_path = (root / "state" / "research_v1_1" / "unknown_simulation_intent.json")
             intent_path.parent.mkdir(parents=True, exist_ok=True)
             intent_path.write_text(json.dumps({"workflow": "super"}), encoding="utf-8")
             invoked = []
 
             def mock_super(*args, **kwargs):
-                invoked.append(1)
+                invoked.append(kwargs["research_id"])
                 ctx = kwargs["execution_context"]
-                ctx.bind_research_identity("super:" + "b" * 32)
+                ctx.bind_research_identity(kwargs["research_id"])
                 ctx.bind_recovery_target("simulation_intent", intent_path)
                 raise RuntimeError("synthetic unknown provider outcome")
 
@@ -116,7 +112,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
             self.assertEqual(blocked["status"], "BLOCKED")
             self.assertEqual(blocked["budget"]["reserved"], 1)
             self.assertEqual(blocked["budget"]["used"], 0)
-            self.assertEqual(blocked["research_identity"]["research_id"], "super:" + "b" * 32)
+            self.assertEqual(blocked["research_identity"]["research_id"], invoked[0])
             self.assertEqual(blocked["recovery_target"]["ref"], str(intent_path.resolve()))
             with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 runner.resume(task["task_id"])

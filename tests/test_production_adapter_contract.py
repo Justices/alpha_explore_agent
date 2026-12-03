@@ -1,13 +1,14 @@
 """Offline checks for the distinct fail-closed production adapter boundary."""
 import tempfile
 import unittest
+from types import SimpleNamespace
 import json
 from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.production import ProductionWorkflowAdapter
+from alpha_research.application.control.production import ProductionWorkflowAdapter
 from alpha_research.orchestration.contracts.workflow import command_and_args
 from alpha_research.orchestration.contracts.workflow import (project_existing_qualification,
 )
@@ -35,7 +36,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                     runner.resume(task["task_id"])
 
     def test_offline_production_control_plane_reuses_real_dispatch_without_real_gateway(self,):
-        from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+        from alpha_research.application.control.offline import MockWorkflowAdapter
         from alpha_research.config import DEFAULT_CONFIG
 
         class MockGateway:
@@ -68,7 +69,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 adapter = ProductionWorkflowAdapter(
                     td, DEFAULT_CONFIG, offline_test_adapter=mock)
                 runner = ControlTaskService(td, adapter=adapter)
-                request = {"objective": "offline controlled dispatch"}
+                request = {"objective": "offline controlled dispatch", "region": "GLB", "delay": 1}
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
                 task = runner.create(workflow, request)
@@ -82,7 +83,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 self.assertEqual(runner.resume(task["task_id"]), completed)
 
     def test_offline_bridge_rejects_custom_dispatcher_and_unmarked_runtime(self):
-        from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+        from alpha_research.application.control.offline import MockWorkflowAdapter
 
         class FakeGateway:
             is_offline_mock = True
@@ -97,7 +98,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
             agent.batches = agent.dataset_reviews = None
             custom = MockWorkflowAdapter(
                 td, {}, FakeGateway(), agent,
-                dispatcher=lambda *a, **kw: {"status": "completed"},)
+                executor=SimpleNamespace(execute=lambda *a, **kw: {"status": "completed"}),)
             with self.assertRaisesRegex(ResearchControlError, "offline mock runtime"):
                 ProductionWorkflowAdapter(td, {}, offline_test_adapter=custom)
             class BadModel:
@@ -107,7 +108,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 MockWorkflowAdapter(td, {}, FakeGateway(), agent)
 
     def test_offline_bridge_unknown_external_outcome_retains_intent_and_budget(self):
-        from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+        from alpha_research.application.control.offline import MockWorkflowAdapter
 
         class FakeGateway:
             is_offline_mock = True
@@ -125,13 +126,13 @@ class ProductionAdapterContractTests(unittest.TestCase):
             runner = ControlTaskService(
                 td, adapter=ProductionWorkflowAdapter(
                     td, {}, offline_test_adapter=mock))
-            task = runner.create("super", {"objective": "offline unknown"})
+            task = runner.create("super", {"objective": "offline unknown", "region": "GLB", "delay": 1})
             target = root / "state" / "research_v1_1" / "super_intent.json"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps({"workflow": "super"}), encoding="utf-8")
             def interrupted(*args, **kwargs):
                 context = kwargs["execution_context"]
-                context.bind_research_identity("super:" + "a" * 32)
+                context.bind_research_identity(kwargs["research_id"])
                 context.bind_recovery_target("simulation_intent", target)
                 raise RuntimeError("synthetic uncertain outcome")
             with patch("alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
@@ -140,7 +141,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
             self.assertEqual(blocked["status"], "BLOCKED")
             self.assertEqual(blocked["budget"]["reserved"], 1)
             self.assertEqual(blocked["budget"]["used"], 0)
-            self.assertEqual(blocked["research_identity"]["research_id"], "super:" + "a" * 32)
+            self.assertEqual(blocked["research_identity"]["research_id"], domain.call_args.kwargs["research_id"])
             self.assertEqual(blocked["recovery_target"]["ref"], str(target.resolve()))
             with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 runner.resume(task["task_id"])

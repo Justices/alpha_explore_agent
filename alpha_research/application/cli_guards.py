@@ -89,7 +89,7 @@ def validate_entry_guards(args, root, identity):
             )
             return 2
         try:
-            from alpha_research.orchestration.execution.pilot import (
+            from alpha_research.application.control.pilot import (
                 _assert_single_regular,
             )
 

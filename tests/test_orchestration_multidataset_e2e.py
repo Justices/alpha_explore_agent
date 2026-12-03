@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.orchestration.execution.mock import build_domain_mock_adapter
-from alpha_research.orchestration.execution.mock import mock_domain_boundary
+from alpha_research.application.control.mock import build_domain_mock_adapter
+from alpha_research.application.control.mock import mock_domain_boundary
 from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.trace import inspect_execution_trace
 

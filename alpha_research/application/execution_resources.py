@@ -22,7 +22,6 @@ class ExecutionResources:
         self.config = None
         self.model = None
         self.gateway = None
-        self.batches = None
         self.agent = None
         self.research = None
         self.admitted = None

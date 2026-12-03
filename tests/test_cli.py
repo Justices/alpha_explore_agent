@@ -10,6 +10,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 from tests.runtime_fixture import admitted_cli_runtime
+from alpha_research.domain.outcomes import WorkflowOutcome, Disposition
 
 ROOT = Path(__file__).parent.parent
 
@@ -30,15 +31,17 @@ class TestCli(unittest.TestCase):
             config = Path(temp) / "config.json"
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
             with admitted_cli_runtime(), patch.object(entry, "build_model_runtime") as build, patch.object(entry, "Gateway"), \
-                    patch("alpha_research.application.composition.build_regular_batch_runner") as regular, \
-                    patch("alpha_research.orchestration.execution.dispatch.dispatch", return_value={"status": "COMPLETED"}) as dispatch, \
+                    patch("alpha_research.application.agent_composition.build_regular_batch_runner") as regular, \
+                    patch("alpha_research.application.agent_composition.ResearchWorkflowFactory") as workflows, \
                     patch.dict(os.environ), redirect_stdout(StringIO()):
+                workflows.return_value.create.return_value.execute.return_value = WorkflowOutcome.create(
+                    "super", Disposition.COMPLETED, "synthetic", result={"status": "COMPLETED"})
                 code = entry.main(["--state-root", temp, "--config", str(config),
                                    "--lead", "deepseek", "--executor", "deepseek",
                                    "run-super", "--region", "GLB", "--objective", "fixture"])
             self.assertEqual(code, 0)
             regular.assert_not_called()
-            self.assertIs(dispatch.call_args.kwargs["model"], build.return_value)
+            self.assertIs(workflows.call_args.args[3], build.return_value)
 
     def test_run_once_reports_local_ppa_eligibility(self):
         sys.path.insert(0, str(ROOT))
@@ -48,7 +51,7 @@ class TestCli(unittest.TestCase):
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
             output = StringIO()
             with admitted_cli_runtime(), patch.object(entry, "build_model_runtime"), patch.object(entry, "Gateway"), \
-                    patch("alpha_research.application.composition.build_regular_batch_runner") as agent, patch.dict(os.environ), \
+                    patch("alpha_research.application.agent_composition.build_regular_batch_runner") as agent, patch.dict(os.environ), \
                     redirect_stdout(output):
                 agent.return_value.execute.return_value = {
                     "dataset_id": "data", "alpha_ids": ["A1"],

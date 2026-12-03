@@ -179,7 +179,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         self.assertEqual(ledger.status(research_id)["attempts"], 1)
 
     def test_preparation_never_unlocks_production_execution(self):
-        from alpha_research.orchestration.execution.production import (ProductionWorkflowAdapter,
+        from alpha_research.application.control.production import (ProductionWorkflowAdapter,
         )
 
         persist_execution_identity(

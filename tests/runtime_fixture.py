@@ -136,3 +136,26 @@ def complete_workbench_child(command, options, payload):
     with redirect_stdout(output):
         code = LaunchExecution(root, launch_id).run(main)
     return subprocess.CompletedProcess(command, code, output.getvalue())
+
+
+def controlled_execution_resources(root, config, gateway, model):
+    """Migrate control-entry fixtures onto the existing managed resource owners."""
+    from uuid import uuid4
+    from alpha_research.application.execution_resources import ExecutionResources
+    from alpha_research.orchestration.tasks.repository import TaskRepository
+    from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
+
+    root = Path(root).resolve()
+    task_id = uuid4().hex
+    binding = WorkspaceBinding(root, task_id, layout="shared",
+        research_id="regular:campaign:" + "a" * 32,
+        references=("runs", "state/research_v1_1/campaign_runs"))
+    WorkspaceRegistry(root).bind(binding)
+    admitted = {"task_id": task_id, "launch_id": uuid4().hex,
+                "runtime_id": uuid4().hex, "status": "running", "slots": 1}
+    TaskRepository(root).save(admitted)
+    resources = ExecutionResources(root, StopSignals(root / "state"),
+        identity=(root, task_id), execution_lock=binding.execution_lock)
+    resources.binding, resources.admitted = binding, admitted
+    resources.config, resources.gateway, resources.model = config, gateway, model
+    return resources

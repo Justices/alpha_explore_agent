@@ -46,24 +46,22 @@ class DomainMockIsolationTests(unittest.TestCase):
 
     def test_direct_dispatch_refuses_real_gateway_in_mock_root(self):
         from types import SimpleNamespace
-        from alpha_research.orchestration.execution.dispatch import dispatch
+        from alpha_research.application.planning import ResearchPlanner
         claim_mock_workspace(self.root)
         class LiveGateway:
             def call(self, *args, **kwargs):
                 raise AssertionError("real gateway must never be called")
         with self.assertRaisesRegex(ValueError, "live Gateway forbidden"):
-            dispatch("plan-regular", SimpleNamespace(region="CHN"), {},
-                     self.root, LiveGateway())
+            ResearchPlanner(self.root, {}, LiveGateway()).plan("plan-regular", SimpleNamespace(region="CHN"))
 
     def test_runtime_context_refuses_live_objects_in_mock_root(self):
-        from alpha_research.application.runtime_context import CliRuntimeContext
-        from alpha_research.state.writer_lock import SingleWriterLock
+        from alpha_research.application.controlled_execution import ControlledResearchExecution
+        from tests.runtime_fixture import controlled_execution_resources
         claim_mock_workspace(self.root)
-        with SingleWriterLock(self.root / "state" / "agent.lock") as lock:
-            with self.assertRaisesRegex(ResearchControlError,
-                                        "live CLI runtime forbidden"):
-                CliRuntimeContext.from_active_cli(
-                    self.root, {}, object(), object(), object(), lock)
+        resources = controlled_execution_resources(self.root, {}, object(), object())
+        with resources.lock:
+            with self.assertRaisesRegex(ResearchControlError, "live CLI runtime forbidden"):
+                ControlledResearchExecution(resources)
 
     def test_second_claim_reuses_same_mock_workspace_identity(self):
         first = claim_mock_workspace(self.root)

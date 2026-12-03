@@ -10,7 +10,7 @@ from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.manifest import (
     record_agent_generated_manifest,
 )
-from alpha_research.orchestration.execution.preparation import prepare_offline_research
+from alpha_research.application.control.preparation import OfflineResearchPreparation
 from alpha_research.orchestration.contracts.task import is_fresh_research_task
 from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
 from alpha_research.state.mock_workspace import claim_mock_workspace
@@ -105,7 +105,7 @@ class FreshResearchTaskContractTests(unittest.TestCase):
             record_agent_generated_manifest(self.runner, self.task_id, {})
         claim_mock_workspace(self.root)
         with self.assertRaisesRegex(ResearchControlError, "fresh unexecuted"):
-            prepare_offline_research(self.runner, self.task_id)
+            OfflineResearchPreparation(self.runner).prepare(self.task_id)
         with self.assertRaisesRegex(ResearchControlError, "unexecuted scoped Task"):
             OfflineResearchRuntimeAdapter(
                 self.runner,

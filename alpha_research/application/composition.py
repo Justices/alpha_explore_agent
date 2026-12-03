@@ -12,15 +12,10 @@ from alpha_research.config import is_default_config_path, load_config
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_stop_flag
-from alpha_research.application.regular_composition import build_regular_batch_runner
-from alpha_research.workflows.regular.batch_context import BatchOrigin
 from alpha_research.application.task_configuration import TaskConfiguration
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.application.research_requests import ResearchRequestResolver
-from alpha_research.application.agent_composition import (
-    bind_session,
-    build_research_agent,
-)
+from alpha_research.application.agent_composition import ResearchAgentFactory
 
 
 class ResearchSetupError(ValueError):
@@ -207,52 +202,8 @@ class ResearchCompositionRoot:
         resources.gateway = self.dependencies.gateway_factory(
             credentials=credentials, environ=environ
         )
-        in_flight = None
-        session = None
         if resources.research:
-            session, sessions, in_flight = bind_session(
-                resources, resources.research, resources.admitted, resources.binding
-            )
-        if not model_free and (
-            resources.research is None
-            or resources.research.request.workflow == "regular"
-        ):
-            resources.batches = build_regular_batch_runner(
-                resources.gateway,
-                resources.model,
-                cfg,
-                root / "runs",
-                origin=BatchOrigin(
-                    session.identity.execution_id,
-                    str(session.policy_ref),
-                    session.policy.sha256,
-                    json.dumps(
-                        {
-                            "simulation_slots": session.slots,
-                            "max_batches_per_dataset": session.request.max_batches,
-                            "model_governance": session.policy.configuration[
-                                "model_governance"
-                            ],
-                        },
-                        allow_nan=False,
-                    ),
-                )
-                if session is not None
-                else None,
-                stop_flag=resources.stop_signals,
-                simulation_slots=(
-                    resources.admitted["slots"]
-                    if resources.admitted
-                    else getattr(args, "simulation_slots", None)
-                ),
-                in_flight=in_flight,
-            )
-        if resources.research:
-            resources.agent = build_research_agent(
-                resources,
-                resources.research,
-                session,
-                sessions,
-                in_flight,
-                control=control,
-            )
+            resources.agent = ResearchAgentFactory(root, cfg, resources.gateway,
+                resources.model, stop_signals=resources.stop_signals, drain=resources.drain).create(
+                    resources.research, admission=resources.admitted,
+                    binding=resources.binding, control=control)

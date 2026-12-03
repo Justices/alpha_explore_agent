@@ -126,7 +126,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.config import DEFAULT_CONFIG
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
-        from alpha_research.orchestration.execution.mock import mock_domain_boundary
+        from alpha_research.application.control.mock import mock_domain_boundary
         from alpha_research.application.workflow_composition import (build_super_run_runner,
         )
         gateway = DomainMockGateway("USA")
@@ -158,7 +158,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.config import DEFAULT_CONFIG
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
-        from alpha_research.orchestration.execution.mock import mock_domain_boundary
+        from alpha_research.application.control.mock import mock_domain_boundary
         from alpha_research.application.workflow_composition import (build_optimization_run_runner,
         )
         task = self.runner.create(

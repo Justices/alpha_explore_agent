@@ -13,11 +13,11 @@ from alpha_research.orchestration.authorization.identity import (
     inspect_domain_research_handoff,
 )
 from alpha_research.orchestration.execution.prepared import build_prepared_mock_adapter
-from alpha_research.orchestration.execution.mock import build_domain_mock_adapter
-from alpha_research.orchestration.execution.mock import mock_domain_boundary
+from alpha_research.application.control.mock import build_domain_mock_adapter
+from alpha_research.application.control.mock import mock_domain_boundary
 from alpha_research.state.mock_workspace import claim_mock_workspace
 from alpha_research.state.mock_workspace import inspect_mock_workspace
-from alpha_research.orchestration.execution.preparation import prepare_offline_research
+from alpha_research.application.control.preparation import OfflineResearchPreparation
 from alpha_research.orchestration.recovery.preflight import (
     inspect_task_recovery_preflight,
 )
@@ -132,7 +132,7 @@ def run_execution_command(
                 )
             inspect_mock_workspace(root)
             claim_mock_workspace(root)
-            result = prepare_offline_research(runner, args.task_id)
+            result = OfflineResearchPreparation(runner).prepare(args.task_id)
         elif args.command == "orchestration-domain-mock":
             from alpha_research.orchestration.authorization.identity import (
                 inspect_execution_identity,

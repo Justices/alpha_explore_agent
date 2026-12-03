@@ -2,7 +2,7 @@
 import json
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.execution.preparation import inspect_research_preparation
+from alpha_research.orchestration.evidence.preparation import PreparationEvidence
 from alpha_research.orchestration.execution.runtime import inspect_runtime_attempt
 from alpha_research.orchestration.release.control_plane import inspect_research_control_plane
 from alpha_research.orchestration.execution.plan import inspect_research_runtime_plan
@@ -18,7 +18,7 @@ def run_research_command(args, root, config_path, registry_path, prepared,
     if args.command == "orchestration-local-pilot-readiness":
         # Reuse the exact Pilot task/identity/campaign guards, but never
         # construct Gateway/Model or reserve any simulation/model budget.
-        from alpha_research.orchestration.execution.pilot import validate_local_pilot_task
+        from alpha_research.application.control.pilot import validate_local_pilot_task
         from alpha_research.preflight import local_preflight
         blockers = []
         scope = None
@@ -77,8 +77,7 @@ def run_research_command(args, root, config_path, registry_path, prepared,
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if not blockers else 2
     if args.command == "orchestration-research-prepare-status":
-        result = inspect_research_preparation(
-            orchestrator, args.task_id)
+        result = PreparationEvidence(orchestrator).inspect(args.task_id)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "orchestration-research-runtime-status":

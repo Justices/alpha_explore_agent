@@ -2,9 +2,9 @@
 
 import json
 
-from alpha_research.application.runtime_context import CliRuntimeContext
+from alpha_research.application.controlled_execution import ControlledResearchExecution
 from alpha_research.domain.outcomes import Disposition
-from alpha_research.orchestration.execution import dispatch as research_dispatch_module
+from alpha_research.application.planning import ResearchPlanner
 
 
 _EXIT_CODES = {
@@ -51,21 +51,11 @@ class ResearchCommandExecutor:
                 diagnostic=args.diagnostic,
             )
         elif args.command == "orchestration-local-pilot-regular":
-            from alpha_research.orchestration.execution.pilot import (
+            from alpha_research.application.control.pilot import (
                 run_local_regular_pilot,
             )
 
-            runtime = CliRuntimeContext.from_active_cli(
-                resources.root,
-                resources.config,
-                resources.gateway,
-                resources.model,
-                resources.batches,
-                resources.lock,
-                stop_signals=resources.stop_signals,
-                simulation_slots=getattr(args, "simulation_slots", None),
-                identity=resources.identity,
-            )
+            runtime = ControlledResearchExecution(resources)
             control_root = (
                 resources.identity[0] if resources.identity else resources.root
             )
@@ -77,16 +67,10 @@ class ResearchCommandExecutor:
                 governance_policy=resources.config["model_governance"],
             )
             print(json.dumps(result, ensure_ascii=False))
-            return 0 if result.get("status") == "COMPLETED" else 2
+            disposition = (result.get("result") or {}).get("workflow_outcome", {}).get("disposition")
+            return 0 if result.get("status") == "COMPLETED" and disposition == "Completed" else 2
         elif args.command in {"plan-regular", "plan-super", "plan-optimization"}:
-            result = research_dispatch_module.dispatch(
-                args.command,
-                args,
-                resources.config,
-                resources.root,
-                resources.gateway,
-                stop_signals=resources.stop_signals,
-            )
+            result = ResearchPlanner(resources.root, resources.config, resources.gateway).plan(args.command, args)
         else:
             raise ValueError("research command has no admitted execution")
         print(json.dumps(result, ensure_ascii=False))

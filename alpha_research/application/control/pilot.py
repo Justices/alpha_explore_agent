@@ -22,13 +22,12 @@ from alpha_research.orchestration.authorization.identity import (
 )
 from alpha_research.orchestration.contracts.proposal import inspect_execution_proposal
 from alpha_research.state.mock_workspace import marker_path
-from alpha_research.application.runtime_context import CliRuntimeContext
+from alpha_research.application.controlled_execution import ControlledResearchExecution
 from alpha_research.orchestration.contracts.workflow import command_and_args
 from alpha_research.orchestration.contracts.workflow import (
     project_existing_qualification,
 )
 from alpha_research.orchestration.contracts.workflow import validate_workflow_request
-from alpha_research.orchestration.execution.dispatch import dispatch
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_identity
 
@@ -192,7 +191,7 @@ class LocalRegularPilotAdapter:
     """Task-bound adapter; only created inside explicitly opted-in active CLI."""
 
     def __init__(self, runner, runtime, task_id, model_config, governance_policy):
-        if type(runtime) is not CliRuntimeContext:
+        if type(runtime) is not ControlledResearchExecution:
             raise ResearchControlError("pilot requires existing CLI runtime context")
         identity = task_identity(runtime.state_root)
         if Path(runtime.state_root).resolve() != runner.state_root and (
@@ -202,7 +201,6 @@ class LocalRegularPilotAdapter:
         if (
             runtime.gateway is None
             or runtime.model is None
-            or runtime.batches is None
             or getattr(runtime.gateway, "is_offline_mock", False)
             or getattr(runtime.model, "is_offline_mock", False)
         ):
@@ -247,29 +245,10 @@ class LocalRegularPilotAdapter:
             if StopSignals(self.runner.state_root / "state").exists():
                 raise ResearchControlError("pilot stopped before workflow dispatch")
             command, args = command_and_args("regular", request)
-            from alpha_research.application.regular_composition import (
-                build_regular_batch_runner,
-            )
-
-            batches = build_regular_batch_runner(
-                self.gateway,
-                self.runtime.model,
-                self.config,
-                self.runtime.state_root / "runs",
-                stop_flag=self.runtime.stop_signals,
-                simulation_slots=self.runtime.simulation_slots,
-            )
             # The only reserved Simulation is the production batch.
             domain_context = context.restrict(diagnostics=False, optimization=False)
-            outcome = dispatch(
-                command,
-                args,
-                self.config,
-                self.runtime.state_root,
-                self.gateway,
-                batches,
-                execution_context=domain_context,
-            )
+            outcome = self.runtime.execute(command, args, gateway=self.gateway,
+                                           execution_context=domain_context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError(
                     "pilot domain executor returned invalid result"
@@ -302,6 +281,7 @@ class LocalRegularPilotAdapter:
         if step == "collect":
             return {
                 "qualification": checkpoints.get("qualify"),
+                "workflow_outcome": checkpoints["execute"].get("workflow_outcome"),
                 "dataset_reviews": checkpoints["execute"].get("dataset_reviews", {}),
                 "pool": pool_snapshot(self.runtime.state_root, self.config),
                 "mode": "supervised_local_real_pilot",

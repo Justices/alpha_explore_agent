@@ -29,11 +29,11 @@ class ProductionWorkflowAdapter:
             # backed by the project's offline gateway AND offline model.
             # A custom dispatcher is rejected: it could call a live service.
             from pathlib import Path
-            from alpha_research.orchestration.execution.offline import (MockWorkflowAdapter,
+            from alpha_research.application.control.offline import (MockWorkflowAdapter, MockResearchExecution,
             )
-            from alpha_research.orchestration.execution.dispatch import dispatch
+
             if (type(offline_test_adapter) is not MockWorkflowAdapter
-                    or offline_test_adapter.dispatcher is not dispatch
+                    or type(offline_test_adapter.executor) is not MockResearchExecution
                     or not getattr(offline_test_adapter.gateway, "is_offline_mock", False)
                     or not getattr(
                         getattr(offline_test_adapter.batches, "model", None),

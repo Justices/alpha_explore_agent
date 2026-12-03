@@ -13,8 +13,8 @@ from pathlib import Path
 
 from alpha_research.config import is_default_config_path
 from alpha_research.application.research_requests import scope_constraint
-from alpha_research.orchestration.execution.mock import build_domain_mock_adapter
-from alpha_research.orchestration.execution.mock import mock_domain_boundary
+from alpha_research.application.control.mock import build_domain_mock_adapter
+from alpha_research.application.control.mock import mock_domain_boundary
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.control.task import STEPS

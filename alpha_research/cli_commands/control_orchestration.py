@@ -74,7 +74,7 @@ def dispatch_orchestration_control(
     if args.command == "orchestration-e2e-offline":
         # Offline-only command: never construct Gateway, Model SDK, or a
         # ResearchAgent. Its dedicated State Root is permanently mock-only.
-        from alpha_research.orchestration.execution.rehearsal import run_offline_e2e
+        from alpha_research.application.control.rehearsal import run_offline_e2e
 
         try:
             report = run_offline_e2e(args, root, registry_assignments, registry_path)

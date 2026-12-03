@@ -11,12 +11,11 @@ independent production authority already exists.
 """
 
 from alpha_research.integrations.brain.gateway import Gateway
-from alpha_research.orchestration.execution.dispatch import dispatch
 from alpha_research.domain.execution import ExecutionContext
 from alpha_research.errors import ResearchControlError
 from alpha_research.qualification.pool import pool_snapshot
 from alpha_research.state.mock_workspace import marker_path
-from alpha_research.application.runtime_context import CliRuntimeContext
+from alpha_research.application.controlled_execution import ControlledResearchExecution
 from alpha_research.orchestration.contracts.workflow import command_and_args
 from alpha_research.orchestration.contracts.workflow import (project_existing_qualification,
 )
@@ -75,7 +74,7 @@ class AdmittedCliDomainAdapter:
     """
 
     def __init__(self, orchestrator, runtime, *, authority_consumer):
-        if (type(runtime) is not CliRuntimeContext
+        if (type(runtime) is not ControlledResearchExecution
                 or not callable(getattr(authority_consumer, "consume", None))
                 or runtime.state_root != orchestrator.state_root
                 or type(runtime.gateway) is not Gateway
@@ -83,8 +82,7 @@ class AdmittedCliDomainAdapter:
                 or runtime.gateway.orchestration_guarded
                 or runtime.gateway.research_catalog_scope is not None
                 or getattr(runtime.gateway, "is_offline_mock", False)
-                or getattr(runtime.model, "is_offline_mock", False)
-                or runtime.batches is None):
+                or getattr(runtime.model, "is_offline_mock", False)):
             raise ResearchControlError(
                 "live domain bridge requires an active CLI and independent authority consumer")
         self.runner = orchestrator
@@ -109,9 +107,7 @@ class AdmittedCliDomainAdapter:
             raise ResearchControlError("live domain bridge forbidden in mock workspace")
         if StopSignals(root / "state").exists():
             raise ResearchControlError("live domain bridge blocked by Stop")
-        lock = self.runtime.execution_lock_path
-        if lock != root / "state" / "agent.lock":
-            raise ResearchControlError("live domain bridge global lock identity invalid")
+        self.runtime.verify_active()
         return task
 
     def run(self, workflow, step, request, checkpoints, context=None):
@@ -172,20 +168,7 @@ class AdmittedCliDomainAdapter:
             bounded = BoundedSimulationGateway(
                 self.runtime.gateway,
                 max_simulation_requests=receipt["max_simulation_requests"],)
-            # Every service in this execution is constructed with the admitted
-            # transport. Never mutate a live Agent's dependency graph.
-            from alpha_research.application.regular_composition import (build_regular_batch_runner,
-            )
-            if self.runtime.batches.gateway is not self.runtime.gateway:
-                raise ResearchControlError("CLI Agent Gateway identity drift")
-            batches = build_regular_batch_runner(
-                bounded, self.runtime.model, self.runtime.config,
-                self.runtime.state_root / "runs",
-                stop_flag=self.runtime.stop_signals,
-            )
-            outcome = dispatch(
-                command, args, self.runtime.config,
-                self.runtime.state_root, bounded, batches, execution_context=context,)
+            outcome = self.runtime.execute(command, args, gateway=bounded, execution_context=context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("live domain execution returned non-object")
             # Do not turn unresolved, failed or empty campaigns into a
@@ -197,12 +180,13 @@ class AdmittedCliDomainAdapter:
                 raise ResearchControlError(
                     "live domain did not complete exactly one admitted batch")
             return {**outcome,
-                    "execution_mode": "legacy_domain_via_task_bound_cli",
+                    "execution_mode": "admitted_research_agent",
                     "simulation_requests_attempted": bounded.attempted,
                     "independent_consumption_id": receipt["external_consumption_id"],}
         if step == "qualify":
             return project_existing_qualification(workflow, checkpoints)
         if step == "collect":
             return {"qualification": checkpoints.get("qualify"),
+                    "workflow_outcome": checkpoints["execute"].get("workflow_outcome"),
                     "pool": pool_snapshot(self.runtime.state_root, self.runtime.config),}
         raise ResearchControlError("unknown live domain step")

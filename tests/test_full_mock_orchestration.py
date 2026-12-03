@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+from alpha_research.application.control.offline import MockWorkflowAdapter
 from alpha_research.state.records import ResearchRecordStore
 
 
@@ -95,7 +95,7 @@ class ScriptedGateway:
 
 
 class ScriptedRecorder:
-    def __init__(self, model, state_root, *, governance=None):
+    def __init__(self, model, state_root, *, governance=None, in_flight=None):
         # This fixture simulates only model decisions. Production budgets are
         # covered by tests/test_model_governance.py with real ModelInvocationService.
         self.model = model

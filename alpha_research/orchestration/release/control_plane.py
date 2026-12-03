@@ -6,7 +6,7 @@ issuer grant, provider session, model invocation, or BRAIN dispatch.
 """
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.evidence.manifest import inspect_generated_manifest
-from alpha_research.orchestration.execution.preparation import inspect_research_preparation
+from alpha_research.orchestration.evidence.preparation import PreparationEvidence
 from alpha_research.orchestration.execution.runtime import inspect_runtime_attempt
 from alpha_research.orchestration.authorization.grant_audit import inspect_research_grant_claim
 from alpha_research.integrations.brain.catalog_contract import inspect_catalog_read_contract
@@ -96,7 +96,7 @@ def inspect_research_control_plane(orchestrator, task_id, model_config,
     statuses = {
         "research_preparation": _status(
             "research_preparation", task_id,
-            lambda: inspect_research_preparation(orchestrator, task_id)),
+            lambda: PreparationEvidence(orchestrator).inspect(task_id)),
         "model_attempt": _status(
             "model_attempt", task_id,
             lambda: inspect_runtime_attempt(orchestrator, task_id)),

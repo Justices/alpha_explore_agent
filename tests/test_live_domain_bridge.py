@@ -12,15 +12,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from alpha_research.config import DEFAULT_CONFIG
+from tests.runtime_fixture import controlled_execution_resources
 from alpha_research.integrations.brain.gateway import Gateway
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.domain_adapter import (AdmittedCliDomainAdapter,
+from alpha_research.application.control.live import (AdmittedCliDomainAdapter,
 )
-from alpha_research.orchestration.execution.domain_adapter import (BoundedSimulationGateway,
+from alpha_research.application.control.live import (BoundedSimulationGateway,
 )
-from alpha_research.application.runtime_context import CliRuntimeContext
+from alpha_research.application.controlled_execution import ControlledResearchExecution
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.simulation.repository import IntentRepository
 
 
 class Consumer:
@@ -61,14 +63,13 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.model = SimpleNamespace()
         self.agent = SimpleNamespace(model=self.model, gateway=self.gateway)
         self.cfg = dict(DEFAULT_CONFIG)
-        self.lock = SingleWriterLock(self.root / "state" / "agent.lock")
+        self.resources = controlled_execution_resources(self.root, self.cfg, self.gateway, self.model)
+        self.lock = self.resources.lock
 
     def _run(self, *, consumer=None, request=None, domain=None):
         consumer = consumer or Consumer()
         with self.lock:
-            runtime = CliRuntimeContext.from_active_cli(
-                self.root, self.cfg, self.gateway, self.model,
-                self.agent, self.lock)
+            runtime = ControlledResearchExecution(self.resources)
             runner = ControlTaskService(self.root, config=self.cfg)
             adapter = AdmittedCliDomainAdapter(
                 runner, runtime, authority_consumer=consumer)
@@ -79,12 +80,13 @@ class LiveDomainBridgeTests(unittest.TestCase):
                     agent, gateway = workflow.batches, workflow.gateway
                     self.assertIs(gateway, agent.gateway)
                     context = kwargs["execution_context"]
-                    context.bind_research_identity(
-                        "regular:campaign:" + "a" * 32)
+                    context.bind_research_identity(runner.load(context.task_id)["research_identity"]["research_id"])
                     target = self.root / "runs" / "one-batch"
                     target.mkdir(parents=True, exist_ok=True)
-                    (target / "simulation_intent.json").write_text(
-                        json.dumps({"status": "PREPARED"}), encoding="utf-8")
+                    IntentRepository(self.root).create(target / "simulation_intent.json",
+                        workflow="regular", run_id="fixture-case", batch_id="one-batch",
+                        request={"label": "production", "variants": [{"expression": "rank(close)"}]},
+                        settings={"region": "USA", "delay": 1, "universe": "TOP3000"})
                     context.bind_recovery_target("regular_batch", target)
                     gateway.call("simulate_batch", settings={"delay": 1})
                     return {
@@ -105,8 +107,10 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.assertEqual(completed["status"], "COMPLETED")
         self.assertEqual(completed["budget"], {
             "limit": 1, "used": 1, "reserved": 0})
+        session = json.loads(Path(completed["checkpoints"]["execute"][
+            "execution_session_ref"]).read_text(encoding="utf-8"))
         self.assertEqual(completed["research_identity"]["research_id"],
-                         "regular:campaign:" + "a" * 32,)
+                         session["research_id"])
         self.assertEqual(completed["recovery_target"]["kind"], "regular_batch")
         self.assertEqual(completed["checkpoints"]["execute"][
             "simulation_requests_attempted"], 1)
@@ -140,7 +144,8 @@ class LiveDomainBridgeTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 with tempfile.TemporaryDirectory() as td:
                     self.root = Path(td).resolve()
-                    self.lock = SingleWriterLock(self.root / "state" / "agent.lock")
+                    self.resources = controlled_execution_resources(self.root, self.cfg, self.gateway, self.model)
+                    self.lock = self.resources.lock
                     _, _, result, consumer, calls = self._run(
                         request=bad)
                     self.assertEqual(result["status"], "BLOCKED")
@@ -178,9 +183,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
     def test_bridge_requires_active_cli_runtime_and_external_consumer(self):
         runner = ControlTaskService(self.root, config=self.cfg)
         with self.lock:
-            runtime = CliRuntimeContext.from_active_cli(
-                self.root, self.cfg, self.gateway, self.model,
-                self.agent, self.lock)
+            runtime = ControlledResearchExecution(self.resources)
             with self.assertRaisesRegex(ResearchControlError, "independent authority"):
                 AdmittedCliDomainAdapter(runner, runtime,
                                          authority_consumer=None)

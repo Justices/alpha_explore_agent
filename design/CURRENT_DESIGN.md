@@ -747,7 +747,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 | 当前来源 | 目标归属 / 具体处理 |
 | --- | --- |
-| `application/research_setup.py`、`research_execution.py`、`research_runtime.py`、`runtime_context.py` | CompositionRoot、ResearchApplication、ExecutionResources；删除 SimpleNamespace、混合 dict/int 返回及运行时全局环境切换 |
+| Application 装配与执行入口 | ResearchCompositionRoot、ResearchAgentFactory、ResearchWorkflowFactory、ControlledResearchExecution、ExecutionResources；领域请求和结果有固定类型，运行资源不经字典传递 |
 | `application/dependencies.py`、CLI 注册与 guards | 入口请求解析/验证和显式工厂；dependencies 不升级成万能服务容器；`cli.py` 保留薄入口 |
 | `cli_commands/status_queries/*` | 只读业务投影迁到 `application/queries`，CLI 只渲染；Workbench 直接使用同一查询契约 |
 | `regular/agent/__init__.py`、context/batch/attribution/recovery Mixin | Agent/Session、RegularBatchRunner、Scope/Attribution/Recovery 服务；删除原七 Mixin 聚合类，不提供同名旧入口 |
@@ -805,7 +805,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 | 边界 | 当前唯一拥有者与已完成迁移 |
 | --- | --- |
-| Application / CLI | ResearchCompositionRoot 在工作区租约取得后构建 ExecutionResources；ResearchCommandApplication / Executor 管理关闭、请求分派、统一退出码和结构化 WorkflowOutcome。只读 planning 不创建模型或 ResearchAgent。 |
+| Application / CLI | ResearchCompositionRoot 在工作区租约取得后构建 ExecutionResources；ResearchAgentFactory / ResearchWorkflowFactory 统一普通、受控和明确离线工作流的装配。ResearchCommandApplication / Executor 管理关闭、统一退出码和 WorkflowOutcome；ResearchPlanner 只做范围/来源规划，不创建模型或 Agent。 |
 | Agent / Session | ResearchAgent 拥有不可变 ResearchSession 与固定 request/policy/task/launch/runtime/execution 身份；SessionRepository 比较 revision 并保存 policy 摘要。Regular/Super/OptimizationWorkflow 共用 execute/resume 契约，IterationRunner 复用固定对象图。 |
 | 模型调用 | RoleRouter 接收 Provider 工厂；ProviderRequest/Response/Receipt、DecisionIdentity/Request/Result 固定每次调用。ModelInvocationService 与 ResearchReasoner 通过 journal、预算账本和证据服务组合，不存在可变“当前 batch/case”模型身份。 |
 | 账号与平台 | BrainAccountRuntime 拥有 HTTP、八线程池、SlotAllocator 和 SubmissionLedger；BrainTaskRuntime 固定完整 Task 配额；CaseBinding 显式确定 case/run。目录、审核、提交、收集、历史、标签和 transport 按职责分开。 |
@@ -818,6 +818,8 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | Qualification | QualificationService 接收 CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher、EvaluationRepository、CandidatePool。保持 RA → 本地 SC → 平台相关性 → 最新读回的取证顺序；Publisher 持锁完成 Candidate 暂存、Preferred、最终 Candidate 与池索引。QualificationResult 携带对应 policy 摘要。 |
 | 任务 / Workbench | TaskSupervisor 是任务终态唯一写入者；AdmissionService、TaskRepository、LaunchRepository、ProcessObserver、ResearchApplication 和 QueryService 统一 CLI 与页面。ResearchServiceHost 拥有公共资源。独立 CLI 也先保留完整配额；多任务排队、未知占用及明确恢复分别呈现。 |
 | 控制检查点 | ControlTask、ControlBudget、StepCheckpoint 拥有具名转换；ControlTaskRepository 整条记录 CAS，Bindings 固定工作区/研究/恢复目标，ReceiptVerifier 核验恢复证据。ControlTaskService 使用固定适配器或单次显式执行适配器，删除 MainOrchestrator 和字典私有写入入口。ExecutionContext 只暴露明确绑定、观察和不可变限制，不使用回调字典；controlled 来自真实绑定，普通上下文不会禁用字段研究、并发或改变失败预算结算。 |
+| 受控执行 | ControlledResearchExecution 从既有资源核验当前 Task/Launch/Runtime/完整配额和工作区租约，固定 Research ID 后创建同一 ResearchAgent，会话、BatchOrigin、在途登记和排空不再旁路。独立授权桥与单批 Pilot 在 Application 装配，保留原写入上限。只有 Completed 且无 unresolved_refs 才结算控制检查点；其他结果保留预算、原会话与恢复目标。 |
+| 离线演练 | MockResearchExecution 通过同一 WorkflowFactory 使用明确 synthetic SessionView，不创建真实准入；mock 模型禁止附着真实在途登记。纯 fixture/transport 留在 Orchestration，演练装配和 OfflineResearchPreparation 位于 Application，PreparationEvidence 独立管理封存记录与只读投影。删除旧分派器和运行时服务袋，没有反向导入 Application。 |
 | 恢复 | RecoveryInspector 只读核验目标与回执；RecoveryJournalRepository 管理恢复记录；RecoveryCoordinator 在独立目标锁下调用固定 Regular/原生恢复服务；IterationRecovery 对账原迭代预算；TaskRecoveryService 仅用验证过的回执对账控制任务。ManualRecoveryDisposition 只记录人工处置。移除全部 Recovery Mixin 与包根转发，Saved Pilot 装配移到 Application。 |
 | 原工作区接续 | WorkspaceBinding 分开任务元数据、固定配置和证据位置；共享目录使用独立执行租约。明确恢复依据原始研究身份、Intent 和平台会话收编；绑定迁移保存前后摘要，拒绝跨研究和多 Task 冲突，不改写原准入请求、预登记、模型响应或平台回执。状态查询不执行迁移。 |
 | 在途与退出 | InFlightRegistry 登记模型、Simulation、资格发布引用并核对各自 owner 的回执，不拥有容量。Agent 排空连接后再次检查研究证据，保存明确终态，再释放工作区租约。发布完成但资格仍缺证据时保持 Unresolved。 |
@@ -830,8 +832,7 @@ Regular 的原 schema 1 整体字段计划在明确执行/接续时只生成独�
 
 剩余开发与迁移按依赖继续进行：
 
-1. 受控执行组合与普通 Agent/会话和已准入配额收口；移除控制入口的服务袋和反向装配。
-2. Catalog/Knowledge/EvidenceReader 的限定仓库接口，历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
-3. 全仓引用、打包、CLI、文档与现有测试引用收口，再形成集中离线验收清单。
+1. Catalog/Knowledge/EvidenceReader 的限定仓库接口，历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
+2. 全仓引用、打包、CLI、文档与现有测试引用收口，再形成集中离线验收清单。
 
 当前静态核对覆盖 Python 解析/编译、内部模块和导入符号、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。84 个 CLI 声明与 1252 个现有测试用例保持不变；仅迁移现有调用与夹具，没有新增或运行自动化测试。没有导入执行项目、调用真实模型/BRAIN Simulation、提交 Alpha、部署或合并。运行验收仍需在开发迁移完成后另行取得用户授权；静态通过不代表运行行为已验证。

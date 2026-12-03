@@ -12,13 +12,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from alpha_research.config import DEFAULT_CONFIG
+from tests.runtime_fixture import controlled_execution_resources
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.pilot import _SinglePostGateway
-from alpha_research.orchestration.execution.pilot import _assert_single_regular
-from alpha_research.orchestration.execution.pilot import LocalRegularPilotAdapter
-from alpha_research.application.runtime_context import CliRuntimeContext
+from alpha_research.application.control.pilot import _SinglePostGateway
+from alpha_research.application.control.pilot import _assert_single_regular
+from alpha_research.application.control.pilot import LocalRegularPilotAdapter
+from alpha_research.application.controlled_execution import ControlledResearchExecution
 from alpha_research.state.store import atomic_write_json
+from alpha_research.simulation.repository import IntentRepository
 
 
 class FakeGateway:
@@ -27,6 +29,9 @@ class FakeGateway:
     def __init__(self):
         self.calls = []
         self.alpha_lookup = None
+
+    def shutdown(self):
+        pass
 
     def call(self, command, **kwargs):
         self.calls.append((command, kwargs))
@@ -51,10 +56,10 @@ class TestLocalRegularPilot(unittest.TestCase):
         self.cfg["scope"]["region"] = "USA"
         self.cfg["scope"]["universe"] = "TOP3000"
         self.cfg["scope"]["delay"] = 1
-        self.runtime = CliRuntimeContext(
-            state_root=self.root.resolve(), config=self.cfg,
-            gateway=self.gateway, model=self.model, batches=self.agent,
-            execution_lock_path=self.root / "state" / "agent.lock",)
+        self.resources = controlled_execution_resources(self.root, self.cfg, self.gateway, self.model)
+        self.resources.acquire()
+        self.addCleanup(self.resources.close)
+        self.runtime = ControlledResearchExecution(self.resources)
         self.runner = ControlTaskService(self.root, config=self.cfg)
         self.request = {
             "objective": "one real-batch path without fake post",
@@ -64,13 +69,13 @@ class TestLocalRegularPilot(unittest.TestCase):
         }
         self.task = self.runner.create("regular", self.request)
         proposal_patch = patch(
-            "alpha_research.orchestration.execution.pilot.inspect_execution_proposal",
+            "alpha_research.application.control.pilot.inspect_execution_proposal",
             return_value={"proposal_sha256": "a" * 64},)
         identity_patch = patch(
-            "alpha_research.orchestration.execution.pilot.inspect_execution_identity",
+            "alpha_research.application.control.pilot.inspect_execution_identity",
             return_value={"identity_sha256": "b" * 64},)
         model_patch = patch(
-            "alpha_research.orchestration.execution.pilot.assert_live_model_routes")
+            "alpha_research.application.control.pilot.assert_live_model_routes")
         for p in (proposal_patch, identity_patch, model_patch):
             p.start()
             self.addCleanup(p.stop)
@@ -85,11 +90,13 @@ class TestLocalRegularPilot(unittest.TestCase):
         return adapter
 
     def _intent(self, context):
-        context.bind_research_identity("regular:campaign:" + "a" * 32)
+        context.bind_research_identity(self.runner.load(context.task_id)["research_identity"]["research_id"])
         target = self.root / "runs" / "case" / "batch_1"
         target.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(target / "simulation_intent.json", {
-            "status": "PREPARED", "workflow": "regular"},)
+        IntentRepository(self.root).create(target / "simulation_intent.json",
+            workflow="regular", run_id="fixture-case", batch_id="batch_1",
+            request={"label": "production", "variants": [{"expression": "rank(close)"}]},
+            settings={"region": "USA", "delay": 1, "universe": "TOP3000"})
         context.bind_recovery_target("regular_batch", target)
         return target
 

@@ -26,7 +26,7 @@ class PreparedMockCliTests(unittest.TestCase):
                     side_effect=AssertionError("external Gateway is forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("provider model is forbidden"),),
-              patch("alpha_research.orchestration.execution.dispatch.dispatch",
+              patch("alpha_research.application.workflow_factory.ResearchWorkflowFactory.create",
                     side_effect=AssertionError("domain dispatch is forbidden"),),
               redirect_stdout(out), redirect_stderr(err),):
             status = main(args)

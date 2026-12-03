@@ -26,7 +26,7 @@ from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.state.store import atomic_write_json
 from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
+from alpha_research.application.control.offline import MockWorkflowAdapter
 
 
 class ScriptedModel:
