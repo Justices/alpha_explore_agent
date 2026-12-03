@@ -106,7 +106,7 @@ class WorkflowRecoveryService:
                     "prereg": platform_run.get("prereg_ref", ""),
                 },
                 fallback_details=details,
-            )
+            ).to_record()
             platform_run.update(
                 status="candidate_evaluated",
                 candidate_id=qualification["candidate_id"],
@@ -291,7 +291,7 @@ class WorkflowRecoveryService:
                 "optimization_report": str(report_path),
             },
             fallback_details=details,
-        )
+        ).to_record()
         report.update(
             candidate_id=qualification["candidate_id"],
             candidate_status=qualification["candidate_status"],

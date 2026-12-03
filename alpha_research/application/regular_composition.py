@@ -26,7 +26,7 @@ from alpha_research.workflows.regular.retained_candidates import (
     RetainedCandidateService,
 )
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
-from alpha_research.qualification.service import CandidateQualificationService
+from alpha_research.application.qualification_composition import build_qualification
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from alpha_research.workflows.regular.simulation_cache import ResearchSimulationCache
 from alpha_research.workflows.regular.simulation import RegularSimulationService
@@ -86,9 +86,7 @@ def build_regular_batch_runner(
     receipts = ReceiptVerifier(
         gateway=gateway,
         config=config,
-        qualification=CandidateQualificationService(
-            gateway, runs_root.resolve().parent, config
-        ),
+        qualification=build_qualification(gateway, runs_root.resolve().parent, config),
     )
     retained_candidates = RetainedCandidateService(
         gateway=gateway,

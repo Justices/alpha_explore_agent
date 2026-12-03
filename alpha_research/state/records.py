@@ -1,4 +1,4 @@
-"""Versioned V1.1 research records, separate from legacy CampaignStore.
+"""Validated domain records and atomic revision-checked writes.
 
 Callers must hold the existing single-writer lock for read-modify-write
 operations. This module does not schedule work or post simulations.
@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.json_contract import read_strict_object
+from alpha_research.state.writer_lock import SingleWriterLock
 
 
 # Context-local mock origin, never process-wide monkey-patching.
@@ -43,16 +45,47 @@ ID_PATTERN = re.compile(r"[0-9a-f]{16,64}\Z")
 IMMUTABLE_FIELDS = {
     "campaign": ("campaign_id", "workflow", "request", "created_at"),
     "dataset_subtask": ("subtask_id", "campaign_id", "dataset_id", "created_at"),
-    "combination": ("combination_id", "subtask_id", "effective_settings",
-                    "support_evidence_ref", "created_at"),
-    "optimization_source": ("source_id", "alpha_id", "source_type",
-                            "snapshot_ref", "created_at"),
-    "candidate_branch": ("branch_id", "source_id", "source_alpha_id",
-                         "source_snapshot_ref", "source_snapshot_sha256",
-                         "source_properties_sha256", "source_type", "created_at"),
+    "combination": (
+        "combination_id",
+        "subtask_id",
+        "effective_settings",
+        "support_evidence_ref",
+        "created_at",
+    ),
+    "optimization_source": (
+        "source_id",
+        "alpha_id",
+        "source_type",
+        "snapshot_ref",
+        "created_at",
+    ),
+    "candidate_branch": (
+        "branch_id",
+        "source_id",
+        "source_alpha_id",
+        "source_snapshot_ref",
+        "source_snapshot_sha256",
+        "source_properties_sha256",
+        "source_type",
+        "created_at",
+    ),
     "super_run": ("run_id", "workflow", "region", "created_at"),
-    "candidate": ("candidate_id", "alpha_id", "workflow", "source_ref", "candidate_ref", "created_at"),
-    "preferred": ("candidate_id", "alpha_id", "workflow", "source_ref", "candidate_ref", "created_at"),
+    "candidate": (
+        "candidate_id",
+        "alpha_id",
+        "workflow",
+        "source_ref",
+        "candidate_ref",
+        "created_at",
+    ),
+    "preferred": (
+        "candidate_id",
+        "alpha_id",
+        "workflow",
+        "source_ref",
+        "candidate_ref",
+        "created_at",
+    ),
 }
 RECORD_IDS = {
     "campaign": "campaign_id",
@@ -106,8 +139,10 @@ def _validate_budget(value):
         if not isinstance(key, str) or not key:
             raise ValueError("budget dimension must be named")
         reserved, used = value["reserved"][key], value["used"][key]
-        if any(isinstance(n, bool) or not isinstance(n, int) for n in
-               (limit, reserved, used)):
+        if any(
+            isinstance(n, bool) or not isinstance(n, int)
+            for n in (limit, reserved, used)
+        ):
             raise ValueError(f"budget.{key} values must be integers")
         if limit < 1 or reserved < 0 or used < 0 or reserved + used > limit:
             raise ValueError(f"budget.{key} exceeds its limit")
@@ -193,9 +228,16 @@ def validate_record(kind: str, record: dict) -> None:
         _nonempty(record.get("candidate_ref"), "candidate_ref")
         _list(record.get("failures"), "failures")
         _list(record.get("pending"), "pending")
-        if not isinstance(record.get("metrics"), dict) or not isinstance(record.get("evidence_refs"), dict):
+        if not isinstance(record.get("metrics"), dict) or not isinstance(
+            record.get("evidence_refs"), dict
+        ):
             raise ValueError("metrics and evidence_refs must be objects")
-        if kind == "preferred" and record.get("status") not in ("PREFERRED", "NOT_PREFERRED", "PENDING_PREFERRED", "NOT_CANDIDATE"):
+        if kind == "preferred" and record.get("status") not in (
+            "PREFERRED",
+            "NOT_PREFERRED",
+            "PENDING_PREFERRED",
+            "NOT_CANDIDATE",
+        ):
             raise ValueError("invalid Preferred status")
     elif kind == "super_run":
         if record.get("workflow") != "super":
@@ -206,7 +248,7 @@ def validate_record(kind: str, record: dict) -> None:
 
 
 class ResearchRecordStore:
-    """Store V1.1 records without reading or modifying legacy campaign files."""
+    """Persist validated domain records with fixed identity and source lineage."""
 
     def __init__(self, state_root: Path):
         self.root = Path(state_root).resolve() / "state" / "research_v1_1"
@@ -215,16 +257,19 @@ class ResearchRecordStore:
         if kind not in SCHEMA_VERSIONS:
             raise ValueError(f"unknown research record kind: {kind}")
         _id(record_id, "record_id")
-        return self.root / kind / f"{record_id}.json"
+        path = self.root / kind / f"{record_id}.json"
+        if any(
+            item.is_symlink()
+            for item in (path, path.parent, self.root, self.root.parent)
+        ):
+            raise ValueError("research record path is symlinked")
+        return path
 
     def get(self, kind: str, record_id: str) -> dict:
         path = self.path_for(kind, record_id)
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            raise
-        except (OSError, ValueError) as exc:
-            raise ValueError(f"research record is unreadable: {path}") from exc
+        if not path.exists():
+            raise FileNotFoundError(path)
+        record = read_strict_object(path, "research record")
         validate_record(kind, record)
         if record[RECORD_IDS[kind]] != record_id:
             raise ValueError(f"research record ID disagrees with path: {path}")
@@ -254,6 +299,7 @@ class ResearchRecordStore:
         # A marked workspace can never persist records claiming live origin.
         from alpha_research.state.mock_workspace import is_mock_workspace
         from alpha_research.state.mock_workspace import marker_path
+
         state_root = self.root.parent.parent
         marker = marker_path(state_root)
         if marker.exists() or marker.is_symlink():
@@ -261,23 +307,28 @@ class ResearchRecordStore:
                 raise ValueError("invalid offline mock workspace marker")
             if record.get("evidence_origin") != "OFFLINE_DOMAIN_MOCK":
                 raise ValueError(
-                    "offline mock workspace requires mock evidence provenance")
+                    "offline mock workspace requires mock evidence provenance"
+                )
         elif record.get("evidence_origin") == "OFFLINE_DOMAIN_MOCK":
             raise ValueError(
-                "offline mock evidence cannot be persisted in an unmarked workspace")
+                "offline mock evidence cannot be persisted in an unmarked workspace"
+            )
         path = self.path_for(kind, record[RECORD_IDS[kind]])
-        try:
-            previous = self.get(kind, record[RECORD_IDS[kind]])
-        except FileNotFoundError:
-            if expected_updated_at is not None:
-                raise ValueError("record disappeared before update")
-        else:
-            if expected_updated_at != previous["updated_at"]:
-                raise ValueError("record changed since it was read")
-            for field in IMMUTABLE_FIELDS[kind]:
-                if record.get(field) != previous.get(field):
-                    raise ValueError(f"{field} cannot change in place")
-            if datetime.fromisoformat(record["updated_at"]) <= datetime.fromisoformat(previous["updated_at"]):
-                raise ValueError("updated_at must advance")
-        atomic_write_json(path, copy.deepcopy(record))
+        with SingleWriterLock(path.with_suffix(".lock")):
+            try:
+                previous = self.get(kind, record[RECORD_IDS[kind]])
+            except FileNotFoundError:
+                if expected_updated_at is not None:
+                    raise ValueError("record disappeared before update")
+            else:
+                if expected_updated_at != previous["updated_at"]:
+                    raise ValueError("record changed since it was read")
+                for field in IMMUTABLE_FIELDS[kind]:
+                    if record.get(field) != previous.get(field):
+                        raise ValueError(f"{field} cannot change in place")
+                if datetime.fromisoformat(
+                    record["updated_at"]
+                ) <= datetime.fromisoformat(previous["updated_at"]):
+                    raise ValueError("updated_at must advance")
+            atomic_write_json(path, copy.deepcopy(record))
         return path

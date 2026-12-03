@@ -9,7 +9,7 @@ from pathlib import Path
 
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.knowledge import KnowledgeService
-from alpha_research.qualification.service import CandidateQualificationService
+from alpha_research.application.qualification_composition import build_qualification
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.optimization.branch import BranchFactory
 from alpha_research.workflows.optimization.source import SourceSnapshotService
@@ -59,7 +59,7 @@ def build_super_workflow(gateway, model, config, state_root, *, stop_flag=None):
         scope_resolver=SuperScopeResolver(
             gateway=gateway, state_root=root, records=records
         ),
-        qualification=CandidateQualificationService(gateway, root, config),
+        qualification=build_qualification(gateway, root, config),
         stop_flag=stop_flag,
     )
 
@@ -87,7 +87,7 @@ def build_optimization_workflow(gateway, model, config, state_root, *, stop_flag
             gateway=gateway, state_root=root, records=records
         ),
         branches=BranchFactory(state_root=root, records=records),
-        qualification=CandidateQualificationService(gateway, root, config),
+        qualification=build_qualification(gateway, root, config),
         stop_flag=stop_flag,
     )
 
@@ -118,5 +118,5 @@ def build_workflow_recovery(gateway, state_root, config=None):
         gateway=gateway,
         state_root=root,
         records=ResearchRecordStore(root),
-        qualification=CandidateQualificationService(gateway, root, config),
+        qualification=build_qualification(gateway, root, config),
     )

@@ -240,7 +240,7 @@ Research Lead 与 Research Executor 是业务角色；Codex、Claude、Antigravi
 
 ## 9. 资格审核与候选池
 
-资格业务规则由 [研究范围](RESEARCH_SCOPE.md) 定义；阈值由实际批准的配置读取，不在架构层创建另一份阈值表。三个工作流复用 CandidateQualificationService，Regular 使用 canonical audit 证据，Super/Optimization 使用各自适用的读回。
+资格业务规则由 [研究范围](RESEARCH_SCOPE.md) 定义；阈值由实际批准的配置读取，不在架构层创建另一份阈值表。三个工作流复用 QualificationService，Regular 使用 canonical audit 证据，Super/Optimization 使用各自适用的读回。
 
 ```text
 Simulation 已核实 → RA 完整且 fail count = 0
@@ -846,3 +846,6 @@ LaunchRepository 与 ProcessObserver 只投影已封存回执和 OS 租约；Tas
 第十一组落实原工作区证据接续：WorkspaceBinding 将任务元数据、固定配置与研究证据位置分开。新研究仍使用隔离 workspace；原目录按 Campaign 或原生 run 的实际 research_id、文件引用与平台 case/run 单独登记共享绑定，不把多项研究虚构为一个 Task，不移动或重签预注册、Intent、模型响应和平台回执。共享目录的任务使用独立 research-execution lease 串行执行，账号服务仍持有根 agent lease；完整槽位准入同时检查共享执行位置，未知 POST 按已验证的绑定归属计算一次。
 
 CLI 与工作台的显式接续通过 ResearchApplication.adopt，先核对研究目标、原模型选择、控制面执行绑定及原子进程租约，再固定配置并进入统一 Supervisor。缺少或冲突的证据拒绝接续，不推测空闲槽位。只读查询按绑定归属投影，原工作区只汇总一次；未绑定 Campaign 可显式恢复或在进程和回执检查后删除，删除不移除任务所有的进程回执或租约。共享绑定不会绕过 Local Pilot 的离线保存响应限制。该迁移仍只完成代码和静态核对，未运行自动测试或真实研究。
+
+
+第十二组落实资格领域组合：QualificationService 只协调注入的 CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher 与 EvaluationRepository；组合根统一装配三个工作流。ResearchPolicySnapshot 固定配置，QualificationEvidence/QualificationResult 以不可变值传递，入口/报告明确序列化。CandidatePolicy 负责所有确定性 Candidate 规则和平台检查，PreferredPolicy 只评估既定 Candidate；相关性取证保持 RA → 本地 SC → 平台相关性 → 最新读回的顺序。Publisher 不再自行构造仓库或计算资格，持评估发布锁完成暂存 Candidate、Preferred、最终 Candidate 和索引；EvaluationRepository 保存历史与比较写入，底层记录存储拒绝重复键、非有限数和不可信路径，并对比较与写入持短锁。旧构造接口、私有发布入口和全部调用方/现有测试引用已迁移，不增加测试用例。

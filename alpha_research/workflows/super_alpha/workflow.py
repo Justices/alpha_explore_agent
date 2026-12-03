@@ -359,7 +359,7 @@ class SuperWorkflow:
                 "prereg": str(prereg_path),
             },
             fallback_details=rows[0].get("details"),
-        )
+        ).to_record()
         candidate_record = store.get("candidate", qualification["candidate_id"])
         policy_sha256 = candidate_record.get("policy_sha256")
         _emit(

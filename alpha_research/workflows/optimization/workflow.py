@@ -225,8 +225,11 @@ class OptimizationWorkflow:
             }
         check_cache = getattr(self.gateway, "check_simulation_cache", None)
         if family == "regular" and callable(check_cache):
-            check_cache(settings=settings, expressions=[expression],
-                        **gateway.binding.parameters)
+            check_cache(
+                settings=settings,
+                expressions=[expression],
+                **gateway.binding.parameters,
+            )
         if stop_flag is not None and stop_flag.exists():
             branch.update(status="user_stopped", prereg_ref=str(prereg_path))
             _put_advanced(store, branch)
@@ -401,7 +404,7 @@ class OptimizationWorkflow:
                 "optimization_report": str(report_path),
             },
             fallback_details=rows[0].get("details"),
-        )
+        ).to_record()
         candidate_record = store.get("candidate", qualification["candidate_id"])
         policy_sha256 = candidate_record.get("policy_sha256")
         report["candidate_id"] = qualification["candidate_id"]

@@ -19,11 +19,15 @@ class SingleWriterLock:
         self._windows = os.name == "nt"
 
     @staticmethod
+    def _check_path(path):
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            raise ValueError("writer lease cannot traverse a symlink")
+
+    @staticmethod
     def is_held(path):
         """Probe an existing lease without creating or rewriting any file."""
         path = Path(path)
-        if path.is_symlink() or path.parent.is_symlink():
-            raise ValueError("unsafe writer lease")
+        SingleWriterLock._check_path(path)
         try:
             handle = path.open("r+b")
         except FileNotFoundError:
@@ -47,11 +51,12 @@ class SingleWriterLock:
             return False
 
     def __enter__(self):
+        self._check_path(self.path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Avoid O_APPEND: writing metadata must not append to the lock byte.
         # os.open creates the file atomically without truncating another owner.
         self.handle = os.fdopen(
-            os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600), "r+b"
+            os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600), "r+b"
         )
         try:
             # Windows byte-range locks can cover a byte beyond EOF. Do not

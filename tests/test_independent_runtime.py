@@ -1,5 +1,6 @@
 from alpha_research.integrations.brain.runtime.catalog import CatalogReader
 from alpha_research.workflows.regular.batch_repository import BatchRepository
+
 """Offline checks for the agent's own BRAIN runtime."""
 
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
@@ -10,7 +11,7 @@ from alpha_research.agents.model_contracts import (
     ProviderReceipt,
 )
 from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
-from alpha_research.qualification.service import CandidateQualificationService
+from alpha_research.application.qualification_composition import build_qualification
 import json
 import os
 import subprocess
@@ -345,7 +346,9 @@ class TestIndependentRuntime(unittest.TestCase):
         rows = self.runtime.dispatch("get_datasets", self.scope)
         self.assertEqual(rows, [{"id": "analyst69"}])
         self._admit()
-        self.assertTrue(self.runtime.services.workspace.run_root.is_relative_to(Path(self.tmp.name)))
+        self.assertTrue(
+            self.runtime.services.workspace.run_root.is_relative_to(Path(self.tmp.name))
+        )
         self.assertFalse(any("brain-flow" in str(call) for call in self.client.calls))
         self.assertEqual(self.client.calls[0][2]["region"], "GLB")
         self.assertNotIn("dataset.id", self.client.calls[0][2])
@@ -361,7 +364,10 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(snapshot["metadata"]["count"], len(snapshot["fields"]))
         self.assertFalse((self.runtime.services.workspace.run_root / relative).exists())
         self.assertTrue(
-            (self.runtime.services.workspace.run_root / relative.with_suffix(".ref.json")).is_file()
+            (
+                self.runtime.services.workspace.run_root
+                / relative.with_suffix(".ref.json")
+            ).is_file()
         )
 
     def test_dataset_catalogs_keep_complete_evidence_for_each_exact_scope(self):
@@ -375,7 +381,9 @@ class TestIndependentRuntime(unittest.TestCase):
                 Path("datasets", "GLB", "1", universe, "datasets.json"),
             )
             self.assertTrue(path.is_file())
-            self.assertFalse((self.runtime.services.workspace.run_root / relative).exists())
+            self.assertFalse(
+                (self.runtime.services.workspace.run_root / relative).exists()
+            )
             evidence = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(evidence["scope"]["universe"], universe)
             self.assertEqual(
@@ -389,7 +397,9 @@ class TestIndependentRuntime(unittest.TestCase):
         original = self.runtime.dispatch("get_datafields", request)
         datasets = self.runtime.dispatch("get_datasets", self.scope)
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
-        first_path = self.runtime.services.workspace.run_root / relative.with_suffix(".ref.json")
+        first_path = self.runtime.services.workspace.run_root / relative.with_suffix(
+            ".ref.json"
+        )
         client = FakeClient()
         restarted = RuntimeFixture(
             Path(self.tmp.name) / "different-state-root", client=client
@@ -398,17 +408,21 @@ class TestIndependentRuntime(unittest.TestCase):
         restarted.bind_case("case_2", "run_1")
         self.assertEqual(restarted.dispatch("get_datafields", request), original)
         self.assertEqual(restarted.dispatch("get_datasets", self.scope), datasets)
-        second_path = restarted.services.workspace.run_root / relative.with_suffix(".ref.json")
+        second_path = restarted.services.workspace.run_root / relative.with_suffix(
+            ".ref.json"
+        )
         self.assertEqual(
             json.loads(first_path.read_text(encoding="utf-8")),
             json.loads(second_path.read_text(encoding="utf-8")),
         )
-        self.assertEqual(self.runtime.services.catalog.CATALOG_MAX_AGE, timedelta(days=7))
+        self.assertEqual(
+            self.runtime.services.catalog.CATALOG_MAX_AGE, timedelta(days=7)
+        )
         self.assertEqual(client.calls, [])
         restarted.dispatch("get_datafields", {**request, "refresh": True})
         restarted.dispatch("get_datafields", {**request, "universe": "TOP1000"})
         self.assertEqual([call[1] for call in client.calls], ["/data-fields"] * 2)
-        with patch.object(restarted.services.catalog, 'CATALOG_MAX_AGE', timedelta(0)):
+        with patch.object(restarted.services.catalog, "CATALOG_MAX_AGE", timedelta(0)):
             restarted.dispatch("get_datasets", self.scope)
         self.assertEqual([call[1] for call in client.calls][-1], "/data-sets")
         other = FakeClient()
@@ -434,7 +448,9 @@ class TestIndependentRuntime(unittest.TestCase):
             ),
             Path("operator/operators.json"),
         )
-        first_ref = self.runtime.services.workspace.run_root / relative.with_suffix(".ref.json")
+        first_ref = self.runtime.services.workspace.run_root / relative.with_suffix(
+            ".ref.json"
+        )
         self.assertTrue(first_ref.is_file())
         self.assertFalse((self.runtime.services.workspace.run_root / relative).exists())
         client = FakeClient()
@@ -442,7 +458,9 @@ class TestIndependentRuntime(unittest.TestCase):
         self.addCleanup(restarted.close)
         restarted.bind_case("case_2", "run_1")
         self.assertEqual(restarted.dispatch("get_operators", {}), operators)
-        second_ref = restarted.services.workspace.run_root / relative.with_suffix(".ref.json")
+        second_ref = restarted.services.workspace.run_root / relative.with_suffix(
+            ".ref.json"
+        )
         self.assertEqual(
             json.loads(first_ref.read_text(encoding="utf-8")),
             json.loads(second_ref.read_text(encoding="utf-8")),
@@ -457,7 +475,9 @@ class TestIndependentRuntime(unittest.TestCase):
         with patch.dict(os.environ, {"ALPHA_RESEARCH_PROGRESS_FILE": str(progress)}):
             self.runtime.dispatch("get_datafields", request)
             self.runtime.dispatch("get_datafields", request)
-            with patch.object(self.runtime.services.catalog, 'CATALOG_MAX_AGE', timedelta(0)):
+            with patch.object(
+                self.runtime.services.catalog, "CATALOG_MAX_AGE", timedelta(0)
+            ):
                 self.runtime.dispatch("get_datafields", request)
         messages = [
             json.loads(line)["message"]
@@ -502,7 +522,9 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_changed_canonical_operator_snapshot_blocks_old_admission(self):
         self._admit()
-        path = self.runtime.services.catalog.snapshot_path(Path("catalogs", "operators.json"))
+        path = self.runtime.services.catalog.snapshot_path(
+            Path("catalogs", "operators.json")
+        )
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["operators"][0]["description"] = "changed operator definition"
         path.write_text(json.dumps(payload), encoding="utf-8")
@@ -530,7 +552,9 @@ class TestIndependentRuntime(unittest.TestCase):
                 self.subTest(overrides=overrides),
                 self.assertRaisesRegex(PlatformError, "coverage evidence"),
             ):
-                self.runtime.services.submission.regular({**self._request(), **overrides})
+                self.runtime.services.submission.regular(
+                    {**self._request(), **overrides}
+                )
         result = self.runtime.services.submission.regular(self._request())
         self.assertEqual(result["runner"]["status"], "COMPLETE")
 
@@ -598,7 +622,9 @@ class TestIndependentRuntime(unittest.TestCase):
             ),
             {"status": "clear"},
         )
-        self.assertTrue((runtime.services.workspace.root / ".catalog-snapshot-key").is_file())
+        self.assertTrue(
+            (runtime.services.workspace.root / ".catalog-snapshot-key").is_file()
+        )
 
     def test_capped_history_is_partitioned_without_losing_rows(self):
         cutoff = datetime(2026, 11, 10, tzinfo=timezone.utc)
@@ -635,7 +661,9 @@ class TestIndependentRuntime(unittest.TestCase):
 
         with (
             patch.object(self.runtime.account.history, "ALPHA_HISTORY_CAP", 2),
-            patch.object(self.runtime.account.transport, 'request', side_effect=request),
+            patch.object(
+                self.runtime.account.transport, "request", side_effect=request
+            ),
         ):
             observed = list(self.runtime.account.history._history_stage("IS", cutoff))
         self.assertEqual([row["id"] for row in observed], [row["id"] for row in rows])
@@ -666,7 +694,7 @@ class TestIndependentRuntime(unittest.TestCase):
             patch.object(self.runtime.account.history, "cache") as cache,
             patch.object(
                 self.runtime.account.transport,
-                'request',
+                "request",
                 side_effect=lambda method, path, **kwargs: responses[method, path],
             ),
         ):
@@ -729,7 +757,9 @@ class TestIndependentRuntime(unittest.TestCase):
         self._admit()
         request = self._request()
         with patch.object(
-            self.runtime.task.tags, "apply", side_effect=PlatformError("tag write failed")
+            self.runtime.task.tags,
+            "apply",
+            side_effect=PlatformError("tag write failed"),
         ):
             completed = self.runtime.services.submission.regular(request)
         self.assertEqual(completed["runner"]["status"], "COMPLETE")
@@ -856,7 +886,9 @@ class TestIndependentRuntime(unittest.TestCase):
         stop_flag.write_text("stop\n", encoding="utf-8")
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.regular(self._request())
-        paths = self.runtime.services.workspace.batch_paths(self.runner["batch_id"], "production")
+        paths = self.runtime.services.workspace.batch_paths(
+            self.runner["batch_id"], "production"
+        )
         paths["receipt"].write_text('{"changed": true}', encoding="utf-8")
         stop_flag.unlink()
 
@@ -870,7 +902,9 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.post_error = TimeoutError("response lost")
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.regular(self._request())
-        paths = self.runtime.services.workspace.batch_paths(self.runner["batch_id"], "production")
+        paths = self.runtime.services.workspace.batch_paths(
+            self.runner["batch_id"], "production"
+        )
         progress = json.loads(paths["progress"].read_text(encoding="utf-8"))
         progress["status"] = "STOPPED_BEFORE_SUBMISSION"
         paths["progress"].write_text(json.dumps(progress), encoding="utf-8")
@@ -902,7 +936,9 @@ class TestIndependentRuntime(unittest.TestCase):
 
         def execute():
             try:
-                observed["result"] = runtime.services.submission.regular(self._request())
+                observed["result"] = runtime.services.submission.regular(
+                    self._request()
+                )
             except Exception as exc:
                 observed["error"] = exc
 
@@ -968,7 +1004,9 @@ class TestIndependentRuntime(unittest.TestCase):
 
         def execute():
             try:
-                observed.append(self.runtime.services.submission.regular(self._request()))
+                observed.append(
+                    self.runtime.services.submission.regular(self._request())
+                )
             except PlatformError:
                 observed.append(None)
 
@@ -1055,7 +1093,9 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.post_error = TimeoutError("response lost")
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.regular(self._request())
-        marker_path = next(self.runtime.services.workspace.run_root.glob("batches/*.post_started.json"))
+        marker_path = next(
+            self.runtime.services.workspace.run_root.glob("batches/*.post_started.json")
+        )
         self.client.post_error = None
         self.runtime.bind_case("other_case", "other_run")
         self._admit()
@@ -1381,7 +1421,9 @@ class TestIndependentRuntime(unittest.TestCase):
             Response({}, status=202, headers={"Retry-After": "0"}) for _ in range(5)
         ]
 
-        with patch("alpha_research.integrations.brain.runtime.transport.time.sleep") as sleep:
+        with patch(
+            "alpha_research.integrations.brain.runtime.transport.time.sleep"
+        ) as sleep:
             raw = self.runtime.dispatch(
                 "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
             )
@@ -1687,7 +1729,7 @@ class TestIndependentRuntime(unittest.TestCase):
         agent.receipts = ReceiptVerifier(
             gateway=agent.gateway,
             config=agent.config,
-            qualification=CandidateQualificationService(
+            qualification=build_qualification(
                 agent.gateway, batch.parent, agent.config
             ),
         )
@@ -1929,7 +1971,11 @@ class TestIndependentRuntime(unittest.TestCase):
         first = agent.execute("forecast future returns", dataset_id="analyst69")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         original_audit = (
-            runtime.task.case(BatchRepository.platform_binding(first["batch_dir"])).workspace.case_root / "audits" / f"{Path(first['batch_dir']).name}.json"
+            runtime.task.case(
+                BatchRepository.platform_binding(first["batch_dir"])
+            ).workspace.case_root
+            / "audits"
+            / f"{Path(first['batch_dir']).name}.json"
         )
         original_bytes = original_audit.read_bytes()
         decisions["construct_batch"]["variants"] = [
@@ -1965,7 +2011,11 @@ class TestIndependentRuntime(unittest.TestCase):
         )
         self.assertIn("sharpe", evidence["A1"]["failures"])
         reaudit = (
-            runtime.task.case(BatchRepository.platform_binding(third["batch_dir"])).workspace.case_root / "audits" / f"{Path(third['batch_dir']).name}_A1.json"
+            runtime.task.case(
+                BatchRepository.platform_binding(third["batch_dir"])
+            ).workspace.case_root
+            / "audits"
+            / f"{Path(third['batch_dir']).name}_A1.json"
         )
         self.assertTrue(reaudit.is_file())
         self.assertEqual(original_audit.read_bytes(), original_bytes)
