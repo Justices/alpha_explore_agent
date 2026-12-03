@@ -110,4 +110,3 @@ class CaseEvidenceStore:
                                       ("region", "universe", "delay")}):
             raise ResearchError("case scope changed; research pooling blocked")
         return case
-

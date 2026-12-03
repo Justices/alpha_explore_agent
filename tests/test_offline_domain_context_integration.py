@@ -22,7 +22,7 @@ class FakeModel:
 class OfflineDomainContextIntegrationTests(unittest.TestCase):
     def test_all_workflows_forward_identity_and_intent_through_actual_dispatch(self):
         functions = {
-            "regular": "run_regular_campaign",
+            "regular": "regular",
             "super": "run_super_research",
             "optimization": "run_optimization",
         }
@@ -40,6 +40,9 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
             with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
                 agent = type("Agent", (), {"model": FakeModel()})()
+                agent.runs_root, agent.stop_flag = root / "runs", None
+                agent.simulation_slots = 1
+                agent.batches = agent.dataset_reviews = None
                 adapter = MockWorkflowAdapter(root, DEFAULT_CONFIG, FakeGateway(), agent)
                 runner = MainOrchestrator(root, adapter=adapter)
                 request = {"objective": "offline domain handoff"}
@@ -74,7 +77,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                     targets.append(target.resolve())
                     return outputs[workflow]
 
-                with patch("alpha_research.orchestration.execution.dispatch." + func,
+                with patch(("alpha_research.workflows.regular.workflow.RegularWorkflow.execute" if workflow == "regular" else "alpha_research.orchestration.execution.dispatch." + func),
                            side_effect=fake_domain):
                     done = runner.execute(task["task_id"])
                 self.assertEqual(done["status"], "COMPLETED")
@@ -89,6 +92,9 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             agent = type("Agent", (), {"model": FakeModel()})()
+            agent.runs_root, agent.stop_flag = root / "runs", None
+            agent.simulation_slots = 1
+            agent.batches = agent.dataset_reviews = None
             adapter = MockWorkflowAdapter(root, DEFAULT_CONFIG, FakeGateway(), agent)
             runner = MainOrchestrator(root, adapter=adapter)
             task = runner.create("super", {"objective": "mock failure"})

@@ -268,5 +268,3 @@ class SimulationDispatcher:
         # Keep the execution lease until this writer has actually stopped.
         self._consumer.join()
         self._check_consumer()
-
-

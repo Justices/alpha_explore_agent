@@ -37,5 +37,3 @@ class ExpressionGroupRepository:
                 or len(group["variants"]) != entry.get("size")):
             raise BatchRecoveryRequired("field group settings or variants changed")
         return expected, group
-
-

@@ -144,5 +144,3 @@ class FieldGroupRecovery:
         }
         atomic_write_json(self.repository.batch / "results.json", result)
         return result
-
-

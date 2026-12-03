@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.dataset_review import DatasetReviewService
 """Finish a one-POST pilot from its saved BRAIN readback and model response."""
 import hashlib
 from pathlib import Path
@@ -18,19 +19,42 @@ class SavedPilotAttribution:
         raise RecoveryError("saved Pilot batch attribution is missing")
 
 
+class SavedPilotDecisions:
+    def __init__(self, recorder, research_id, call_id):
+        self.recorder = recorder
+        self.research_id = research_id
+        self.call_id = call_id
+
+    def begin_session(self, research_id):
+        if research_id != self.research_id:
+            raise RecoveryError("saved Pilot decision belongs to a different research")
+
+    def decide(self, task, context, *, batch_dir):
+        return self.recorder.replay_saved_decision(
+            self.research_id, self.call_id, task=task, context=context, batch_dir=batch_dir)
+
+
 class SavedPilotEvidence:
     """Only local reads and verified response replay are exposed to recovery."""
 
     def __init__(self, root, task, config, call_id):
         self.runs_root = root / "runs"
+        self.stop_flag = None
+        self.simulation_slots = 1
+        self.batches = None
         self.attribution = SavedPilotAttribution()
-        self.decisions = self
         self.request = task["request"]
         self.research_id = (task.get("research_identity") or {}).get("research_id")
         self.call_id = call_id
         self.recorder = DecisionRecorder(
             build_model_client(config["model"]), root / "state",
             governance=config["model_governance"])
+        self.decisions = SavedPilotDecisions(self.recorder, self.research_id, call_id)
+        self.dataset_reviews = DatasetReviewService(
+            runs_root=self.runs_root, state_root=root, decisions=self.decisions,
+            attribution=self.attribution, recorder=self.recorder,
+            execute_optimization=None, recover_optimization=None)
+
 
     def resume(self, batch_dir):
         batch = check_trusted_path(Path(batch_dir), label="pilot batch directory")
@@ -78,9 +102,6 @@ class SavedPilotEvidence:
             raise RecoveryError("Pilot raw simulation receipt differs from preregistration")
         return result
 
-    def decide(self, task, context, *, batch_dir):
-        return self.recorder.replay_saved_decision(
-            self.research_id, self.call_id, task=task, context=context, batch_dir=batch_dir)
 
 
 class SavedPilotProjection:

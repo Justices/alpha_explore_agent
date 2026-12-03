@@ -4,6 +4,8 @@ The parent never executes a simulation and never replays an interrupted launch.
 Every task owns its configuration, registry snapshot, research records, and
 agent lock; the BRAIN service owns the shared account and POST ledger.
 """
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from alpha_research.state.records import ResearchRecordStore
 from collections import deque
 from datetime import datetime, timezone
 import json
@@ -22,7 +24,7 @@ from alpha_research.state.launch_lifecycle import (
 from alpha_research.state.store import atomic_write_json, update_stop_flag
 from alpha_research.state.task_workspace import TASKS_DIR, task_workspace
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-from alpha_research.workflows.regular.campaign import load_saved_campaign, campaign_can_resume
+from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.integrations.brain.scheduler import can_allocate, effective_capacity, SlotAdmissionError
 from workbench.process.child import agent_command, agent_env, read_agent_status
@@ -404,7 +406,7 @@ class ResearchTaskManager:
             # Both leases must be free; never acknowledge a delayed/live child.
             with SingleWriterLock(lease), SingleWriterLock(workspace / "state" / "agent.lock"):
                 if workflow == "regular":
-                    _, campaign = load_saved_campaign(workspace, target)
+                    _, campaign = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(target)
                     if not campaign_can_resume(campaign):
                         raise ValueError("Campaign 没有可恢复批次")
                     command = ["run-campaign", "--resume-campaign=" + target]

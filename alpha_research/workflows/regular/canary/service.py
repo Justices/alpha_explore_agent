@@ -248,4 +248,3 @@ def _execute(root, plan_id, gateway):
                              "completed_at": datetime.now().astimezone().isoformat(),
                              "alpha_id": rows[0]["alpha_id"]})
     return summary
-

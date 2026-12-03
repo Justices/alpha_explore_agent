@@ -9,101 +9,90 @@ from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.campaign.contracts import _now
 
 
-def _reconcile_active(agent, state, recovery_batch=None):
-    index = state["active_item"]
-    item = state["items"][index]
-    directory = (Path(agent.runs_root) / item["region"] /
-                 f"D{item['delay']}" / item["universe"] / item["dataset_id"])
-    if recovery_batch is not None and recovery_batch.parent != directory.resolve():
-        raise ValueError("bound recovery batch is outside the active Campaign scope")
-    context_paths = (directory.glob("*/batch_context.json") if recovery_batch is None
-                     else [recovery_batch / "batch_context.json"])
-    matches = []
-    research_id = f"regular:campaign:{state['campaign_id']}"
-    for context_path in context_paths:
+class CampaignRecoveryService:
+    def __init__(self, *, runs_root, batches):
+        self.runs_root = Path(runs_root).resolve()
+        self.batches = batches
+
+    def reconcile(self, state, recovery_batch=None):
+        index = state["active_item"]
+        item = state["items"][index]
+        directory = (Path(self.runs_root) / item["region"] /
+                     f"D{item['delay']}" / item["universe"] / item["dataset_id"])
+        if recovery_batch is not None and recovery_batch.parent != directory.resolve():
+            raise ValueError("bound recovery batch is outside the active Campaign scope")
+        context_paths = (directory.glob("*/batch_context.json") if recovery_batch is None
+                         else [recovery_batch / "batch_context.json"])
+        matches = []
+        research_id = f"regular:campaign:{state['campaign_id']}"
+        for context_path in context_paths:
+            try:
+                context = json.loads(context_path.read_text(encoding="utf-8"))
+                started = datetime.fromisoformat(context.get("started_at", ""))
+                active = datetime.fromisoformat(state["active_started_at"])
+                if (context.get("objective") == state["request"]["objective"]
+                        and started >= active
+                        and context.get("research_id") in (None, research_id)):
+                    matches.append((context_path.parent, context))
+            except (OSError, ValueError):
+                raise ValueError("interrupted Campaign context is unreadable")
+        if len(matches) > 1:
+            raise ValueError("multiple possible interrupted batches; manual reconciliation required")
+        if matches and matches[0][1].get("research_id") == research_id:
+            saved_batch = matches[0][0]
+            if (saved_batch / "field_research_plan.json").exists():
+                return saved_batch
+            if recovery_batch is None and (saved_batch / "simulation_intent.json").exists():
+                return saved_batch
+        if matches and recovery_batch is None:
+            batch_dir, context = matches[0]
+            if context.get("research_id") == research_id and is_pre_submission_draft(batch_dir):
+                if not (batch_dir / "void.json").exists():
+                    self.batches.void_batch(batch_dir, "Campaign retry after interruption before submission")
+                write_progress(f"已归档本 Campaign 未提交回测的草稿，将重新规划 · {batch_dir}")
+                matches.clear()
+            elif context.get("research_id") == research_id:
+                if has_only_completed_probes(batch_dir):
+                    return batch_dir
+                probe_intents = list(batch_dir.glob("probe_*_intent.json"))
+                if probe_intents:
+                    plan = read_json(batch_dir / "probe_plan.json", default={})
+                    probes = plan.get("probes") if isinstance(plan, dict) else None
+                    if isinstance(probes, list) and probes:
+                        expected = {f"probe_{i}_intent.json"
+                                    for i in range(1, (len(probes) + 7) // 8 + 1)}
+                        if all(p.name in expected and p.is_file() and not p.is_symlink()
+                               for p in probe_intents):
+                            return batch_dir
+        if not matches:
+            if recovery_batch is not None:
+                raise ValueError("bound recovery batch does not match the active Campaign item")
+            # No batch was started, or the matched draft never reached submission.
+            state["active_item"] = None
+            state.pop("active_started_at", None)
+            state["budget"]["reserved"]["batches"] = 0
+            state["status"] = "planned"
+            state.pop("error", None)
+            return
+        batch_dir, _ = matches[0]
+        intent_path = batch_dir / "simulation_intent.json"
+        result_path = batch_dir / "results.json"
         try:
-            context = json.loads(context_path.read_text(encoding="utf-8"))
-            started = datetime.fromisoformat(context.get("started_at", ""))
-            active = datetime.fromisoformat(state["active_started_at"])
-            if (context.get("objective") == state["request"]["objective"]
-                    and started >= active
-                    and context.get("research_id") in (None, research_id)):
-                matches.append((context_path.parent, context))
+            intent = json.loads(intent_path.read_text(encoding="utf-8"))
+            result = json.loads(result_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            raise ValueError("interrupted Campaign context is unreadable")
-    if len(matches) > 1:
-        raise ValueError("multiple possible interrupted batches; manual reconciliation required")
-    if matches and matches[0][1].get("research_id") == research_id:
-        saved_batch = matches[0][0]
-        if (saved_batch / "field_research_plan.json").exists():
-            return saved_batch
-        if recovery_batch is None and (saved_batch / "simulation_intent.json").exists():
-            return saved_batch
-    if matches and recovery_batch is None:
-        batch_dir, context = matches[0]
-        if context.get("research_id") == research_id and is_pre_submission_draft(batch_dir):
-            if not (batch_dir / "void.json").exists():
-                agent.batches.void_batch(batch_dir, "Campaign retry after interruption before submission")
-            write_progress(f"已归档本 Campaign 未提交回测的草稿，将重新规划 · {batch_dir}")
-            matches.clear()
-        elif context.get("research_id") == research_id:
-            if has_only_completed_probes(batch_dir):
-                return batch_dir
-            probe_intents = list(batch_dir.glob("probe_*_intent.json"))
-            if probe_intents:
-                plan = read_json(batch_dir / "probe_plan.json", default={})
-                probes = plan.get("probes") if isinstance(plan, dict) else None
-                if isinstance(probes, list) and probes:
-                    expected = {f"probe_{i}_intent.json"
-                                for i in range(1, (len(probes) + 7) // 8 + 1)}
-                    if all(p.name in expected and p.is_file() and not p.is_symlink()
-                           for p in probe_intents):
-                        return batch_dir
-    if not matches:
-        if recovery_batch is not None:
-            raise ValueError("bound recovery batch does not match the active Campaign item")
-        # No batch was started, or the matched draft never reached submission.
+            raise ValueError(f"interrupted batch requires recovery: {batch_dir}")
+        if intent.get("status") != "READ_BACK":
+            raise ValueError(f"interrupted batch requires recovery: {batch_dir}")
+        state["completed"].append({
+            "item_index": index, "dataset_id": item["dataset_id"],
+            "batch_dir": str(batch_dir),
+            "alpha_ids": result.get("alpha_ids", []),
+            "candidate_status": result.get("candidate_status") or "pending_reaudit",
+            "completed_at": _now(), "reconciled": True})
         state["active_item"] = None
         state.pop("active_started_at", None)
         state["budget"]["reserved"]["batches"] = 0
-        state["status"] = "planned"
+        state["budget"]["used"]["batches"] += 1
+        state["status"] = "active"
         state.pop("error", None)
-        return
-    batch_dir, _ = matches[0]
-    intent_path = batch_dir / "simulation_intent.json"
-    result_path = batch_dir / "results.json"
-    try:
-        intent = json.loads(intent_path.read_text(encoding="utf-8"))
-        result = json.loads(result_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise ValueError(f"interrupted batch requires recovery: {batch_dir}")
-    if intent.get("status") != "READ_BACK":
-        raise ValueError(f"interrupted batch requires recovery: {batch_dir}")
-    state["completed"].append({
-        "item_index": index, "dataset_id": item["dataset_id"],
-        "batch_dir": str(batch_dir),
-        "alpha_ids": result.get("alpha_ids", []),
-        "candidate_status": result.get("candidate_status") or "pending_reaudit",
-        "completed_at": _now(), "reconciled": True})
-    state["active_item"] = None
-    state.pop("active_started_at", None)
-    state["budget"]["reserved"]["batches"] = 0
-    state["budget"]["used"]["batches"] += 1
-    state["status"] = "active"
-    state.pop("error", None)
-
-
-def _record_attempt_failure(state, reason, batch_ref=None):
-    used = state["budget"]["used"]
-    failure = {
-        "item_index": state["active_item"], "attempt": used["batches"] + 1,
-        "started_at": state.pop("active_started_at", None),
-        "reason": reason, "recorded_at": _now()}
-    if isinstance(batch_ref, (str, Path)) and str(batch_ref):
-        failure["batch_ref"] = str(batch_ref)
-    state.setdefault("failures", []).append(failure)
-    used["batches"] += 1
-    state["budget"]["reserved"]["batches"] = 0
-    state["active_item"] = None
-    state["status"] = "active"
-    state.pop("error", None)

@@ -66,4 +66,3 @@ class ResearchDecisionSession:
         enriched = {**context, "knowledge_pack": pack}
         return self.recorder.complete_json(task, enriched,
                                            knowledge_pack_ref=ref["source_ref"])
-

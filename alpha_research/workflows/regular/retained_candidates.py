@@ -257,4 +257,3 @@ class RetainedCandidateService:
             atomic_write_json(Path(batch_dir) / "retained_candidate_audits.json", reaudits)
         finally:
             self.gateway.call("set_case", **current_case)
-

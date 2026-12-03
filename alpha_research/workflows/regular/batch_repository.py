@@ -115,5 +115,3 @@ class BatchRepository:
                                   dataset_state="draft_voided", status="draft_voided",
                                   candidate_ledger_ref=str(case_path))
         return record
-
-

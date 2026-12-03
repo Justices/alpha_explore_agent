@@ -1,203 +1,284 @@
-"""Single-batch Regular Alpha research planning and execution."""
+"""Regular Campaign application workflow and multi-dataset execution."""
+
+from alpha_research.workflows.regular.campaign.runner import CampaignRunner
+from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
 from pathlib import Path
-from uuid import uuid4
-from alpha_research.state.store import (
-    atomic_write_json, read_json, has_only_completed_probes,
+from alpha_research.workflows.regular.scope import discover_regular_scope, regular_delay
+from alpha_research.workflows.regular.campaign_report import (
+    prior_campaign_findings, write_campaign_summary,
 )
-from alpha_research.qualification.ppa import (
-    ppa_requested,
+from alpha_research.workflows.iteration import IterationLedger
+from alpha_research.qualification.ppa import ppa_requested
+from alpha_research.state.store import (
+    atomic_write_json,
 )
 from alpha_research.progress import write_progress
-from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.field_catalog import (
-    _catalog,
+from alpha_research.workflows.regular.campaign.contracts import (
+    _now, _key, campaign_can_resume, _work_items,
 )
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.workflows.regular.campaign.iteration_projection import sync_campaign_iterations
 
-
-
-
-
-
-
-
-from alpha_research.workflows.regular.contracts import saved_research_id
 
 class RegularWorkflow:
-    def __init__(self, *, decisions, recorder, case_evidence, scope_resolver,
-                 preparation, diagnostics, proposals, probe_policy, field_plans,
-                 simulation, recovery, batches, attribution, runs_root, stop_flag,
-                 gateway, model, config, simulation_slots):
-        self.decisions = decisions
-        self.recorder = recorder
-        self.case_evidence = case_evidence
-        self.scope_resolver = scope_resolver
-        self.preparation = preparation
-        self.diagnostics = diagnostics
-        self.proposals = proposals
-        self.probe_policy = probe_policy
-        self.field_plans = field_plans
-        self.simulation = simulation
-        self.recovery = recovery
+    def __init__(self, *, repository, batches, reviews, gateway, recovery, state_root,
+                 stop_flag, simulation_slots, saved_review_call_id=None):
+        self.repository = repository
         self.batches = batches
-        self.attribution = attribution
-        self.runs_root = Path(runs_root).resolve()
-        self.stop_flag = stop_flag
+        self.reviews = reviews
         self.gateway = gateway
-        self.model = model
-        self.config = config
+        self.recovery = recovery
+        self.state_root = Path(state_root).resolve()
+        self.stop_flag = stop_flag
         self.simulation_slots = simulation_slots
+        self.saved_review_call_id = saved_review_call_id
 
-    def resume(self, batch_dir, *, completed_probes_only=False,
-               execution_context=None, resume_published=False):
-        self.scope_resolver.validate_policy()
-        self.scope_resolver.validate_authorization()
-        batch = Path(batch_dir).resolve()
-        if not batch.is_relative_to(self.runs_root):
-            raise ResearchError("batch path outside research runs")
-        context = read_json(batch / "batch_context.json")
-        self.decisions.begin_session(saved_research_id(context))
-        if (batch / "field_research_plan.json").exists():
-            return self.field_plans.execute(
-                batch, context, execution_context=execution_context,
-                resume_published=resume_published)
-        if completed_probes_only and not has_only_completed_probes(batch):
-            raise ResearchError("diagnostic results require reconciliation")
-        if (batch / "simulation_intent.json").exists():
-            return self.recovery.recover(batch, execution_context=execution_context)
-        saved = self.recovery.recover_diagnostics(
-            batch, completed_only=completed_probes_only, execution_context=execution_context)
-        return self.execute(
-            saved.context["objective"], resume_batch_dir=batch,
-            recovered_probe_results=list(saved.results), cached_context=saved.context,
-            execution_context=execution_context)
+    def execute(self, *, objective, region, dataset_ids=None,
+                             category=None, delay=None, universe=None,
+                             max_batches=None, ppa_profile=False, execution_context=None,
+                             recovery_batch=None, resume_campaign_id=None,
+                             saved_pilot=False):
+        """Execute every eligible scope item by default.
 
-    def execute(self, objective: str, dataset_id: str = None, *,
-                 resume_batch_dir: Path = None, recovered_probe_results=None,
-                 cached_context=None, fixed_scope=None, diagnosis_id=None,
-                 remedy_id=None, allow_remedy_round_overrun=False,
-                 ppa_profile=False, execution_context=None, research_id=None,
-                 field_pool_path=None, expected_category=None, scope_options=None,
-                 dataset_scope_proof=None, field_research=False, prior_research=None,
-                 allow_diagnostic_simulations=True) -> dict:
-        if resume_batch_dir is not None:
-            research_id = saved_research_id(cached_context or {})
-        self.decisions.begin_session(research_id or f"regular:{uuid4().hex}")
-        _emit_execution_event(execution_context, "regular.research_batch_started",
-                              research_id=self.recorder.research_id,
-                              dataset_id=dataset_id, resume=resume_batch_dir is not None)
-        if not objective or not objective.strip():
-            raise ResearchError("research objective is required")
-        research_type = ((cached_context or {}).get("research_type")
-                         if resume_batch_dir is not None else None)
-        if research_type not in ("REGULAR", "PPA"):
-            research_type = "PPA" if ppa_profile or ppa_requested(objective) else "REGULAR"
-        _emit_execution_event(execution_context, "regular.research_type_selected",
-                              research_id=self.recorder.research_id,
-                              research_type=research_type)
-        remedy_reference = self.case_evidence.resolve_remedy_reference(
-            objective, diagnosis_id, remedy_id, allow_remedy_round_overrun)
-        if resume_batch_dir is not None:
-            field_research = (cached_context or {}).get("field_research", False)
-        field_research = field_research and research_type == "REGULAR" and remedy_reference is None
-        if remedy_reference is not None:
-            if dataset_id is not None and dataset_id != remedy_reference["dataset_id"]:
-                raise ResearchError("remedy must keep the diagnosis Dataset locked")
-            dataset_id = remedy_reference["dataset_id"]
-        self.scope_resolver.validate_policy()
-        self.scope_resolver.validate_authorization()
-        (scope, dataset_id, dataset_selection, fields, operators, operator_catalog, batch_dir, prior_case, platform_case_key, platform_run_id, probe_plan, probe_context) = self.preparation.prepare( diagnosis_id=diagnosis_id, remedy_id=remedy_id,
+        Persist progress before and after each batch. An interrupted batch is
+        unresolved until the existing recovery command has reconciled it.
+        """
+        gateway = self.gateway
+        if saved_pilot and (recovery_batch is None or gateway is not None):
+            raise ValueError("saved Pilot recovery requires a bound batch and no platform gateway")
+        if max_batches is not None and (type(max_batches) is not int or max_batches < 1):
+            raise ValueError("max_batches must be positive")
+        if not isinstance(objective, str) or not objective.strip():
+            raise ValueError("objective is required")
+        if recovery_batch is None:
+            regular_delay(delay)
+        request = {"objective": objective, "region": region,
+                   "dataset_ids": dataset_ids, "category": category,
+                   "delay": delay, "universe": universe,
+                   "max_batches": max_batches, "ppa_profile": ppa_profile}
+        campaign_id = _key({**request, "batch_budget": "per_dataset"})
+        if resume_campaign_id is not None and resume_campaign_id != campaign_id:
+            raise ValueError("saved Campaign ID does not match its current request contract")
+        research_id = f"regular:campaign:{campaign_id}"
+        emit_callback = (execution_context or {}).get("emit_event")
+        def emit_event(event_type, payload):
+            if callable(emit_callback):
+                emit_callback(event_type, payload)
+
+        if execution_context is not None:
+            bind_identity = execution_context.get("bind_research_identity")
+            if callable(bind_identity):
+                bind_identity(research_id)
+        state_root = self.state_root
+        path = (state_root / "state" /
+                "research_v1_1" / "campaign_runs" / f"{campaign_id}.json")
+        if recovery_batch is not None:
+            recovery_batch = Path(recovery_batch).resolve()
+        if (recovery_batch is not None or resume_campaign_id is not None) and not path.exists():
+            raise ValueError("Campaign state is missing; recovery cannot reconstruct it safely")
+        resume_batch = None
+        scope_options = None
+        fresh_dataset_proofs = {}
+        if path.exists():
+            _, state = self.repository.load(campaign_id)
+            if state.get("deleted_at"):
+                raise ValueError("Campaign 已删除，请使用新的研究目标创建任务")
+            if not isinstance(state.get("plan_evidence_ref"), str):
+                raise ValueError("saved Campaign scope evidence reference is missing")
+            if state.get("request") != request:
+                raise ValueError("saved Campaign request does not match")
+            active_before = state.get("active_item")
+            if saved_pilot and (active_before is not None
+                                or len(state["completed"]) != 1
+                                or state["budget"]["limits"]["batches"] != 1
+                                or state["budget"]["used"]["batches"] != 1
+                                or state["budget"]["reserved"]["batches"] != 0
+                                or state.get("failures")):
+                raise ValueError("saved Pilot requires one settled Campaign receipt")
+            if active_before is not None:
+                if "failures" not in state and state.get("error"):
+                    state["failures"] = [{"item_index": active_before,
+                                          "reason": state["error"],
+                                          "recorded_at": state["updated_at"]}]
+                try:
+                    resume_batch = self.recovery.reconcile(state, recovery_batch)
+                except ValueError as exc:
+                    state["status"] = "unresolved"
+                    state["error"] = str(exc)
+                    self.repository.save(state, path)
+                    write_progress("先前批次状态未核实，暂停 Campaign，禁止跳过或重发")
+                    raise
+                self.repository.save(state, path)
+            if recovery_batch is not None and resume_batch is None:
+                if not any(Path(entry["batch_dir"]).resolve() == recovery_batch
+                           for entry in state["completed"]):
+                    raise ValueError("bound recovery batch is missing from Campaign receipts")
+                if saved_pilot:
+                    receipt = state["completed"][0]
+                    dataset_id = receipt["dataset_id"]
+                    if [dataset_id] != request["dataset_ids"]:
+                        raise ValueError("saved Pilot Dataset differs from its Campaign receipt")
+                    directory = (path.parent / "dataset_reviews" / campaign_id /
+                                 _key({"dataset_id": dataset_id}))
+                    review = self.reviews.review(directory, request,
+                                            dataset_id, [receipt], [], allow_optimization=False,
+                                            execution_context=execution_context)
+                    if review["status"] not in {"no_selection", "optimization_deferred"}:
+                        raise ValueError("saved Pilot Dataset review is unfinished")
+                    state.setdefault("dataset_reviews", {})[dataset_id] = review
+                state.pop("error", None)
+                if len(state["completed"]) >= state["budget"]["limits"]["batches"]:
+                    state["status"] = "scope_complete" if max_batches is None else "budget_complete"
+                state["remaining_items"] = [
+                    item for index, item in enumerate(state["items"])
+                    if index not in {entry["item_index"] for entry in state["completed"]}]
+                self.repository.save(state, path)
+                if saved_pilot:
+                    write_campaign_summary(state, path.with_name(f"{campaign_id}_summary.json"))
+                attempt_limit = state["budget"]["limits"]["batches"]
+                iteration_ledger = IterationLedger(
+                    state_root, session_id=campaign_id, workflow="regular",
+                    objective=objective,
+                    scope={"region": region, "dataset_ids": dataset_ids,
+                           "category": category, "delay": delay,
+                           "universe": universe, "ppa_profile": bool(ppa_profile)},
+                    source_ref=str(path), max_iterations=attempt_limit)
+                sync_campaign_iterations(state, iteration_ledger)
+                if not campaign_can_resume(state):
+                    terminal_status = (
+                        "STOPPED" if state["status"] == "user_stopped" else
+                        "BLOCKED" if state["status"] == "unresolved" else
+                        "PARTIAL" if state["status"] == "partial" else "COMPLETED")
+                    iteration_ledger.finish(terminal_status, state.get("error") or state["status"])
+                return {"campaign_id": campaign_id, "status": state["status"],
+                        **({"saved_review_call_id": self.saved_review_call_id} if saved_pilot else {}),
+                        "batches_completed": len(state["completed"]),
+                        "budget": state["budget"], "completed": state["completed"],
+                        "remaining_items": state["remaining_items"],
+                        "subtasks": state["subtasks"],
+                        "dataset_reviews": state.get("dataset_reviews", {}),
+                        "unselected_dataset_ids": state["plan"].get("unselected_dataset_ids", []),
+                        "unresolved": state["plan"]["unresolved"],
+                        "state_path": str(path),
+                        "iteration_session_id": campaign_id,
+                        "iteration_ref": str(iteration_ledger.path),
+                        "iterations_completed": iteration_ledger.record["budget"]["used"]}
+        else:
+            write_progress("正在核验 BRAIN 数据集与研究范围")
+            gateway.call("set_case", case_key=campaign_id,
+                         run_id=campaign_id)
+            scope_options = gateway.call("get_platform_setting_options", include_schema=True)
+            plan = discover_regular_scope(
+                gateway, region=region, dataset_ids=dataset_ids,
+                category=category, delay=delay, universe=universe, options=scope_options)
+            items = _work_items(plan)
+            plan["execution_order"] = items
+            if max_batches is not None:
+                plan["batches_per_dataset"] = max_batches
+            plan["field_research"] = (execution_context is None and not ppa_profile
+                                      and not ppa_requested(objective))
+            evidence_path = path.with_name(f"{campaign_id}_scope_plan.json")
+            atomic_write_json(evidence_path, plan)
+            for dataset in plan["datasets"]:
+                for combo in dataset["combinations"]:
+                    if "detail_scope" in combo and "scope_evidence_source" in combo:
+                        fresh_dataset_proofs[(dataset["dataset_id"], combo["delay"], combo["universe"])] = {
+                            **combo, "dataset_id": dataset["dataset_id"],
+                            "requested_category": category, "plan_evidence_ref": str(evidence_path)}
+            write_progress(f"范围核验完成，确认 {len(plan['datasets'])} 个可用数据集")
+            if not items:
+                write_progress("没有通过范围核验的研究组合")
+                return {"status": "unresolved", "plan": plan,
+                        "plan_evidence_ref": str(evidence_path), "reason": "no_verified_work_items"}
+            attempt_limit = (len(items) if max_batches is None else
+                             max_batches * len({item["dataset_id"] for item in items}))
+            state = {"schema_version": 1, "campaign_id": campaign_id,
+                     "plan_evidence_ref": str(evidence_path),
+                     "request": request, "plan": plan, "items": items,
+                     "completed": [], "active_item": None,
+                     "budget": {"limits": {"batches": attempt_limit},
+                                "reserved": {"batches": 0},
+                                "used": {"batches": 0}},
+                     "status": "planned", "created_at": _now(),
+                     "updated_at": _now()}
+            self.repository.save(state, path)
+        if (execution_context is None
+                and getattr(gateway, "supports_deferred_simulations", False) is True):
+            allocation = self.simulation_slots
+            if state.get("simulation_slots", allocation) != allocation:
+                raise ValueError("saved Campaign allocation differs from the execution binding")
+            state["simulation_slots"] = allocation
+            self.repository.save(state, path)
+            write_progress(f"Regular 回测槽位预算 · {allocation}/8")
+        items = state["items"]
+        history = prior_campaign_findings(path.parent, campaign_id, items)
+        items_by_dataset = {}
+        for index, item in enumerate(items):
+            items_by_dataset.setdefault(item["dataset_id"], []).append(index)
+        attempt_limit = state["budget"]["limits"]["batches"]
+        iteration_ledger = IterationLedger(
+            state_root, session_id=campaign_id, workflow="regular",
             objective=objective,
-            dataset_id=dataset_id,
-            fixed_scope=fixed_scope,
-            scope_options=scope_options,
-            remedy_reference=remedy_reference,
-            expected_category=expected_category,
-            dataset_scope_proof=dataset_scope_proof,
-            field_research=field_research,
-            field_pool_path=field_pool_path,
-            research_type=research_type,
-            prior_research=prior_research,
-            allow_diagnostic_simulations=allow_diagnostic_simulations,
-            execution_context=execution_context,
-            resume_batch_dir=resume_batch_dir,
-            cached_context=cached_context,
-            recovered_probe_results=recovered_probe_results)
-        catalog = _catalog(fields, dataset_id)
-        probe_results = [] if recovered_probe_results is None else recovered_probe_results
-        if field_research:
-            probe_plan = {**probe_plan, "probes": []}
-        core_fields, required_dimensions, probes, rejection = self.probe_policy.validate(
-            probe_plan, catalog, operators, operator_catalog, dataset_id, scope, batch_dir,
-            recovered_count=len(probe_results), resuming=resume_batch_dir is not None)
-        if rejection and resume_batch_dir is None:
-            write_progress("将表达式校验结果返回模型，修订字段诊断计划一次")
-            probe_plan = self.decisions.decide("plan_probes", {
-                **probe_context, "previous_probe_plan": probe_plan,
-                "validation_feedback": rejection}, batch_dir=batch_dir)
-            core_fields, required_dimensions, probes, rejection = self.probe_policy.validate(
-                probe_plan, catalog, operators, operator_catalog, dataset_id, scope, batch_dir)
-        if rejection:
-            raise ResearchError(
-                f"probe expression rejected at probe {rejection['probe_number']}: "
-                + ", ".join(rejection["error_codes"]))
-        field_rows = {row["id"]: row for row in fields
-                      if isinstance(row, dict) and row.get("id") in core_fields}
-        atomic_write_json(batch_dir / "probe_plan.json", probe_plan)
-        _emit_execution_event(execution_context, "regular.probe_plan_validated",
-                              research_id=self.recorder.research_id,
-                              dataset_id=dataset_id, batch_ref=str(batch_dir),
-                              probe_count=len(probes), core_field_count=len(core_fields),
-                              required_dimension_count=sum(len(value) for value in required_dimensions.values()),
-                              probe_plan_ref=str(batch_dir / "probe_plan.json"))
-        if field_research:
-            batch_context = read_json(batch_dir / "batch_context.json")
-            field_plan = self.field_plans.construct(batch_dir, batch_context, core_fields,
-                                                     field_rows, catalog, operators,
-                                                     operator_catalog, prior_case,
-                                                     execution_context=execution_context)
-            _emit_execution_event(execution_context, "regular.field_plan_constructed",
-                                  research_id=self.recorder.research_id,
-                                  dataset_id=dataset_id, batch_ref=str(batch_dir),
-                                  field_plan_ref=str(batch_dir / "field_research_plan.json"))
-            return field_plan
-        (sources, probe_observations) = self.diagnostics.collect(
-            probes=probes,
-            probe_results=probe_results,
-            scope=scope,
-            dataset_id=dataset_id,
-            batch_dir=batch_dir,
-            platform_case_key=platform_case_key,
-            platform_run_id=platform_run_id,
-            execution_context=execution_context,
-            core_fields=core_fields,
-            field_rows=field_rows,
-            catalog=catalog,
-            required_dimensions=required_dimensions)
-        (prereg, runner_variants) = self.proposals.construct( diagnosis_id=diagnosis_id, remedy_id=remedy_id,
-            objective=objective,
-            research_type=research_type,
-            scope=scope,
-            dataset_id=dataset_id,
-            field_rows=field_rows,
-            core_fields=core_fields,
-            probe_plan=probe_plan,
-            required_dimensions=required_dimensions,
-            operator_catalog=operator_catalog,
-            remedy_reference=remedy_reference,
-            prior_case=prior_case,
-            prior_research=prior_research,
-            probe_results=probe_results,
-            probe_observations=probe_observations,
-            sources=sources,
-            batch_dir=batch_dir,
-            execution_context=execution_context,
-            catalog=catalog,
-            operators=operators,
-            dataset_selection=dataset_selection,
-            fields=fields)
-        return self.simulation.execute(batch_dir, prereg, runner_variants,
-                                        platform_case_key, platform_run_id,
-                                        execution_context=execution_context)
+            scope={"region": region, "dataset_ids": dataset_ids,
+                   "category": category, "delay": delay,
+                   "universe": universe, "ppa_profile": bool(ppa_profile)},
+            source_ref=str(path), max_iterations=attempt_limit)
 
+        def sync_iteration_ledger():
+            sync_campaign_iterations(state, iteration_ledger)
 
+        sync_iteration_ledger()
+        campaign = RegularCampaign(state)
+        state = campaign.record
+        schedule = campaign.schedule
+        emit_event("regular.campaign_scheduled", {
+            "campaign_id": campaign_id, "dataset_ids": sorted(items_by_dataset),
+            "work_item_count": len(items), "scheduled_batch_count": len(schedule),
+            "batch_limit": attempt_limit,
+            "plan_evidence_ref": str(path.with_name(f"{campaign_id}_scope_plan.json")),
+        })
+        execution = CampaignRunner(
+            repository=self.repository, campaign=campaign, path=path, state_root=state_root,
+            batches=self.batches, reviews=self.reviews, gateway=gateway,
+            stop_flag=self.stop_flag, history=history, execution_context=execution_context,
+            emit_event=emit_event, iteration_ledger=iteration_ledger,
+            resume_campaign_id=resume_campaign_id)
+        execution.execute(resume_batch=resume_batch, scope_options=scope_options,
+                          fresh_dataset_proofs=fresh_dataset_proofs)
+        state["remaining_items"] = [
+            item for index, item in enumerate(items)
+            if index not in {entry["item_index"] for entry in state["completed"]}]
+        self.repository.save(state, path)
+        sync_iteration_ledger()
+        if not campaign_can_resume(state):
+            terminal_status = (
+                "STOPPED" if state["status"] == "user_stopped" else
+                "BLOCKED" if state["status"] == "unresolved" else
+                "PARTIAL" if state["status"] == "partial" else "COMPLETED")
+            iteration_ledger.finish(terminal_status, state.get("error") or state["status"])
+        summary_path = path.with_name(f"{campaign_id}_summary.json")
+        write_campaign_summary(state, summary_path)
+        write_progress(f"Campaign 复盘已保存 · {summary_path}")
+        emit_event("regular.campaign_completed", {
+            "campaign_id": campaign_id, "status": state["status"],
+            "completed_batch_count": len(state["completed"]),
+            "remaining_work_item_count": len(state["remaining_items"]),
+            "dataset_review_statuses": {
+                key: value.get("status") for key, value in
+                state.get("dataset_reviews", {}).items()},
+            "campaign_state_ref": str(path), "campaign_summary_ref": str(summary_path),
+        })
+        return {"campaign_id": campaign_id, "status": state["status"],
+                "batches_completed": len(state["completed"]),
+                "budget": state["budget"],
+                "completed": state["completed"],
+                "failures": state.get("failures", []),
+                "error": state.get("error"),
+                "remaining_items": state["remaining_items"],
+                "subtasks": state["subtasks"],
+                "dataset_reviews": state.get("dataset_reviews", {}),
+                "unselected_dataset_ids": state["plan"].get("unselected_dataset_ids", []),
+                "unresolved": state["plan"]["unresolved"],
+                "state_path": str(path), "summary_path": str(summary_path),
+                "iteration_session_id": campaign_id,
+                "iteration_ref": str(iteration_ledger.path),
+                "iterations_completed": iteration_ledger.record["budget"]["used"]}

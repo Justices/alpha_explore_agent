@@ -95,7 +95,8 @@ class TestLocalRegularPilot(unittest.TestCase):
         adapter = self._make_adapter()
         called = []
 
-        def domain(agent, gateway, *, execution_context=None, **kwargs):
+        def domain(workflow, *, execution_context=None, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             called.append((agent, gateway, kwargs, execution_context))
             self._intent(execution_context)
             self.assertIs(agent.gateway, gateway)
@@ -107,7 +108,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                      "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
             }
 
-        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                    side_effect=domain):
             done = self.runner.execute(self.task["task_id"])
         self.assertEqual(done["status"], "COMPLETED")
@@ -132,12 +133,13 @@ class TestLocalRegularPilot(unittest.TestCase):
 
     def test_unresolved_campaign_without_real_simulation_is_never_completed(self):
         self._make_adapter()
-        def no_work(agent, gateway, *, execution_context=None, **kwargs):
+        def no_work(workflow, *, execution_context=None, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             return {
                 "status": "unresolved", "completed": [],
                 "unresolved": [{"reason": "platform_fields_unavailable"}],
             }
-        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                    side_effect=no_work) as domain:
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(domain.call_count, 1)
@@ -152,7 +154,8 @@ class TestLocalRegularPilot(unittest.TestCase):
 
     def test_one_simulation_without_intent_provenance_never_completes(self):
         self._make_adapter()
-        def broken_domain(agent, gateway, *, execution_context=None, **kwargs):
+        def broken_domain(workflow, *, execution_context=None, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             gateway.call("simulate_batch", label="production",
                          variants=[{"name": "a", "expression": "rank(close)"}])
             return {
@@ -160,7 +163,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                     {"alpha_ids": ["A1"],
                      "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
             }
-        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                    side_effect=broken_domain):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -170,12 +173,13 @@ class TestLocalRegularPilot(unittest.TestCase):
 
     def test_unknown_post_blocks_and_never_replays(self):
         adapter = self._make_adapter()
-        def uncertain(agent, gateway, *, execution_context=None, **kwargs):
+        def uncertain(workflow, *, execution_context=None, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             self._intent(execution_context)
             gateway.call("simulate_batch", label="production",
                          variants=[{"name": "a", "expression": "rank(close)"}])
             raise TimeoutError("synthetic uncertain provider ACK")
-        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                    side_effect=uncertain) as function:
             blocked = self.runner.execute(self.task["task_id"])
             with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
@@ -193,11 +197,12 @@ class TestLocalRegularPilot(unittest.TestCase):
     def test_second_simulation_rejected_before_transport(self):
         adapter = self._make_adapter()
         self._intent = lambda ctx: None
-        def repeated(agent, gateway, **kwargs):
+        def repeated(workflow, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             for _ in range(2):
                 gateway.call("simulate_batch", label="production",
                              variants=[{"name": "a", "expression": "rank(close)"}])
-        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                    side_effect=repeated):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -270,7 +275,7 @@ class TestLocalRegularPilot(unittest.TestCase):
     def test_cli_requires_saved_review_for_a_blocked_pilot_before_live_setup(self):
         from alpha_research.cli import main
         self._make_adapter()
-        with patch("alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                    return_value={"status": "partial"}):
             task = self.runner.execute(self.task["task_id"])
         self.assertEqual(task["status"], "BLOCKED")

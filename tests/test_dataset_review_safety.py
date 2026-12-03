@@ -3,11 +3,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.dataset_review import (
-    DatasetReviewError, review_dataset,
+    DatasetReviewError, DatasetReviewService,
 )
 
 
@@ -22,6 +22,7 @@ class Agent:
         self.calls = []
         self.attribution = self
         self.decisions = self
+        self.review_service = DatasetReviewService(runs_root=self.runs_root, state_root=root, decisions=self.decisions, attribution=self.attribution, recorder=None, execute_optimization=Mock(), recover_optimization=Mock())
 
     def begin_session(self, research_id):
         self.calls.append(("session", research_id))
@@ -73,11 +74,11 @@ class ReviewSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             agent, directory, receipt, request = setup_case(root, "A1")
-            with patch("alpha_research.workflows.regular.dataset_review.run_optimization",
+            with patch.object(agent.review_service, "execute_optimization",
                        side_effect=AssertionError("pilot cannot start another simulation")):
-                report = review_dataset(agent, None, root, directory, request, "risk60",
+                report = agent.review_service.review(directory, request, "risk60",
                                         [receipt], [], allow_optimization=False)
-                again = review_dataset(agent, None, root, directory, request, "risk60",
+                again = agent.review_service.review(directory, request, "risk60",
                                        [receipt], [], allow_optimization=False)
             self.assertEqual(report, again)
             self.assertEqual(report["status"], "optimization_deferred")
@@ -88,11 +89,11 @@ class ReviewSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             agent,directory,receipt,request=setup_case(root)
-            with patch("alpha_research.workflows.regular.dataset_review.run_optimization",
+            with patch.object(agent.review_service, "execute_optimization",
                        side_effect=AssertionError("must never optimize")):
-                result=review_dataset(agent, object(), root, directory,
+                result=agent.review_service.review(directory,
                                       request,"risk60",[receipt],[])
-                again=review_dataset(agent, object(), root, directory,
+                again=agent.review_service.review(directory,
                                      request,"risk60",[receipt],[])
             self.assertEqual(result["status"],"no_selection")
             self.assertEqual(again,result)
@@ -103,10 +104,10 @@ class ReviewSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             agent,directory,receipt,request=setup_case(root,"A999")
-            with patch("alpha_research.workflows.regular.dataset_review.run_optimization",
+            with patch.object(agent.review_service, "execute_optimization",
                        side_effect=AssertionError("must never optimize")):
                 with self.assertRaisesRegex(DatasetReviewError,"measured source"):
-                    review_dataset(agent, object(), root, directory,
+                    agent.review_service.review(directory,
                                    request,"risk60",[receipt],[])
             self.assertEqual(json.loads((directory/"review.json").read_text())["status"],
                              "attribution_pending")
@@ -116,7 +117,7 @@ class ReviewSafetyTests(unittest.TestCase):
             root=Path(td)
             agent,directory,receipt,request=setup_case(root,"A1")
             calls=[]
-            def uncertain(gateway, model, config, state_root, *, run_id, **kwargs):
+            def uncertain(*, run_id, **kwargs):
                 calls.append(("start",run_id))
                 self.assertEqual(kwargs["alpha_id"],"A1")
                 self.assertEqual(kwargs["expected_dataset"],"risk60")
@@ -124,22 +125,22 @@ class ReviewSafetyTests(unittest.TestCase):
                 intent=root / "state" / "research_v1_1" / "optimization" / f"{run_id}_simulation_intent.json"
                 atomic_write_json(intent,{"status":"OUTCOME_UNKNOWN"})
                 raise RuntimeError("response lost after submission")
-            def settle(gateway,state_root,intent,**kwargs):
+            def settle(intent):
                 calls.append(("recover",Path(intent).stem))
                 self.assertTrue(Path(intent).is_file())
                 return {"candidate_alpha_id":"OPT1","candidate_status":"EVIDENCE_PENDING"}
-            with patch("alpha_research.workflows.regular.dataset_review.run_optimization",
+            with patch.object(agent.review_service, "execute_optimization",
                        side_effect=uncertain) as optimize, \
-                 patch("alpha_research.workflows.regular.dataset_review.recover_simulation_intent",
+                 patch.object(agent.review_service, "recover_optimization",
                        side_effect=settle) as recover:
-                first=review_dataset(agent, object(), root, directory,
+                first=agent.review_service.review(directory,
                                      request,"risk60",[receipt],[])
                 self.assertEqual(first["status"],"optimization_pending")
-                second=review_dataset(agent, object(), root, directory,
+                second=agent.review_service.review(directory,
                                       request,"risk60",[receipt],[])
                 self.assertEqual(second["status"],"complete")
                 self.assertEqual(second["optimization"]["candidate_alpha_id"],"OPT1")
-                self.assertEqual(review_dataset(agent, object(),root,directory,
+                self.assertEqual(agent.review_service.review(directory,
                                                  request,"risk60",[receipt],[]),second)
                 optimize.assert_called_once()
                 recover.assert_called_once()
@@ -149,13 +150,13 @@ class ReviewSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             agent,directory,receipt,request=setup_case(root,"A1")
-            with patch("alpha_research.workflows.regular.dataset_review.run_optimization",
+            with patch.object(agent.review_service, "execute_optimization",
                        side_effect=RuntimeError("crashed before intent")) as execute:
-                first=review_dataset(agent, object(), root, directory,
+                first=agent.review_service.review(directory,
                                      request,"risk60",[receipt],[])
                 self.assertEqual(first["status"],"optimization_pending")
                 with self.assertRaisesRegex(DatasetReviewError,"intent is missing"):
-                    review_dataset(agent, object(), root, directory,
+                    agent.review_service.review(directory,
                                    request,"risk60",[receipt],[])
                 execute.assert_called_once()
 
@@ -164,7 +165,7 @@ class ReviewSafetyTests(unittest.TestCase):
             root=Path(td)
             agent,directory,receipt,request=setup_case(root)
             with self.assertRaisesRegex(DatasetReviewError,"directory"):
-                review_dataset(agent, object(),root, root / "other", request,
+                agent.review_service.review(root / "other", request,
                                "risk60",[receipt],[])
 
 

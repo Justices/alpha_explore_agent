@@ -134,5 +134,3 @@ class RegularSimulationCoordinator:
                               response_sha256=response_sha256)
         return self.completion.complete(batch_dir, prereg, alpha_ids, digest,
                               simulation_settings, execution_context=execution_context)
-
-

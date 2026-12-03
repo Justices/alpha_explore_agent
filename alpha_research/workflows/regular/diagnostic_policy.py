@@ -75,5 +75,3 @@ class DiagnosticPlanPolicy:
                     return core_fields, required_dimensions, probes, {
                         "probe_number": number, "error_codes": error_codes}
         return core_fields, required_dimensions, probes, None
-
-

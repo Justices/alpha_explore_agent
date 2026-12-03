@@ -67,7 +67,7 @@ flowchart TD
 | BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、jobs、history、audit；jobs 管理占用和异步收集，history 管理已完成缓存，simulation 唯一负责提交与恢复 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
-| Regular 执行 | `workflows/regular/` | composition 显式装配；workflow 串接 preparation、diagnostics、proposals，simulation 管理提交意图，recovery 管理已有批次；审核、诊断、归因独立服务 |
+| Regular 执行 | `workflows/regular/` | RegularWorkflow 协调 Campaign；CampaignRunner 通过 RegularCampaign 推进轮次/预算；RegularBatchRunner 串接准备、诊断、提案、执行与恢复服务；DatasetReviewService 管理数据集归因和优化意图 |
 | 结果处理 | `workflows/regular/batch_qualification.py`、`receipt_verifier.py`、`retained_candidates.py`、`qualification/` | RegularBatchQualification 管理审核顺序；ReceiptVerifier 核验回执并调用注入的共享资格服务；RetainedCandidateService 负责保留候选复核，三者均不持有 Agent；publication 管理评估发布 |
 | 研究生产与消费 | `workflows/regular/field_pipeline/` | FieldPipelineFactory 装配 ExpressionProducer、ExpressionGroupRepository、SimulationDispatcher 和 FieldGroupRecovery；不再继承 Mixin 或注入整 Agent |
 | Campaign 编排 | `workflows/regular/campaign/` | `contracts.py` 管理请求/工作项契约，`state.py` 管理持久化与迭代账本，`recovery.py` 管理活动批次协调，`runner.py` 负责恢复与范围装配，`execution.py` 负责轮次执行和数据集收尾 |
@@ -812,6 +812,8 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 第二组已删除 Regular Agent 业务 Mixin 和旧 agent 包，提取准备、诊断、提案、批次恢复、案例循环、范围、模拟、归因与持久化服务。FieldPlanService 与持久化分组生产/调度/恢复对象通过具体依赖装配；槽位数固定于装配，不在 Campaign 中修改。KnowledgeService 的规则、检索、笔记、补救与审计也改为组合。已有测试仅同步导入、装配与调用，没有新增用例或执行测试。
 
-Campaign 聚合与 DatasetReviewService、Agent/Session、模型调用旁路元数据、Super/Optimization 领域对象、账号 Runtime 组合、统一 Supervisor/Workbench 与 Repository 契约仍待迁移。当前 RegularWorkflow 暂拥有批次串接行为，Campaign 迁移时将归还 RegularBatchRunner。上述进度不等于整套第 12 节已经实现。
+第三组已将 Campaign 预算/预留/完成/失败转换归到 RegularCampaign，轮次执行归到 CampaignRunner，批次链归到 RegularBatchRunner。RegularWorkflow 只协调 Campaign 范围、恢复和执行。DatasetReviewService 显式接收决策、归因、优化执行与恢复能力，不再依赖整个 Agent。CampaignRepository 统一主状态与派生记录、读取和删除，版本冲突阻断保存；CLI、工作台和受控恢复同步迁移。删除旧 Campaign 长参数执行函数、state 模块和函数入口，不保留兼容转发。
+
+Agent/Session、模型调用旁路元数据、Super/Optimization 领域对象、账号 Runtime 组合、统一 Supervisor/Workbench 与其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
 
 本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。

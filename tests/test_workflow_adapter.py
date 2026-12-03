@@ -48,19 +48,23 @@ class WorkflowAdapterTests(unittest.TestCase):
                              "candidate_ref": "c2.json", "preferred_ref": "p2.json"},
         }
         functions = {
-            "regular": "run_regular_campaign",
+            "regular": "regular",
             "super": "run_super_research",
             "optimization": "run_optimization",
         }
         for workflow in outputs:
             with self.subTest(workflow=workflow):
                 agent = type("Agent", (), {"model": type("Model", (), {"is_offline_mock": True})()})()
+                agent.runs_root, agent.stop_flag = self.root / "runs", None
+                agent.simulation_slots = 1
+                agent.batches = agent.dataset_reviews = None
                 adapter = MockWorkflowAdapter(self.root, DEFAULT_CONFIG,
                                               FakeGateway(), agent)
                 request = {"objective": "offline"}
                 if workflow == "optimization":
                     request["alpha_id"] = "SOURCE"
-                with patch("alpha_research.orchestration.execution.dispatch." + functions[workflow],
+                with patch(("alpha_research.workflows.regular.workflow.RegularWorkflow.execute" if workflow == "regular"
+                            else "alpha_research.orchestration.execution.dispatch." + functions[workflow]),
                            return_value=outputs[workflow]) as mocked:
                     result = adapter.run(workflow, "execute", request, {})
                     if workflow == "regular":
@@ -80,6 +84,9 @@ class WorkflowAdapterTests(unittest.TestCase):
 
     def test_real_dispatch_rejects_unmarked_model(self):
         agent = type("Agent", (), {"model": object()})()
+        agent.runs_root, agent.stop_flag = self.root / "runs", None
+        agent.simulation_slots = 1
+        agent.batches = agent.dataset_reviews = None
         with self.assertRaisesRegex(ResearchControlError, "mock model"):
             MockWorkflowAdapter(self.root, DEFAULT_CONFIG, FakeGateway(), agent)
 

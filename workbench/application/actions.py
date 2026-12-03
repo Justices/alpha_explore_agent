@@ -1,4 +1,6 @@
 """Local research stop, recovery, acknowledgement and deletion use cases."""
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from alpha_research.state.records import ResearchRecordStore
 from datetime import datetime, timezone
 import json
 from alpha_research.progress import write_progress
@@ -9,9 +11,7 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.launch_lifecycle import (
     lifecycle_paths,
 )
-from alpha_research.workflows.regular.campaign import (
-    campaign_can_resume, delete_saved_campaign, load_saved_campaign,
-)
+from alpha_research.workflows.regular.campaign import campaign_can_resume
 from workbench.platform.models import checked_selection
 from workbench.platform.recovery import inspect_local_platform_evidence
 from workbench.persistence.launches import (
@@ -136,7 +136,7 @@ def research_action(launches, request, credentials):
         elif running:
             code, payload = 409, {"error": "请等待当前任务结束"}
         elif action == "resume":
-            _, saved = load_saved_campaign(root, target)
+            _, saved = CampaignRepository(root, ResearchRecordStore(root)).load(target)
             if not campaign_can_resume(saved):
                 code, payload = 409, {"error": "该 Campaign 没有可继续的研究批次"}
             else:
@@ -156,7 +156,7 @@ def research_action(launches, request, credentials):
         else:
             try:
                 with SingleWriterLock(root / "state" / "agent.lock"):
-                    delete_saved_campaign(root, target)
+                    CampaignRepository(root, ResearchRecordStore(root)).delete(target)
                     (log_dir / (target + ".models.json")).unlink(missing_ok=True)
             except (OSError, WriterLockError):
                 code, payload = 409, {"error": "研究状态正在使用或无法保存"}

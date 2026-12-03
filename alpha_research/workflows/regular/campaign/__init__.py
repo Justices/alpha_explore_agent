@@ -1,10 +1,6 @@
-"""Regular Campaign workflow composition and public contracts."""
-from alpha_research.workflows.regular.campaign.contracts import (
-    load_saved_campaign, campaign_can_resume, delete_saved_campaign,
-)
-from alpha_research.workflows.regular.campaign.runner import run_regular_campaign
+"""Campaign scheduling, recovery and durable ownership."""
+from alpha_research.workflows.regular.campaign.contracts import campaign_can_resume
+from alpha_research.workflows.regular.campaign.runner import CampaignRunner
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 
-__all__ = [
-    "load_saved_campaign", "campaign_can_resume",
-    "delete_saved_campaign", "run_regular_campaign",
-]
+__all__ = ["campaign_can_resume", "CampaignRunner", "CampaignRepository"]

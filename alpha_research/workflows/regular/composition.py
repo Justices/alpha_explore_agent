@@ -1,3 +1,7 @@
+from functools import partial
+from alpha_research.workflows.regular.dataset_review import DatasetReviewService
+from alpha_research.workflows.optimization.workflow import run_optimization
+from alpha_research.simulation.intent import recover_simulation_intent
 """Assemble the Regular workflow from explicit domain service owners."""
 from alpha_research.workflows.regular.contracts import platform_settings
 from pathlib import Path
@@ -26,7 +30,7 @@ from alpha_research.workflows.regular.attribution import AttributionService
 
 from alpha_research.workflows.regular.field_plan import FieldPlanService
 from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory, research_slots
-from alpha_research.workflows.regular.workflow import RegularWorkflow
+from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.workflows.regular.recovery import BatchRecoveryService
 from alpha_research.workflows.regular.preparation import BatchPreparationService
 from alpha_research.workflows.regular.diagnostics import DiagnosticService
@@ -34,7 +38,7 @@ from alpha_research.workflows.regular.proposals import ProposalService
 from alpha_research.workflows.regular.diagnostic_policy import DiagnosticPlanPolicy
 
 
-def build_regular_workflow(gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None):
+def build_regular_batch_runner(gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None):
     runs_root = Path(runs_root)
     state_root = runs_root.resolve().parent / "state"
     stop_flag = (stop_flag if isinstance(stop_flag, StopSignals)
@@ -113,10 +117,30 @@ def build_regular_workflow(gateway, model, config, runs_root, stop_flag=None, *,
         simulation_cache=simulation_cache)
     if hasattr(gateway, "alpha_lookup"):
         gateway.alpha_lookup = case_evidence.lookup_alpha_state
-    return RegularWorkflow(
+    dataset_reviews = DatasetReviewService(
+        runs_root=runs_root, state_root=runs_root.resolve().parent,
+        decisions=decisions, attribution=attribution, recorder=recorder,
+        execute_optimization=partial(run_optimization, gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag),
+        recover_optimization=partial(recover_simulation_intent, gateway, runs_root.resolve().parent, config=config))
+    return RegularBatchRunner(dataset_reviews=dataset_reviews,
         decisions=decisions, recorder=recorder, case_evidence=case_evidence,
         scope_resolver=scope_resolver, preparation=preparation, diagnostics=diagnostics,
         proposals=proposals, probe_policy=DiagnosticPlanPolicy(batches), field_plans=field_plans,
         simulation=simulation, recovery=recovery, batches=batches, attribution=attribution,
         runs_root=runs_root, stop_flag=stop_flag, gateway=gateway, model=model, config=config,
         simulation_slots=slots)
+
+
+def build_regular_workflow(batches, gateway):
+    """Assemble campaign services around a batch executor with a fixed allocation."""
+    from alpha_research.workflows.regular.workflow import RegularWorkflow
+    from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryService
+    from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+    from alpha_research.state.records import ResearchRecordStore
+    root = Path(batches.runs_root).resolve().parent
+    return RegularWorkflow(
+        repository=CampaignRepository(root, ResearchRecordStore(root)), batches=batches, reviews=batches.dataset_reviews, gateway=gateway,
+        recovery=CampaignRecoveryService(runs_root=batches.runs_root, batches=batches.batches),
+        state_root=Path(batches.runs_root).resolve().parent,
+        stop_flag=batches.stop_flag, simulation_slots=research_slots(batches.simulation_slots),
+        saved_review_call_id=getattr(batches, "call_id", None))

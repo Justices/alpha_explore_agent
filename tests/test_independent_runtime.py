@@ -17,8 +17,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime, BrainHttpClient
-from alpha_research.workflows.regular.composition import build_regular_workflow
-from alpha_research.workflows.regular.workflow import RegularWorkflow
+from alpha_research.workflows.regular.composition import build_regular_batch_runner
+from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.simulation.cache import BacktestCache
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.gates import evaluate_candidate, parse_correlations
@@ -1151,7 +1151,7 @@ class TestIndependentRuntime(unittest.TestCase):
         class Gateway:
             def call(self, command, **params):
                 return runtime.dispatch(command, params)
-        agent = RegularWorkflow.__new__(RegularWorkflow)
+        agent = RegularBatchRunner.__new__(RegularBatchRunner)
         agent.gateway, agent.config = Gateway(), DEFAULT_CONFIG
         agent.receipts = ReceiptVerifier(
             gateway=agent.gateway, config=agent.config,
@@ -1195,7 +1195,7 @@ class TestIndependentRuntime(unittest.TestCase):
             def complete_json(self, task, context):
                 return deepcopy(decisions[task])
         stop_flag = Path(self.tmp.name) / "state" / "stop.flag"
-        agent = build_regular_workflow(gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag)
+        agent = build_regular_batch_runner(gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag)
         admission = runtime._admission
         def stop_after_admission(request):
             result = admission(request)
@@ -1254,7 +1254,7 @@ class TestIndependentRuntime(unittest.TestCase):
         class Model:
             def complete_json(self, task, context):
                 return deepcopy(decisions[task])
-        agent = build_regular_workflow(gateway, Model(), cfg, Path(self.tmp.name) / "runs")
+        agent = build_regular_batch_runner(gateway, Model(), cfg, Path(self.tmp.name) / "runs")
         first = agent.execute("forecast future returns", dataset_id="analyst69")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         original_audit = runtime.case_root / "audits" / f"{Path(first['batch_dir']).name}.json"

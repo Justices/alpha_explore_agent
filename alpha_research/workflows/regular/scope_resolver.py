@@ -126,5 +126,3 @@ class RegularScopeResolver:
         effective["_test_period_evidence"] = _validate_test_period(
             effective["test_period"], schema.get("testPeriod"))
         return effective
-
-

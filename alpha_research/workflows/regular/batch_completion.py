@@ -103,5 +103,3 @@ class BatchCompletionService:
         if str(context.get("research_id", "")).startswith("regular:campaign:"):
             return result
         return self.attribution.attribute_completed_batch(batch_dir, prereg, result, diagnosis)
-
-

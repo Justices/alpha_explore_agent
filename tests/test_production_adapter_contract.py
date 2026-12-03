@@ -44,7 +44,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
             is_offline_mock = True
 
         for workflow, function, result in (
-            ("regular", "run_regular_campaign", {
+            ("regular", "regular", {
                 "status": "budget_complete", "completed": [
                     {"alpha_ids": ["mock-A"],
                      "candidate_status": {"mock-A": "CANDIDATE"}}]}),
@@ -59,6 +59,9 @@ class ProductionAdapterContractTests(unittest.TestCase):
         ):
             with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as td:
                 agent = type("OfflineAgent", (), {"model": MockModel()})()
+                agent.runs_root, agent.stop_flag = Path(td) / "runs", None
+                agent.simulation_slots = 1
+                agent.batches = agent.dataset_reviews = None
                 mock = MockWorkflowAdapter(
                     Path(td), DEFAULT_CONFIG, MockGateway(), agent)
                 adapter = ProductionWorkflowAdapter(
@@ -68,7 +71,8 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
                 task = runner.create(workflow, request)
-                with patch("alpha_research.orchestration.execution.dispatch." + function,
+                with patch(("alpha_research.workflows.regular.workflow.RegularWorkflow.execute" if workflow == "regular"
+                            else "alpha_research.orchestration.execution.dispatch." + function),
                            return_value=result) as domain:
                     completed = runner.execute(task["task_id"])
                 self.assertEqual(completed["status"], "COMPLETED")
@@ -88,6 +92,9 @@ class ProductionAdapterContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             agent = type("OfflineAgent", (), {"model": FakeModel()})()
+            agent.runs_root, agent.stop_flag = Path(td) / "runs", None
+            agent.simulation_slots = 1
+            agent.batches = agent.dataset_reviews = None
             custom = MockWorkflowAdapter(
                 td, {}, FakeGateway(), agent,
                 dispatcher=lambda *a, **kw: {"status": "completed"})
@@ -111,6 +118,9 @@ class ProductionAdapterContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             agent = type("OfflineAgent", (), {"model": FakeModel()})()
+            agent.runs_root, agent.stop_flag = Path(td) / "runs", None
+            agent.simulation_slots = 1
+            agent.batches = agent.dataset_reviews = None
             mock = MockWorkflowAdapter(root, {}, FakeGateway(), agent)
             runner = MainOrchestrator(
                 td, adapter=ProductionWorkflowAdapter(

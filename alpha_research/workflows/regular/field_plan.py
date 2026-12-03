@@ -348,4 +348,3 @@ class FieldPlanService:
               failure_count=len(failures), alpha_ids=alpha_ids,
               child_batch_refs=[row["batch_dir"] for row in completed])
         return result
-

@@ -70,5 +70,3 @@ class ResearchSimulationCache:
             raise ResearchError("diagnostic children unresolved; do not mark READ_BACK")
         self.record_completed(
             expressions, context["dataset_id"], context["scope"], settings)
-
-

@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.dataset_review import DatasetReviewService
 """Explicit offline domain runtime for Super and Optimization contract verification.
 
 Invokes the actual domain dispatch/intent/record code while replacing ALL
@@ -70,16 +71,9 @@ class DomainMockGateway:
         raise ResearchControlError("offline gateway rejected unsupported command")
 
 
-class RegularMockAgent:
-    """Scripted per-Dataset batch boundary driven by the real Campaign scheduler."""
-    def __init__(self, state_root, *, lost_response=False):
-        self.runs_root = Path(state_root) / "runs"
-        self.stop_flag = Path(state_root) / "state" / "stop.flag"
-        self.lost_response = lost_response
-        self.decisions = self
-        self.calls = 0
-        self.recorder = SimpleNamespace(session_id="OFFLINE_SESSION",
-                                        call_id="OFFLINE_REVIEW_CALL")
+class ScriptedDatasetDecisions:
+    def begin_session(self, research_id):
+        self.research_id = research_id
 
     def decide(self, task, context, **kwargs):
         if task != "review_dataset_results":
@@ -87,11 +81,32 @@ class RegularMockAgent:
         return {"summary": "Synthetic review: no verified candidate selected",
                 "selection": None}
 
+
+class RegularMockAgent:
+    """Scripted per-Dataset batch boundary driven by the real Campaign scheduler."""
+    def __init__(self, state_root, *, lost_response=False):
+        self.runs_root = Path(state_root) / "runs"
+        self.stop_flag = Path(state_root) / "state" / "stop.flag"
+        self.simulation_slots = 1
+        self.batches = None
+        self.active_batch_path = None
+        self.lost_response = lost_response
+        self.decisions = ScriptedDatasetDecisions()
+        self.calls = 0
+        self.recorder = SimpleNamespace(session_id="OFFLINE_SESSION",
+                                        call_id="OFFLINE_REVIEW_CALL")
+        self.dataset_reviews = DatasetReviewService(
+            runs_root=self.runs_root, state_root=state_root, decisions=self.decisions,
+            attribution=None, recorder=self.recorder, execute_optimization=None,
+            recover_optimization=None)
+
+
     def execute(self, objective, *, dataset_id, **kwargs):
         self.calls += 1
         scope = kwargs["fixed_scope"]
         batch = (self.runs_root / scope["region"] / dataset_id /
                  f"offline_mock_batch_{self.calls:04d}")
+        self.active_batch_path = batch
         batch.mkdir(parents=True, exist_ok=True)
         intent = batch / "simulation_intent.json"
         alpha_id = f"OFFLINE_REGULAR_ALPHA_{self.calls:04d}"

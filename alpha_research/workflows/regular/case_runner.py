@@ -126,5 +126,3 @@ class CaseRunner:
                 "case_path": str(case_path),
                 **({"failures": failures} if failures else {}),
                 **({"ppa_eligibility": ppa_eligibility} if ppa_eligibility else {})}
-
-

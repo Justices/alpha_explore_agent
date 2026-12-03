@@ -1,4 +1,6 @@
 """HTTP adapter for the local Chinese Alpha Workbench."""
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from alpha_research.state.records import ResearchRecordStore
 from http.cookies import CookieError, SimpleCookie
 import json
 import re
@@ -16,9 +18,7 @@ from alpha_research.state.writer_lock import WriterLockError
 from alpha_research.state.launch_lifecycle import (
     lifecycle_paths, read_receipt,
 )
-from alpha_research.workflows.regular.campaign import (
-    load_saved_campaign,
-)
+
 from workbench.platform.models import checked_selection, listed_models
 from workbench.process.child import StatusReadError
 from workbench.api.requests import (
@@ -364,7 +364,7 @@ def handler_for(agent_args, port, *, credentials_from_config=False, parallel_run
             if url.path == "/api/research-summary":
                 target = parse_qs(url.query).get("id", [""])[0]
                 try:
-                    path, _ = load_saved_campaign(root, target)
+                    path, _ = CampaignRepository(root, ResearchRecordStore(root)).load(target)
                     report = json.loads(path.with_name(f"{target}_summary.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     self.respond_json(404, {"error": "没有可读取的研究复盘"})

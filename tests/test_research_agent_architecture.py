@@ -10,16 +10,16 @@ class ResearchAgentArchitectureTests(unittest.TestCase):
 
     def test_agent_is_a_thin_composition_root(self):
         source = (self.regular / "composition.py").read_text(encoding="utf-8")
-        self.assertIn("def build_regular_workflow(", source)
+        self.assertIn("def build_regular_batch_runner(", source)
         self.assertNotIn("Mixin", source)
         self.assertFalse((self.regular / "agent.py").exists())
 
     def test_agent_responsibilities_are_separated(self):
-        for module in ("workflow.py", "preparation.py", "diagnostics.py", "proposals.py",
+        for module in ("batch_runner.py", "workflow.py", "preparation.py", "diagnostics.py", "proposals.py",
                        "scope_resolver.py", "attribution.py", "recovery.py", "case_runner.py"):
             self.assertTrue((self.regular / module).is_file(), module)
-        workflow = (self.regular / "workflow.py").read_text(encoding="utf-8")
-        self.assertIn("class RegularWorkflow:", workflow)
+        workflow = (self.regular / "batch_runner.py").read_text(encoding="utf-8")
+        self.assertIn("class RegularBatchRunner:", workflow)
         self.assertNotIn("Mixin", workflow)
         for path in self.regular.glob("*.py"):
             source = path.read_text(encoding="utf-8")

@@ -3,13 +3,16 @@
 The CLI owns authentication and locking. Each workflow package owns research
 behavior and persisted results.
 """
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from alpha_research.state.records import ResearchRecordStore
 
 from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.scope import discover_regular_scope
-from alpha_research.workflows.regular.campaign import load_saved_campaign, run_regular_campaign
+
+from alpha_research.workflows.regular.composition import build_regular_workflow
 from alpha_research.workflows.super_alpha.workflow import prepare_super_run, run_super_research
 from alpha_research.workflows.optimization.workflow import prepare_source, run_optimization
 from alpha_research.orchestration.recovery import RecoveryCoordinator
@@ -110,11 +113,10 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
                 raise ValueError("simulation allocation differs from the assembled workflow")
         resume_id = getattr(args, "resume_campaign", None)
         if resume_id:
-            _, saved = load_saved_campaign(root, resume_id)
-            return run_regular_campaign(agent, gateway, resume_campaign_id=resume_id,
+            _, saved = CampaignRepository(root, ResearchRecordStore(root)).load(resume_id)
+            return build_regular_workflow(agent, gateway).execute(resume_campaign_id=resume_id,
                                         execution_context=execution_context, **saved["request"])
-        return run_regular_campaign(
-            agent, gateway, objective=args.objective, max_batches=args.max_batches,
+        return build_regular_workflow(agent, gateway).execute(objective=args.objective, max_batches=args.max_batches,
             ppa_profile=args.ppa, execution_context=execution_context, **_regular_scope(args, cfg))
     scope = _regular_scope(args, cfg)
     plan_id = uuid4().hex

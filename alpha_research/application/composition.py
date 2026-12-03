@@ -11,7 +11,7 @@ from alpha_research.config import is_default_config_path, load_config
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_stop_flag
-from alpha_research.workflows.regular.composition import build_regular_workflow
+from alpha_research.workflows.regular.composition import build_regular_batch_runner
 
 
 class ResearchSetupError(ValueError):
@@ -86,7 +86,7 @@ class ResearchCompositionRoot:
         resources.gateway = self.dependencies.gateway_factory(
             credentials=credentials, environ=environ)
         if not model_free and args.command not in {"run-super", "run-optimization"}:
-            resources.agent = build_regular_workflow(
+            resources.agent = build_regular_batch_runner(
                 resources.gateway, resources.model, cfg, root / "runs",
                 stop_flag=resources.stop_signals,
                 simulation_slots=getattr(args, "simulation_slots", None))

@@ -175,4 +175,3 @@ class ReceiptVerifier:
                 if verdict.get("status") == "CANDIDATE":
                     verdict["status"] = "PENDING_FULL_AUDIT"
         return by_id
-

@@ -72,7 +72,8 @@ class LiveDomainBridgeTests(unittest.TestCase):
                 runner, runtime, authority_consumer=consumer)
             task = runner.create("regular", request or REQUEST)
             if domain is None:
-                def domain(agent, gateway, **kwargs):
+                def domain(workflow, **kwargs):
+                    agent, gateway = workflow.batches, workflow.gateway
                     self.assertIs(gateway, agent.gateway)
                     context = kwargs["execution_context"]
                     context["bind_research_identity"](
@@ -91,7 +92,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
                         }],
                     }
             with patch(
-                    "alpha_research.orchestration.execution.dispatch.run_regular_campaign",
+                    "alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
                     side_effect=domain) as mocked:
                 result = runner.execute(task["task_id"])
             return runner, task, result, consumer, mocked.call_count
@@ -147,7 +148,8 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.gateway.call.assert_not_called()
 
     def test_simulation_cap_enforced_before_second_platform_request(self):
-        def domain(agent, gateway, **kwargs):
+        def domain(workflow, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             gateway.call("simulate_batch")
             gateway.call("simulate_batch")
         runner, task, result, consumer, calls = self._run(domain=domain)
@@ -186,7 +188,8 @@ class LiveDomainBridgeTests(unittest.TestCase):
             self.gateway.orchestration_guarded = False
 
     def test_unknown_domain_outcome_does_not_reissue_simulation(self):
-        def interrupted(agent, gateway, **kwargs):
+        def interrupted(workflow, **kwargs):
+            agent, gateway = workflow.batches, workflow.gateway
             gateway.call("simulate_batch")
             raise ConnectionError("lost readback")
         runner, task, blocked, consumer, calls = self._run(domain=interrupted)

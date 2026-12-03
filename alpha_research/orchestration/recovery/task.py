@@ -64,9 +64,8 @@ class RecoveryTaskMixin:
             target["ref"], gateway=gateway, agent=agent, config=config,
             expected_workflow=task["workflow"], task_id=task_id, step=step)
         if task["workflow"] == "regular":
-            from alpha_research.workflows.regular.campaign import run_regular_campaign
-            result = run_regular_campaign(
-                agent, gateway, objective=request["objective"], region=request["region"],
+            from alpha_research.workflows.regular.composition import build_regular_workflow
+            result = build_regular_workflow(agent, gateway).execute(objective=request["objective"], region=request["region"],
                 dataset_ids=request.get("dataset_ids"), category=request.get("category"),
                 delay=request.get("delay"), universe=request.get("universe"),
                 max_batches=request.get("max_batches", 1),

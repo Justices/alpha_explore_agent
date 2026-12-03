@@ -14,9 +14,9 @@ from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.workflows.regular.campaign.contracts import _key
-from alpha_research.workflows.regular.campaign.state import _persist_record
-from alpha_research.workflows.regular.campaign.recovery import _reconcile_active
-from alpha_research.workflows.regular.campaign import run_regular_campaign
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryService
+from alpha_research.workflows.regular.composition import build_regular_workflow
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
 from alpha_research.simulation.intent import (
@@ -70,16 +70,16 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         atomic_write_json(batch / "probe_plan.json", {"core_fields": ["field_a"], "probes": []})
         atomic_write_json(intent, {"status": "SUBMITTING"})
         with self.assertRaisesRegex(ValueError, "requires recovery"):
-            _reconcile_active(agent, state)
+            CampaignRecoveryService(runs_root=agent.runs_root, batches=agent.batches).reconcile(state)
         agent.batches.void_batch.assert_not_called()
         intent.unlink()
-        _reconcile_active(agent, state)
+        CampaignRecoveryService(runs_root=agent.runs_root, batches=agent.batches).reconcile(state)
         self.assertEqual(agent.batches.void_batch.call_args.args[0], batch)
         self.assertEqual(state["status"], "planned")
         self.assertEqual(state["budget"]["reserved"]["batches"], 0)
 
     def test_unspecified_campaign_attempts_all_d1_datasets_with_budget_one_each(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None)
+        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
         agent.execute.side_effect = lambda *args, **kwargs: {
             "batch_dir": f"batch-{agent.execute.call_count}",
             "alpha_ids": ["A1"],
@@ -100,8 +100,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             return {}
 
         gateway.call.side_effect = call
-        result = run_regular_campaign(
-            agent, gateway, region="HKG", category="Analyst",
+        result = build_regular_workflow(agent, gateway).execute(region="HKG", category="Analyst",
             objective="all eligible datasets", max_batches=1)
         self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
                          ids)
@@ -117,11 +116,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         paths = [call.kwargs["field_pool_path"] for call in agent.execute.call_args_list]
         self.assertEqual(len(set(paths)), 5)
         with self.assertRaisesRegex(ValueError, "Delay 1 only"):
-            run_regular_campaign(agent, gateway, region="HKG", delay=0,
+            build_regular_workflow(agent, gateway).execute(region="HKG", delay=0,
                                  objective="unsupported delay", max_batches=1)
         agent.execute.reset_mock()
-        result = run_regular_campaign(
-            agent, gateway, region="HKG", category="Analyst",
+        result = build_regular_workflow(agent, gateway).execute(region="HKG", category="Analyst",
             objective="two rounds across eligible datasets", max_batches=2)
         self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list], ids * 2)
         self.assertEqual([call.kwargs["fixed_scope"]["universe"] for call in agent.execute.call_args_list],
@@ -130,8 +128,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(agent.execute.call_args_list[0].kwargs["prior_research"][0]["alpha_count"], 1)
         self.assertNotIn("prior_research", agent.execute.call_args_list[5].kwargs)
         agent.execute.reset_mock()
-        result = run_regular_campaign(
-            agent, gateway, region="HKG", category="Analyst", objective="entire selected scope")
+        result = build_regular_workflow(agent, gateway).execute(region="HKG", category="Analyst", objective="entire selected scope")
         self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list], ids * 2)
         self.assertEqual([call.kwargs["fixed_scope"]["universe"] for call in agent.execute.call_args_list],
                          ["TOP500"] * 5 + ["TOP800"] * 5)
@@ -139,12 +136,11 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(result["status"], "scope_complete")
         self.assertFalse(result["remaining_items"])
         with self.assertRaisesRegex(ValueError, "Universe='TOP3000'.*TOP500.*TOP800"):
-            run_regular_campaign(
-                agent, gateway, region="HKG", category="Analyst",
+            build_regular_workflow(agent, gateway).execute(region="HKG", category="Analyst",
                 universe="TOP3000", objective="unsupported universe")
 
     def test_campaign_records_failed_attempt_and_continues_to_next_dataset(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None)
+        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
         result = {"batch_dir": "batch", "alpha_ids": ["A1"],
                   "candidate_status": {"A1": "EVIDENCE_PENDING"}}
         agent.execute.side_effect = [RuntimeError("model response lost"), result]
@@ -155,10 +151,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         request = {"objective": "audit child state", "region": "GLB",
                    "dataset_ids": ["analyst69", "analyst70"], "max_batches": 1}
         store = ResearchRecordStore(self.root)
-        with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
+        with patch("alpha_research.workflows.regular.workflow.discover_regular_scope",
                    return_value=plan):
             gateway = Mock()
-            outcome = run_regular_campaign(agent, gateway, **request)
+            outcome = build_regular_workflow(agent, gateway).execute(**request)
 
             campaign, = store.list("campaign")
             blocked, untouched = sorted(store.list("dataset_subtask"),
@@ -174,7 +170,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
                              ["analyst69", "analyst70"])
 
-            resumed = run_regular_campaign(agent, gateway, **request)
+            resumed = build_regular_workflow(agent, gateway).execute(**request)
         self.assertEqual(outcome["status"], "partial")
         self.assertEqual(resumed["status"], "partial")
         self.assertEqual(resumed["budget"]["used"]["batches"], 2)
@@ -193,12 +189,11 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                       ModelBudgetError("model call attempt budget exhausted")):
             with self.subTest(error=type(error).__name__):
                 agent = Mock(runs_root=self.root / type(error).__name__ / "runs",
-                             stop_flag=None)
+                             stop_flag=None, simulation_slots=8)
                 agent.execute.side_effect = error
-                with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
+                with patch("alpha_research.workflows.regular.workflow.discover_regular_scope",
                            return_value=plan):
-                    outcome = run_regular_campaign(
-                        agent, Mock(), objective="model pause", region="GLB",
+                    outcome = build_regular_workflow(agent, Mock()).execute(objective="model pause", region="GLB",
                         dataset_ids=["analyst69", "analyst70"], max_batches=1)
                 self.assertEqual(outcome["status"], "unresolved")
                 self.assertEqual(outcome["budget"]["used"]["batches"], 1)
@@ -213,7 +208,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         plan = {"unresolved": [], "datasets": [
             {"dataset_id": name, "category": "analyst", "combinations": [combo]}
             for name in ("analyst69", "analyst70")]}
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None)
+        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
         batch = agent.runs_root / "GLB" / "D1" / "TOP3000" / "analyst69" / "batch"
         def fail_after_post(objective, dataset_id, **kwargs):
             batch.mkdir(parents=True, exist_ok=True)
@@ -225,10 +220,9 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             agent.recorder.batch_dir = batch
             raise ResearchError("platform result unknown")
         agent.execute.side_effect = fail_after_post
-        with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
+        with patch("alpha_research.workflows.regular.workflow.discover_regular_scope",
                    return_value=plan):
-            outcome = run_regular_campaign(
-                agent, Mock(), objective="unknown POST", region="GLB",
+            outcome = build_regular_workflow(agent, Mock()).execute(objective="unknown POST", region="GLB",
                 dataset_ids=["analyst69", "analyst70"], max_batches=1)
         self.assertEqual(outcome["status"], "unresolved")
         self.assertEqual(outcome["budget"]["used"]["batches"], 0)
@@ -236,10 +230,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(agent.execute.call_count, 1)
         saved = json.loads(Path(outcome["state_path"]).read_text(encoding="utf-8"))
         self.assertEqual(saved["active_item"], 0)
-        self.assertEqual(_reconcile_active(agent, saved), batch)
+        self.assertEqual(CampaignRecoveryService(runs_root=agent.runs_root, batches=agent.batches).reconcile(saved), batch)
 
     def test_unavailable_catalog_scope_does_not_block_other_verified_combinations(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None)
+        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
         agent.execute.return_value = {"batch_dir": "batch", "alpha_ids": ["A1"],
                                        "candidate_status": {"A1": "EVIDENCE_PENDING"}}
         gateway = Mock()
@@ -255,7 +249,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             return {}
 
         gateway.call.side_effect = call
-        outcome = run_regular_campaign(agent, gateway, objective="partial scope", region="HKG",
+        outcome = build_regular_workflow(agent, gateway).execute(objective="partial scope", region="HKG",
                                        max_batches=1)
         self.assertEqual(agent.execute.call_args.kwargs["fixed_scope"]["universe"], "TOP800")
         self.assertEqual(outcome["batches_completed"], 1)
@@ -263,7 +257,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(outcome["unresolved"][0]["reason"], "dataset_catalog_unavailable")
 
     def test_campaign_keeps_running_with_bad_batch_receipt_and_failed_projection(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None)
+        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
         agent.execute.side_effect = [
             {},
             {"batch_dir": "second-batch", "alpha_ids": ["A2"],
@@ -274,16 +268,18 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             {"dataset_id": name, "category": "analyst", "combinations": [combo]}
             for name in ("analyst69", "analyst70")]}
 
-        def persist(store, kind, record):
+        original_publish = CampaignRepository.publish_record
+
+        def persist(repository, kind, record):
             if kind == "combination" and record["effective_settings"]["dataset_id"] == "analyst69":
                 raise OSError("derived record unavailable")
-            return _persist_record(store, kind, record)
+            return original_publish(repository, kind, record)
 
         with (
-            patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope", return_value=plan),
-            patch("alpha_research.workflows.regular.campaign.state._persist_record", side_effect=persist),
+            patch("alpha_research.workflows.regular.workflow.discover_regular_scope", return_value=plan),
+            patch.object(CampaignRepository, "publish_record", autospec=True, side_effect=persist),
         ):
-            result = run_regular_campaign(agent, Mock(), objective="isolation", region="GLB", max_batches=1)
+            result = build_regular_workflow(agent, Mock()).execute(objective="isolation", region="GLB", max_batches=1)
         saved = json.loads(Path(result["state_path"]).read_text(encoding="utf-8"))
         self.assertEqual(saved["status"], "partial")
         self.assertEqual([row["dataset_id"] for row in saved["completed"]], ["analyst70"])
@@ -522,6 +518,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             def __init__(self):
                 self.runs_root = runs_root
                 self.stop_flag = None
+                self.simulation_slots = 1
+                self.batches = None
+                self.dataset_reviews = Mock()
+                self.dataset_reviews.review.return_value = {"status": "no_selection"}
                 self.calls = 0
 
             def resume(self, batch_dir):
@@ -567,8 +567,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertFalse(receipt["automatic_resume_allowed"])
         self.assertEqual(agent.calls, 1)
         with self.assertRaisesRegex(ValueError, "missing from Campaign receipts"):
-            run_regular_campaign(
-                agent, self.gateway, **request, recovery_batch=batch.with_name("other-batch"))
+            build_regular_workflow(agent, self.gateway).execute(**request, recovery_batch=batch.with_name("other-batch"))
         self.assertEqual(agent.calls, 1)
         self.assertEqual(self.gateway.calls, [])
         still_blocked = runner.execute(task["task_id"])

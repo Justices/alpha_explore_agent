@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from alpha_research.workflows.regular.campaign import run_regular_campaign
+from alpha_research.workflows.regular.composition import build_regular_workflow
 from alpha_research.workflows.super_alpha.workflow import run_super_research
 from alpha_research.workflows.optimization.workflow import run_optimization
 
@@ -33,10 +33,9 @@ class DomainBindingTests(unittest.TestCase):
                 raise AbortAfterIdentity()
 
             context = {"bind_research_identity": bind}
-            agent = SimpleNamespace(runs_root=root / "runs", stop_flag=None)
+            agent = SimpleNamespace(runs_root=root / "runs", stop_flag=None, simulation_slots=1, batches=None, dataset_reviews=None)
             with self.assertRaises(AbortAfterIdentity):
-                run_regular_campaign(
-                    agent, NoGateway(), objective="offline identity", region="CHN",
+                build_regular_workflow(agent, NoGateway()).execute(objective="offline identity", region="CHN",
                     delay=1, max_batches=1, execution_context=context)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^regular:campaign:[0-9a-f]{32}$")

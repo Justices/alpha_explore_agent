@@ -12,17 +12,17 @@ class CampaignArchitectureTests(unittest.TestCase):
         package = self.regular / "campaign"
         source = (package / "__init__.py").read_text(encoding="utf-8")
         self.assertLessEqual(len(source.splitlines()), 20)
-        self.assertIn("run_regular_campaign", source)
+        self.assertIn("CampaignRunner", source)
         self.assertFalse((self.regular / "campaign.py").exists())
 
     def test_campaign_capabilities_are_separated(self):
         package = self.regular / "campaign"
-        for module in ("contracts.py", "state.py", "recovery.py", "runner.py"):
+        for module in ("contracts.py", "repository.py", "aggregate.py", "recovery.py", "runner.py"):
             self.assertTrue((package / module).is_file(), module)
         runner = (package / "runner.py").read_text(encoding="utf-8")
         self.assertIn("from alpha_research.workflows.regular.campaign.contracts import", runner)
-        self.assertIn("from alpha_research.workflows.regular.campaign.state import", runner)
-        self.assertIn("from alpha_research.workflows.regular.campaign.recovery import", runner)
+        self.assertIn("from alpha_research.workflows.regular.campaign.iteration_projection import", runner)
+        self.assertIn("class CampaignRunner:", runner)
 
 
 if __name__ == "__main__":
