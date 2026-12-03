@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 
 
 class BindingAdapter:
@@ -17,8 +17,8 @@ class BindingAdapter:
             return {"validated": True}
         if step == "execute":
             self.calls += 1
-            context["bind_research_identity"](self.research_id)
-            context["bind_research_identity"](self.research_id)
+            context.bind_research_identity(self.research_id)
+            context.bind_research_identity(self.research_id)
             if self.fail:
                 raise RuntimeError("synthetic execution interruption")
             return {"status": "synthetic_mock_completed"}
@@ -37,7 +37,7 @@ class ResearchIdentityBindingTests(unittest.TestCase):
             with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as td:
                 research_id = prefix + "a" * 32
                 adapter = BindingAdapter(research_id)
-                runner = MainOrchestrator(td, adapter=adapter)
+                runner = ControlTaskService(td, adapter=adapter)
                 request = {"objective": "offline research binding"}
                 if workflow == "optimization":
                     request["alpha_id"] = "offline-source"
@@ -52,18 +52,18 @@ class ResearchIdentityBindingTests(unittest.TestCase):
     def test_crash_after_identity_binding_blocks_replay_without_refunding_budget(self):
         with tempfile.TemporaryDirectory() as td:
             adapter = BindingAdapter("regular:campaign:" + "b" * 32, fail=True)
-            runner = MainOrchestrator(td, adapter=adapter)
+            runner = ControlTaskService(td, adapter=adapter)
             task = runner.create("regular", {"objective": "synthetic crash"})
             blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")
             self.assertEqual(blocked["research_identity"]["research_id"],
-                             "regular:campaign:" + "b" * 32)
+                             "regular:campaign:" + "b" * 32,)
             self.assertEqual(blocked["budget"]["reserved"], 1)
             self.assertEqual(blocked["budget"]["used"], 0)
             with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 runner.resume(task["task_id"])
             self.assertEqual(adapter.calls, 1)
-            self.assertEqual(MainOrchestrator(td).load(task["task_id"]), blocked)
+            self.assertEqual(ControlTaskService(td).load(task["task_id"]), blocked)
 
     def test_binding_conflict_rejects_research_identity_substitution(self):
         with tempfile.TemporaryDirectory() as td:
@@ -71,19 +71,19 @@ class ResearchIdentityBindingTests(unittest.TestCase):
             class DenyChange:
                 def run(self, workflow, step, request, checkpoints, context=None):
                     if step == "execute":
-                        context["bind_research_identity"](first)
+                        context.bind_research_identity(first)
                         errors = 0
                         for bad in ("regular:campaign:" + "b" * 32,
-                                    "super:" + "a" * 32):
+                                    "super:" + "a" * 32,):
                             try:
-                                context["bind_research_identity"](bad)
+                                context.bind_research_identity(bad)
                             except ResearchControlError:
                                 errors += 1
                         if errors != 2:
                             raise AssertionError("identity mutation was accepted")
                         raise RuntimeError("intentional fail-closed")
                     return {"ok": True}
-            runner = MainOrchestrator(td, adapter=DenyChange())
+            runner = ControlTaskService(td, adapter=DenyChange())
             task = runner.create("regular", {"objective": "reject identity changes"})
             blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")
@@ -91,10 +91,10 @@ class ResearchIdentityBindingTests(unittest.TestCase):
 
     def test_cannot_bind_domain_identity_before_running(self):
         with tempfile.TemporaryDirectory() as td:
-            runner = MainOrchestrator(td)
+            runner = ControlTaskService(td)
             task = runner.create("regular", {"objective": "not started"})
             with self.assertRaisesRegex(ResearchControlError, "during execute"):
-                runner.bind_research_identity(task["task_id"],
+                runner.bindings.bind_research_identity(task["task_id"],
                                              "regular:campaign:" + "c" * 32)
 
 

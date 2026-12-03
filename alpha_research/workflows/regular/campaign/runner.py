@@ -1,3 +1,4 @@
+from alpha_research.domain.execution import ExecutionContext
 from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
 
@@ -50,12 +51,12 @@ class CampaignRunner:
         self.gateway = gateway
         self.stop_flag = stop_flag
         self.history = history
-        self.execution_context = execution_context
+        self.execution_context = execution_context or ExecutionContext()
         self.emit_event = emit_event
         self.iteration_ledger = iteration_ledger
         self.resume_campaign_id = resume_campaign_id
-        self.allow_optimization = (execution_context or {}).get(
-            "allow_dataset_optimization", True
+        self.allow_optimization = (
+            self.execution_context.policy.allow_dataset_optimization
         )
         self.reviewed_this_run = set()
 
@@ -231,8 +232,8 @@ class CampaignRunner:
                     "expected_category": category,
                 }
                 if execution_context is not None:
-                    allow_diagnostic_simulations = execution_context.get(
-                        "allow_diagnostic_simulations", True
+                    allow_diagnostic_simulations = (
+                        execution_context.policy.allow_diagnostic_simulations
                     )
                     if type(allow_diagnostic_simulations) is not bool:
                         raise ValueError("diagnostic Simulation policy must be boolean")
@@ -384,10 +385,10 @@ class CampaignRunner:
                     )
                     self.repository.save(state, path)
                     write_progress("当前批次含执行证据，Campaign 已暂停，需先恢复")
-                    if execution_context and attempt_limit == 1:
+                    if execution_context.controlled and attempt_limit == 1:
                         raise
                     break
-                if not (execution_context and attempt_limit == 1):
+                if not (execution_context.controlled and attempt_limit == 1):
                     self.campaign.fail(str(exc), batch_ref)
                     resume_batch = None
                     self.repository.save(state, path)

@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator, STEPS
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.control.task import STEPS
 from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 
 
@@ -42,7 +43,7 @@ class OrchestrationTests(unittest.TestCase):
                 request = {"objective": "offline research"}
                 if workflow == "optimization":
                     request["alpha_id"] = "SOURCE"
-                runner = MainOrchestrator(
+                runner = ControlTaskService(
                     self.root, adapter=OfflineResearchAdapter(fixtures(workflow)))
                 task = runner.create(workflow, request)
                 finished = runner.execute(task["task_id"])
@@ -55,7 +56,7 @@ class OrchestrationTests(unittest.TestCase):
 
     def test_unknown_execute_outcome_is_not_replayed(self):
         adapter = FaultAdapter(fixtures("super"), "execute")
-        runner = MainOrchestrator(self.root, adapter=adapter)
+        runner = ControlTaskService(self.root, adapter=adapter)
         task = runner.create("super", {"objective": "fault"})
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -70,7 +71,7 @@ class OrchestrationTests(unittest.TestCase):
 
     def test_non_execute_failure_is_fail_closed(self):
         adapter = FaultAdapter(fixtures("regular"), "qualify")
-        runner = MainOrchestrator(self.root, adapter=adapter)
+        runner = ControlTaskService(self.root, adapter=adapter)
         task = runner.create("regular", {"objective": "fault"})
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -82,21 +83,21 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(runner.load(task["task_id"])["status"], "BLOCKED")
 
     def test_missing_fixture_blocks_without_platform_fallback(self):
-        runner = MainOrchestrator(self.root, adapter=OfflineResearchAdapter({}))
+        runner = ControlTaskService(self.root, adapter=OfflineResearchAdapter({}))
         task = runner.create("regular", {"objective": "no fixture"})
         self.assertEqual(runner.execute(task["task_id"])["status"], "BLOCKED")
 
     def test_no_adapter_never_runs(self):
-        runner = MainOrchestrator(self.root)
+        runner = ControlTaskService(self.root)
         task = runner.create("super", {"objective": "no live access"})
         with self.assertRaises(ResearchControlError):
             runner.execute(task["task_id"])
         self.assertEqual(runner.load(task["task_id"])["status"], "CREATED")
 
     def test_request_tampering_is_rejected(self):
-        runner = MainOrchestrator(self.root)
+        runner = ControlTaskService(self.root)
         task = runner.create("regular", {"objective": "original"})
-        path = runner._path(task["task_id"])
+        path = runner.tasks.path_for(task["task_id"])
         data = json.loads(path.read_text(encoding="utf-8"))
         data["request"]["objective"] = "tampered"
         path.write_text(json.dumps(data), encoding="utf-8")
@@ -104,7 +105,7 @@ class OrchestrationTests(unittest.TestCase):
             runner.load(task["task_id"])
 
     def test_recovery_receipt_cannot_read_journal_outside_state_root(self):
-        runner = MainOrchestrator(
+        runner = ControlTaskService(
             self.root, adapter=FaultAdapter(fixtures("super"), "execute"))
         task_id = runner.create("super", {"objective": "offline recovery"})["task_id"]
         self.assertEqual(runner.execute(task_id)["status"], "BLOCKED")
@@ -128,11 +129,11 @@ class OrchestrationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchControlError, "recovery root"):
                     runner.reconcile(task_id, "execute", {},
                                      receipt_ref=str(receipt_path),
-                                     receipt_sha256=digest)
+                                     receipt_sha256=digest,)
             self.assertEqual(runner.load(task_id)["status"], "BLOCKED")
 
     def test_recovery_receipt_rejects_invalid_journal_refs(self):
-        runner = MainOrchestrator(
+        runner = ControlTaskService(
             self.root, adapter=FaultAdapter(fixtures("super"), "execute"))
         task_id = runner.create("super", {"objective": "invalid receipt"})["task_id"]
         self.assertEqual(runner.execute(task_id)["status"], "BLOCKED")
@@ -147,11 +148,11 @@ class OrchestrationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchControlError, "reference is invalid"):
                     runner.reconcile(task_id, "execute", {},
                                      receipt_ref=str(receipt_path),
-                                     receipt_sha256=digest)
+                                     receipt_sha256=digest,)
         self.assertEqual(runner.load(task_id)["status"], "BLOCKED")
 
     def test_invalid_workflow_and_missing_source(self):
-        runner = MainOrchestrator(self.root)
+        runner = ControlTaskService(self.root)
         with self.assertRaises(ResearchControlError):
             runner.create("other", {"objective": "x"})
         with self.assertRaises(ResearchControlError):

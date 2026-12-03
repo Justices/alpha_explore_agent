@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 from alpha_research.integrations.brain import driver
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.admission.dispatch import inspect_simulation_dispatch_gate
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.admission.dispatch import (inspect_simulation_dispatch_gate,
+)
 
 
 class GuardedWireProtocolTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class GuardedWireProtocolTests(unittest.TestCase):
         from alpha_research.integrations.brain import driver as brain_driver
         self.assertIs(
             gateway.GUARDED_ORCHESTRATION_READS,
-            brain_driver.GUARDED_ORCHESTRATION_READS)
+            brain_driver.GUARDED_ORCHESTRATION_READS,)
         self.assertIs(
             gateway.GUARDED_FORBIDDEN_CLAIMS,
             brain_driver.GUARDED_FORBIDDEN_CLAIMS)
@@ -31,7 +32,7 @@ class GuardedWireProtocolTests(unittest.TestCase):
             guarded_protocol.guarded_request_allowed)
         self.assertIs(
             brain_driver.guarded_request_allowed,
-            guarded_protocol.guarded_request_allowed)
+            guarded_protocol.guarded_request_allowed,)
 
     def test_positively_allowlisted_reads_and_forged_grants(self):
         from alpha_research.integrations.brain.guarded_protocol import (
@@ -47,7 +48,7 @@ class GuardedWireProtocolTests(unittest.TestCase):
                         command, {claim: False}))
         for command in ("simulate_batch", "simulate_super", "tag_alpha",
                         "resume_simulation_batch", "set_case",
-                        "future_mutation_not_reviewed", None, 5):
+                        "future_mutation_not_reviewed", None, 5,):
             self.assertFalse(guarded_request_allowed(command, {}))
 
 
@@ -80,7 +81,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", fake_stdin),
               patch.object(driver.sys, "stdout", out),
-              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()),),):
             rc = driver.main()
         self.assertEqual(rc, 0)
         responses = [json.loads(row) for row in out.getvalue().splitlines()]
@@ -102,9 +103,9 @@ class GuardedGatewayTests(unittest.TestCase):
         requests = [
             {"cmd": "simulate_super", "attempt_id": "a" * 64,
              "grant_id": "b" * 32, "permission_to_dispatch": True,
-             "authorization_id": "c" * 32},
+             "authorization_id": "c" * 32,},
             {"cmd": "resume_simulation_batch", "attempt_id": "a" * 64,
-             "dispatch_authorized": True},
+             "dispatch_authorized": True,},
             {"cmd": "shutdown"},
         ]
         stream = io.StringIO("".join(json.dumps(item) + "\n" for item in requests))
@@ -113,7 +114,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", stream),
               patch.object(driver.sys, "stdout", output),
-              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()),),):
             result = driver.main()
         self.assertEqual(result, 0)
         responses = [json.loads(row) for row in output.getvalue().splitlines()]
@@ -150,7 +151,7 @@ class GuardedGatewayTests(unittest.TestCase):
 
         requests = [
             {"cmd": "get_alpha_details", "alpha_id": "offline-alpha",
-             "grant_id": "a" * 32},
+             "grant_id": "a" * 32,},
             {"cmd": "get_platform_setting_options",
              "permission_to_dispatch": True},
             {"cmd": "shutdown"},
@@ -162,7 +163,7 @@ class GuardedGatewayTests(unittest.TestCase):
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", input_stream),
               patch.object(driver.sys, "stdout", output),
-              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()),),):
             self.assertEqual(driver.main(), 0)
         responses = [json.loads(row) for row in output.getvalue().splitlines()]
         self.assertFalse(responses[1]["ok"])
@@ -177,14 +178,13 @@ class GuardedGatewayTests(unittest.TestCase):
             def close(self):
                 pass
         input_stream = io.StringIO(
-            '{"cmd":"get_platform_setting_options"}\n'
-            '{"cmd":"shutdown"}\n')
+            '{"cmd":"get_platform_setting_options"}\n{"cmd":"shutdown"}\n')
         output = io.StringIO()
         with (patch.object(driver.sys, "argv",
                            ["driver.py", "--orchestration-guarded"]),
               patch.object(driver.sys, "stdin", input_stream),
               patch.object(driver.sys, "stdout", output),
-              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()))):
+              patch.object(driver, "build_platform_query", return_value=query_resources(FakeRuntime()),),):
             result = driver.main()
         self.assertEqual(result, 0)
         self.assertNotIn("sensitive-account-secret", output.getvalue())
@@ -204,7 +204,7 @@ class GuardedGatewayTests(unittest.TestCase):
             self.assertIn("--orchestration-guarded", command)
             return Process()
         with patch("alpha_research.integrations.brain.gateway.subprocess.Popen",
-                   side_effect=fake_popen):
+                   side_effect=fake_popen,):
             gateway._read_response = lambda: {"ok": True, "stage": "ready"}
             gateway.start()
 
@@ -214,12 +214,12 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.orchestrator = MainOrchestrator(self.root)
+        self.orchestrator = ControlTaskService(self.root)
         self.task = self.orchestrator.create(
             "super", {"objective": "offline no-live guard",
-                      "region": "USA", "delay": 1, "universe": "TOP3000"})
+                      "region": "USA", "delay": 1, "universe": "TOP3000",},)
         self.policy = {"max_calls": 1, "max_reported_tokens": 1000,
-                       "failover": "manual"}
+                       "failover": "manual",}
 
     def test_audit_never_grants_execution(self):
         status = inspect_simulation_dispatch_gate(
@@ -231,7 +231,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         self.assertIn("TRUSTED_LIVE_GRANT_CONSUMER_NOT_IMPLEMENTED",
                       status["blockers"])
         self.assertFalse((self.root / "state" / "logs" / "model_budget").exists(),
-                         "read-only audit must not create budget lock files")
+                         "read-only audit must not create budget lock files",)
 
     def test_missing_model_budget_history_is_explicitly_not_provable(self):
         status = inspect_simulation_dispatch_gate(
@@ -255,7 +255,8 @@ class GuardedDispatchAuditTests(unittest.TestCase):
 
 
     def test_global_stop_dangling_symlink_blocks_readonly_admission(self):
-        from alpha_research.orchestration.admission.audit import audit_execution_admission
+        from alpha_research.orchestration.admission.audit import (audit_execution_admission,
+        )
         stop = self.root / "state" / "stop.flag"
         stop.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -264,7 +265,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
             self.skipTest("symlink creation unavailable on this host")
         result = audit_execution_admission(
             self.orchestrator, self.task["task_id"], {},
-            self.policy, config_source="offline_default")
+            self.policy, config_source="offline_default",)
         self.assertEqual(result["status"], "NOT_AUTHORIZED")
         self.assertIn("GLOBAL_STOP_SIGNAL_PRESENT", result["blockers"])
         self.assertFalse(result["brain_simulation_authorized"])
@@ -273,13 +274,11 @@ class GuardedDispatchAuditTests(unittest.TestCase):
 
 
     def _bind_domain_research_for_audit(self):
-        task = self.orchestrator.load(self.task["task_id"])
-        previous = task["updated_at"]
-        task["status"] = "RUNNING"
-        task["steps"]["execute"] = "RUNNING"
-        self.orchestrator._save(task, expected=previous)
+        task = self.orchestrator.tasks.load(self.task["task_id"])
+        task = task.begin_step("validate").complete_step("validate", {"valid": True})
+        self.orchestrator.tasks.save(task.begin_step("execute"))
         research_id = "super:" + "e" * 32
-        self.orchestrator.bind_research_identity(
+        self.orchestrator.bindings.bind_research_identity(
             self.task["task_id"], research_id)
         return research_id
 
@@ -303,7 +302,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         with patch(
             "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",
-                          "research_id": "super:" + "f" * 32},
+                          "research_id": "super:" + "f" * 32,},
         ):
             result = inspect_simulation_dispatch_gate(
                 self.orchestrator, self.task["task_id"], self.policy)
@@ -316,7 +315,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         ModelCallLedger(self.root / "state", self.policy).reserve(
             research_id, "test-inflight-model-attempt",
             task="offline-audit", role="research_lead",
-            backend="registry:deepseek", backend_sha256="a" * 64)
+            backend="registry:deepseek", backend_sha256="a" * 64,)
         with patch(
             "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",
@@ -339,10 +338,10 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         ledger.reserve(
             research_id, "completed-unknown-tokens",
             task="offline-audit", role="research_lead",
-            backend="registry:deepseek", backend_sha256="a" * 64)
+            backend="registry:deepseek", backend_sha256="a" * 64,)
         ledger.settle(
             research_id, "completed-unknown-tokens", success=True,
-            token_in=None, token_out=None)
+            token_in=None, token_out=None,)
         with patch(
             "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
             return_value={"status": "STAGED_NO_DISPATCH",

@@ -15,7 +15,7 @@ from alpha_research.orchestration.execution.mock import DomainMockGateway
 from alpha_research.orchestration.execution.mock import DomainMockModel
 from alpha_research.orchestration.execution.mock import DomainMockRecorder
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.state.mock_workspace import claim_mock_workspace
 from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
 from alpha_research.orchestration.execution.runtime import inspect_runtime_attempt
@@ -31,7 +31,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         self.root = Path(workspace.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
         self.task = self.runner.create(
             "super",
             {
@@ -79,7 +79,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
         with self.adapter() as runtime:
             run = "e" * 32
             self.assertEqual(len(runtime.gateway.call("get_operators", case_key=run, run_id=run)), 1)
-            self.assertEqual(runtime.gateway.case_binding.parameters, {"case_key": run, "run_id": run})
+            self.assertEqual(runtime.gateway.case_binding.parameters, {"case_key": run, "run_id": run},)
             self.assertEqual(
                 len(
                     runtime.gateway.call(
@@ -207,8 +207,8 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
     def test_task_transition_prevents_new_model_reservation(self):
         claim_mock_workspace(self.root)
         runtime = self.adapter()
-        task = self.runner.load(self.task_id)
-        self.runner._transition(task, status="RUNNING")
+        task = self.runner.tasks.load(self.task_id)
+        self.runner.tasks.save(task.begin_step("validate"))
         with runtime:
             with self.assertRaisesRegex(ResearchControlError, "Task drift"):
                 runtime.reserve_scripted_model_call(
@@ -387,7 +387,7 @@ class OfflineRuntimeIntegratedWorkflowTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
 
     def test_super_and_optimization_run_through_runtime_and_stop_before_post(self):
         for workflow in ("super", "optimization"):

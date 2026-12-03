@@ -1,13 +1,7 @@
 """Orchestration Task recovery from a verified domain recovery receipt."""
-
-import hashlib
-import json
-import os
-from datetime import datetime, timezone
 from pathlib import Path
 
 from alpha_research.state.store import atomic_write_json, read_json
-from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _canonical_sha256
 from alpha_research.orchestration.recovery.contracts import (
@@ -18,30 +12,30 @@ from alpha_research.orchestration.recovery.contracts import (
 from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
 
 
-class RecoveryTaskMixin:
+class TaskRecoveryService:
+    def __init__(self, recovery, *, campaigns=None):
+        self.recovery = recovery
+        self.campaigns = campaigns
+        self.state_root = recovery.state_root
+        self.journals = recovery.journals
+
     def recover_task(
         self,
         orchestrator,
         task_id,
         *,
-        gateway,
-        batches=None,
-        config=None,
         expected_workflow=None,
         saved_pilot=False,
     ):
         """Fail fast on duplicate task recovery before replaying any handler."""
         # Separate from the task's execution lock: reconcile() legitimately
         # acquires that lock after the recovery receipt has been written.
-        lock_path = orchestrator._path(task_id).with_suffix(".recover.lock")
+        lock_path = orchestrator.tasks.path_for(task_id).with_suffix(".recover.lock")
         try:
             with SingleWriterLock(lock_path):
                 return self._recover_task_locked(
                     orchestrator,
                     task_id,
-                    gateway=gateway,
-                    batches=batches,
-                    config=config,
                     expected_workflow=expected_workflow,
                     saved_pilot=saved_pilot,
                 )
@@ -55,9 +49,6 @@ class RecoveryTaskMixin:
         orchestrator,
         task_id,
         *,
-        gateway,
-        batches=None,
-        config=None,
         expected_workflow=None,
         saved_pilot=False,
     ):
@@ -70,7 +61,8 @@ class RecoveryTaskMixin:
             expected_workflow=expected_workflow,
             saved_pilot=saved_pilot,
         )
-        if saved_pilot and gateway is not None:
+        if saved_pilot and (
+            self.campaigns is None or self.campaigns.gateway is not None):
             raise RecoveryError(
                 "Local Regular Pilot requires offline saved-review recovery"
             )
@@ -78,21 +70,19 @@ class RecoveryTaskMixin:
         target = task.get("recovery_target") or {}
         request = task["request"]
 
-        result = self.recover(
+        result = self.recovery.recover(
             target["ref"],
-            gateway=gateway,
-            batches=batches,
-            config=config,
             expected_workflow=task["workflow"],
             task_id=task_id,
             step=step,
         )
         if task["workflow"] == "regular":
-            from alpha_research.application.regular_composition import (
-                build_campaign_execution,
+            if self.campaigns is None:
+                raise RecoveryError (
+                "Regular task recovery requires its composed Campaign service"
             )
 
-            result = build_campaign_execution(batches, gateway).execute(
+            result = self.campaigns.execute(
                 objective=request["objective"],
                 region=request["region"],
                 dataset_ids=request.get("dataset_ids"),
@@ -105,7 +95,7 @@ class RecoveryTaskMixin:
                 saved_pilot=saved_pilot,
             )
 
-        journal = self.journal_for(target["ref"])
+        journal = self.recovery.inspector.journal_for(target["ref"])
         if (
             not isinstance(journal, dict)
             or journal.get("status") != "COMPLETED"
@@ -113,14 +103,14 @@ class RecoveryTaskMixin:
             or journal.get("step") != step
         ):
             raise RecoveryError("domain recovery journal is not verified for this task")
-        receipt_root = self.journal_root / "tasks"
+        receipt_root = self.journals.root / "tasks"
         receipt_path = receipt_root / f"{task_id}.json"
         receipt_root.mkdir(parents=True, exist_ok=True)
-        journal_path = self._journal_path(
+        journal_path = self.journals.path_for(
             task["workflow"], Path(target["ref"]).resolve()
         )
         # A recovered Simulation is not the same as a completed research run.
-        # If the P9 budget still has rounds (or Regular still has Campaign work),
+        # If the iteration budget still has rounds (or Regular still has Campaign work),
         # keep the orchestration Task BLOCKED and hand the verified checkpoint
         # back to the operator. Never silently mark a partial Campaign complete.
         iteration_complete = False

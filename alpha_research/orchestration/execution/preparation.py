@@ -3,12 +3,13 @@
 This coordinator is a *pre-execution* state machine. It exercises the real
 Super/Optimization candidate construction and validation logic with scripted
 Gateway and Model fakes, then persists the internal Manifest. It intentionally
-does not run MainOrchestrator.execute: a model-preparation test must not consume
+does not run ControlTaskService.execute: a model-preparation test must not consume
 the Task's one-shot Simulation budget or create a POST recovery target.
 
 No live mode exists here. A permanently marked mock workspace is mandatory,
 and a PREPARING/BLOCKED journal cannot be replayed by this entrypoint.
 """
+
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -19,7 +20,9 @@ from alpha_research.orchestration.execution.mock import DomainMockModel
 from alpha_research.orchestration.execution.mock import mock_domain_boundary
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.evidence.manifest import inspect_generated_manifest
-from alpha_research.orchestration.evidence.manifest import make_agent_preparation_handoff
+from alpha_research.orchestration.evidence.manifest import (
+    make_agent_preparation_handoff,
+)
 from alpha_research.orchestration.evidence.manifest import read_generated_manifest
 from alpha_research.state.mock_workspace import is_mock_workspace
 from alpha_research.orchestration.contracts.task import is_fresh_research_task
@@ -33,17 +36,32 @@ _VERSION = 1
 _ROOT_FOLDER = "research_preparation"
 _TERMINAL = "RESEARCH_PREPARED_OFFLINE"
 _ALLOWED = {"super", "optimization"}
-_JOURNAL_FIELDS = frozenset({
-    "schema_version", "task_id", "workflow", "request_sha256", "mode",
-    "status", "manifest_sha256", "failure_type", "model_response_sha256",
-    "catalog_reads", "state_sha256",
-})
+_JOURNAL_FIELDS = frozenset(
+    {
+        "schema_version",
+        "task_id",
+        "workflow",
+        "request_sha256",
+        "mode",
+        "status",
+        "manifest_sha256",
+        "failure_type",
+        "model_response_sha256",
+        "catalog_reads",
+        "state_sha256",
+    }
+)
 
 
 def _journal_path(orchestrator, task_id):
-    orchestrator._path(task_id)
-    return (Path(orchestrator.state_root) / "state" / "research_v1_1" /
-            _ROOT_FOLDER / (task_id + ".json"))
+    orchestrator.tasks.path_for(task_id)
+    return (
+        Path(orchestrator.state_root)
+        / "state"
+        / "research_v1_1"
+        / _ROOT_FOLDER
+        / (task_id + ".json")
+    )
 
 
 def _assert_mock_root(orchestrator):
@@ -52,21 +70,26 @@ def _assert_mock_root(orchestrator):
         raise ResearchControlError("research preparation blocked by stop signal")
     if not is_mock_workspace(orchestrator.state_root):
         raise ResearchControlError(
-            "research preparation mock requires a separately marked offline mock root")
+            "research preparation mock requires a separately marked offline mock root"
+        )
 
 
 def _assert_fresh(task):
     if not is_fresh_research_task(task):
         raise ResearchControlError(
-            "research preparation requires a fresh unexecuted Super/Optimization task")
+            "research preparation requires a fresh unexecuted Super/Optimization task"
+        )
     req = task["request"]
-    if (not isinstance(req.get("region"), str)
-            or not req["region"].strip()
-            or req.get("delay") != 1
-            or not isinstance(req.get("universe"), str)
-            or req["universe"] != "TOP3000"):
+    if (
+        not isinstance(req.get("region"), str)
+        or not req["region"].strip()
+        or req.get("delay") != 1
+        or not isinstance(req.get("universe"), str)
+        or req["universe"] != "TOP3000"
+    ):
         raise ResearchControlError(
-            "offline research mock supports explicit Delay 1 / TOP3000 scope only")
+            "offline research mock supports explicit Delay 1 / TOP3000 scope only"
+        )
     if task["workflow"] == "optimization" and not req.get("alpha_id"):
         raise ResearchControlError("optimization source Alpha ID required")
 
@@ -90,39 +113,53 @@ def _load_journal(path, task_id):
         raise ResearchControlError(
             "research preparation journal unreadable; manual reconciliation required"
         ) from exc
-    if (not isinstance(report, dict)
-            or set(report) != _JOURNAL_FIELDS
-            or not is_sealed_state(report)
-            or type(report["schema_version"]) is not int
-            or report["schema_version"] != _VERSION
-            or report["task_id"] != task_id
-            or report["mode"] != "offline_domain_mock"
-            or report["workflow"] not in _ALLOWED
-            or not isinstance(report["request_sha256"], str)
-            or len(report["request_sha256"]) != 64
-            or report["status"] not in {
-                "PREPARING", "BLOCKED_MANUAL_REVIEW", _TERMINAL,
-            }
-            or not isinstance(report["catalog_reads"], list)
-            or any(not isinstance(v, str) for v in report["catalog_reads"])
-            or (report["failure_type"] is not None
-                and not isinstance(report["failure_type"], str))):
+    if (
+        not isinstance(report, dict)
+        or set(report) != _JOURNAL_FIELDS
+        or not is_sealed_state(report)
+        or type(report["schema_version"]) is not int
+        or report["schema_version"] != _VERSION
+        or report["task_id"] != task_id
+        or report["mode"] != "offline_domain_mock"
+        or report["workflow"] not in _ALLOWED
+        or not isinstance(report["request_sha256"], str)
+        or len(report["request_sha256"]) != 64
+        or report["status"]
+        not in {
+            "PREPARING",
+            "BLOCKED_MANUAL_REVIEW",
+            _TERMINAL,
+        }
+        or not isinstance(report["catalog_reads"], list)
+        or any(not isinstance(v, str) for v in report["catalog_reads"])
+        or (
+            report["failure_type"] is not None
+            and not isinstance(report["failure_type"], str)
+        )
+    ):
         raise ResearchControlError(
-            "research preparation journal identity/integrity drift; manual review required")
+            "research preparation journal identity/integrity drift; manual review required"
+        )
     if report["status"] == _TERMINAL:
-        if (not isinstance(report["manifest_sha256"], str)
-                or len(report["manifest_sha256"]) != 64
-                or not isinstance(report["model_response_sha256"], str)
-                or len(report["model_response_sha256"]) != 64
-                or not report["catalog_reads"]
-                or report["failure_type"] is not None):
+        if (
+            not isinstance(report["manifest_sha256"], str)
+            or len(report["manifest_sha256"]) != 64
+            or not isinstance(report["model_response_sha256"], str)
+            or len(report["model_response_sha256"]) != 64
+            or not report["catalog_reads"]
+            or report["failure_type"] is not None
+        ):
             raise ResearchControlError(
-                "research preparation terminal journal incomplete; manual review required")
-    elif (report["manifest_sha256"] is not None
-          or report["model_response_sha256"] is not None
-          or report["catalog_reads"]):
+                "research preparation terminal journal incomplete; manual review required"
+            )
+    elif (
+        report["manifest_sha256"] is not None
+        or report["model_response_sha256"] is not None
+        or report["catalog_reads"]
+    ):
         raise ResearchControlError(
-            "unfinished research preparation contains terminal evidence")
+            "unfinished research preparation contains terminal evidence"
+        )
     return report
 
 
@@ -133,33 +170,44 @@ def inspect_research_preparation(orchestrator, task_id):
     _safe_journal(path)
     if not path.exists():
         return {
-            "schema_version": _VERSION, "task_id": task_id,
+            "schema_version": _VERSION,
+            "task_id": task_id,
             "status": "AWAITING_RESEARCH_PREPARATION",
             "mode": "offline_domain_mock",
             "task_status": task["status"],
-            "permission_to_dispatch": False, "model_call_authorized": False,
+            "permission_to_dispatch": False,
+            "model_call_authorized": False,
             "brain_simulation_authorized": False,
             "alpha_submission_authorized": False,
             "automatic_retry_allowed": False,
-            "brain_invoked": False, "provider_invoked": False,
+            "brain_invoked": False,
+            "provider_invoked": False,
         }
     report = _load_journal(path, task_id)
-    if (report["workflow"] != task["workflow"]
-            or report["request_sha256"] != task["request_sha256"]):
+    if (
+        report["workflow"] != task["workflow"]
+        or report["request_sha256"] != task["request_sha256"]
+    ):
         raise ResearchControlError(
-            "research preparation task identity drift; manual review required")
+            "research preparation task identity drift; manual review required"
+        )
     if report["status"] == _TERMINAL:
         snapshot = inspect_generated_manifest(orchestrator, task_id)
         if "model_response_sha256" in report:
             attempt = inspect_runtime_attempt(orchestrator, task_id)
-            if (attempt["status"] != "MODEL_MOCK_COMPLETED"
-                    or attempt["response_sha256"] != report["model_response_sha256"]):
+            if (
+                attempt["status"] != "MODEL_MOCK_COMPLETED"
+                or attempt["response_sha256"] != report["model_response_sha256"]
+            ):
                 raise ResearchControlError(
-                    "research model attempt evidence drift; reconciliation required")
-        if (snapshot["status"] != "GENERATED_LOCAL_NOT_AUTHORIZED"
-                or report.get("manifest_sha256") != snapshot.get("manifest_sha256")):
+                    "research model attempt evidence drift; reconciliation required"
+                )
+        if snapshot["status"] != "GENERATED_LOCAL_NOT_AUTHORIZED" or report.get(
+            "manifest_sha256"
+        ) != snapshot.get("manifest_sha256"):
             raise ResearchControlError(
-                "research preparation snapshot mismatch; manual reconciliation required")
+                "research preparation snapshot mismatch; manual reconciliation required"
+            )
     return {
         **report,
         "permission_to_dispatch": False,
@@ -167,7 +215,8 @@ def inspect_research_preparation(orchestrator, task_id):
         "brain_simulation_authorized": False,
         "alpha_submission_authorized": False,
         "automatic_retry_allowed": False,
-        "brain_invoked": False, "provider_invoked": False,
+        "brain_invoked": False,
+        "provider_invoked": False,
     }
 
 
@@ -192,11 +241,13 @@ def prepare_offline_research(orchestrator, task_id):
                 existing = _load_journal(path, task_id)
                 if existing["status"] != _TERMINAL:
                     raise ResearchControlError(
-                        "research preparation was interrupted/blocked; no automatic retry")
+                        "research preparation was interrupted/blocked; no automatic retry"
+                    )
                 return inspect_research_preparation(orchestrator, task_id)
             if read_generated_manifest(orchestrator, task_id) is not None:
                 raise ResearchControlError(
-                    "Agent Manifest already exists without preparation journal")
+                    "Agent Manifest already exists without preparation journal"
+                )
             journal = {
                 "schema_version": _VERSION,
                 "task_id": task_id,
@@ -220,34 +271,51 @@ def prepare_offline_research(orchestrator, task_id):
             handoff = make_agent_preparation_handoff(orchestrator, task_id)
             try:
                 runtime = OfflineResearchRuntimeAdapter(
-                    orchestrator, task_id, gateway, model,
-                    OFFLINE_PREPARATION_POLICY)
+                    orchestrator, task_id, gateway, model, OFFLINE_PREPARATION_POLICY
+                )
                 # Production ports are NEVER instantiated. A mock-specific
                 # scoped Catalog client and a write-ahead scripted model
                 # reservation are active only during this context.
                 with runtime, mock_domain_boundary(request["region"]):
                     if task["workflow"] == "super":
-                        from alpha_research.application.workflow_composition import build_super_run_runner
-                        result = build_super_run_runner(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
-                                     delay=request["delay"],
-                                     objective=request["objective"],
-                                     preparation_handoff=handoff)
+                        from alpha_research.application.workflow_composition import (
+                            build_super_run_runner,
+                        )
+
+                        result = build_super_run_runner(
+                            runtime.gateway, model, config, orchestrator.state_root
+                        ).execute(
+                            region=request["region"],
+                            delay=request["delay"],
+                            objective=request["objective"],
+                            preparation_handoff=handoff,
+                        )
                     else:
-                        from alpha_research.application.workflow_composition import build_optimization_run_runner
-                        result = build_optimization_run_runner(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
-                                     alpha_id=request["alpha_id"],
-                                     objective=request["objective"],
-                                     preparation_handoff=handoff)
+                        from alpha_research.application.workflow_composition import (
+                            build_optimization_run_runner,
+                        )
+
+                        result = build_optimization_run_runner(
+                            runtime.gateway, model, config, orchestrator.state_root
+                        ).execute(
+                            region=request["region"],
+                            alpha_id=request["alpha_id"],
+                            objective=request["objective"],
+                            preparation_handoff=handoff,
+                        )
                 runtime_report = runtime.verify_completed()
                 snapshot = inspect_generated_manifest(orchestrator, task_id)
-                if (result.get("status") != "AWAITING_INDEPENDENT_AUTHORIZATION"
-                        or snapshot["status"] != "GENERATED_LOCAL_NOT_AUTHORIZED"
-                        or result.get("simulation_invoked") is not False
-                        or "simulate_super" in gateway.calls
-                        or "simulate_batch" in gateway.calls
-                        or "submit_alpha" in gateway.calls):
+                if (
+                    result.get("status") != "AWAITING_INDEPENDENT_AUTHORIZATION"
+                    or snapshot["status"] != "GENERATED_LOCAL_NOT_AUTHORIZED"
+                    or result.get("simulation_invoked") is not False
+                    or "simulate_super" in gateway.calls
+                    or "simulate_batch" in gateway.calls
+                    or "submit_alpha" in gateway.calls
+                ):
                     raise ResearchControlError(
-                        "research preparation unexpectedly crossed execution boundary")
+                        "research preparation unexpectedly crossed execution boundary"
+                    )
                 finished = orchestrator.load(task_id)
                 _assert_fresh(finished)
                 journal.update(
@@ -272,4 +340,5 @@ def prepare_offline_research(orchestrator, task_id):
             return inspect_research_preparation(orchestrator, task_id)
     except WriterLockError as exc:
         raise ResearchControlError(
-            "another research preparation is active; automatic retry forbidden") from exc
+            "another research preparation is active; automatic retry forbidden"
+        ) from exc

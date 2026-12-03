@@ -6,14 +6,14 @@ import unittest
 from contextlib import redirect_stdout
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.journal import ExecutionEventJournal
 
 
 class ExecutionTraceCliTests(unittest.TestCase):
     def test_missing_journal_is_never_reported_as_verified(self):
         with tempfile.TemporaryDirectory() as directory:
-            task = MainOrchestrator(directory).create(
+            task = ControlTaskService(directory).create(
                 "regular", {"objective": "missing trace", "region": "USA"})
             journal = ExecutionEventJournal(directory, task["task_id"])
             journal.path.unlink()
@@ -30,18 +30,18 @@ class ExecutionTraceCliTests(unittest.TestCase):
 
     def test_trace_correlates_nested_optimization_research_identity(self):
         with tempfile.TemporaryDirectory() as directory:
-            task = MainOrchestrator(directory).create(
+            task = ControlTaskService(directory).create(
                 "regular", {"objective": "nested optimization", "region": "USA"})
             nested_id = "a" * 32
             journal = ExecutionEventJournal(directory, task["task_id"])
             journal.append(
                 workflow="regular", event_type="regular.campaign_started",
                 research_id="regular:campaign:" + ("b" * 32),
-                payload={"campaign_id": "b" * 32})
+                payload={"campaign_id": "b" * 32},)
             journal.append(
                 workflow="regular", event_type="optimization.research_started",
                 research_id="optimization:" + nested_id,
-                payload={"run_id": nested_id})
+                payload={"run_id": nested_id},)
             output = io.StringIO()
             with redirect_stdout(output):
                 code = main([
@@ -59,7 +59,7 @@ class ExecutionTraceCliTests(unittest.TestCase):
     def test_trace_command_verifies_journal_without_model_roles_or_network(self):
         with tempfile.TemporaryDirectory() as directory:
             root = directory
-            task = MainOrchestrator(root).create(
+            task = ControlTaskService(root).create(
                 "regular", {"objective": "trace inspection", "region": "USA"})
             output = io.StringIO()
             with redirect_stdout(output):

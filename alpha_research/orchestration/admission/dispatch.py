@@ -7,18 +7,20 @@ requires a future independent trusted issuer/consumer. No BRAIN I/O occurs.
 from pathlib import Path
 
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
-from alpha_research.errors import ResearchControlError
 from alpha_research.state.mock_workspace import marker_path
-from alpha_research.orchestration.authorization.consent import inspect_consent_reservation
-from alpha_research.orchestration.authorization.escrow import inspect_pre_dispatch_escrow
-from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt
+from alpha_research.orchestration.authorization.consent import (inspect_consent_reservation,
+)
+from alpha_research.orchestration.authorization.escrow import (inspect_pre_dispatch_escrow,
+)
+from alpha_research.orchestration.admission.simulation import (inspect_staged_simulation_attempt,
+)
 
 
 def inspect_simulation_dispatch_gate(orchestrator, task_id, policy):
     task = orchestrator.load(task_id)
     blockers = []
     facts = {"workflow": task["workflow"], "task_status": task["status"],
-             "execution_budget": dict(task["budget"])}
+             "execution_budget": dict(task["budget"]),}
     if task["workflow"] not in {"super", "optimization"}:
         blockers.append("SIMULATION_WORKFLOW_NOT_SUPPORTED")
     if task["status"] != "CREATED":
@@ -70,7 +72,7 @@ def inspect_simulation_dispatch_gate(orchestrator, task_id, policy):
         try:
             # The ordinary status() takes a writer lock and updates its
             # metadata file. Audit must remain genuinely read-only.
-            ledger = ModelCallLedger(orchestrator.execution_workspace(task) / "state", policy)
+            ledger = ModelCallLedger(orchestrator.bindings.workspace_for((task)["task_id"]) / "state", policy)
             record_path, _ = ledger._paths(research_id)
             history_present = record_path.is_file() and not record_path.is_symlink()
             if not history_present:

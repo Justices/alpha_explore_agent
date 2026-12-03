@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from alpha_research.orchestration.recovery import RecoveryCoordinator
+from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.runs import RunRepository
@@ -16,7 +16,6 @@ from alpha_research.state.workspaces import (
 )
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import atomic_write_json
-from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 
@@ -49,7 +48,7 @@ class ResearchOwnershipInspector:
         )
         path = None if campaign_id else self._path(target)
         if control_target is not None:
-            report = RecoveryCoordinator(self.root).inspect_target(
+            report = RecoveryInspector(self.root).inspect_target(
                 path, expected_workflow=workflow, control_target=control_target
             )
             if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
@@ -90,7 +89,7 @@ class ResearchOwnershipInspector:
             command = ("run-campaign", "--resume-campaign=" + campaign_id)
             target = campaign_id
         else:
-            report = RecoveryCoordinator(self.root).inspect_target(
+            report = RecoveryInspector(self.root).inspect_target(
                 path, expected_workflow=workflow, control_target=control_target
             )
             if report["status"] not in {"RECOVERABLE", "COMPLETED"}:

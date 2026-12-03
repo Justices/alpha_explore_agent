@@ -6,9 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.authorization.reservation import inspect_non_executable_reservation
-from alpha_research.orchestration.authorization.reservation import reserve_non_executable_receipt
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.authorization.reservation import (inspect_non_executable_reservation,
+)
+from alpha_research.orchestration.authorization.reservation import (reserve_non_executable_receipt,
+)
 from alpha_research.orchestration.authorization.reservation import _load_ledger
 
 
@@ -16,7 +18,7 @@ class NonExecutableReservationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.runner = MainOrchestrator(self.tmp.name)
+        self.runner = ControlTaskService(self.tmp.name)
         self.task_id = "a" * 32
         self.auth_id = "b" * 32
         self.response = {
@@ -41,7 +43,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         self.assertFalse(result["permission_to_dispatch"])
         self.assertFalse(result["brain_simulation_authorized"])
         self.assertEqual(inspect_non_executable_reservation(
-            self.runner, self.task_id)["status"], "RESERVED_INSPECTION_ONLY")
+            self.runner, self.task_id)["status"], "RESERVED_INSPECTION_ONLY",)
         with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             self.reserve()
 
@@ -60,7 +62,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         ledger["by_id"]["d" * 32] = "e" * 32
         path.write_text(json.dumps(ledger), encoding="utf-8")
         self.assertEqual(inspect_non_executable_reservation(
-            self.runner, self.task_id)["status"], "RECONCILIATION_REQUIRED")
+            self.runner, self.task_id)["status"], "RECONCILIATION_REQUIRED",)
         with self.assertRaisesRegex(ResearchControlError, "reciprocal"):
             self.reserve()
 
@@ -79,7 +81,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         path.write_text('{"interrupted":true}', encoding="utf-8")
         self.assertEqual(
             inspect_non_executable_reservation(self.runner, self.task_id)["status"],
-            "RECONCILIATION_REQUIRED")
+            "RECONCILIATION_REQUIRED",)
         with self.assertRaisesRegex(ResearchControlError, "canonical ledger missing"):
             self.reserve()
 
@@ -90,7 +92,7 @@ class NonExecutableReservationTests(unittest.TestCase):
         path.write_text('{"interrupted":true}', encoding="utf-8")
         self.assertEqual(
             inspect_non_executable_reservation(self.runner, other)["status"],
-            "RECONCILIATION_REQUIRED")
+            "RECONCILIATION_REQUIRED",)
 
     def test_mock_workspace_forbids_receipt_reservation(self):
         from alpha_research.state.mock_workspace import claim_mock_workspace

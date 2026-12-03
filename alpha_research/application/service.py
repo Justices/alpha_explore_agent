@@ -3,7 +3,7 @@
 from uuid import uuid4
 from dataclasses import replace
 from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
 
 
@@ -34,7 +34,7 @@ class ResearchApplication:
             operation_id = operation_id or uuid4().hex
             control_target = (
                 ControlRecoveryTarget.load(
-                    MainOrchestrator(self.supervisor.tasks.root),
+                    ControlTaskService(self.supervisor.tasks.root),
                     arguments.task_id,
                     self.supervisor.tasks.root,
                     expected_workflow=workflow,

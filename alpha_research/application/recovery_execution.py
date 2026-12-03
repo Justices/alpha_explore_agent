@@ -12,17 +12,13 @@ class ResearchRecovery:
         self,
         *,
         coordinator,
-        gateway,
-        batches,
-        config,
+        task_recovery,
         identity,
         locked_request,
         control=None,
     ):
+        self.task_recovery = task_recovery
         self.coordinator = coordinator
-        self.gateway = gateway
-        self.batches = batches
-        self.config = config
         self.control = control
         self.identity = identity
         self.locked_request = locked_request
@@ -31,12 +27,9 @@ class ResearchRecovery:
         if request.kind == "control":
             if self.control is None:
                 raise ValueError("control recovery was not composed")
-            control_result = self.coordinator.recover_task(
+            control_result = self.task_recovery.recover_task(
                 self.control,
                 request.control_task_id,
-                gateway=self.gateway,
-                batches=self.batches,
-                config=self.config,
                 expected_workflow=request.workflow,
             )
             return self._iteration_outcome(
@@ -44,9 +37,6 @@ class ResearchRecovery:
             )
         result = self.coordinator.recover(
             request.target,
-            gateway=self.gateway,
-            batches=self.batches,
-            config=self.config,
             expected_workflow=request.workflow,
         )
         return self._iteration_outcome(request, result)
@@ -108,7 +98,7 @@ class ResearchRecovery:
 
     def _control_outcome(self, request, control_result):
         path = (
-            self.coordinator.journal_root
+            self.coordinator.journals.root
             / "tasks"
             / (request.control_task_id + ".json")
         )

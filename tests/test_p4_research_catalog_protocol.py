@@ -2,9 +2,11 @@
 import unittest
 
 from alpha_research.integrations.brain.catalog_contract import RESEARCH_CATALOG_READS
-from alpha_research.integrations.brain.catalog_contract import inspect_catalog_read_contract
-from alpha_research.integrations.brain.catalog_contract import research_catalog_request_allowed
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.integrations.brain.catalog_contract import (inspect_catalog_read_contract,
+)
+from alpha_research.integrations.brain.catalog_contract import (research_catalog_request_allowed,
+)
+from alpha_research.orchestration.control.service import ControlTaskService
 
 
 class ResearchCatalogProtocolTests(unittest.TestCase):
@@ -30,10 +32,10 @@ class ResearchCatalogProtocolTests(unittest.TestCase):
         self.assertFalse(self.allowed("get_alpha_details", {"alpha_id": "alpha-id"}))
         self.assertTrue(research_catalog_request_allowed(
             "get_alpha_details", {"alpha_id": "alpha-id"}, self.scope,
-            source_alpha_id="alpha-id"))
+            source_alpha_id="alpha-id",))
         self.assertFalse(research_catalog_request_allowed(
             "get_alpha_details", {"alpha_id": "other-alpha"}, self.scope,
-            source_alpha_id="alpha-id"))
+            source_alpha_id="alpha-id",))
         for action in ("readonly_probe_datasets", "get_datasets",
                        "get_operators"):
             self.assertTrue(self.allowed(action, self.scope))
@@ -81,10 +83,10 @@ class ResearchCatalogProtocolTests(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            runner = MainOrchestrator(root)
+            runner = ControlTaskService(root)
             task = runner.create("super", {
                 "objective": "catalog read contract",
-                "region": "USA", "delay": 1, "universe": "TOP3000"})
+                "region": "USA", "delay": 1, "universe": "TOP3000",},)
             before = sorted(str(p) for p in root.rglob("*"))
             report = inspect_catalog_read_contract(runner, task["task_id"])
             self.assertEqual(report["status"],

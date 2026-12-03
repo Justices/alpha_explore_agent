@@ -10,7 +10,7 @@ import unittest
 
 from alpha_research.agents.registry import load_role_profile
 from alpha_research.agents.router import RoleRouter
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 
 
 class OfflineModelOrchestrationTests(unittest.TestCase):
@@ -99,7 +99,7 @@ class OfflineModelOrchestrationTests(unittest.TestCase):
                 raise AssertionError("unexpected step")
 
         with tempfile.TemporaryDirectory() as td:
-            runner = MainOrchestrator(td, adapter=RoleHandoffAdapter())
+            runner = ControlTaskService(td, adapter=RoleHandoffAdapter())
             task = runner.create("regular", {"objective": "offline role handoff"})
             completed = runner.execute(task["task_id"])
             self.assertEqual(completed["status"], "COMPLETED")

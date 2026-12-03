@@ -6,14 +6,15 @@ POSTING or OUTCOME_UNKNOWN record cannot prove whether a remote POST happened.
 Only an independently authorized platform readback can resolve that ambiguity.
 """
 import json
-from pathlib import Path
 
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
-from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.authorization.consent import inspect_consent_reservation
-from alpha_research.orchestration.authorization.escrow import inspect_pre_dispatch_escrow
+from alpha_research.orchestration.authorization.consent import (inspect_consent_reservation,
+)
+from alpha_research.orchestration.authorization.escrow import (inspect_pre_dispatch_escrow,
+)
 from alpha_research.orchestration.admission.simulation import _paths as _staging_paths
-from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt
+from alpha_research.orchestration.admission.simulation import (inspect_staged_simulation_attempt,
+)
 from alpha_research.state.fingerprint import fingerprint_json
 
 
@@ -57,7 +58,7 @@ def inspect_simulation_recovery_evidence(orchestrator, task_id, policy):
                 "intent_status": "NOT_CREATED",
             },
             "blockers": ["SIMULATION_INTENT_NOT_STAGED",
-                         "NO_LIVE_DISPATCH_AUTHORIZATION"],
+                         "NO_LIVE_DISPATCH_AUTHORIZATION",],
             "recommendation": "Prepare scoped Intent and independent consent; no POST",
             "permission_to_dispatch": False,
             "automatic_retry_allowed": False,
@@ -68,7 +69,7 @@ def inspect_simulation_recovery_evidence(orchestrator, task_id, policy):
     reasons = []
     for state, label in ((staged, "SIMULATION_STAGING"),
                          (consent, "CONSENT_AUDIT"),
-                         (escrow, "PRE_DISPATCH_ESCROW")):
+                         (escrow, "PRE_DISPATCH_ESCROW"),):
         if state["status"] == _ISSUE:
             reasons.append(label + "_RECONCILIATION_REQUIRED")
     facts = {
@@ -85,7 +86,7 @@ def inspect_simulation_recovery_evidence(orchestrator, task_id, policy):
         research_id = staged.get("research_id")
     if isinstance(research_id, str) and research_id:
         try:
-            ledger = ModelCallLedger(orchestrator.execution_workspace(task) / "state", policy)
+            ledger = ModelCallLedger(orchestrator.bindings.workspace_for((task)["task_id"]) / "state", policy)
             path, _ = ledger._paths(research_id)
             if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
                 reasons.append("MODEL_BUDGET_HISTORY_NOT_PROVABLE")
@@ -144,7 +145,7 @@ def inspect_simulation_recovery_evidence(orchestrator, task_id, policy):
     elif state == "READ_BACK":
         classification = "READBACK_PROVENANCE_REVIEW_REQUIRED"
         reasons.append("RECEIPT_PLATFORM_ORIGIN_NOT_VERIFIED")
-    elif state == "PREPARED" and escrow["status"] == "PREDISPATCH_ESCROW_NOT_EXECUTABLE":
+    elif (state == "PREPARED" and escrow["status"] == "PREDISPATCH_ESCROW_NOT_EXECUTABLE"):
         classification = "OFFLINE_ESCROW_ONLY_NO_POST_EVIDENCE"
         reasons.append("NO_LIVE_DISPATCH_AUTHORIZATION")
     else:

@@ -1,13 +1,14 @@
 """Read-only execution trace projection across Task, domain and model evidence."""
 
-from alpha_research.orchestration.evidence.trace_records import _collect_values, _collect_references, _read_object, _evidence_manifest, _safe_model_call, _model_budget_trace
+from alpha_research.orchestration.evidence.trace_records import (_collect_values, _collect_references, _read_object, _evidence_manifest, _safe_model_call, _model_budget_trace,
+)
 from alpha_research.orchestration.evidence.domain_trace import collect_domain_trace
 import hashlib
 import re
 from pathlib import Path
 
 from alpha_research.orchestration.evidence.journal import ExecutionEventJournal
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.state.records import ResearchRecordStore
 
 
@@ -28,9 +29,9 @@ from alpha_research.state.records import ResearchRecordStore
 def inspect_execution_trace(state_root, task_id):
     """Verify the Task event chain and correlate existing model/domain records."""
     root = Path(state_root).resolve()
-    runner = MainOrchestrator(root)
+    runner = ControlTaskService(root)
     task = runner.load(task_id)
-    workspace = runner.execution_workspace(task)
+    workspace = runner.bindings.workspace_for((task)["task_id"])
     journal = ExecutionEventJournal(root, task_id)
     events = journal.read_events()
     verification = journal.verify()
@@ -49,7 +50,7 @@ def inspect_execution_trace(state_root, task_id):
         payload_id = payload.get("research_id") if isinstance(payload, dict) else None
         event_type = event.get("event_type")
         domain_run_id = payload.get("run_id") if isinstance(payload, dict) else None
-        if isinstance(domain_run_id, str) and isinstance(event_type, str) and event_type.startswith("super."):
+        if (isinstance(domain_run_id, str) and isinstance(event_type, str) and event_type.startswith("super.")):
             domain_run_ids["super"].add(domain_run_id)
             event_research_ids.append("super:" + domain_run_id)
         elif (isinstance(domain_run_id, str) and isinstance(event_type, str)
@@ -74,12 +75,12 @@ def inspect_execution_trace(state_root, task_id):
 
     model_budgets = [
         _model_budget_trace(workspace, current_id, any(
-            row.get("research_id") == current_id for row in calls))
+            row.get("research_id") == current_id for row in calls),)
         for current_id in research_ids
     ]
     model_budget = next(
         (row for row in model_budgets if row["research_id"] == research_id),
-        model_budgets[0] if model_budgets else None)
+        model_budgets[0] if model_budgets else None,)
     for budget_row in model_budgets:
         if budget_row.get("status") != "VERIFIED":
             continue
@@ -120,7 +121,7 @@ def inspect_execution_trace(state_root, task_id):
         events=events,
         research_id=research_id,
         research_ids=research_ids,
-        root=workspace)
+        root=workspace,)
 
     candidate_ids = set()
     for event in events:
@@ -158,7 +159,7 @@ def inspect_execution_trace(state_root, task_id):
                 "candidate_id", "alpha_id", "workflow", "status",
                 "candidate_status", "preferred_status", "metrics",
                 "failures", "pending", "source_ref", "candidate_ref",
-                "evidence_refs", "created_at", "updated_at") if key in row}
+                "evidence_refs", "created_at", "updated_at",) if key in row}
         domain["qualification_records"] = {
             "status": "READABLE",
             "candidates": [qualification_summary(row) for row in candidate_rows],
@@ -178,7 +179,7 @@ def inspect_execution_trace(state_root, task_id):
         for key, value in payload.items():
             if key.endswith("_ref") and isinstance(value, str):
                 intent_refs.add(value)
-                if "intent" in key and inferred_workflow in {"regular", "super", "optimization"}:
+                if "intent" in key and inferred_workflow in {"regular", "super", "optimization",}:
                     intent_context[value] = {
                         "workflow": inferred_workflow,
                         "batch_ref": payload.get("batch_ref"),
@@ -190,7 +191,7 @@ def inspect_execution_trace(state_root, task_id):
             if isinstance(intent_ref, str):
                 intent_refs.add(intent_ref)
                 intent_context.setdefault(intent_ref, {
-                    "workflow": "regular", "batch_ref": row.get("batch_ref")})
+                    "workflow": "regular", "batch_ref": row.get("batch_ref")},)
     recovery_target = task.get("recovery_target") or {}
     if recovery_target.get("kind") == "simulation_intent":
         intent_refs.add(recovery_target.get("ref"))
@@ -240,7 +241,7 @@ def inspect_execution_trace(state_root, task_id):
     for row in calls:
         evidence_refs.update(row.get(key) for key in (
             "context_ref", "response_ref", "record_ref",
-            "knowledge_pack_ref", "batch_ref") if isinstance(row.get(key), str))
+            "knowledge_pack_ref", "batch_ref",) if isinstance(row.get(key), str))
     for row in sessions:
         evidence_refs.add(row["index_ref"])
     if domain.get("campaign"):

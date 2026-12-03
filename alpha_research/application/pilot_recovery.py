@@ -7,8 +7,12 @@ from pathlib import Path
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.application.model_factory import build_model_runtime
 from alpha_research.integrations.model.evidence import check_trusted_path
-from alpha_research.orchestration.engine import MainOrchestrator, pool_snapshot
-from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.qualification.pool import pool_snapshot
+from alpha_research.orchestration.recovery.workflow import RecoveryCoordinator
+from alpha_research.orchestration.recovery.task import TaskRecoveryService
+from alpha_research.application.regular_composition import build_campaign_execution
+from alpha_research.orchestration.recovery.contracts import RecoveryError
 from alpha_research.orchestration.contracts.workflow import (
     project_existing_qualification,
 )
@@ -152,12 +156,14 @@ class SavedPilotProjection:
 
 
 def recover_saved_pilot(root, task_id, call_id, config):
-    runner = MainOrchestrator(
+    runner = ControlTaskService(
         root, adapter=SavedPilotProjection(root, config), config=config
     )
     task = runner.load(task_id)
-    workspace = runner.execution_workspace(task)
-    runner.adapter = SavedPilotProjection(workspace, config)
+    workspace = runner.bindings.workspace_for((task)["task_id"])
+    runner = ControlTaskService(
+        root, adapter=SavedPilotProjection(workspace, config), config=config
+    )
     if (
         task["workflow"] != "regular"
         or (task["checkpoints"].get("validate") or {}).get("mode")
@@ -168,7 +174,9 @@ def recover_saved_pilot(root, task_id, call_id, config):
         )
     if task["status"] == "COMPLETED":
         return task
-    identity_path = runner.root.parent / "execution_identities" / f"{task_id}.json"
+    identity_path = (
+        runner.tasks.root.parent / "execution_identities" / f"{task_id}.json"
+    )
     document = read_strict_object(
         identity_path, "saved Pilot identity", error_type=RecoveryError
     )
@@ -188,11 +196,12 @@ def recover_saved_pilot(root, task_id, call_id, config):
         )
     if task["steps"]["execute"] != "DONE":
         evidence = SavedPilotEvidence(workspace, task, config, call_id)
-        RecoveryCoordinator(workspace).recover_task(
+        TaskRecoveryService(
+            RecoveryCoordinator(workspace, batches=evidence),
+            campaigns=build_campaign_execution(evidence, None),
+        ).recover_task(
             runner,
             task_id,
-            gateway=None,
-            batches=evidence,
             expected_workflow="regular",
             saved_pilot=True,
         )

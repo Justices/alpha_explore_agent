@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.authorization.scope import CONTEXT
 from alpha_research.orchestration.authorization.scope import VERIFY_KEY_ENV
 from alpha_research.orchestration.authorization.scope import inspect_simulation_scope
@@ -24,17 +24,17 @@ class SimulationScopeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
         self.task = self.runner.create(
             "super", {"objective": "offline scoped admission",
-                      "region": "USA", "delay": 1, "universe": "TOP3000"})
+                      "region": "USA", "delay": 1, "universe": "TOP3000",},)
         self.plan = {
             "research_id": "super:" + "a" * 32,
             "run_id": "b" * 32,
             "batch_id": "batch_one",
             "request": {"selection": "rank(x)", "combo": "rank(y)"},
             "settings": {"region": "USA", "delay": 1,
-                         "universe": "TOP3000", "instrument_type": "EQUITY"},
+                         "universe": "TOP3000", "instrument_type": "EQUITY",},
         }
         self.model = {"roles": "offline"}
         self.policy = {"max_calls": 1, "max_reported_tokens": 100,
@@ -69,16 +69,16 @@ class SimulationScopeTests(unittest.TestCase):
                           hashlib.sha256).hexdigest()
         receipt = {"claims": selected, "signature": signature or signed}
         with (patch("alpha_research.orchestration.authorization.scope.inspect_execution_proposal",
-                    return_value={"proposal_sha256": "d" * 64}),
+                    return_value={"proposal_sha256": "d" * 64},),
               patch("alpha_research.orchestration.authorization.scope.inspect_execution_identity",
                     return_value={"identity": {
                         "model_profile_sha256": "e" * 64,
                         "model_governance_policy_sha256": "f" * 64,
-                    }})):
+                    }},),):
             return inspect_simulation_scope(
                 self.runner, self.task["task_id"], self.model, self.policy,
                 receipt, self.plan if plan is None else plan,
-                environ={VERIFY_KEY_ENV: self.key}, now=self.now)
+                environ={VERIFY_KEY_ENV: self.key}, now=self.now,)
 
     def test_valid_signature_does_not_authorize_execution(self):
         result = self.check()
@@ -105,7 +105,7 @@ class SimulationScopeTests(unittest.TestCase):
 
     def test_expired_receipt_is_rejected(self):
         claims = {**self.claims,
-                  "expires_at": (self.now - timedelta(seconds=1)).isoformat()}
+                  "expires_at": (self.now - timedelta(seconds=1)).isoformat(),}
         with self.assertRaisesRegex(ResearchControlError, "expired"):
             self.check(claims=claims)
 
@@ -122,7 +122,7 @@ class AtomicSimulationIntentTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "simulation.json"
 
     def create(self):
-        return IntentRepository(Path(self.path).resolve().parent).create(self.path, workflow="super", run_id="a" * 32, batch_id="batch_one", request={"selection": "rank(x)"}, settings={"region": "USA", "delay": 1})
+        return IntentRepository(Path(self.path).resolve().parent).create(self.path, workflow="super", run_id="a" * 32, batch_id="batch_one", request={"selection": "rank(x)"}, settings={"region": "USA", "delay": 1},)
 
     def test_duplicate_intents_compete_under_single_writer_lock(self):
         def attempt(_):
@@ -159,11 +159,11 @@ class AtomicSimulationIntentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verified response"):
             IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED")
         with self.assertRaisesRegex(ValueError, "fingerprint changed"):
-            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(response_path), response_sha256="f" * 64)
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(response_path), response_sha256="f" * 64,)
         digest = hashlib.sha256(json.dumps(
             response, ensure_ascii=False, sort_keys=True,
             default=str).encode("utf-8")).hexdigest()
-        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(response_path), response_sha256=digest)
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(response_path), response_sha256=digest,)
         self.assertEqual(json.loads(self.path.read_text())["status"],
                          "RESPONSE_RECEIVED")
 
@@ -173,7 +173,7 @@ class AtomicSimulationIntentTests(unittest.TestCase):
         IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
         external = Path(self.temp.name).parent / "external_recovery.json"
         with self.assertRaisesRegex(ValueError, "next to Intent"):
-            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(external), response_sha256="f" * 64)
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(external), response_sha256="f" * 64,)
 
     def test_unknown_outcome_cannot_return_to_posting(self):
         self.create()

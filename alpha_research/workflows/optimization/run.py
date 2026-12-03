@@ -1,5 +1,7 @@
 """Execute one independent branch of an immutable Optimization source."""
 
+from alpha_research.domain.execution import ExecutionContext
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,10 +59,8 @@ class OptimizationRunRunner:
             raise OptimizationError("optimization objective is required")
         run_id = run_id or uuid4().hex
         research_id = research_id or f"optimization:{run_id}"
-        context = execution_context or {}
-        bind_identity = context.get("bind_research_identity")
-        if callable(bind_identity):
-            bind_identity(research_id)
+        context = execution_context or ExecutionContext()
+        context.bind_research_identity(research_id)
         emit_execution_event(
             context,
             "optimization.research_started",
@@ -234,9 +234,7 @@ class OptimizationRunRunner:
             simulation_intent_ref=str(intent_path),
             branch_id=branch.branch_id,
         )
-        bind_target = context.get("bind_recovery_target")
-        if callable(bind_target):
-            bind_target("simulation_intent", intent_path)
+        context.bind_recovery_target("simulation_intent", intent_path)
         branch = self.runs.save_branch_outcome(
             branch.with_execution(branch.execution.begin_submission())
         )

@@ -12,10 +12,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.governance.billing import inspect_provider_invoice_batch
-from alpha_research.orchestration.evidence.read_session import inspect_brain_read_session
-from alpha_research.orchestration.evidence.read_session import inspect_brain_readback_observation
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.governance.billing import (inspect_provider_invoice_batch,
+)
+from alpha_research.orchestration.evidence.read_session import (inspect_brain_read_session,
+)
+from alpha_research.orchestration.evidence.read_session import (inspect_brain_readback_observation,
+)
 from alpha_research.orchestration.release.supervision import inspect_canary_supervision
 from alpha_research.orchestration.release.matrix import inspect_research_release
 from alpha_research.orchestration.release.gate import inspect_production_release_gate
@@ -23,7 +26,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 _NOW = datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc)
 _SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000",
-          "instrument_type": "EQUITY"}
+          "instrument_type": "EQUITY",}
 
 
 def _monitor(*, stop=False, unknown=0, committed=0, consumed=1,
@@ -61,25 +64,25 @@ class P7IntegratedOfflineTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.orch = MainOrchestrator(Path(temporary.name))
+        self.orch = ControlTaskService(Path(temporary.name))
         self.task_id = self.orch.create("super", {
             "objective": "P7 offline scoped audit",
             "region": "USA", "delay": 1, "universe": "TOP3000",
-        })["task_id"]
+        },)["task_id"]
         self.monitor = _monitor()
         self.frames = [{"cmd": "get_datasets", **_SCOPE}]
         self.billing = inspect_provider_invoice_batch(
             task_id=self.task_id, provider_hostname="api.deepseek.com",
             invoice_id="invoice-example-1",
             rates={"input_rate_micros_per_million": 1000000,
-                   "output_rate_micros_per_million": 2000000},
+                   "output_rate_micros_per_million": 2000000,},
             reservations=[{"attempt_id": "a1",
                            "provider_operation_id": "op1",
-                           "reserved_usd_micros": 1000}],
+                           "reserved_usd_micros": 1000,}],
             invoice_rows=[{"attempt_id": "a1",
                            "provider_operation_id": "op1",
                            "input_tokens": 100, "output_tokens": 50,
-                           "billed_usd_micros": 200}])
+                           "billed_usd_micros": 200,}],)
 
     def session(self, *, frames=None, monitor=None):
         session = {
@@ -95,13 +98,13 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         with patch(
             "alpha_research.orchestration.evidence.read_session"
             ".inspect_driver_session_evidence", return_value=session
-        ) as verifier:
+        ,) as verifier:
             result = inspect_brain_read_session(
                 self.orch, self.task_id, {"claims": {}}, {"claims": {}},
                 {"claims": {"task_id": self.task_id}}, {"issuers": {}},
                 frames=frames if frames is not None else self.frames,
                 authority_monitor=monitor if monitor is not None else self.monitor,
-                now=_NOW)
+                now=_NOW,)
             verifier.assert_called_once()
         return result
 
@@ -112,7 +115,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             observed_at=observed_at or _NOW,
             now=_NOW,
             brain_report=brain,
-            billing_report=billing)
+            billing_report=billing,)
 
     def test_brain_allowlist_only_audits_no_dispatch(self):
         report = self.session()
@@ -126,7 +129,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
                                "frame_sha256": report["frame_digests"][0],
                                "scope": dict(_SCOPE),
                                "http_status": 200, "record_count": 10,
-                               "payload_sha256": "c" * 64})
+                               "payload_sha256": "c" * 64,},)
         self.assertFalse(observation["platform_payload_authenticated"])
 
     def test_brain_rejects_mutations_scope_drift_and_duplicates(self):
@@ -158,10 +161,10 @@ class P7IntegratedOfflineTests(unittest.TestCase):
                 "permission_to_dispatch": False, "brain_read_authorized": False,
                 "platform_session_independently_verified": False,
                 "driver_started": False,
-            }):
+            },):
             without_monitor = inspect_brain_read_session(
                 self.orch, self.task_id, {}, {}, {}, {},
-                frames=self.frames, authority_monitor=None)
+                frames=self.frames, authority_monitor=None,)
         self.assertEqual(without_monitor["status"],
                          "P7_BRAIN_READ_MONITOR_UNAVAILABLE")
 
@@ -170,7 +173,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         wrong = {"task_id": "f" * 32,
                  "frame_sha256": report["frame_digests"][0],
                  "scope": dict(_SCOPE), "http_status": 200,
-                 "record_count": 1, "payload_sha256": "d" * 64}
+                 "record_count": 1, "payload_sha256": "d" * 64,}
         with self.assertRaises(ResearchControlError):
             inspect_brain_readback_observation(
                 report, frame_index=0, observed_response=wrong)
@@ -199,7 +202,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             task_id=self.task_id, monitor=current, observed_at=_NOW,
             previous_monitor=earlier,
             previous_observed_at=_NOW - timedelta(seconds=20),
-            now=_NOW)
+            now=_NOW,)
         self.assertIn("P7_COUNTER_REGRESSION", report["reasons"])
         self.assertIn("P7_GLOBAL_BUDGET_PRESSURE", report["reasons"])
 
@@ -208,10 +211,10 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         canary = self.canary(brain=brain, billing=self.billing)
         release = inspect_research_release(
             self.orch, self.task_id, billing_report=self.billing,
-            brain_report=brain, canary_report=canary)
+            brain_report=brain, canary_report=canary,)
         self.assertEqual(release["status"], "P7_PRODUCTION_BLOCKED")
         self.assertEqual(release["milestones"]["p7_3_brain_read"],
-                         "P7_BRAIN_READ_FRAME_AUDITED_NO_LIVE")
+                         "P7_BRAIN_READ_FRAME_AUDITED_NO_LIVE",)
         self.assertFalse(release["production_authorized"])
         self.assertIn("P7_REAL_PROVIDER_INVOICE_SOURCE_NOT_ATTESTED",
                       release["blockers"])
@@ -219,7 +222,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         with self.assertRaises(ResearchControlError):
             inspect_research_release(
                 self.orch, self.task_id, billing_report=self.billing,
-                brain_report=brain, canary_report=forged)
+                brain_report=brain, canary_report=forged,)
         altered = copy.deepcopy(self.billing)
         altered["findings"][0]["billed_usd_micros"] += 1
         with self.assertRaises(ResearchControlError):
@@ -232,7 +235,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             observed_at=_NOW,
             previous_monitor=_monitor(stop=True),
             previous_observed_at=_NOW - timedelta(seconds=20),
-            now=_NOW)
+            now=_NOW,)
         self.assertIn("P7_STOP_LATCH_REGRESSION", report["reasons"])
         self.assertTrue(report["operator_admin_stop_required"])
         self.assertFalse(report["permission_to_dispatch"])
@@ -242,19 +245,19 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             task_id=self.task_id, provider_hostname="api.deepseek.com",
             invoice_id="invoice-variance",
             rates={"input_rate_micros_per_million": 1000000,
-                   "output_rate_micros_per_million": 2000000},
+                   "output_rate_micros_per_million": 2000000,},
             reservations=[{"attempt_id": "a1",
                            "provider_operation_id": "op1",
-                           "reserved_usd_micros": 1000}],
+                           "reserved_usd_micros": 1000,}],
             invoice_rows=[{"attempt_id": "a1",
                            "provider_operation_id": "op1",
                            "input_tokens": 100, "output_tokens": 50,
-                           "billed_usd_micros": 210}])
+                           "billed_usd_micros": 210,}],)
         brain = self.session()
         canary = self.canary(brain=brain, billing=mismatch)
         result = inspect_research_release(
             self.orch, self.task_id, billing_report=mismatch,
-            brain_report=brain, canary_report=canary)
+            brain_report=brain, canary_report=canary,)
         self.assertIn("P7_BILLING_RECONCILIATION_REQUIRED",
                       result["blockers"])
         self.assertEqual(result["milestones"]["p7_2_billing"],
@@ -314,7 +317,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             {**clean, "monitor_age_seconds": None},
             {**clean, "reasons": ["P7_MONITOR_MISSING"],
              "status": "P7_CANARY_STOP_REQUIRED", "stop_required": True,
-             "operator_admin_stop_required": True},
+             "operator_admin_stop_required": True,},
         ):
             with self.subTest(forged=forged):
                 with self.assertRaises(ResearchControlError):
@@ -331,7 +334,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         with self.assertRaises(ResearchControlError):
             inspect_research_release(
                 self.orch, self.task_id, billing_report=mismatched,
-                brain_report=brain, canary_report=forged)
+                brain_report=brain, canary_report=forged,)
 
     def test_readback_rejects_report_with_forged_admission(self):
         clean = self.session()
@@ -424,7 +427,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         self.assertIn("P7_MONITOR_STALE", report["reasons"])
         for mutation in (
             {"reasons": [], "status": "P7_CANARY_OFFLINE_OBSERVATION_ONLY",
-             "stop_required": False, "operator_admin_stop_required": False},
+             "stop_required": False, "operator_admin_stop_required": False,},
             {"heartbeat_limit_seconds": 3600},
             {"monitor_age_microseconds": 90_000_000},
             {"monitor_age_seconds": 90},
@@ -455,11 +458,11 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             self.orch, self.task_id, {},
             {"max_calls": 1, "max_reported_tokens": 1000,
              "failover": "manual"},
-            config_source="builtin_offline_defaults")
+            config_source="builtin_offline_defaults",)
         self.assertIn("research_p7_acceptance", result["components"])
         self.assertEqual(
             result["components"]["research_p7_acceptance"]["status"],
-            "P7_PRODUCTION_BLOCKED")
+            "P7_PRODUCTION_BLOCKED",)
         self.assertFalse(result["production_authorized"])
 
 

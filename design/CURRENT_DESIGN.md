@@ -254,7 +254,7 @@ Candidate/Preferred 评估账本保留所有失败及待核实结果。池索引
 
 ## 10. 权限、控制面与验收边界
 
-既有领域 CLI 与 MainOrchestrator 的独立受控路径不同。MainOrchestrator 负责本地检查点、离线/Mock adapter、授权证据、预算与恢复，不由代码自行开启生产权限。独立 Grant/费用参考服务以单次消费、签名 ACK、SQLite 保留及 Global Stop 为契约；mTLS 容器配置仅参考部署。签名本地记录、BRAIN read-only audit、费用审计、Canary 审核、负向发布矩阵都是证据处理，不构成真实平台或供应商认证。
+既有领域 CLI 与 ControlTaskService 的独立受控路径不同。ControlTaskService 负责本地检查点、离线/Mock adapter、授权证据、预算与恢复，不由代码自行开启生产权限。独立 Grant/费用参考服务以单次消费、签名 ACK、SQLite 保留及 Global Stop 为契约；mTLS 容器配置仅参考部署。签名本地记录、BRAIN read-only audit、费用审计、Canary 审核、负向发布矩阵都是证据处理，不构成真实平台或供应商认证。
 
 生产门禁继续 fail closed；独立生产部署、PKI/密钥托管、Provider 真实操作及费用证据、BRAIN 精确范围授权、Stop 传播和监督 Canary 都需独立验证。真实 Simulation 需相应入口明确许可，自动 Alpha 提交禁止；已批准的 Regular 溯源标签是独立写操作，不扩大为其他 Alpha 修改权限。
 
@@ -770,7 +770,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | state/store/records/paths/locks/launch_lifecycle | 低层文件能力保留，ResearchRecordStore 不再由领域类自行创建；各 Repository codec 验证当前 schema 与不可变字段 |
 | workbench/tasks/manager、application/launches/actions | TaskSupervisor、ResearchApplication、ExecutionLauncher；单任务/并行采用同一状态拥有者，保留显式配额与凭证策略 |
 | workbench/http/api/platform/process/persistence | 请求与视图适配、CatalogMaintenance/Query、ProcessLauncher 和 Repository 实现；HTTP 不修改 launch/task 字典 |
-| orchestration/engine、execution、recovery | TaskCheckpoint 服务、受控适配、RecoveryCoordinator；研究生命周期不与独立授权控制面合并 |
+| orchestration/control、execution、recovery | ControlTask / Repository / Service、受控适配与恢复服务；研究生命周期不与独立授权控制面合并 |
 | orchestration/admission/authorization/authority/evidence/release/governance | 有 I/O/状态的审核器与服务对象；纯签名/摘要/政策判定保留函数；release 只读审计不能被通用 Agent 当成执行授权 |
 | research_cycle、workflows/iteration、canary | 各自有状态的 Runner/Ledger 对象接入相同端口；受控 mock、诊断 canary 与普通研究 purpose 隔离，不自动变成实时能力 |
 | deploy、打包资源、文档和现有调用方 | 跟随实际模块路径同步替换，不执行构建/部署；不为旧命令和旧模块保留 API alias |
@@ -817,6 +817,8 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | 原生持久化 | RunRepository 比较整条记录 revision，保护来源、范围与已锁定定义。原生 aggregate 使用 NativeExecution 值对象进行明确转换；Experiment 使用量与平台容量账本分开。Super canonical record 为运行状态权威，platform file 是可重建投影。正常执行和 WorkflowRecoveryService 共用两个 Completion 服务。 |
 | Qualification | QualificationService 接收 CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher、EvaluationRepository、CandidatePool。保持 RA → 本地 SC → 平台相关性 → 最新读回的取证顺序；Publisher 持锁完成 Candidate 暂存、Preferred、最终 Candidate 与池索引。QualificationResult 携带对应 policy 摘要。 |
 | 任务 / Workbench | TaskSupervisor 是任务终态唯一写入者；AdmissionService、TaskRepository、LaunchRepository、ProcessObserver、ResearchApplication 和 QueryService 统一 CLI 与页面。ResearchServiceHost 拥有公共资源。独立 CLI 也先保留完整配额；多任务排队、未知占用及明确恢复分别呈现。 |
+| 控制检查点 | ControlTask、ControlBudget、StepCheckpoint 拥有具名转换；ControlTaskRepository 整条记录 CAS，Bindings 固定工作区/研究/恢复目标，ReceiptVerifier 核验恢复证据。ControlTaskService 使用固定适配器或单次显式执行适配器，删除 MainOrchestrator 和字典私有写入入口。ExecutionContext 只暴露明确绑定、观察和不可变限制，不使用回调字典；controlled 来自真实绑定，普通上下文不会禁用字段研究、并发或改变失败预算结算。 |
+| 恢复 | RecoveryInspector 只读核验目标与回执；RecoveryJournalRepository 管理恢复记录；RecoveryCoordinator 在独立目标锁下调用固定 Regular/原生恢复服务；IterationRecovery 对账原迭代预算；TaskRecoveryService 仅用验证过的回执对账控制任务。ManualRecoveryDisposition 只记录人工处置。移除全部 Recovery Mixin 与包根转发，Saved Pilot 装配移到 Application。 |
 | 原工作区接续 | WorkspaceBinding 分开任务元数据、固定配置和证据位置；共享目录使用独立执行租约。明确恢复依据原始研究身份、Intent 和平台会话收编；绑定迁移保存前后摘要，拒绝跨研究和多 Task 冲突，不改写原准入请求、预登记、模型响应或平台回执。状态查询不执行迁移。 |
 | 在途与退出 | InFlightRegistry 登记模型、Simulation、资格发布引用并核对各自 owner 的回执，不拥有容量。Agent 排空连接后再次检查研究证据，保存明确终态，再释放工作区租约。发布完成但资格仍缺证据时保持 Unresolved。 |
 
@@ -824,9 +826,11 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 Regular 的原 schema 1 整体字段计划在明确执行/接续时只生成独立 field_execution_index.json，组仍引用原计划路径与摘要；新计划只写统一组索引。原薄子 Context 从摘要核验过的父输入读取，原文件不重写。未锁定、未提交的诊断计划在确定性规范化前保留原输入，已锁计划不可替换。Case 查询与 Campaign 查询共用真实批次发现逻辑，公开状态键移除 v11 前缀；没有旧键别名。
 
+控制检查点结果提交与审计投影分开：DONE 不因日志失败降为结果未知。事件使用稳定投影 ID，在下次接续时从保存的检查点补写且不重复执行领域操作；真正调用前的日志失败释放本次控制预算，已开始的未知执行仍保留预算与恢复要求。
+
 剩余开发与迁移按依赖继续进行：
 
-1. 控制面 MainOrchestrator、RecoveryCoordinator 与受控执行组合的对象职责；移除业务 Mixin、服务袋和领域层反向装配，统一 Agent/会话和已准入配额。
+1. 受控执行组合与普通 Agent/会话和已准入配额收口；移除控制入口的服务袋和反向装配。
 2. Catalog/Knowledge/EvidenceReader 的限定仓库接口，历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
 3. 全仓引用、打包、CLI、文档与现有测试引用收口，再形成集中离线验收清单。
 

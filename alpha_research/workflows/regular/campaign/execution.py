@@ -1,5 +1,7 @@
 """Regular Campaign application workflow and multi-dataset execution."""
 
+from alpha_research.domain.execution import ExecutionContext
+
 from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 
 from alpha_research.workflows.regular.campaign.runner import CampaignRunner
@@ -101,16 +103,9 @@ class CampaignExecution:
                 "saved Campaign ID does not match its current request contract"
             )
         research_id = f"regular:campaign:{campaign_id}"
-        emit_callback = (execution_context or {}).get("emit_event")
-
-        def emit_event(event_type, payload):
-            if callable(emit_callback):
-                emit_callback(event_type, payload)
-
-        if execution_context is not None:
-            bind_identity = execution_context.get("bind_research_identity")
-            if callable(bind_identity):
-                bind_identity(research_id)
+        execution_context = execution_context or ExecutionContext()
+        emit_event = execution_context.emit
+        execution_context.bind_research_identity(research_id)
         state_root = self.state_root
         path = (
             state_root
@@ -294,7 +289,7 @@ class CampaignExecution:
             if max_batches is not None:
                 plan["batches_per_dataset"] = max_batches
             plan["field_research"] = (
-                execution_context is None
+                not execution_context.controlled
                 and not ppa_profile
                 and not ppa_requested(objective)
             )
@@ -345,7 +340,7 @@ class CampaignExecution:
             }
             self.repository.save(state, path)
         if (
-            execution_context is None
+            not execution_context.controlled
             and getattr(gateway, "supports_deferred_simulations", False) is True
         ):
             allocation = self.simulation_slots

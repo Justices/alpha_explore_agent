@@ -25,7 +25,7 @@ class ControlRecoveryTarget:
         saved_pilot=False,
     ):
         task = orchestrator.load(task_id)
-        if orchestrator.execution_workspace(task) != Path(workspace).resolve():
+        if (orchestrator.bindings.workspace_for((task)["task_id"]) != Path(workspace).resolve()):
             raise RecoveryError("control task belongs to another execution workspace")
         local_pilot = (task.get("checkpoints", {}).get("validate") or {}).get(
             "mode"

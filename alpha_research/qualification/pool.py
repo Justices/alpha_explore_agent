@@ -13,7 +13,7 @@ from alpha_research.state.json_contract import read_strict_object
 def _hash(value):
     return hashlib.sha256(json.dumps(
         value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
-        default=str).encode("utf-8")).hexdigest()
+        default=str,).encode("utf-8")).hexdigest()
 
 
 def evidence_hash(details, correlations, failures, pending, *, gate=None,
@@ -78,7 +78,7 @@ class CandidatePool:
             inspect_mock_workspace(state_root)  # invalid markers fail closed
             return {"schema_version": 1, "alpha_count": 0,
                     "candidate_count": 0, "preferred_count": 0,
-                    "entries": []}
+                    "entries": [],}
         # Mock evidence can exist in the same record layout, but must never
         # influence live Candidate / Preferred admission or reusable verdicts.
         candidates = [row for row in self.store.list("candidate")
@@ -99,10 +99,10 @@ class CandidatePool:
                   "candidate_ref": row["candidate_ref"],
                   "source_ref": row["source_ref"],
                   "status": row["status"],
-                  "updated_at": row["updated_at"]}
+                  "updated_at": row["updated_at"],}
                  for row in rows),
                 key=lambda row: (row["workflow"], row["candidate_ref"],
-                                 row["candidate_id"]))
+                                 row["candidate_id"],),)
             # Old pre-index records may lack versioned evidence and policy
             # fingerprints. They require re-audit, never silent promotion.
             digests_complete = all(
@@ -139,7 +139,7 @@ class CandidatePool:
                                        for e in entries),
                 "preferred_count": sum(e["preferred_status"] == "PREFERRED"
                                        for e in entries),
-                "entries": entries}
+                "entries": entries,}
 
     def sync_index(self, current_policy_sha256=None):
         """Idempotently reconstruct; recover a corrupt derived index from records."""
@@ -219,3 +219,10 @@ class CandidatePool:
                 and latest.get("policy_sha256") == policy_sha256):
             return latest
         return None
+def pool_snapshot(state_root, config):
+    """Read the unified pool without promoting a candidate."""
+    from alpha_research.state.records import ResearchRecordStore
+
+    return CandidatePool(ResearchRecordStore(state_root)).build_index(
+        current_policy_sha256=policy_hash(config)
+    )

@@ -37,11 +37,11 @@ def _directory(orchestrator):
 
 
 def _paths(orchestrator, task_id):
-    orchestrator._path(task_id)
+    orchestrator.tasks.path_for(task_id)
     root = _directory(orchestrator)
     return (root / (task_id + ".json"),
             root / "intents" / (task_id + ".intent.json"),
-            root / "reservation.lock")
+            root / "reservation.lock",)
 
 
 
@@ -60,9 +60,9 @@ def _load_authorization_index(root):
     if intent_dir.is_symlink():
         raise ResearchControlError("Simulation authorization Intent directory is a symlink")
     if not path.exists():
-        if projections or intent_dir.is_symlink() or (
+        if (projections or intent_dir.is_symlink() or (
                 intent_dir.exists() and (
-                    not intent_dir.is_dir() or any(intent_dir.iterdir()))):
+                    not intent_dir.is_dir() or any(intent_dir.iterdir())))):
             raise ResearchControlError(
                 "Simulation authorization index missing with durable projections")
         return {"schema_version": _INDEX_VERSION, "by_id": {}, "by_task": {}}
@@ -123,17 +123,17 @@ def inspect_staged_simulation_attempt(orchestrator, task_id):
         index = _load_authorization_index(journal_path.parent)
     except (ResearchControlError, OSError, ValueError, TypeError, KeyError):
         return {"task_id": task_id, "status": _RECONCILE,
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
     if journal_path.is_symlink():
         return {"task_id": task_id, "status": _RECONCILE,
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
     if not journal_path.exists():
         if (task_id in index["by_task"]
                 or intent_path.exists() or intent_path.is_symlink()):
             return {"task_id": task_id, "status": _RECONCILE,
-                    "permission_to_dispatch": False}
+                    "permission_to_dispatch": False,}
         return {"task_id": task_id, "status": "NOT_STAGED",
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
     try:
         if journal_path.is_symlink() or intent_path.is_symlink():
             raise ValueError("attempt evidence symlink forbidden")
@@ -143,7 +143,7 @@ def inspect_staged_simulation_attempt(orchestrator, task_id):
                     "schema_version", "task_id", "authorization_id",
                     "workflow", "research_id", "run_id", "batch_id",
                     "simulation_sha256", "receipt_sha256", "intent_ref", "status",
-                    "permission_to_dispatch", "created_at"}
+                    "permission_to_dispatch", "created_at",}
                 or type(record["schema_version"]) is not int
                 or record["schema_version"] != _VERSION
                 or record["task_id"] != task_id
@@ -185,10 +185,10 @@ def inspect_staged_simulation_attempt(orchestrator, task_id):
                 "authorization_id": record["authorization_id"],
                 "research_id": record["research_id"],
                 "simulation_sha256": record["simulation_sha256"],
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {"task_id": task_id, "status": _RECONCILE,
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
 
 
 def _assert_staging_environment(orchestrator):
@@ -207,7 +207,7 @@ def _assert_staging_environment(orchestrator):
 
 def stage_simulation_attempt(orchestrator, task_id, model_config,
                              governance_policy, receipt, plan, *,
-                             environ=None, now=None):
+                             environ=None, now=None,):
     """Reserve one receipt/task ID and local Intent, never POST.
 
     The global state writer lock + a fresh task ensure the journal has
@@ -218,13 +218,13 @@ def stage_simulation_attempt(orchestrator, task_id, model_config,
     _assert_staging_environment(orchestrator)
     checked = inspect_simulation_scope(
         orchestrator, task_id, model_config, governance_policy,
-        receipt, plan, environ=environ, now=now)
+        receipt, plan, environ=environ, now=now,)
     try:
         with SingleWriterLock(lock_path):
             # Check all state and signature bindings again under the lock.
             checked = inspect_simulation_scope(
                 orchestrator, task_id, model_config, governance_policy,
-                receipt, plan, environ=environ, now=now)
+                receipt, plan, environ=environ, now=now,)
             _assert_staging_environment(orchestrator)
             index = _load_authorization_index(journal_path.parent)
             if (journal_path.exists() or journal_path.is_symlink()
@@ -260,7 +260,7 @@ def stage_simulation_attempt(orchestrator, task_id, model_config,
             IntentRepository(Path(intent_path).resolve().parent).create(intent_path, workflow=checked["workflow"], run_id=plan["run_id"], batch_id=plan["batch_id"], request=plan["request"], settings=plan["settings"], metadata={"task_id": task_id,
                           "authorization_id": checked["authorization_id"],
                           "research_id": checked["research_id"],
-                          "dispatch_authorized": False})
+                          "dispatch_authorized": False,},)
             return inspect_staged_simulation_attempt(orchestrator, task_id)
     except WriterLockError as exc:
         raise ResearchControlError("Simulation staging lock held by another process") from exc

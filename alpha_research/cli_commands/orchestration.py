@@ -4,14 +4,15 @@ import sys
 
 from alpha_research.state.writer_lock import WriterLockError
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.manifest import read_generated_manifest
 from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.application.model_setup import load_preparation_config
 from alpha_research.config import is_default_config_path
 from alpha_research.cli_commands.orchestration_preflight import run_unprivileged_command
 from alpha_research.cli_commands.orchestration_research import run_research_command
-from alpha_research.cli_commands.orchestration_authorization import run_authorization_command
+from alpha_research.cli_commands.orchestration_authorization import (run_authorization_command,
+)
 from alpha_research.cli_commands.orchestration_execution import run_execution_command
 
 
@@ -47,7 +48,7 @@ ORCHESTRATION_COMMANDS = frozenset({"orchestration-local-pilot-readiness",
                         "orchestration-recovery-takeover",
                         "orchestration-release-gate",
                         "orchestration-production-admission-audit",
-                        "orchestration-simulation-dispatch-audit"})
+                        "orchestration-simulation-dispatch-audit",})
 
 
 def _resolve_simulation_manifest(orchestrator, task_id, manifest_path):
@@ -63,7 +64,7 @@ def _resolve_simulation_manifest(orchestrator, task_id, manifest_path):
 
 
 def run_orchestration_command(args, root, registry_assignments, registry_path, *,
-                              verify_external_consent, reserve_consent_for_audit):
+                              verify_external_consent, reserve_consent_for_audit,):
     try:
         result = run_unprivileged_command(args, root)
         if result is not None:
@@ -75,29 +76,29 @@ def run_orchestration_command(args, root, registry_assignments, registry_path, *
         cfg, config_source = load_preparation_config(
             config_path,
             explicit=(args.config is not None
-                      and not is_default_config_path(config_path, root)))
+                      and not is_default_config_path(config_path, root)),)
         prepared = prepare_registered_model_runtime(
             cfg, registry_assignments, registry_path)
         policy = prepared["model_governance"]
         effective = prepared["model"]
-        orchestrator = MainOrchestrator(root)
+        orchestrator = ControlTaskService(root)
 
         result = run_research_command(
             args, root, config_path, registry_path, prepared, effective,
-            policy, config_source, orchestrator)
+            policy, config_source, orchestrator,)
         if result is not None:
             return result
         result = run_authorization_command(
             args, root, effective, policy, config_source, orchestrator,
             verify_external_consent, reserve_consent_for_audit,
-            _resolve_simulation_manifest)
+            _resolve_simulation_manifest,)
         if result is not None:
             return result
         return run_execution_command(
             args, root, registry_path, cfg, config_source, effective,
-            policy, orchestrator)
+            policy, orchestrator,)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError,
-            WriterLockError) as exc:
+            WriterLockError,) as exc:
         # Show safe configuration-path diagnostics without echoing credentials,
         # model backend payloads or provider errors.
         if isinstance(exc, FileNotFoundError):
@@ -116,9 +117,9 @@ def run_orchestration_command(args, root, registry_assignments, registry_path, *
                  "research receipt and trust must be supplied together",
                  "model request limits require a signed research receipt",
                  "global consumption ACK and consumer trust must be paired",
-                 "global consumption ACK requires signed research grant")):
+                 "global consumption ACK requires signed research grant",)):
             print(f"orchestration preparation failed: {exc}", file=sys.stderr)
         else:
             print(f"orchestration preparation failed: {type(exc).__name__}",
-                  file=sys.stderr)
+                  file=sys.stderr,)
         return 2

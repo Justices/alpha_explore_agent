@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-from alpha_research.orchestration.recovery import RecoveryCoordinator
+from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
 
 
@@ -19,7 +19,7 @@ class TaskRecoveryPlanner:
             _, workflow = self.command(binding, row, args.resume_campaign, "regular")
             return list(args.command_arguments), workflow
         if args.command == "recover-task":
-            control = MainOrchestrator(binding.shared_root)
+            control = ControlTaskService(binding.shared_root)
             control_target = ControlRecoveryTarget.load(
                 control, args.task_id, workspace, expected_workflow=row["workflow"]
             )
@@ -47,7 +47,7 @@ class TaskRecoveryPlanner:
             raise ValueError("recovery workflow conflicts with the original task")
         if not binding.owns(target):
             raise ValueError("recovery target belongs to another research")
-        report = RecoveryCoordinator(workspace).inspect_target(
+        report = RecoveryInspector(workspace).inspect_target(
             target, expected_workflow=expected, control_target=control_target
         )
         if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
@@ -64,7 +64,7 @@ class TaskRecoveryPlanner:
             if isinstance(target, str) and Path(target).is_absolute():
                 if not binding.owns(target):
                     raise ValueError("Regular batch belongs to another research")
-                report = RecoveryCoordinator(workspace).inspect_target(
+                report = RecoveryInspector(workspace).inspect_target(
                     target, expected_workflow=workflow
                 )
                 if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
@@ -82,7 +82,7 @@ class TaskRecoveryPlanner:
             path = recovery_intent_path(workspace, target)
             if not binding.owns(path):
                 raise ValueError("recovery target belongs to another research")
-            admission = RecoveryCoordinator(workspace).inspect_target(
+            admission = RecoveryInspector(workspace).inspect_target(
                 path, expected_workflow=workflow
             )
             if admission["status"] != "RECOVERABLE":

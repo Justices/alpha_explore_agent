@@ -19,7 +19,7 @@ from alpha_research.integrations.process.admission_client import TaskAdmissionCl
 from alpha_research.state.task_workspace import task_identity
 from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.orchestration.tasks.repository import TaskRepository
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 
 
 RESEARCH_EXECUTIONS = frozenset(
@@ -46,9 +46,9 @@ class StandaloneResearchExecution:
         identity = task_identity(root)
         adoption_target = None
         if identity is None and args.command == "recover-task":
-            control = MainOrchestrator(root)
+            control = ControlTaskService(root)
             controlled = control.load(args.task_id)
-            identity = task_identity(control.execution_workspace(controlled))
+            identity = task_identity(control.bindings.workspace_for((controlled)["task_id"]))
             if identity is None:
                 target = (controlled.get("recovery_target") or {}).get("ref")
                 if not target:

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.state.records import ResearchRecordStore
 
 
@@ -18,22 +18,22 @@ class DomainMockCliTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.prefix = ["--state-root", str(self.root),
-                       "--lead", "deepseek", "--executor", "deepseek"]
+                       "--lead", "deepseek", "--executor", "deepseek",]
 
     def call(self, command):
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("real gateway forbidden")),
+                    side_effect=AssertionError("real gateway forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("real model forbidden")),
-              redirect_stdout(out), redirect_stderr(err)):
+                    side_effect=AssertionError("real model forbidden"),),
+              redirect_stdout(out), redirect_stderr(err),):
             code = main(self.prefix + command)
         return code, out.getvalue(), err.getvalue()
 
     def prepare(self, workflow):
         args = ["orchestration-prepare", "--workflow", workflow,
                 "--objective", "offline domain integration", "--region", "GLB",
-                "--delay", "1"]
+                "--delay", "1",]
         if workflow == "optimization":
             args += ["--alpha-id", "SOURCE"]
         code, out, err = self.call(args)
@@ -55,7 +55,7 @@ class DomainMockCliTests(unittest.TestCase):
                 self.assertFalse(result["model_provider_invoked"])
                 self.assertFalse(result["brain_provider_invoked"])
                 self.assertNotIn("submit_alpha", result["gateway_calls"])
-                task = MainOrchestrator(self.root).load(task_id)
+                task = ControlTaskService(self.root).load(task_id)
                 self.assertEqual(task["budget"]["used"], 1)
                 self.assertEqual(task["budget"]["reserved"], 0)
                 self.assertIsNotNone(task["research_identity"])
@@ -64,25 +64,25 @@ class DomainMockCliTests(unittest.TestCase):
                 code, _, err = self.call([
                     "orchestration-domain-mock", task_id, "--mode", "mock"])
                 self.assertEqual(code, 2)
-                self.assertEqual(MainOrchestrator(self.root).load(task_id)["budget"]["used"], 1)
+                self.assertEqual(ControlTaskService(self.root).load(task_id)["budget"]["used"], 1)
 
     def test_lost_response_blocks_without_automatic_replay(self):
         task_id = self.prepare("super")
         code, out, err = self.call([
             "orchestration-domain-mock", task_id, "--mode", "mock",
-            "--fault", "lost-simulation-response"])
+            "--fault", "lost-simulation-response",])
         self.assertEqual(code, 0, err)
         result = json.loads(out)
         self.assertEqual(result["status"], "BLOCKED")
         self.assertEqual(result["mock_simulation_attempts"], 1)
-        task = MainOrchestrator(self.root).load(task_id)
+        task = ControlTaskService(self.root).load(task_id)
         self.assertEqual(task["budget"]["reserved"], 1)
         self.assertEqual(task["budget"]["used"], 0)
         self.assertIsNotNone(task["recovery_target"])
         code, _, err = self.call([
             "orchestration-domain-mock", task_id, "--mode", "mock"])
         self.assertEqual(code, 2)
-        self.assertEqual(MainOrchestrator(self.root).load(task_id)["budget"]["reserved"], 1)
+        self.assertEqual(ControlTaskService(self.root).load(task_id)["budget"]["reserved"], 1)
 
     def test_regular_campaign_real_scheduler_with_scripted_batch(self):
         task_id = self.prepare("regular")
@@ -95,19 +95,19 @@ class DomainMockCliTests(unittest.TestCase):
         self.assertEqual(response["mock_simulation_attempts"], 1)
         self.assertIn("get_datasets", response["gateway_calls"])
         self.assertFalse(response["model_provider_invoked"])
-        task = MainOrchestrator(self.root).load(task_id)
+        task = ControlTaskService(self.root).load(task_id)
         self.assertEqual(task["budget"]["used"], 1)
         self.assertEqual(task["budget"]["reserved"], 0)
         self.assertEqual(task["checkpoints"]["execute"]["batches_completed"], 1)
         self.assertEqual(
             task["checkpoints"]["execute"]["completed"][0]["alpha_ids"],
-            ["OFFLINE_REGULAR_ALPHA_0001"])
+            ["OFFLINE_REGULAR_ALPHA_0001"],)
         self.assertTrue(list(self.root.rglob("simulation_intent.json")))
         self.assertEqual(
             len(ResearchRecordStore(self.root).list("campaign")), 1)
         self.assertEqual(
             task["checkpoints"]["execute"]["dataset_reviews"]["OFFLINE_DATASET"]["status"],
-            "no_selection")
+            "no_selection",)
         code, _, _ = self.call(
             ["orchestration-domain-mock", task_id, "--mode", "mock"])
         self.assertEqual(code, 2)
@@ -116,12 +116,12 @@ class DomainMockCliTests(unittest.TestCase):
         task_id = self.prepare("regular")
         code, out, err = self.call([
             "orchestration-domain-mock", task_id, "--mode", "mock",
-            "--fault", "lost-simulation-response"])
+            "--fault", "lost-simulation-response",])
         self.assertEqual(code, 0, err)
         response = json.loads(out)
         self.assertEqual(response["status"], "BLOCKED")
         self.assertEqual(response["mock_simulation_attempts"], 1)
-        task = MainOrchestrator(self.root).load(task_id)
+        task = ControlTaskService(self.root).load(task_id)
         self.assertEqual(task["budget"]["reserved"], 1)
         self.assertEqual(task["budget"]["used"], 0)
         self.assertIsNotNone(task["recovery_target"])

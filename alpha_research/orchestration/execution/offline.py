@@ -4,14 +4,17 @@ The adapter is intentionally mock-only. It accepts a caller-owned fake gateway
 and fake agent, but rejects the production Gateway type. The underlying V1.1
 executors already perform qualification; this adapter never qualifies twice.
 """
+
+from alpha_research.domain.execution import ExecutionContext
 import copy
 
 from alpha_research.orchestration.execution.dispatch import dispatch
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import pool_snapshot
+from alpha_research.qualification.pool import pool_snapshot
 from alpha_research.orchestration.contracts.workflow import validate_workflow_request
 from alpha_research.orchestration.contracts.workflow import command_and_args
-from alpha_research.orchestration.contracts.workflow import project_existing_qualification
+from alpha_research.orchestration.contracts.workflow import (project_existing_qualification,
+)
 
 
 class OfflineResearchAdapter:
@@ -55,8 +58,8 @@ class MockWorkflowAdapter:
             return {**validate_workflow_request(workflow, request), "mode": "mock"}
         if step == "execute":
             command, args = command_and_args(workflow, request)
-            emit = (context or {}).get("emit_event")
-            if callable(emit):
+            emit = (context or ExecutionContext()).emit
+            if context is not None:
                 emit("domain.dispatch_started", {"command": command})
             if self.dispatcher is not dispatch:
                 result = self.dispatcher(command, args, self.config, self.root,
@@ -65,11 +68,11 @@ class MockWorkflowAdapter:
                 result = self.dispatcher(command, args, self.config, self.root,
                                          self.gateway, self.batches,
                                          execution_context=context, model=self.batches.model,
-                                         stop_signals=getattr(self.batches, "stop_flag", None))
+                                         stop_signals=getattr(self.batches, "stop_flag", None),)
             if not isinstance(result, dict):
                 raise ResearchControlError("research executor returned non-object")
-            emit = (context or {}).get("emit_event")
-            if callable(emit):
+            emit = (context or ExecutionContext()).emit
+            if context is not None:
                 emit("domain.dispatch_completed", {
                     "command": command,
                     "result_keys": sorted(result),
@@ -77,13 +80,13 @@ class MockWorkflowAdapter:
                         "status", "campaign_id", "run_id", "branch_id",
                         "alpha_id", "candidate_alpha_id", "candidate_id",
                         "candidate_status", "preferred_status", "record_ref",
-                        "state_path", "report_ref", "batches_completed")
+                        "state_path", "report_ref", "batches_completed",)
                        if isinstance(result.get(key), (str, int, float, bool))},
-                })
+                },)
             return result
         if step == "qualify":
             return project_existing_qualification(workflow, checkpoints)
         if step == "collect":
             return {"qualification": checkpoints.get("qualify"),
-                    "pool": pool_snapshot(self.root, self.config)}
+                    "pool": pool_snapshot(self.root, self.config),}
         raise ResearchControlError("unknown orchestration step")

@@ -11,19 +11,22 @@ class RecoveryArchitectureTests(unittest.TestCase):
     def test_recovery_is_a_composition_package(self):
         self.assertTrue(self.package.is_dir())
         self.assertFalse(self.package.parent.joinpath("recovery.py").exists())
-        composition = (self.package / "__init__.py").read_text(encoding="utf-8")
-        self.assertIn("class RecoveryCoordinator(", composition)
-        for module in ("contracts.py", "inspection.py", "workflow.py", "task.py"):
+        composition = (self.package / "workflow.py").read_text(encoding="utf-8")
+        self.assertIn("class RecoveryCoordinator:", composition)
+        for module in ("contracts.py", "inspection.py", "workflow.py", "task.py",
+            "repository.py",
+            "iteration.py",
+            "disposition.py",):
             self.assertTrue((self.package / module).is_file(), module)
 
     def test_recovery_capabilities_are_separated(self):
         inspection = (self.package / "inspection.py").read_text(encoding="utf-8")
         workflow = (self.package / "workflow.py").read_text(encoding="utf-8")
         task = (self.package / "task.py").read_text(encoding="utf-8")
-        self.assertIn("class RecoveryInspectionMixin", inspection)
-        self.assertIn("class RecoveryExecutionMixin", workflow)
-        self.assertIn("class RecoveryTaskMixin", task)
-        self.assertIn("RecoveryInspectionMixin, RecoveryExecutionMixin, RecoveryTaskMixin",
+        self.assertIn("class RecoveryInspector", inspection)
+        self.assertIn("class RecoveryCoordinator", workflow)
+        self.assertIn("class TaskRecoveryService", task)
+        self.assertNotIn("Mixin",
                       (self.package / "__init__.py").read_text(encoding="utf-8"))
 
 

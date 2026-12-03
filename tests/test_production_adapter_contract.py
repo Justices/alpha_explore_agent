@@ -6,10 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.execution.production import ProductionWorkflowAdapter
 from alpha_research.orchestration.contracts.workflow import command_and_args
-from alpha_research.orchestration.contracts.workflow import project_existing_qualification
+from alpha_research.orchestration.contracts.workflow import (project_existing_qualification,
+)
 from alpha_research.orchestration.contracts.workflow import validate_workflow_request
 
 
@@ -18,7 +19,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
         for workflow in ("regular", "super", "optimization"):
             with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as td:
                 adapter = ProductionWorkflowAdapter(td, {})
-                runner = MainOrchestrator(td, adapter=adapter)
+                runner = ControlTaskService(td, adapter=adapter)
                 request = {"objective": "no live authorization"}
                 if workflow == "optimization":
                     request["alpha_id"] = "example-source"
@@ -33,7 +34,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                     runner.resume(task["task_id"])
 
-    def test_offline_production_control_plane_reuses_real_dispatch_without_real_gateway(self):
+    def test_offline_production_control_plane_reuses_real_dispatch_without_real_gateway(self,):
         from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
         from alpha_research.config import DEFAULT_CONFIG
 
@@ -47,15 +48,15 @@ class ProductionAdapterContractTests(unittest.TestCase):
             ("regular", "alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", {
                 "status": "budget_complete", "completed": [
                     {"alpha_ids": ["mock-A"],
-                     "candidate_status": {"mock-A": "CANDIDATE"}}]}),
+                     "candidate_status": {"mock-A": "CANDIDATE"},}],},),
             ("super", "alpha_research.workflows.super_alpha.run.SuperRunRunner.execute", {
                 "candidate_id": "mock-S", "candidate_status": "CANDIDATE",
                 "preferred_status": "NOT_PREFERRED",
-                "candidate_ref": "candidate.json", "preferred_ref": "preferred.json"}),
+                "candidate_ref": "candidate.json", "preferred_ref": "preferred.json",},),
             ("optimization", "alpha_research.workflows.optimization.run.OptimizationRunRunner.execute", {
                 "candidate_id": "mock-O", "candidate_status": "CANDIDATE",
                 "preferred_status": "NOT_PREFERRED",
-                "candidate_ref": "candidate.json", "preferred_ref": "preferred.json"}),
+                "candidate_ref": "candidate.json", "preferred_ref": "preferred.json",},),
         ):
             with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as td:
                 agent = type("OfflineAgent", (), {"model": MockModel()})()
@@ -66,7 +67,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                     Path(td), DEFAULT_CONFIG, MockGateway(), agent)
                 adapter = ProductionWorkflowAdapter(
                     td, DEFAULT_CONFIG, offline_test_adapter=mock)
-                runner = MainOrchestrator(td, adapter=adapter)
+                runner = ControlTaskService(td, adapter=adapter)
                 request = {"objective": "offline controlled dispatch"}
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
@@ -96,7 +97,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
             agent.batches = agent.dataset_reviews = None
             custom = MockWorkflowAdapter(
                 td, {}, FakeGateway(), agent,
-                dispatcher=lambda *a, **kw: {"status": "completed"})
+                dispatcher=lambda *a, **kw: {"status": "completed"},)
             with self.assertRaisesRegex(ResearchControlError, "offline mock runtime"):
                 ProductionWorkflowAdapter(td, {}, offline_test_adapter=custom)
             class BadModel:
@@ -121,7 +122,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
             agent.simulation_slots = 1
             agent.batches = agent.dataset_reviews = None
             mock = MockWorkflowAdapter(root, {}, FakeGateway(), agent)
-            runner = MainOrchestrator(
+            runner = ControlTaskService(
                 td, adapter=ProductionWorkflowAdapter(
                     td, {}, offline_test_adapter=mock))
             task = runner.create("super", {"objective": "offline unknown"})
@@ -130,11 +131,11 @@ class ProductionAdapterContractTests(unittest.TestCase):
             target.write_text(json.dumps({"workflow": "super"}), encoding="utf-8")
             def interrupted(*args, **kwargs):
                 context = kwargs["execution_context"]
-                context["bind_research_identity"]("super:" + "a" * 32)
-                context["bind_recovery_target"]("simulation_intent", target)
+                context.bind_research_identity("super:" + "a" * 32)
+                context.bind_recovery_target("simulation_intent", target)
                 raise RuntimeError("synthetic uncertain outcome")
             with patch("alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
-                       side_effect=interrupted) as domain:
+                       side_effect=interrupted,) as domain:
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")
             self.assertEqual(blocked["budget"]["reserved"], 1)
@@ -159,7 +160,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
         for workflow, expected in (
                 ("regular", "run-campaign"),
                 ("super", "run-super"),
-                ("optimization", "run-optimization")):
+                ("optimization", "run-optimization"),):
             request = {"objective": "example"}
             if workflow == "optimization":
                 request["alpha_id"] = "example-source"
@@ -184,7 +185,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
         }
         self.assertEqual(
             project_existing_qualification("optimization", {"execute": evidence}),
-            evidence)
+            evidence,)
 
 
 if __name__ == "__main__":

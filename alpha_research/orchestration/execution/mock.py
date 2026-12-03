@@ -188,7 +188,7 @@ class RegularMockAgent:
         )
         context = kwargs.get("execution_context")
         if context is not None:
-            context["bind_recovery_target"]("regular_batch", batch)
+            context.bind_recovery_target("regular_batch", batch)
         if self.lost_response:
             raise RuntimeError("injected lost Regular mock batch response")
         atomic_write_json(

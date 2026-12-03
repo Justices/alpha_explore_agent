@@ -16,23 +16,23 @@ from pathlib import Path
 from alpha_research.orchestration.authorization.review import KEY_ENV
 from alpha_research.orchestration.authorization.review import SIGNING_CONTEXT
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 from alpha_research.state.fingerprint import canonical_json_bytes
 import hashlib
 import hmac
 
 
-_CHILD = r'''
+_CHILD = r"""
 import json, os, sys, time
 from pathlib import Path
 from datetime import datetime
 from alpha_research.orchestration import approval_review as mod
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 
 root, payload_path, ready, start, output, mode = sys.argv[1:]
 payload = json.loads(Path(payload_path).read_text(encoding="utf-8"))
-runner = MainOrchestrator(root)
+runner = ControlTaskService(root)
 if mode == "crash_after_canonical_claim":
     original = mod.atomic_write_json
     writes = [0]
@@ -57,7 +57,7 @@ try:
 except Exception as exc:
     value = {"status": "rejected", "type": type(exc).__name__}
 Path(output).write_text(json.dumps(value), encoding="utf-8")
-'''
+"""
 
 
 class CrossProcessApprovalTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class CrossProcessApprovalTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
         self.task = self.runner.create(
             "regular", {"objective": "cross-process synthetic review", "region": "CHN"})
         self.proposal = persist_execution_proposal(self.runner, self.task["task_id"])
@@ -89,9 +89,9 @@ class CrossProcessApprovalTests(unittest.TestCase):
         }
         signature = hmac.new(
             self.secret.encode(), SIGNING_CONTEXT + canonical_json_bytes(claims),
-            hashlib.sha256).hexdigest()
+            hashlib.sha256,).hexdigest()
         return {"receipt": {"claims": claims, "signature": signature},
-                "now": self.now.isoformat(), "model_hash": self.model_hash}
+                "now": self.now.isoformat(), "model_hash": self.model_hash,}
 
     def _launch(self, label, payload, mode="reserve"):
         input_file = self.root / (label + "-input.json")
@@ -103,9 +103,9 @@ class CrossProcessApprovalTests(unittest.TestCase):
         env[KEY_ENV] = self.secret
         process = subprocess.Popen(
             [sys.executable, "-c", _CHILD, str(self.root),
-             str(input_file), str(ready), str(start), str(out), mode],
+             str(input_file), str(ready), str(start), str(out), mode,],
             cwd=str(Path(__file__).resolve().parent.parent), env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,)
         self.addCleanup(self._cleanup_process, process)
         return process, ready, out
 
@@ -145,12 +145,13 @@ class CrossProcessApprovalTests(unittest.TestCase):
         (self.root / "start").write_text("go", encoding="utf-8")
         _, error = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 73, error[-1000:])
-        from alpha_research.orchestration.authorization.review import reserve_review_receipt
+        from alpha_research.orchestration.authorization.review import (reserve_review_receipt,
+        )
         with self.assertRaisesRegex(ResearchControlError, "already reserved"):
             reserve_review_receipt(
-                MainOrchestrator(self.root), self._payload("4" * 32)["receipt"],
+                ControlTaskService(self.root), self._payload("4" * 32)["receipt"],
                 model_profile_sha256=self.model_hash,
-                environ={KEY_ENV: self.secret}, now=self.now)
+                environ={KEY_ENV: self.secret}, now=self.now,)
         self.assertEqual(self.runner.load(self.task["task_id"])["status"], "CREATED")
         # The approval ID is also consumed, even though the secondary
         # approval-ID projection was never written before the hard exit.
@@ -160,11 +161,11 @@ class CrossProcessApprovalTests(unittest.TestCase):
             self.runner, second_task["task_id"])
         with self.assertRaisesRegex(ResearchControlError, "ID already consumed"):
             reserve_review_receipt(
-                MainOrchestrator(self.root),
+                ControlTaskService(self.root),
                 self._payload("3" * 32, task=second_task,
                               proposal=second_proposal)["receipt"],
                 model_profile_sha256=self.model_hash,
-                environ={KEY_ENV: self.secret}, now=self.now)
+                environ={KEY_ENV: self.secret}, now=self.now,)
 
 
 

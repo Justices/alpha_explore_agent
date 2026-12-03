@@ -4,7 +4,8 @@ import json
 import re
 from pathlib import Path
 
-from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
+from alpha_research.orchestration.recovery.inspection import RecoveryInspector
+from alpha_research.orchestration.recovery.contracts import RecoveryError
 
 
 def read_optimization_snapshot(root, snapshot_ref):
@@ -202,7 +203,7 @@ def build_record_extra(root, item, storage_kind, kind):
     ):
         expected = "super" if storage_kind == "super_run" else "optimization"
         try:
-            admission = RecoveryCoordinator(root).inspect_target(
+            admission = RecoveryInspector(root).inspect_target(
                 item["simulation_intent_ref"], expected_workflow=expected
             )
             extra["recovery_status"] = admission["status"]

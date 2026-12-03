@@ -10,11 +10,13 @@ from unittest.mock import patch
 
 from alpha_research.cli import main
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.manifest import inspect_generated_manifest
 from alpha_research.orchestration.evidence.manifest import read_generated_manifest
-from alpha_research.orchestration.evidence.manifest import record_agent_generated_manifest
-from alpha_research.orchestration.evidence.manifest import make_agent_preparation_handoff
+from alpha_research.orchestration.evidence.manifest import (record_agent_generated_manifest,
+)
+from alpha_research.orchestration.evidence.manifest import (make_agent_preparation_handoff,
+)
 from alpha_research.state.fingerprint import fingerprint_json
 
 
@@ -23,10 +25,10 @@ class AgentManifestBuilderTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
         self.task = self.runner.create(
             "super", {"objective": "offline automatic handoff", "region": "USA",
-                      "delay": 1, "universe": "TOP3000"})
+                      "delay": 1, "universe": "TOP3000",},)
         self.id = self.task["task_id"]
         self.candidate = {
             "run_id": "a" * 32,
@@ -41,7 +43,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
                 },
             },
             "settings": {"region": "USA", "delay": 1,
-                         "universe": "TOP3000", "instrument_type": "EQUITY"},
+                         "universe": "TOP3000", "instrument_type": "EQUITY",},
         }
         self.path = (self.root / "state" / "research_v1_1" /
                      "generated_simulation_manifests" / (self.id + ".json"))
@@ -68,9 +70,9 @@ class AgentManifestBuilderTests(unittest.TestCase):
         self.assertEqual(result["manifest_sha256"], fingerprint_json(manifest))
         self.assertEqual(
             record_agent_generated_manifest(self.runner, self.id,
-                                            self.candidate), result)
+                                            self.candidate), result,)
         changed = {**self.candidate, "request": {
-            **self.candidate["request"], "selection": "rank(different)"}}
+            **self.candidate["request"], "selection": "rank(different)"},}
         with self.assertRaisesRegex(ResearchControlError, "already pinned"):
             record_agent_generated_manifest(self.runner, self.id, changed)
         self.assertEqual(read_generated_manifest(self.runner, self.id), manifest)
@@ -78,7 +80,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
     def test_agent_manifest_rejects_wrong_scope_missing_fields_and_corruption(self):
         before = sorted(str(p) for p in self.root.rglob("*"))
         wrong = {**self.candidate, "settings": {
-            **self.candidate["settings"], "region": "CHN"}}
+            **self.candidate["settings"], "region": "CHN"},}
         with self.assertRaisesRegex(ResearchControlError, "not pinned"):
             record_agent_generated_manifest(self.runner, self.id, wrong)
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
@@ -115,7 +117,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         task = self.runner.load(self.id)
         task["status"] = "COMPLETED"
         from alpha_research.state.store import atomic_write_json
-        atomic_write_json(self.runner._path(self.id), task)
+        atomic_write_json(self.runner.tasks.path_for(self.id), task)
         with self.assertRaisesRegex(ResearchControlError, "fresh"):
             record_agent_generated_manifest(self.runner, self.id, self.candidate)
 
@@ -125,7 +127,8 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
         from alpha_research.orchestration.execution.mock import mock_domain_boundary
-        from alpha_research.application.workflow_composition import build_super_run_runner
+        from alpha_research.application.workflow_composition import (build_super_run_runner,
+        )
         gateway = DomainMockGateway("USA")
         cfg = deepcopy(DEFAULT_CONFIG)
         cfg["scope"]["region"] = "USA"
@@ -138,7 +141,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
                          delay=1,
                          objective="offline Agent candidate",
                          preparation_handoff=make_agent_preparation_handoff(
-                    self.runner, self.id))
+                    self.runner, self.id),)
         self.assertEqual(result["status"], "AWAITING_INDEPENDENT_AUTHORIZATION")
         self.assertFalse(result["simulation_invoked"])
         self.assertNotIn("simulate_super", gateway.calls)
@@ -147,7 +150,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         self.assertEqual(self.runner.load(self.id)["status"], "CREATED")
         self.assertEqual(self.runner.load(self.id)["budget"]["used"], 0)
         self.assertEqual(inspect_generated_manifest(
-            self.runner, self.id)["status"], "GENERATED_LOCAL_NOT_AUTHORIZED")
+            self.runner, self.id)["status"], "GENERATED_LOCAL_NOT_AUTHORIZED",)
         self.assertFalse(list(self.root.rglob("*simulation_intent.json")))
 
     def test_optimization_pipeline_stops_before_post_and_pins_source(self):
@@ -156,12 +159,13 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
         from alpha_research.orchestration.execution.mock import mock_domain_boundary
-        from alpha_research.application.workflow_composition import build_optimization_run_runner
+        from alpha_research.application.workflow_composition import (build_optimization_run_runner,
+        )
         task = self.runner.create(
             "optimization", {
                 "objective": "offline optimization proposal", "region": "USA",
                 "delay": 1, "universe": "TOP3000", "alpha_id": "SOURCE",
-            })
+            },)
         cfg = deepcopy(DEFAULT_CONFIG)
         cfg["scope"]["region"] = "USA"
         cfg["scope"]["delay"] = 1
@@ -174,7 +178,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
                          region="USA",
                          objective="offline optimization proposal",
                          preparation_handoff=make_agent_preparation_handoff(
-                    self.runner, task["task_id"]))
+                    self.runner, task["task_id"]),)
         self.assertEqual(result["status"], "AWAITING_INDEPENDENT_AUTHORIZATION")
         self.assertFalse(result["simulation_invoked"])
         self.assertNotIn("simulate_super", gw.calls)
@@ -199,10 +203,10 @@ class AutoManifestCliTests(unittest.TestCase):
     def call(self, argv):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("live BRAIN forbidden")),
+                    side_effect=AssertionError("live BRAIN forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("paid model forbidden")),
-              redirect_stdout(stdout), redirect_stderr(stderr)):
+                    side_effect=AssertionError("paid model forbidden"),),
+              redirect_stdout(stdout), redirect_stderr(stderr),):
             code = main(self.prefix + argv)
         return code, stdout.getvalue(), stderr.getvalue()
 
@@ -210,7 +214,7 @@ class AutoManifestCliTests(unittest.TestCase):
         code, out, err = self.call([
             "orchestration-prepare", "--workflow", "super",
             "--objective", "offline no user manifest", "--region", "USA",
-            "--delay", "1", "--universe", "TOP3000"])
+            "--delay", "1", "--universe", "TOP3000",])
         self.assertEqual(code, 0, err)
         task_id = json.loads(out)["task_id"]
         code, out, err = self.call(["orchestration-manifest-status", task_id])
@@ -221,9 +225,10 @@ class AutoManifestCliTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["status"], "AWAITING_RESEARCH_OUTPUT")
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
-        from alpha_research.orchestration.evidence.manifest import record_agent_generated_manifest
+        from alpha_research.orchestration.evidence.manifest import (record_agent_generated_manifest,
+        )
         record_agent_generated_manifest(
-            MainOrchestrator(self.root), task_id, {
+            ControlTaskService(self.root), task_id, {
                 "run_id": "e" * 32, "batch_id": "agent_batch",
                 "request": {
                     "selection": "rank(private_signal_a)",
@@ -233,7 +238,7 @@ class AutoManifestCliTests(unittest.TestCase):
                     "region": "USA", "delay": 1, "universe": "TOP3000",
                     "instrument_type": "EQUITY",
                 },
-            })
+            },)
         before = sorted(str(p) for p in self.root.rglob("*"))
         code, out, err = self.call(["orchestration-scope-issuer-request", task_id])
         self.assertEqual(code, 0, err)
@@ -249,7 +254,7 @@ class AutoManifestCliTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["status"], "GENERATED_LOCAL_NOT_AUTHORIZED")
 
         # An old external manifest cannot override the one the Agent pinned.
-        source = read_generated_manifest(MainOrchestrator(self.root), task_id)
+        source = read_generated_manifest(ControlTaskService(self.root), task_id)
         source["request"]["selection"] = "rank(tampered_expression)"
         override = self.root / "conflicting-manifest.json"
         override.write_text(json.dumps(source), encoding="utf-8")
@@ -266,16 +271,16 @@ class AutoManifestCliTests(unittest.TestCase):
         receipt.write_text(json.dumps({"claims": {}, "signature": "invalid"}),
                            encoding="utf-8")
         for cmd in ("orchestration-simulation-scope-check",
-                    "orchestration-simulation-stage"):
+                    "orchestration-simulation-stage",):
             with self.subTest(command=cmd):
                 code, out, err = self.call([
                     cmd, task_id, "--receipt", str(receipt),
-                    "--manifest", str(override)])
+                    "--manifest", str(override),])
                 self.assertEqual(code, 2)
                 self.assertEqual(out, "")
                 self.assertIn("conflicts with Agent-pinned", err)
         self.assertIsNone(
-            MainOrchestrator(self.root).load(task_id).get("research_identity"))
+            ControlTaskService(self.root).load(task_id).get("research_identity"))
 
 
 if __name__ == "__main__":

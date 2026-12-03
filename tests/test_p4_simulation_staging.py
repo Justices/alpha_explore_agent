@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.admission.simulation import (inspect_staged_simulation_attempt,
+)
 from alpha_research.orchestration.admission.simulation import stage_simulation_attempt
 
 
@@ -17,17 +18,17 @@ class StagingTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.orchestrator = MainOrchestrator(self.root)
+        self.orchestrator = ControlTaskService(self.root)
         self.task = self.orchestrator.create(
             "super", {"objective": "offline synthetic staging", "region": "USA",
-                      "delay": 1, "universe": "TOP3000"})
+                      "delay": 1, "universe": "TOP3000",},)
         self.plan = {
             "research_id": "super:" + "a" * 32,
             "run_id": "b" * 32,
             "batch_id": "one",
             "request": {"selection": "rank(x)", "combo": "rank(y)"},
             "settings": {"region": "USA", "delay": 1, "universe": "TOP3000",
-                         "instrument_type": "EQUITY"},
+                         "instrument_type": "EQUITY",},
         }
         self.scope_result = {
             "workflow": "super", "authorization_id": "c" * 32,
@@ -52,13 +53,13 @@ class StagingTests(unittest.TestCase):
         ):
             return stage_simulation_attempt(
                 self.orchestrator, task_id, {}, {}, {"synthetic": True},
-                self.plan if plan is None else plan)
+                self.plan if plan is None else plan,)
 
     def test_stage_writes_journal_before_intent_and_never_authorizes(self):
         record = self.stage()
         self.assertEqual(record["status"], "STAGED_NO_DISPATCH")
         self.assertFalse(record["permission_to_dispatch"])
-        location = self.root / "state" / "research_v1_1" / "simulation_attempt_admission"
+        location = (self.root / "state" / "research_v1_1" / "simulation_attempt_admission")
         journal = json.loads(
             (location / (self.task["task_id"] + ".json")).read_text())
         intent = json.loads(
@@ -78,7 +79,7 @@ class StagingTests(unittest.TestCase):
         self.stage()
         task_two = self.orchestrator.create(
             "super", {"objective": "another", "region": "USA",
-                      "delay": 1, "universe": "TOP3000"})
+                      "delay": 1, "universe": "TOP3000",},)
         with self.assertRaisesRegex(ResearchControlError, "already consumed"):
             self.stage(task=task_two)
 
@@ -87,7 +88,7 @@ class StagingTests(unittest.TestCase):
             try:
                 return stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"],
-                    {}, {}, {"synthetic": True}, self.plan)["status"]
+                    {}, {}, {"synthetic": True}, self.plan,)["status"]
             except (ResearchControlError, ValueError):
                 return "BLOCKED"
         # Patch once around the entire concurrent section. Nesting patch()
@@ -102,13 +103,13 @@ class StagingTests(unittest.TestCase):
         self.assertCountEqual(states, ["STAGED_NO_DISPATCH", "BLOCKED"])
 
     def test_crash_after_journal_before_intent_requires_reconciliation(self):
-        location = self.root / "state" / "research_v1_1" / "simulation_attempt_admission"
+        location = (self.root / "state" / "research_v1_1" / "simulation_attempt_admission")
         location.mkdir(parents=True)
         (location / (self.task["task_id"] + ".json")).write_text(
             '{"incomplete": true}', encoding="utf-8")
         self.assertEqual(inspect_staged_simulation_attempt(
             self.orchestrator, self.task["task_id"])["status"],
-            "RECONCILIATION_REQUIRED")
+            "RECONCILIATION_REQUIRED",)
         with self.assertRaisesRegex(ResearchControlError, "index missing"):
             self.stage()
 
@@ -120,7 +121,7 @@ class StagingTests(unittest.TestCase):
             '{"status":"PREPARED"}', encoding="utf-8")
         self.assertEqual(inspect_staged_simulation_attempt(
             self.orchestrator, self.task["task_id"])["status"],
-            "RECONCILIATION_REQUIRED")
+            "RECONCILIATION_REQUIRED",)
 
     def test_global_stop_flag_rejects_stage(self):
         path = self.root / "state" / "stop.flag"
@@ -174,7 +175,7 @@ class StagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ResearchControlError, "stop flag"):
                 stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"], {}, {},
-                    {"synthetic": True}, self.plan)
+                    {"synthetic": True}, self.plan,)
         self.assertEqual(len(calls), 2)
         journal = (self.root / "state" / "research_v1_1" /
                    "simulation_attempt_admission" /
@@ -201,7 +202,7 @@ class StagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ResearchControlError, "mock workspace"):
                 stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"], {}, {},
-                    {"synthetic": True}, self.plan)
+                    {"synthetic": True}, self.plan,)
         self.assertEqual(len(calls), 2)
         journal = (self.root / "state" / "research_v1_1" /
                    "simulation_attempt_admission" /
@@ -224,9 +225,9 @@ class StagingTests(unittest.TestCase):
                 "task_id": task_id,
                 "journal_sha256": fingerprint_json(journal),
             }
-        })
+        },)
         self.assertEqual(inspect_staged_simulation_attempt(
-            self.orchestrator, task_id)["status"], "STAGED_NO_DISPATCH")
+            self.orchestrator, task_id)["status"], "STAGED_NO_DISPATCH",)
 
     def test_missing_canonical_index_requires_reconciliation(self):
         self.stage()
@@ -249,13 +250,13 @@ class StagingTests(unittest.TestCase):
                 raise OSError("simulated disk failure after canonical index")
             return atomic_write_json(path, value)
 
-        with patch.object(mod, "inspect_simulation_scope",
+        with (patch.object(mod, "inspect_simulation_scope",
                           return_value=self.scope_result), patch.object(
-                              mod, "atomic_write_json", side_effect=interrupted):
+                              mod, "atomic_write_json", side_effect=interrupted),):
             with self.assertRaisesRegex(OSError, "simulated disk failure"):
                 mod.stage_simulation_attempt(
                     self.orchestrator, self.task["task_id"],
-                    {}, {}, {"synthetic": True}, self.plan)
+                    {}, {}, {"synthetic": True}, self.plan,)
         location = (self.root / "state" / "research_v1_1" /
                     "simulation_attempt_admission")
         index = json.loads((location / "authorization_index.json").read_text())
@@ -284,7 +285,7 @@ class StagingTests(unittest.TestCase):
                 "task_id": self.task["task_id"],
                 "authorization_id": self.scope_result["authorization_id"],
                 "research_id": "super:" + "f" * 32,
-                "dispatch_authorized": False})):
+                "dispatch_authorized": False,},),):
             with self.subTest(field=field):
                 if not (self.root / "state" / "research_v1_1" /
                         "simulation_attempt_admission" /
@@ -299,7 +300,7 @@ class StagingTests(unittest.TestCase):
                 intent_path.write_text(json.dumps(saved), encoding="utf-8")
                 self.assertEqual(inspect_staged_simulation_attempt(
                     self.orchestrator, self.task["task_id"])["status"],
-                    "RECONCILIATION_REQUIRED")
+                    "RECONCILIATION_REQUIRED",)
                 intent_path.write_text(original, encoding="utf-8")
 
     def test_intent_dispatch_permission_cannot_be_elevated(self):
@@ -312,21 +313,21 @@ class StagingTests(unittest.TestCase):
         intent_path.write_text(json.dumps(saved), encoding="utf-8")
         self.assertEqual(inspect_staged_simulation_attempt(
             self.orchestrator, self.task["task_id"])["status"],
-            "RECONCILIATION_REQUIRED")
+            "RECONCILIATION_REQUIRED",)
 
     def test_reciprocal_index_corruption_rejects_any_task(self):
         self.stage()
-        location = self.root / "state" / "research_v1_1" / "simulation_attempt_admission"
+        location = (self.root / "state" / "research_v1_1" / "simulation_attempt_admission")
         path = location / "authorization_index.json"
         body = json.loads(path.read_text())
         body["by_task"][self.task["task_id"]] = "f" * 32
         path.write_text(json.dumps(body), encoding="utf-8")
         second = self.orchestrator.create(
             "super", {"objective": "second", "region": "USA",
-                      "delay": 1, "universe": "TOP3000"})
+                      "delay": 1, "universe": "TOP3000"},)
         self.assertEqual(inspect_staged_simulation_attempt(
             self.orchestrator, second["task_id"])["status"],
-            "RECONCILIATION_REQUIRED")
+            "RECONCILIATION_REQUIRED",)
         with self.assertRaisesRegex(ResearchControlError, "reciprocal index"):
             self.stage(task=second, authorization_id="e" * 32)
 

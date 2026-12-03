@@ -171,9 +171,8 @@ class RegularSimulationService:
             prereg_sha256=digest,
             expression_count=len(runner_variants),
         )
-        bind_target = (execution_context or {}).get("bind_recovery_target")
-        if callable(bind_target):
-            bind_target("regular_batch", batch_dir)
+        if execution_context is not None:
+            execution_context.bind_recovery_target("regular_batch", batch_dir)
         return digest
 
     def execute(
@@ -187,7 +186,7 @@ class RegularSimulationService:
         execution_context=None,
         deferred=False,
     ):
-        if deferred and execution_context is not None:
+        if deferred and execution_context is not None and execution_context.controlled:
             raise ResearchError(
                 "deferred execution requires a multi-target recovery contract"
             )

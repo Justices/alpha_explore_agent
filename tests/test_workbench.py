@@ -3,8 +3,8 @@ from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.state.store import atomic_write_json
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
 from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
-from alpha_research.orchestration.recovery import RecoveryCoordinator
-from alpha_research.orchestration.recovery import RecoveryError
+from alpha_research.orchestration.recovery.inspection import RecoveryInspector
+from alpha_research.orchestration.recovery.contracts import RecoveryError
 from alpha_research.state.writer_lock import SingleWriterLock
 from http.server import BaseHTTPRequestHandler
 from workbench.api.requests import plan_arguments
@@ -272,19 +272,19 @@ class WorkbenchRecoveryPathTests(unittest.TestCase):
                 "run_id": "run-1",
             }
             path.write_text(json.dumps(record), encoding="utf-8")
-            coordinator = RecoveryCoordinator(root)
+            coordinator = RecoveryInspector(root)
             self.assertEqual(
                 coordinator.inspect_target(path, expected_workflow="super")["status"],
                 "RECOVERABLE",
             )
-            self.assertFalse(coordinator.journal_root.exists())
+            self.assertFalse(coordinator.journals.root.exists())
             with self.assertRaises(RecoveryError):
                 coordinator.inspect_target(path, expected_workflow="optimization")
             record["status"] = "PREPARED"
             path.write_text(json.dumps(record), encoding="utf-8")
             with self.assertRaises(RecoveryError):
                 coordinator.inspect_target(path, expected_workflow="super")
-            self.assertFalse(coordinator.journal_root.exists())
+            self.assertFalse(coordinator.journals.root.exists())
 
     def test_recovery_inspection_rejects_unsettled_or_changed_journal(self):
         with TemporaryDirectory() as root:
@@ -301,9 +301,9 @@ class WorkbenchRecoveryPathTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            coordinator = RecoveryCoordinator(root)
-            workflow, resolved, _, fingerprint = coordinator._inspect(path.resolve())
-            journal = coordinator._journal_path(workflow, resolved)
+            coordinator = RecoveryInspector(root)
+            workflow, resolved, _, fingerprint = coordinator.inspect(path.resolve())
+            journal = coordinator.journals.path_for(workflow, resolved)
             journal.parent.mkdir(parents=True)
             value = {
                 "target_fingerprint": fingerprint,

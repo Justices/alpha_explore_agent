@@ -1,11 +1,13 @@
 """Fail-closed Task and recovery JSON parsing, no external calls."""
+
 import tempfile
 import unittest
 from pathlib import Path
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.recovery.repository import RecoveryJournalRepository
+from alpha_research.orchestration.recovery.contracts import RecoveryError
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import atomic_write_json
 
@@ -15,17 +17,18 @@ class StrictStateRecordTests(unittest.TestCase):
         handle = tempfile.TemporaryDirectory()
         self.addCleanup(handle.cleanup)
         self.root = Path(handle.name)
-        self.orch = MainOrchestrator(self.root)
+        self.orch = ControlTaskService(self.root)
         self.task_id = self.orch.create(
-            "super", {"objective": "offline strict state check"})["task_id"]
-        self.record = self.orch._path(self.task_id)
+            "super", {"objective": "offline strict state check"}
+        )["task_id"]
+        self.record = self.orch.tasks.path_for(self.task_id)
 
     def test_duplicate_and_nonfinite_record_never_admitted(self):
         for content in (
             '{"task_id":"x","task_id":"y"}',
             '{"schema_version": NaN}',
-            '[1,2,3]',
-            'null',
+            "[1,2,3]",
+            "null",
         ):
             with self.subTest(content=content):
                 self.record.write_text(content, encoding="utf-8")
@@ -34,6 +37,7 @@ class StrictStateRecordTests(unittest.TestCase):
 
     def test_boolean_schema_version_cannot_equal_integer_schema(self):
         import json
+
         data = json.loads(self.record.read_text(encoding="utf-8"))
         data["schema_version"] = True
         self.record.write_text(json.dumps(data), encoding="utf-8")
@@ -55,7 +59,7 @@ class StrictStateRecordTests(unittest.TestCase):
         path = self.root / "journal.json"
         path.write_text('{"status":"COMPLETED","status":"RUNNING"}', encoding="utf-8")
         with self.assertRaises(RecoveryError):
-            RecoveryCoordinator._read_json(path, "recovery journal")
+            RecoveryJournalRepository.read(path, "recovery journal")
 
     def test_atomic_writer_never_serializes_nonfinite_json(self):
         path = self.root / "not-allowed.json"

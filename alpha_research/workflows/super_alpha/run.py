@@ -1,5 +1,7 @@
 """Execute one native Super definition through owned run transitions."""
 
+from alpha_research.domain.execution import ExecutionContext
+
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -42,10 +44,8 @@ class SuperRunRunner:
     ):
         run_id = uuid4().hex
         research_id = research_id or f"super:{run_id}"
-        context = execution_context or {}
-        bind_identity = context.get("bind_research_identity")
-        if callable(bind_identity):
-            bind_identity(research_id)
+        context = execution_context or ExecutionContext()
+        context.bind_research_identity(research_id)
         emit_execution_event(
             context,
             "super.research_started",
@@ -177,9 +177,7 @@ class SuperRunRunner:
             batch_id=batch_id,
             simulation_intent_ref=str(intent_path),
         )
-        bind_target = context.get("bind_recovery_target")
-        if callable(bind_target):
-            bind_target("simulation_intent", intent_path)
+        context.bind_recovery_target("simulation_intent", intent_path)
         run = self.runs.save_super(run.with_execution(run.execution.begin_submission()))
         emit_execution_event(
             context,

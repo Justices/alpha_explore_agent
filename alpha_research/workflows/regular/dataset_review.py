@@ -501,10 +501,8 @@ class DatasetReviewService:
         # permission to submit another optimization. A missing intent is BLOCKED.
         review["status"] = "optimization_pending"
         _save(path, review)
-        optimization_context = None
-        callback = (execution_context or {}).get("emit_event")
-        if callable(callback):
-            optimization_context = {"emit_event": callback}
+        optimization_context =  (execution_context .child_research()if execution_context is not None
+            else None)
         emit_execution_event(
             execution_context,
             "regular.dataset_optimization_started",

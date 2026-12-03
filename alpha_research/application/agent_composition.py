@@ -16,7 +16,8 @@ from alpha_research.application.workflow_composition import (
 )
 from alpha_research.domain.policy import ResearchPolicySnapshot
 from alpha_research.domain.requests import RegularRequest, SuperRequest
-from alpha_research.orchestration.recovery import RecoveryCoordinator
+from alpha_research.orchestration.recovery.workflow import RecoveryCoordinator
+from alpha_research.orchestration.recovery.task import TaskRecoveryService
 from alpha_research.state.sessions import SessionRepository
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.qualification.pool import CandidatePool, policy_hash
@@ -78,13 +79,18 @@ def build_research_agent(
     native_recovery = build_workflow_recovery(
         gateway, root, config, in_flight=in_flight
     )
+    request = research.request
+    campaigns = (
+        build_campaign_execution(resources.batches, gateway)
+        if isinstance(request, RegularRequest)
+        else None
+    )
+    coordinator = RecoveryCoordinator(
+        root, batches=resources.batches, recover_native=native_recovery.recover
+    )
     recovery = ResearchRecovery(
-        coordinator=RecoveryCoordinator(
-            root, simulation_recover=native_recovery.recover
-        ),
-        gateway=gateway,
-        batches=resources.batches,
-        config=config,
+        coordinator=coordinator,
+        task_recovery=TaskRecoveryService(coordinator, campaigns=campaigns),
         identity=session.identity,
         locked_request=session.request,
         control=control,
@@ -95,7 +101,7 @@ def build_research_agent(
         if batches is None:
             raise ValueError("Regular execution services are unavailable")
         workflow = RegularWorkflow(
-            campaigns=build_campaign_execution(batches, gateway),
+            campaigns=campaigns,
             cases=CaseRunner(
                 batches=batches,
                 decisions=batches.decisions,

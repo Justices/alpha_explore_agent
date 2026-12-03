@@ -12,8 +12,10 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.recovery.workflow import RecoveryCoordinator
+from alpha_research.orchestration.recovery.task import TaskRecoveryService
+from alpha_research.orchestration.recovery.contracts import RecoveryError
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.execution.offline import OfflineResearchAdapter
 from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.workflows.regular.campaign.contracts import _key
@@ -512,12 +514,12 @@ class RecoveryCoordinatorTests(unittest.TestCase):
     def test_regular_recovery_is_journaled_and_idempotent(self):
         batch = self._regular_target()
         agent = FakeAgent()
-        coordinator = RecoveryCoordinator(self.root)
-        first = coordinator.recover(batch, gateway=self.gateway, batches=agent)
-        second = coordinator.recover(batch, gateway=self.gateway, batches=agent)
+        coordinator = RecoveryCoordinator(self.root, batches=agent)
+        first = coordinator.recover(batch)
+        second = coordinator.recover(batch)
         self.assertEqual(first, second)
         self.assertEqual(agent.calls, 1)
-        journal = coordinator.journal_for(batch)
+        journal = coordinator.inspector.journal_for(batch)
         self.assertEqual(journal["status"], "COMPLETED")
         self.assertEqual(journal["workflow"], "regular")
         self.assertEqual(self.gateway.calls, [])
@@ -526,18 +528,14 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         batch = self._regular_target(status="PREPARED")
         agent = FakeAgent()
         with self.assertRaisesRegex(RecoveryError, "PREPARED"):
-            RecoveryCoordinator(self.root).recover(
-                batch, gateway=self.gateway, batches=agent
-            )
+            RecoveryCoordinator(self.root, batches=agent).recover(batch)
         self.assertEqual(agent.calls, 0)
 
     def test_read_back_regular_finishes_missing_saved_results(self):
         batch = self._regular_target(status="READ_BACK")
         (batch / "results.json").unlink()
         agent = FakeAgent()
-        RecoveryCoordinator(self.root).recover(
-            batch, gateway=self.gateway, batches=agent
-        )
+        RecoveryCoordinator(self.root, batches=agent).recover(batch)
         self.assertEqual(agent.calls, 1)
         self.assertEqual(self.gateway.calls, [])
 
@@ -551,15 +549,13 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                     calls.append(intent_path)
                     return {"status": "candidate_evaluated", "workflow": workflow}
 
-                coordinator = RecoveryCoordinator(
-                    self.root, simulation_recover=recover_fn
-                )
-                result = coordinator.recover(
-                    path, gateway=self.gateway, config={"offline": True}
-                )
+                coordinator = RecoveryCoordinator(self.root, recover_native=recover_fn)
+                result = coordinator.recover(path)
                 self.assertEqual(result["status"], "candidate_evaluated")
                 self.assertEqual(len(calls), 1)
-                self.assertEqual(coordinator.journal_for(path)["status"], "COMPLETED")
+                self.assertEqual(
+                    coordinator.inspector.journal_for(path)["status"], "COMPLETED"
+                )
                 self.assertEqual(self.gateway.calls, [])
 
     def test_super_prepared_intent_is_rejected_without_handler_call(self):
@@ -571,30 +567,28 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             return {"status": "unexpected"}
 
         with self.assertRaisesRegex(RecoveryError, "PREPARED"):
-            RecoveryCoordinator(self.root, simulation_recover=recover_fn).recover(
-                path, gateway=self.gateway
-            )
+            RecoveryCoordinator(self.root, recover_native=recover_fn).recover(path)
         self.assertEqual(calls, [])
 
     def test_failed_recovery_is_blocked_and_never_replayed(self):
         batch = self._regular_target()
         agent = FakeAgent(error=RuntimeError("injected recovery failure"))
-        coordinator = RecoveryCoordinator(self.root)
+        coordinator = RecoveryCoordinator(self.root, batches=agent)
         with self.assertRaisesRegex(RecoveryError, "blocked"):
-            coordinator.recover(batch, gateway=self.gateway, batches=agent)
+            coordinator.recover(batch)
         with self.assertRaisesRegex(RecoveryError, "replay"):
-            coordinator.recover(batch, gateway=self.gateway, batches=agent)
+            coordinator.recover(batch)
         self.assertEqual(agent.calls, 1)
-        self.assertEqual(coordinator.journal_for(batch)["status"], "BLOCKED")
+        self.assertEqual(coordinator.inspector.journal_for(batch)["status"], "BLOCKED")
 
     def test_failed_recovery_journal_never_records_external_exception_secret(self):
         batch = self._regular_target()
         secret = "sensitive-provider-token-test-only"
         agent = FakeAgent(error=RuntimeError("upstream rejected " + secret))
-        coordinator = RecoveryCoordinator(self.root)
+        coordinator = RecoveryCoordinator(self.root, batches=agent)
         with self.assertRaisesRegex(RecoveryError, "blocked for manual review"):
-            coordinator.recover(batch, gateway=self.gateway, batches=agent)
-        journal = coordinator.journal_for(batch)
+            coordinator.recover(batch)
+        journal = coordinator.inspector.journal_for(batch)
         self.assertEqual(journal["status"], "BLOCKED")
         self.assertEqual(journal["failure"]["type"], "RuntimeError")
         self.assertNotIn(secret, json.dumps(journal))
@@ -604,9 +598,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as outside_root:
             outside = Path(outside_root)
             with self.assertRaisesRegex(RecoveryError, "outside"):
-                RecoveryCoordinator(self.root).recover(
-                    outside, gateway=self.gateway, batches=FakeAgent()
-                )
+                RecoveryCoordinator(self.root, batches=FakeAgent()).recover(outside)
 
     def test_task_recovery_reconciles_only_with_coordinator_receipt(self):
         for workflow in ("super", "optimization"):
@@ -631,7 +623,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                         self, current_workflow, step, request, checkpoints, context=None
                     ):
                         if step == "execute":
-                            context["bind_recovery_target"]("simulation_intent", path)
+                            context.bind_recovery_target("simulation_intent", path)
                             raise RuntimeError("lost response")
                         return super().run(
                             current_workflow,
@@ -641,7 +633,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                             context=context,
                         )
 
-                runner = MainOrchestrator(
+                runner = ControlTaskService(
                     self.root, adapter=BindAndFailAdapter(fixtures)
                 )
                 request = {"objective": "recovery task"}
@@ -664,15 +656,9 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                         "preferred_ref": "preferred.json",
                     }
 
-                coordinator = RecoveryCoordinator(
-                    self.root, simulation_recover=recover_fn
-                )
-                reconciled = coordinator.recover_task(
-                    runner,
-                    task["task_id"],
-                    gateway=self.gateway,
-                    config={"offline": True},
-                    expected_workflow=workflow,
+                coordinator = RecoveryCoordinator(self.root, recover_native=recover_fn)
+                reconciled = TaskRecoveryService(coordinator).recover_task(
+                    runner, task["task_id"], expected_workflow=workflow
                 )
                 self.assertEqual(
                     reconciled["status"], "RECOVERED_AWAITING_EXPLICIT_CONTINUATION"
@@ -826,20 +812,20 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         class BindAndFailAdapter(OfflineResearchAdapter):
             def run(self, workflow, step, task_request, checkpoints, context=None):
                 if step == "execute":
-                    context["bind_recovery_target"]("regular_batch", batch)
+                    context.bind_recovery_target("regular_batch", batch)
                     raise RuntimeError("lost Regular executor response")
                 return super().run(
                     workflow, step, task_request, checkpoints, context=context
                 )
 
-        runner = MainOrchestrator(self.root, adapter=BindAndFailAdapter(fixtures))
+        runner = ControlTaskService(self.root, adapter=BindAndFailAdapter(fixtures))
         task = runner.create("regular", request)
         self.assertEqual(runner.execute(task["task_id"])["status"], "BLOCKED")
         agent = RegularAgent()
-        coordinator = RecoveryCoordinator(self.root)
-        reconciled = coordinator.recover_task(
-            runner, task["task_id"], gateway=self.gateway, batches=agent
-        )
+        coordinator = RecoveryCoordinator(self.root, batches=agent)
+        reconciled = TaskRecoveryService(
+            coordinator, campaigns=build_campaign_execution(agent, self.gateway)
+        ).recover_task(runner, task["task_id"])
         self.assertEqual(
             reconciled["status"], "RECOVERED_AWAITING_EXPLICIT_CONTINUATION"
         )
@@ -865,15 +851,15 @@ class RecoveryCoordinatorTests(unittest.TestCase):
 
     def test_immutable_target_change_blocks_recovery_replay(self):
         batch = self._regular_target()
-        coordinator = RecoveryCoordinator(self.root)
         agent = FakeAgent()
-        coordinator.recover(batch, gateway=self.gateway, batches=agent)
+        coordinator = RecoveryCoordinator(self.root, batches=agent)
+        coordinator.recover(batch)
         intent_path = batch / "simulation_intent.json"
         saved = json.loads(intent_path.read_text(encoding="utf-8"))
         saved["settings"]["region"] = "USA"
         intent_path.write_text(json.dumps(saved), encoding="utf-8")
         with self.assertRaisesRegex(RecoveryError, "evidence changed"):
-            coordinator.recover(batch, gateway=self.gateway, batches=agent)
+            coordinator.recover(batch)
         self.assertEqual(agent.calls, 1)
 
 

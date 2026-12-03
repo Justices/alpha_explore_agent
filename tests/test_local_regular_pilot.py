@@ -1,4 +1,4 @@
-"""Actual MainOrchestrator->real domain dispatcher bridge with zero network I/O.
+"""Actual ControlTaskService->real domain dispatcher bridge with zero network I/O.
 
 The platform/LLM are scripted only at the boundary. No live tokens are read.
 These tests do not claim P7 production-release authorization.
@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.execution.pilot import _SinglePostGateway
 from alpha_research.orchestration.execution.pilot import _assert_single_regular
 from alpha_research.orchestration.execution.pilot import LocalRegularPilotAdapter
@@ -54,8 +54,8 @@ class TestLocalRegularPilot(unittest.TestCase):
         self.runtime = CliRuntimeContext(
             state_root=self.root.resolve(), config=self.cfg,
             gateway=self.gateway, model=self.model, batches=self.agent,
-            execution_lock_path=self.root / "state" / "agent.lock")
-        self.runner = MainOrchestrator(self.root, config=self.cfg)
+            execution_lock_path=self.root / "state" / "agent.lock",)
+        self.runner = ControlTaskService(self.root, config=self.cfg)
         self.request = {
             "objective": "one real-batch path without fake post",
             "region": "USA", "dataset_ids": ["analyst10"],
@@ -65,10 +65,10 @@ class TestLocalRegularPilot(unittest.TestCase):
         self.task = self.runner.create("regular", self.request)
         proposal_patch = patch(
             "alpha_research.orchestration.execution.pilot.inspect_execution_proposal",
-            return_value={"proposal_sha256": "a" * 64})
+            return_value={"proposal_sha256": "a" * 64},)
         identity_patch = patch(
             "alpha_research.orchestration.execution.pilot.inspect_execution_identity",
-            return_value={"identity_sha256": "b" * 64})
+            return_value={"identity_sha256": "b" * 64},)
         model_patch = patch(
             "alpha_research.orchestration.execution.pilot.assert_live_model_routes")
         for p in (proposal_patch, identity_patch, model_patch):
@@ -78,17 +78,19 @@ class TestLocalRegularPilot(unittest.TestCase):
     def _make_adapter(self):
         adapter = LocalRegularPilotAdapter(
             self.runner, self.runtime, self.task["task_id"],
-            model_config={"provider": "fake"}, governance_policy={"max_calls": 1})
-        self.runner.adapter = adapter
+            model_config={"provider": "fake"}, governance_policy={"max_calls": 1},)
+        self.runner= ControlTaskService(
+            self.runner.state_root,adapter = adapter, config=self.runner.config
+        )
         return adapter
 
     def _intent(self, context):
-        context["bind_research_identity"]("regular:campaign:" + "a" * 32)
+        context.bind_research_identity("regular:campaign:" + "a" * 32)
         target = self.root / "runs" / "case" / "batch_1"
         target.mkdir(parents=True, exist_ok=True)
         atomic_write_json(target / "simulation_intent.json", {
-            "status": "PREPARED", "workflow": "regular"})
-        context["bind_recovery_target"]("regular_batch", target)
+            "status": "PREPARED", "workflow": "regular"},)
+        context.bind_recovery_target("regular_batch", target)
         return target
 
     def test_whole_task_dispatch_with_original_regular_domain_contract(self):
@@ -101,32 +103,32 @@ class TestLocalRegularPilot(unittest.TestCase):
             self._intent(execution_context)
             self.assertIs(agent.gateway, gateway)
             gateway.call("simulate_batch", label="production",
-                         variants=[{"name": "a", "expression": "rank(close)"}])
+                         variants=[{"name": "a", "expression": "rank(close)"}],)
             return {
                 "status": "budget_complete", "completed": [
                     {"alpha_ids": ["A1"],
-                     "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
+                     "candidate_status": {"A1": "EVIDENCE_PENDING"},}],
             }
 
         with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                   side_effect=domain):
+                   side_effect=domain,):
             done = self.runner.execute(self.task["task_id"])
         self.assertEqual(done["status"], "COMPLETED")
         self.assertEqual(done["budget"], {"limit": 1, "used": 1, "reserved": 0})
         self.assertEqual(done["steps"],
                          {"validate": "DONE", "execute": "DONE",
-                          "qualify": "DONE", "collect": "DONE"})
+                          "qualify": "DONE", "collect": "DONE",},)
         self.assertEqual(done["checkpoints"]["execute"]["mode"],
                          "supervised_local_real_pilot")
         self.assertEqual(done["checkpoints"]["execute"]["simulation_commands_reserved"], 1)
         self.assertEqual(done["result"]["qualification"]["completed"][0][
-            "candidate_status"]["A1"], "EVIDENCE_PENDING")
+            "candidate_status"]["A1"], "EVIDENCE_PENDING",)
         self.assertFalse(done["result"]["production_release_authorized"])
         self.assertEqual(len(called), 1)
         self.assertEqual(called[0][2]["max_batches"], 1)
         self.assertEqual(called[0][2]["dataset_ids"], ["analyst10"])
-        self.assertIs(called[0][3]["allow_diagnostic_simulations"], False)
-        self.assertIs(called[0][3]["allow_dataset_optimization"], False)
+        self.assertIs(called[0][3].policy.allow_diagnostic_simulations, False)
+        self.assertIs(called[0][3].policy.allow_dataset_optimization, False)
         self.assertEqual([x[0] for x in self.gateway.calls], ["simulate_batch"])
         self.assertIs(self.agent.gateway, self.gateway)
         self.assertEqual(self.runner.resume(self.task["task_id"]), done)
@@ -140,7 +142,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                 "unresolved": [{"reason": "platform_fields_unavailable"}],
             }
         with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                   side_effect=no_work) as domain:
+                   side_effect=no_work,) as domain:
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(domain.call_count, 1)
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -157,14 +159,14 @@ class TestLocalRegularPilot(unittest.TestCase):
         def broken_domain(workflow, *, execution_context=None, **kwargs):
             agent, gateway = workflow.batches, workflow.gateway
             gateway.call("simulate_batch", label="production",
-                         variants=[{"name": "a", "expression": "rank(close)"}])
+                         variants=[{"name": "a", "expression": "rank(close)"}],)
             return {
                 "status": "budget_complete", "completed": [
                     {"alpha_ids": ["A1"],
-                     "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
+                     "candidate_status": {"A1": "EVIDENCE_PENDING"},}],
             }
         with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                   side_effect=broken_domain):
+                   side_effect=broken_domain,):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["budget"]["reserved"], 1)
@@ -177,10 +179,10 @@ class TestLocalRegularPilot(unittest.TestCase):
             agent, gateway = workflow.batches, workflow.gateway
             self._intent(execution_context)
             gateway.call("simulate_batch", label="production",
-                         variants=[{"name": "a", "expression": "rank(close)"}])
+                         variants=[{"name": "a", "expression": "rank(close)"}],)
             raise TimeoutError("synthetic uncertain provider ACK")
         with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                   side_effect=uncertain) as function:
+                   side_effect=uncertain,) as function:
             blocked = self.runner.execute(self.task["task_id"])
             with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
                 self.runner.resume(self.task["task_id"])
@@ -201,9 +203,9 @@ class TestLocalRegularPilot(unittest.TestCase):
             agent, gateway = workflow.batches, workflow.gateway
             for _ in range(2):
                 gateway.call("simulate_batch", label="production",
-                             variants=[{"name": "a", "expression": "rank(close)"}])
+                             variants=[{"name": "a", "expression": "rank(close)"}],)
         with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                   side_effect=repeated):
+                   side_effect=repeated,):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(adapter.gateway.simulation_commands_reserved, 1)
@@ -212,7 +214,7 @@ class TestLocalRegularPilot(unittest.TestCase):
     def test_gateway_forbids_mutations_other_workflows_and_oversize_batches(self):
         bounded = _SinglePostGateway(self.gateway, self.root)
         for command in ("simulate_super", "submit_alpha", "tag_alpha",
-                        "simulate_canary_once", "set_alpha_properties"):
+                        "simulate_canary_once", "set_alpha_properties",):
             with self.subTest(command=command):
                 with self.assertRaisesRegex(ResearchControlError, "forbids"):
                     bounded.call(command)
@@ -263,11 +265,12 @@ class TestLocalRegularPilot(unittest.TestCase):
 
     def test_cli_denies_without_explicit_both_flags_before_any_live_io(self):
         from alpha_research.cli import main
-        with patch("alpha_research.cli.Gateway") as real_gateway, patch(
-                "alpha_research.cli.build_model_runtime") as real_model:
+        with (patch("alpha_research.cli.Gateway") as real_gateway, patch(
+                "alpha_research.cli.build_model_runtime") as real_model,
+        ):
             result = main([
                 "--state-root", str(self.root),
-                "orchestration-local-pilot-regular", self.task["task_id"]])
+                "orchestration-local-pilot-regular", self.task["task_id"],])
         self.assertEqual(result, 2)
         real_gateway.assert_not_called()
         real_model.assert_not_called()
@@ -276,15 +279,15 @@ class TestLocalRegularPilot(unittest.TestCase):
         from alpha_research.cli import main
         self._make_adapter()
         with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                   return_value={"status": "partial"}):
+                   return_value={"status": "partial"},):
             task = self.runner.execute(self.task["task_id"])
         self.assertEqual(task["status"], "BLOCKED")
         with (patch("alpha_research.cli.Gateway") as gateway,
-              patch("alpha_research.cli.build_model_runtime") as model):
+              patch("alpha_research.cli.build_model_runtime") as model,):
             self.assertEqual(main([
                 "--state-root", str(self.root), "recover-task", "--workflow", "regular",
                 self.task["task_id"],
-            ]), 2)
+            ]), 2,)
         gateway.assert_not_called()
         model.assert_not_called()
 

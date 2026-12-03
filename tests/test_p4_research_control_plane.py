@@ -8,13 +8,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.release.control_plane import inspect_research_control_plane
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.release.control_plane import (inspect_research_control_plane,
+)
 from alpha_research.state.mock_workspace import claim_mock_workspace
 from alpha_research.orchestration.execution.preparation import prepare_offline_research
 from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.agents.registry import bundled_registry_path
-from alpha_research.orchestration.authorization.identity import persist_execution_identity
+from alpha_research.orchestration.authorization.identity import (persist_execution_identity,
+)
 from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 
 
@@ -23,10 +25,10 @@ class ResearchControlPlaneTests(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
         config = prepare_registered_model_runtime(
             {"model_governance": {
-                "max_calls": 1, "max_reported_tokens": 4096, "failover": "manual"}},
+                "max_calls": 1, "max_reported_tokens": 4096, "failover": "manual",}},
             {"research_lead": "deepseek", "research_executor": "deepseek"},
             bundled_registry_path(),
         )
@@ -67,12 +69,12 @@ class ResearchControlPlaneTests(unittest.TestCase):
                          {"limit": 1, "used": 0, "reserved": 0})
         for key in ("manual_manifest_required", "model_call_authorized",
                     "brain_read_authorized", "brain_simulation_authorized",
-                    "alpha_submission_authorized", "permission_to_dispatch"):
+                    "alpha_submission_authorized", "permission_to_dispatch",):
             self.assertFalse(report[key])
         self.assertNotIn("single-view offline research", json.dumps(report))
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
-    def test_integrated_offline_workflow_updates_status_without_consuming_simulation(self):
+    def test_integrated_offline_workflow_updates_status_without_consuming_simulation(self,):
         task_id = self.fresh("optimization")
         claim_mock_workspace(self.root)
         before = self.summary(task_id)
@@ -115,14 +117,15 @@ class ResearchControlPlaneTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
     def test_pending_model_attempt_forces_reconciliation(self):
-        from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
+        from alpha_research.orchestration.execution.runtime import (OfflineResearchRuntimeAdapter,
+        )
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
         task_id = self.fresh()
         claim_mock_workspace(self.root)
         adapter = OfflineResearchRuntimeAdapter(
             self.runner, task_id, DomainMockGateway("USA"), DomainMockModel(),
-            self.policy)
+            self.policy,)
         with adapter:
             adapter.reserve_scripted_model_call(
                 "construct_super", {"region": "USA"})
@@ -273,23 +276,23 @@ class ResearchControlPlaneTests(unittest.TestCase):
         ]
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("BRAIN connection forbidden")),
+                    side_effect=AssertionError("BRAIN connection forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("paid model forbidden")),
-              redirect_stdout(out), redirect_stderr(err)):
+                    side_effect=AssertionError("paid model forbidden"),),
+              redirect_stdout(out), redirect_stderr(err),):
             result = main(prefix + [
                 "orchestration-prepare", "--workflow", "super",
                 "--objective", "read-only summary CLI",
-                "--region", "USA", "--delay", "1", "--universe", "TOP3000"])
+                "--region", "USA", "--delay", "1", "--universe", "TOP3000",])
         self.assertEqual(result, 0, err.getvalue())
         task_id = json.loads(out.getvalue())["task_id"]
         before = sorted(str(p) for p in self.root.rglob("*"))
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("BRAIN connection forbidden")),
+                    side_effect=AssertionError("BRAIN connection forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("paid model forbidden")),
-              redirect_stdout(out), redirect_stderr(err)):
+                    side_effect=AssertionError("paid model forbidden"),),
+              redirect_stdout(out), redirect_stderr(err),):
             result = main(prefix + ["orchestration-research-status", task_id])
         self.assertEqual(result, 0, err.getvalue())
         report = json.loads(out.getvalue())

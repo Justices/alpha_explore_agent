@@ -12,12 +12,14 @@ independent production authority already exists.
 
 from alpha_research.integrations.brain.gateway import Gateway
 from alpha_research.orchestration.execution.dispatch import dispatch
+from alpha_research.domain.execution import ExecutionContext
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import pool_snapshot
+from alpha_research.qualification.pool import pool_snapshot
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.application.runtime_context import CliRuntimeContext
 from alpha_research.orchestration.contracts.workflow import command_and_args
-from alpha_research.orchestration.contracts.workflow import project_existing_qualification
+from alpha_research.orchestration.contracts.workflow import (project_existing_qualification,
+)
 from alpha_research.orchestration.contracts.workflow import validate_workflow_request
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import StopSignals
@@ -33,7 +35,7 @@ class BoundedSimulationGateway:
 
     The domain's normal Gateway keeps its existing command and RA-gate policy.
     This wrapper does not perform a POST retry; a transport exception consumes
-    the slot and leaves the MainOrchestrator execution budget reserved.
+    the slot and leaves the ControlTaskService execution budget reserved.
     """
 
     def __init__(self, original, *, max_simulation_requests):
@@ -90,9 +92,9 @@ class AdmittedCliDomainAdapter:
         self.authority_consumer = authority_consumer
 
     def _guard(self, workflow, request, context):
-        if not isinstance(context, dict):
-            raise ResearchControlError("Task callback context is required")
-        task_id = context.get("task_id")
+        if not isinstance(context, ExecutionContext)or context.binding is None:
+            raise ResearchControlError("bound Task execution context is required")
+        task_id = context.task_id
         task = self.runner.load(task_id)
         if (task["workflow"] != workflow
                 or task["request"] != request
@@ -135,7 +137,7 @@ class AdmittedCliDomainAdapter:
                 raise ResearchControlError(
                     "live Regular pilot requires one Dataset, explicit Region, Category, Delay 1, Universe")
             return {"workflow": workflow, "validated": True,
-                    "mode": "live_domain_bridge_requires_external_one_use_grant"}
+                    "mode": "live_domain_bridge_requires_external_one_use_grant",}
         if step == "execute":
             task = self._guard(workflow, request, context)
             command, args = command_and_args(workflow, request)
@@ -169,10 +171,11 @@ class AdmittedCliDomainAdapter:
                     "independent one-use live Simulation admission is unavailable")
             bounded = BoundedSimulationGateway(
                 self.runtime.gateway,
-                max_simulation_requests=receipt["max_simulation_requests"])
+                max_simulation_requests=receipt["max_simulation_requests"],)
             # Every service in this execution is constructed with the admitted
             # transport. Never mutate a live Agent's dependency graph.
-            from alpha_research.application.regular_composition import build_regular_batch_runner
+            from alpha_research.application.regular_composition import (build_regular_batch_runner,
+            )
             if self.runtime.batches.gateway is not self.runtime.gateway:
                 raise ResearchControlError("CLI Agent Gateway identity drift")
             batches = build_regular_batch_runner(
@@ -182,7 +185,7 @@ class AdmittedCliDomainAdapter:
             )
             outcome = dispatch(
                 command, args, self.runtime.config,
-                self.runtime.state_root, bounded, batches, execution_context=context)
+                self.runtime.state_root, bounded, batches, execution_context=context,)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("live domain execution returned non-object")
             # Do not turn unresolved, failed or empty campaigns into a
@@ -196,10 +199,10 @@ class AdmittedCliDomainAdapter:
             return {**outcome,
                     "execution_mode": "legacy_domain_via_task_bound_cli",
                     "simulation_requests_attempted": bounded.attempted,
-                    "independent_consumption_id": receipt["external_consumption_id"]}
+                    "independent_consumption_id": receipt["external_consumption_id"],}
         if step == "qualify":
             return project_existing_qualification(workflow, checkpoints)
         if step == "collect":
             return {"qualification": checkpoints.get("qualify"),
-                    "pool": pool_snapshot(self.runtime.state_root, self.runtime.config)}
+                    "pool": pool_snapshot(self.runtime.state_root, self.runtime.config),}
         raise ResearchControlError("unknown live domain step")

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 
 
 class LocalPilotReadinessCliTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
         self.credentials = self.root / "test-credentials.json"
         self.credentials.write_text(json.dumps({
             "email": "offline@example.invalid", "password": "offline-only-fake",
-        }), encoding="utf-8")
+        }), encoding="utf-8",)
 
     def invoke(self, command, *, ready=True):
         output, errors = io.StringIO(), io.StringIO()
@@ -32,12 +32,12 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
                   "DEEPSEEK_API_KEY": "offline-dummy" if ready else "",
                   "BRAIN_CREDENTIALS_FILE": (
                       str(self.credentials) if ready else ""),
-              }),
+              },),
               patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("BRAIN Gateway must not start")),
+                    side_effect=AssertionError("BRAIN Gateway must not start"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("no model factory allowed")),
-              redirect_stdout(output), redirect_stderr(errors)):
+                    side_effect=AssertionError("no model factory allowed"),),
+              redirect_stdout(output), redirect_stderr(errors),):
             status = main(self.prefix + command)
         return status, output.getvalue(), errors.getvalue()
 
@@ -55,7 +55,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
 
     def test_local_prerequisites_ready_never_mean_simulation_authorized(self):
         task_id = self.prepare()
-        before = MainOrchestrator(self.root).load(task_id)
+        before = ControlTaskService(self.root).load(task_id)
         code, output, error = self.invoke([
             "orchestration-local-pilot-readiness", task_id])
         self.assertEqual(code, 0, error)
@@ -68,17 +68,17 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
             "config": "READY_LOCAL", "scope": "READY_LOCAL",
             "models": "READY_LOCAL", "model_budget": "READY_LOCAL",
             "brain_credentials": "READY_LOCAL",
-        })
+        },)
         for key in ("model_invoked", "brain_invoked", "brain_read_verified",
                     "simulation_authorized", "alpha_submission_authorized",
-                    "live_dispatch_invoked"):
+                    "live_dispatch_invoked",):
             self.assertFalse(report[key], key)
         self.assertTrue(report["explicit_user_authorization_required"])
-        self.assertEqual(MainOrchestrator(self.root).load(task_id), before)
+        self.assertEqual(ControlTaskService(self.root).load(task_id), before)
 
     def test_missing_local_credentials_lists_blockers_without_mutating_task(self):
         task_id = self.prepare()
-        before = MainOrchestrator(self.root).load(task_id)
+        before = ControlTaskService(self.root).load(task_id)
         code, output, error = self.invoke([
             "orchestration-local-pilot-readiness", task_id], ready=False)
         self.assertEqual(code, 2, error)
@@ -87,7 +87,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
         self.assertIn("local brain_credentials: BLOCKED", report["blockers"])
         self.assertTrue(any("models" in issue for issue in report["blockers"]))
         self.assertFalse(report["simulation_authorized"])
-        self.assertEqual(MainOrchestrator(self.root).load(task_id), before)
+        self.assertEqual(ControlTaskService(self.root).load(task_id), before)
         self.assertNotIn("offline-only-fake", output)
 
     def test_scope_drift_blocks_even_with_ready_local_credentials(self):
@@ -97,7 +97,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
         cfg["scope"]["universe"] = "TOP1000"
         cfg["scope"]["dataset_id"] = "analyst99"
         config_path.write_text(json.dumps(cfg), encoding="utf-8")
-        before = MainOrchestrator(self.root).load(task_id)
+        before = ControlTaskService(self.root).load(task_id)
         code, output, error = self.invoke([
             "orchestration-local-pilot-readiness", task_id])
         self.assertEqual(code, 2, error)
@@ -107,7 +107,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
         self.assertIn("configured dataset_id conflicts with Task", report["blockers"])
         self.assertEqual(report["local_checks"]["brain_credentials"], "READY_LOCAL")
         self.assertFalse(report["simulation_authorized"])
-        self.assertEqual(MainOrchestrator(self.root).load(task_id), before)
+        self.assertEqual(ControlTaskService(self.root).load(task_id), before)
 
     def test_regular_task_without_one_dataset_fails_pilot_safety_guard(self):
         task_id = self.prepare(dataset=False)
@@ -119,7 +119,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
         self.assertTrue(any("exactly one pinned Dataset" in issue
                             for issue in report["blockers"]))
         self.assertFalse(report["live_dispatch_invoked"])
-        self.assertEqual(MainOrchestrator(self.root).load(task_id)["status"],
+        self.assertEqual(ControlTaskService(self.root).load(task_id)["status"],
                          "CREATED")
 
 

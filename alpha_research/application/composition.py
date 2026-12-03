@@ -126,9 +126,9 @@ class ResearchCompositionRoot:
         )
         control = None
         if args.command == "recover-task":
-            from alpha_research.orchestration.engine import MainOrchestrator
+            from alpha_research.orchestration.control.service import ControlTaskService
 
-            control = MainOrchestrator(
+            control = ControlTaskService(
                 resources.identity[0] if resources.identity else root
             )
         resources.research = ResearchRequestResolver(

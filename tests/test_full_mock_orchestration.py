@@ -19,7 +19,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 from alpha_research.state.records import ResearchRecordStore
 
@@ -154,7 +154,7 @@ class FullMockWorkflowTests(unittest.TestCase):
                 raise
 
         adapter.run = traced_run
-        runner = MainOrchestrator(self.root, adapter=adapter)
+        runner = ControlTaskService(self.root, adapter=adapter)
         request = {"objective": "mock-only integration", "region": "GLB", "delay": 1}
         if workflow == "optimization":
             request["alpha_id"] = "SOURCE"

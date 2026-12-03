@@ -1,6 +1,6 @@
 """End-to-end regression for the existing Regular multi-Dataset Campaign path.
 
-This exercises MainOrchestrator -> MockWorkflowAdapter -> real dispatch ->
+This exercises ControlTaskService -> MockWorkflowAdapter -> real dispatch ->
 real Campaign scheduler, with only the individual batch boundary scripted.
 No live Provider, BRAIN session, Simulation POST or Alpha submission is used.
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from alpha_research.orchestration.execution.mock import build_domain_mock_adapter
 from alpha_research.orchestration.execution.mock import mock_domain_boundary
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.evidence.trace import inspect_execution_trace
 
 
@@ -27,22 +27,21 @@ class RegularMultiDatasetOrchestrationTests(unittest.TestCase):
                 "category": "OTHER",
                 "ppa_profile": False,
             }
-            runner = MainOrchestrator(root)
+            runner = ControlTaskService(root)
             task = runner.create("regular", request, budget=1)
             adapter, gateway, agent = build_domain_mock_adapter(root, task)
-            runner.adapter = adapter
 
             with mock_domain_boundary("USA"):
-                completed = runner.execute(task["task_id"])
+                completed = runner.execute(task["task_id"], adapter=adapter)
 
             self.assertEqual(completed["status"], "COMPLETED")
             self.assertEqual(completed["steps"], {
                 "validate": "DONE", "execute": "DONE",
                 "qualify": "DONE", "collect": "DONE",
-            })
+            },)
             self.assertEqual(completed["budget"], {
                 "limit": 1, "used": 1, "reserved": 0,
-            })
+            },)
             execution = completed["checkpoints"]["execute"]
             self.assertEqual(execution["status"], "budget_complete")
             self.assertEqual(len(execution["completed"]), 2)
@@ -68,7 +67,7 @@ class RegularMultiDatasetOrchestrationTests(unittest.TestCase):
                 {"dataset_alpha": "no_selection", "dataset_beta": "no_selection"},
             )
             self.assertEqual(trace["domain_evidence"]["campaign"]["campaign_id"],
-                             execution["campaign_id"])
+                             execution["campaign_id"],)
             review_refs = {row["review_ref"] for row in
                            trace["domain_evidence"]["campaign"]["dataset_reviews"].values()}
             manifest_paths = {row["path"] for row in trace["evidence_manifest"]["files"]}
@@ -102,7 +101,7 @@ class RegularMultiDatasetOrchestrationTests(unittest.TestCase):
             self.assertIn("simulation_intent.json", evidence_names)
             self.assertIn(task["task_id"] + ".json", evidence_names)
             self.assertEqual(sum(row["name"] == "review.json" for row in
-                                 trace["evidence_manifest"]["files"]), 2)
+                                 trace["evidence_manifest"]["files"]), 2,)
 
 
 if __name__ == "__main__":

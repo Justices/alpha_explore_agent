@@ -9,10 +9,12 @@ from alpha_research.agents.registry import (
     select_registered_backends,
 )
 from alpha_research.agents.governance import ModelCallLedger
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.authorization.identity import persist_execution_identity
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.authorization.identity import (persist_execution_identity,
+)
 from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
-from alpha_research.orchestration.recovery.preflight import inspect_task_recovery_preflight
+from alpha_research.orchestration.recovery.preflight import (inspect_task_recovery_preflight,
+)
 
 
 POLICY = {"max_calls": 5, "max_reported_tokens": 3000, "failover": "manual"}
@@ -30,13 +32,13 @@ class InterruptedOfflineDomain:
             return {"validated": True}
         if step == "execute":
             self.calls += 1
-            context["bind_research_identity"]("super:" + "a" * 32)
+            context.bind_research_identity("super:" + "a" * 32)
             if self.bind_intent:
                 target = self.root / "state" / "research_v1_1" / "test_intent.json"
-                IntentRepository(Path(target).resolve().parent).create(target, workflow="super", run_id="a"*32, batch_id="test-batch", request={"selection": "synthetic", "combo": "synthetic"}, settings={"region": "CHN"})
+                IntentRepository(Path(target).resolve().parent).create(target, workflow="super", run_id="a"*32, batch_id="test-batch", request={"selection": "synthetic", "combo": "synthetic"}, settings={"region": "CHN"},)
                 if self.intent_status == "POSTING":
                     IntentRepository(Path(target).resolve().parent).transition(target, expected_status="PREPARED", status="POSTING")
-                context["bind_recovery_target"]("simulation_intent", target)
+                context.bind_recovery_target("simulation_intent", target)
             raise RuntimeError("synthetic interrupted operation")
         return {"done": True}
 
@@ -49,11 +51,11 @@ class RecoveryPreflightTests(unittest.TestCase):
         self.model = select_registered_backends(
             load_role_profile(), load_registry(bundled_registry_path()),
             assignments={"research_lead": "deepseek",
-                         "research_executor": "deepseek"})
+                         "research_executor": "deepseek"},)
 
     def _blocked(self, **kwargs):
         adapter = InterruptedOfflineDomain(self.root, **kwargs)
-        runner = MainOrchestrator(self.root, adapter=adapter)
+        runner = ControlTaskService(self.root, adapter=adapter)
         task = runner.create("super", {"objective": "offline preflight"})
         persist_execution_proposal(runner, task["task_id"])
         persist_execution_identity(runner, task["task_id"], self.model, POLICY)
@@ -84,7 +86,7 @@ class RecoveryPreflightTests(unittest.TestCase):
         ledger = ModelCallLedger(self.root / "state", POLICY)
         ledger.reserve("super:" + "a" * 32, "test-call", task="construct_super",
                        role="research_lead", backend="registry:deepseek",
-                       backend_sha256="b"*64)
+                       backend_sha256="b"*64,)
         report = inspect_task_recovery_preflight(
             runner, task_id, self.model, POLICY)
         self.assertEqual(report["status"], "MODEL_ATTEMPT_RECONCILIATION_REQUIRED")

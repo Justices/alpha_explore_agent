@@ -4,6 +4,7 @@ The controller records immutable round summaries only. Domain workflows keep
 ownership of planning, platform contracts, Simulation intents, qualification
 and recovery. This module never calls a model or BRAIN.
 """
+
 import hashlib
 import json
 import re
@@ -32,9 +33,15 @@ def _now(previous=None):
 
 
 def _hash(value):
-    return hashlib.sha256(json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-        default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def _nonempty(value, name):
@@ -60,8 +67,9 @@ def _candidate_evidence(result, state_root=None):
         path = Path(candidate_ref).expanduser()
         if not path.is_symlink() and not path.parent.is_symlink():
             resolved = path.resolve()
-            allowed = (state_root is None or
-                       resolved.is_relative_to(Path(state_root).resolve()))
+            allowed = state_root is None or resolved.is_relative_to(
+                Path(state_root).resolve()
+            )
             if allowed and resolved.is_file():
                 value = read_json(resolved)
                 if isinstance(value, dict):
@@ -88,22 +96,23 @@ def _failure_signature(result, state_root=None):
     status = evidence.get("candidate_status")
     if status in (None, "CANDIDATE"):
         return None
-    return _hash({
-        "candidate_status": status,
-        "preferred_status": evidence.get("preferred_status"),
-        "failures": sorted(evidence.get("failures") or []),
-        "pending": sorted(evidence.get("pending") or []),
-        "metrics": evidence.get("metrics") or {},
-    })
+    return _hash(
+        {
+            "candidate_status": status,
+            "preferred_status": evidence.get("preferred_status"),
+            "failures": sorted(evidence.get("failures") or []),
+            "pending": sorted(evidence.get("pending") or []),
+            "metrics": evidence.get("metrics") or {},
+        }
+    )
 
 
 def _orchestration_target_state(state_root, execution_context):
     """Return a known recovery state, or None when no authoritative resolver exists."""
-    resolver = (execution_context or {}).get("get_recovery_target")
-    if not callable(resolver):
+    if execution_context is None or execution_context.binding is None:
         return None
     try:
-        target = resolver()
+        target = execution_context.recovery_target()
         if not isinstance(target, dict) or not isinstance(target.get("ref"), str):
             return "NO_TARGET"
         path = Path(target["ref"]).expanduser()
@@ -132,10 +141,21 @@ def _orchestration_target_state(state_root, execution_context):
 class IterationLedger:
     """Append-only round ledger with a pinned request and finite budget."""
 
-    def __init__(self, state_root, *, session_id, workflow, objective,
-                 scope, source_ref=None, max_iterations=1):
+    def __init__(
+        self,
+        state_root,
+        *,
+        session_id,
+        workflow,
+        objective,
+        scope,
+        source_ref=None,
+        max_iterations=1,
+    ):
         if not isinstance(session_id, str) or not _HEX32.fullmatch(session_id):
-            raise IterationError("iteration session ID must be 32 lowercase hex characters")
+            raise IterationError(
+                "iteration session ID must be 32 lowercase hex characters"
+            )
         if workflow not in {"regular", "super", "optimization"}:
             raise IterationError("unsupported iteration workflow")
         _nonempty(objective, "objective")
@@ -144,37 +164,54 @@ class IterationLedger:
         maximum = 10000 if workflow == "regular" else 20
         if type(max_iterations) is not int or not 1 <= max_iterations <= maximum:
             raise IterationError(
-                f"max_iterations must be an integer from 1 to {maximum}")
+                f"max_iterations must be an integer from 1 to {maximum}"
+            )
         self.root = Path(state_root).resolve()
-        self.path = (self.root / "state" / "research_v1_1" /
-                     "iterations" / (session_id + ".json"))
+        self.path = (
+            self.root
+            / "state"
+            / "research_v1_1"
+            / "iterations"
+            / (session_id + ".json")
+        )
         if self.path.is_symlink() or self.path.parent.is_symlink():
             raise IterationError("iteration ledger cannot be a symlink")
         request = {
-            "workflow": workflow, "objective": objective,
-            "scope": scope, "source_ref": source_ref,
+            "workflow": workflow,
+            "objective": objective,
+            "scope": scope,
+            "source_ref": source_ref,
             "max_iterations": max_iterations,
         }
         request_sha256 = _hash(request)
         if self.path.exists():
             saved = read_json(self.path)
-            if (not isinstance(saved, dict) or saved.get("schema_version") != 1
-                    or saved.get("session_id") != session_id
-                    or saved.get("request_sha256") != request_sha256
-                    or saved.get("request") != request
-                    or not isinstance(saved.get("rounds"), list)):
-                raise IterationError("existing iteration ledger identity or request changed")
+            if (
+                not isinstance(saved, dict)
+                or saved.get("schema_version") != 1
+                or saved.get("session_id") != session_id
+                or saved.get("request_sha256") != request_sha256
+                or saved.get("request") != request
+                or not isinstance(saved.get("rounds"), list)
+            ):
+                raise IterationError(
+                    "existing iteration ledger identity or request changed"
+                )
             self.record = saved
         else:
             now = _now()
             self.record = {
-                "schema_version": 1, "session_id": session_id,
-                "workflow": workflow, "request": request,
+                "schema_version": 1,
+                "session_id": session_id,
+                "workflow": workflow,
+                "request": request,
                 "request_sha256": request_sha256,
                 "status": "RUNNING",
                 "budget": {"limit": max_iterations, "used": 0, "reserved": 0},
-                "rounds": [], "stop_reason": None,
-                "created_at": now, "updated_at": now,
+                "rounds": [],
+                "stop_reason": None,
+                "created_at": now,
+                "updated_at": now,
             }
             self._save()
 
@@ -182,42 +219,75 @@ class IterationLedger:
         self.record["updated_at"] = _now(self.record.get("updated_at"))
         atomic_write_json(self.path, self.record)
 
-    def record_round(self, *, round_key, status, candidate_status=None,
-                     preferred_status=None, alpha_ids=None, proposal_sha256=None,
-                     definition_sha256=None, failure_signature_sha256=None,
-                     evidence_refs=None, reason=None, started_at=None,
-                     completed_at=None):
+    def record_round(
+        self,
+        *,
+        round_key,
+        status,
+        candidate_status=None,
+        preferred_status=None,
+        alpha_ids=None,
+        proposal_sha256=None,
+        definition_sha256=None,
+        failure_signature_sha256=None,
+        evidence_refs=None,
+        reason=None,
+        started_at=None,
+        completed_at=None,
+    ):
         _nonempty(round_key, "round_key")
         _nonempty(status, "round status")
         refs = evidence_refs or {}
-        if (not isinstance(refs, dict) or any(
-                not isinstance(key, str) or not key
-                or not isinstance(value, str) or not value
-                for key, value in refs.items())):
-            raise IterationError("round evidence_refs must map names to nonempty references")
+        if not isinstance(refs, dict) or any(
+            not isinstance(key, str)
+            or not key
+            or not isinstance(value, str)
+            or not value
+            for key, value in refs.items()
+        ):
+            raise IterationError(
+                "round evidence_refs must map names to nonempty references"
+            )
         ids = alpha_ids or []
-        if (not isinstance(ids, list) or any(not isinstance(item, str) or not item for item in ids)
-                or len(ids) != len(set(ids))):
+        if (
+            not isinstance(ids, list)
+            or any(not isinstance(item, str) or not item for item in ids)
+            or len(ids) != len(set(ids))
+        ):
             raise IterationError("round Alpha IDs must be unique nonempty strings")
-        for name, digest in (("proposal_sha256", proposal_sha256),
-                             ("definition_sha256", definition_sha256),
-                             ("failure_signature_sha256", failure_signature_sha256)):
+        for name, digest in (
+            ("proposal_sha256", proposal_sha256),
+            ("definition_sha256", definition_sha256),
+            ("failure_signature_sha256", failure_signature_sha256),
+        ):
             if digest is not None and (
-                    not isinstance(digest, str) or not _HEX64.fullmatch(digest)):
+                not isinstance(digest, str) or not _HEX64.fullmatch(digest)
+            ):
                 raise IterationError(name + " must be a SHA-256 digest")
-        existing = next((item for item in self.record["rounds"]
-                         if item.get("round_key") == round_key), None)
+        existing = next(
+            (
+                item
+                for item in self.record["rounds"]
+                if item.get("round_key") == round_key
+            ),
+            None,
+        )
         row = {
-            "round": (existing.get("round") if existing is not None
-                      else len(self.record["rounds"]) + 1),
-            "round_key": round_key, "status": status,
+            "round": (
+                existing.get("round")
+                if existing is not None
+                else len(self.record["rounds"]) + 1
+            ),
+            "round_key": round_key,
+            "status": status,
             "candidate_status": candidate_status,
             "preferred_status": preferred_status,
             "alpha_ids": ids,
             "proposal_sha256": proposal_sha256,
             "definition_sha256": definition_sha256,
             "failure_signature_sha256": failure_signature_sha256,
-            "evidence_refs": refs, "reason": reason,
+            "evidence_refs": refs,
+            "reason": reason,
             "started_at": started_at or _now(),
             "completed_at": completed_at or _now(),
         }
@@ -227,7 +297,9 @@ class IterationLedger:
                 raise IterationError("a recorded iteration round cannot be overwritten")
             return existing
         if self.record.get("status") in _TERMINAL:
-            raise IterationError("terminal iteration session cannot accept another round")
+            raise IterationError(
+                "terminal iteration session cannot accept another round"
+            )
         if self.record["budget"]["used"] >= self.record["budget"]["limit"]:
             raise IterationError("iteration budget is exhausted")
         self.record["rounds"].append(row)
@@ -250,15 +322,23 @@ class IterationLedger:
         _nonempty(recovery_ref, "recovery_ref")
         if not isinstance(result, dict):
             raise IterationError("recovery result must be an object")
-        pending_rounds = [row for row in self.record["rounds"]
-                          if row.get("status") == "RECOVERY_REQUIRED"]
+        pending_rounds = [
+            row
+            for row in self.record["rounds"]
+            if row.get("status") == "RECOVERY_REQUIRED"
+        ]
         if len(pending_rounds) != 1:
             raise IterationError("recovery must bind exactly one interrupted round")
         target = pending_rounds[0]
         refs = {
-            key: result[key] for key in (
-                "receipt_ref", "readback_ref", "candidate_record_ref",
-                "preferred_record_ref", "audit_ref")
+            key: result[key]
+            for key in (
+                "receipt_ref",
+                "readback_ref",
+                "candidate_record_ref",
+                "preferred_record_ref",
+                "audit_ref",
+            )
             if isinstance(result.get(key), str) and result[key]
         }
         alpha_ids = []
@@ -267,23 +347,29 @@ class IterationLedger:
             if isinstance(value, str) and value and value not in alpha_ids:
                 alpha_ids.append(value)
         rows = self.record.setdefault("reconciliations", [])
-        existing = next((row for row in rows
-                         if row.get("recovery_ref") == recovery_ref), None)
+        existing = next(
+            (row for row in rows if row.get("recovery_ref") == recovery_ref), None
+        )
         result_sha256 = _hash(result)
         if existing is not None:
-            if (existing.get("round_key") != target["round_key"]
-                    or existing.get("result_sha256") != result_sha256
-                    or existing.get("status") != "RECOVERED"):
+            if (
+                existing.get("round_key") != target["round_key"]
+                or existing.get("result_sha256") != result_sha256
+                or existing.get("status") != "RECOVERED"
+            ):
                 raise IterationError("recovery reconciliation cannot be overwritten")
             return self.record
         if self.record.get("status") not in {"RECOVERY_PENDING", "RUNNING"}:
             raise IterationError("iteration session is not awaiting recovery")
         reconciliation = {
-            "round_key": target["round_key"], "recovery_ref": recovery_ref,
-            "status": "RECOVERED", "result_sha256": result_sha256,
+            "round_key": target["round_key"],
+            "recovery_ref": recovery_ref,
+            "status": "RECOVERED",
+            "result_sha256": result_sha256,
             "candidate_status": result.get("candidate_status"),
             "preferred_status": result.get("preferred_status"),
-            "alpha_ids": alpha_ids, "evidence_refs": refs,
+            "alpha_ids": alpha_ids,
+            "evidence_refs": refs,
             "created_at": _now(),
         }
         reconciliation["reconciliation_sha256"] = _hash(reconciliation)
@@ -293,7 +379,9 @@ class IterationLedger:
             reason = "recovered_after_unknown_outcome"
         else:
             self.record["status"] = "PARTIAL"
-            reason = "recovered; remaining iteration budget was not automatically resumed"
+            reason = (
+                "recovered; remaining iteration budget was not automatically resumed"
+            )
         self.record["stop_reason"] = reason
         self._save()
         return self.record
@@ -303,7 +391,10 @@ class IterationLedger:
             raise IterationError("invalid terminal iteration status")
         _nonempty(reason, "stop_reason")
         if self.record.get("status") in _TERMINAL:
-            if self.record.get("status") != status or self.record.get("stop_reason") != reason:
+            if (
+                self.record.get("status") != status
+                or self.record.get("stop_reason") != reason
+            ):
                 raise IterationError("terminal iteration result cannot be changed")
             return self.record
         self.record["status"] = status
@@ -323,7 +414,9 @@ class IterationRunner:
         self.stop_flag = stop_flag
         self.execution_context = execution_context
 
-    def run(self, *, workflow, objective, scope, source_ref, max_iterations, research_id):
+    def run(
+        self, *, workflow, objective, scope, source_ref, max_iterations, research_id
+    ):
         if type(max_iterations) is not int or not 1 <= max_iterations <= 20:
             raise IterationError("max_iterations must be an integer from 1 to 20")
         prefix = workflow + ":"
@@ -336,9 +429,14 @@ class IterationRunner:
         stop_flag = self.stop_flag
         execution_context = self.execution_context
         ledger = IterationLedger(
-            state_root, session_id=session_id, workflow=workflow,
-            objective=objective, scope=scope, source_ref=source_ref,
-            max_iterations=max_iterations)
+            state_root,
+            session_id=session_id,
+            workflow=workflow,
+            objective=objective,
+            scope=scope,
+            source_ref=source_ref,
+            max_iterations=max_iterations,
+        )
         results = []
         previous_failure = None
         repeated_failure_count = 0
@@ -356,36 +454,60 @@ class IterationRunner:
                     raise IterationError("domain workflow returned a non-object result")
             except Exception as exc:
                 target_state = _orchestration_target_state(
-                    state_root, execution_context)
-                if (target_state is None or target_state not in {"NO_TARGET", "PREPARED"}):
+                    state_root, execution_context
+                )
+                if target_state is None or target_state not in {
+                    "NO_TARGET",
+                    "PREPARED",
+                }:
                     # Unknown/unreadable states are not evidence that POST did not
                     # happen. Preserve the recovery/manual-review path fail-closed.
                     ledger.record_round(
-                        round_key="iteration:" + str(number), status="RECOVERY_REQUIRED",
-                        reason=type(exc).__name__, started_at=started,
-                        completed_at=_now())
+                        round_key="iteration:" + str(number),
+                        status="RECOVERY_REQUIRED",
+                        reason=type(exc).__name__,
+                        started_at=started,
+                        completed_at=_now(),
+                    )
                     ledger.mark_recovery_pending(
-                        "iteration_failed_recovery_or_manual_review_required:" +
-                        type(exc).__name__)
+                        "iteration_failed_recovery_or_manual_review_required:"
+                        + type(exc).__name__
+                    )
                 else:
                     ledger.record_round(
-                        round_key="iteration:" + str(number), status="FAILED",
-                        reason=type(exc).__name__, started_at=started,
-                        completed_at=_now())
+                        round_key="iteration:" + str(number),
+                        status="FAILED",
+                        reason=type(exc).__name__,
+                        started_at=started,
+                        completed_at=_now(),
+                    )
                     ledger.finish(
                         "BLOCKED",
-                        "iteration_failed_without_recoverable_dispatch:" +
-                        type(exc).__name__)
+                        "iteration_failed_without_recoverable_dispatch:"
+                        + type(exc).__name__,
+                    )
                 raise
 
             evidence = _candidate_evidence(result, state_root)
             failure_signature = _failure_signature(result, state_root)
             refs = {
-                key: result[key] for key in (
-                    "record_ref", "report_ref", "candidate_ref", "preferred_ref",
-                    "candidate_record_ref", "preferred_record_ref", "branch_ref",
-                    "prereg_ref", "knowledge_pack_ref", "simulation_intent_ref",
-                    "receipt_ref", "readback_ref", "audit_ref", "source_ref")
+                key: result[key]
+                for key in (
+                    "record_ref",
+                    "report_ref",
+                    "candidate_ref",
+                    "preferred_ref",
+                    "candidate_record_ref",
+                    "preferred_record_ref",
+                    "branch_ref",
+                    "prereg_ref",
+                    "knowledge_pack_ref",
+                    "simulation_intent_ref",
+                    "receipt_ref",
+                    "readback_ref",
+                    "audit_ref",
+                    "source_ref",
+                )
                 if isinstance(result.get(key), str) and result[key]
             }
             alpha_ids = []
@@ -405,26 +527,42 @@ class IterationRunner:
                 proposal_sha256=result.get("proposal_sha256"),
                 definition_sha256=result.get("candidate_definition_sha256"),
                 failure_signature_sha256=failure_signature,
-                evidence_refs=refs, started_at=started, completed_at=_now())
+                evidence_refs=refs,
+                started_at=started,
+                completed_at=_now(),
+            )
             results.append(result)
 
             if result.get("status") == "DUPLICATE_PROPOSAL_BLOCKED":
-                stop_reason, terminal_status = "duplicate_candidate_definition", "PARTIAL"
+                stop_reason, terminal_status = (
+                    "duplicate_candidate_definition",
+                    "PARTIAL",
+                )
                 break
             if result.get("status") == "USER_STOPPED":
                 stop_reason, terminal_status = "user_stop_requested", "STOPPED"
                 break
             if result.get("status") == "AWAITING_INDEPENDENT_AUTHORIZATION":
-                stop_reason, terminal_status = "independent_authorization_handoff", "PARTIAL"
+                stop_reason, terminal_status = (
+                    "independent_authorization_handoff",
+                    "PARTIAL",
+                )
                 break
             if evidence.get("preferred_status") == "PREFERRED":
                 stop_reason = "preferred_candidate_reached"
                 break
-            if (evidence.get("candidate_status") in UNRESOLVED_STATUSES
-                    or evidence.get("preferred_status") == "PENDING_PREFERRED"
-                    or result.get("status") in {"outcome_unknown", "unresolved",
-                                                "simulation_prepared", "simulation_posting",
-                                                "source_integrity_unresolved"}):
+            if (
+                evidence.get("candidate_status") in UNRESOLVED_STATUSES
+                or evidence.get("preferred_status") == "PENDING_PREFERRED"
+                or result.get("status")
+                in {
+                    "outcome_unknown",
+                    "unresolved",
+                    "simulation_prepared",
+                    "simulation_posting",
+                    "source_integrity_unresolved",
+                }
+            ):
                 stop_reason = "qualification_or_execution_evidence_unresolved"
                 terminal_status = "PARTIAL"
                 break
@@ -444,9 +582,15 @@ class IterationRunner:
             stop_reason, terminal_status = "user_stop_requested", "STOPPED"
         record = ledger.finish(terminal_status, stop_reason)
         return {
-            **(results[-1] if results else {"status": "USER_STOPPED",
-                                             "simulation_invoked": False,
-                                             "alpha_submission_invoked": False}),
+            **(
+                results[-1]
+                if results
+                else {
+                    "status": "USER_STOPPED",
+                    "simulation_invoked": False,
+                    "alpha_submission_invoked": False,
+                }
+            ),
             "iteration_status": record["status"],
             "iteration_session_id": session_id,
             "iteration_ref": str(ledger.path),

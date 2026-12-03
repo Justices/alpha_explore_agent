@@ -11,16 +11,20 @@ from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, load_role_profile, select_registered_backends,
 )
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 from alpha_research.orchestration.authorization.review import KEY_ENV
 from alpha_research.orchestration.authorization.review import SIGNING_CONTEXT
 from alpha_research.state.fingerprint import canonical_json_bytes
 from alpha_research.orchestration.authorization.identity import build_execution_identity
-from alpha_research.orchestration.authorization.identity import persist_execution_identity
-from alpha_research.orchestration.authorization.identity import inspect_execution_identity
-from alpha_research.orchestration.authorization.identity import verify_identity_bound_review
-from alpha_research.orchestration.authorization.identity import inspect_domain_research_handoff
+from alpha_research.orchestration.authorization.identity import (persist_execution_identity,
+)
+from alpha_research.orchestration.authorization.identity import (inspect_execution_identity,
+)
+from alpha_research.orchestration.authorization.identity import (verify_identity_bound_review,
+)
+from alpha_research.orchestration.authorization.identity import (inspect_domain_research_handoff,
+)
 
 POLICY = {"max_calls": 3, "max_reported_tokens": 2000, "failover": "manual"}
 
@@ -29,7 +33,7 @@ class ExecutionIdentityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.runner = MainOrchestrator(self.temp.name)
+        self.runner = ControlTaskService(self.temp.name)
         self.task = self.runner.create(
             "regular", {"objective": "offline identity", "region": "CHN"})
         persist_execution_proposal(self.runner, self.task["task_id"])
@@ -37,7 +41,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         self.model_config = select_registered_backends(
             load_role_profile(), registry, assignments={
                 "research_lead": "deepseek", "research_executor": "deepseek",
-            })
+            },)
 
     def test_snapshot_reuses_existing_budget_identity_without_creating_ledger(self):
         result = persist_execution_identity(
@@ -54,14 +58,14 @@ class ExecutionIdentityTests(unittest.TestCase):
         self.assertEqual(snapshot["orchestrator_budget"]["reserved"], 0)
         self.assertEqual(snapshot["execution_lock"], "state/agent.lock")
         for field in ("allow_model_call", "allow_brain_simulation",
-                      "allow_alpha_submission"):
+                      "allow_alpha_submission",):
             self.assertFalse(snapshot[field])
         self.assertEqual(
             result, inspect_execution_identity(
-                self.runner, self.task["task_id"], self.model_config, POLICY))
+                self.runner, self.task["task_id"], self.model_config, POLICY),)
         self.assertEqual(
             result, persist_execution_identity(
-                self.runner, self.task["task_id"], self.model_config, POLICY))
+                self.runner, self.task["task_id"], self.model_config, POLICY),)
         self.assertEqual(self.runner.load(self.task["task_id"]), self.task)
 
     def test_selected_role_or_budget_drift_blocks_reuse(self):
@@ -89,7 +93,7 @@ class ExecutionIdentityTests(unittest.TestCase):
                 self.runner, self.task["task_id"], bad, POLICY)
 
         with tempfile.TemporaryDirectory() as td:
-            other = MainOrchestrator(td)
+            other = ControlTaskService(td)
             task = other.create(
                 "regular", {"objective": "unplanned", "region": "CHN"})
             with self.assertRaises(ResearchControlError):
@@ -115,22 +119,22 @@ class ExecutionIdentityTests(unittest.TestCase):
         }
         signature = hmac.new(
             key.encode("utf-8"), SIGNING_CONTEXT + canonical_json_bytes(claims),
-            hashlib.sha256).hexdigest()
+            hashlib.sha256,).hexdigest()
         receipt = {"claims": claims, "signature": signature}
         args = {"environ": {KEY_ENV: key}, "now": now}
         checked = verify_identity_bound_review(
             self.runner, self.task["task_id"],
-            self.model_config, POLICY, receipt, **args)
+            self.model_config, POLICY, receipt, **args,)
         self.assertTrue(checked["verified"])
         self.assertFalse(checked["model_call_authorized"])
         consumed = verify_identity_bound_review(
             self.runner, self.task["task_id"], self.model_config, POLICY,
-            receipt, consume=True, **args)
+            receipt, consume=True, **args,)
         self.assertFalse(consumed["simulation_authorized"])
         with self.assertRaisesRegex(ResearchControlError, "already consumed"):
             verify_identity_bound_review(
                 self.runner, self.task["task_id"], self.model_config, POLICY,
-                receipt, consume=True, **args)
+                receipt, consume=True, **args,)
         different = copy.deepcopy(self.model_config)
         different["task_roles"]["attribute_results"] = "research_lead"
         with self.assertRaisesRegex(ResearchControlError, "drift"):
@@ -144,7 +148,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         class BindAndAbort:
             def run(self, workflow, step, request, checkpoints, context=None):
                 if step == "execute":
-                    context["bind_research_identity"]("regular:campaign:" + "a" * 32)
+                    context.bind_research_identity("regular:campaign:" + "a" * 32)
                     raise RuntimeError("simulated interruption before BRAIN")
                 return {"ok": True}
 
@@ -153,7 +157,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         empty = inspect_domain_research_handoff(
             self.runner, self.task["task_id"], self.model_config, POLICY)
         self.assertEqual(empty["status"], "AWAITING_DOMAIN_RESEARCH_ID")
-        runner = MainOrchestrator(self.temp.name, adapter=BindAndAbort())
+        runner = ControlTaskService(self.temp.name, adapter=BindAndAbort())
         blocked = runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         research_id = "regular:campaign:" + "a" * 32
@@ -161,7 +165,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         ledger.reserve(research_id, "call-1", task="construct_batch",
                        role="research_lead",
                        backend="registry:deepseek",
-                       backend_sha256="b" * 64)
+                       backend_sha256="b" * 64,)
         state = inspect_domain_research_handoff(
             self.runner, self.task["task_id"], self.model_config, POLICY)
         self.assertEqual(state["research_id"], research_id)
@@ -171,15 +175,16 @@ class ExecutionIdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchControlError, "drift"):
             inspect_domain_research_handoff(
                 self.runner, self.task["task_id"], self.model_config,
-                dict(POLICY, max_calls=4))
+                dict(POLICY, max_calls=4),)
         self.assertEqual(ledger.status(research_id)["attempts"], 1)
 
     def test_preparation_never_unlocks_production_execution(self):
-        from alpha_research.orchestration.execution.production import ProductionWorkflowAdapter
+        from alpha_research.orchestration.execution.production import (ProductionWorkflowAdapter,
+        )
 
         persist_execution_identity(
             self.runner, self.task["task_id"], self.model_config, POLICY)
-        live = MainOrchestrator(
+        live = ControlTaskService(
             self.temp.name,
             adapter=ProductionWorkflowAdapter(self.temp.name, {}))
         result = live.execute(self.task["task_id"])

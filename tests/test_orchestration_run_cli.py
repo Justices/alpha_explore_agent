@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.config import DEFAULT_CONFIG
 
 
@@ -18,17 +18,17 @@ class PreparedMockCliTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.args = ["--state-root", str(self.root), "--lead", "deepseek",
-                     "--executor", "deepseek"]
+                     "--executor", "deepseek",]
 
     def call(self, args):
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("external Gateway is forbidden")),
+                    side_effect=AssertionError("external Gateway is forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("provider model is forbidden")),
+                    side_effect=AssertionError("provider model is forbidden"),),
               patch("alpha_research.orchestration.execution.dispatch.dispatch",
-                    side_effect=AssertionError("domain dispatch is forbidden")),
-              redirect_stdout(out), redirect_stderr(err)):
+                    side_effect=AssertionError("domain dispatch is forbidden"),),
+              redirect_stdout(out), redirect_stderr(err),):
             status = main(args)
         return status, out.getvalue(), err.getvalue()
 
@@ -56,7 +56,7 @@ class PreparedMockCliTests(unittest.TestCase):
                 self.assertFalse(result["domain_dispatch_invoked"])
                 self.assertFalse(result["brain_invoked"])
                 self.assertFalse(result["model_invoked"])
-                task = MainOrchestrator(self.root).load(task_id)
+                task = ControlTaskService(self.root).load(task_id)
                 self.assertEqual(task["budget"]["used"], 1)
                 self.assertEqual(task["budget"]["reserved"], 0)
                 self.assertTrue(all(value == "DONE"
@@ -69,12 +69,12 @@ class PreparedMockCliTests(unittest.TestCase):
     def test_completed_task_cannot_be_replayed(self):
         task_id = self.prepare("super")
         self.assertEqual(
-            self.call(self.args + ["orchestration-run", task_id, "--mode", "mock"])[0], 0)
+            self.call(self.args + ["orchestration-run", task_id, "--mode", "mock"])[0], 0,)
         status, _, error = self.call(
             self.args + ["orchestration-run", task_id, "--mode", "mock"])
         self.assertEqual(status, 2)
         self.assertIn("ResearchControlError", error)
-        self.assertEqual(MainOrchestrator(self.root).load(task_id)["budget"]["used"], 1)
+        self.assertEqual(ControlTaskService(self.root).load(task_id)["budget"]["used"], 1)
 
     def test_user_policy_override_is_normalized_before_prepared_run(self):
         task_id = self.prepare("regular")
@@ -82,16 +82,16 @@ class PreparedMockCliTests(unittest.TestCase):
         config.write_text(json.dumps({
             "scope": {"region": "CHN", "delay": 1},
             "model_governance": {
-                "max_calls": 2, "max_reported_tokens": 4096, "failover": "manual"},
-        }), encoding="utf-8")
+                "max_calls": 2, "max_reported_tokens": 4096, "failover": "manual",},
+        }), encoding="utf-8",)
         status, out, error = self.call(
             self.args[:2] + ["--config", str(config)] + self.args[2:]
             + ["orchestration-run", task_id, "--mode", "mock"])
         self.assertEqual(status, 0, error)
         self.assertEqual(json.loads(out)["status"], "COMPLETED")
         self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["model_governance"],
-                         DEFAULT_CONFIG["model_governance"])
-        self.assertEqual(MainOrchestrator(self.root).load(task_id)["status"], "COMPLETED")
+                         DEFAULT_CONFIG["model_governance"],)
+        self.assertEqual(ControlTaskService(self.root).load(task_id)["status"], "COMPLETED")
 
     def test_requires_explicit_mock_mode(self):
         task_id = self.prepare("regular")

@@ -3,6 +3,8 @@
 The callback intentionally aborts each workflow. No model is built, no
 gateway request can be made, and no BRAIN credential is read.
 """
+
+from alpha_research.domain.execution import ExecutionContext
 import re
 import tempfile
 import unittest
@@ -11,7 +13,8 @@ from types import SimpleNamespace
 
 from alpha_research.application.regular_composition import build_campaign_execution
 from alpha_research.application.workflow_composition import build_super_run_runner
-from alpha_research.application.workflow_composition import build_optimization_run_runner
+from alpha_research.application.workflow_composition import (build_optimization_run_runner,
+)
 
 
 class AbortAfterIdentity(Exception):
@@ -32,11 +35,13 @@ class DomainBindingTests(unittest.TestCase):
                 observed.append(value)
                 raise AbortAfterIdentity()
 
-            context = {"bind_research_identity": bind}
-            agent = SimpleNamespace(runs_root=root / "runs", stop_flag=None, simulation_slots=1, batches=None, dataset_reviews=None)
+            context = ExecutionContext(
+                binding=SimpleNamespace(bind_research_identity= bind)
+            )
+            agent = SimpleNamespace(runs_root=root / "runs", stop_flag=None, simulation_slots=1, batches=None, dataset_reviews=None,)
             with self.assertRaises(AbortAfterIdentity):
                 build_campaign_execution(agent, NoGateway()).execute(objective="offline identity", region="CHN",
-                    delay=1, max_batches=1, execution_context=context)
+                    delay=1, max_batches=1, execution_context=context,)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^regular:campaign:[0-9a-f]{32}$")
 
@@ -44,7 +49,7 @@ class DomainBindingTests(unittest.TestCase):
                 build_super_run_runner(NoGateway(), None, {}, root).execute(region="CHN",
                     objective="offline identity",
                     delay=1,
-                    execution_context=context)
+                    execution_context=context,)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^super:[0-9a-f]{32}$")
 
@@ -52,7 +57,7 @@ class DomainBindingTests(unittest.TestCase):
                 build_optimization_run_runner(NoGateway(), None, {}, root).execute(alpha_id="synthetic-source",
                     objective="offline identity",
                     region="CHN",
-                    execution_context=context)
+                    execution_context=context,)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^optimization:[0-9a-f]{32}$")
 

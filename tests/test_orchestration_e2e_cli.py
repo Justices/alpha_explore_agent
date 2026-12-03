@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.orchestration.evidence.trace import inspect_execution_trace
 
@@ -25,7 +25,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.root = self.base / "fresh-offline"
 
     def invoke(self, workflow="regular", *, extra=None, root=None,
-               lead="deepseek", executor="deepseek"):
+               lead="deepseek", executor="deepseek",):
         root = self.root if root is None else root
         args = [
             "--state-root", str(root),
@@ -36,10 +36,10 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         ] + (extra or [])
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("real Gateway forbidden")),
+                    side_effect=AssertionError("real Gateway forbidden"),),
               patch("alpha_research.cli.build_model_runtime",
-                    side_effect=AssertionError("real Model forbidden")),
-              redirect_stdout(out), redirect_stderr(err)):
+                    side_effect=AssertionError("real Model forbidden"),),
+              redirect_stdout(out), redirect_stderr(err),):
             rc = main(args)
         return rc, out.getvalue(), err.getvalue()
 
@@ -70,14 +70,14 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertIn("get_datasets", report["scripted_gateway_commands"])
         self.assertEqual(report["steps"], {
             "validate": "DONE", "execute": "DONE",
-            "qualify": "DONE", "collect": "DONE"})
+            "qualify": "DONE", "collect": "DONE",},)
         self.assertEqual(report["budget"], {
             "limit": 1, "used": 1, "reserved": 0})
         for key in ("provider_model_invoked", "brain_invoked",
                     "brain_simulation_invoked", "alpha_submission_invoked",
-                    "production_authorized", "automatic_retry_allowed"):
+                    "production_authorized", "automatic_retry_allowed",):
             self.assertFalse(report[key], key)
-        task = MainOrchestrator(self.root).load(report["task_id"])
+        task = ControlTaskService(self.root).load(report["task_id"])
         self.assertEqual(task["request"]["dataset_ids"], ["analyst10"])
         self.assertEqual(task["request"]["category"], "OTHER")
         self.assertEqual(task["checkpoints"]["execute"]["batches_completed"], 1)
@@ -90,9 +90,9 @@ class OfflineEndToEndCliTests(unittest.TestCase):
                   "dataset_reviews").rglob("review.json")),
         )
         self.assertEqual(task["result"]["qualification"]["completed"][0][
-            "alpha_ids"], ["OFFLINE_REGULAR_ALPHA_0001"])
+            "alpha_ids"], ["OFFLINE_REGULAR_ALPHA_0001"],)
         self.assertEqual(json.loads(Path(report["report_path"]).read_text(
-            encoding="utf-8"))["status"], "OFFLINE_E2E_PASSED")
+            encoding="utf-8"))["status"], "OFFLINE_E2E_PASSED",)
         self.assertTrue(marker_path(self.root).is_file())
 
     def test_super_and_optimization_use_real_domain_dispatch_with_mocks(self):
@@ -108,7 +108,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
                 self.assertEqual(result["trace_status"], "TRACE_VERIFIED")
                 self.assertEqual(result["workflow_handoff_audit"]["status"], "VERIFIED")
                 trace = inspect_execution_trace(root, result["task_id"])
-                proposal_type = (f"{workflow}.proposal_generated")
+                proposal_type = f"{workflow}.proposal_generated"
                 proposal_event = next(event for event in trace["events"]
                                       if event["event_type"] == proposal_type)
                 feedback_key = ("prior_super_finding_count" if workflow == "super"
@@ -118,7 +118,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
                 self.assertIn("simulate_super", result["scripted_gateway_commands"])
                 self.assertFalse(result["brain_simulation_invoked"])
                 self.assertFalse(result["provider_model_invoked"])
-                task = MainOrchestrator(root).load(result["task_id"])
+                task = ControlTaskService(root).load(result["task_id"])
                 self.assertEqual(task["status"], "COMPLETED")
                 self.assertEqual(task["budget"]["used"], 1)
                 self.assertEqual(task["steps"]["collect"], "DONE")
@@ -183,7 +183,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertEqual(report["trace_status"], "TRACE_VERIFIED")
         self.assertEqual(report["workflow_handoff_audit"]["status"], "INCOMPLETE")
         self.assertIn("regular.campaign_completed",
-                      report["workflow_handoff_audit"]["missing_events"])
+                      report["workflow_handoff_audit"]["missing_events"],)
         self.assertFalse(report["production_authorized"])
 
     def test_trace_with_mismatched_domain_identity_cannot_pass_e2e(self):
@@ -219,7 +219,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertEqual(report["trace_status"], "TRACE_VERIFIED")
         self.assertEqual(report["scripted_domain_attempts"], 1)
         self.assertFalse(report["automatic_retry_allowed"])
-        task = MainOrchestrator(self.root).load(report["task_id"])
+        task = ControlTaskService(self.root).load(report["task_id"])
         self.assertEqual(task["status"], "BLOCKED")
         self.assertEqual(task["budget"], {
             "limit": 1, "used": 0, "reserved": 1})
@@ -235,7 +235,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertIn("task.step_blocked", [row["event_type"] for row in trace["events"]])
         self.assertTrue(trace["evidence_manifest"]["files"])
         self.assertEqual(json.loads(Path(report["report_path"]).read_text(
-            encoding="utf-8"))["status"], "OFFLINE_E2E_BLOCKED")
+            encoding="utf-8"))["status"], "OFFLINE_E2E_BLOCKED",)
         second, out, err = self.invoke(extra=["--dataset", "analyst10"])
         self.assertEqual(second, 2)
         self.assertEqual(out, "")
@@ -269,7 +269,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertEqual(report["completed_dataset_batches"], 2)
         self.assertEqual(report["trace_status"], "TRACE_VERIFIED")
         self.assertEqual(report["workflow_handoff_audit"]["status"], "VERIFIED")
-        task = MainOrchestrator(self.root).load(report["task_id"])
+        task = ControlTaskService(self.root).load(report["task_id"])
         self.assertEqual(task["request"]["dataset_ids"], ["analyst10", "analyst11"])
         self.assertEqual(
             {row["dataset_id"] for row in task["checkpoints"]["execute"]["completed"]},
@@ -281,7 +281,7 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         custom = self.base / "scope.json"
         original = json.dumps({
             "scope": {"region": "CHN", "delay": 1,
-                      "universe": "TOP3000", "dataset_id": "analyst10"},
+                      "universe": "TOP3000", "dataset_id": "analyst10",},
             "model_governance": {"max_calls": -999},
         })
         custom.write_text(original, encoding="utf-8")
@@ -295,8 +295,8 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         ]
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
-                    side_effect=AssertionError("real Gateway forbidden")),
-              redirect_stdout(out), redirect_stderr(err)):
+                    side_effect=AssertionError("real Gateway forbidden"),),
+              redirect_stdout(out), redirect_stderr(err),):
             rc = main(args)
         self.assertEqual(rc, 2)
         self.assertIn("only its State Root default config", err.getvalue())

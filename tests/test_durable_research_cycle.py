@@ -444,7 +444,7 @@ class TestDurableResearchCycle(unittest.TestCase):
                 max_rounds=1,
             )
             runner.run(research_id="R1", objective="tamper", region="CHN")
-            state_path = runner._path("R1")
+            state_path = runner.tasks.path_for("R1")
             raw = json.loads(state_path.read_text(encoding="utf-8"))
             raw["rounds"][0]["report"]["simulation_results"]["E1"]["metrics"][
                 "sharpe"
@@ -462,7 +462,7 @@ class TestDurableResearchCycle(unittest.TestCase):
                 max_rounds=1,
             )
             runner.run(research_id="R1", objective="unsealed", region="CHN")
-            state_path = runner._path("R1")
+            state_path = runner.tasks.path_for("R1")
             raw = json.loads(state_path.read_text(encoding="utf-8"))
             raw.pop("state_sha256")
             state_path.write_text(json.dumps(raw), encoding="utf-8")

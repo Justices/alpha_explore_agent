@@ -9,7 +9,6 @@ a distinct trusted authorization artifact rather than editing this proposal.
 import copy
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.contracts.workflow import command_and_args
@@ -104,7 +103,7 @@ def persist_execution_proposal(orchestrator, task_id):
 def inspect_execution_proposal(orchestrator, task_id):
     """Read-only verification; returned record cannot authorize execution."""
     path = (orchestrator.state_root / "state" / "research_v1_1"
-            / "execution_proposals" / (orchestrator._path(task_id).stem + ".json"))
+            / "execution_proposals" / (orchestrator.tasks.path_for(task_id).stem + ".json"))
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
         task = orchestrator.load(task_id)

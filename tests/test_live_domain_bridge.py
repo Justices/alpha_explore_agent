@@ -14,9 +14,11 @@ from unittest.mock import Mock, patch
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.integrations.brain.gateway import Gateway
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.orchestration.execution.domain_adapter import AdmittedCliDomainAdapter
-from alpha_research.orchestration.execution.domain_adapter import BoundedSimulationGateway
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.orchestration.execution.domain_adapter import (AdmittedCliDomainAdapter,
+)
+from alpha_research.orchestration.execution.domain_adapter import (BoundedSimulationGateway,
+)
 from alpha_research.application.runtime_context import CliRuntimeContext
 from alpha_research.state.writer_lock import SingleWriterLock
 
@@ -67,22 +69,23 @@ class LiveDomainBridgeTests(unittest.TestCase):
             runtime = CliRuntimeContext.from_active_cli(
                 self.root, self.cfg, self.gateway, self.model,
                 self.agent, self.lock)
-            runner = MainOrchestrator(self.root, config=self.cfg)
-            runner.adapter = AdmittedCliDomainAdapter(
+            runner = ControlTaskService(self.root, config=self.cfg)
+            adapter = AdmittedCliDomainAdapter(
                 runner, runtime, authority_consumer=consumer)
+            runner = ControlTaskService(self.root, adapter=adapter, config=self.cfg)
             task = runner.create("regular", request or REQUEST)
             if domain is None:
                 def domain(workflow, **kwargs):
                     agent, gateway = workflow.batches, workflow.gateway
                     self.assertIs(gateway, agent.gateway)
                     context = kwargs["execution_context"]
-                    context["bind_research_identity"](
+                    context.bind_research_identity(
                         "regular:campaign:" + "a" * 32)
                     target = self.root / "runs" / "one-batch"
                     target.mkdir(parents=True, exist_ok=True)
                     (target / "simulation_intent.json").write_text(
                         json.dumps({"status": "PREPARED"}), encoding="utf-8")
-                    context["bind_recovery_target"]("regular_batch", target)
+                    context.bind_recovery_target("regular_batch", target)
                     gateway.call("simulate_batch", settings={"delay": 1})
                     return {
                         "status": "budget_complete", "failures": [],
@@ -93,7 +96,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
                     }
             with patch(
                     "alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
-                    side_effect=domain) as mocked:
+                    side_effect=domain,) as mocked:
                 result = runner.execute(task["task_id"])
             return runner, task, result, consumer, mocked.call_count
 
@@ -103,14 +106,14 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.assertEqual(completed["budget"], {
             "limit": 1, "used": 1, "reserved": 0})
         self.assertEqual(completed["research_identity"]["research_id"],
-                         "regular:campaign:" + "a" * 32)
+                         "regular:campaign:" + "a" * 32,)
         self.assertEqual(completed["recovery_target"]["kind"], "regular_batch")
         self.assertEqual(completed["checkpoints"]["execute"][
             "simulation_requests_attempted"], 1)
         self.assertEqual(completed["checkpoints"]["execute"][
-            "independent_consumption_id"], "trusted-test-ACK-01")
+            "independent_consumption_id"], "trusted-test-ACK-01",)
         self.assertEqual(completed["result"]["qualification"]["completed"][0][
-            "candidate_status"]["OFFLINE_ONLY"], "EVIDENCE_PENDING")
+            "candidate_status"]["OFFLINE_ONLY"], "EVIDENCE_PENDING",)
         self.assertEqual(calls, 1)
         self.assertEqual(len(consumer.calls), 1)
         self.assertEqual(consumer.calls[0]["scope"]["dataset_id"], "analyst10")
@@ -133,7 +136,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
                 {**REQUEST, "delay": 0},
                 {**REQUEST, "region": None},
                 {**REQUEST, "category": None},
-                {**REQUEST, "universe": None}):
+                {**REQUEST, "universe": None},):
             with self.subTest(bad=bad):
                 with tempfile.TemporaryDirectory() as td:
                     self.root = Path(td).resolve()
@@ -173,7 +176,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
         self.assertEqual(self.gateway.call.call_count, 1)
 
     def test_bridge_requires_active_cli_runtime_and_external_consumer(self):
-        runner = MainOrchestrator(self.root, config=self.cfg)
+        runner = ControlTaskService(self.root, config=self.cfg)
         with self.lock:
             runtime = CliRuntimeContext.from_active_cli(
                 self.root, self.cfg, self.gateway, self.model,

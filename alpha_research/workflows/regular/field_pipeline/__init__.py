@@ -52,8 +52,8 @@ class FieldPipelineFactory:
             stop_flag=self.stop_flag,
             slots=self.slots,
             deferred=(
-                execution_context is None
-                and getattr(self.gateway, "supports_deferred_simulations", False)
+                (execution_context is None
+                or not execution_context.controlled)and getattr(self.gateway, "supports_deferred_simulations", False)
                 is True
             ),
             execution_context=execution_context,

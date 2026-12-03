@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
 
@@ -28,13 +28,13 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
         }
         outputs = {
             "regular": {"status": "budget_complete", "completed": [
-                {"alpha_ids": ["offline-A"], "candidate_status": {"offline-A": "CANDIDATE"}}]},
+                {"alpha_ids": ["offline-A"], "candidate_status": {"offline-A": "CANDIDATE"},}],},
             "super": {"candidate_id": "offline-S", "candidate_status": "CANDIDATE",
                       "preferred_status": "NOT_PREFERRED", "candidate_ref": "c.json",
-                      "preferred_ref": "p.json"},
+                      "preferred_ref": "p.json",},
             "optimization": {"candidate_id": "offline-O", "candidate_status": "CANDIDATE",
                              "preferred_status": "NOT_PREFERRED", "candidate_ref": "c.json",
-                             "preferred_ref": "p.json"},
+                             "preferred_ref": "p.json",},
         }
         for workflow, func in functions.items():
             with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as td:
@@ -44,7 +44,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                 agent.simulation_slots = 1
                 agent.batches = agent.dataset_reviews = None
                 adapter = MockWorkflowAdapter(root, DEFAULT_CONFIG, FakeGateway(), agent)
-                runner = MainOrchestrator(root, adapter=adapter)
+                runner = ControlTaskService(root, adapter=adapter)
                 request = {"objective": "offline domain handoff"}
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
@@ -60,20 +60,20 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                 def fake_domain(*args, **kwargs):
                     calls.append(1)
                     context = kwargs["execution_context"]
-                    context["bind_research_identity"](expected_id)
-                    context["bind_research_identity"](expected_id)
+                    context.bind_research_identity(expected_id)
+                    context.bind_research_identity(expected_id)
                     if workflow == "regular":
                         target = root / "state" / "research_v1_1" / "mock-batch"
                         target.mkdir(parents=True)
                         (target / "simulation_intent.json").write_text(
                             json.dumps({"workflow": "regular"}), encoding="utf-8")
-                        context["bind_recovery_target"]("regular_batch", target)
+                        context.bind_recovery_target("regular_batch", target)
                     else:
-                        target = root / "state" / "research_v1_1" / (
-                            workflow + "-simulation_intent.json")
+                        target = (root / "state" / "research_v1_1" / (
+                            workflow + "-simulation_intent.json"))
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_text(json.dumps({"workflow": workflow}), encoding="utf-8")
-                        context["bind_recovery_target"]("simulation_intent", target)
+                        context.bind_recovery_target("simulation_intent", target)
                     targets.append(target.resolve())
                     return outputs[workflow]
 
@@ -96,9 +96,9 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
             agent.simulation_slots = 1
             agent.batches = agent.dataset_reviews = None
             adapter = MockWorkflowAdapter(root, DEFAULT_CONFIG, FakeGateway(), agent)
-            runner = MainOrchestrator(root, adapter=adapter)
+            runner = ControlTaskService(root, adapter=adapter)
             task = runner.create("super", {"objective": "mock failure"})
-            intent_path = root / "state" / "research_v1_1" / "unknown_simulation_intent.json"
+            intent_path = (root / "state" / "research_v1_1" / "unknown_simulation_intent.json")
             intent_path.parent.mkdir(parents=True, exist_ok=True)
             intent_path.write_text(json.dumps({"workflow": "super"}), encoding="utf-8")
             invoked = []
@@ -106,12 +106,12 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
             def mock_super(*args, **kwargs):
                 invoked.append(1)
                 ctx = kwargs["execution_context"]
-                ctx["bind_research_identity"]("super:" + "b" * 32)
-                ctx["bind_recovery_target"]("simulation_intent", intent_path)
+                ctx.bind_research_identity("super:" + "b" * 32)
+                ctx.bind_recovery_target("simulation_intent", intent_path)
                 raise RuntimeError("synthetic unknown provider outcome")
 
             with patch("alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
-                       side_effect=mock_super):
+                       side_effect=mock_super,):
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")
             self.assertEqual(blocked["budget"]["reserved"], 1)

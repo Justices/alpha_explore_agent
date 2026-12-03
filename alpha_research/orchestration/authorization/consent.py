@@ -16,11 +16,13 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.authorization.identity import inspect_execution_identity
+from alpha_research.orchestration.authorization.identity import (inspect_execution_identity,
+)
 from alpha_research.orchestration.contracts.proposal import inspect_execution_proposal
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.orchestration.admission.simulation import _paths as _staging_paths
-from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt
+from alpha_research.orchestration.admission.simulation import (inspect_staged_simulation_attempt,
+)
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
@@ -49,7 +51,7 @@ def _root(orchestrator):
 
 
 def _paths(orchestrator, task_id):
-    orchestrator._path(task_id)
+    orchestrator.tasks.path_for(task_id)
     root = _root(orchestrator)
     return root, root / "consumed.json", root / (task_id + ".json")
 
@@ -230,7 +232,7 @@ def expected_external_consent_fields(orchestrator, task_id, model_config,
 
 
 def verify_external_consent(orchestrator, task_id, model_config, governance_policy,
-                            receipt, trust_policy, *, now=None):
+                            receipt, trust_policy, *, now=None,):
     """Verify a pinned external signature and scope. NEVER authorize dispatch."""
     _require_safe_root(orchestrator)
     task = orchestrator.load(task_id)
@@ -254,7 +256,7 @@ def verify_external_consent(orchestrator, task_id, model_config, governance_poli
             raise ResearchControlError("operator consent issuer identity invalid")
     for name in ("request_sha256", "proposal_sha256", "model_profile_sha256",
                  "model_governance_policy_sha256", "simulation_sha256",
-                 "intent_sha256"):
+                 "intent_sha256",):
         if not isinstance(claims[name], str) or _HEX64.fullmatch(claims[name]) is None:
             raise ResearchControlError("operator consent digest invalid")
     if (type(claims["schema_version"]) is not int or claims["schema_version"] != _VERSION
@@ -309,28 +311,28 @@ def inspect_consent_reservation(orchestrator, task_id):
         index = _load_index(root)
     except (ResearchControlError, OSError, ValueError, KeyError, TypeError):
         return {"task_id": task_id, "status": _RECONCILE,
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
     gid = index["by_task"].get(task_id)
     if gid is None:
         return {"task_id": task_id, "status": "NOT_RESERVED",
-                "permission_to_dispatch": False}
+                "permission_to_dispatch": False,}
     return {"task_id": task_id, "grant_id": gid, "status": _RESERVED,
-            "permission_to_dispatch": False}
+            "permission_to_dispatch": False,}
 
 
 def reserve_consent_for_audit(orchestrator, task_id, model_config,
                               governance_policy, receipt, trust_policy, *,
-                              now=None):
+                              now=None,):
     """Durable one-shot audit reservation. NOT production grant consumption."""
     checked = verify_external_consent(
         orchestrator, task_id, model_config, governance_policy,
-        receipt, trust_policy, now=now)
+        receipt, trust_policy, now=now,)
     root, index_path, record_path = _paths(orchestrator, task_id)
     try:
         with SingleWriterLock(root / "reservation.lock"):
             checked = verify_external_consent(
                 orchestrator, task_id, model_config, governance_policy,
-                receipt, trust_policy, now=now)
+                receipt, trust_policy, now=now,)
             _require_safe_root(orchestrator)
             index = _load_index(root)
             gid = checked["grant_id"]

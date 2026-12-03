@@ -6,10 +6,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.release.gate import inspect_production_release_gate
-from alpha_research.orchestration.evidence.platform_read import record_platform_read_evidence
-from alpha_research.orchestration.evidence.scope_binding import inspect_platform_read_scope_binding
+from alpha_research.orchestration.evidence.platform_read import (record_platform_read_evidence,
+)
+from alpha_research.orchestration.evidence.scope_binding import (inspect_platform_read_scope_binding,
+)
 
 _POLICY = {"max_calls": 1, "max_reported_tokens": 1000, "failover": "manual"}
 
@@ -19,20 +21,20 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.runner = MainOrchestrator(self.root)
+        self.runner = ControlTaskService(self.root)
         self.super = self.runner.create(
             "super", {"objective": "offline release audit",
-                      "region": "USA", "delay": 1, "universe": "TOP3000"})
+                      "region": "USA", "delay": 1, "universe": "TOP3000",},)
 
     def test_super_release_is_blocked_even_with_valid_local_evidence(self):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
-                    side_effect=AssertionError("release cannot connect to BRAIN")),
+                    side_effect=AssertionError("release cannot connect to BRAIN"),),
               patch("alpha_research.application.model_factory.build_model_runtime",
-                    side_effect=AssertionError("release cannot call paid models"))):
+                    side_effect=AssertionError("release cannot call paid models"),),):
             report = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
-                config_source="builtin_offline_defaults")
+                config_source="builtin_offline_defaults",)
         self.assertIn(report["status"], {"PRODUCTION_BLOCKED", "RECONCILIATION_BLOCKED"})
         self.assertIn("EXTERNAL_OPERATOR_CONSENT_ISSUER_NOT_PROVISIONED",
                       report["blockers"])
@@ -55,17 +57,17 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertIn("simulation_dispatch", report["components"])
         self.assertIn("simulation_recovery", report["components"])
         self.assertEqual(before, sorted(str(x) for x in self.root.rglob("*")),
-                         "release inspection must not write even a lock")
+                         "release inspection must not write even a lock",)
 
     def test_p4_12_unstaged_fresh_super_is_preparation_not_reconciliation(self):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
-                    side_effect=AssertionError("recovery inspection cannot contact BRAIN")),
+                    side_effect=AssertionError("recovery inspection cannot contact BRAIN"),),
               patch("alpha_research.application.model_factory.build_model_runtime",
-                    side_effect=AssertionError("recovery inspection cannot call a model"))):
+                    side_effect=AssertionError("recovery inspection cannot call a model"),),):
             report = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
-                config_source="builtin_offline_defaults")
+                config_source="builtin_offline_defaults",)
         recovery = report["components"]["simulation_recovery"]
         self.assertEqual(recovery["status"], "AWAITING_OFFLINE_STAGING")
         self.assertEqual(recovery["facts"]["intent_status"], "NOT_CREATED")
@@ -83,7 +85,8 @@ class ReleaseGateOfflineTests(unittest.TestCase):
                 (self.super["task_id"] + ".intent.json"))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"status":"POSTING"}', encoding="utf-8")
-        from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
+        from alpha_research.orchestration.recovery.simulation import (inspect_simulation_recovery_evidence,
+        )
         report = inspect_simulation_recovery_evidence(
             self.runner, self.super["task_id"], _POLICY)
         self.assertEqual(report["status"], "RECONCILIATION_REQUIRED")
@@ -92,7 +95,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertFalse(report["permission_to_dispatch"])
         release = inspect_production_release_gate(
             self.runner, self.super["task_id"], {}, _POLICY,
-            config_source="builtin_offline_defaults")
+            config_source="builtin_offline_defaults",)
         self.assertEqual(release["status"], "RECONCILIATION_BLOCKED")
         self.assertFalse(release["production_authorized"])
 
@@ -101,7 +104,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
             "regular", {"objective": "offline", "region": "USA", "delay": 1})
         report = inspect_production_release_gate(
             self.runner, regular["task_id"], {}, _POLICY,
-            config_source="builtin_offline_defaults")
+            config_source="builtin_offline_defaults",)
         self.assertIn("REGULAR_ALPHA_WRITE_PATH_NOT_PRODUCTION_ADMITTED",
                       report["blockers"])
         self.assertNotIn("simulation_dispatch", report["components"])
@@ -127,13 +130,13 @@ class ReleaseGateOfflineTests(unittest.TestCase):
             self.root, self._local_probe())
         before = sorted(str(p) for p in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
-                    side_effect=AssertionError("audit must not open BRAIN")),
+                    side_effect=AssertionError("audit must not open BRAIN"),),
               patch("alpha_research.application.model_factory.build_model_runtime",
-                    side_effect=AssertionError("audit must not invoke model"))):
+                    side_effect=AssertionError("audit must not invoke model"),),):
             result = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
                 config_source="user_config",
-                platform_read_evidence_id=record["record_id"])
+                platform_read_evidence_id=record["record_id"],)
         local = result["components"]["local_platform_read_observation"]
         self.assertEqual(local["status"], "LOCAL_SCOPE_MATCH_UNATTESTED")
         self.assertEqual(local["dataset_count"], 286)
@@ -148,7 +151,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertIn("LIVE_SINGLE_USE_GRANT_CONSUMER_NOT_IMPLEMENTED",
                       result["blockers"])
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")),
-                         "binding audit must never mutate files or create locks")
+                         "binding audit must never mutate files or create locks",)
 
     def test_p4_10_mismatched_or_bad_read_record_fails_closed(self):
         mismatch = record_platform_read_evidence(
@@ -180,12 +183,12 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         now = datetime.fromisoformat(evidence["recorded_at"])
         stale = inspect_platform_read_scope_binding(
             self.runner, self.super["task_id"], evidence["record_id"],
-            now=now + timedelta(hours=25))
+            now=now + timedelta(hours=25),)
         self.assertEqual(stale["status"], "LOCAL_EVIDENCE_STALE_OR_INVALID_TIME")
         self.assertFalse(stale["permission_to_dispatch"])
         future = inspect_platform_read_scope_binding(
             self.runner, self.super["task_id"], evidence["record_id"],
-            now=now - timedelta(minutes=1))
+            now=now - timedelta(minutes=1),)
         self.assertEqual(future["status"], "LOCAL_EVIDENCE_STALE_OR_INVALID_TIME")
 
     def test_p4_10_tamper_detected_across_scope_binding_and_release(self):
@@ -199,19 +202,19 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         audit = inspect_production_release_gate(
             self.runner, self.super["task_id"], {}, _POLICY,
             config_source="user_config",
-            platform_read_evidence_id=evidence["record_id"])
+            platform_read_evidence_id=evidence["record_id"],)
         local = audit["components"]["local_platform_read_observation"]
         self.assertEqual(local["status"], "EVIDENCE_MISSING_OR_CHANGED")
         self.assertIn(
             "LOCAL_PLATFORM_SCOPE_EVIDENCE_EVIDENCE_MISSING_OR_CHANGED",
-            audit["blockers"])
+            audit["blockers"],)
         self.assertFalse(audit["production_authorized"])
 
     def test_release_gate_redacts_private_configuration(self):
         marker = "must-not-appear-authorization-secret"
         report = inspect_production_release_gate(
             self.runner, self.super["task_id"], {"api_key": marker},
-            _POLICY, config_source="user_config")
+            _POLICY, config_source="user_config",)
         self.assertNotIn(marker, json.dumps(report))
         self.assertFalse(report["production_authorized"])
 

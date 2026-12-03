@@ -25,7 +25,7 @@ from alpha_research.integrations.brain.runtime.settings import SimulationSetting
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.state.store import atomic_write_json
-from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
 
@@ -512,7 +512,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         adapter = MockWorkflowAdapter(
             Path(self.tmp.name).parent, self.config, self.gateway, agent
         )
-        runner = MainOrchestrator(Path(self.tmp.name).parent, adapter=adapter)
+        runner = ControlTaskService(Path(self.tmp.name).parent, adapter=adapter)
         task = runner.create(
             "regular",
             {
