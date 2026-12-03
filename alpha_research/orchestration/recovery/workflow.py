@@ -167,9 +167,8 @@ class RecoveryExecutionMixin:
             else:
                 recover_fn = self._simulation_recover
                 if recover_fn is None:
-                    from alpha_research.simulation.intent import recover_simulation_intent
-                    recover_fn = recover_simulation_intent
-                result = recover_fn(gateway, self.state_root, resolved, config=config)
+                    raise RecoveryError("workflow receipt recovery service was not composed")
+                result = recover_fn(resolved)
             if not isinstance(result, dict):
                 raise RecoveryError("workflow recovery returned a non-object result")
             if workflow in {"super", "optimization"}:

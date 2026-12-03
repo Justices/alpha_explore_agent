@@ -1,3 +1,5 @@
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.application.workflow_composition import build_workflow_recovery
 import hashlib
 import json
 import sys
@@ -11,9 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
-from alpha_research.simulation.intent import (
-    create_simulation_intent, recover_simulation_intent, transition_simulation_intent,
-)
+
 
 
 class ReadBackGateway:
@@ -49,14 +49,10 @@ class TestSimulationIntent(unittest.TestCase):
         self.temp.cleanup()
 
     def create(self):
-        return create_simulation_intent(
-            self.path, workflow="super", run_id="run-1", batch_id="batch-1",
-            request={"selection": "rank(x)", "combo": "rank(y)"},
-            settings={"region": "GLB", "delay": 1},
-        )
+        return IntentRepository(Path(self.path).resolve().parent).create(self.path, workflow="super", run_id="run-1", batch_id="batch-1", request={"selection": "rank(x)", "combo": "rank(y)"}, settings={"region": "GLB", "delay": 1})
 
     def test_intent_is_persisted_before_post(self):
-        record = self.create()
+        record = self.create().snapshot
         self.assertEqual(record["status"], "PREPARED")
         saved = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(saved["request_sha256"], record["request_sha256"])
@@ -65,29 +61,20 @@ class TestSimulationIntent(unittest.TestCase):
     def test_state_machine_requires_ordered_transitions(self):
         self.create()
         with self.assertRaisesRegex(ValueError, "state mismatch"):
-            transition_simulation_intent(
-                self.path, expected_status="RESPONSE_RECEIVED", status="READ_BACK",
-                receipt_ref="receipt.json")
-        transition_simulation_intent(
-            self.path, expected_status="PREPARED", status="POSTING")
-        transition_simulation_intent(
-            self.path, expected_status="POSTING", status="RESPONSE_RECEIVED")
-        transition_simulation_intent(
-            self.path, expected_status="RESPONSE_RECEIVED", status="READ_BACK",
-            receipt_ref="receipt.json")
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="RESPONSE_RECEIVED", status="READ_BACK", receipt_ref="receipt.json")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="POSTING", status="RESPONSE_RECEIVED")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="RESPONSE_RECEIVED", status="READ_BACK", receipt_ref="receipt.json")
         saved = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(saved["status"], "READ_BACK")
         self.assertEqual(saved["receipt_ref"], "receipt.json")
 
     def test_uncertain_outcome_is_terminal_and_cannot_be_reposted(self):
         self.create()
-        transition_simulation_intent(
-            self.path, expected_status="PREPARED", status="POSTING")
-        transition_simulation_intent(
-            self.path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
         with self.assertRaisesRegex(ValueError, "invalid simulation intent transition"):
-            transition_simulation_intent(
-                self.path, expected_status="OUTCOME_UNKNOWN", status="POSTING")
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="POSTING")
 
     def test_read_back_recovery_finishes_candidate_lifecycle_without_reposting(self):
         root = Path(self.temp.name)
@@ -122,23 +109,15 @@ class TestSimulationIntent(unittest.TestCase):
             result, ensure_ascii=False, sort_keys=True, default=str
         ).encode("utf-8")).hexdigest()
         intent_path = platform_dir / "intent.json"
-        create_simulation_intent(
-            intent_path, workflow="super", run_id=run_id, batch_id=batch_id,
-            request={"selection": "rank(x)", "combo": "rank(y)"},
-            settings={"region": "GLB", "delay": 1})
-        transition_simulation_intent(intent_path, expected_status="PREPARED", status="POSTING")
-        transition_simulation_intent(
-            intent_path, expected_status="POSTING", status="RESPONSE_RECEIVED",
-            response_sha256=digest, response_ref=str(response_path))
-        transition_simulation_intent(
-            intent_path, expected_status="RESPONSE_RECEIVED", status="READ_BACK",
-            receipt_ref=str(receipt_path), response_sha256=digest,
-            response_ref=str(response_path))
+        IntentRepository(Path(intent_path).resolve().parent).create(intent_path, workflow="super", run_id=run_id, batch_id=batch_id, request={"selection": "rank(x)", "combo": "rank(y)"}, settings={"region": "GLB", "delay": 1})
+        IntentRepository(Path(intent_path).resolve().parent).transition(intent_path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(intent_path).resolve().parent).transition(intent_path, expected_status="POSTING", status="RESPONSE_RECEIVED", response_sha256=digest, response_ref=str(response_path))
+        IntentRepository(Path(intent_path).resolve().parent).transition(intent_path, expected_status="RESPONSE_RECEIVED", status="READ_BACK", receipt_ref=str(receipt_path), response_sha256=digest, response_ref=str(response_path))
         gateway = ReadBackGateway(details, DEFAULT_CONFIG["gate"]["self_corr_max"])
-        first = recover_simulation_intent(gateway, root, intent_path, config=DEFAULT_CONFIG)
+        first = build_workflow_recovery(gateway, root, config=DEFAULT_CONFIG).recover(intent_path)
         history = store.root / "evaluation_history" / "candidate" / first["candidate_id"]
         history_before = sorted(history.glob("*.json")) if history.exists() else []
-        second = recover_simulation_intent(gateway, root, intent_path, config=DEFAULT_CONFIG)
+        second = build_workflow_recovery(gateway, root, config=DEFAULT_CONFIG).recover(intent_path)
         self.assertEqual(first["status"], "candidate_evaluated")
         self.assertEqual(second["candidate_id"], first["candidate_id"])
         self.assertEqual(store.get("super_run", run_id)["status"], "candidate_evaluated")
@@ -203,22 +182,13 @@ class TestSimulationIntent(unittest.TestCase):
         digest = hashlib.sha256(json.dumps(
             result, ensure_ascii=False, sort_keys=True, default=str
         ).encode("utf-8")).hexdigest()
-        create_simulation_intent(
-            intent_path, workflow="optimization", run_id=run_id, batch_id=batch_id,
-            request={"regular": "rank(candidate_field)"},
-            settings={"region": "GLB", "delay": 1})
-        transition_simulation_intent(intent_path, expected_status="PREPARED", status="POSTING")
-        transition_simulation_intent(
-            intent_path, expected_status="POSTING", status="RESPONSE_RECEIVED",
-            response_sha256=digest, response_ref=str(response_path))
-        transition_simulation_intent(
-            intent_path, expected_status="RESPONSE_RECEIVED", status="READ_BACK",
-            receipt_ref=str(receipt_path), response_sha256=digest,
-            response_ref=str(response_path))
+        IntentRepository(Path(intent_path).resolve().parent).create(intent_path, workflow="optimization", run_id=run_id, batch_id=batch_id, request={"regular": "rank(candidate_field)"}, settings={"region": "GLB", "delay": 1})
+        IntentRepository(Path(intent_path).resolve().parent).transition(intent_path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(intent_path).resolve().parent).transition(intent_path, expected_status="POSTING", status="RESPONSE_RECEIVED", response_sha256=digest, response_ref=str(response_path))
+        IntentRepository(Path(intent_path).resolve().parent).transition(intent_path, expected_status="RESPONSE_RECEIVED", status="READ_BACK", receipt_ref=str(receipt_path), response_sha256=digest, response_ref=str(response_path))
         gateway = ReadBackGateway(
             details, DEFAULT_CONFIG["gate"]["self_corr_max"], source_details=source_details)
-        recovered = recover_simulation_intent(
-            gateway, root, intent_path, config=DEFAULT_CONFIG)
+        recovered = build_workflow_recovery(gateway, root, config=DEFAULT_CONFIG).recover(intent_path)
         self.assertEqual(recovered["status"], "candidate_evaluated")
         self.assertEqual(store.get("candidate_branch", branch_id)["status"],
                          "candidate_evaluated")

@@ -1,3 +1,4 @@
+from alpha_research.simulation.repository import IntentRepository
 """Offline recovery gate tests. No provider or BRAIN endpoint is reachable."""
 import tempfile
 import unittest
@@ -12,9 +13,7 @@ from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.authorization.identity import persist_execution_identity
 from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 from alpha_research.orchestration.recovery.preflight import inspect_task_recovery_preflight
-from alpha_research.simulation.intent import (
-    create_simulation_intent, transition_simulation_intent,
-)
+
 
 POLICY = {"max_calls": 5, "max_reported_tokens": 3000, "failover": "manual"}
 
@@ -34,13 +33,9 @@ class InterruptedOfflineDomain:
             context["bind_research_identity"]("super:" + "a" * 32)
             if self.bind_intent:
                 target = self.root / "state" / "research_v1_1" / "test_intent.json"
-                create_simulation_intent(
-                    target, workflow="super", run_id="a"*32, batch_id="test-batch",
-                    request={"selection": "synthetic", "combo": "synthetic"},
-                    settings={"region": "CHN"})
+                IntentRepository(Path(target).resolve().parent).create(target, workflow="super", run_id="a"*32, batch_id="test-batch", request={"selection": "synthetic", "combo": "synthetic"}, settings={"region": "CHN"})
                 if self.intent_status == "POSTING":
-                    transition_simulation_intent(
-                        target, expected_status="PREPARED", status="POSTING")
+                    IntentRepository(Path(target).resolve().parent).transition(target, expected_status="PREPARED", status="POSTING")
                 context["bind_recovery_target"]("simulation_intent", target)
             raise RuntimeError("synthetic interrupted operation")
         return {"done": True}

@@ -1,3 +1,4 @@
+from alpha_research.simulation.repository import IntentRepository
 """Offline P4.5 Simulation scope and atomic intent regression tests."""
 import hashlib
 import hmac
@@ -14,9 +15,7 @@ from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.authorization.scope import CONTEXT
 from alpha_research.orchestration.authorization.scope import VERIFY_KEY_ENV
 from alpha_research.orchestration.authorization.scope import inspect_simulation_scope
-from alpha_research.simulation.intent import (
-    create_simulation_intent, transition_simulation_intent,
-)
+
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 
@@ -123,11 +122,7 @@ class AtomicSimulationIntentTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "simulation.json"
 
     def create(self):
-        return create_simulation_intent(
-            self.path, workflow="super",
-            run_id="a" * 32, batch_id="batch_one",
-            request={"selection": "rank(x)"},
-            settings={"region": "USA", "delay": 1})
+        return IntentRepository(Path(self.path).resolve().parent).create(self.path, workflow="super", run_id="a" * 32, batch_id="batch_one", request={"selection": "rank(x)"}, settings={"region": "USA", "delay": 1})
 
     def test_duplicate_intents_compete_under_single_writer_lock(self):
         def attempt(_):
@@ -145,8 +140,7 @@ class AtomicSimulationIntentTests(unittest.TestCase):
         self.create()
         def attempt(_):
             try:
-                transition_simulation_intent(
-                    self.path, expected_status="PREPARED", status="POSTING")
+                IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="PREPARED", status="POSTING")
                 return "POSTING"
             except ValueError:
                 return "BLOCKED"
@@ -157,54 +151,36 @@ class AtomicSimulationIntentTests(unittest.TestCase):
 
     def test_unknown_outcome_requires_verified_local_response(self):
         self.create()
-        transition_simulation_intent(self.path, expected_status="PREPARED",
-                                     status="POSTING")
-        transition_simulation_intent(self.path, expected_status="POSTING",
-                                     status="OUTCOME_UNKNOWN")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
         response_path = self.path.with_name("recovered.json")
         response = {"results": [{"alpha_id": "OFFLINE"}]}
         response_path.write_text(json.dumps(response), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "verified response"):
-            transition_simulation_intent(
-                self.path, expected_status="OUTCOME_UNKNOWN",
-                status="RESPONSE_RECEIVED")
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED")
         with self.assertRaisesRegex(ValueError, "fingerprint changed"):
-            transition_simulation_intent(
-                self.path, expected_status="OUTCOME_UNKNOWN",
-                status="RESPONSE_RECEIVED", response_ref=str(response_path),
-                response_sha256="f" * 64)
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(response_path), response_sha256="f" * 64)
         digest = hashlib.sha256(json.dumps(
             response, ensure_ascii=False, sort_keys=True,
             default=str).encode("utf-8")).hexdigest()
-        transition_simulation_intent(
-            self.path, expected_status="OUTCOME_UNKNOWN",
-            status="RESPONSE_RECEIVED", response_ref=str(response_path),
-            response_sha256=digest)
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(response_path), response_sha256=digest)
         self.assertEqual(json.loads(self.path.read_text())["status"],
                          "RESPONSE_RECEIVED")
 
     def test_unknown_outcome_rejects_external_response_path(self):
         self.create()
-        transition_simulation_intent(self.path, expected_status="PREPARED",
-                                     status="POSTING")
-        transition_simulation_intent(self.path, expected_status="POSTING",
-                                     status="OUTCOME_UNKNOWN")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
         external = Path(self.temp.name).parent / "external_recovery.json"
         with self.assertRaisesRegex(ValueError, "next to Intent"):
-            transition_simulation_intent(
-                self.path, expected_status="OUTCOME_UNKNOWN",
-                status="RESPONSE_RECEIVED", response_ref=str(external),
-                response_sha256="f" * 64)
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="RESPONSE_RECEIVED", response_ref=str(external), response_sha256="f" * 64)
 
     def test_unknown_outcome_cannot_return_to_posting(self):
         self.create()
-        transition_simulation_intent(self.path, expected_status="PREPARED",
-                                     status="POSTING")
-        transition_simulation_intent(self.path, expected_status="POSTING",
-                                     status="OUTCOME_UNKNOWN")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
         with self.assertRaises(ValueError):
-            transition_simulation_intent(
-                self.path, expected_status="OUTCOME_UNKNOWN", status="POSTING")
+            IntentRepository(Path(self.path).resolve().parent).transition(self.path, expected_status="OUTCOME_UNKNOWN", status="POSTING")
 
 
 if __name__ == "__main__":

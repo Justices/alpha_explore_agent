@@ -823,3 +823,5 @@ Agent/Session、模型调用旁路元数据、共享模拟协调与 Intent 聚�
 第五组完成模型 Provider 边界：RoleRouter 仅接受组合根注入的 Provider 工厂；CLI/OpenAI/Antigravity/Mock 各自拥有传输实现，每次调用返回不可变 ProviderRequest/ProviderResponse/ProviderReceipt，错误携带本次回执，删除 ConfiguredModelClient 与 InvocationMetadata。实际模型不可读时保持未知；角色与 backend 快照通过 JSON 值隔离。既有调用者和并发/账本夹具静态迁移，1252 个测试用例与 84 个 CLI 声明数量不变，未执行测试。ModelInvocationService/ResearchReasoner 的身份生命周期已在第六组落实。
 
 第六组落实 ModelInvocationService 与 ResearchReasoner：调用方通过 DecisionIdentity/DecisionRequest 显式传入研究和批次，返回 DecisionResult 的 call_id；删除 begin_session/bind_batch、Recorder 当前身份和 journal 的进程内 session_calls。模型会话是 research_id 的稳定命名空间，研究执行会话的 Agent 所有权仍待后续迁移。组合根注入 journal/预算账本，Reasoner 只负责知识增强与证据关联；Regular/Super/Optimization、保存响应恢复、离线模型夹具均已迁移接口。Regular 的活动批次由 BatchRunner 自己记录，准备阶段通过显式批次创建通知登记恢复路径。
+
+第七组首先收拢原生工作流回测：SimulationIntent 持有当前 schema、请求摘要与状态转换，IntentRepository 执行工作区约束、写入锁和比较转换；SimulationCoordinator 统一 Super/Optimization 的写前意图、唯一提交、响应保存、读回身份/摘要核验和未知结果处理。工作流继续拥有 Candidate/分支记录，恢复转入注入记录库与审核服务的 WorkflowRecoveryService，simulation 不再反向依赖领域工作流或资格服务。Regular/诊断的意图格式和异步收集仍在本组后续迁移中。复核修正同时保证 saved-call 使用原始模型 session，平台 run 每批独立生成并从保存证据恢复。

@@ -2,7 +2,7 @@
 
 The Campaign caller owns the writer lock and per-Dataset scheduling.
 This module NEVER automatically repeats an optimization after an intent exists.
-It must call recover_simulation_intent on the existing intent instead.
+It must recover the existing intent through its injected recovery service.
 """
 
 from alpha_research.agents.decisions import DecisionIdentity

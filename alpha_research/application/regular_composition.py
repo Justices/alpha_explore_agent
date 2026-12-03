@@ -3,7 +3,7 @@
 from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
 from alpha_research.application.workflow_composition import build_optimization_workflow
-from alpha_research.simulation.intent import recover_simulation_intent
+from alpha_research.application.workflow_composition import build_workflow_recovery
 from alpha_research.workflows.regular.contracts import platform_settings
 from pathlib import Path
 from alpha_research.simulation.cache import BacktestCache, BacktestCacheError
@@ -193,12 +193,8 @@ def build_regular_batch_runner(
         execute_optimization=build_optimization_workflow(
             gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag
         ).execute,
-        recover_optimization=partial(
-            recover_simulation_intent,
-            gateway,
-            runs_root.resolve().parent,
-            config=config,
-        ),
+        recover_optimization=build_workflow_recovery(
+            gateway, runs_root.resolve().parent, config=config).recover,
     )
     return RegularBatchRunner(
         dataset_reviews=dataset_reviews,

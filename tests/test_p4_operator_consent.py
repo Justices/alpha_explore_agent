@@ -1,3 +1,4 @@
+from alpha_research.simulation.repository import IntentRepository
 """P4.7.2 consent signature and crash-safe audit reservation: offline only."""
 import base64
 import copy
@@ -562,13 +563,12 @@ class ExternalConsentTests(unittest.TestCase):
                          "recovery audit must not create or repair files")
 
     def test_p4_7_4_posting_and_unknown_are_never_resubmitted(self):
-        from alpha_research.simulation.intent import transition_simulation_intent
+
         from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
         intent = (self.root / "state" / "research_v1_1" /
                   "simulation_attempt_admission" / "intents" /
                   (self.task["task_id"] + ".intent.json"))
-        transition_simulation_intent(
-            intent, expected_status="PREPARED", status="POSTING")
+        IntentRepository(Path(intent).resolve().parent).transition(intent, expected_status="PREPARED", status="POSTING")
         for status in ("POSTING", "OUTCOME_UNKNOWN"):
             with self.subTest(status=status), patch(
                 "alpha_research.integrations.brain.gateway.Gateway",
@@ -582,8 +582,7 @@ class ExternalConsentTests(unittest.TestCase):
             self.assertFalse(result["automatic_retry_allowed"])
             self.assertFalse(result["brain_invoked"])
             if status == "POSTING":
-                transition_simulation_intent(
-                    intent, expected_status="POSTING", status="OUTCOME_UNKNOWN")
+                IntentRepository(Path(intent).resolve().parent).transition(intent, expected_status="POSTING", status="OUTCOME_UNKNOWN")
 
     def test_p4_7_4_corrupt_intent_is_never_treated_as_postable(self):
         from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence

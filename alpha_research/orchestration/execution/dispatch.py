@@ -1,3 +1,4 @@
+from alpha_research.application.workflow_composition import build_workflow_recovery
 """CLI-facing routing for V1.1 workflows.
 
 The CLI owns authentication and locking. Each workflow package owns research
@@ -63,7 +64,7 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
         if model is not None and not getattr(model, "is_offline_mock", False):
             raise ValueError("live model forbidden in offline mock workspace")
     if command == "recover-research":
-        return RecoveryCoordinator(root).recover(args.intent_path, gateway=gateway, config=cfg)
+        return RecoveryCoordinator(root, simulation_recover=build_workflow_recovery(gateway, root, cfg).recover).recover(args.intent_path, gateway=gateway, config=cfg)
     if command in {"plan-optimization", "run-optimization"}:
         region = _constraint(args.region, (cfg.get("scope") or {}).get("region"),
                              "Region")

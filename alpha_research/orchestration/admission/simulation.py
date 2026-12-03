@@ -1,3 +1,4 @@
+from alpha_research.simulation.repository import IntentRepository
 """P4.7 crash-conservative Simulation attempt staging (NO dispatch grant).
 
 An externally signed scoped receipt can be verified and its identity staged
@@ -17,7 +18,7 @@ from pathlib import Path
 from alpha_research.errors import ResearchControlError
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.orchestration.authorization.scope import inspect_simulation_scope
-from alpha_research.simulation.intent import create_simulation_intent
+
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
@@ -256,11 +257,7 @@ def stage_simulation_attempt(orchestrator, task_id, model_config,
             index["by_task"][task_id] = checked["authorization_id"]
             atomic_write_json(journal_path.parent / "authorization_index.json", index)
             atomic_write_json(journal_path, record)
-            create_simulation_intent(
-                intent_path, workflow=checked["workflow"],
-                run_id=plan["run_id"], batch_id=plan["batch_id"],
-                request=plan["request"], settings=plan["settings"],
-                metadata={"task_id": task_id,
+            IntentRepository(Path(intent_path).resolve().parent).create(intent_path, workflow=checked["workflow"], run_id=plan["run_id"], batch_id=plan["batch_id"], request=plan["request"], settings=plan["settings"], metadata={"task_id": task_id,
                           "authorization_id": checked["authorization_id"],
                           "research_id": checked["research_id"],
                           "dispatch_authorized": False})

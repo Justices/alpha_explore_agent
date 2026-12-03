@@ -1,3 +1,4 @@
+from alpha_research.simulation.repository import IntentRepository
 """Offline tests for the unified fail-closed recovery coordinator."""
 
 import json
@@ -20,10 +21,7 @@ from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryS
 from alpha_research.application.regular_composition import build_regular_workflow
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
-from alpha_research.simulation.intent import (
-    create_simulation_intent,
-    transition_simulation_intent,
-)
+
 
 
 class FakeAgent:
@@ -491,22 +489,11 @@ class RecoveryCoordinatorTests(unittest.TestCase):
     def _simulation_intent(self, workflow="super", status="POSTING"):
         path = self.root / "state" / "research_v1_1" / workflow / "intent.json"
         path.parent.mkdir(parents=True)
-        create_simulation_intent(
-            path,
-            workflow=workflow,
-            run_id="run-1",
-            batch_id="batch-1",
-            request=(
-                {"selection": "rank(x)", "combo": "rank(y)"}
+        IntentRepository(Path(path).resolve().parent).create(path, workflow=workflow, run_id="run-1", batch_id="batch-1", request={"selection": "rank(x)", "combo": "rank(y)"}
                 if workflow == "super"
-                else {"regular": "rank(x)"}
-            ),
-            settings={"region": "GLB", "delay": 1},
-        )
+                else {"regular": "rank(x)"}, settings={"region": "GLB", "delay": 1})
         if status == "POSTING":
-            transition_simulation_intent(
-                path, expected_status="PREPARED", status="POSTING"
-            )
+            IntentRepository(Path(path).resolve().parent).transition(path, expected_status="PREPARED", status="POSTING")
         return path
 
     def test_regular_recovery_is_journaled_and_idempotent(self):
@@ -545,8 +532,8 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 path = self._simulation_intent(workflow)
                 calls = []
 
-                def recover_fn(gateway, state_root, intent_path, config=None):
-                    calls.append((gateway, state_root, intent_path, config))
+                def recover_fn(intent_path):
+                    calls.append(intent_path)
                     return {"status": "candidate_evaluated", "workflow": workflow}
 
                 coordinator = RecoveryCoordinator(
@@ -652,7 +639,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
 
                 calls = []
 
-                def recover_fn(gateway, state_root, intent_path, config=None):
+                def recover_fn(intent_path):
                     calls.append(str(intent_path))
                     return {
                         "candidate_id": "candidate-1",

@@ -1,3 +1,4 @@
+from alpha_research.application.workflow_composition import build_workflow_recovery
 """Route an admitted command through its existing execution resources."""
 import json
 
@@ -30,13 +31,13 @@ class ResearchCommandExecutor:
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == "recover-workflow":
-            result = RecoveryCoordinator(root).recover(
+            result = RecoveryCoordinator(root, simulation_recover=build_workflow_recovery(gateway, root, cfg).recover).recover(
                 args.target, gateway=gateway, agent=agent, config=cfg,
                 expected_workflow=args.workflow)
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == "recover-task":
-            result = RecoveryCoordinator(root).recover_task(
+            result = RecoveryCoordinator(root, simulation_recover=build_workflow_recovery(gateway, root, cfg).recover).recover_task(
                 MainOrchestrator(root), args.task_id, gateway=gateway,
                 agent=agent, config=cfg, expected_workflow=args.workflow)
             print(json.dumps(result, ensure_ascii=False))
@@ -67,7 +68,7 @@ class ResearchCommandExecutor:
                                     diagnosis_id=args.diagnosis_id, remedy_id=args.remedy_id,
                                     allow_remedy_round_overrun=args.allow_remedy_round_overrun)
         else:
-            result = RecoveryCoordinator(root).recover(
+            result = RecoveryCoordinator(root, simulation_recover=build_workflow_recovery(gateway, root, cfg).recover).recover(
                 args.batch_dir, gateway=gateway, agent=agent, config=cfg)
         if args.command == "run":
             print(json.dumps(result, ensure_ascii=False))

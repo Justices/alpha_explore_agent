@@ -1,0 +1,170 @@
+"""One write-ahead submission and receipt boundary for research workflows."""
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+
+from alpha_research.simulation.intent import valid_single_readback
+from alpha_research.state.store import atomic_write_json
+
+
+class SimulationStopped(RuntimeError):
+    """Local stop was observed before this submission entered POSTING."""
+
+
+class SimulationReadbackError(ValueError):
+    """The platform response does not prove a complete simulation result."""
+
+
+@dataclass(frozen=True)
+class SimulationResponse:
+    result_json: str
+    response_ref: Path
+    response_sha256: str
+
+    @property
+    def result(self):
+        return json.loads(self.result_json)
+
+
+@dataclass(frozen=True)
+class SimulationReadback:
+    rows_json: str
+    receipt_ref: Path
+
+    @property
+    def rows(self):
+        return json.loads(self.rows_json)
+
+
+class SimulationCoordinator:
+    def __init__(self, *, gateway, intents, stop_token=None):
+        self.gateway = gateway
+        self.intents = intents
+        self.stop_token = stop_token
+
+    def prepare(self, path, **evidence):
+        return self.intents.create(path, **evidence)
+
+    def submit(self, path, *, response_path, deferred=False):
+        """A persisted request is the only source of transport arguments."""
+        intent = self.intents.load(path)
+        record = intent.snapshot
+        if intent.status not in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
+            raise ValueError("simulation intent is not proven unsubmitted")
+        if self.stop_token is not None and self.stop_token.exists():
+            if intent.status == "PREPARED":
+                self.intents.transition(
+                    path, expected_status="PREPARED", status="STOPPED_BEFORE_SUBMISSION"
+                )
+            raise SimulationStopped("stop flag is set; no new simulation posted")
+        request = record["request"]
+        native = "selection" in request
+        if native and deferred:
+            raise ValueError(
+                "native Super submissions do not use the Regular expression queue"
+            )
+        command = (
+            "simulate_super"
+            if native
+            else "enqueue_regular_batch"
+            if deferred
+            else "simulate_batch"
+        )
+        # Resolve output ownership before declaring that a POST may occur.
+        response_path = self.intents.resolve(response_path)
+        if response_path.parent != self.intents.resolve(path).parent:
+            raise ValueError("simulation response must be next to its intent")
+        self.intents.transition(path, expected_status=intent.status, status="POSTING")
+        try:
+            result = self.gateway.call(
+                command,
+                batch_id=record["batch_id"],
+                settings=record["settings"],
+                **request,
+            )
+            raw = json.dumps(result, ensure_ascii=False, sort_keys=True, default=str)
+            digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+            atomic_write_json(response_path, result)
+            if not deferred:
+                self.intents.transition(
+                    path,
+                    expected_status="POSTING",
+                    status="RESPONSE_RECEIVED",
+                    response_ref=str(response_path),
+                    response_sha256=digest,
+                )
+            return SimulationResponse(raw, response_path, digest)
+        except BaseException as exc:
+            try:
+                current = self.intents.load(path)
+                if current.status == "POSTING":
+                    self.intents.transition(
+                        path, expected_status="POSTING", status="OUTCOME_UNKNOWN"
+                    )
+            except Exception as checkpoint_error:
+                exc.add_note(
+                    "submission remains unresolved: " + type(checkpoint_error).__name__
+                )
+            raise
+
+    def accept_readback(
+        self, path, response, *, receipt_path, expected_count=1, source_alpha_id=None
+    ):
+        record = self.intents.load(path).snapshot
+        if (
+            not isinstance(response, SimulationResponse)
+            or record["status"] != "RESPONSE_RECEIVED"
+            or record.get("response_ref") != str(response.response_ref)
+            or record.get("response_sha256") != response.response_sha256
+        ):
+            raise SimulationReadbackError(
+                "response does not belong to the recorded simulation intent"
+            )
+        persisted = json.loads(
+            self.intents.resolve(response.response_ref).read_text(encoding="utf-8")
+        )
+        persisted_raw = json.dumps(
+            persisted, ensure_ascii=False, sort_keys=True, default=str
+        )
+        if (
+            hashlib.sha256(persisted_raw.encode("utf-8")).hexdigest()
+            != response.response_sha256
+            or persisted_raw != response.result_json
+        ):
+            raise SimulationReadbackError(
+                "recorded simulation response changed before readback"
+            )
+        rows = (
+            response.result.get("results")
+            if isinstance(response.result, dict)
+            else None
+        )
+        valid = (
+            isinstance(rows, list)
+            and len(rows) == expected_count
+            and all(
+                valid_single_readback([row], source_alpha_id=source_alpha_id)
+                for row in rows
+            )
+            and len({row["alpha_id"] for row in rows}) == expected_count
+        )
+        if not valid:
+            self.intents.transition(
+                path, expected_status="RESPONSE_RECEIVED", status="OUTCOME_UNKNOWN"
+            )
+            raise SimulationReadbackError("simulation readback is incomplete")
+        receipt_path = self.intents.resolve(receipt_path)
+        if receipt_path.parent != self.intents.resolve(path).parent:
+            raise ValueError("simulation receipt must be next to its intent")
+        atomic_write_json(receipt_path, rows[0] if expected_count == 1 else rows)
+        self.intents.transition(
+            path,
+            expected_status="RESPONSE_RECEIVED",
+            status="READ_BACK",
+            receipt_ref=str(receipt_path),
+        )
+        return SimulationReadback(
+            json.dumps(rows, ensure_ascii=False, allow_nan=False), receipt_path
+        )
