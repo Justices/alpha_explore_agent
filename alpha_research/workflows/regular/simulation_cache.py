@@ -1,4 +1,5 @@
 """Admit expressions and record completed simulation fingerprints."""
+
 from alpha_research.simulation.cache import BacktestCacheError
 from alpha_research.workflows.regular.errors import ResearchError
 
@@ -9,23 +10,33 @@ class ResearchSimulationCache:
         self.gateway = gateway
         self.batches = batches
 
-    def ensure_uncached(self, expressions, dataset_id, scope, settings,
-                                     batch_dir, *, label):
+    def ensure_uncached(
+        self, expressions, dataset_id, scope, settings, batch_dir, *, label
+    ):
         """Reject repeated expressions and Bloom possible-hits before simulation."""
         seen = set()
         problems = []
         try:
             for expression in expressions:
                 fingerprint = self.backtest_cache.fingerprint(
-                    expression, dataset_id, scope, settings)
+                    expression, dataset_id, scope, settings
+                )
                 if fingerprint in seen:
-                    problems.append({"expression": expression,
-                                     "reason": "duplicate in current batch"})
+                    problems.append(
+                        {
+                            "expression": expression,
+                            "reason": "duplicate in current batch",
+                        }
+                    )
                     continue
                 seen.add(fingerprint)
                 if self.backtest_cache.find(expression, dataset_id, scope, settings):
-                    problems.append({"expression": expression,
-                                     "reason": "Bloom maybe-hit; false positive possible"})
+                    problems.append(
+                        {
+                            "expression": expression,
+                            "reason": "Bloom maybe-hit; false positive possible",
+                        }
+                    )
         except BacktestCacheError as exc:
             reason = f"backtest cache lookup failed before {label}: {exc}"
             try:
@@ -43,8 +54,9 @@ class ResearchSimulationCache:
                 problems.append({"expression": label, "reason": str(exc)})
             else:
                 return
-        summary = "; ".join(f"{item['expression']} ({item['reason']})"
-                             for item in problems)
+        summary = "; ".join(
+            f"{item['expression']} ({item['reason']})" for item in problems
+        )
         reason = f"backtest cache hit before {label}: {summary}"
         try:
             self.batches.void_batch(batch_dir, reason)
@@ -52,21 +64,31 @@ class ResearchSimulationCache:
             raise ResearchError(f"{reason}; draft requires recovery: {exc}") from exc
         raise ResearchError(f"{reason}; draft marked VOID")
 
-
     def record_completed(self, expressions, dataset_id, scope, settings):
-        records = [{"expression": expression, "dataset_id": dataset_id,
-                    "scope": scope, "settings": settings}
-                   for expression in expressions]
+        records = [
+            {
+                "expression": expression,
+                "dataset_id": dataset_id,
+                "scope": scope,
+                "settings": settings,
+            }
+            for expression in expressions
+        ]
         try:
             self.backtest_cache.record_many(records)
         except BacktestCacheError as exc:
-            raise ResearchError(f"completed backtest could not be cached: {exc}") from exc
+            raise ResearchError(
+                f"completed backtest could not be cached: {exc}"
+            ) from exc
 
-
-    def record_probe_batch(self, context, expressions, rows, settings):
-        alpha_ids = [row.get("alpha_id") for row in rows if isinstance(row, dict)
-                     and isinstance(row.get("alpha_id"), str) and row["alpha_id"]]
+    def record_probe_batch(self, dataset_id, scope, expressions, rows, settings):
+        alpha_ids = [
+            row.get("alpha_id")
+            for row in rows
+            if isinstance(row, dict)
+            and isinstance(row.get("alpha_id"), str)
+            and row["alpha_id"]
+        ]
         if len(alpha_ids) != len(expressions) or len(set(alpha_ids)) != len(alpha_ids):
             raise ResearchError("diagnostic children unresolved; do not mark READ_BACK")
-        self.record_completed(
-            expressions, context["dataset_id"], context["scope"], settings)
+        self.record_completed(expressions, dataset_id, scope, settings)

@@ -21,13 +21,7 @@ from alpha_research.workflows.regular.field_catalog import (
 from alpha_research.domain.events import emit_execution_event
 
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class RecoveredDiagnostics:
-    context: dict
-    results: tuple
+from alpha_research.workflows.regular.batch_context import RecoveredDiagnostics
 
 
 class BatchRecoveryService:
@@ -41,7 +35,7 @@ class BatchRecoveryService:
         simulation_cache,
         simulation,
         case_evidence,
-        campaigns,
+        cases,
         completion,
         attribution,
     ):
@@ -52,18 +46,16 @@ class BatchRecoveryService:
         self.simulation_cache = simulation_cache
         self.simulation = simulation
         self.case_evidence = case_evidence
-        self.campaigns = campaigns
+        self.cases = cases
         self.completion = completion
         self.attribution = attribution
 
     def recover(self, batch_dir: Path, *, execution_context=None) -> dict:
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         batch_dir = Path(batch_dir).resolve()
         if not batch_dir.is_relative_to(self.runs_root):
             raise ResearchError("batch path outside research runs")
-        context = read_json(batch_dir / "batch_context.json")
-        if not isinstance(context, dict):
-            raise ResearchError("batch context is unreadable")
+        context = BatchRepository(batch_dir).load_context()
 
         production_intent = batch_dir / "simulation_intent.json"
         if not production_intent.is_file():
@@ -125,26 +117,18 @@ class BatchRecoveryService:
                 prereg["objective"], prereg["scope"]
             )
             result.setdefault("batch_dir", str(batch_dir))
+            BatchRepository(batch_dir).record_results()
             self.attribution.finalize_remedy_outcome(batch_dir, prereg)
-            self.campaigns.update(
+            self.cases.record_completed(
                 case_path.stem,
-                objective=prereg["objective"],
-                scope={
-                    key: prereg["scope"][key] for key in ("region", "universe", "delay")
-                },
-                current_dataset=prereg["dataset_id"],
-                dataset_state="evaluated",
-                current_batch=None,
-                candidate_ledger_ref=str(case_path),
-                selection_mode=(prereg.get("dataset_selection") or {}).get("mode"),
-                locked=(prereg.get("dataset_selection") or {}).get("mode") == "fixed",
+                prereg=prereg,
+                research_id=context.research_id,
+                batch_ref=batch_dir,
+                ledger_ref=case_path,
                 auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
-                status="batch_complete",
             )
             if result.get("attribution_status") in {"pending", "unresolved"}:
-                if not str(context.get("research_id", "")).startswith(
-                    "regular:campaign:"
-                ):
+                if not context.research_id.startswith("regular:campaign:"):
                     return self.attribution.attribute_saved_batch(batch_dir, result)
             return result
         self.simulation_cache.record_completed(
@@ -167,14 +151,14 @@ class BatchRecoveryService:
     ):
         intent = self.simulation.intent(batch_dir, label)
         runner = {
-            "case_key": context["platform_case_key"],
-            "run_id": context["platform_run_id"],
+            "case_key": context.platform_binding.case_key,
+            "run_id": context.platform_binding.run_id,
             "batch_id": batch_dir.name,
             "label": label,
         }
         request = {
             "variants": variants,
-            "dataset_id": context["dataset_id"],
+            "dataset_id": context.dataset_id,
             "label": label,
         }
         if (
@@ -199,7 +183,7 @@ class BatchRecoveryService:
                 probe_batch=label,
             )
             return self.simulation.submit(
-                variants, settings, context["dataset_id"], batch_dir, label
+                variants, settings, context.dataset_id, batch_dir, label
             )
         emit_execution_event(
             execution_context,
@@ -248,7 +232,7 @@ class BatchRecoveryService:
     def recover_diagnostics(
         self, batch_dir, *, completed_only=False, execution_context=None
     ):
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         emit_execution_event(
             execution_context,
             "regular.probe_recovery_started",
@@ -259,30 +243,26 @@ class BatchRecoveryService:
         plan_path = batch_dir / "probe_plan.json"
         if not context_path.exists():
             raise ResearchError("probe recovery context is incomplete")
-        context = json.loads(context_path.read_text(encoding="utf-8"))
-        if not isinstance(context, dict) or any(
-            not isinstance(context.get(key), str) or not context[key].strip()
-            for key in ("platform_case_key", "platform_run_id")
-        ):
-            raise ResearchError(
-                "probe recovery runner reference is missing; reconcile or void the draft before restarting"
-            )
+        context = BatchRepository(batch_dir).load_context()
         if not plan_path.exists():
             if completed_only:
                 raise ResearchError("completed diagnostic probe plan is unavailable")
+            if list(batch_dir.glob("probe_*_intent.json")):
+                raise ResearchError(
+                    "diagnostic intents are missing their original plan"
+                )
             plan = (
                 _decision := self.decisions.decide(
                     "plan_probes",
                     {
-                        "objective": context["objective"],
-                        "scope": context["scope"],
-                        "dataset_id": context["dataset_id"],
-                        "fields": _field_summaries(context["fields"]),
+                        "objective": context.objective,
+                        "scope": context.scope,
+                        "dataset_id": context.dataset_id,
+                        "fields": _field_summaries(context.fields),
                     },
                     identity=identity,
                 )
             ).decision
-            atomic_write_json(plan_path, plan)
         else:
             plan = json.loads(plan_path.read_text(encoding="utf-8"))
         probes = plan.get("probes")
@@ -305,12 +285,12 @@ class BatchRecoveryService:
                     "diagnostic probe requires recovery before continuation"
                 )
             expressions = [probe["expression"] for probe in group]
-            expected_settings = platform_settings(context["scope"], probe=True)
+            expected_settings = platform_settings(context.scope, probe=True)
             variants = [
                 {
                     "name": f"probe_{offset + index + 1}",
                     "expression": probe["expression"],
-                    "dataset": context["dataset_id"],
+                    "dataset": context.dataset_id,
                     "research": probe["research"],
                 }
                 for index, probe in enumerate(group)
@@ -330,7 +310,7 @@ class BatchRecoveryService:
                 {"probe": probe, "simulation": row} for probe, row in zip(group, rows)
             )
             self.simulation_cache.record_probe_batch(
-                context, expressions, rows, expected_settings
+                context.dataset_id, context.scope, expressions, rows, expected_settings
             )
             emit_execution_event(
                 execution_context,
@@ -349,4 +329,8 @@ class BatchRecoveryService:
             batch_ref=str(batch_dir),
             recovered_probe_count=len(results),
         )
-        return RecoveredDiagnostics(context=context, results=tuple(results))
+        return RecoveredDiagnostics(
+            context=context,
+            results_json=json.dumps(results, allow_nan=False),
+            probe_plan_json=json.dumps(plan, allow_nan=False),
+        )

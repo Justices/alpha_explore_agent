@@ -71,12 +71,12 @@ class QueryService:
                 )
             ]
             self._pool_counts(pool)
-            report["v11_candidates"] = [
+            report["candidates"] = [
                 row for row in pool["entries"] if row["candidate_status"] == "CANDIDATE"
             ]
-            report["v11_preferred"] = [
+            report["preferred"] = [
                 row
-                for row in report["v11_candidates"]
+                for row in report["candidates"]
                 if row["preferred_status"] == "PREFERRED"
             ]
         return report
@@ -236,12 +236,12 @@ class QueryService:
             for rows in grouped.values()
         ]
         self._pool_counts(pool)
-        report["v11_candidates"] = [
+        report["candidates"] = [
             row for row in pool["entries"] if row["candidate_status"] == "CANDIDATE"
         ]
-        report["v11_preferred"] = [
+        report["preferred"] = [
             row
-            for row in report["v11_candidates"]
+            for row in report["candidates"]
             if row["preferred_status"] == "PREFERRED"
         ]
         return report

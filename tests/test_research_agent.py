@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.agents.model_contracts import (
     ProviderRequest,
@@ -553,7 +554,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["dataset_id"], "risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(
@@ -681,7 +682,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.assertEqual(self.model.tasks.count("construct_field_expressions"), 4)
             self.assertTrue(list(Path(self.tmp.name).rglob("field_research_plan.json")))
             if len(submitted) == 1:
-                # A rejected draft has no intent and may be isolated.
+                agent.batches.void_batch(child, "proven pre-submission rejection")
                 raise ResearchError("simulated pre-submission rejection")
             return original_execute(child, prereg, variants, *args, **kwargs)
 
@@ -848,7 +849,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("探索 ppa 基本面因子", dataset_id="risk60")
+        result = agent.execute(BatchSpec("探索 ppa 基本面因子", dataset_id="risk60"))
         prereg = json.loads(
             (Path(result["batch_dir"]) / "prereg.json").read_text(encoding="utf-8")
         )
@@ -875,7 +876,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("探索 PPA", dataset_id="risk60")
+        result = agent.execute(BatchSpec("探索 PPA", dataset_id="risk60"))
         eligibility = result["gate"]["A1"]["ppa_eligibility"]
         self.assertEqual(eligibility["status"], "PENDING")
         self.assertIn("expression_unverified", eligibility["pending"])
@@ -891,7 +892,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaisesRegex(ResearchError, "E_OPERATOR_COUNT"):
-            agent.execute("探索 PPA", dataset_id="risk60")
+            agent.execute(BatchSpec("探索 PPA", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_regular_objective_can_simulate_more_than_eight_operators(self):
@@ -906,7 +907,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("探索基本面因子", dataset_id="risk60")
+        result = agent.execute(BatchSpec("探索基本面因子", dataset_id="risk60"))
         self.assertEqual(result["gate"]["A1"]["status"], "CANDIDATE")
         self.assertNotIn("ppa_eligibility", result["gate"]["A1"])
 
@@ -921,9 +922,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         summary = CaseRunner(
             batches=agent,
             decisions=agent.decisions,
-            campaigns=agent.preparation.campaigns,
+            cases=agent.preparation.cases,
             stop_flag=agent.stop_flag,
-        ).run_case("探索 PPA", max_batches=1, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        ).run_case(
+            "探索 PPA",
+            max_batches=1,
+            dataset_id="risk60",
+            research_id="regular:" + "a" * 32,
+        )
         self.assertIn("A1", summary.get("ppa_eligibility", {}))
         self.assertEqual(summary["ppa_eligibility"]["A1"]["status"], "PASS")
 
@@ -960,9 +966,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         summary = CaseRunner(
             batches=agent,
             decisions=agent.decisions,
-            campaigns=agent.preparation.campaigns,
+            cases=agent.preparation.cases,
             stop_flag=agent.stop_flag,
-        ).run_case("探索 PPA", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        ).run_case(
+            "探索 PPA",
+            max_batches=2,
+            dataset_id="risk60",
+            research_id="regular:" + "a" * 32,
+        )
         self.assertEqual(summary["ppa_eligibility"]["A1"]["status"], "FAIL")
         self.assertIn("sharpe", summary["ppa_eligibility"]["A1"]["failures"])
 
@@ -981,7 +992,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             stop_flag=stop_flag,
         )
         with self.assertRaises(ResearchError):
-            agent.execute("探索 PPA", dataset_id="risk60")
+            agent.execute(BatchSpec("探索 PPA", dataset_id="risk60"))
         batch = agent.batches.find_unfinished()
         stop_flag.unlink()
         result = agent.resume(batch)
@@ -996,7 +1007,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaisesRegex(ResearchError, "Dataset.*exact scope"):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         calls = [name for name, _ in self.gateway.calls]
         self.assertIn("get_dataset_details", calls)
         self.assertNotIn("get_datafields", calls)
@@ -1129,7 +1140,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         with self.assertRaisesRegex(
             ResearchError, "missing effective scope settings: unit_handling, max_trade"
         ):
-            agent.execute("fundamental forecast", dataset_id="risk60")
+            agent.execute(BatchSpec("fundamental forecast", dataset_id="risk60"))
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
@@ -1140,7 +1151,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaisesRegex(ResearchError, "truncation.*out of range"):
-            agent.execute("fundamental forecast", dataset_id="risk60")
+            agent.execute(BatchSpec("fundamental forecast", dataset_id="risk60"))
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
 
     def test_test_period_is_checked_against_live_schema(self):
@@ -1149,7 +1160,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaisesRegex(ResearchError, "test_period.*live"):
-            agent.execute("fundamental forecast", dataset_id="risk60")
+            agent.execute(BatchSpec("fundamental forecast", dataset_id="risk60"))
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
 
     def test_test_period_records_live_schema_evidence(self):
@@ -1171,7 +1182,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_field_without_dataset_identity_is_not_admitted(self):
@@ -1180,7 +1191,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_field_without_definition_is_not_admitted(self):
@@ -1189,7 +1200,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_probe_simulation_precedes_alpha_and_keeps_diagnostic_settings(self):
@@ -1220,7 +1231,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         sims = [
             params for name, params in self.gateway.calls if name == "simulate_batch"
         ]
@@ -1269,7 +1280,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_missing_region_blocks_before_platform_access(self):
@@ -1278,7 +1289,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(self.gateway.calls, [])
 
     def test_invalid_gate_threshold_is_blocked_before_platform_calls(self):
@@ -1287,7 +1298,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(self.gateway.calls, [])
 
     def test_per_batch_auth_mode_cannot_silently_run(self):
@@ -1296,7 +1307,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(self.gateway.calls, [])
 
     def test_lost_response_without_runner_provenance_remains_unresolved(self):
@@ -1305,7 +1316,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(RuntimeError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("prereg.json")).parent
         intent = json.loads(
             (batch / "simulation_intent.json").read_text(encoding="utf-8")
@@ -1351,7 +1362,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertNotIn(
             "check_local_self_correlation", [name for name, _ in self.gateway.calls]
@@ -1378,7 +1389,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertIn("local_self_correlation", result["gate"]["A1"]["failures"])
         self.assertEqual(result["gate"]["A1"]["status"], "CORR_REJECTED")
@@ -1398,7 +1409,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertIn(
             "local_self_correlation_unavailable", result["gate"]["A1"]["pending"]
@@ -1418,7 +1429,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         platform_calls = [
             params for name, params in self.gateway.calls if name == "check_correlation"
         ]
@@ -1453,7 +1464,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
 
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         self.assertIn("ra:LOW_SHARPE", result["gate"]["A1"]["failures"])
         calls = [
@@ -1494,7 +1505,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
 
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertIn("ra_pending:LOW_SHARPE", result["gate"]["A1"]["pending"])
@@ -1504,7 +1515,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(
             sum(name == "check_correlation" for name, _ in self.gateway.calls), 2
         )
@@ -1517,7 +1528,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
 
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         self.assertIn("sharpe", result["gate"]["A2"]["failures"])
         calls = {
@@ -1539,7 +1550,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             stop_flag=stop_flag,
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_stopped_before_gateway_can_resume_locked_production_batch(self):
@@ -1553,7 +1564,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             stop_flag=stop_flag,
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = agent.batches.find_unfinished()
         intent = json.loads(
             (batch / "simulation_intent.json").read_text(encoding="utf-8")
@@ -1627,7 +1638,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             stop_flag=stop_flag,
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = agent.batches.find_unfinished()
         intent_path = batch / "probe_1_intent.json"
         self.assertEqual(
@@ -1653,7 +1664,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_catalog_coverage_allows_construction_without_optional_evidence_or_probes(
@@ -1675,7 +1686,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1
@@ -1690,7 +1701,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("use screened fields", dataset_id="risk60")
+        result = agent.execute(BatchSpec("use screened fields", dataset_id="risk60"))
         self.assertEqual(self.model.tasks.count("construct_batch"), 1)
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1
@@ -1722,7 +1733,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaisesRegex(ResearchError, "outside the screened pool"):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         evidence = next(Path(self.tmp.name).rglob("probe_evidence.json"))
         probe = json.loads(evidence.read_text(encoding="utf-8"))["observations"][0]
         self.assertFalse(probe.get("observations"))
@@ -1786,7 +1797,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         )
         self.model.fail_task_once = "construct_batch"
         with self.assertRaisesRegex(RuntimeError, "model response lost"):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = agent.batches.find_unfinished()
         plan_path = batch / "probe_plan.json"
         saved_plan = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -1816,7 +1827,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["dataset_id"], "risk60")
         self.assertIn("select_scope", self.model.tasks)
 
@@ -1824,7 +1835,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         names = {
             row["name"]
             for row in self.model.contexts["construct_batch"]["operator_catalog"]
@@ -1839,7 +1850,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
 
     def test_autonomous_dataset_choice_requires_saved_reason(self):
@@ -1848,7 +1859,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal")
+            agent.execute(BatchSpec("slow lending signal"))
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_autonomous_dataset_choice_reason_is_in_preregistration(self):
@@ -1859,7 +1870,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal")
+        agent.execute(BatchSpec("slow lending signal"))
         prereg = json.loads(
             next(Path(self.tmp.name).rglob("prereg.json")).read_text(encoding="utf-8")
         )
@@ -1872,9 +1883,9 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="other")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="other"))
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
-        result = agent.execute("slow lending signal")
+        result = agent.execute(BatchSpec("slow lending signal"))
         self.assertEqual(result["dataset_id"], "risk60")
         self.assertNotIn("select_dataset", self.model.tasks)
 
@@ -1907,7 +1918,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(RuntimeError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("probe_1_intent.json")).parent
         intent = json.loads((batch / "probe_1_intent.json").read_text(encoding="utf-8"))
         self.gateway.recent_alphas = [
@@ -1939,7 +1950,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(RuntimeError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
         result = agent.resume(batch)
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
@@ -1953,10 +1964,10 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(RuntimeError):
-            agent.execute("first research", dataset_id="risk60")
+            agent.execute(BatchSpec("first research", dataset_id="risk60"))
         draft = agent.batches.find_unfinished()
         self.assertIsNotNone(draft)
-        result = agent.execute("second research", dataset_id="risk60")
+        result = agent.execute(BatchSpec("second research", dataset_id="risk60"))
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(agent.batches.find_unfinished(), draft)
         self.assertFalse((draft / "void.json").exists())
@@ -1971,9 +1982,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         summary = CaseRunner(
             batches=agent,
             decisions=agent.decisions,
-            campaigns=agent.preparation.campaigns,
+            cases=agent.preparation.cases,
             stop_flag=agent.stop_flag,
-        ).run_case("bounded research", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        ).run_case(
+            "bounded research",
+            max_batches=2,
+            dataset_id="risk60",
+            research_id="regular:" + "a" * 32,
+        )
         self.assertEqual(summary["status"], "UNRESOLVED")
         self.assertEqual(summary["batches_completed"], 0)
         self.assertEqual(summary["failures"][0]["attempt"], 1)
@@ -1984,7 +2000,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        pending = agent.execute("slow lending signal", dataset_id="risk60")
+        pending = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(pending["alpha_ids"], ["A1", "A2"])
         self.assertEqual(pending["attribution_status"], "unresolved")
         batch = Path(pending["batch_dir"])
@@ -2044,12 +2060,12 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         with self.assertRaisesRegex(
             ResearchError, "probe plan must choose live core fields"
         ):
-            agent.execute("first research", dataset_id="risk60")
+            agent.execute(BatchSpec("first research", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
         self.assertTrue((batch / "void.json").is_file())
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
         self.model.decisions["plan_probes"] = valid_plan
-        result = agent.execute("second research", dataset_id="risk60")
+        result = agent.execute(BatchSpec("second research", dataset_id="risk60"))
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
 
     def test_model_cannot_override_system_owned_required_field_dimensions(self):
@@ -2076,7 +2092,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("diagnostic contract", dataset_id="risk60")
+        result = agent.execute(BatchSpec("diagnostic contract", dataset_id="risk60"))
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1
@@ -2109,9 +2125,11 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         result = agent.execute(
-            "regular one-post pilot",
-            dataset_id="risk60",
-            allow_diagnostic_simulations=False,
+            BatchSpec(
+                "regular one-post pilot",
+                dataset_id="risk60",
+                allow_diagnostic_simulations=False,
+            )
         )
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         labels = [
@@ -2156,7 +2174,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             "alpha_research.workflows.regular.batch_runner.write_progress"
         ) as progress:
             result = agent.execute(
-                "diagnostic expression correction", dataset_id="risk60"
+                BatchSpec("diagnostic expression correction", dataset_id="risk60")
             )
         feedback = self.model.contexts["plan_probes"]["validation_feedback"]
         self.assertEqual(
@@ -2184,7 +2202,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
         agent.batches.void_batch(batch, "invalid model proposal")
         self.assertTrue((batch / "batch_context.json").exists())
@@ -2192,7 +2210,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.model.decisions["construct_batch"]["variants"][0]["expression"] = (
             "rank(signal_a)"
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
 
     def test_submitted_batch_cannot_be_voided_without_reconciliation(self):
@@ -2201,7 +2219,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(RuntimeError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("simulation_intent.json")).parent
         with self.assertRaises(ResearchError):
             agent.batches.void_batch(batch, "try to skip")
@@ -2233,7 +2251,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = next(Path(self.tmp.name).rglob("probe_1_intent.json")).parent
         agent.batches.void_batch(batch, "invalid alpha draft")
         self.assertTrue((batch / "void.json").exists())
@@ -2247,7 +2265,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["gate"]["A1"]["status"], "CANDIDATE")
         self.assertEqual(result["candidate_status"], "CANDIDATE")
         self.assertIn("review_candidate", self.model.tasks)
@@ -2266,7 +2284,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["gate"]["A1"]["status"], "ROBUSTNESS_REVIEW")
         self.assertEqual(result["candidate_status"], "PENDING_FULL_GATE")
 
@@ -2283,12 +2301,12 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        first = agent.execute("slow lending signal", dataset_id="risk60")
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent field control"}
         ]
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(second["gate"]["A2"]["status"], "PAIRWISE_CONFLICT")
         case = next((Path(self.tmp.name) / "cases").glob("*.json"))
         state = json.loads(case.read_text(encoding="utf-8"))
@@ -2309,13 +2327,13 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.gateway.ra_by_alpha["A1"] = "FAIL"
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         latest = [
             params
@@ -2348,14 +2366,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        first = agent.execute("slow lending signal", dataset_id="risk60")
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.gateway.sharpe_by_alpha["A1"] = 1.0
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         old = case["contenders"]["A1"]
@@ -2383,9 +2401,9 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         self.assertEqual(
-            agent.execute("slow lending signal", dataset_id="risk60")["gate"]["A1"][
-                "status"
-            ],
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))[
+                "gate"
+            ]["A1"]["status"],
             "CANDIDATE",
         )
         self.gateway.prod_by_alpha["A1"] = 0.85
@@ -2393,7 +2411,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
@@ -2419,14 +2437,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.gateway.sharpe_by_alpha["A1"] = 1.0
         self.gateway.correlation_unavailable.add("A1")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         evidence = json.loads(
             (Path(second["batch_dir"]) / "retained_candidate_audits.json").read_text(
@@ -2455,16 +2473,16 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         self.assertEqual(
-            agent.execute("slow lending signal", dataset_id="risk60")["gate"]["A1"][
-                "status"
-            ],
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))[
+                "gate"
+            ]["A1"]["status"],
             "CANDIDATE",
         )
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
@@ -2494,7 +2512,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        first = agent.execute("slow lending signal", dataset_id="risk60")
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         prior_prereg = Path(first["batch_dir"]) / "prereg.json"
         prior_prereg.write_text(
             prior_prereg.read_text(encoding="utf-8") + " ", encoding="utf-8"
@@ -2503,7 +2521,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "PENDING_FULL_AUDIT")
@@ -2532,7 +2550,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        first = agent.execute("slow lending signal", dataset_id="risk60")
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
@@ -2545,7 +2563,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent.simulation.completion.qualification.retained_candidates.refresh_retained = interrupted
 
         with self.assertRaisesRegex(RuntimeError, "reaudit interrupted"):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(first["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
@@ -2563,7 +2581,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        first = agent.execute("slow lending signal", dataset_id="risk60")
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.assertEqual(first["gate"]["A2"]["status"], "CANDIDATE")
         self.gateway.single_ids = ["A3"]
@@ -2579,7 +2597,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             }
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
@@ -2594,13 +2612,13 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.gateway.unavailable_details.add("A1")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         self.assertNotEqual(second["gate"]["A2"]["status"], "CANDIDATE")
         self.assertIn(
@@ -2620,13 +2638,13 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.gateway.settings_by_alpha["A1"] = {"universe": "OTHER"}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         calls = [
             params
@@ -2654,7 +2672,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.gateway.local_self_by_alpha["A1"] = {
             "status": "fail",
             "value": 0.9,
@@ -2667,7 +2685,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         latest = [
             params
@@ -2689,7 +2707,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         latest = self.gateway._details("A1")
         latest["is"]["checks"][0]["result"] = "FAIL"
         self.gateway.local_self_by_alpha["A1"] = {
@@ -2702,7 +2720,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
 
-        second = agent.execute("slow lending signal", dataset_id="risk60")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         calls = [
             params
@@ -2729,7 +2747,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         case_path = next((Path(self.tmp.name) / "cases").glob("*.json"))
         case = json.loads(case_path.read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
@@ -2751,7 +2769,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        result = agent.execute("slow lending signal", dataset_id="risk60")
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         self.assertEqual(result["gate"]["A1"]["status"], "PAIRWISE_CONFLICT")
         self.assertEqual(result["gate"]["A2"]["status"], "PAIRWISE_CONFLICT")
         self.assertEqual(result["candidate_status"], "PENDING_FULL_GATE")
@@ -2760,10 +2778,10 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         before = sum(name == "simulate_batch" for name, _ in self.gateway.calls)
         with self.assertRaises(ResearchError):
-            agent.execute("slow lending signal", dataset_id="risk60")
+            agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         after = sum(name == "simulate_batch" for name, _ in self.gateway.calls)
         self.assertEqual(before, after)
 
@@ -2772,7 +2790,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, runs_root
         )
-        agent.execute("slow lending signal", dataset_id="risk60")
+        agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         simulation_count = sum(
             name == "simulate_batch" for name, _ in self.gateway.calls
         )
@@ -2786,7 +2804,9 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, runs_root
         )
         with self.assertRaisesRegex(ResearchError, "backtest cache hit"):
-            restarted.execute("different lending objective", dataset_id="risk60")
+            restarted.execute(
+                BatchSpec("different lending objective", dataset_id="risk60")
+            )
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls),
             simulation_count,
@@ -2798,7 +2818,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, runs_root
         )
         with self.assertRaisesRegex(ResearchError, "backtest cache hit"):
-            rebuilt.execute("third lending objective", dataset_id="risk60")
+            rebuilt.execute(BatchSpec("third lending objective", dataset_id="risk60"))
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls),
             simulation_count,
@@ -2847,9 +2867,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         summary = CaseRunner(
             batches=agent,
             decisions=agent.decisions,
-            campaigns=agent.preparation.campaigns,
+            cases=agent.preparation.cases,
             stop_flag=agent.stop_flag,
-        ).run_case("slow lending signal", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        ).run_case(
+            "slow lending signal",
+            max_batches=2,
+            dataset_id="risk60",
+            research_id="regular:" + "a" * 32,
+        )
         self.assertEqual(summary["status"], "BATCH_LIMIT_REACHED")
         self.assertEqual(summary["batches_completed"], 2)
         self.assertEqual(summary["new_alpha_ids"], ["A1", "A2"])
@@ -2876,9 +2901,14 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         CaseRunner(
             batches=agent,
             decisions=agent.decisions,
-            campaigns=agent.preparation.campaigns,
+            cases=agent.preparation.cases,
             stop_flag=agent.stop_flag,
-        ).run_case("slow lending signal", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        ).run_case(
+            "slow lending signal",
+            max_batches=2,
+            dataset_id="risk60",
+            research_id="regular:" + "a" * 32,
+        )
         self.assertEqual(self.model.tasks.count("select_scope"), 1)
 
     def test_case_stops_at_three_candidate_datasets(self):
@@ -2896,16 +2926,21 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent = build_regular_batch_runner(
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
-        first = agent.execute("slow lending signal", dataset_id="other1")
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="other1"))
         self.assertEqual(first["gate"]["OLD1"]["status"], "CANDIDATE")
-        second = agent.execute("slow lending signal", dataset_id="other2")
+        second = agent.execute(BatchSpec("slow lending signal", dataset_id="other2"))
         self.assertEqual(second["gate"]["OLD2"]["status"], "CANDIDATE")
         summary = CaseRunner(
             batches=agent,
             decisions=agent.decisions,
-            campaigns=agent.preparation.campaigns,
+            cases=agent.preparation.cases,
             stop_flag=agent.stop_flag,
-        ).run_case("slow lending signal", max_batches=5, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        ).run_case(
+            "slow lending signal",
+            max_batches=5,
+            dataset_id="risk60",
+            research_id="regular:" + "a" * 32,
+        )
         self.assertEqual(summary["status"], "TARGET_REACHED")
         self.assertEqual(summary["batches_completed"], 1)
         self.assertEqual(summary["candidate_datasets"], ["other1", "other2", "risk60"])

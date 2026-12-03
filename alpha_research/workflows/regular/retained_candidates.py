@@ -1,6 +1,6 @@
 """Revalidate retained candidates using their bound evidence and current audits."""
 
-from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+from alpha_research.simulation.ports import PlatformCasePort
 
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 import json
@@ -32,7 +32,9 @@ class RetainedCandidateService:
 
     def refresh_retained(self, contenders, current_ids, scope, self_limit, batch_dir):
         """Recheck retained candidates before using them in the active review pool."""
-        gateway = PlatformCasePort(self.gateway, BatchRepository.platform_binding(batch_dir))
+        gateway = PlatformCasePort(
+            self.gateway, BatchRepository(batch_dir).platform_binding()
+        )
         evidence, unresolved = {}, []
         for alpha_id, item in contenders.items():
             if alpha_id in current_ids or item.get("local_self_rejected"):
@@ -191,8 +193,10 @@ class RetainedCandidateService:
         self, contenders, current_ids, prechecks, scope, batch_dir, unresolved
     ):
         """Re-establish every retained Candidate from current and bound evidence."""
-        gateway = PlatformCasePort(self.gateway, BatchRepository.platform_binding(batch_dir))
-        identity = BatchRepository.decision_identity(batch_dir)
+        gateway = PlatformCasePort(
+            self.gateway, BatchRepository(batch_dir).platform_binding()
+        )
+        identity = BatchRepository(batch_dir).decision_identity()
         candidates = [
             alpha_id
             for alpha_id, item in contenders.items()
@@ -225,9 +229,7 @@ class RetainedCandidateService:
             try:
                 prior_dir = Path(item["batch"]).resolve()
                 if not prior_dir.is_relative_to(self.runs_root.resolve()):
-                    raise ResearchError(
-                        "retained batch is outside this research root"
-                    )
+                    raise ResearchError("retained batch is outside this research root")
                 prereg_path = prior_dir / "prereg.json"
                 state = json.loads(
                     (prior_dir / "state.json").read_text(encoding="utf-8")
@@ -239,9 +241,7 @@ class RetainedCandidateService:
                     (prior_dir / "results.json").read_text(encoding="utf-8")
                 )
                 intent = json.loads(
-                    (prior_dir / "simulation_intent.json").read_text(
-                        encoding="utf-8"
-                    )
+                    (prior_dir / "simulation_intent.json").read_text(encoding="utf-8")
                 )
                 alpha_ids = prior.get("alpha_ids")
                 variants = prereg.get("variants")
@@ -253,9 +253,7 @@ class RetainedCandidateService:
                     or not isinstance(variants, list)
                     or len(variants) != len(alpha_ids)
                 ):
-                    raise ResearchError(
-                        "retained batch result does not bind the Alpha"
-                    )
+                    raise ResearchError("retained batch result does not bind the Alpha")
                 variant = variants[alpha_ids.index(alpha_id)]
                 expression = (
                     variant.get("expression") if isinstance(variant, dict) else None
@@ -453,6 +451,4 @@ class RetainedCandidateService:
                     ):
                         contenders[other]["status"] = "PAIRWISE_PENDING"
                         contenders[other]["reaudit_required"] = True
-        atomic_write_json(
-            Path(batch_dir) / "retained_candidate_audits.json", reaudits
-        )
+        atomic_write_json(Path(batch_dir) / "retained_candidate_audits.json", reaudits)

@@ -13,6 +13,7 @@ from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_stop_flag
 from alpha_research.application.regular_composition import build_regular_batch_runner
+from alpha_research.workflows.regular.batch_context import BatchOrigin
 from alpha_research.application.task_configuration import TaskConfiguration
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.application.research_requests import ResearchRequestResolver
@@ -207,6 +208,7 @@ class ResearchCompositionRoot:
             credentials=credentials, environ=environ
         )
         in_flight = None
+        session = None
         if resources.research:
             session, sessions, in_flight = bind_session(
                 resources, resources.research, resources.admitted, resources.binding
@@ -220,6 +222,23 @@ class ResearchCompositionRoot:
                 resources.model,
                 cfg,
                 root / "runs",
+                origin=BatchOrigin(
+                    session.identity.execution_id,
+                    str(session.policy_ref),
+                    session.policy.sha256,
+                    json.dumps(
+                        {
+                            "simulation_slots": session.slots,
+                            "max_batches_per_dataset": session.request.max_batches,
+                            "model_governance": session.policy.configuration[
+                                "model_governance"
+                            ],
+                        },
+                        allow_nan=False,
+                    ),
+                )
+                if session is not None
+                else None,
                 stop_flag=resources.stop_signals,
                 simulation_slots=(
                     resources.admitted["slots"]

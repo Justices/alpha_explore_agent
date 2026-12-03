@@ -1,5 +1,6 @@
 """Bounded multi-batch Regular case orchestration."""
 
+from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.agents.decisions import DecisionIdentity
 import json
 from pathlib import Path
@@ -10,10 +11,10 @@ from alpha_research.workflows.regular.errors import ResearchError
 
 
 class CaseRunner:
-    def __init__(self, *, batches, decisions, campaigns, stop_flag):
+    def __init__(self, *, batches, decisions, cases, stop_flag):
         self.batches = batches
         self.decisions = decisions
-        self.campaigns = campaigns
+        self.cases = cases
         self.stop_flag = stop_flag
 
     def run_case(
@@ -55,20 +56,26 @@ class CaseRunner:
                 break
             try:
                 result = self.batches.execute(
-                    objective,
-                    dataset_id=dataset_id,
-                    fixed_scope=fixed_scope,
-                    diagnosis_id=diagnosis_id,
-                    remedy_id=remedy_id,
-                    allow_remedy_round_overrun=allow_remedy_round_overrun,
-                    research_id=research_id,
-                    ppa_profile=ppa_profile,
+                    BatchSpec(
+                        objective,
+                        dataset_id=dataset_id,
+                        fixed_scope=fixed_scope,
+                        diagnosis_id=diagnosis_id,
+                        remedy_id=remedy_id,
+                        allow_remedy_round_overrun=allow_remedy_round_overrun,
+                        research_id=identity.research_id,
+                        ppa_profile=ppa_profile,
+                    )
                 )
             except Exception as exc:
                 if max_batches == 1:
                     raise
                 failures.append(
-                    {"attempt": number + 1, "stage": "batch", "reason": type(exc).__name__}
+                    {
+                        "attempt": number + 1,
+                        "stage": "batch",
+                        "reason": type(exc).__name__,
+                    }
                 )
                 write_progress(
                     f"第 {number + 1} 批未完成，已记录失败 · {type(exc).__name__}"
@@ -81,8 +88,13 @@ class CaseRunner:
                 status = "USER_STOPPED"
                 break
             completed += 1
-            completed_batches.append({"dataset_id": result["dataset_id"], "batch_dir": result["batch_dir"],
-                                      "alpha_ids": result["alpha_ids"]})
+            completed_batches.append(
+                {
+                    "dataset_id": result["dataset_id"],
+                    "batch_dir": result["batch_dir"],
+                    "alpha_ids": result["alpha_ids"],
+                }
+            )
             if result.get("attribution_status") == "unresolved":
                 unresolved_refs.append(str(result["batch_dir"]))
             diagnosis_id = remedy_id = None
@@ -208,13 +220,7 @@ class CaseRunner:
                 else "UNRESOLVED"
             )
         if case_path is not None:
-            self.campaigns.update(
-                case_path.stem,
-                status=status.lower(),
-                current_batch=None,
-                candidate_ledger_ref=str(case_path),
-                dataset_state=status.lower(),
-            )
+            self.cases.finish(case_path.stem, status.lower())
         return {
             "status": status,
             "batches_completed": completed,

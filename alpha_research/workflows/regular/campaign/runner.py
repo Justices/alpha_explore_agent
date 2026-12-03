@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
 
 """Focused lifecycle stages with explicit dependencies."""
@@ -230,7 +231,6 @@ class CampaignRunner:
                     "expected_category": category,
                 }
                 if execution_context is not None:
-                    run_kwargs["execution_context"] = execution_context
                     allow_diagnostic_simulations = execution_context.get(
                         "allow_diagnostic_simulations", True
                     )
@@ -267,7 +267,10 @@ class CampaignRunner:
                     if prior:
                         run_kwargs["prior_research"] = prior
                     result = self.batches.execute(
-                        objective, dataset_id=item["dataset_id"], **run_kwargs
+                        BatchSpec(
+                            objective, dataset_id=item["dataset_id"], **run_kwargs
+                        ),
+                        execution_context=execution_context,
                     )
                 else:
                     saved_execution = any(
@@ -289,9 +292,8 @@ class CampaignRunner:
                         {"resume_published": True}
                         if (
                             resume_campaign_id is not None
-                            and execution_context is None
                             and isinstance(plan, dict)
-                            and plan.get("schema_version") == 2
+                            and plan.get("schema_version") in {1, 2}
                         )
                         else {}
                     )

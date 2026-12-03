@@ -5,6 +5,8 @@ from pathlib import Path
 from alpha_research.simulation.receipts import SimulationReceiptStore
 from alpha_research.simulation.repository import IntentRepository
 from alpha_research.state.store import read_json
+from alpha_research.state.store import verify_prereg
+import hashlib
 
 
 class BatchEvidenceInspector:
@@ -12,6 +14,57 @@ class BatchEvidenceInspector:
         self.batch_dir = Path(batch_dir)
         self.intents = IntentRepository(self.batch_dir)
         self.receipts = SimulationReceiptStore(self.intents)
+
+    def is_closed(self):
+        """Inspect durable local proof only; an unreadable marker is unresolved."""
+        try:
+            retired = read_json(self.batch_dir / "void.json")
+            if isinstance(retired, dict) and retired.get("status") == "VOID":
+                return True
+            result = read_json(self.batch_dir / "results.json")
+            if not isinstance(result, dict):
+                return False
+            if (self.batch_dir / "field_research_plan.json").exists():
+                children = result.get("child_batches")
+                if (
+                    result.get("field_research_status") != "complete"
+                    or not isinstance(children, list)
+                    or not children
+                ):
+                    return False
+                for row in children:
+                    child = Path(row["batch_dir"]).absolute()
+                    if (
+                        not child.is_relative_to(
+                            self.batch_dir.absolute() / "execution"
+                        )
+                        or not BatchEvidenceInspector(child).is_closed()
+                    ):
+                        return False
+                return True
+            path = self.batch_dir / "simulation_intent.json"
+            intent = self.intents.load(path).snapshot
+            _, receipt = self.receipts.readback(
+                path, expected_count=len(intent["request"]["variants"])
+            )
+            if result.get("alpha_ids") != [row["alpha_id"] for row in receipt.rows]:
+                return False
+            prereg_path = self.batch_dir / "prereg.json"
+            if not verify_prereg(
+                prereg_path, read_json(self.batch_dir / "state.json")
+            ) or hashlib.sha256(prereg_path.read_bytes()).hexdigest() != intent[
+                "metadata"
+            ].get("prereg_sha256"):
+                return False
+            prereg = read_json(prereg_path)
+            if prereg.get("remedy_reference"):
+                diagnosis = read_json(self.batch_dir / "diagnosis.json")
+                return (diagnosis.get("remedy_outcome") or {}).get(
+                    "status"
+                ) == "recorded"
+            return True
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return False
 
     def is_unsubmitted(self):
         try:

@@ -24,11 +24,16 @@ class AttributionService:
         if not batch_dir.is_relative_to(self.runs_root.resolve()):
             raise ResearchError("attribution path outside research runs")
         intent = read_json(batch_dir / "simulation_intent.json")
+        receipt = BatchRepository(batch_dir).production_receipt()
         state = read_json(batch_dir / "state.json")
         prereg_path = batch_dir / "prereg.json"
         if (
             intent.get("status") != "READ_BACK"
-            or intent.get("alpha_ids") != result["alpha_ids"]
+            or [row["alpha_id"] for row in receipt.rows] != result["alpha_ids"]
+            or (
+                intent.get("alpha_ids") is not None
+                and intent["alpha_ids"] != result["alpha_ids"]
+            )
             or not verify_prereg(prereg_path, state)
         ):
             raise ResearchError(
@@ -102,11 +107,12 @@ class AttributionService:
                 f"{result['attribution_error']['type']}"
             )
         atomic_write_json(batch_dir / "results.json", result)
+        BatchRepository(batch_dir).record_results()
         return result
 
     def attribute_groups(self, batch_dir, prereg, result, evidence):
         # Shorter model requests keep a slow attribution from losing the whole batch.
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         group_size = 4
         completed = {
             tuple(part["alpha_ids"]): part["report"]

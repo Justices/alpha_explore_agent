@@ -6,17 +6,8 @@ spends the experiment even when qualification remains unresolved.
 
 import json
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
-
-
-def advanced_time(previous=None):
-    now = datetime.now(timezone.utc)
-    if previous is not None:
-        before = datetime.fromisoformat(previous)
-        if before.tzinfo is None:
-            raise ValueError("execution timestamps require a timezone")
-        now = max(now, before + timedelta(microseconds=1))
-    return now.isoformat()
+from datetime import datetime
+from alpha_research.domain.time import advanced_time
 
 
 @dataclass(frozen=True)

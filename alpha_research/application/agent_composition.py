@@ -99,7 +99,7 @@ def build_research_agent(
             cases=CaseRunner(
                 batches=batches,
                 decisions=batches.decisions,
-                campaigns=batches.preparation.campaigns,
+                cases=batches.preparation.cases,
                 stop_flag=resources.stop_signals,
             ),
             batches=batches,

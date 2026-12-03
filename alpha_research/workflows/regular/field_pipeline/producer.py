@@ -1,4 +1,5 @@
 """Persist field-expression groups and publish their durable references."""
+
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
@@ -15,33 +16,58 @@ class ExpressionProducer:
         """Publish complete groups before dispatch, leaving fewer than 8 queued."""
         if self.dispatcher.stopped():
             raise ResearchError("stopped before producing another simulation group")
-        settings = platform_settings(self.repository.context["scope"])
+        settings = platform_settings(self.repository.context.scope)
         new_groups = []
         offset = sum(row["size"] for row in self.groups)
-        while len(variants) - offset >= GROUP_SIZE or (final and len(variants) > offset):
+        while len(variants) - offset >= GROUP_SIZE or (
+            final and len(variants) > offset
+        ):
             index = len(self.groups) + 1
-            items = variants[offset:offset + GROUP_SIZE]
+            items = variants[offset : offset + GROUP_SIZE]
             path = self.repository.batch / "execution_plans" / f"{index:04d}.json"
             if path.exists() or path.is_symlink():
                 raise BatchRecoveryRequired("field execution group already published")
-            atomic_write_json(path, {
-                "schema_version": 1, "group": index,
-                "dataset_id": self.repository.context["dataset_id"], "simulation_settings": settings,
-                "variants": items,
-                "validation": {item["expression"]: validation[item["expression"]] for item in items},
-            })
-            entry = {"group": index, "size": len(items),
-                     "ref": str(path.relative_to(self.repository.batch)), "sha256": _sha(path)}
+            atomic_write_json(
+                path,
+                {
+                    "schema_version": 1,
+                    "group": index,
+                    "dataset_id": self.repository.context.dataset_id,
+                    "simulation_settings": settings,
+                    "variants": items,
+                    "validation": {
+                        item["expression"]: validation[item["expression"]]
+                        for item in items
+                    },
+                },
+            )
+            entry = {
+                "group": index,
+                "size": len(items),
+                "ref": str(path.relative_to(self.repository.batch)),
+                "sha256": _sha(path),
+            }
             self.groups.append(entry)
             new_groups.append(entry)
             offset += len(items)
         # The index is committed before any POST; a crash never loses the
         # group identity or allows a changed plan to be re-used.
-        atomic_write_json(self.repository.plan_path, {
-            "schema_version": 2, "dataset_id": self.repository.context["dataset_id"],
-            "simulation_settings": settings, "target_field_ids": target_fields,
-            "variants": variants, "validation": validation, "field_failures": failures,
-            "groups": self.groups, "generation_complete": final,
-            "simulation_slots": self.dispatcher.slots,
-        })
-        self.dispatcher.publish(new_groups, final=final)
+        atomic_write_json(
+            self.repository.plan_path,
+            {
+                "schema_version": 2,
+                "dataset_id": self.repository.context.dataset_id,
+                "simulation_settings": settings,
+                "target_field_ids": target_fields,
+                "variants": variants,
+                "validation": validation,
+                "field_failures": failures,
+                "groups": self.groups,
+                "generation_complete": final,
+                "simulation_slots": self.dispatcher.slots,
+            },
+        )
+        if self.dispatcher.deferred:
+            self.dispatcher.publish(new_groups, final=final)
+        elif final:
+            self.dispatcher.generation_complete = True

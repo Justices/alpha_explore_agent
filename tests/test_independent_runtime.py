@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.integrations.brain.runtime.catalog import CatalogReader
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 
@@ -1843,7 +1844,9 @@ class TestIndependentRuntime(unittest.TestCase):
 
         with patch.object(CatalogReader, "admit", stop_after_admission):
             with self.assertRaisesRegex(PlatformError, "stop"):
-                agent.execute("forecast future returns", dataset_id="analyst69")
+                agent.execute(
+                    BatchSpec("forecast future returns", dataset_id="analyst69")
+                )
         self.assertFalse(any(call[0] == "POST" for call in self.client.calls))
         batch = agent.batches.find_unfinished()
         stop_flag.unlink()
@@ -1968,11 +1971,13 @@ class TestIndependentRuntime(unittest.TestCase):
         agent = build_regular_batch_runner(
             gateway, Model(), cfg, Path(self.tmp.name) / "runs"
         )
-        first = agent.execute("forecast future returns", dataset_id="analyst69")
+        first = agent.execute(
+            BatchSpec("forecast future returns", dataset_id="analyst69")
+        )
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         original_audit = (
             runtime.task.case(
-                BatchRepository.platform_binding(first["batch_dir"])
+                BatchRepository(first["batch_dir"]).platform_binding()
             ).workspace.case_root
             / "audits"
             / f"{Path(first['batch_dir']).name}.json"
@@ -1982,7 +1987,9 @@ class TestIndependentRuntime(unittest.TestCase):
             {"expression": "rank(ts_mean(field_a, 5))", "reason": "slow horizon"}
         ]
 
-        second = agent.execute("forecast future returns", dataset_id="analyst69")
+        second = agent.execute(
+            BatchSpec("forecast future returns", dataset_id="analyst69")
+        )
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         clean = json.loads(
             (Path(second["batch_dir"]) / "retained_candidate_audits.json").read_text(
@@ -2001,7 +2008,9 @@ class TestIndependentRuntime(unittest.TestCase):
                 "reason": "independent slow horizon",
             }
         ]
-        third = agent.execute("forecast future returns", dataset_id="analyst69")
+        third = agent.execute(
+            BatchSpec("forecast future returns", dataset_id="analyst69")
+        )
         case = json.loads(Path(third["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
         evidence = json.loads(
@@ -2012,7 +2021,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertIn("sharpe", evidence["A1"]["failures"])
         reaudit = (
             runtime.task.case(
-                BatchRepository.platform_binding(third["batch_dir"])
+                BatchRepository(third["batch_dir"]).platform_binding()
             ).workspace.case_root
             / "audits"
             / f"{Path(third['batch_dir']).name}_A1.json"

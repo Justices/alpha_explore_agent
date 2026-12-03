@@ -4,7 +4,7 @@ from datetime import datetime
 from alpha_research.state.store import (
     atomic_write_json,
 )
-import json
+from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.domain.events import emit_execution_event
 
 
@@ -12,14 +12,14 @@ class BatchCompletionService:
     """Commit qualified receipts before attributing research outcomes."""
 
     def __init__(
-        self, *, config, qualification, diagnosis, attribution, campaigns, intents
+        self, *, config, qualification, diagnosis, attribution, cases, intents
     ):
         self.intents = intents
         self.config = config
         self.batch_qualification = qualification
         self.diagnosis = diagnosis
         self.attribution = attribution
-        self.campaigns = campaigns
+        self.cases = cases
 
     def complete(
         self,
@@ -32,9 +32,13 @@ class BatchCompletionService:
         execution_context=None,
     ):
         intent = self.intents.load(batch_dir / "simulation_intent.json").snapshot
+        receipt = BatchRepository(batch_dir).production_receipt()
         if (
             intent["status"] != "READ_BACK"
-            or intent.get("alpha_ids") != alpha_ids
+            or [row["alpha_id"] for row in receipt.rows] != alpha_ids
+            or (
+                intent.get("alpha_ids") is not None and intent["alpha_ids"] != alpha_ids
+            )
             or intent["metadata"].get("prereg_sha256") != digest
             or intent["settings"] != simulation_settings
         ):
@@ -101,10 +105,8 @@ class BatchCompletionService:
                 else "PENDING_FULL_GATE"
             ),
         }
-        context = json.loads(
-            (batch_dir / "batch_context.json").read_text(encoding="utf-8")
-        )
-        started_at = context.get("started_at")
+        context = BatchRepository(batch_dir).load_context()
+        started_at = context.started_at
         try:
             duration_s = max(
                 0,
@@ -133,6 +135,7 @@ class BatchCompletionService:
         }
         atomic_write_json(batch_dir / "metering.json", metering)
         atomic_write_json(batch_dir / "results.json", result)
+        BatchRepository(batch_dir).record_results()
         emit_execution_event(
             execution_context,
             "regular.batch_results_persisted",
@@ -152,20 +155,15 @@ class BatchCompletionService:
             results_ref=str(batch_dir / "results.json"),
         )
         self.attribution.finalize_remedy_outcome(batch_dir, prereg, diagnosis)
-        self.campaigns.update(
+        self.cases.record_completed(
             case_path.stem,
-            objective=prereg["objective"],
-            scope={key: scope[key] for key in ("region", "universe", "delay")},
-            current_dataset=prereg["dataset_id"],
-            dataset_state="evaluated",
-            current_batch=None,
-            candidate_ledger_ref=str(case_path),
-            selection_mode=(prereg.get("dataset_selection") or {}).get("mode"),
-            locked=(prereg.get("dataset_selection") or {}).get("mode") == "fixed",
+            prereg=prereg,
+            research_id=context.research_id,
+            batch_ref=batch_dir,
+            ledger_ref=case_path,
             auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
-            status="batch_complete",
         )
-        if str(context.get("research_id", "")).startswith("regular:campaign:"):
+        if context.research_id.startswith("regular:campaign:"):
             return result
         return self.attribution.attribute_completed_batch(
             batch_dir, prereg, result, diagnosis

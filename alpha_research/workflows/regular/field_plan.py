@@ -9,15 +9,13 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import (
     has_complete_runner_research,
     platform_settings,
-    production_runner_variant,
 )
 import hashlib
 import json
 
 from alpha_research.expressions.validator import validate
-from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.progress import write_progress
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
@@ -27,25 +25,9 @@ from alpha_research.domain.events import emit_execution_event
 
 
 class FieldPlanService:
-    def __init__(
-        self,
-        *,
-        gateway,
-        stop_flag,
-        decisions,
-        simulation_cache,
-        simulation,
-        recovery,
-        case_evidence,
-        pipelines,
-    ):
-        self.gateway = gateway
+    def __init__(self, *, stop_flag, decisions, pipelines):
         self.stop_flag = stop_flag
         self.decisions = decisions
-        self.simulation_cache = simulation_cache
-        self.simulation = simulation
-        self.recovery = recovery
-        self.case_evidence = case_evidence
         self.pipelines = pipelines
 
     def construct(
@@ -61,10 +43,10 @@ class FieldPlanService:
         *,
         execution_context=None,
     ):
-        identity = BatchRepository.decision_identity(batch_dir)
-        dataset_id = context["dataset_id"]
-        description = context["dataset_selection"].get("description")
-        settings = platform_settings(context["scope"])
+        identity = BatchRepository(batch_dir).decision_identity()
+        dataset_id = context.dataset_id
+        description = context.dataset_selection.get("description")
+        settings = platform_settings(context.scope)
         seen = {
             expression
             for batch in prior_case.get("batches", [])
@@ -74,13 +56,8 @@ class FieldPlanService:
         screened = set(core_fields)
         vector_adapters = sorted(name for name in operators if name.startswith("vec_"))
         variants, validation, failures = [], {}, []
-        # Orchestrated pilot/recovery still uses its approved single-target
-        # contract. Ordinary live Gateway research uses the streaming path.
-        pipeline = (
-            self.pipelines.create(batch_dir, context)
-            if execution_context is None
-            and getattr(self.gateway, "supports_deferred_simulations", False) is True
-            else None
+        pipeline = self.pipelines.create(
+            batch_dir, context, execution_context=execution_context
         )
         try:
             for start in range(0, len(core_fields), 8):
@@ -92,8 +69,8 @@ class FieldPlanService:
                             "stopped before the field plan was completed"
                         )
                     request = {
-                        "objective": context["objective"],
-                        "scope": context["scope"],
+                        "objective": context.objective,
+                        "scope": context.scope,
                         "simulation_settings": settings,
                         "dataset_id": dataset_id,
                         "dataset_description": description,
@@ -114,8 +91,8 @@ class FieldPlanService:
                         request["validation_feedback"] = [
                             error for errors in feedback.values() for error in errors
                         ]
-                    if context.get("prior_research"):
-                        request["prior_campaign_findings"] = context["prior_research"]
+                    if context.prior_research:
+                        request["prior_campaign_findings"] = context.prior_research
                     try:
                         response = (
                             _decision := self.decisions.decide(
@@ -286,38 +263,23 @@ class FieldPlanService:
                         )
                     else:
                         break
-                if pipeline is not None:
-                    pipeline.producer.publish(
-                        target_fields=core_fields,
-                        variants=variants,
-                        validation=validation,
-                        failures=failures,
-                    )
-            if pipeline is not None:
                 pipeline.producer.publish(
                     target_fields=core_fields,
                     variants=variants,
                     validation=validation,
                     failures=failures,
-                    final=True,
                 )
+            pipeline.producer.publish(
+                target_fields=core_fields,
+                variants=variants,
+                validation=validation,
+                failures=failures,
+                final=True,
+            )
         finally:
-            if pipeline is not None:
-                # Drain only already submitted work, including on model
-                # failure or stop. Never dispatch another group from finally.
-                pipeline.dispatcher.drain()
-        if pipeline is not None:
-            return self.execute(batch_dir, context)
-        plan = {
-            "schema_version": 1,
-            "dataset_id": dataset_id,
-            "simulation_settings": settings,
-            "target_field_ids": core_fields,
-            "variants": variants,
-            "validation": validation,
-            "field_failures": failures,
-        }
-        atomic_write_json(batch_dir / "field_research_plan.json", plan)
+            # Hold execution ownership until submitted work is drained. A
+            # failed model round cannot start another queued group here.
+            pipeline.dispatcher.drain()
         emit_execution_event(
             execution_context,
             "regular.field_plan_persisted",
@@ -332,302 +294,46 @@ class FieldPlanService:
                 (batch_dir / "field_research_plan.json").read_bytes()
             ).hexdigest(),
         )
-        write_progress(
-            f"{dataset_id} · 已保存 {len(core_fields)} 个字段的设计结果 · "
-            f"{len(variants)} 条表达式通过校验 · {len(failures)} 项未通过"
+        return self.execute(
+            batch_dir,
+            context,
+            execution_context=execution_context,
+            resume_published=not pipeline.dispatcher.deferred,
         )
-        if execution_context is None:
-            return self.execute(batch_dir, context)
-        return self.execute(batch_dir, context, execution_context=execution_context)
 
     def execute(
         self, batch_dir, context, *, execution_context=None, resume_published=False
     ):
-        plan_path = batch_dir / "field_research_plan.json"
-        plan_bytes = plan_path.read_bytes()
-        plan = json.loads(plan_bytes)
-        if plan.get("schema_version") == 2:
-            if execution_context is not None:
-                raise BatchRecoveryRequired(
-                    "streaming recovery requires ordinary Campaign resume"
-                )
-            return self.pipelines.create(
-                batch_dir, context
-            ).recovery.recover_and_qualify(plan, resume_published=resume_published)
-        digest = hashlib.sha256(plan_bytes).hexdigest()
+        pipeline = self.pipelines.create(
+            batch_dir, context, execution_context=execution_context
+        )
+        repository = pipeline.producer.repository
+        plan = repository.load_plan()
+        BatchRepository(batch_dir).record_field_plan()
         emit_execution_event(
             execution_context,
             "regular.field_plan_execution_started",
-            research_id=context.get("research_id"),
-            dataset_id=context.get("dataset_id"),
+            research_id=context.research_id,
+            dataset_id=context.dataset_id,
             batch_ref=str(batch_dir),
-            field_plan_ref=str(plan_path),
-            field_plan_sha256=digest,
+            field_plan_ref=str(repository.plan_path),
             planned_variant_count=len(plan.get("variants", [])),
         )
-        dataset_id, scope = context["dataset_id"], context["scope"]
-        settings = plan["simulation_settings"]
-        if plan["dataset_id"] != dataset_id or settings != platform_settings(scope):
-            raise ResearchError(
-                "field plan does not match its saved scope and settings"
-            )
-        plan_variants = plan["variants"]
-        case_key, run_id = context["platform_case_key"], context["platform_run_id"]
-        completed, failures = [], []
-        stopped = False
-        for start in range(0, len(plan_variants), 8):
-            group = plan_variants[start : start + 8]
-            index = start // 8 + 1
-            suffix = hashlib.sha256(f"{batch_dir.name}:{index}".encode()).hexdigest()[
-                :8
-            ]
-            child = batch_dir / "execution" / f"{batch_dir.name[:-8]}{suffix}"
-            if self.stop_flag and self.stop_flag.exists():
-                stopped = True
-                intent = read_json(child / "simulation_intent.json")
-                if intent is None or intent.get("status") in {
-                    "PREPARED",
-                    "STOPPED_BEFORE_SUBMISSION",
-                }:
-                    continue
-            child_context = {
-                key: context[key]
-                for key in (
-                    "objective",
-                    "research_type",
-                    "scope",
-                    "dataset_id",
-                    "research_id",
-                    "platform_case_key",
-                    "platform_run_id",
-                    "started_at",
-                )
-            }
-            child_context.update(
-                field_plan_ref=str(plan_path),
-                field_plan_sha256=digest,
-                execution_group=index,
-            )
-            context_path = child / "batch_context.json"
-            if context_path.exists():
-                if read_json(context_path) != child_context:
-                    raise ResearchError(
-                        "execution group no longer matches the saved field plan"
-                    )
-            else:
-                if child.exists() and any(child.iterdir()):
-                    raise ResearchError("execution group is missing its saved context")
-                atomic_write_json(context_path, child_context)
-            emit_execution_event(
-                execution_context,
-                "regular.field_execution_group_started",
-                research_id=context.get("research_id"),
-                dataset_id=dataset_id,
-                batch_ref=str(batch_dir),
-                child_batch_ref=str(child),
-                execution_group=index,
-                variant_count=len(group),
-                field_plan_ref=str(plan_path),
-                child_context_ref=str(context_path),
-            )
-            intent_path = child / "simulation_intent.json"
-            failure_path = child / "execution_failure.json"
-            if intent_path.is_symlink():
-                raise BatchRecoveryRequired("execution group intent is symlinked")
-            if failure_path.exists() and not intent_path.exists():
-                failures.append(read_json(failure_path))
-                continue
-            try:
-                if intent_path.exists():
-                    result = (
-                        self.recovery.recover(child)
-                        if execution_context is None
-                        else self.recovery.recover(
-                            child, execution_context=execution_context
-                        )
-                    )
-                else:
-                    # The child references the saved plan. Its audit calls have their own
-                    # evidence session while Codex still uses the Campaign research ID.
-
-                    expressions = [item["expression"] for item in group]
-                    self.simulation_cache.ensure_uncached(
-                        expressions,
-                        dataset_id,
-                        scope,
-                        settings,
-                        child,
-                        label="production simulation",
-                    )
-                    validation = {
-                        expr: plan["validation"][expr] for expr in expressions
-                    }
-                    used_fields = {
-                        field_id
-                        for verdict in validation.values()
-                        for field_id in verdict["fields"]
-                    }
-                    proposal = {
-                        "hypothesis": "\n".join(
-                            item["research"]["idea"] for item in group
-                        ),
-                        "failure_criterion": "\n".join(
-                            item["research"]["failure_criterion"] for item in group
-                        ),
-                        "field_generation_tags": list(
-                            dict.fromkeys(item["field_id"] for item in group)
-                        ),
-                    }
-                    prereg = {
-                        "objective": context["objective"],
-                        "dataset_id": dataset_id,
-                        "research_type": "REGULAR",
-                        "dataset_selection": context["dataset_selection"],
-                        "scope": scope,
-                        "probe_plan": {"probes": []},
-                        "fields": [
-                            row
-                            for row in context["fields"]
-                            if isinstance(row, dict) and row.get("id") in used_fields
-                        ],
-                        "field_plan_ref": str(plan_path),
-                        "field_plan_sha256": digest,
-                        "proposal": proposal,
-                        "variants": group,
-                        "simulation_settings": settings,
-                        "validation": validation,
-                        "operator_counts": {
-                            expr: verdict["operator_count"]
-                            for expr, verdict in validation.items()
-                        },
-                    }
-                    runner_variants = [
-                        production_runner_variant(proposal, item, dataset_id, number)
-                        for number, item in enumerate(group, start=1)
-                    ]
-                    result = (
-                        self.simulation.execute(
-                            child, prereg, runner_variants, case_key, run_id
-                        )
-                        if execution_context is None
-                        else self.simulation.execute(
-                            child,
-                            prereg,
-                            runner_variants,
-                            case_key,
-                            run_id,
-                            execution_context=execution_context,
-                        )
-                    )
-            except Exception as exc:
-                if self.stop_flag and self.stop_flag.exists():
-                    stopped = True
-                    break
-                failure = {"group": index, "batch_dir": str(child), "reason": str(exc)}
-                atomic_write_json(failure_path, failure)
-                failures.append(failure)
-                emit_execution_event(
-                    execution_context,
-                    "regular.field_execution_group_blocked",
-                    research_id=context.get("research_id"),
-                    dataset_id=dataset_id,
-                    batch_ref=str(batch_dir),
-                    child_batch_ref=str(child),
-                    execution_group=index,
-                    exception_type=type(exc).__name__,
-                    failure_ref=str(failure_path),
-                )
-                write_progress(
-                    f"{dataset_id} · 回测组 {index} 未完成 · {type(exc).__name__} · {child}"
-                )
-                if intent_path.exists() or intent_path.is_symlink():
-                    raise BatchRecoveryRequired(
-                        "field execution group requires recovery before further Simulation"
-                    ) from exc
-                if isinstance(exc, (ModelError, ModelBudgetError)):
-                    raise
-                continue
-            completed.append(
-                {
-                    "batch_dir": str(child),
-                    "alpha_ids": result["alpha_ids"],
-                    "candidate_status": result["candidate_status"],
-                    "attribution_status": result.get("attribution_status", "complete"),
-                }
-            )
-            emit_execution_event(
-                execution_context,
-                "regular.field_execution_group_completed",
-                research_id=context.get("research_id"),
-                dataset_id=dataset_id,
-                batch_ref=str(batch_dir),
-                child_batch_ref=str(child),
-                execution_group=index,
-                alpha_ids=result["alpha_ids"],
-                candidate_status=result["candidate_status"],
-                attribution_status=result.get("attribution_status", "complete"),
-            )
-
-        alpha_ids = list(
-            dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"])
+        result = pipeline.recovery.recover_and_qualify(
+            plan, resume_published=resume_published
         )
-        status = "complete"
-        if stopped:
-            status = "user_stopped"
-        elif not alpha_ids:
-            status = "unresolved"
-        elif (
-            plan["field_failures"]
-            or failures
-            or len(completed) < (len(plan_variants) + 7) // 8
-        ):
-            status = "partial"
-        attribution_status = (
-            "unresolved"
-            if any(child["attribution_status"] != "complete" for child in completed)
-            else "complete"
-            if completed
-            else "pending"
-        )
-        # Child qualification already ran against the case ledger. Use its current
-        # contender status, since a later group can revise an earlier pairwise result.
-        contenders = self.case_evidence.read_case(context["objective"], scope).get(
-            "contenders", {}
-        )
-        candidate_status = (
-            "CANDIDATE"
-            if any(
-                contenders.get(alpha_id, {}).get("status") == "CANDIDATE"
-                for alpha_id in alpha_ids
-            )
-            else "PENDING_FULL_GATE"
-        )
-        result = {
-            "dataset_id": dataset_id,
-            "scope": scope,
-            "batch_dir": str(batch_dir),
-            "alpha_ids": alpha_ids,
-            "candidate_status": candidate_status,
-            "field_research_status": status,
-            "field_failures": plan["field_failures"],
-            "attribution_status": attribution_status,
-            "execution_failures": failures,
-            "child_batches": completed,
-            "field_plan_ref": str(plan_path),
-        }
-        atomic_write_json(batch_dir / "results.json", result)
         emit_execution_event(
             execution_context,
             "regular.field_plan_execution_completed",
-            research_id=context.get("research_id"),
-            dataset_id=dataset_id,
+            research_id=context.research_id,
+            dataset_id=context.dataset_id,
             batch_ref=str(batch_dir),
-            field_plan_ref=str(plan_path),
+            field_plan_ref=str(repository.plan_path),
             results_ref=str(batch_dir / "results.json"),
-            status=status,
-            child_batch_count=len(completed),
-            failure_count=len(failures),
-            alpha_ids=alpha_ids,
-            child_batch_refs=[row["batch_dir"] for row in completed],
+            status=result["field_research_status"],
+            child_batch_count=len(result["child_batches"]),
+            failure_count=len(result["execution_failures"]),
+            alpha_ids=result["alpha_ids"],
+            child_batch_refs=[row["batch_dir"] for row in result["child_batches"]],
         )
         return result

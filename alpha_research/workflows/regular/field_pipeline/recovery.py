@@ -1,37 +1,26 @@
 """Simulation consumer, polling and child qualification responsibilities for the streaming Regular field pipeline."""
 
+from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 
 class FieldGroupRecovery:
-    def __init__(self, *, repository, dispatcher, recovery, case_evidence):
+    def __init__(self, *, repository, dispatcher, recovery, case_evidence, batches):
+        self.batches = batches
         self.repository = repository
         self.dispatcher = dispatcher
         self.recovery = recovery
         self.case_evidence = case_evidence
 
     def _qualify_child(self, entry, child):
-        child_context = read_json(child / "batch_context.json")
-        path, _ = self.repository.load_group(entry)
-        if (
-            not isinstance(child_context, dict)
-            or child_context.get("field_plan_ref") != str(path)
-            or child_context.get("field_plan_sha256") != entry["sha256"]
-            or any(
-                child_context.get(key) != self.repository.context[key]
-                for key in (
-                    "research_id",
-                    "scope",
-                    "dataset_id",
-                    "platform_case_key",
-                    "platform_run_id",
-                )
-            )
-        ):
+        child_context = BatchRepository(child).load_context()
+        if child_context != self.repository.child_context(entry):
             raise BatchRecoveryRequired("child group lineage changed")
-        result = self.recovery.recover(child)
+        result = self.recovery.recover(
+            child, execution_context=self.dispatcher.execution_context
+        )
         return {
             "batch_dir": str(child),
             "alpha_ids": result["alpha_ids"],
@@ -47,9 +36,9 @@ class FieldGroupRecovery:
             not isinstance(groups, list)
             or not isinstance(variants, list)
             or not isinstance(validation, dict)
-            or plan.get("dataset_id") != self.repository.context["dataset_id"]
+            or plan.get("dataset_id") != self.repository.context.dataset_id
             or plan.get("simulation_settings")
-            != platform_settings(self.repository.context["scope"])
+            != platform_settings(self.repository.context.scope)
             or type(plan.get("generation_complete")) is not bool
         ):
             raise BatchRecoveryRequired(
@@ -110,7 +99,7 @@ class FieldGroupRecovery:
                     raise BatchRecoveryRequired(
                         "field group has execution evidence but no readable intent"
                     )
-                if resume_published and not child.exists():
+                if resume_published and self.repository.can_prepare(entry):
                     queued.append(entry)
                 else:
                     failures.append(
@@ -166,9 +155,9 @@ class FieldGroupRecovery:
         alpha_ids = list(
             dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"])
         )
-        scope = self.repository.context["scope"]
+        scope = self.repository.context.scope
         contenders = self.case_evidence.read_case(
-            self.repository.context["objective"], scope
+            self.repository.context.objective, scope
         ).get("contenders", {})
         status = (
             "user_stopped"
@@ -184,7 +173,7 @@ class FieldGroupRecovery:
             else "complete"
         )
         result = {
-            "dataset_id": self.repository.context["dataset_id"],
+            "dataset_id": self.repository.context.dataset_id,
             "scope": scope,
             "batch_dir": str(self.repository.batch),
             "alpha_ids": alpha_ids,
@@ -208,4 +197,5 @@ class FieldGroupRecovery:
             "unpublished_variant_count": len(plan.get("variants", [])) - len(planned),
         }
         atomic_write_json(self.repository.batch / "results.json", result)
+        self.batches.finish_field_batch(self.repository.batch)
         return result

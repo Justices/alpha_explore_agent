@@ -3,12 +3,8 @@ from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspect
 """Single-batch Regular Alpha research planning and execution."""
 
 from alpha_research.agents.decisions import DecisionIdentity
+from alpha_research.workflows.regular.batch_context import BatchSpec
 from pathlib import Path
-from uuid import uuid4
-from alpha_research.state.store import (
-    atomic_write_json,
-    read_json,
-)
 from alpha_research.qualification.ppa import (
     ppa_requested,
 )
@@ -20,7 +16,7 @@ from alpha_research.workflows.regular.field_catalog import (
 from alpha_research.domain.events import emit_execution_event
 
 
-from alpha_research.workflows.regular.contracts import saved_research_id
+from alpha_research.workflows.regular.batch_repository import BatchRepository
 
 
 class RegularBatchRunner:
@@ -88,7 +84,9 @@ class RegularBatchRunner:
         batch = Path(batch_dir).resolve()
         if not batch.is_relative_to(self.runs_root):
             raise ResearchError("batch path outside research runs")
-        context = read_json(batch / "batch_context.json")
+        if (batch / "void.json").exists():
+            raise ResearchError("retired batch cannot resume")
+        context = BatchRepository(batch).load_context()
         self._active_batch_path = batch
 
         if (batch / "field_research_plan.json").exists():
@@ -117,43 +115,38 @@ class RegularBatchRunner:
                 "candidate_status": {},
                 "field_research_status": "user_stopped",
             }
-        return self.execute(
-            saved.context["objective"],
-            resume_batch_dir=batch,
-            recovered_probe_results=list(saved.results),
-            cached_context=saved.context,
+        return self._advance(
+            BatchSpec(
+                saved.context.objective,
+                dataset_id=saved.context.dataset_id,
+                research_id=saved.context.research_id,
+                ppa_profile=saved.context.research_type == "PPA",
+            ),
+            recovered=saved,
             execution_context=execution_context,
         )
 
-    def execute(
-        self,
-        objective: str,
-        dataset_id: str = None,
-        *,
-        resume_batch_dir: Path = None,
-        recovered_probe_results=None,
-        cached_context=None,
-        fixed_scope=None,
-        diagnosis_id=None,
-        remedy_id=None,
-        allow_remedy_round_overrun=False,
-        ppa_profile=False,
-        execution_context=None,
-        research_id=None,
-        field_pool_path=None,
-        expected_category=None,
-        scope_options=None,
-        dataset_scope_proof=None,
-        field_research=False,
-        prior_research=None,
-        allow_diagnostic_simulations=True,
-    ) -> dict:
-        if resume_batch_dir is not None:
-            research_id = saved_research_id(cached_context or {})
+    def execute(self, spec: BatchSpec, *, execution_context=None) -> dict:
+        if not isinstance(spec, BatchSpec):
+            raise TypeError("Regular execution requires a BatchSpec")
+        return self._advance(spec, execution_context=execution_context)
 
-        identity = DecisionIdentity.for_research(
-            research_id or f"regular:{uuid4().hex}"
+    def _advance(self, spec, *, recovered=None, execution_context=None):
+        objective, dataset_id, research_id = (
+            spec.objective,
+            spec.dataset_id,
+            spec.research_id,
         )
+        diagnosis_id, remedy_id = spec.diagnosis_id, spec.remedy_id
+        allow_remedy_round_overrun, ppa_profile = (
+            spec.allow_remedy_round_overrun,
+            spec.ppa_profile,
+        )
+        field_research, prior_research = spec.field_research, spec.prior_findings
+        resume_batch_dir = recovered.context.batch_dir if recovered else None
+        recovered_probe_results = recovered.results if recovered else None
+        cached_context = recovered.context if recovered else None
+        identity = DecisionIdentity.for_research(research_id)
         self._active_batch_path = (
             Path(resume_batch_dir).resolve() if resume_batch_dir else None
         )
@@ -167,9 +160,7 @@ class RegularBatchRunner:
         if not objective or not objective.strip():
             raise ResearchError("research objective is required")
         research_type = (
-            (cached_context or {}).get("research_type")
-            if resume_batch_dir is not None
-            else None
+            cached_context.research_type if resume_batch_dir is not None else None
         )
         if research_type not in ("REGULAR", "PPA"):
             research_type = (
@@ -185,7 +176,7 @@ class RegularBatchRunner:
             objective, diagnosis_id, remedy_id, allow_remedy_round_overrun
         )
         if resume_batch_dir is not None:
-            field_research = (cached_context or {}).get("field_research", False)
+            field_research = cached_context.field_research
         field_research = (
             field_research and research_type == "REGULAR" and remedy_reference is None
         )
@@ -195,41 +186,34 @@ class RegularBatchRunner:
             dataset_id = remedy_reference["dataset_id"]
         self.scope_resolver.validate_policy()
         self.scope_resolver.validate_authorization()
-        (
-            scope,
-            dataset_id,
-            dataset_selection,
-            fields,
-            operators,
-            operator_catalog,
-            batch_dir,
-            prior_case,
-            platform_case_key,
-            platform_run_id,
-            probe_plan,
-            probe_context,
-        ) = self.preparation.prepare(
+        prepared = self.preparation.prepare(
+            spec,
             identity=identity,
             batch_started=self._mark_active_batch,
-            diagnosis_id=diagnosis_id,
-            remedy_id=remedy_id,
-            objective=objective,
-            dataset_id=dataset_id,
-            fixed_scope=fixed_scope,
-            scope_options=scope_options,
             remedy_reference=remedy_reference,
-            expected_category=expected_category,
-            dataset_scope_proof=dataset_scope_proof,
-            field_research=field_research,
-            field_pool_path=field_pool_path,
             research_type=research_type,
-            prior_research=prior_research,
-            allow_diagnostic_simulations=allow_diagnostic_simulations,
+            field_research=field_research,
             execution_context=execution_context,
-            resume_batch_dir=resume_batch_dir,
-            cached_context=cached_context,
-            recovered_probe_results=recovered_probe_results,
+            recovered=recovered,
         )
+        context = prepared.context
+        scope, dataset_id, batch_dir = (
+            context.scope,
+            context.dataset_id,
+            context.batch_dir,
+        )
+        dataset_selection, fields = context.dataset_selection, context.fields
+        operators, operator_catalog = set(context.operators), context.operator_catalog
+        prior_case, probe_plan, probe_context = (
+            prepared.prior_case,
+            prepared.probe_plan,
+            prepared.probe_request,
+        )
+        platform_case_key, platform_run_id = (
+            context.platform_binding.case_key,
+            context.platform_binding.run_id,
+        )
+        prior_research = context.prior_research
         identity = identity.for_batch(batch_dir)
         self._active_batch_path = Path(batch_dir)
         catalog = _catalog(fields, dataset_id)
@@ -285,7 +269,7 @@ class RegularBatchRunner:
             for row in fields
             if isinstance(row, dict) and row.get("id") in core_fields
         }
-        atomic_write_json(batch_dir / "probe_plan.json", probe_plan)
+        BatchRepository(batch_dir).record_diagnostics(probe_plan)
         emit_execution_event(
             execution_context,
             "regular.probe_plan_validated",
@@ -300,10 +284,9 @@ class RegularBatchRunner:
             probe_plan_ref=str(batch_dir / "probe_plan.json"),
         )
         if field_research:
-            batch_context = read_json(batch_dir / "batch_context.json")
             field_plan = self.field_plans.construct(
                 batch_dir,
-                batch_context,
+                context,
                 core_fields,
                 field_rows,
                 catalog,

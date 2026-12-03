@@ -36,7 +36,7 @@ class DiagnosticService:
         catalog,
         required_dimensions,
     ):
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         if probes and len(probe_results) < len(probes):
             probe_settings = platform_settings(scope, probe=True)
             self.gateway.call("validate_simulation_settings", settings=probe_settings)
@@ -167,7 +167,8 @@ class DiagnosticService:
                     for probe, row in zip(group, rows)
                 )
                 self.simulation_cache.record_probe_batch(
-                    {"dataset_id": dataset_id, "scope": scope},
+                    dataset_id,
+                    scope,
                     expressions,
                     rows,
                     probe_settings,

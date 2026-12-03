@@ -1,11 +1,12 @@
 """Adapters for local state, candidate-pool and maintenance commands."""
+
 import json
 import sys
 
 from alpha_research.config import is_default_config_path, load_config
-from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.batch_catalog import BatchCatalog
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
-from alpha_research.workflows.regular.campaign_state import CampaignStore
+from alpha_research.workflows.regular.case_repository import CaseRepository
 from alpha_research.state.operation_lock import SubmissionGateError
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import update_stop_flag
@@ -29,10 +30,14 @@ def dispatch_state_control(args, root, stop_flag):
             config_path = args.config or root / "config" / "nastu_quant.json"
             cfg = load_config(
                 config_path,
-                initialize=(args.config is None or is_default_config_path(config_path, root)))
+                initialize=(
+                    args.config is None or is_default_config_path(config_path, root)
+                ),
+            )
             with SingleWriterLock(root / "state" / "agent.lock"):
                 index = CandidatePool(ResearchRecordStore(root)).sync_index(
-                    current_policy_sha256=policy_hash(cfg))
+                    current_policy_sha256=policy_hash(cfg)
+                )
         except (OSError, ValueError, KeyError, TypeError, WriterLockError) as exc:
             print(f"pool rebuild failed: {exc}", file=sys.stderr)
             return 1
@@ -43,9 +48,11 @@ def dispatch_state_control(args, root, stop_flag):
     if args.command == "void":
         try:
             with SingleWriterLock(root / "state" / "agent.lock"):
-                batches = BatchRepository(
-                    runs_root=root / "runs", case_evidence=CaseEvidenceStore(root / "runs"),
-                    campaigns=CampaignStore(root / "state"))
+                batches = BatchCatalog(
+                    runs_root=root / "runs",
+                    case_evidence=CaseEvidenceStore(root / "runs"),
+                    cases=CaseRepository(root / "state"),
+                )
                 record = batches.void_batch(args.batch_dir, args.reason)
             print(json.dumps(record, ensure_ascii=False))
             return 0

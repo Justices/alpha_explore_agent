@@ -56,7 +56,7 @@ class ProposalService:
         dataset_selection,
         fields,
     ):
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         construction_context = {
             "objective": objective,
             "research_type": research_type,

@@ -3,7 +3,8 @@
 from pathlib import Path
 from alpha_research.simulation.coordinator import SimulationStopped
 from alpha_research.simulation.receipts import SimulationReadbackError
-from alpha_research.state.store import atomic_write_json, lock_prereg, verify_prereg
+from alpha_research.state.store import atomic_write_json
+from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.scope import regular_delay
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.domain.events import emit_execution_event
@@ -81,6 +82,8 @@ class RegularSimulationService:
             raise ResearchError(str(exc)) from exc
         raw = normalize_runner_result(response.result)
         atomic_write_json(Path(batch_dir) / f"{prefix}_raw.json", raw)
+        if label == "production":
+            BatchRepository(batch_dir).record_readback()
         return raw
 
     def collect(self, batch_dir, result):
@@ -97,6 +100,7 @@ class RegularSimulationService:
         )
         raw = normalize_runner_result(response.result)
         atomic_write_json(Path(batch_dir) / "simulation_raw.json", raw)
+        BatchRepository(batch_dir).record_readback()
         return raw
 
     def reconcile(self, batch_dir, label="production"):
@@ -111,6 +115,8 @@ class RegularSimulationService:
         )
         raw = normalize_runner_result(response.result)
         atomic_write_json(Path(batch_dir) / f"{prefix}_raw.json", raw)
+        if label == "production":
+            BatchRepository(batch_dir).record_readback()
         return raw
 
     def prepare(
@@ -125,12 +131,7 @@ class RegularSimulationService:
     ):
         batch_dir = Path(batch_dir)
         prereg_path = batch_dir / "prereg.json"
-        atomic_write_json(prereg_path, prereg)
-        state = {}
-        digest = lock_prereg(prereg_path, state)
-        atomic_write_json(batch_dir / "state.json", state)
-        if not verify_prereg(prereg_path, state):
-            raise ResearchError("pre-registration changed before simulation")
+        digest = BatchRepository(batch_dir).lock_preregistration(prereg)
         self.coordinator.prepare(
             self.intent_path(batch_dir),
             workflow="regular",

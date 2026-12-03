@@ -18,7 +18,7 @@ class FailureDiagnosisService:
         self.attribution = attribution
 
     def diagnose(self, *, batch_dir, prereg, gate, readback, scope, execution_context):
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         try:
             diagnosis = diagnose_batch(
                 batch_dir,

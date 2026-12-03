@@ -386,9 +386,9 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                         0,
                     )
             report = json.loads(output.getvalue())
-            self.assertEqual(len(report["v11_candidate_evaluations"]), 1)
+            self.assertEqual(len(report["candidate_evaluations"]), 1)
             self.assertEqual(report["global_alpha_pool"]["status"], "available")
-            candidate = report["v11_candidate_evaluations"][0]
+            candidate = report["candidate_evaluations"][0]
             self.assertEqual(candidate["alpha_id"], "ALPHA-1")
             self.assertEqual(candidate["candidate_id"], "candidate-1")
             self.assertEqual(candidate["status"], "RA_UNAVAILABLE")
@@ -396,12 +396,12 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                 candidate["pending"], ["ra_checks_unsettled_or_unavailable"]
             )
             self.assertEqual(candidate["metrics"]["sharpe"], 1.25)
-            self.assertEqual(len(report["v11_preferred_evaluations"]), 1)
+            self.assertEqual(len(report["preferred_evaluations"]), 1)
             self.assertEqual(
-                report["v11_preferred_evaluations"][0]["status"], "NOT_PREFERRED"
+                report["preferred_evaluations"][0]["status"], "NOT_PREFERRED"
             )
-            self.assertEqual(report["v11_candidates"], [])
-            self.assertEqual(report["v11_preferred"], [])
+            self.assertEqual(report["candidates"], [])
+            self.assertEqual(report["preferred"], [])
 
     def test_current_evaluation_is_not_lost_when_history_is_bounded(self):
         with TemporaryDirectory() as root:
@@ -446,15 +446,15 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                         0,
                     )
             report = json.loads(output.getvalue())
-            self.assertEqual(len(report["v11_candidate_evaluations"]), 200)
+            self.assertEqual(len(report["candidate_evaluations"]), 200)
             self.assertNotIn(
                 "candidate-000",
-                {row["candidate_id"] for row in report["v11_candidate_evaluations"]},
+                {row["candidate_id"] for row in report["candidate_evaluations"]},
             )
             self.assertEqual(
                 [
                     row["candidate_id"]
-                    for row in report["v11_current_candidate_evaluations"]
+                    for row in report["current_candidate_evaluations"]
                 ],
                 ["candidate-000"],
             )
@@ -528,7 +528,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                         ),
                         0,
                     )
-            row = json.loads(output.getvalue())["v11_campaigns"][0]
+            row = json.loads(output.getvalue())["campaigns"][0]
             self.assertEqual(row["request"], request)
             self.assertEqual(row["budget"], budget)
             self.assertEqual(row["active_scope"], second)
@@ -643,7 +643,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                         0,
                     )
             report = json.loads(output.getvalue())
-            branch = report["v11_candidate_branches"][0]
+            branch = report["candidate_branches"][0]
             self.assertEqual(branch["source_metrics"]["sharpe"], 1.0)
             self.assertEqual(branch["candidate_metrics"]["sharpe"], 1.4)
             self.assertAlmostEqual(branch["metric_deltas"]["sharpe"], 0.4)
@@ -770,7 +770,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                     )
             report = json.loads(output.getvalue())
             run = next(
-                row for row in report["v11_super_runs"] if row.get("run_id") == run_id
+                row for row in report["super_runs"] if row.get("run_id") == run_id
             )
             self.assertEqual(run["region"], "USA")
             self.assertEqual(run["requested_delay"], 1)
@@ -786,10 +786,7 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                 run["simulation_intent_ref"], str(root_path / "intent.json")
             )
             self.assertTrue(
-                any(
-                    row.get("status") == "unreadable"
-                    for row in report["v11_super_runs"]
-                )
+                any(row.get("status") == "unreadable" for row in report["super_runs"])
             )
 
 
@@ -1214,25 +1211,25 @@ const entry={alpha_id:"A",candidate_id:"C",candidate_status:"CANDIDATE",
 const evaluation={alpha_id:"A",candidate_id:"C",evidence_sha256:sha,
  policy_sha256:policy,metrics:{sharpe:2},correlations:{prod:0.2,self:0.3}};
 let agentStatus={global_alpha_pool:{status:"available",entries:[entry]},
- v11_candidate_evaluations:[evaluation]};
+ candidate_evaluations:[evaluation]};
 """
             + "function agentAlphaRows(){"
             + source
             + """
 assert.equal(agentAlphaRows()[0].metrics.sharpe,2);
 assert.equal(agentAlphaRows()[0].preferred,"PREFERRED");
-agentStatus.v11_current_candidate_evaluations=[evaluation];
-agentStatus.v11_candidate_evaluations=[];
+agentStatus.current_candidate_evaluations=[evaluation];
+agentStatus.candidate_evaluations=[];
 assert.equal(agentAlphaRows()[0].metrics.sharpe,2);
-delete agentStatus.v11_current_candidate_evaluations;
+delete agentStatus.current_candidate_evaluations;
 for(const wrong of [{alpha_id:"B"},{candidate_id:"D"},
  {evidence_sha256:"c".repeat(64)},{policy_sha256:"d".repeat(64)},
  {evidence_origin:"OFFLINE_DOMAIN_MOCK"}]){
- agentStatus.v11_candidate_evaluations=[{...evaluation,...wrong}];
+ agentStatus.candidate_evaluations=[{...evaluation,...wrong}];
  assert.equal(agentAlphaRows()[0].evidenceAvailable,false);
  assert.equal(agentAlphaRows()[0].metrics.sharpe,undefined);
 }
-agentStatus.v11_candidate_evaluations=[evaluation,evaluation];
+agentStatus.candidate_evaluations=[evaluation,evaluation];
 assert.equal(agentAlphaRows()[0].evidenceAvailable,false);
 agentStatus.global_alpha_pool.status="unavailable";
 assert.deepEqual(agentAlphaRows(),[]);

@@ -4,7 +4,7 @@ import json
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
-from alpha_research.application.queries.research.campaigns import collect_campaign_state
+from alpha_research.application.queries.research.progress import ResearchProgressQuery
 from alpha_research.application.queries.research.records import record_summaries
 
 
@@ -39,9 +39,9 @@ def build_status_report(
         "preferred": DEFAULT_CONFIG["preferred"],
         "policy_sha256": current_policy,
     }
-    unfinished, campaigns, v11_campaigns = collect_campaign_state(
+    unfinished, cases, campaigns = ResearchProgressQuery(
         root, campaign_can_resume_fn
-    )
+    ).collect()
 
     try:
         if current_policy is None:
@@ -73,30 +73,30 @@ def build_status_report(
         "catalog_snapshot_root": str(CATALOG_SNAPSHOT_ROOT),
         "stopped": stop_flag.exists(),
         "unfinished_batches": unfinished,
+        "cases": cases,
         "campaigns": campaigns,
-        "v11_campaigns": v11_campaigns,
-        "v11_super_runs": record_summaries(root, current_policy, "super_run"),
+        "super_runs": record_summaries(root, current_policy, "super_run"),
         "optimization_runs": record_summaries(root, current_policy, "optimization_run"),
-        "v11_optimization_sources": record_summaries(
+        "optimization_sources": record_summaries(
             root, current_policy, "optimization_source"
         ),
-        "v11_candidate_branches": record_summaries(
+        "candidate_branches": record_summaries(
             root, current_policy, "candidate_branch"
         ),
-        "v11_candidates": [
+        "candidates": [
             row
             for row in global_pool.get("entries", [])
             if row["candidate_status"] == "CANDIDATE"
         ],
-        "v11_preferred": [
+        "preferred": [
             row
             for row in global_pool.get("entries", [])
             if row["candidate_status"] == "CANDIDATE"
             and row["preferred_status"] == "PREFERRED"
         ],
-        "v11_current_candidate_evaluations": current_candidate_evaluations,
-        "v11_candidate_evaluations": candidate_evaluations[:200],
-        "v11_preferred_evaluations": record_summaries(
+        "current_candidate_evaluations": current_candidate_evaluations,
+        "candidate_evaluations": candidate_evaluations[:200],
+        "preferred_evaluations": record_summaries(
             root, current_policy, "preferred_evaluations"
         ),
     }

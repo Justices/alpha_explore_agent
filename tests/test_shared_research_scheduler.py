@@ -14,6 +14,7 @@ from alpha_research.orchestration.tasks.capacity import (
 )
 from alpha_research.state.task_workspace import task_identity
 from alpha_research.state.workspaces import WorkspaceRegistry
+from alpha_research.workflows.regular.batch_context import BatchContext
 from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory
 from alpha_research.state.store import read_json
 
@@ -54,6 +55,7 @@ class AsyncConsumerTests(unittest.TestCase):
     def test_publisher_does_not_wait_for_consumer_to_finish(self):
         with TemporaryDirectory() as directory:
             agent = Mock(stop_flag=None, simulation_slots=1)
+            agent.gateway.supports_deferred_simulations = True
             self.addCleanup(patch.stopall)
             patch(
                 "alpha_research.workflows.regular.field_pipeline.producer.platform_settings",
@@ -70,7 +72,23 @@ class AsyncConsumerTests(unittest.TestCase):
                 slots=agent.simulation_slots,
             ).create(
                 Path(directory) / "20261129_120000_00000000",
-                {"scope": {}, "dataset_id": "fixture"},
+                BatchContext.from_record(
+                    Path(directory) / "20261129_120000_00000000",
+                    {
+                        "scope": {"region": "USA", "delay": 1, "universe": "TOP3000"},
+                        "dataset_id": "fixture",
+                        "objective": "fixture",
+                        "research_id": "fixture",
+                        "research_type": "REGULAR",
+                        "platform_case_key": "fixture",
+                        "platform_run_id": "fixture",
+                        "started_at": "fixture",
+                        "dataset_selection": {},
+                        "fields": [],
+                        "operators": [],
+                        "operator_catalog": [],
+                    },
+                ),
             )
             entered, release = Event(), Event()
 

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from alpha_research.domain.native_execution import advanced_time
+from alpha_research.domain.time import advanced_time
 from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 from alpha_research.simulation.receipts import SimulationReadbackError
 from alpha_research.workflows.iteration import is_stop_requested

@@ -15,6 +15,7 @@ from tests.runtime_fixture import RuntimeFixture
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.workflows.regular.batch_context import BatchContext
 from alpha_research.workflows.regular.field_pipeline import (
     FieldPipelineFactory,
     research_slots,
@@ -59,7 +60,8 @@ class SimulationPoolTests(unittest.TestCase):
         self.marker(20, account="other")
         self.marker(21, complete=True)
         self.assertEqual(
-            self.runtime.task.capacity.snapshot(), {"limit": 8, "pending": 8, "available": 0}
+            self.runtime.task.capacity.snapshot(),
+            {"limit": 8, "pending": 8, "available": 0},
         )
         paths = {
             name: self.root / f"new.{name}.json"
@@ -99,7 +101,7 @@ class SimulationPoolTests(unittest.TestCase):
         with (
             patch.object(SimulationCollector, "finish", finish),
             patch.object(
-                CaseWorkspace, 'metadata', return_value={"status": "SUBMITTED"}
+                CaseWorkspace, "metadata", return_value={"status": "SUBMITTED"}
             ),
         ):
             first = self.runtime.enqueue(
@@ -191,7 +193,24 @@ class FieldPipelineTests(unittest.TestCase):
                 "alpha_research.workflows.regular.field_pipeline.groups.platform_settings",
                 return_value={"delay": 1},
             ).start()
-            ctx = {"dataset_id": "data", "scope": {"region": "USA"}}
+            agent.gateway.supports_deferred_simulations = True
+            ctx = BatchContext.from_record(
+                root / "20261129_120000_00000000",
+                {
+                    "dataset_id": "data",
+                    "scope": {"region": "USA", "delay": 1, "universe": "TOP3000"},
+                    "objective": "fixture",
+                    "research_id": "fixture",
+                    "research_type": "REGULAR",
+                    "platform_case_key": "fixture",
+                    "platform_run_id": "fixture",
+                    "started_at": "fixture",
+                    "dataset_selection": {},
+                    "fields": [],
+                    "operators": [],
+                    "operator_catalog": [],
+                },
+            )
             pipeline = FieldPipelineFactory(
                 gateway=agent.gateway,
                 simulation=agent.simulation,

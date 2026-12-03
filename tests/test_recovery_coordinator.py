@@ -143,7 +143,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             max_batches=1,
         )
         self.assertEqual(
-            [call.kwargs["dataset_id"] for call in agent.execute.call_args_list], ids
+            [call.args[0].dataset_id for call in agent.execute.call_args_list], ids
         )
         self.assertEqual(result["budget"]["limits"]["batches"], 5)
         self.assertEqual(result["batches_completed"], 5)
@@ -158,14 +158,12 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         )
         self.assertTrue(
             all(
-                call.kwargs["dataset_scope_proof"]["delay"] == 1
+                call.args[0].scope_proof["delay"] == 1
                 for call in agent.execute.call_args_list
             )
         )
         agent.decisions.decide.assert_not_called()
-        paths = [
-            call.kwargs["field_pool_path"] for call in agent.execute.call_args_list
-        ]
+        paths = [call.args[0].field_pool_path for call in agent.execute.call_args_list]
         self.assertEqual(len(set(paths)), 5)
         with self.assertRaisesRegex(ValueError, "Delay 1 only"):
             build_campaign_execution(agent, gateway).execute(
@@ -179,33 +177,33 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             max_batches=2,
         )
         self.assertEqual(
-            [call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
+            [call.args[0].dataset_id for call in agent.execute.call_args_list],
             ids * 2,
         )
         self.assertEqual(
             [
-                call.kwargs["fixed_scope"]["universe"]
+                call.args[0].scope_override["universe"]
                 for call in agent.execute.call_args_list
             ],
             ["TOP500"] * 5 + ["TOP800"] * 5,
         )
         self.assertEqual(result["budget"]["used"]["batches"], 10)
         self.assertEqual(
-            agent.execute.call_args_list[0].kwargs["prior_research"][0]["alpha_count"],
+            agent.execute.call_args_list[0].args[0].prior_findings[0]["alpha_count"],
             1,
         )
-        self.assertNotIn("prior_research", agent.execute.call_args_list[5].kwargs)
+        self.assertIsNone(agent.execute.call_args_list[5].args[0].prior_findings)
         agent.execute.reset_mock()
         result = build_campaign_execution(agent, gateway).execute(
             region="HKG", category="Analyst", objective="entire selected scope"
         )
         self.assertEqual(
-            [call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
+            [call.args[0].dataset_id for call in agent.execute.call_args_list],
             ids * 2,
         )
         self.assertEqual(
             [
-                call.kwargs["fixed_scope"]["universe"]
+                call.args[0].scope_override["universe"]
                 for call in agent.execute.call_args_list
             ],
             ["TOP500"] * 5 + ["TOP800"] * 5,
@@ -265,7 +263,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             self.assertEqual(campaign["budget"]["reserved"]["batches"], 0)
             self.assertEqual(campaign["coverage"]["unexamined_combinations"], 1)
             self.assertEqual(
-                [call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
+                [call.args[0].dataset_id for call in agent.execute.call_args_list],
                 ["analyst69", "analyst70"],
             )
 
@@ -330,13 +328,13 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
         batch = agent.runs_root / "GLB" / "D1" / "TOP3000" / "analyst69" / "batch"
 
-        def fail_after_post(objective, dataset_id, **kwargs):
+        def fail_after_post(spec, **kwargs):
             batch.mkdir(parents=True, exist_ok=True)
             atomic_write_json(
                 batch / "batch_context.json",
                 {
-                    "objective": objective,
-                    "research_id": kwargs["research_id"],
+                    "objective": spec.objective,
+                    "research_id": spec.research_id,
                     "started_at": datetime.now(timezone.utc).isoformat(),
                 },
             )
@@ -400,7 +398,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             objective="partial scope", region="HKG", max_batches=1
         )
         self.assertEqual(
-            agent.execute.call_args.kwargs["fixed_scope"]["universe"], "TOP800"
+            agent.execute.call_args.args[0].scope_override["universe"], "TOP800"
         )
         self.assertEqual(outcome["batches_completed"], 1)
         self.assertEqual(outcome["unresolved"][0]["scope"]["universe"], "TOP500")
@@ -463,12 +461,26 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         (batch / "prereg.json").write_text('{"variants":[]}', encoding="utf-8")
         (batch / "simulation_intent.json").write_text(
             json.dumps(
-                {"status": status, "request": {"variants": [{"expression": expression} for expression in ["rank(x)"]], "dataset_id": "analyst69", "label": "production"}, "settings": {"region": "GLB"}, "metadata": {"runner": {
-                        "case_key": "case",
-                        "run_id": "run",
-                        "batch_id": "batch-001",
+                {
+                    "status": status,
+                    "request": {
+                        "variants": [
+                            {"expression": expression} for expression in ["rank(x)"]
+                        ],
+                        "dataset_id": "analyst69",
                         "label": "production",
-                    }, "prereg_sha256": "a" * 64}}
+                    },
+                    "settings": {"region": "GLB"},
+                    "metadata": {
+                        "runner": {
+                            "case_key": "case",
+                            "run_id": "run",
+                            "batch_id": "batch-001",
+                            "label": "production",
+                        },
+                        "prereg_sha256": "a" * 64,
+                    },
+                }
             ),
             encoding="utf-8",
         )
@@ -481,11 +493,20 @@ class RecoveryCoordinatorTests(unittest.TestCase):
     def _simulation_intent(self, workflow="super", status="POSTING"):
         path = self.root / "state" / "research_v1_1" / workflow / "intent.json"
         path.parent.mkdir(parents=True)
-        IntentRepository(Path(path).resolve().parent).create(path, workflow=workflow, run_id="run-1", batch_id="batch-1", request={"selection": "rank(x)", "combo": "rank(y)"}
-                if workflow == "super"
-                else {"regular": "rank(x)"}, settings={"region": "GLB", "delay": 1})
+        IntentRepository(Path(path).resolve().parent).create(
+            path,
+            workflow=workflow,
+            run_id="run-1",
+            batch_id="batch-1",
+            request={"selection": "rank(x)", "combo": "rank(y)"}
+            if workflow == "super"
+            else {"regular": "rank(x)"},
+            settings={"region": "GLB", "delay": 1},
+        )
         if status == "POSTING":
-            IntentRepository(Path(path).resolve().parent).transition(path, expected_status="PREPARED", status="POSTING")
+            IntentRepository(Path(path).resolve().parent).transition(
+                path, expected_status="PREPARED", status="POSTING"
+            )
         return path
 
     def test_regular_recovery_is_journaled_and_idempotent(self):
@@ -514,7 +535,9 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         batch = self._regular_target(status="READ_BACK")
         (batch / "results.json").unlink()
         agent = FakeAgent()
-        RecoveryCoordinator(self.root).recover(batch, gateway=self.gateway, batches=agent)
+        RecoveryCoordinator(self.root).recover(
+            batch, gateway=self.gateway, batches=agent
+        )
         self.assertEqual(agent.calls, 1)
         self.assertEqual(self.gateway.calls, [])
 
@@ -709,12 +732,26 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         )
         atomic_write_json(
             batch / "simulation_intent.json",
-            {"status": "POSTING", "request": {"variants": [{"expression": expression} for expression in ["rank(x)"]], "dataset_id": "analyst69", "label": "production"}, "settings": {"region": "GLB", "delay": 1, "universe": "TOP3000"}, "metadata": {"runner": {
-                    "case_key": "case",
-                    "run_id": "run",
-                    "batch_id": "batch-regular",
+            {
+                "status": "POSTING",
+                "request": {
+                    "variants": [
+                        {"expression": expression} for expression in ["rank(x)"]
+                    ],
+                    "dataset_id": "analyst69",
                     "label": "production",
-                }, "prereg_sha256": "a" * 64}},
+                },
+                "settings": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
+                "metadata": {
+                    "runner": {
+                        "case_key": "case",
+                        "run_id": "run",
+                        "batch_id": "batch-regular",
+                        "label": "production",
+                    },
+                    "prereg_sha256": "a" * 64,
+                },
+            },
         )
         plan_path = (
             self.root

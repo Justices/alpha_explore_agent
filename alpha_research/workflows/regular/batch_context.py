@@ -1,0 +1,315 @@
+"""Immutable Regular batch requests and captured input evidence."""
+
+from dataclasses import InitVar, dataclass, field, replace
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from alpha_research.agents.decisions import DecisionIdentity
+from alpha_research.simulation.ports import CaseBinding
+from alpha_research.workflows.regular.errors import ResearchError
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+
+
+@dataclass(frozen=True)
+class BatchOrigin:
+    execution_id: str
+    policy_ref: str
+    policy_sha256: str
+    budget_json: str
+
+    def __post_init__(self):
+        if not all(
+            isinstance(value, str) and value
+            for value in (self.execution_id, self.policy_ref, self.policy_sha256)
+        ):
+            raise ResearchError("batch origin requires execution and policy evidence")
+        if not isinstance(json.loads(self.budget_json), dict):
+            raise ResearchError("batch origin requires its admitted budget limits")
+
+    def to_record(self):
+        return {
+            "execution_id": self.execution_id,
+            "policy_ref": self.policy_ref,
+            "policy_sha256": self.policy_sha256,
+            "budget_snapshot": json.loads(self.budget_json),
+        }
+
+
+@dataclass(frozen=True)
+class BatchSpec:
+    objective: str
+    dataset_id: str | None = None
+    research_id: str = field(default_factory=lambda: "regular:" + uuid4().hex)
+    diagnosis_id: str | None = None
+    remedy_id: str | None = None
+    allow_remedy_round_overrun: bool = False
+    ppa_profile: bool = False
+    field_pool_path: Path | None = None
+    expected_category: str | None = None
+    field_research: bool = False
+    allow_diagnostic_simulations: bool = True
+    fixed_scope: InitVar[dict | None] = None
+    scope_options: InitVar[dict | None] = None
+    dataset_scope_proof: InitVar[dict | None] = None
+    prior_research: InitVar[list | None] = None
+    _scope_json: str = field(init=False, repr=False)
+    _options_json: str = field(init=False, repr=False)
+    _proof_json: str = field(init=False, repr=False)
+    _prior_json: str = field(init=False, repr=False)
+
+    def __post_init__(
+        self, fixed_scope, scope_options, dataset_scope_proof, prior_research
+    ):
+        if not self.objective or not self.objective.strip() or not self.research_id:
+            raise ResearchError("batch requires an objective and research identity")
+        if (self.diagnosis_id is None) != (self.remedy_id is None):
+            raise ResearchError(
+                "a remedy batch requires both diagnosis and remedy identity"
+            )
+        for name in (
+            "allow_remedy_round_overrun",
+            "ppa_profile",
+            "field_research",
+            "allow_diagnostic_simulations",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise ResearchError(f"{name} must be boolean")
+        for name, value in (
+            ("_scope_json", fixed_scope),
+            ("_options_json", scope_options),
+            ("_proof_json", dataset_scope_proof),
+        ):
+            if value is not None and not isinstance(value, dict):
+                raise ResearchError("batch scope and evidence must be JSON objects")
+            object.__setattr__(self, name, _json(value))
+        if prior_research is not None and not isinstance(prior_research, list):
+            raise ResearchError("prior research must be a list of evidence")
+        object.__setattr__(self, "_prior_json", _json(prior_research))
+        if self.field_pool_path is not None:
+            object.__setattr__(
+                self, "field_pool_path", Path(self.field_pool_path).resolve()
+            )
+
+    @property
+    def scope_override(self):
+        return json.loads(self._scope_json)
+
+    @property
+    def platform_options(self):
+        return json.loads(self._options_json)
+
+    @property
+    def scope_proof(self):
+        return json.loads(self._proof_json)
+
+    @property
+    def prior_findings(self):
+        return json.loads(self._prior_json)
+
+
+@dataclass(frozen=True)
+class BatchContext:
+    batch_dir: Path
+    objective: str
+    research_id: str
+    dataset_id: str
+    research_type: str
+    scope_json: str
+    platform_binding: CaseBinding
+    dataset_selection_json: str
+    fields_json: str
+    operators: tuple[str, ...]
+    operator_catalog_json: str
+    started_at: str
+    field_research: bool = False
+    field_pool_ref: str | None = None
+    prior_research_json: str = "[]"
+    execution_group: int | None = None
+    field_plan_ref: str | None = None
+    field_plan_sha256: str | None = None
+    execution_id: str | None = None
+    policy_ref: str | None = None
+    policy_sha256: str | None = None
+    budget_json: str = "null"
+
+    def __post_init__(self):
+        object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())
+        if not all(
+            isinstance(value, str) and value
+            for value in (self.objective, self.research_id, self.dataset_id)
+        ):
+            raise ResearchError("batch context identity is incomplete")
+        if (
+            self.research_type not in {"REGULAR", "PPA"}
+            or type(self.field_research) is not bool
+        ):
+            raise ResearchError("batch research profile is invalid")
+        scope = self.scope
+        if not isinstance(scope, dict) or not all(
+            key in scope for key in ("region", "delay", "universe")
+        ):
+            raise ResearchError("batch scope is incomplete")
+        if type(scope["delay"]) is not int or scope["delay"] != 1:
+            raise ResearchError("Regular batches require Delay 1")
+        if not isinstance(self.fields, list) or not isinstance(
+            self.operator_catalog, list
+        ):
+            raise ResearchError("batch catalogs must be captured lists")
+        if self.execution_group is not None and (
+            type(self.execution_group) is not int
+            or self.execution_group < 1
+            or not self.field_plan_ref
+            or not self.field_plan_sha256
+        ):
+            raise ResearchError(
+                "execution child requires its original field plan and group"
+            )
+        if any((self.execution_id, self.policy_ref, self.policy_sha256)) and not all(
+            (self.execution_id, self.policy_ref, self.policy_sha256)
+        ):
+            raise ResearchError(
+                "batch execution and policy evidence must be bound together"
+            )
+
+    @property
+    def scope(self):
+        return json.loads(self.scope_json)
+
+    @property
+    def dataset_selection(self):
+        return json.loads(self.dataset_selection_json)
+
+    @property
+    def fields(self):
+        return json.loads(self.fields_json)
+
+    @property
+    def operator_catalog(self):
+        return json.loads(self.operator_catalog_json)
+
+    @property
+    def prior_research(self):
+        return json.loads(self.prior_research_json)
+
+    @property
+    def budget_snapshot(self):
+        return json.loads(self.budget_json)
+
+    @property
+    def decision_identity(self):
+        return DecisionIdentity.for_research(self.research_id, batch_dir=self.batch_dir)
+
+    @classmethod
+    def from_record(cls, batch_dir, record, *, input_record=None):
+        if not isinstance(record, dict):
+            raise ResearchError("batch context is unreadable")
+        inputs = record if "fields" in record else input_record
+        if not isinstance(inputs, dict):
+            raise ResearchError("batch input evidence is unavailable")
+        return cls(
+            batch_dir=Path(batch_dir),
+            objective=record["objective"],
+            research_id=record["research_id"],
+            dataset_id=record["dataset_id"],
+            research_type=record["research_type"],
+            scope_json=_json(record["scope"]),
+            platform_binding=CaseBinding(
+                record["platform_case_key"], record["platform_run_id"]
+            ),
+            dataset_selection_json=_json(inputs["dataset_selection"]),
+            fields_json=_json(inputs["fields"]),
+            operators=tuple(inputs["operators"]),
+            operator_catalog_json=_json(inputs["operator_catalog"]),
+            started_at=record["started_at"],
+            field_research=record.get("field_research", False),
+            field_pool_ref=inputs.get("field_pool_ref"),
+            prior_research_json=_json(inputs.get("prior_research", [])),
+            execution_group=record.get("execution_group"),
+            field_plan_ref=record.get("field_plan_ref"),
+            field_plan_sha256=record.get("field_plan_sha256"),
+            execution_id=record.get("execution_id"),
+            policy_ref=record.get("policy_ref"),
+            policy_sha256=record.get("policy_sha256"),
+            budget_json=_json(record.get("budget_snapshot")),
+        )
+
+    def to_record(self):
+        record = {
+            "objective": self.objective,
+            "research_id": self.research_id,
+            "dataset_id": self.dataset_id,
+            "research_type": self.research_type,
+            "scope": self.scope,
+            "platform_case_key": self.platform_binding.case_key,
+            "platform_run_id": self.platform_binding.run_id,
+            "dataset_selection": self.dataset_selection,
+            "fields": self.fields,
+            "operators": list(self.operators),
+            "operator_catalog": self.operator_catalog,
+            "started_at": self.started_at,
+            "field_research": self.field_research,
+            "field_pool_ref": self.field_pool_ref,
+            "prior_research": self.prior_research,
+        }
+        for name in (
+            "execution_group",
+            "field_plan_ref",
+            "field_plan_sha256",
+            "execution_id",
+            "policy_ref",
+            "policy_sha256",
+        ):
+            if getattr(self, name) is not None:
+                record[name] = getattr(self, name)
+        if self.budget_snapshot is not None:
+            record["budget_snapshot"] = self.budget_snapshot
+        return record
+
+    def child(self, batch_dir, *, group, plan_ref, plan_sha256):
+        return replace(
+            self,
+            batch_dir=Path(batch_dir),
+            field_research=False,
+            execution_group=group,
+            field_plan_ref=str(plan_ref),
+            field_plan_sha256=plan_sha256,
+        )
+
+
+@dataclass(frozen=True)
+class PreparedBatch:
+    context: BatchContext
+    prior_case_json: str
+    probe_plan_json: str
+    probe_request_json: str
+
+    @property
+    def prior_case(self):
+        return json.loads(self.prior_case_json)
+
+    @property
+    def probe_plan(self):
+        return json.loads(self.probe_plan_json)
+
+    @property
+    def probe_request(self):
+        return json.loads(self.probe_request_json)
+
+
+@dataclass(frozen=True)
+class RecoveredDiagnostics:
+    context: BatchContext
+    results_json: str
+    probe_plan_json: str
+
+    @property
+    def results(self):
+        return json.loads(self.results_json)
+
+    @property
+    def probe_plan(self):
+        return json.loads(self.probe_plan_json)

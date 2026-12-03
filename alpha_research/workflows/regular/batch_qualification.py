@@ -1,6 +1,6 @@
 """Readback and ordered qualification of a completed Regular batch."""
 
-from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
+from alpha_research.simulation.ports import PlatformCasePort
 
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from pathlib import Path
@@ -44,9 +44,9 @@ class RegularBatchQualification:
         self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context
     ):
         gateway = PlatformCasePort(
-            self.gateway, BatchRepository.platform_binding(batch_dir)
+            self.gateway, BatchRepository(batch_dir).platform_binding()
         )
-        identity = BatchRepository.decision_identity(batch_dir)
+        identity = BatchRepository(batch_dir).decision_identity()
         readback = {}
         for alpha_id in alpha_ids:
             details = gateway.call("get_alpha_details", alpha_id=alpha_id)

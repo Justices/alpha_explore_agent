@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from alpha_research.domain.native_execution import advanced_time
+from alpha_research.domain.time import advanced_time
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import atomic_write_json

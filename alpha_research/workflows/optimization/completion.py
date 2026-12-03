@@ -3,7 +3,7 @@
 from pathlib import Path
 import json
 
-from alpha_research.domain.native_execution import advanced_time
+from alpha_research.domain.time import advanced_time
 from alpha_research.qualification.pending_audit import record_pending_audit
 from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 from alpha_research.workflows.optimization.contracts import (

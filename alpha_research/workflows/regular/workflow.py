@@ -1,5 +1,6 @@
 """Regular research lifecycle across a campaign, bounded case or single batch."""
 
+from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.workflows.outcomes import (
     campaign_outcome,
@@ -44,13 +45,15 @@ class RegularWorkflow:
             )
         return batch_outcome(
             self.batches.execute(
-                request.objective,
-                dataset_id=dataset,
-                research_id=session.identity.research_id,
-                diagnosis_id=request.diagnosis_id,
-                remedy_id=request.remedy_id,
-                allow_remedy_round_overrun=request.allow_remedy_round_overrun,
-                ppa_profile=request.ppa_profile,
+                BatchSpec(
+                    request.objective,
+                    dataset_id=dataset,
+                    research_id=session.identity.research_id,
+                    diagnosis_id=request.diagnosis_id,
+                    remedy_id=request.remedy_id,
+                    allow_remedy_round_overrun=request.allow_remedy_round_overrun,
+                    ppa_profile=request.ppa_profile,
+                ),
                 execution_context=self.execution_context,
             )
         )

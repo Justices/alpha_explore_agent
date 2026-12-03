@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from alpha_research.workflows.regular.batch_context import BatchContext
 from alpha_research.state.store import read_json, atomic_write_json
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory
@@ -16,6 +17,7 @@ class TestStreamingFieldRecovery(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.batch = Path(self.temp.name) / "20261129_120000_abcdef12"
         self.agent = Mock()
+        self.agent.gateway.supports_deferred_simulations = True
         self.agent.stop_flag = None
         self.agent.simulation_slots = 2
         self.settings = {"region": "USA", "delay": 1, "universe": "TOP3000"}
@@ -43,7 +45,10 @@ class TestStreamingFieldRecovery(unittest.TestCase):
             "started_at": "test",
             "dataset_selection": {},
             "fields": [{"id": "field_a"}],
+            "operators": [],
+            "operator_catalog": [],
         }
+        self.context = BatchContext.from_record(self.batch, self.context)
         self.pipeline = FieldPipelineFactory(
             gateway=self.agent.gateway,
             simulation=self.agent.simulation,

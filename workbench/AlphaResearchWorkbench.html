@@ -190,9 +190,9 @@ function agentPanel(){
  if(agentError)return panel("Agent 项目状态",blank("读取失败",agentError),refresh);
  if(!agentStatus)return panel("Agent 项目状态",blank("等待本地状态","正在读取项目研究记录。"),refresh);
  const groups=[
-   ["Regular 任务",agentStatus.v11_campaigns],["Super 任务",agentStatus.v11_super_runs],
-   ["优化分支",agentStatus.v11_candidate_branches],["Candidate 池",agentStatus.v11_candidates],
-   ["Preferred 池",agentStatus.v11_preferred],["候选评估记录",agentStatus.v11_candidate_evaluations]
+   ["Regular 任务",agentStatus.campaigns],["Super 任务",agentStatus.super_runs],
+   ["优化分支",agentStatus.candidate_branches],["Candidate 池",agentStatus.candidates],
+   ["Preferred 池",agentStatus.preferred],["候选评估记录",agentStatus.candidate_evaluations]
  ];
  const records=groups.flatMap(([kind,items])=>(items||[]).map(row=>[
    esc(kind),esc(row.campaign_id||row.run_id||row.branch_id||row.alpha_id||row.candidate_alpha_id||row.source_alpha_id||row.id||"—"),
@@ -200,7 +200,7 @@ function agentPanel(){
  ]));
  const warning=agentStatus.global_alpha_pool?.status==="unavailable"
    ? '<p class="toolbar">Agent 候选池暂不可读，任务与评估记录仍可查看。</p>' : "";
- const evaluations=(agentStatus.v11_candidate_evaluations||[]).map(row=>{
+ const evaluations=(agentStatus.candidate_evaluations||[]).map(row=>{
    const metrics=row.metrics||{};
    return [
      esc(row.alpha_id||"—"),esc(row.workflow||"—"),esc(evidenceOrigin(row)),
@@ -359,8 +359,8 @@ function rows(){
 function agentAlphaRows(){
  const pool=agentStatus?.global_alpha_pool;
  if(!localAgent||pool?.status!=="available"||!Array.isArray(pool.entries))return [];
- const current=agentStatus.v11_current_candidate_evaluations;
- const evaluations=Array.isArray(current)?current:Array.isArray(agentStatus.v11_candidate_evaluations)?agentStatus.v11_candidate_evaluations:[];
+ const current=agentStatus.current_candidate_evaluations;
+ const evaluations=Array.isArray(current)?current:Array.isArray(agentStatus.candidate_evaluations)?agentStatus.candidate_evaluations:[];
  const byId=new Map();
  for(const evaluation of evaluations){
    if(!evaluation||typeof evaluation.candidate_id!=="string")continue;
@@ -463,7 +463,7 @@ function runtimeTasks(){
  if(!localAgent)return "";
  const running=launchState?.status==="running";
  const launchBlocked=launchReadFailed;
- const rows=(agentStatus?.v11_campaigns||[]).filter(row=>row.campaign_id).map(row=>[
+ const rows=(agentStatus?.campaigns||[]).filter(row=>row.campaign_id).map(row=>[
    esc(row.campaign_id),esc(row.status||"—"),esc(row.batches_completed??"—"),
    esc(row.batches_attempted??"—"),campaignDetails(row),
    [row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet","",row.task_id):"",
@@ -471,9 +471,9 @@ function runtimeTasks(){
     !launchBlocked&&row.status!=="unreadable"?button("删除研究","delete-research",row.campaign_id,"quiet","",row.task_id):""].filter(Boolean).join(" ")||"—"
  ]);
  const domainRecords=[
-   ...(agentStatus?.v11_super_runs||[]).map(row=>({kind:"Super",workflow:"super",row})),
-   ...(agentStatus?.v11_optimization_sources||[]).map(row=>({kind:"优化来源快照",workflow:"optimization",row})),
-   ...(agentStatus?.v11_candidate_branches||[]).map(row=>({kind:"优化候选分支",workflow:"optimization",row}))
+   ...(agentStatus?.super_runs||[]).map(row=>({kind:"Super",workflow:"super",row})),
+   ...(agentStatus?.optimization_sources||[]).map(row=>({kind:"优化来源快照",workflow:"optimization",row})),
+   ...(agentStatus?.candidate_branches||[]).map(row=>({kind:"优化候选分支",workflow:"optimization",row}))
  ];
  const domainRows=domainRecords.map(({kind,workflow,row})=>{
    const canRecover=!launchBlocked&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
@@ -724,7 +724,7 @@ function audit(){
   '\nSHA-256：'+esc(policy.policy_sha256)+'</div></div></div>';
  const steps='<div class="steps"><span>01 · 终态 RA / fail count = 0</span><span>02 · 本地自相关预检</span><span>03 · 平台 PC / SC + 组内相关性</span><span>04 · Candidate 审计</span><span>05 · Preferred 复核</span></div>';
  const rows=data.alphas.map(a=>[button(a.name,"alpha",a.id,"quiet"),num(a.raCount),num(a.metrics.local),num(a.metrics.prod)+" / "+num(a.metrics.self),num(a.metrics.pairwise),badge(a),esc(review(a,findCase(a.caseId))[1]),button("录入审计","edit-alpha",a.id)]);
- const evaluations=(agentStatus?.v11_candidate_evaluations||[]).map(row=>{
+ const evaluations=(agentStatus?.candidate_evaluations||[]).map(row=>{
    const metrics=row.metrics||{},corr=row.correlations||{};
    const pairwise=corr.pairwise&&typeof corr.pairwise==="object"
      ?Object.values(corr.pairwise).filter(value=>typeof value==="number"&&Number.isFinite(value))
@@ -749,7 +749,7 @@ function audit(){
      '<details><summary>证据引用</summary><pre class="detail" style="white-space:pre-wrap">'+esc(evidence||"无引用")+'</pre></details>'
    ];
  });
- const preferredEvaluations=(agentStatus?.v11_preferred_evaluations||[]).map(row=>{
+ const preferredEvaluations=(agentStatus?.preferred_evaluations||[]).map(row=>{
    const metrics=row.metrics||{},thresholds=row.thresholds||{};
    const evidence=[
      row.policy_sha256?"policy_sha256: "+row.policy_sha256:"",

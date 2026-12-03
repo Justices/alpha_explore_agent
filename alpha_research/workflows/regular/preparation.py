@@ -8,9 +8,6 @@ from pathlib import Path
 from uuid import uuid4
 import re
 import json
-from alpha_research.state.store import (
-    atomic_write_json,
-)
 from alpha_research.expressions.validator import regular_operator_names
 from alpha_research.workflows.regular.scope import (
     category_matches,
@@ -26,52 +23,59 @@ from alpha_research.workflows.regular.field_catalog import (
     _campaign_field_pool,
 )
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.workflows.regular.batch_context import BatchContext, PreparedBatch
+from alpha_research.workflows.regular.batch_repository import BatchRepository
 
 
 class BatchPreparationService:
     def __init__(
         self,
         *,
-        campaigns,
+        cases,
         case_evidence,
         config,
         decisions,
         gateway,
         runs_root,
         scope_resolver,
+        origin=None,
     ):
-        self.campaigns = campaigns
+        self.cases = cases
         self.case_evidence = case_evidence
         self.config = config
         self.decisions = decisions
         self.gateway = gateway
         self.runs_root = runs_root
         self.scope_resolver = scope_resolver
+        self.origin = origin
 
     def prepare(
         self,
+        spec,
         *,
         identity,
         batch_started,
-        diagnosis_id,
-        remedy_id,
-        objective,
-        dataset_id,
-        fixed_scope,
-        scope_options,
         remedy_reference,
-        expected_category,
-        dataset_scope_proof,
-        field_research,
-        field_pool_path,
         research_type,
-        prior_research,
-        allow_diagnostic_simulations,
-        execution_context,
-        resume_batch_dir,
-        cached_context,
-        recovered_probe_results,
+        field_research,
+        execution_context=None,
+        recovered=None,
     ):
+        objective, dataset_id = spec.objective, spec.dataset_id
+        diagnosis_id, remedy_id = spec.diagnosis_id, spec.remedy_id
+        fixed_scope, scope_options = spec.scope_override, spec.platform_options
+        expected_category, dataset_scope_proof = (
+            spec.expected_category,
+            spec.scope_proof,
+        )
+        field_pool_path, prior_research = spec.field_pool_path, spec.prior_findings
+        allow_diagnostic_simulations = spec.allow_diagnostic_simulations
+        resume_batch_dir = recovered.context.batch_dir if recovered else None
+        cached_context = recovered.context if recovered else None
+        if remedy_reference is not None:
+            if dataset_id is not None and dataset_id != remedy_reference["dataset_id"]:
+                raise ResearchError("remedy must keep the diagnosis Dataset locked")
+            dataset_id = remedy_reference["dataset_id"]
         gateway = self.gateway
         probe_context = None
         if resume_batch_dir is None:
@@ -93,28 +97,24 @@ class BatchPreparationService:
                 )
             prior_case = self.case_evidence.read_case(objective, scope)
             case_path = self.case_evidence.case_path(objective, scope)
-            campaign_id = case_path.stem
+            case_id = case_path.stem
             gateway.call(
                 "validate_simulation_settings", settings=platform_settings(scope)
             )
-            platform_case_key = campaign_id
+            platform_case_key = case_id
             platform_run_id = uuid4().hex
             gateway = PlatformCasePort(
                 self.gateway,
                 CaseBinding(case_key=platform_case_key, run_id=platform_run_id),
             )
-            self.campaigns.update(
-                campaign_id,
+            self.cases.begin_selection(
+                case_id,
                 objective=objective,
-                scope={key: scope[key] for key in ("region", "universe", "delay")},
-                current_dataset=dataset_id,
-                dataset_state="selecting",
-                selection_mode="fixed" if dataset_id else "autonomous",
-                locked=bool(dataset_id),
-                current_batch=None,
-                candidate_ledger_ref=str(case_path),
+                scope=scope,
+                research_id=identity.research_id,
+                dataset_id=dataset_id,
+                ledger_ref=str(case_path),
                 auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
-                status="active",
             )
             context = {k: scope[k] for k in ("region", "universe", "delay")}
             detail = None
@@ -242,15 +242,7 @@ class BatchPreparationService:
                     detail = gateway.call("get_dataset_details", dataset_id=dataset_id)
                     if isinstance(detail, dict) and detail.get("id") == dataset_id:
                         dataset_selection["description"] = detail.get("description")
-            self.campaigns.update(
-                campaign_id,
-                current_dataset=dataset_id,
-                dataset_state="selected",
-                selection_mode=dataset_selection["mode"],
-                locked=dataset_selection["mode"] == "fixed",
-                candidate_ledger_ref=str(case_path),
-                status="active",
-            )
+            self.cases.select_dataset(case_id, dataset_id, dataset_selection["mode"])
             emit_execution_event(
                 execution_context,
                 "regular.dataset_scope_verified",
@@ -301,25 +293,27 @@ class BatchPreparationService:
                 / (datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:8])
             )
             batch_dir.mkdir(parents=True)
-            atomic_write_json(
-                batch_dir / "batch_context.json",
-                {
-                    "objective": objective,
-                    "research_type": research_type,
-                    "field_research": field_research,
-                    "scope": scope,
-                    "dataset_id": dataset_id,
-                    "research_id": identity.research_id,
-                    "platform_case_key": platform_case_key,
-                    "platform_run_id": platform_run_id,
-                    "dataset_selection": dataset_selection,
-                    "field_pool_ref": str(field_pool_path) if field_pool_path else None,
-                    "prior_research": prior_research or [],
-                    "fields": fields,
-                    "operators": sorted(operators),
-                    "operator_catalog": operator_rows,
-                    "started_at": datetime.now().astimezone().isoformat(),
-                },
+            captured_inputs = {
+                "objective": objective,
+                "research_type": research_type,
+                "field_research": field_research,
+                "scope": scope,
+                "dataset_id": dataset_id,
+                "research_id": identity.research_id,
+                "platform_case_key": platform_case_key,
+                "platform_run_id": platform_run_id,
+                "dataset_selection": dataset_selection,
+                "field_pool_ref": str(field_pool_path) if field_pool_path else None,
+                "prior_research": prior_research or [],
+                "fields": fields,
+                "operators": sorted(operators),
+                "operator_catalog": operator_catalog,
+                "started_at": datetime.now().astimezone().isoformat(),
+            }
+            if self.origin is not None:
+                captured_inputs.update(self.origin.to_record())
+            context = BatchRepository(batch_dir).capture_inputs(
+                BatchContext.from_record(batch_dir, captured_inputs)
             )
 
             batch_started(batch_dir)
@@ -334,12 +328,7 @@ class BatchPreparationService:
                 operator_count=len(operators),
                 field_count=len(fields),
             )
-            self.campaigns.update(
-                campaign_id,
-                current_batch=str(batch_dir),
-                dataset_state="active",
-                status="active",
-            )
+            self.cases.activate_batch(case_id, batch_dir)
             probe_context = {
                 "objective": objective,
                 "scope": scope,
@@ -381,64 +370,42 @@ class BatchPreparationService:
             identity = identity.for_batch(batch_dir)
             if not batch_dir.is_relative_to(self.runs_root.resolve()):
                 raise ResearchError("resume batch path outside research runs")
-            if not isinstance(cached_context, dict) or recovered_probe_results is None:
+            if not isinstance(cached_context, BatchContext):
                 raise ResearchError("recovery context is incomplete")
-            scope = cached_context["scope"]
+            scope = cached_context.scope
             regular_delay(scope["delay"])
-            dataset_id = cached_context["dataset_id"]
-            dataset_selection = cached_context["dataset_selection"]
-            fields = cached_context["fields"]
-            operators = set(cached_context["operators"])
-            operator_catalog = cached_context.get("operator_catalog", [])
-            probe_plan = json.loads(
-                (batch_dir / "probe_plan.json").read_text(encoding="utf-8")
-            )
+            dataset_id = cached_context.dataset_id
+            dataset_selection = cached_context.dataset_selection
+            fields = cached_context.fields
+            operators = set(cached_context.operators)
+            operator_catalog = cached_context.operator_catalog
+            probe_plan = recovered.probe_plan
             prior_case = self.case_evidence.read_case(objective, scope)
 
             batch_started(batch_dir)
             identity = self.decisions.attach_evidence(identity, batch_dir)
-            campaign_id = self.case_evidence.case_path(objective, scope).stem
-            platform_case_key = cached_context.get("platform_case_key")
-            platform_run_id = cached_context.get("platform_run_id")
-            if (
-                not isinstance(platform_case_key, str)
-                or not platform_case_key
-                or not isinstance(platform_run_id, str)
-                or not platform_run_id
-            ):
-                raise ResearchError(
-                    "saved batch lacks its local platform case reference"
-                )
+            case_id = self.case_evidence.case_path(objective, scope).stem
+            context = cached_context
+            platform_case_key = context.platform_binding.case_key
+            platform_run_id = context.platform_binding.run_id
             gateway = PlatformCasePort(
                 self.gateway,
                 CaseBinding(case_key=platform_case_key, run_id=platform_run_id),
             )
-            self.campaigns.update(
-                campaign_id,
+            self.cases.begin_selection(
+                case_id,
                 objective=objective,
-                scope={key: scope[key] for key in ("region", "universe", "delay")},
-                current_dataset=dataset_id,
-                dataset_state="active",
-                selection_mode=dataset_selection.get("mode"),
-                locked=dataset_selection.get("mode") == "fixed",
-                current_batch=str(batch_dir),
-                candidate_ledger_ref=str(
-                    self.case_evidence.case_path(objective, scope)
-                ),
+                scope=scope,
+                research_id=identity.research_id,
+                dataset_id=dataset_id,
+                ledger_ref=str(self.case_evidence.case_path(objective, scope)),
                 auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
-                status="active",
             )
-        return (
-            scope,
-            dataset_id,
-            dataset_selection,
-            fields,
-            operators,
-            operator_catalog,
-            batch_dir,
-            prior_case,
-            platform_case_key,
-            platform_run_id,
-            probe_plan,
-            probe_context,
+            self.cases.select_dataset(case_id, dataset_id, dataset_selection["mode"])
+            self.cases.activate_batch(case_id, batch_dir)
+        return PreparedBatch(
+            context,
+            json.dumps(prior_case, ensure_ascii=False, allow_nan=False),
+            json.dumps(probe_plan, ensure_ascii=False, allow_nan=False),
+            json.dumps(probe_context, ensure_ascii=False, allow_nan=False),
         )

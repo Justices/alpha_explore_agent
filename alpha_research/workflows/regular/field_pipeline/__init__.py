@@ -41,7 +41,7 @@ class FieldPipelineFactory:
         self.stop_flag = stop_flag
         self.slots = research_slots(slots)
 
-    def create(self, batch_dir, context):
+    def create(self, batch_dir, context, *, execution_context=None):
         groups = ExpressionGroupRepository(batch_dir, context)
         dispatcher = SimulationDispatcher(
             groups=groups,
@@ -51,6 +51,12 @@ class FieldPipelineFactory:
             batches=self.batches,
             stop_flag=self.stop_flag,
             slots=self.slots,
+            deferred=(
+                execution_context is None
+                and getattr(self.gateway, "supports_deferred_simulations", False)
+                is True
+            ),
+            execution_context=execution_context,
         )
         producer = ExpressionProducer(repository=groups, dispatcher=dispatcher)
         recovery = FieldGroupRecovery(
@@ -58,6 +64,7 @@ class FieldPipelineFactory:
             dispatcher=dispatcher,
             recovery=self.recovery,
             case_evidence=self.case_evidence,
+            batches=self.batches,
         )
         return FieldExecutionRun(producer, dispatcher, recovery)
 

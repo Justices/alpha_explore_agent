@@ -3,7 +3,8 @@
 import json
 from dataclasses import dataclass, replace
 
-from alpha_research.domain.native_execution import NativeExecution, advanced_time
+from alpha_research.domain.native_execution import NativeExecution
+from alpha_research.domain.time import advanced_time
 
 
 @dataclass(frozen=True)

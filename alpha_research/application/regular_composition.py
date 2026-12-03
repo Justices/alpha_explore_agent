@@ -4,16 +4,17 @@ from alpha_research.simulation.coordinator import SimulationCoordinator
 from alpha_research.simulation.repository import IntentRepository
 
 
-from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
-from alpha_research.application.workflow_composition import build_optimization_run_runner
+from alpha_research.application.workflow_composition import (
+    build_optimization_run_runner,
+)
 from alpha_research.application.workflow_composition import build_workflow_recovery
 from pathlib import Path
 from alpha_research.simulation.cache import BacktestCache, BacktestCacheError
 from alpha_research.state.store import (
     StopSignals,
 )
-from alpha_research.workflows.regular.campaign_state import CampaignStore
+from alpha_research.workflows.regular.case_repository import CaseRepository
 from alpha_research.knowledge import KnowledgeService
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.workflows.regular.errors import ResearchError
@@ -30,7 +31,7 @@ from alpha_research.application.qualification_composition import build_qualifica
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from alpha_research.workflows.regular.simulation_cache import ResearchSimulationCache
 from alpha_research.workflows.regular.simulation import RegularSimulationService
-from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.batch_catalog import BatchCatalog
 from alpha_research.workflows.regular.batch_completion import BatchCompletionService
 from alpha_research.workflows.regular.failure_diagnosis import FailureDiagnosisService
 from alpha_research.workflows.regular.attribution import AttributionService
@@ -50,7 +51,15 @@ from alpha_research.workflows.regular.diagnostic_policy import DiagnosticPlanPol
 
 
 def build_regular_batch_runner(
-    gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None, in_flight=None
+    gateway,
+    model,
+    config,
+    runs_root,
+    stop_flag=None,
+    *,
+    simulation_slots=None,
+    in_flight=None,
+    origin=None,
 ):
     runs_root = Path(runs_root)
     state_root = runs_root.resolve().parent / "state"
@@ -63,9 +72,12 @@ def build_regular_batch_runner(
     )
     knowledge = KnowledgeService(state_root, runs_root, config)
     recorder = build_model_invocations(
-        model, state_root, governance=config.get("model_governance"), in_flight=in_flight
+        model,
+        state_root,
+        governance=config.get("model_governance"),
+        in_flight=in_flight,
     )
-    campaigns = CampaignStore(state_root)
+    cases = CaseRepository(state_root)
     cache_path = runs_root / "backtest_cache.cache"
     cache_missing = not cache_path.exists()
     backtest_cache = BacktestCache(cache_path)
@@ -86,7 +98,9 @@ def build_regular_batch_runner(
     receipts = ReceiptVerifier(
         gateway=gateway,
         config=config,
-        qualification=build_qualification(gateway, runs_root.resolve().parent, config, in_flight=in_flight),
+        qualification=build_qualification(
+            gateway, runs_root.resolve().parent, config, in_flight=in_flight
+        ),
     )
     retained_candidates = RetainedCandidateService(
         gateway=gateway,
@@ -104,8 +118,8 @@ def build_regular_batch_runner(
         retained_candidates=retained_candidates,
         receipts=receipts,
     )
-    batches = BatchRepository(
-        runs_root=runs_root, case_evidence=case_evidence, campaigns=campaigns
+    batches = BatchCatalog(
+        runs_root=runs_root, case_evidence=case_evidence, cases=cases
     )
     diagnosis = FailureDiagnosisService(
         config=config,
@@ -120,7 +134,7 @@ def build_regular_batch_runner(
         intents=intents,
         diagnosis=diagnosis,
         attribution=attribution,
-        campaigns=campaigns,
+        cases=cases,
     )
     scope_resolver = RegularScopeResolver(
         gateway=gateway, config=config, decisions=decisions
@@ -143,7 +157,7 @@ def build_regular_batch_runner(
         simulation_cache=simulation_cache,
         simulation=simulation,
         case_evidence=case_evidence,
-        campaigns=campaigns,
+        cases=cases,
         completion=completion,
         attribution=attribution,
     )
@@ -159,23 +173,17 @@ def build_regular_batch_runner(
         slots=slots,
     )
     field_plans = FieldPlanService(
-        gateway=gateway,
-        stop_flag=stop_flag,
-        decisions=decisions,
-        simulation_cache=simulation_cache,
-        simulation=simulation,
-        recovery=recovery,
-        case_evidence=case_evidence,
-        pipelines=pipelines,
+        stop_flag=stop_flag, decisions=decisions, pipelines=pipelines
     )
     preparation = BatchPreparationService(
-        campaigns=campaigns,
+        cases=cases,
         case_evidence=case_evidence,
         config=config,
         decisions=decisions,
         gateway=gateway,
         runs_root=runs_root,
         scope_resolver=scope_resolver,
+        origin=origin,
     )
     diagnostics = DiagnosticService(
         gateway=gateway, simulation=simulation, simulation_cache=simulation_cache
@@ -194,7 +202,12 @@ def build_regular_batch_runner(
         decisions=decisions,
         attribution=attribution,
         execute_optimization=build_optimization_run_runner(
-            gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag, in_flight=in_flight
+            gateway,
+            model,
+            config,
+            runs_root.resolve().parent,
+            stop_flag=stop_flag,
+            in_flight=in_flight,
         ).execute,
         recover_optimization=build_workflow_recovery(
             gateway, runs_root.resolve().parent, config=config, in_flight=in_flight
