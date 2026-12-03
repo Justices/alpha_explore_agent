@@ -1,4 +1,4 @@
-"""Batch lifecycle, voiding and canonical candidate audit responsibilities for ResearchAgent."""
+"""Persist verified results before model attribution."""
 
 from datetime import datetime
 from alpha_research.state.store import (

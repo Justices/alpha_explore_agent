@@ -1,6 +1,7 @@
 """Route an admitted command through its existing execution resources."""
 import json
 
+from alpha_research.workflows.regular.case_runner import CaseRunner
 from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.application.runtime_context import CliRuntimeContext
@@ -53,12 +54,15 @@ class ResearchCommandExecutor:
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == "run-once":
-            result = agent.run_once(
+            result = agent.execute(
                 args.objective, dataset_id=args.dataset,
                 diagnosis_id=args.diagnosis_id, remedy_id=args.remedy_id,
                 allow_remedy_round_overrun=args.allow_remedy_round_overrun)
         elif args.command == "run":
-            result = agent.run_case(args.objective, args.max_batches,
+            result = CaseRunner(
+                batches=agent, decisions=agent.decisions,
+                campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case(
+                args.objective, args.max_batches,
                                     dataset_id=args.dataset,
                                     diagnosis_id=args.diagnosis_id, remedy_id=args.remedy_id,
                                     allow_remedy_round_overrun=args.allow_remedy_round_overrun)

@@ -24,6 +24,7 @@ class SavedPilotEvidence:
     def __init__(self, root, task, config, call_id):
         self.runs_root = root / "runs"
         self.attribution = SavedPilotAttribution()
+        self.decisions = self
         self.request = task["request"]
         self.research_id = (task.get("research_identity") or {}).get("research_id")
         self.call_id = call_id
@@ -31,7 +32,7 @@ class SavedPilotEvidence:
             build_model_client(config["model"]), root / "state",
             governance=config["model_governance"])
 
-    def recover(self, batch_dir):
+    def resume(self, batch_dir):
         batch = check_trusted_path(Path(batch_dir), label="pilot batch directory")
         if not batch.is_relative_to(self.runs_root):
             raise RecoveryError("Pilot batch is outside the saved runs directory")
@@ -77,7 +78,7 @@ class SavedPilotEvidence:
             raise RecoveryError("Pilot raw simulation receipt differs from preregistration")
         return result
 
-    def _decide(self, task, context, *, batch_dir):
+    def decide(self, task, context, *, batch_dir):
         return self.recorder.replay_saved_decision(
             self.research_id, self.call_id, task=task, context=context, batch_dir=batch_dir)
 

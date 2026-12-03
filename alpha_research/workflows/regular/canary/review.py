@@ -7,7 +7,6 @@ pipeline; this is a deterministic first-stage metric screen only.
 import json
 import math
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 
 from alpha_research.workflows.regular.canary.service import (

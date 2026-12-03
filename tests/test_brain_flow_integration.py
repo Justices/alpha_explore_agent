@@ -9,8 +9,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.workflows.regular.agent import ResearchAgent
-from alpha_research.workflows.regular.agent import ResearchError
+from alpha_research.workflows.regular.recovery import BatchRecoveryService
+from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
+from types import SimpleNamespace
+from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
 from alpha_research.integrations.brain.runtime import PlatformRuntime
 from alpha_research.config import DEFAULT_CONFIG
@@ -19,8 +21,8 @@ from alpha_research.qualification.gates import evaluate_candidate
 
 class TestBrainFlowRecovery(unittest.TestCase):
     def test_legacy_probe_draft_without_runner_ids_stops_before_model_call(self):
-        agent = ResearchAgent.__new__(ResearchAgent)
-        agent.decisions.decide = lambda *args, **kwargs: self.fail("model must not be called")
+        agent = BatchRecoveryService.__new__(BatchRecoveryService)
+        agent.decisions = SimpleNamespace(decide=lambda *args, **kwargs: self.fail("model must not be called"))
         with tempfile.TemporaryDirectory() as tmp:
             batch = Path(tmp)
             (batch / "batch_context.json").write_text(json.dumps({
@@ -28,7 +30,7 @@ class TestBrainFlowRecovery(unittest.TestCase):
                 "dataset_id": "analyst69", "fields": []
             }), encoding="utf-8")
             with self.assertRaisesRegex(ResearchError, "runner reference"):
-                agent._recover_probes(batch)
+                agent.recover_diagnostics(batch)
 
     def test_resumed_runner_results_are_saved_in_agent_result_format(self):
         runner = {"case_key": "case", "run_id": "run", "batch_id": "batch",
@@ -43,12 +45,12 @@ class TestBrainFlowRecovery(unittest.TestCase):
                     raise AssertionError("unexpected recovery request")
                 return {"results": [row], "runner": metadata}
 
-        agent = ResearchAgent.__new__(ResearchAgent)
+        agent = BatchRecoveryService.__new__(BatchRecoveryService)
         agent.gateway = Gateway()
         with tempfile.TemporaryDirectory() as tmp:
             batch_dir = Path(tmp)
             raw_path = batch_dir / "simulation_raw.json"
-            recovered = agent._resume_canonical_batch(
+            recovered = agent.reconcile_receipt(
                 {"runner": runner}, batch_dir, raw_path, "production")
 
             self.assertIsNotNone(recovered)
@@ -199,9 +201,10 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
                     raise AssertionError("unexpected audit request")
                 return {"results": fixture.audit_rows, "audit_path": "audit.json"}
 
-        self.agent = ResearchAgent.__new__(ResearchAgent)
+        self.agent = SimpleNamespace()
         self.agent.gateway = Gateway()
         self.agent.config = self.config
+        self.agent.scope_resolver = RegularScopeResolver(gateway=self.agent.gateway, config=self.config, decisions=None)
         self.agent.receipts = ReceiptVerifier(
             gateway=self.agent.gateway, config=self.config,
             qualification=CandidateQualificationService(self.agent.gateway, self.batch.parent, self.config))

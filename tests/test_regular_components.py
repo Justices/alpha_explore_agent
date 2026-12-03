@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.workflows.regular.agent import ResearchAgent, ResearchError
+from alpha_research.workflows.regular.workflow import RegularWorkflow
+from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
 from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
 from alpha_research.workflows.regular.retained_candidates import RetainedCandidateService
@@ -121,7 +122,7 @@ class RegularBoundaryTests(unittest.TestCase):
             _validate_test_period("P1Y0M0D", {})
 
     def test_receipt_verifier_is_the_audit_owner(self):
-        agent = ResearchAgent.__new__(ResearchAgent)
+        agent = RegularWorkflow.__new__(RegularWorkflow)
         agent.receipts = ReceiptVerifier(gateway=None, config={}, qualification=None)
         agent.retained_candidates = RetainedCandidateService(
             gateway=None, config={}, runs_root=Path("runs"),
@@ -139,7 +140,7 @@ class RegularBoundaryTests(unittest.TestCase):
                 ([], {}))
 
     def test_agent_field_workflow_delegates_without_starting_platform(self):
-        agent = ResearchAgent.__new__(ResearchAgent)
+        agent = RegularWorkflow.__new__(RegularWorkflow)
         class FakeFieldPlans:
             def construct(self, *args):
                 return {"plan": "verified"}

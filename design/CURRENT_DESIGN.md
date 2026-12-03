@@ -67,9 +67,9 @@ flowchart TD
 | BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、jobs、history、audit；jobs 管理占用和异步收集，history 管理已完成缓存，simulation 唯一负责提交与恢复 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
-| Regular Agent | `workflows/regular/agent/` | `__init__.py` 仅负责依赖装配；context、batch、attribution、recovery 独立分工；`execution/once.py` 串接 prepare_batch、collect_diagnostics、construct_proposal；batch_qualification 服务和 diagnose_completed_batch 分别负责结果审核与诊断；production 负责持久化意图和提交 |
+| Regular 执行 | `workflows/regular/` | composition 显式装配；workflow 串接 preparation、diagnostics、proposals，simulation 管理提交意图，recovery 管理已有批次；审核、诊断、归因独立服务 |
 | 结果处理 | `workflows/regular/batch_qualification.py`、`receipt_verifier.py`、`retained_candidates.py`、`qualification/` | RegularBatchQualification 管理审核顺序；ReceiptVerifier 核验回执并调用注入的共享资格服务；RetainedCandidateService 负责保留候选复核，三者均不持有 Agent；publication 管理评估发布 |
-| 研究生产与消费 | `workflows/regular/field_pipeline/` | `StreamingFieldPipeline` 为唯一流水线身份；producer、queue、consumer 分别负责发布、有界队列与背压、提交与收集，不保留 ResearchProducer 别名 |
+| 研究生产与消费 | `workflows/regular/field_pipeline/` | FieldPipelineFactory 装配 ExpressionProducer、ExpressionGroupRepository、SimulationDispatcher 和 FieldGroupRecovery；不再继承 Mixin 或注入整 Agent |
 | Campaign 编排 | `workflows/regular/campaign/` | `contracts.py` 管理请求/工作项契约，`state.py` 管理持久化与迭代账本，`recovery.py` 管理活动批次协调，`runner.py` 负责恢复与范围装配，`execution.py` 负责轮次执行和数据集收尾 |
 | Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |
 | Optimization | `workflows/optimization/` | `source.py` 固化源 Alpha 快照，`branch.py` 管理独立候选分支，`contracts.py` 管理摘要/反馈/字段解析，`workflow.py` 负责优化研究和资格 |
@@ -140,7 +140,7 @@ stateDiagram-v2
 
 ## 4. Regular 表达式生产消费
 
-`StreamingFieldPipeline` 是普通 Regular 字段研究的当前实现：
+`FieldPipelineFactory` 装配普通 Regular 字段研究的持久化生产、调度与恢复对象：
 
 1. 获得任务配额，获取 Dataset、字段及算子证据，选择有效设置。
 2. Producer 依次完成字段分析、模型决策、表达式校验、去重及经济解释，按最多 8 条分组。
@@ -810,6 +810,8 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 - RegularBatchQualification、ReceiptVerifier、RetainedCandidateService 通过构造参数接收网关、政策、决策和证据服务；删除 ResultProcessor 和 qualify_batch 长参数函数。审核依赖已锁定的 simulation_settings，缺失时阻断，不重新推导平台设置。共享资格记录固定写入研究工作区的 state/research_v1_1。
 - 受控执行和本地 Pilot 创建绑定受控网关的独立研究对象图，复用已有模型传输；不再运行中替换 Agent.gateway，避免子服务保留未受控依赖。
 
-ResearchAgent 的七个 Mixin、FieldPlanWorkflow/StreamingFieldPipeline 的整 Agent 依赖、模型调用旁路元数据、Super/Optimization 领域对象、账号 Runtime 组合、统一 Supervisor/Workbench 与 Repository 契约仍待迁移。第一组完成不等于整套第 12 节已经实现。
+第二组已删除 Regular Agent 业务 Mixin 和旧 agent 包，提取准备、诊断、提案、批次恢复、案例循环、范围、模拟、归因与持久化服务。FieldPlanService 与持久化分组生产/调度/恢复对象通过具体依赖装配；槽位数固定于装配，不在 Campaign 中修改。KnowledgeService 的规则、检索、笔记、补救与审计也改为组合。已有测试仅同步导入、装配与调用，没有新增用例或执行测试。
+
+Campaign 聚合与 DatasetReviewService、Agent/Session、模型调用旁路元数据、Super/Optimization 领域对象、账号 Runtime 组合、统一 Supervisor/Workbench 与 Repository 契约仍待迁移。当前 RegularWorkflow 暂拥有批次串接行为，Campaign 迁移时将归还 RegularBatchRunner。上述进度不等于整套第 12 节已经实现。
 
 本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。

@@ -1,53 +1,56 @@
-"""Research batch and probe recovery responsibilities for ResearchAgent."""
+"""Reconcile existing Regular production and diagnostic evidence."""
 from alpha_research.workflows.regular.contracts import normalize_runner_result, platform_settings, production_runner_variant
 from datetime import datetime
 from pathlib import Path
 import hashlib
 from alpha_research.state.store import (
-    StopSignals, atomic_write_json, has_only_completed_probes,
-    lock_prereg, read_json, verify_prereg,
+    atomic_write_json, read_json, verify_prereg,
 )
 from alpha_research.simulation.matching import match_alphas_detailed
 import json
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.field_catalog import (
-    _rows, _field_summaries, _catalog, _campaign_field_pool,
+    _rows, _field_summaries,
 )
 from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 
-class ResearchRecoveryMixin:
-    def recover(self, batch_dir: Path, *, completed_probes_only=False,
-                execution_context=None, resume_published=False) -> dict:
-        self.scope_resolver.validate_policy()
-        self.scope_resolver.validate_authorization()
+from dataclasses import dataclass
+from alpha_research.workflows.regular.contracts import saved_research_id
+
+@dataclass(frozen=True)
+class RecoveredDiagnostics:
+    context: dict
+    results: tuple
+
+
+class BatchRecoveryService:
+    def __init__(self, *, runs_root, gateway, config, decisions, recorder, stop_flag, simulation_cache, simulation, case_evidence, campaigns, completion, attribution):
+        self.runs_root = Path(runs_root).resolve()
+        self.gateway = gateway
+        self.config = config
+        self.decisions = decisions
+        self.recorder = recorder
+        self.stop_flag = stop_flag
+        self.simulation_cache = simulation_cache
+        self.simulation = simulation
+        self.case_evidence = case_evidence
+        self.campaigns = campaigns
+        self.completion = completion
+        self.attribution = attribution
+
+    def recover(self, batch_dir: Path, *, execution_context=None) -> dict:
         batch_dir = Path(batch_dir).resolve()
-        if not batch_dir.is_relative_to(self.runs_root.resolve()):
+        if not batch_dir.is_relative_to(self.runs_root):
             raise ResearchError("batch path outside research runs")
-        context_path = batch_dir / "batch_context.json"
-        context = read_json(context_path) if context_path.exists() else {}
+        context = read_json(batch_dir / "batch_context.json")
         if not isinstance(context, dict):
-            raise ResearchError("batch context is unreadable; research thread cannot be recovered")
-        self.decisions.begin_session(self._batch_research_id(batch_dir, context))
-        _emit_execution_event(execution_context, "regular.recovery_started",
-                              research_id=self.recorder.research_id,
-                              batch_ref=str(batch_dir),
-                              simulation_intent_ref=str(batch_dir / "simulation_intent.json"))
-        if (batch_dir / "field_research_plan.json").exists():
-            _emit_execution_event(execution_context, "regular.field_plan_recovery_started",
-                                  research_id=self.recorder.research_id,
-                                  batch_ref=str(batch_dir),
-                                  field_plan_ref=str(batch_dir / "field_research_plan.json"))
-            return self.field_plans.execute(batch_dir, context,
-                                            execution_context=execution_context,
-                                            **({"resume_published": True} if resume_published else {}))
+            raise ResearchError("batch context is unreadable")
+        self.decisions.begin_session(saved_research_id(context))
         production_intent = batch_dir / "simulation_intent.json"
-        if completed_probes_only and not has_only_completed_probes(batch_dir):
-            raise ResearchError("diagnostic results are not fully reconciled; use simulation recovery")
-        if not production_intent.exists():
-            return self._recover_probes(batch_dir, completed_only=completed_probes_only,
-                                        execution_context=execution_context)
+        if not production_intent.is_file():
+            raise ResearchError("production recovery requires an existing intent")
         intent = json.loads(production_intent.read_text(encoding="utf-8"))
         prereg_path = batch_dir / "prereg.json"
         state = json.loads((batch_dir / "state.json").read_text(encoding="utf-8"))
@@ -136,7 +139,7 @@ class ResearchRecoveryMixin:
         if len(expressions) == 1 and isinstance(raw, dict) and raw.get("alpha_id"):
             rows = [raw]
         if not isinstance(rows, list) or len(rows) != len(expressions):
-            raw = self._resume_canonical_batch(
+            raw = self.reconcile_receipt(
                 intent, batch_dir, raw_path, "production",
                 execution_context=execution_context)
             rows = raw.get("alpha_results") if isinstance(raw, dict) else None
@@ -165,7 +168,8 @@ class ResearchRecoveryMixin:
             "missing": missing,
             "settings_missing_keys": match_notes})
         raise ResearchError("account matches lack runner provenance; no simulation reposted")
-    
+
+
     def _recent_alphas(self):
         recent = []
         for offset in range(0, 20000, 200):
@@ -175,8 +179,9 @@ class ResearchRecoveryMixin:
             if len(page) < 200:
                 return recent
         raise ResearchError("account listing incomplete; recovery remains pending")
-    
-    def _resume_canonical_batch(self, intent, batch_dir, raw_path, label, *,
+
+
+    def reconcile_receipt(self, intent, batch_dir, raw_path, label, *,
                                 execution_context=None):
         runner = intent.get("runner") if isinstance(intent, dict) else None
         if not isinstance(runner, dict):
@@ -210,8 +215,9 @@ class ResearchRecoveryMixin:
                 "reason": f"{type(exc).__name__}: {str(exc)[:1000]}",
                 "recovered_at": datetime.now().astimezone().isoformat()})
             return None
-    
-    def _recover_probes(self, batch_dir, *, completed_only=False, execution_context=None):
+
+
+    def recover_diagnostics(self, batch_dir, *, completed_only=False, execution_context=None):
         _emit_execution_event(execution_context, "regular.probe_recovery_started",
                               batch_ref=str(batch_dir), completed_only=completed_only)
         context_path = batch_dir / "batch_context.json"
@@ -300,7 +306,7 @@ class ResearchRecoveryMixin:
             if not isinstance(rows, list) or len(rows) != len(group):
                 if completed_only:
                     raise ResearchError("completed diagnostic probe result is unavailable")
-                raw = self._resume_canonical_batch(
+                raw = self.reconcile_receipt(
                     intent, batch_dir, raw_path, label,
                     execution_context=execution_context)
                 rows = raw.get("alpha_results") if isinstance(raw, dict) else None
@@ -334,6 +340,4 @@ class ResearchRecoveryMixin:
         _emit_execution_event(execution_context, "regular.probe_recovery_completed",
                               research_id=self.recorder.research_id,
                               batch_ref=str(batch_dir), recovered_probe_count=len(results))
-        return self.run_once(context["objective"], resume_batch_dir=batch_dir,
-                             recovered_probe_results=results, cached_context=context,
-                             execution_context=execution_context)
+        return RecoveredDiagnostics(context=context, results=tuple(results))

@@ -7,7 +7,6 @@ Alpha submission. An ambiguous POST outcome is never automatically replayed.
 import json
 import re
 from datetime import datetime
-from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.expressions.validator import regular_operator_names, validate

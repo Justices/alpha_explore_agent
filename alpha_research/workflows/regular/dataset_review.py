@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.state.store import atomic_write_json
 from alpha_research.simulation.intent import recover_simulation_intent
 from alpha_research.workflows.optimization.workflow import run_optimization
 

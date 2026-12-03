@@ -1,4 +1,4 @@
-"""Batch lifecycle, voiding and canonical candidate audit responsibilities for ResearchAgent."""
+"""Durable Regular batch discovery and retirement."""
 
 from datetime import datetime
 from pathlib import Path

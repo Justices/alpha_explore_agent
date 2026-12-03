@@ -1,4 +1,4 @@
-"""Research session, scope, model decision and expression preparation responsibilities for ResearchAgent."""
+"""Validate and resolve the effective Regular research scope."""
 import math
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.workflows.regular.scope import (

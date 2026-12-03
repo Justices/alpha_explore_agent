@@ -1,4 +1,4 @@
-"""Research session, scope, model decision and expression preparation responsibilities for ResearchAgent."""
+"""Admit expressions and record completed simulation fingerprints."""
 from alpha_research.simulation.cache import BacktestCacheError
 from alpha_research.workflows.regular.errors import ResearchError
 

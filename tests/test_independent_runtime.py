@@ -17,7 +17,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime, BrainHttpClient
-from alpha_research.workflows.regular.agent import ResearchAgent
+from alpha_research.workflows.regular.composition import build_regular_workflow
+from alpha_research.workflows.regular.workflow import RegularWorkflow
 from alpha_research.simulation.cache import BacktestCache
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.gates import evaluate_candidate, parse_correlations
@@ -1150,7 +1151,7 @@ class TestIndependentRuntime(unittest.TestCase):
         class Gateway:
             def call(self, command, **params):
                 return runtime.dispatch(command, params)
-        agent = ResearchAgent.__new__(ResearchAgent)
+        agent = RegularWorkflow.__new__(RegularWorkflow)
         agent.gateway, agent.config = Gateway(), DEFAULT_CONFIG
         agent.receipts = ReceiptVerifier(
             gateway=agent.gateway, config=agent.config,
@@ -1194,7 +1195,7 @@ class TestIndependentRuntime(unittest.TestCase):
             def complete_json(self, task, context):
                 return deepcopy(decisions[task])
         stop_flag = Path(self.tmp.name) / "state" / "stop.flag"
-        agent = ResearchAgent(gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag)
+        agent = build_regular_workflow(gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag)
         admission = runtime._admission
         def stop_after_admission(request):
             result = admission(request)
@@ -1202,16 +1203,16 @@ class TestIndependentRuntime(unittest.TestCase):
             return result
         runtime._admission = stop_after_admission
         with self.assertRaisesRegex(PlatformError, "stop"):
-            agent.run_once("forecast future returns", dataset_id="analyst69")
+            agent.execute("forecast future returns", dataset_id="analyst69")
         self.assertFalse(any(call[0] == "POST" for call in self.client.calls))
         batch = agent.batches.find_unfinished()
         stop_flag.unlink()
         runtime._admission = admission
-        result = agent.recover(batch)
+        result = agent.resume(batch)
         self.assertEqual(result["candidate_status"], "CANDIDATE", result["gate"])
         self.assertEqual(result["alpha_ids"], ["A1"])
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
-        self.assertTrue(agent.backtest_cache.find("rank(field_a)", "analyst69",
+        self.assertTrue(agent.simulation.cache.backtest_cache.find("rank(field_a)", "analyst69",
                                                  result["scope"], SETTINGS))
         reloaded = BacktestCache(Path(self.tmp.name) / "runs" / "backtest_cache.cache")
         self.assertTrue(reloaded.find("rank(field_a)", "analyst69", result["scope"], SETTINGS))
@@ -1253,15 +1254,15 @@ class TestIndependentRuntime(unittest.TestCase):
         class Model:
             def complete_json(self, task, context):
                 return deepcopy(decisions[task])
-        agent = ResearchAgent(gateway, Model(), cfg, Path(self.tmp.name) / "runs")
-        first = agent.run_once("forecast future returns", dataset_id="analyst69")
+        agent = build_regular_workflow(gateway, Model(), cfg, Path(self.tmp.name) / "runs")
+        first = agent.execute("forecast future returns", dataset_id="analyst69")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         original_audit = runtime.case_root / "audits" / f"{Path(first['batch_dir']).name}.json"
         original_bytes = original_audit.read_bytes()
         decisions["construct_batch"]["variants"] = [
             {"expression": "rank(ts_mean(field_a, 5))", "reason": "slow horizon"}]
 
-        second = agent.run_once("forecast future returns", dataset_id="analyst69")
+        second = agent.execute("forecast future returns", dataset_id="analyst69")
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         clean = json.loads((Path(second["batch_dir"]) / "retained_candidate_audits.json")
                            .read_text(encoding="utf-8"))
@@ -1272,7 +1273,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.sharpe_by_alpha["A1"] = 1.0
         decisions["construct_batch"]["variants"] = [
             {"expression": "rank(ts_mean(field_a, 7))", "reason": "independent slow horizon"}]
-        third = agent.run_once("forecast future returns", dataset_id="analyst69")
+        third = agent.execute("forecast future returns", dataset_id="analyst69")
         case = json.loads(Path(third["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
         evidence = json.loads((Path(third["batch_dir"]) / "retained_candidate_audits.json")

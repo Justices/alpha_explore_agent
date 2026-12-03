@@ -204,7 +204,8 @@ def run_regular_campaign(agent, gateway, *, objective, region, dataset_ids=None,
         allocation = research_slots(getattr(agent, "simulation_slots", None)
                                     if getattr(agent, "simulation_slots", None) is not None
                                     else state.get("simulation_slots"))
-        agent.simulation_slots = allocation
+        if state.get("simulation_slots", allocation) != allocation:
+            raise ValueError("saved Campaign allocation differs from the execution binding")
         state["simulation_slots"] = allocation
         _checkpoint_campaign(state, state_root, path)
         write_progress(f"Regular 回测槽位预算 · {allocation}/8")

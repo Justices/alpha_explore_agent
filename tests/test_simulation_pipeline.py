@@ -1,5 +1,4 @@
 """Offline tests for shared HTTP authentication and the bounded field pipeline."""
-from alpha_research.workflows.regular.contracts import platform_settings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from alpha_research.integrations.brain.runtime import PlatformRuntime, PlatformError, BrainHttpClient
 from alpha_research.state.store import atomic_write_json, read_json
-from alpha_research.workflows.regular.field_pipeline import StreamingFieldPipeline, research_slots
+from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory, research_slots
 from alpha_research.workflows.regular.errors import ResearchError
 from workbench.api.requests import campaign_arguments
 
@@ -127,39 +126,41 @@ class FieldPipelineTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             agent = Mock(stop_flag=None, simulation_slots=2)
-            platform_settings.return_value = {"delay": 1}
+            self.addCleanup(patch.stopall)
+            patch("alpha_research.workflows.regular.field_pipeline.producer.platform_settings", return_value={"delay": 1}).start()
+            patch("alpha_research.workflows.regular.field_pipeline.groups.platform_settings", return_value={"delay": 1}).start()
             ctx = {"dataset_id": "data", "scope": {"region": "USA"}}
-            pipeline = StreamingFieldPipeline(agent, root / "20261129_120000_00000000", ctx)
+            pipeline = FieldPipelineFactory(gateway=agent.gateway, simulation=agent.simulation, simulation_cache=agent.simulation_cache, batches=agent.batches, recovery=agent.recovery, decisions=agent.decisions, recorder=agent.recorder, case_evidence=agent.case_evidence, stop_flag=agent.stop_flag, slots=agent.simulation_slots).create(root / "20261129_120000_00000000", ctx)
             variants = [{"expression": f"rank(field{i})"} for i in range(17)]
             validation = {item["expression"]: {"verdict": "PASS"} for item in variants}
             enqueued = []
             def enqueue(entry):
                 # Parent index and group are durable before each enqueue.
-                plan = read_json(pipeline.plan_path)
+                plan = read_json(pipeline.producer.repository.plan_path)
                 self.assertIn(entry, plan["groups"])
-                path, group = pipeline._group(entry)
+                path, group = pipeline.producer.repository.load_group(entry)
                 self.assertTrue(path.is_file())
                 enqueued.append(len(group["variants"]))
-            with patch.object(pipeline, "_enqueue", side_effect=enqueue), patch.object(
-                    pipeline, "collect"):
-                pipeline.publish(target_fields=["a"], variants=variants[:7],
+            with patch.object(pipeline.dispatcher, "enqueue", side_effect=enqueue), patch.object(
+                    pipeline.dispatcher, "collect"):
+                pipeline.producer.publish(target_fields=["a"], variants=variants[:7],
                                  validation=validation, failures=[])
                 self.assertEqual(enqueued, [])
-                pipeline.publish(target_fields=["a"], variants=variants[:16],
+                pipeline.producer.publish(target_fields=["a"], variants=variants[:16],
                                  validation=validation, failures=[])
-                pipeline.publish(target_fields=["a"], variants=variants,
+                pipeline.producer.publish(target_fields=["a"], variants=variants,
                                  validation=validation, failures=[], final=True)
-                pipeline.drain()
+                pipeline.dispatcher.drain()
                 self.assertEqual(enqueued, [8, 8, 1])
-            self.assertTrue(read_json(pipeline.plan_path)["generation_complete"])
-            pipeline.jobs = {"one": root / "one", "two": root / "two"}
+            self.assertTrue(read_json(pipeline.producer.repository.plan_path)["generation_complete"])
+            pipeline.dispatcher.jobs = {"one": root / "one", "two": root / "two"}
             agent.gateway.call.return_value = {"limit": 8, "available": 1}
             def collect(**kwargs):
-                pipeline.jobs.pop("two")
-            with patch.object(pipeline, "collect", side_effect=collect) as mocked:
-                pipeline._wait_slot()
+                pipeline.dispatcher.jobs.pop("two")
+            with patch.object(pipeline.dispatcher, "collect", side_effect=collect) as mocked:
+                pipeline.dispatcher.wait_slot()
                 mocked.assert_called_once_with(wait_seconds=2)
-            self.assertEqual(len(pipeline.jobs), 1)
+            self.assertEqual(len(pipeline.dispatcher.jobs), 1)
 
     def test_invalid_allocations_are_rejected_in_runtime_and_workbench(self):
         for value in (0, 9, True, "bad"):

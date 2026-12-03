@@ -30,7 +30,7 @@ class FakeAgent:
         self.error = error
         self.calls = 0
 
-    def recover(self, batch_dir):
+    def resume(self, batch_dir):
         self.calls += 1
         if self.error:
             raise self.error
@@ -80,8 +80,8 @@ class RecoveryCoordinatorTests(unittest.TestCase):
 
     def test_unspecified_campaign_attempts_all_d1_datasets_with_budget_one_each(self):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None)
-        agent.run_once.side_effect = lambda *args, **kwargs: {
-            "batch_dir": f"batch-{agent.run_once.call_count}",
+        agent.execute.side_effect = lambda *args, **kwargs: {
+            "batch_dir": f"batch-{agent.execute.call_count}",
             "alpha_ids": ["A1"],
             "candidate_status": {"A1": "EVIDENCE_PENDING"},
         }
@@ -103,7 +103,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         result = run_regular_campaign(
             agent, gateway, region="HKG", category="Analyst",
             objective="all eligible datasets", max_batches=1)
-        self.assertEqual([call.kwargs["dataset_id"] for call in agent.run_once.call_args_list],
+        self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
                          ids)
         self.assertEqual(result["budget"]["limits"]["batches"], 5)
         self.assertEqual(result["batches_completed"], 5)
@@ -112,28 +112,28 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(sum(call.args[0] == "get_platform_setting_options"
                              for call in gateway.call.call_args_list), 1)
         self.assertTrue(all(call.kwargs["dataset_scope_proof"]["delay"] == 1
-                            for call in agent.run_once.call_args_list))
+                            for call in agent.execute.call_args_list))
         agent.decisions.decide.assert_not_called()
-        paths = [call.kwargs["field_pool_path"] for call in agent.run_once.call_args_list]
+        paths = [call.kwargs["field_pool_path"] for call in agent.execute.call_args_list]
         self.assertEqual(len(set(paths)), 5)
         with self.assertRaisesRegex(ValueError, "Delay 1 only"):
             run_regular_campaign(agent, gateway, region="HKG", delay=0,
                                  objective="unsupported delay", max_batches=1)
-        agent.run_once.reset_mock()
+        agent.execute.reset_mock()
         result = run_regular_campaign(
             agent, gateway, region="HKG", category="Analyst",
             objective="two rounds across eligible datasets", max_batches=2)
-        self.assertEqual([call.kwargs["dataset_id"] for call in agent.run_once.call_args_list], ids * 2)
-        self.assertEqual([call.kwargs["fixed_scope"]["universe"] for call in agent.run_once.call_args_list],
+        self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list], ids * 2)
+        self.assertEqual([call.kwargs["fixed_scope"]["universe"] for call in agent.execute.call_args_list],
                          ["TOP500"] * 5 + ["TOP800"] * 5)
         self.assertEqual(result["budget"]["used"]["batches"], 10)
-        self.assertEqual(agent.run_once.call_args_list[0].kwargs["prior_research"][0]["alpha_count"], 1)
-        self.assertNotIn("prior_research", agent.run_once.call_args_list[5].kwargs)
-        agent.run_once.reset_mock()
+        self.assertEqual(agent.execute.call_args_list[0].kwargs["prior_research"][0]["alpha_count"], 1)
+        self.assertNotIn("prior_research", agent.execute.call_args_list[5].kwargs)
+        agent.execute.reset_mock()
         result = run_regular_campaign(
             agent, gateway, region="HKG", category="Analyst", objective="entire selected scope")
-        self.assertEqual([call.kwargs["dataset_id"] for call in agent.run_once.call_args_list], ids * 2)
-        self.assertEqual([call.kwargs["fixed_scope"]["universe"] for call in agent.run_once.call_args_list],
+        self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list], ids * 2)
+        self.assertEqual([call.kwargs["fixed_scope"]["universe"] for call in agent.execute.call_args_list],
                          ["TOP500"] * 5 + ["TOP800"] * 5)
         self.assertEqual(result["batches_completed"], 10)
         self.assertEqual(result["status"], "scope_complete")
@@ -147,7 +147,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None)
         result = {"batch_dir": "batch", "alpha_ids": ["A1"],
                   "candidate_status": {"A1": "EVIDENCE_PENDING"}}
-        agent.run_once.side_effect = [RuntimeError("model response lost"), result]
+        agent.execute.side_effect = [RuntimeError("model response lost"), result]
         combo = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
         plan = {"unresolved": [], "datasets": [
             {"dataset_id": name, "category": "analyst", "combinations": [combo]}
@@ -171,7 +171,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             self.assertEqual(untouched["status"], "covered")
             self.assertEqual(campaign["budget"]["reserved"]["batches"], 0)
             self.assertEqual(campaign["coverage"]["unexamined_combinations"], 1)
-            self.assertEqual([call.kwargs["dataset_id"] for call in agent.run_once.call_args_list],
+            self.assertEqual([call.kwargs["dataset_id"] for call in agent.execute.call_args_list],
                              ["analyst69", "analyst70"])
 
             resumed = run_regular_campaign(agent, gateway, **request)
@@ -179,7 +179,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(resumed["status"], "partial")
         self.assertEqual(resumed["budget"]["used"]["batches"], 2)
         self.assertEqual(resumed["batches_completed"], 1)
-        self.assertEqual(agent.run_once.call_count, 2)
+        self.assertEqual(agent.execute.call_count, 2)
 
     def test_campaign_pauses_on_model_or_budget_failure_without_draining_schedule(self):
         from alpha_research.integrations.model.errors import ModelError
@@ -194,7 +194,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__):
                 agent = Mock(runs_root=self.root / type(error).__name__ / "runs",
                              stop_flag=None)
-                agent.run_once.side_effect = error
+                agent.execute.side_effect = error
                 with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
                            return_value=plan):
                     outcome = run_regular_campaign(
@@ -205,7 +205,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 self.assertEqual(outcome["budget"]["reserved"]["batches"], 0)
                 self.assertEqual(outcome["error"], str(error))
                 self.assertEqual(len(outcome["failures"]), 1)
-                self.assertEqual(agent.run_once.call_count, 1)
+                self.assertEqual(agent.execute.call_count, 1)
 
     def test_campaign_keeps_active_reservation_after_possible_post(self):
         from alpha_research.workflows.regular.errors import ResearchError
@@ -224,7 +224,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             atomic_write_json(batch / "simulation_intent.json", {"status": "SUBMITTING"})
             agent.recorder.batch_dir = batch
             raise ResearchError("platform result unknown")
-        agent.run_once.side_effect = fail_after_post
+        agent.execute.side_effect = fail_after_post
         with patch("alpha_research.workflows.regular.campaign.runner.discover_regular_scope",
                    return_value=plan):
             outcome = run_regular_campaign(
@@ -233,14 +233,14 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(outcome["status"], "unresolved")
         self.assertEqual(outcome["budget"]["used"]["batches"], 0)
         self.assertEqual(outcome["budget"]["reserved"]["batches"], 1)
-        self.assertEqual(agent.run_once.call_count, 1)
+        self.assertEqual(agent.execute.call_count, 1)
         saved = json.loads(Path(outcome["state_path"]).read_text(encoding="utf-8"))
         self.assertEqual(saved["active_item"], 0)
         self.assertEqual(_reconcile_active(agent, saved), batch)
 
     def test_unavailable_catalog_scope_does_not_block_other_verified_combinations(self):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None)
-        agent.run_once.return_value = {"batch_dir": "batch", "alpha_ids": ["A1"],
+        agent.execute.return_value = {"batch_dir": "batch", "alpha_ids": ["A1"],
                                        "candidate_status": {"A1": "EVIDENCE_PENDING"}}
         gateway = Mock()
 
@@ -257,14 +257,14 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         gateway.call.side_effect = call
         outcome = run_regular_campaign(agent, gateway, objective="partial scope", region="HKG",
                                        max_batches=1)
-        self.assertEqual(agent.run_once.call_args.kwargs["fixed_scope"]["universe"], "TOP800")
+        self.assertEqual(agent.execute.call_args.kwargs["fixed_scope"]["universe"], "TOP800")
         self.assertEqual(outcome["batches_completed"], 1)
         self.assertEqual(outcome["unresolved"][0]["scope"]["universe"], "TOP500")
         self.assertEqual(outcome["unresolved"][0]["reason"], "dataset_catalog_unavailable")
 
     def test_campaign_keeps_running_with_bad_batch_receipt_and_failed_projection(self):
         agent = Mock(runs_root=self.root / "runs", stop_flag=None)
-        agent.run_once.side_effect = [
+        agent.execute.side_effect = [
             {},
             {"batch_dir": "second-batch", "alpha_ids": ["A2"],
              "candidate_status": {"A2": "EVIDENCE_PENDING"}},
@@ -524,7 +524,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 self.stop_flag = None
                 self.calls = 0
 
-            def recover(self, batch_dir):
+            def resume(self, batch_dir):
                 self.calls += 1
                 intent_path = Path(batch_dir) / "simulation_intent.json"
                 intent = json.loads(intent_path.read_text(encoding="utf-8"))

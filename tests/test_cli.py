@@ -29,7 +29,7 @@ class TestCli(unittest.TestCase):
             config = Path(temp) / "config.json"
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
             with patch.object(entry, "build_model_client") as build, patch.object(entry, "Gateway"), \
-                    patch("alpha_research.application.composition.ResearchAgent") as regular, \
+                    patch("alpha_research.application.composition.build_regular_workflow") as regular, \
                     patch("alpha_research.orchestration.execution.dispatch.dispatch", return_value={}) as dispatch, \
                     patch.dict(os.environ), redirect_stdout(StringIO()):
                 code = entry.main(["--state-root", temp, "--config", str(config),
@@ -47,9 +47,9 @@ class TestCli(unittest.TestCase):
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
             output = StringIO()
             with patch.object(entry, "build_model_client"), patch.object(entry, "Gateway"), \
-                    patch("alpha_research.application.composition.ResearchAgent") as agent, patch.dict(os.environ), \
+                    patch("alpha_research.application.composition.build_regular_workflow") as agent, patch.dict(os.environ), \
                     redirect_stdout(output):
-                agent.return_value.run_once.return_value = {
+                agent.return_value.execute.return_value = {
                     "dataset_id": "data", "alpha_ids": ["A1"],
                     "candidate_status": "PENDING_FULL_GATE",
                     "gate": {"A1": {"ppa_eligibility": {"status": "PASS"}}}}

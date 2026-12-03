@@ -21,11 +21,12 @@ class Agent:
         self.selection = selection
         self.calls = []
         self.attribution = self
+        self.decisions = self
 
-    def _begin_session(self, research_id):
+    def begin_session(self, research_id):
         self.calls.append(("session", research_id))
 
-    def _decide(self, task, context, batch_dir=None):
+    def decide(self, task, context, batch_dir=None):
         self.calls.append(("decide", task))
         assert task == "review_dataset_results"
         assert context["dataset_id"] == "risk60"

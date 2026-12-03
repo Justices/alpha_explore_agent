@@ -4,7 +4,6 @@ Consumes immutable prior diagnosis + complete account-bound field and operator
 snapshots. Creates only proposed static expressions and a durable study plan.
 No Gateway, model calls, Simulation POST, correlation checks or Alpha submission.
 """
-import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 

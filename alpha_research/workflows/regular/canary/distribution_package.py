@@ -6,7 +6,7 @@ to independently verified platform provenance.
 """
 from pathlib import Path
 
-from alpha_research.workflows.regular.canary.service import CanaryError, FIELD, SCOPE, _canary_path, _read
+from alpha_research.workflows.regular.canary.service import CanaryError, FIELD, SCOPE, _read
 from alpha_research.workflows.regular.canary.field_decision import decide_fields_canary
 from alpha_research.workflows.regular.canary.distribution import (
     REQUIRED, _file, _measure, _read_csv, audit_distribution,

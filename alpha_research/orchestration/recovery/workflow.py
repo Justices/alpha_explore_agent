@@ -163,7 +163,7 @@ class RecoveryExecutionMixin:
 
         try:
             if workflow == "regular":
-                result = agent.recover(resolved)
+                result = agent.resume(resolved)
             else:
                 recover_fn = self._simulation_recover
                 if recover_fn is None:

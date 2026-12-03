@@ -1,5 +1,4 @@
 """Offline first-version contracts: no platform calls or model calls."""
-from alpha_research.workflows.regular.contracts import platform_settings
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +9,7 @@ from alpha_research.integrations.brain.scheduler import (
     SlotAllocator, SlotAdmissionError, can_allocate, effective_capacity,
 )
 from alpha_research.state.task_workspace import task_identity, task_workspace
-from alpha_research.workflows.regular.field_pipeline import StreamingFieldPipeline
+from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory
 from alpha_research.state.store import read_json
 
 
@@ -48,26 +47,27 @@ class AsyncConsumerTests(unittest.TestCase):
     def test_publisher_does_not_wait_for_consumer_to_finish(self):
         with TemporaryDirectory() as directory:
             agent = Mock(stop_flag=None, simulation_slots=1)
-            platform_settings.return_value = {"delay": 1}
-            pipeline = StreamingFieldPipeline(agent, Path(directory) / "20261129_120000_00000000",
+            self.addCleanup(patch.stopall)
+            patch("alpha_research.workflows.regular.field_pipeline.producer.platform_settings", return_value={"delay": 1}).start()
+            pipeline = FieldPipelineFactory(gateway=agent.gateway, simulation=agent.simulation, simulation_cache=agent.simulation_cache, batches=agent.batches, recovery=agent.recovery, decisions=agent.decisions, recorder=agent.recorder, case_evidence=agent.case_evidence, stop_flag=agent.stop_flag, slots=agent.simulation_slots).create(Path(directory) / "20261129_120000_00000000",
                                               {"scope": {}, "dataset_id": "fixture"})
             entered, release = Event(), Event()
             def consume(entry):
-                self.assertIn(entry, read_json(pipeline.plan_path)["groups"])
+                self.assertIn(entry, read_json(pipeline.producer.repository.plan_path)["groups"])
                 entered.set()
                 if not release.wait(5):
                     raise AssertionError("producer did not advance")
             variants = [{"expression": f"rank(x{i})"} for i in range(9)]
             validation = {x["expression"]: {"verdict": "PASS"} for x in variants}
-            with patch.object(pipeline, "_enqueue", side_effect=consume) as mocked, patch.object(pipeline, "collect"):
+            with patch.object(pipeline.dispatcher, "enqueue", side_effect=consume) as mocked, patch.object(pipeline.dispatcher, "collect"):
                 try:
-                    pipeline.publish(target_fields=["x"], variants=variants[:8], validation=validation, failures=[])
+                    pipeline.producer.publish(target_fields=["x"], variants=variants[:8], validation=validation, failures=[])
                     self.assertTrue(entered.wait(2))
-                    pipeline.publish(target_fields=["x"], variants=variants, validation=validation, failures=[], final=True)
-                    self.assertTrue(read_json(pipeline.plan_path)["generation_complete"])
+                    pipeline.producer.publish(target_fields=["x"], variants=variants, validation=validation, failures=[], final=True)
+                    self.assertTrue(read_json(pipeline.producer.repository.plan_path)["generation_complete"])
                 finally:
                     release.set()
-                    pipeline.drain()
+                    pipeline.dispatcher.drain()
                 self.assertEqual(mocked.call_count, 2)
 
 

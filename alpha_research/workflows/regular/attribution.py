@@ -1,4 +1,4 @@
-"""Result attribution and remedy outcome processing responsibilities for ResearchAgent."""
+"""Saved result attribution and remedy outcome ownership."""
 from pathlib import Path
 from alpha_research.state.store import (
     atomic_write_json, read_json, verify_prereg,

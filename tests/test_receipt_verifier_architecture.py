@@ -10,7 +10,7 @@ class ReceiptVerifierArchitectureTests(unittest.TestCase):
         source = (root / "receipt_verifier.py").read_text(encoding="utf-8")
         self.assertIn("class ReceiptVerifier:", source)
         self.assertFalse((root / "candidate_audit.py").exists())
-        agent_batch = (root / "agent" / "__init__.py").read_text(encoding="utf-8")
+        agent_batch = (root / "composition.py").read_text(encoding="utf-8")
         self.assertIn("from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier", agent_batch)
 
 

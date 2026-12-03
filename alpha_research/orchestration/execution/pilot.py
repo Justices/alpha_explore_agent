@@ -10,7 +10,6 @@ to the platform's eight-expression bound). A lost response remains BLOCKED;
 nothing is replayed automatically. No Alpha submission/property changes.
 """
 from pathlib import Path
-from types import SimpleNamespace
 
 from alpha_research.agents.registry import assert_live_model_routes
 from alpha_research.errors import ResearchControlError
@@ -178,8 +177,8 @@ class LocalRegularPilotAdapter:
             if StopSignals(self.runner.state_root / "state").exists():
                 raise ResearchControlError("pilot stopped before workflow dispatch")
             command, args = command_and_args("regular", request)
-            from alpha_research.workflows.regular.agent import ResearchAgent
-            agent = ResearchAgent(
+            from alpha_research.workflows.regular.composition import build_regular_workflow
+            agent = build_regular_workflow(
                 self.gateway, self.runtime.model, self.config,
                 self.runner.state_root / "runs",
                 stop_flag=self.runtime.stop_signals,

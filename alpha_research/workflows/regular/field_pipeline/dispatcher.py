@@ -1,0 +1,272 @@
+"""Bounded submission and receipt collection; never invokes a model."""
+import time
+from queue import Queue, Empty, Full
+from threading import Event, Thread
+from alpha_research.progress import write_progress
+from alpha_research.state.store import atomic_write_json
+from alpha_research.workflows.regular.contracts import production_runner_variant, normalize_runner_result
+from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.field_pipeline.common import MAX_SLOTS, research_slots
+
+
+class SimulationDispatcher:
+    def __init__(self, *, groups, gateway, simulation, simulation_cache, batches,
+                 stop_flag, slots, drain_timeout=1200):
+        self.groups = groups
+        self.gateway = gateway
+        self.simulation = simulation
+        self.simulation_cache = simulation_cache
+        self.batches = batches
+        self.stop_flag = stop_flag
+        self.slots = research_slots(slots)
+        self.drain_timeout = drain_timeout
+        self.jobs = {}
+        self.failed = []
+        self._queue = Queue(maxsize=2 * self.slots)
+        self._producer_done = Event()
+        self._abort = Event()
+        self._consumer = None
+        self._consumer_error = None
+        self.generation_complete = False
+
+    def stopped(self):
+        return bool(self.stop_flag and self.stop_flag.exists())
+
+    def publish(self, entries, *, final=False):
+        if entries:
+            self._start_consumer()
+        for entry in entries:
+            while True:
+                self._check_consumer()
+                if self.stopped():
+                    raise ResearchError("stopped while publishing simulation groups")
+                try:
+                    self._queue.put(dict(entry), timeout=0.2)
+                    break
+                except Full:
+                    continue
+        self._check_consumer()
+        if final:
+            self.generation_complete = True
+            self._producer_done.set()
+
+    def _check_consumer(self):
+        if self._consumer_error is not None or self.failed:
+            raise BatchRecoveryRequired("simulation consumer requires recovery") from self._consumer_error
+
+
+    def _start_consumer(self):
+        if self._consumer is None:
+            self._consumer = Thread(target=self._consume, name="regular-group-dispatch")
+            self._consumer.start()
+
+
+    def wait_slot(self):
+        deadline = time.monotonic() + 1200
+        waiting = False
+        while True:
+            if self._abort.is_set() or self.stopped():
+                raise ResearchError("stop requested while waiting for a simulation slot")
+            if self.failed:
+                raise BatchRecoveryRequired("a simulation job requires recovery")
+            if len(self.jobs) >= self.slots:
+                if not waiting:
+                    write_progress("研究槽位已满，等待任一回测完成")
+                    waiting = True
+                self.collect(wait_seconds=2)
+            else:
+                slots = self.gateway.call("simulation_slots")
+                if (not isinstance(slots, dict) or slots.get("limit") != MAX_SLOTS
+                        or type(slots.get("available")) is not int):
+                    raise ResearchError("simulation slot state unavailable")
+                if slots["available"] > 0:
+                    return
+                if not waiting:
+                    write_progress("账户回测槽位已满，等待可用槽位")
+                    waiting = True
+                if self.jobs:
+                    self.collect(wait_seconds=2)
+                else:
+                    time.sleep(2)
+            if time.monotonic() >= deadline:
+                raise BatchRecoveryRequired("simulation slot wait timed out; reconcile pending jobs")
+
+
+    def enqueue(self, entry):
+        path, group = self.groups.load_group(entry)
+        child = self.groups.child(entry["group"])
+        ctx = self.groups.context
+        child_context = {key: ctx[key] for key in (
+            "objective", "research_type", "scope", "dataset_id", "research_id",
+            "platform_case_key", "platform_run_id", "started_at")}
+        child_context.update(field_plan_ref=str(path), field_plan_sha256=entry["sha256"],
+                             execution_group=entry["group"])
+        if child.exists():
+            raise BatchRecoveryRequired("field child already exists; explicit recovery required")
+        self.wait_slot()
+        if self._abort.is_set() or self.stopped():
+            raise ResearchError("stopped before preparing simulation group")
+        atomic_write_json(child / "batch_context.json", child_context)
+        self.gateway.call("set_case", case_key=ctx["platform_case_key"],
+                                run_id=ctx["platform_run_id"])
+        variants = group["variants"]
+        expressions = [item["expression"] for item in variants]
+        settings = group["simulation_settings"]
+        validation = group["validation"]
+        try:
+            self.simulation_cache.ensure_uncached(
+                expressions, ctx["dataset_id"], ctx["scope"], settings, child,
+                label="production simulation")
+        except ResearchError:
+            # Only a proven VOID draft can be skipped without losing an
+            # uncertain submission. A cache/provider failure otherwise pauses.
+            if (child / "void.json").is_file() and not (child / "simulation_intent.json").exists():
+                atomic_write_json(child / "execution_failure.json", {
+                    "status": "UNSUBMITTED", "reason": "pre-submission cache admission rejected"})
+                write_progress(f"第 {entry['group']} 组回测前去重未通过，未占用槽位")
+                return False
+            raise
+        used_fields = {field_id for verdict in validation.values() for field_id in verdict["fields"]}
+        proposal = {
+            "hypothesis": "\n".join(item["research"]["idea"] for item in variants),
+            "failure_criterion": "\n".join(item["research"]["failure_criterion"] for item in variants),
+            "field_generation_tags": list(dict.fromkeys(item["field_id"] for item in variants)),
+        }
+        prereg = {
+            "objective": ctx["objective"], "dataset_id": ctx["dataset_id"],
+            "research_type": "REGULAR", "dataset_selection": ctx["dataset_selection"],
+            "scope": ctx["scope"], "probe_plan": {"probes": []},
+            "fields": [row for row in ctx["fields"]
+                       if isinstance(row, dict) and row.get("id") in used_fields],
+            "field_plan_ref": str(path), "field_plan_sha256": entry["sha256"],
+            "proposal": proposal, "variants": variants, "simulation_settings": settings,
+            "validation": validation,
+            "operator_counts": {expr: verdict["operator_count"] for expr, verdict in validation.items()},
+        }
+        runner_variants = [production_runner_variant(
+            proposal, item, ctx["dataset_id"], number)
+            for number, item in enumerate(variants, start=1)]
+        try:
+            if self._abort.is_set() or self.stopped():
+                self.batches.void_batch(child, "stopped before preparing submission intent")
+                atomic_write_json(child / "execution_failure.json", {
+                    "status": "UNSUBMITTED", "reason": "stopped before submission intent"})
+                return False
+            result = self.simulation.execute(
+                child, prereg, runner_variants, ctx["platform_case_key"],
+                ctx["platform_run_id"], deferred=True)
+            if (not isinstance(result, dict) or result.get("status") != "SUBMITTED"
+                    or not isinstance(result.get("job_id"), str) or not result["job_id"]
+                    or result["job_id"] in self.jobs):
+                raise BatchRecoveryRequired("simulation submit receipt is unavailable")
+        except Exception as exc:
+            # A missing receipt is not proof that no POST occurred. Preserve
+            # the child identity and stop dispatch until explicit recovery.
+            self.failed.append(child)
+            atomic_write_json(child / "execution_failure.json", {
+                "status": "RECOVERY_REQUIRED", "batch_dir": str(child),
+                "reason": "deferred submission outcome unresolved",
+                "exception_type": type(exc).__name__,
+            })
+            raise BatchRecoveryRequired("deferred submission requires recovery") from exc
+        self.jobs[result["job_id"]] = child
+        write_progress(f"在途回测组 {len(self.jobs)}/{self.slots} · 已提交第 {entry['group']} 组 · {len(variants)} 条表达式")
+        return True
+
+
+    def _consume(self):
+        """One dispatcher owns all job IDs; Runtime workers poll independently.
+    
+        The producer owns the model/recorder; the dispatcher only uses the
+        existing deferred preregistration/transport path. Qualification is
+        performed on the research thread after the dispatcher has joined.
+        """
+        try:
+            while True:
+                if self._abort.is_set() or self.stopped() or self.failed:
+                    break
+                try:
+                    entry = self._queue.get(timeout=0.2)
+                except Empty:
+                    if self._producer_done.is_set():
+                        break
+                    self.collect(wait_seconds=0)
+                    continue
+                try:
+                    if self._abort.is_set() or self.stopped():
+                        break
+                    self.enqueue(entry)
+                    self.collect(wait_seconds=0)
+                finally:
+                    self._queue.task_done()
+        except Exception as exc:
+            self._consumer_error = exc
+        finally:
+            # On any stop or error, do not dispatch further groups; preserve
+            # their published plans and settle only already submitted jobs.
+            try:
+                self._drain_jobs()
+            except Exception as exc:
+                if self._consumer_error is None:
+                    self._consumer_error = exc
+
+
+    def collect(self, *, wait_seconds):
+        if not self.jobs:
+            return
+        response = self.gateway.call(
+            "collect_simulation_job", job_ids=list(self.jobs), wait_seconds=wait_seconds)
+        if not isinstance(response, dict):
+            raise BatchRecoveryRequired("simulation collector returned unreadable result")
+        if response.get("status") == "PENDING":
+            return
+        job_id = response.get("job_id")
+        if job_id not in self.jobs:
+            raise BatchRecoveryRequired("simulation collector returned unknown job")
+        child = self.jobs[job_id]
+        try:
+            if response.get("status") != "COMPLETE":
+                raise BatchRecoveryRequired("deferred simulation result unresolved")
+            raw = normalize_runner_result(response.get("result"))
+            if not isinstance(raw, dict) or raw.get("error"):
+                raise BatchRecoveryRequired("deferred simulation result is unreadable")
+            atomic_write_json(child / "simulation_raw.json", raw)
+        except Exception as exc:
+            self.failed.append(child)
+            atomic_write_json(child / "execution_failure.json", {
+                "status": "RECOVERY_REQUIRED", "batch_dir": str(child),
+                "reason": "deferred simulation result unresolved",
+                "exception_type": type(exc).__name__,
+            })
+        else:
+            write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
+        finally:
+            # The gateway has consumed the terminal receipt; retry recovery
+            # from durable intent, never collect the same job twice.
+            self.jobs.pop(job_id, None)
+
+
+    def _drain_jobs(self):
+        deadline = time.monotonic() + self.drain_timeout
+        while self.jobs:
+            if time.monotonic() >= deadline:
+                raise BatchRecoveryRequired("job drain timed out; original intents remain unresolved")
+            self.collect(wait_seconds=2)
+        if self.failed:
+            raise BatchRecoveryRequired("one or more deferred simulations require recovery")
+
+
+    def drain(self):
+        if self._consumer is None:
+            return self._drain_jobs()
+        # Called from field_plan finally: a failed/incomplete model round must
+        # never dispatch remaining queued work automatically.
+        if not self.generation_complete:
+            self._abort.set()
+        self._producer_done.set()
+        # RPC calls have transport deadlines and job draining has its own deadline.
+        # Keep the execution lease until this writer has actually stopped.
+        self._consumer.join()
+        self._check_consumer()
+
+

@@ -76,17 +76,18 @@ class RegularMockAgent:
         self.runs_root = Path(state_root) / "runs"
         self.stop_flag = Path(state_root) / "state" / "stop.flag"
         self.lost_response = lost_response
+        self.decisions = self
         self.calls = 0
         self.recorder = SimpleNamespace(session_id="OFFLINE_SESSION",
                                         call_id="OFFLINE_REVIEW_CALL")
 
-    def _decide(self, task, context, **kwargs):
+    def decide(self, task, context, **kwargs):
         if task != "review_dataset_results":
             raise ResearchControlError("unsupported offline Regular review task")
         return {"summary": "Synthetic review: no verified candidate selected",
                 "selection": None}
 
-    def run_once(self, objective, *, dataset_id, **kwargs):
+    def execute(self, objective, *, dataset_id, **kwargs):
         self.calls += 1
         scope = kwargs["fixed_scope"]
         batch = (self.runs_root / scope["region"] / dataset_id /

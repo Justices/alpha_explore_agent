@@ -61,3 +61,10 @@ def normalize_runner_result(result):
             "runner": result.get("runner") if isinstance(result, dict) else None}
 
 
+
+
+def saved_research_id(context):
+    value = context.get("research_id") if isinstance(context, dict) else None
+    if not isinstance(value, str) or not value:
+        raise ResearchError("saved batch lacks its research identity")
+    return value

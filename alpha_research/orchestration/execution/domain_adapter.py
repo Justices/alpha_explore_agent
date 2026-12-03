@@ -9,7 +9,6 @@ audit report is never accepted in place of an external consumer.
 This provides the missing production *wiring* without pretending that the
 independent production authority already exists.
 """
-from pathlib import Path
 
 from alpha_research.integrations.brain.gateway import Gateway
 from alpha_research.orchestration.execution.dispatch import dispatch
@@ -173,10 +172,10 @@ class AdmittedCliDomainAdapter:
                 max_simulation_requests=receipt["max_simulation_requests"])
             # Every service in this execution is constructed with the admitted
             # transport. Never mutate a live Agent's dependency graph.
-            from alpha_research.workflows.regular.agent import ResearchAgent
+            from alpha_research.workflows.regular.composition import build_regular_workflow
             if self.runtime.agent.gateway is not self.runtime.gateway:
                 raise ResearchControlError("CLI Agent Gateway identity drift")
-            agent = ResearchAgent(
+            agent = build_regular_workflow(
                 bounded, self.runtime.model, self.runtime.config,
                 self.runtime.state_root / "runs",
                 stop_flag=self.runtime.stop_signals,

@@ -1,13 +1,12 @@
 """Campaign active-batch reconciliation and failure recording."""
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
 from pathlib import Path
 from alpha_research.state.store import (
-    atomic_write_json, has_only_completed_probes, is_pre_submission_draft, read_json,
+    has_only_completed_probes, is_pre_submission_draft, read_json,
 )
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.campaign.contracts import _now
-from alpha_research.workflows.regular.campaign.state import _checkpoint_campaign
 
 
 def _reconcile_active(agent, state, recovery_batch=None):

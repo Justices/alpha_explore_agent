@@ -15,7 +15,6 @@ from alpha_research.workflows.regular.errors import ResearchError, BatchRecovery
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
-from alpha_research.workflows.regular.field_pipeline import StreamingFieldPipeline
 
 
 def _emit(execution_context, event_type, **payload):
@@ -24,11 +23,18 @@ def _emit(execution_context, event_type, **payload):
         callback(event_type, payload)
 
 
-class FieldPlanWorkflow:
-    def __init__(self, agent):
-        # Agent is injected as the owner of simulation permissions and
-        # immutable execution intent recovery; this class is not a gateway.
-        self.agent = agent
+class FieldPlanService:
+    def __init__(self, *, gateway, stop_flag, decisions, recorder, simulation_cache,
+                 simulation, recovery, case_evidence, pipelines):
+        self.gateway = gateway
+        self.stop_flag = stop_flag
+        self.decisions = decisions
+        self.recorder = recorder
+        self.simulation_cache = simulation_cache
+        self.simulation = simulation
+        self.recovery = recovery
+        self.case_evidence = case_evidence
+        self.pipelines = pipelines
 
     def construct(self, batch_dir, context, core_fields, field_rows,
                               catalog, operators, operator_catalog, prior_case,
@@ -44,16 +50,16 @@ class FieldPlanWorkflow:
         variants, validation, failures = [], {}, []
         # Orchestrated pilot/recovery still uses its approved single-target
         # contract. Ordinary live Gateway research uses the streaming path.
-        pipeline = (StreamingFieldPipeline(self.agent, batch_dir, context)
+        pipeline = (self.pipelines.create(batch_dir, context)
                     if execution_context is None and
-                    getattr(self.agent.gateway, "supports_deferred_simulations", False) is True
+                    getattr(self.gateway, "supports_deferred_simulations", False) is True
                     else None)
         try:
             for start in range(0, len(core_fields), 8):
                 targets = core_fields[start:start + 8]
                 feedback = {}
                 for attempt in range(2):
-                    if self.agent.stop_flag and self.agent.stop_flag.exists():
+                    if self.stop_flag and self.stop_flag.exists():
                         raise ResearchError("stopped before the field plan was completed")
                     request = {
                         "objective": context["objective"], "scope": context["scope"],
@@ -72,13 +78,13 @@ class FieldPlanWorkflow:
                     if context.get("prior_research"):
                         request["prior_campaign_findings"] = context["prior_research"]
                     try:
-                        response = self.agent.decisions.decide("construct_field_expressions", request, batch_dir=batch_dir)
+                        response = self.decisions.decide("construct_field_expressions", request, batch_dir=batch_dir)
                         _emit(execution_context, "regular.field_expression_proposal_generated",
-                              research_id=self.agent.recorder.research_id,
+                              research_id=self.recorder.research_id,
                               dataset_id=dataset_id, batch_ref=str(batch_dir),
                               target_field_ids=targets, attempt=attempt + 1,
-                              model_session_id=self.agent.recorder.session_id,
-                              model_call_id=self.agent.recorder.call_id,
+                              model_session_id=self.recorder.session_id,
+                              model_call_id=self.recorder.call_id,
                               proposal_sha256=hashlib.sha256(json.dumps(
                                   response, ensure_ascii=False, sort_keys=True,
                                   separators=(",", ":")).encode("utf-8")).hexdigest())
@@ -154,16 +160,16 @@ class FieldPlanWorkflow:
                     else:
                         break
                 if pipeline is not None:
-                    pipeline.publish(target_fields=core_fields, variants=variants,
+                    pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                      validation=validation, failures=failures)
             if pipeline is not None:
-                pipeline.publish(target_fields=core_fields, variants=variants,
+                pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                  validation=validation, failures=failures, final=True)
         finally:
             if pipeline is not None:
                 # Drain only already submitted work, including on model
                 # failure or stop. Never dispatch another group from finally.
-                pipeline.drain()
+                pipeline.dispatcher.drain()
         if pipeline is not None:
             return self.execute(batch_dir, context)
         plan = {"schema_version": 1, "dataset_id": dataset_id, "simulation_settings": settings,
@@ -171,7 +177,7 @@ class FieldPlanWorkflow:
                 "validation": validation, "field_failures": failures}
         atomic_write_json(batch_dir / "field_research_plan.json", plan)
         _emit(execution_context, "regular.field_plan_persisted",
-              research_id=self.agent.recorder.research_id,
+              research_id=self.recorder.research_id,
               dataset_id=dataset_id, batch_ref=str(batch_dir),
               target_field_count=len(core_fields), variant_count=len(variants),
               failure_count=len(failures),
@@ -192,7 +198,7 @@ class FieldPlanWorkflow:
         if plan.get("schema_version") == 2:
             if execution_context is not None:
                 raise BatchRecoveryRequired("streaming recovery requires ordinary Campaign resume")
-            return StreamingFieldPipeline(self.agent, batch_dir, context).recover_and_qualify(
+            return self.pipelines.create(batch_dir, context).recovery.recover_and_qualify(
                 plan, resume_published=resume_published)
         digest = hashlib.sha256(plan_bytes).hexdigest()
         _emit(execution_context, "regular.field_plan_execution_started",
@@ -208,7 +214,7 @@ class FieldPlanWorkflow:
         completed, failures = [], []
         stopped = False
         for start in range(0, len(plan_variants), 8):
-            if self.agent.stop_flag and self.agent.stop_flag.exists():
+            if self.stop_flag and self.stop_flag.exists():
                 stopped = True
                 break
             group = plan_variants[start:start + 8]
@@ -242,16 +248,16 @@ class FieldPlanWorkflow:
                 continue
             try:
                 if intent_path.exists():
-                    result = (self.agent.recover(child) if execution_context is None else
-                              self.agent.recover(child, execution_context=execution_context))
+                    result = (self.recovery.recover(child) if execution_context is None else
+                              self.recovery.recover(child, execution_context=execution_context))
                 else:
-                    self.agent.gateway.call("set_case", case_key=case_key, run_id=run_id)
+                    self.gateway.call("set_case", case_key=case_key, run_id=run_id)
                     # The child references the saved plan. Its audit calls have their own
                     # evidence session while Codex still uses the Campaign research ID.
-                    self.agent.decisions.begin_session(context["research_id"])
-                    self.agent.recorder.bind_batch(child)
+                    self.decisions.begin_session(context["research_id"])
+                    self.recorder.bind_batch(child)
                     expressions = [item["expression"] for item in group]
-                    self.agent.simulation_cache.ensure_uncached(
+                    self.simulation_cache.ensure_uncached(
                         expressions, dataset_id, scope, settings, child, label="production simulation")
                     validation = {expr: plan["validation"][expr] for expr in expressions}
                     used_fields = {field_id for verdict in validation.values()
@@ -274,13 +280,13 @@ class FieldPlanWorkflow:
                     }
                     runner_variants = [production_runner_variant(proposal, item, dataset_id, number)
                                        for number, item in enumerate(group, start=1)]
-                    result = (self.agent.simulation.execute(
+                    result = (self.simulation.execute(
                         child, prereg, runner_variants, case_key, run_id)
-                        if execution_context is None else self.agent.simulation.execute(
+                        if execution_context is None else self.simulation.execute(
                             child, prereg, runner_variants, case_key, run_id,
                             execution_context=execution_context))
             except Exception as exc:
-                if self.agent.stop_flag and self.agent.stop_flag.exists():
+                if self.stop_flag and self.stop_flag.exists():
                     stopped = True
                     break
                 failure = {"group": index, "batch_dir": str(child), "reason": str(exc)}
@@ -307,8 +313,8 @@ class FieldPlanWorkflow:
                   execution_group=index, alpha_ids=result["alpha_ids"],
                   candidate_status=result["candidate_status"],
                   attribution_status=result.get("attribution_status", "complete"))
-        self.agent.decisions.begin_session(context["research_id"])
-        self.agent.recorder.bind_batch(batch_dir)
+        self.decisions.begin_session(context["research_id"])
+        self.recorder.bind_batch(batch_dir)
         alpha_ids = list(dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"]))
         status = "complete"
         if stopped:
@@ -323,7 +329,7 @@ class FieldPlanWorkflow:
             else "complete" if completed else "pending")
         # Child qualification already ran against the case ledger. Use its current
         # contender status, since a later group can revise an earlier pairwise result.
-        contenders = self.agent.case_evidence.read_case(context["objective"], scope).get("contenders", {})
+        contenders = self.case_evidence.read_case(context["objective"], scope).get("contenders", {})
         candidate_status = ("CANDIDATE" if any(
             contenders.get(alpha_id, {}).get("status") == "CANDIDATE"
             for alpha_id in alpha_ids) else "PENDING_FULL_GATE")

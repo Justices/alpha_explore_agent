@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.case_runner import CaseRunner
 from alpha_research.workflows.regular.contracts import platform_settings
 import json
 from copy import deepcopy
@@ -10,7 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.workflows.regular.agent import ResearchAgent, ResearchError
+from alpha_research.workflows.regular.composition import build_regular_workflow
+from alpha_research.workflows.regular.workflow import RegularWorkflow
+from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.integrations.brain.runtime import PlatformRuntime
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.simulation.matching import SETTING_KEYS
@@ -239,7 +242,7 @@ class FakeGateway:
         raise AssertionError(cmd)
 
 
-class TestResearchAgent(unittest.TestCase):
+class Testbuild_regular_workflow(unittest.TestCase):
     def setUp(self):
         self.tmp_parent = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp_parent.cleanup)
@@ -308,7 +311,7 @@ class TestResearchAgent(unittest.TestCase):
             return result
 
         self.gateway.call = call_with_category
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         adapter = MockWorkflowAdapter(Path(self.tmp.name).parent, self.config,
                                       self.gateway, agent)
@@ -336,9 +339,9 @@ class TestResearchAgent(unittest.TestCase):
         self.assertEqual([name for name, _ in self.gateway.calls].count("simulate_batch"), 1)
 
     def test_run_once_saves_prereg_before_single_platform_batch(self):
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["dataset_id"], "risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(self.model.tasks,
@@ -400,7 +403,7 @@ class TestResearchAgent(unittest.TestCase):
             "selection": "A1",
             "selection_reason": "Test smoothing of the measured lending signal to reduce turnover.",
         }
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         original_call = self.gateway.call
         submitted = []
         actual_posts = []
@@ -453,7 +456,7 @@ class TestResearchAgent(unittest.TestCase):
         review_module = "alpha_research.workflows.regular.dataset_review"
         with (
             patch.object(self.gateway, "call", side_effect=call),
-            patch.object(agent, "_execute_production", side_effect=execute),
+            patch.object(agent.simulation, "execute", side_effect=execute),
             patch(f"{review_module}.run_optimization", side_effect=lose_optimization_response) as optimize,
             patch(f"{review_module}.recover_simulation_intent", return_value={
                 "candidate_alpha_id": "OPT1", "candidate_status": "EVIDENCE_PENDING",
@@ -473,7 +476,7 @@ class TestResearchAgent(unittest.TestCase):
                 path.read_text(encoding="utf-8") for path in
                 Path(self.tmp.name).rglob("results.json")])
             parent = Path(result["completed"][0]["batch_dir"])
-            recovered = agent.recover(parent)
+            recovered = agent.resume(parent)
             self.assertEqual(recovered["alpha_ids"], ["A1", "A2", "A3", "A4", "A5"])
             target_failure, = recovered["field_failures"]
             self.assertEqual(target_failure["field_id"], "signal_9")
@@ -514,8 +517,8 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.sharpe_by_alpha["A1"] = 1.0
         self.model.decisions["construct_batch"]["variants"] = [{
             "expression": "rank(" * 8 + "signal_a" + ")" * 8, "reason": "PPA boundary"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("探索 ppa 基本面因子", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("探索 ppa 基本面因子", dataset_id="risk60")
         prereg = json.loads((Path(result["batch_dir"]) / "prereg.json").read_text(encoding="utf-8"))
         self.assertEqual(prereg["research_type"], "PPA")
         self.assertEqual(result["gate"]["A1"]["ppa_eligibility"]["status"], "PASS")
@@ -534,8 +537,8 @@ class TestResearchAgent(unittest.TestCase):
                 details["regular"]["code"] = "rank(signal_b)"
             return details
         self.gateway._details = changed_details
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("探索 PPA", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("探索 PPA", dataset_id="risk60")
         eligibility = result["gate"]["A1"]["ppa_eligibility"]
         self.assertEqual(eligibility["status"], "PENDING")
         self.assertIn("expression_unverified", eligibility["pending"])
@@ -543,9 +546,9 @@ class TestResearchAgent(unittest.TestCase):
     def test_ppa_over_eight_operators_never_reaches_simulation(self):
         self.model.decisions["construct_batch"]["variants"] = [{
             "expression": "rank(" * 9 + "signal_a" + ")" * 9, "reason": "too many operators"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "E_OPERATOR_COUNT"):
-            agent.run_once("探索 PPA", dataset_id="risk60")
+            agent.execute("探索 PPA", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_regular_objective_can_simulate_more_than_eight_operators(self):
@@ -553,8 +556,8 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.model.decisions["construct_batch"]["variants"] = [{
             "expression": "rank(" * 9 + "signal_a" + ")" * 9, "reason": "regular expression"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("探索基本面因子", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("探索基本面因子", dataset_id="risk60")
         self.assertEqual(result["gate"]["A1"]["status"], "CANDIDATE")
         self.assertNotIn("ppa_eligibility", result["gate"]["A1"])
 
@@ -562,8 +565,8 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.single_ids = ["A1"]
         self.model.decisions["construct_batch"]["variants"] = [{
             "expression": "rank(signal_a)", "reason": "PPA baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        summary = agent.run_case("探索 PPA", max_batches=1, dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        summary = CaseRunner(batches=agent, decisions=agent.decisions, campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case("探索 PPA", max_batches=1, dataset_id="risk60")
         self.assertIn("A1", summary.get("ppa_eligibility", {}))
         self.assertEqual(summary["ppa_eligibility"]["A1"]["status"], "PASS")
 
@@ -579,14 +582,14 @@ class TestResearchAgent(unittest.TestCase):
                     {"expression": f"rank({field})", "reason": "independent field"}]
             return original_decide(task, context)
         self.model.complete_json = decide
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        original_run = agent.run_once
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        original_run = agent.execute
         def run_and_change(*args, **kwargs):
             result = original_run(*args, **kwargs)
             self.gateway.sharpe_by_alpha["A1"] = 0.99
             return result
-        agent.run_once = run_and_change
-        summary = agent.run_case("探索 PPA", max_batches=2, dataset_id="risk60")
+        agent.execute = run_and_change
+        summary = CaseRunner(batches=agent, decisions=agent.decisions, campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case("探索 PPA", max_batches=2, dataset_id="risk60")
         self.assertEqual(summary["ppa_eligibility"]["A1"]["status"], "FAIL")
         self.assertIn("sharpe", summary["ppa_eligibility"]["A1"]["failures"])
 
@@ -596,22 +599,22 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.single_ids = ["A1"]
         self.model.decisions["construct_batch"]["variants"] = [{
             "expression": "rank(" * 8 + "signal_a" + ")" * 8, "reason": "PPA boundary"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
-            agent.run_once("探索 PPA", dataset_id="risk60")
+            agent.execute("探索 PPA", dataset_id="risk60")
         batch = agent.batches.find_unfinished()
         stop_flag.unlink()
-        result = agent.recover(batch)
+        result = agent.resume(batch)
         self.assertEqual(result["gate"]["A1"]["ppa_eligibility"]["status"], "PASS")
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1)
 
     def test_fixed_dataset_detail_must_match_exact_live_scope(self):
         self.gateway.dataset_detail_scope_mismatch = True
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "Dataset.*exact scope"):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         calls = [name for name, _ in self.gateway.calls]
         self.assertIn("get_dataset_details", calls)
         self.assertNotIn("get_datafields", calls)
@@ -654,7 +657,7 @@ class TestResearchAgent(unittest.TestCase):
         self.model.decisions["select_scope"].update({
             "decay": 3, "truncation": 0.08, "pasteurization": "ON",
             "reason": "slow fundamental changes merit modest decay and broad weights"})
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         scope = agent.scope_resolver.resolve("fundamental forecast")
         self.assertEqual((scope["decay"], scope["truncation"],
@@ -670,7 +673,7 @@ class TestResearchAgent(unittest.TestCase):
             "unit_handling": "VERIFY", "nan_handling": "OFF",
             "test_period": "P0Y0M", "max_trade": "OFF",
         })
-        agent = ResearchAgent(self.gateway, self.model, config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, config, Path(self.tmp.name))
         scope = agent.scope_resolver.resolve("fundamental forecast", scope_override={
             "region": "GLB", "delay": 1, "universe": "TOP3000",
         })
@@ -689,30 +692,30 @@ class TestResearchAgent(unittest.TestCase):
     def test_missing_new_scope_settings_fail_before_dataset_access(self):
         self.config["scope"]["unit_handling"] = None
         self.config["scope"]["max_trade"] = None
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "missing effective scope settings: unit_handling, max_trade"):
-            agent.run_once("fundamental forecast", dataset_id="risk60")
+            agent.execute("fundamental forecast", dataset_id="risk60")
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_out_of_range_model_setting_blocks_dataset_access(self):
         self.config["scope"]["truncation"] = None
         self.model.decisions["select_scope"]["truncation"] = 1.2
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "truncation.*out of range"):
-            agent.run_once("fundamental forecast", dataset_id="risk60")
+            agent.execute("fundamental forecast", dataset_id="risk60")
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
 
     def test_test_period_is_checked_against_live_schema(self):
         self.config["scope"]["test_period"] = "P7Y0M0D"
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "test_period.*live"):
-            agent.run_once("fundamental forecast", dataset_id="risk60")
+            agent.execute("fundamental forecast", dataset_id="risk60")
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
 
     def test_test_period_records_live_schema_evidence(self):
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         scope = agent.scope_resolver.resolve("fundamental forecast")
         self.assertEqual(scope["test_period"], "P0Y0M")
         self.assertEqual(scope["_test_period_evidence"]["minValue"], "P0Y0M0D")
@@ -720,26 +723,26 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_invalid_expression_blocks_simulation(self):
         self.model.decisions["construct_batch"]["variants"][0]["expression"] = "rank(unknown_field)"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_field_without_dataset_identity_is_not_admitted(self):
         self.gateway.omit_field_dataset = True
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_field_without_definition_is_not_admitted(self):
         self.gateway.omit_field_description = True
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_probe_simulation_precedes_alpha_and_keeps_diagnostic_settings(self):
@@ -754,9 +757,9 @@ class TestResearchAgent(unittest.TestCase):
              "economic_relevance": "zero fill may distort ranking",
              "expected": "mostly nonzero", "failure_criterion": "mostly zero"},
         ]}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         sims = [params for name, params in self.gateway.calls
                 if name == "simulate_batch"]
         self.assertEqual(len(sims), 2)
@@ -779,42 +782,42 @@ class TestResearchAgent(unittest.TestCase):
                         "question": "nominal coverage", "measures": ["nominal_coverage"],
                         "economic_relevance": "stock pool", "expected": "broad",
                         "failure_criterion": "narrow"}]}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_missing_region_blocks_before_platform_access(self):
         self.config["scope"]["region"] = None
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(self.gateway.calls, [])
 
     def test_invalid_gate_threshold_is_blocked_before_platform_calls(self):
         self.config["gate"]["prod_corr_max"] = 1.01
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(self.gateway.calls, [])
 
     def test_per_batch_auth_mode_cannot_silently_run(self):
         self.config["auth"]["mode"] = "per_batch"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(self.gateway.calls, [])
 
     def test_lost_response_without_runner_provenance_remains_unresolved(self):
         self.gateway.fail_simulation = True
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(RuntimeError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("prereg.json")).parent
         intent = json.loads((batch / "simulation_intent.json").read_text(encoding="utf-8"))
         self.assertEqual(intent["status"], "SUBMITTING")
@@ -834,7 +837,7 @@ class TestResearchAgent(unittest.TestCase):
              "settings": platform_settings},
         ]
         with self.assertRaisesRegex(ResearchError, "provenance"):
-            agent.recover(batch)
+            agent.resume(batch)
         recovery = json.loads((batch / "recovery.json").read_text(encoding="utf-8"))
         self.assertEqual(recovery["status"], "UNRESOLVED_PROVENANCE")
         self.assertFalse((batch / "results.json").exists())
@@ -843,9 +846,9 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_ra_failure_never_reaches_correlation(self):
         self.gateway.ra_result = "FAIL"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertNotIn("check_local_self_correlation", [name for name, _ in self.gateway.calls])
         self.assertNotIn("get_submission_check", [name for name, _ in self.gateway.calls])
@@ -859,8 +862,8 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.local_self_by_alpha["A1"] = {
             "status": "fail", "value": 0.9, "complete": True,
             "comparison_count": 1, "window_years": 4, "limit": 0.7}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertIn("local_self_correlation", result["gate"]["A1"]["failures"])
         self.assertEqual(result["gate"]["A1"]["status"], "CORR_REJECTED")
@@ -872,8 +875,8 @@ class TestResearchAgent(unittest.TestCase):
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
         self.gateway.local_self_by_alpha["A1"] = {"status": "pending", "value": None,
                                                   "complete": False, "limit": 0.7}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertIn("local_self_correlation_unavailable", result["gate"]["A1"]["pending"])
         self.assertNotEqual(result["gate"]["A1"]["status"], "CANDIDATE")
@@ -883,8 +886,8 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.local_self_by_alpha["A2"] = {
             "status": "fail", "value": 0.9, "complete": True,
             "comparison_count": 1, "window_years": 4, "limit": 0.7}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         platform_calls = [params for name, params in self.gateway.calls if name == "check_correlation"]
         self.assertEqual([row["alpha_id"] for row in platform_calls], ["A1"])
         self.assertNotIn("A2", platform_calls[0]["contender_ids"])
@@ -899,9 +902,9 @@ class TestResearchAgent(unittest.TestCase):
                   "checks": [{"name": "LOW_SHARPE", "result": "FAIL"}]}}
         self.gateway.local_self_by_alpha["A1"] = {
             "status": "pending", "ra_state": "fail", "ra_details": latest, "limit": 0.7}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
 
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
 
         self.assertIn("ra:LOW_SHARPE", result["gate"]["A1"]["failures"])
         calls = [params for name, params in self.gateway.calls
@@ -920,18 +923,18 @@ class TestResearchAgent(unittest.TestCase):
             "status": "pass", "value": 0.3, "complete": True,
             "comparison_count": 1, "window_years": 4, "limit": 0.7,
             "ra_state": "pending", "ra_details": latest}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
 
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
 
         self.assertNotIn("check_correlation", [name for name, _ in self.gateway.calls])
         self.assertIn("ra_pending:LOW_SHARPE", result["gate"]["A1"]["pending"])
         self.assertNotEqual(result["gate"]["A1"]["status"], "CANDIDATE")
 
     def test_zero_ra_failures_record_raw_correlation_evidence(self):
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(sum(name == "check_correlation"
                              for name, _ in self.gateway.calls), 2)
         self.assertEqual(result["gate"]["A1"]["correlations"]["prod"], 0.5)
@@ -939,9 +942,9 @@ class TestResearchAgent(unittest.TestCase):
     def test_ra_eligible_alpha_remains_in_pairwise_pool_despite_metric_failure(self):
         self.gateway.full_details = True
         self.gateway.sharpe_by_alpha["A2"] = 1.0
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
 
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
 
         self.assertIn("sharpe", result["gate"]["A2"]["failures"])
         calls = {params["alpha_id"]: params for name, params in self.gateway.calls
@@ -952,26 +955,26 @@ class TestResearchAgent(unittest.TestCase):
     def test_stop_flag_blocks_new_simulation(self):
         stop_flag = Path(self.tmp.name) / "stop.flag"
         stop_flag.write_text("stop\n", encoding="utf-8")
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_stopped_before_gateway_can_resume_locked_production_batch(self):
         stop_flag = Path(self.tmp.name) / "stop.flag"
         stop_flag.write_text("stop\n", encoding="utf-8")
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = agent.batches.find_unfinished()
         intent = json.loads((batch / "simulation_intent.json").read_text(encoding="utf-8"))
         self.assertEqual(intent["status"], "STOPPED_BEFORE_SUBMISSION")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
         stop_flag.unlink()
-        recovered = agent.recover(batch)
+        recovered = agent.resume(batch)
 
         self.assertEqual(recovered["alpha_ids"], ["A1", "A2"])
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1)
@@ -998,9 +1001,9 @@ class TestResearchAgent(unittest.TestCase):
                            for key in ("refresh_rate", "scale_units", "typical_level", "distribution")}}]
         stop_flag = Path(self.tmp.name) / "stop.flag"
         stop_flag.write_text("stop\n", encoding="utf-8")
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name), stop_flag=stop_flag)
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name), stop_flag=stop_flag)
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = agent.batches.find_unfinished()
         intent_path = batch / "probe_1_intent.json"
         self.assertEqual(json.loads(intent_path.read_text(encoding="utf-8"))["status"],
@@ -1008,7 +1011,7 @@ class TestResearchAgent(unittest.TestCase):
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
         stop_flag.unlink()
-        result = agent.recover(batch)
+        result = agent.resume(batch)
 
         self.assertEqual(result["alpha_ids"], ["A1"])
         self.assertEqual(json.loads(intent_path.read_text(encoding="utf-8"))["status"], "READ_BACK")
@@ -1016,10 +1019,10 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_missing_hypothesis_direction_blocks_alpha_batch(self):
         del self.model.decisions["construct_batch"]["expected_sign"]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_catalog_coverage_allows_construction_without_optional_evidence_or_probes(self):
@@ -1030,16 +1033,16 @@ class TestResearchAgent(unittest.TestCase):
                                    "signal_b": "coverage for the comparison signal"},
         })
         self.model.decisions["construct_batch"].pop("field_report")
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1)
 
     def test_construct_batch_uses_screened_fields_without_requiring_a_field_report(self):
         self.model.decisions["construct_batch"]["field_report"] = {"signal_a": {"nominal_coverage": 0.9}}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("use screened fields", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("use screened fields", dataset_id="risk60")
         self.assertEqual(self.model.tasks.count("construct_batch"), 1)
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1)
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
@@ -1055,10 +1058,10 @@ class TestResearchAgent(unittest.TestCase):
                         "measures": ["usable_observations"],
                         "economic_relevance": "slow signal", "expected": "stable",
                         "failure_criterion": "unknown"}]}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "outside the screened pool"):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         evidence = next(Path(self.tmp.name).rglob("probe_evidence.json"))
         probe = json.loads(evidence.read_text(encoding="utf-8"))["observations"][0]
         self.assertFalse(probe.get("observations"))
@@ -1092,11 +1095,11 @@ class TestResearchAgent(unittest.TestCase):
                            for key in ("refresh_rate", "scale_units",
                                        "typical_level", "distribution")}
         }]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         self.model.fail_task_once = "construct_batch"
         with self.assertRaisesRegex(RuntimeError, "model response lost"):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = agent.batches.find_unfinished()
         plan_path = batch / "probe_plan.json"
         saved_plan = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -1109,7 +1112,7 @@ class TestResearchAgent(unittest.TestCase):
         raw_path.unlink()
         self.assertEqual(agent.batches.find_unfinished(objective="slow lending signal"), batch)
         raw_path.write_bytes(saved_raw)
-        result = agent.recover(batch, completed_probes_only=True)
+        result = agent.resume(batch, completed_probes_only=True)
         self.assertEqual(result["alpha_ids"], ["A1"])
         simulations = [args["label"] for command, args in self.gateway.calls
                        if command == "simulate_batch"]
@@ -1117,15 +1120,15 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_missing_universe_is_selected_from_live_options(self):
         self.config["scope"]["universe"] = None
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["dataset_id"], "risk60")
         self.assertIn("select_scope", self.model.tasks)
 
     def test_model_receives_only_regular_scope_operators(self):
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         names = {row["name"] for row in self.model.contexts["construct_batch"]["operator_catalog"]}
         self.assertIn("rank", names)
         self.assertNotIn("combo_a", names)
@@ -1133,26 +1136,26 @@ class TestResearchAgent(unittest.TestCase):
     def test_invalid_scope_choice_blocks_before_dataset_request(self):
         self.config["scope"]["universe"] = None
         self.model.decisions["select_scope"]["universe"] = "MADE_UP"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
 
     def test_autonomous_dataset_choice_requires_saved_reason(self):
         self.model.decisions["select_dataset"] = {"dataset_id": "risk60"}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal")
+            agent.execute("slow lending signal")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_autonomous_dataset_choice_reason_is_in_preregistration(self):
         self.model.decisions["select_dataset"] = {
             "dataset_id": "risk60", "reason": "slow coverage relates to lender risk"}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        agent.run_once("slow lending signal")
+        agent.execute("slow lending signal")
         prereg = json.loads(next(Path(self.tmp.name).rglob("prereg.json")).read_text(
             encoding="utf-8"))
         self.assertEqual(prereg["dataset_selection"]["mode"], "autonomous")
@@ -1160,12 +1163,12 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_configured_dataset_is_kept_exact(self):
         self.config["scope"]["dataset_id"] = "risk60"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="other")
+            agent.execute("slow lending signal", dataset_id="other")
         self.assertNotIn("get_datasets", [name for name, _ in self.gateway.calls])
-        result = agent.run_once("slow lending signal")
+        result = agent.execute("slow lending signal")
         self.assertEqual(result["dataset_id"], "risk60")
         self.assertNotIn("select_dataset", self.model.tasks)
 
@@ -1182,10 +1185,10 @@ class TestResearchAgent(unittest.TestCase):
                  "economic_relevance": "stock pool", "expected": "broad",
                  "failure_criterion": "narrow"},
             ]}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(RuntimeError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("probe_1_intent.json")).parent
         intent = json.loads((batch / "probe_1_intent.json").read_text(encoding="utf-8"))
         self.gateway.recent_alphas = [
@@ -1195,7 +1198,7 @@ class TestResearchAgent(unittest.TestCase):
              "settings": intent["settings"]},
         ]
         with self.assertRaisesRegex(ResearchError, "provenance"):
-            agent.recover(batch)
+            agent.resume(batch)
         recovery = json.loads((batch / "probe_1_recovery.json").read_text(encoding="utf-8"))
         self.assertEqual(recovery["status"], "UNRESOLVED_PROVENANCE")
         self.assertNotIn("construct_batch", self.model.tasks)
@@ -1204,32 +1207,32 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_recover_before_probe_plan_without_abandoning_batch(self):
         self.model.fail_task_once = "plan_probes"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(RuntimeError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
-        result = agent.recover(batch)
+        result = agent.resume(batch)
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(sum(name == "simulate_batch"
                              for name, _ in self.gateway.calls), 1)
 
     def test_model_failure_keeps_draft_recoverable_and_allows_unrelated_research(self):
         self.model.fail_task_once = "plan_probes"
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         with self.assertRaises(RuntimeError):
-            agent.run_once("first research", dataset_id="risk60")
+            agent.execute("first research", dataset_id="risk60")
         draft = agent.batches.find_unfinished()
         self.assertIsNotNone(draft)
-        result = agent.run_once("second research", dataset_id="risk60")
+        result = agent.execute("second research", dataset_id="risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(agent.batches.find_unfinished(), draft)
         self.assertFalse((draft / "void.json").exists())
 
     def test_run_case_continues_after_failed_batch_and_counts_only_completed_batches(self):
         self.model.fail_task_once = "plan_probes"
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        summary = agent.run_case("bounded research", max_batches=2, dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        summary = CaseRunner(batches=agent, decisions=agent.decisions, campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case("bounded research", max_batches=2, dataset_id="risk60")
         self.assertEqual(summary["status"], "PARTIAL")
         self.assertEqual(summary["batches_completed"], 1)
         self.assertEqual(summary["failures"][0]["attempt"], 1)
@@ -1237,16 +1240,16 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_recover_after_simulation_response_uses_saved_children(self):
         self.model.fail_task_once = "attribute_results"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        pending = agent.run_once("slow lending signal", dataset_id="risk60")
+        pending = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(pending["alpha_ids"], ["A1", "A2"])
         self.assertEqual(pending["attribution_status"], "unresolved")
         batch = Path(pending["batch_dir"])
         intent = json.loads((batch / "simulation_intent.json").read_text(encoding="utf-8"))
         self.assertEqual(intent["status"], "READ_BACK")
         calls_before_recovery = len(self.gateway.calls)
-        result = agent.recover(batch)
+        result = agent.resume(batch)
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(result["attribution_status"], "complete")
         evidence = self.model.contexts["attribute_results"]
@@ -1259,11 +1262,11 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_attribution_retries_only_the_unfinished_group(self):
         batch = Path(self.tmp.name)
-        agent = ResearchAgent(self.gateway, self.model, self.config, batch)
+        agent = build_regular_workflow(self.gateway, self.model, self.config, batch)
         prereg = {"objective": "lending signal", "dataset_id": "risk60", "scope": {}}
         evidence = [{"alpha_id": f"A{i}"} for i in range(1, 9)]
         result = {"alpha_ids": [row["alpha_id"] for row in evidence]}
-        with patch.object(agent, "_decide", side_effect=[
+        with patch.object(agent.decisions, "decide", side_effect=[
                 RuntimeError("AGY timed out"), {"summary": "second group"},
                 {"summary": "first group"}]) as decide:
             agent.attribution.attribute_groups(batch, prereg, result, evidence)
@@ -1280,14 +1283,14 @@ class TestResearchAgent(unittest.TestCase):
     def test_invalid_core_field_plan_does_not_block_the_next_research(self):
         valid_plan = self.model.decisions["plan_probes"]
         self.model.decisions["plan_probes"] = {"probes": []}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
         with self.assertRaisesRegex(ResearchError, "probe plan must choose live core fields"):
-            agent.run_once("first research", dataset_id="risk60")
+            agent.execute("first research", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
         self.assertTrue((batch / "void.json").is_file())
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
         self.model.decisions["plan_probes"] = valid_plan
-        result = agent.run_once("second research", dataset_id="risk60")
+        result = agent.execute("second research", dataset_id="risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
 
     def test_model_cannot_override_system_owned_required_field_dimensions(self):
@@ -1302,8 +1305,8 @@ class TestResearchAgent(unittest.TestCase):
             },
             "requirement_reason": {"signal_a": "model rationale", "signal_b": "model rationale"},
         }
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("diagnostic contract", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("diagnostic contract", dataset_id="risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1)
         batch = Path(result["batch_dir"])
@@ -1321,8 +1324,8 @@ class TestResearchAgent(unittest.TestCase):
             "core_fields": ["signal_a", "signal_b"],
             "probes": [{"field_id": "signal_a", "expression": "invalid("}],
         }
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once(
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute(
             "regular one-post pilot", dataset_id="risk60",
             allow_diagnostic_simulations=False)
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
@@ -1346,9 +1349,9 @@ class TestResearchAgent(unittest.TestCase):
         plan = {"core_fields": ["signal_a", "signal_b"], "probes": [probe]}
         corrected = {**plan, "probes": [{**probe, "expression": "signal_a != 0 ? 1 : 0"}]}
         self.model.decisions["plan_probes"] = [plan, corrected]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        with patch("alpha_research.workflows.regular.agent.execution.once.write_progress") as progress:
-            result = agent.run_once("diagnostic expression correction", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        with patch("alpha_research.workflows.regular.workflow.write_progress") as progress:
+            result = agent.execute("diagnostic expression correction", dataset_id="risk60")
         feedback = self.model.contexts["plan_probes"]["validation_feedback"]
         self.assertEqual(feedback, {"probe_number": 1, "error_codes": ["E_FIELD_DIFF_RATIO"]})
         self.assertEqual(self.model.tasks.count("plan_probes"), 2)
@@ -1359,24 +1362,24 @@ class TestResearchAgent(unittest.TestCase):
 
     def test_invalid_draft_can_be_voided_without_erasing_evidence(self):
         self.model.decisions["construct_batch"]["variants"][0]["expression"] = "bad_field"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("batch_context.json")).parent
         agent.batches.void_batch(batch, "invalid model proposal")
         self.assertTrue((batch / "batch_context.json").exists())
         self.assertTrue((batch / "void.json").exists())
         self.model.decisions["construct_batch"]["variants"][0]["expression"] = "rank(signal_a)"
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["alpha_ids"], ["A1", "A2"])
 
     def test_submitted_batch_cannot_be_voided_without_reconciliation(self):
         self.gateway.fail_simulation = True
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(RuntimeError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("simulation_intent.json")).parent
         with self.assertRaises(ResearchError):
             agent.batches.void_batch(batch, "try to skip")
@@ -1391,10 +1394,10 @@ class TestResearchAgent(unittest.TestCase):
                         "economic_relevance": "stock pool", "expected": "broad",
                         "failure_criterion": "narrow"}]}
         self.model.decisions["construct_batch"]["variants"][0]["expression"] = "bad_field"
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         batch = next(Path(self.tmp.name).rglob("probe_1_intent.json")).parent
         agent.batches.void_batch(batch, "invalid alpha draft")
         self.assertTrue((batch / "void.json").exists())
@@ -1404,9 +1407,9 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["gate"]["A1"]["status"], "CANDIDATE")
         self.assertEqual(result["candidate_status"], "CANDIDATE")
         self.assertIn("review_candidate", self.model.tasks)
@@ -1419,9 +1422,9 @@ class TestResearchAgent(unittest.TestCase):
         self.model.decisions["review_candidate"] = {
             "verdict": "ROBUSTNESS_REVIEW", "reason": "unstable annual return",
             "evidence_refs": ["readback"]}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["gate"]["A1"]["status"], "ROBUSTNESS_REVIEW")
         self.assertEqual(result["candidate_status"], "PENDING_FULL_GATE")
 
@@ -1432,13 +1435,13 @@ class TestResearchAgent(unittest.TestCase):
             "A1": [["OTHER", 0.3]], "A2": [["A1", 0.45]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        first = agent.run_once("slow lending signal", dataset_id="risk60")
+        first = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent field control"}]
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(second["gate"]["A2"]["status"], "PAIRWISE_CONFLICT")
         case = next((Path(self.tmp.name) / "cases").glob("*.json"))
         state = json.loads(case.read_text(encoding="utf-8"))
@@ -1452,13 +1455,13 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.45]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         self.gateway.ra_by_alpha["A1"] = "FAIL"
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         latest = [params for name, params in self.gateway.calls
                   if name == "check_correlation" and params["alpha_id"] == "A2"][-1]
@@ -1476,14 +1479,14 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        first = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        first = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.gateway.sharpe_by_alpha["A1"] = 1.0
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         old = case["contenders"]["A1"]
@@ -1498,13 +1501,13 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        self.assertEqual(agent.run_once("slow lending signal", dataset_id="risk60")["gate"]["A1"]["status"], "CANDIDATE")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        self.assertEqual(agent.execute("slow lending signal", dataset_id="risk60")["gate"]["A1"]["status"], "CANDIDATE")
         self.gateway.prod_by_alpha["A1"] = 0.85
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
@@ -1518,14 +1521,14 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         self.gateway.sharpe_by_alpha["A1"] = 1.0
         self.gateway.correlation_unavailable.add("A1")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         evidence = json.loads((Path(second["batch_dir"]) / "retained_candidate_audits.json")
                               .read_text(encoding="utf-8"))["A1"]
@@ -1539,12 +1542,12 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        self.assertEqual(agent.run_once("slow lending signal", dataset_id="risk60")["gate"]["A1"]["status"], "CANDIDATE")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        self.assertEqual(agent.execute("slow lending signal", dataset_id="risk60")["gate"]["A1"]["status"], "CANDIDATE")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
@@ -1560,14 +1563,14 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        first = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        first = agent.execute("slow lending signal", dataset_id="risk60")
         prior_prereg = Path(first["batch_dir"]) / "prereg.json"
         prior_prereg.write_text(prior_prereg.read_text(encoding="utf-8") + " ", encoding="utf-8")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "PENDING_FULL_AUDIT")
@@ -1582,23 +1585,23 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        first = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        first = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
-        original = agent._refresh_retained_contenders
+        original = agent.simulation.completion.qualification.retained_candidates.refresh_retained
         def interrupted(*args, **kwargs):
             raise RuntimeError("reaudit interrupted")
-        agent._refresh_retained_contenders = interrupted
+        agent.simulation.completion.qualification.retained_candidates.refresh_retained = interrupted
 
         with self.assertRaisesRegex(RuntimeError, "reaudit interrupted"):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
 
         case = json.loads(Path(first["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
-        agent._refresh_retained_contenders = original
-        recovered = agent.recover(agent.batches.find_unfinished())
+        agent.simulation.completion.qualification.retained_candidates.refresh_retained = original
+        recovered = agent.resume(agent.batches.find_unfinished())
         case = json.loads(Path(recovered["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
         self.assertEqual(sum(name == "simulate_batch" for name, _ in self.gateway.calls), 2)
@@ -1606,8 +1609,8 @@ class TestResearchAgent(unittest.TestCase):
     def test_retained_pairwise_conflict_demotes_both_old_candidates(self):
         self.gateway.full_details = True
         self.gateway.correlation_by_alpha = {"A1": [["A2", 0.2]], "A2": [["A1", 0.2]]}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        first = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        first = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
         self.assertEqual(first["gate"]["A2"]["status"], "CANDIDATE")
         self.gateway.single_ids = ["A3"]
@@ -1617,7 +1620,7 @@ class TestResearchAgent(unittest.TestCase):
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(ts_mean(signal_a, 5))", "reason": "slow horizon control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
@@ -1628,13 +1631,13 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         self.gateway.unavailable_details.add("A1")
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         self.assertNotEqual(second["gate"]["A2"]["status"], "CANDIDATE")
         self.assertIn("retained_contender_unverified:A1", second["gate"]["A2"]["pending"])
@@ -1646,13 +1649,13 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         self.gateway.settings_by_alpha["A1"] = {"universe": "OTHER"}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         calls = [params for name, params in self.gateway.calls
                  if name == "check_correlation" and params["alpha_id"] == "A2"]
@@ -1668,15 +1671,15 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         self.gateway.local_self_by_alpha["A1"] = {
             "status": "fail", "value": 0.9, "complete": True,
             "comparison_count": 1, "window_years": 4, "limit": 0.7}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent.execute("slow lending signal", dataset_id="risk60")
 
         latest = [params for name, params in self.gateway.calls
                   if name == "check_correlation" and params["alpha_id"] == "A2"][-1]
@@ -1691,8 +1694,8 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "level baseline"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        agent.execute("slow lending signal", dataset_id="risk60")
         latest = self.gateway._details("A1")
         latest["is"]["checks"][0]["result"] = "FAIL"
         self.gateway.local_self_by_alpha["A1"] = {
@@ -1700,7 +1703,7 @@ class TestResearchAgent(unittest.TestCase):
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}]
 
-        second = agent.run_once("slow lending signal", dataset_id="risk60")
+        second = agent.execute("slow lending signal", dataset_id="risk60")
 
         calls = [params for name, params in self.gateway.calls
                  if name == "check_correlation" and params["alpha_id"] == "A2"]
@@ -1713,14 +1716,14 @@ class TestResearchAgent(unittest.TestCase):
     def test_existing_pairwise_conflict_is_not_erased_by_a_later_ra_failure(self):
         self.gateway.full_details = True
         self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.45]]}
-        agent = ResearchAgent(self.gateway, self.model, self.config, Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, Path(self.tmp.name))
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         case_path = next((Path(self.tmp.name) / "cases").glob("*.json"))
         case = json.loads(case_path.read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
         self.gateway.ra_by_alpha["A1"] = "FAIL"
 
-        agent.retained_candidates.refresh_retained(case["contenders"], [], case["scope"], 0.7,
+        agent.simulation.completion.qualification.retained_candidates.refresh_retained(case["contenders"], [], case["scope"], 0.7,
                                            Path(result["batch_dir"]))
 
         self.assertTrue(case["contenders"]["A1"]["ra_rejected"])
@@ -1730,27 +1733,27 @@ class TestResearchAgent(unittest.TestCase):
         self.gateway.full_details = True
         self.gateway.correlation_by_alpha = {
             "A1": [["OTHER", 0.3]], "A2": [["A1", 0.45]]}
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        result = agent.run_once("slow lending signal", dataset_id="risk60")
+        result = agent.execute("slow lending signal", dataset_id="risk60")
         self.assertEqual(result["gate"]["A1"]["status"], "PAIRWISE_CONFLICT")
         self.assertEqual(result["gate"]["A2"]["status"], "PAIRWISE_CONFLICT")
         self.assertEqual(result["candidate_status"], "PENDING_FULL_GATE")
 
     def test_same_case_does_not_backtest_an_expression_again(self):
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent.execute("slow lending signal", dataset_id="risk60")
         before = sum(name == "simulate_batch" for name, _ in self.gateway.calls)
         with self.assertRaises(ResearchError):
-            agent.run_once("slow lending signal", dataset_id="risk60")
+            agent.execute("slow lending signal", dataset_id="risk60")
         after = sum(name == "simulate_batch" for name, _ in self.gateway.calls)
         self.assertEqual(before, after)
 
     def test_completed_expressions_are_cached_across_objectives_and_restarts(self):
         runs_root = Path(self.tmp.name) / "runs"
-        agent = ResearchAgent(self.gateway, self.model, self.config, runs_root)
-        agent.run_once("slow lending signal", dataset_id="risk60")
+        agent = build_regular_workflow(self.gateway, self.model, self.config, runs_root)
+        agent.execute("slow lending signal", dataset_id="risk60")
         simulation_count = sum(name == "simulate_batch"
                                for name, _ in self.gateway.calls)
         cache = getattr(agent, "backtest_cache", None)
@@ -1759,23 +1762,23 @@ class TestResearchAgent(unittest.TestCase):
         self.assertTrue(cache_path.exists())
 
         # A new process uses the persisted index.
-        restarted = ResearchAgent(self.gateway, self.model, self.config, runs_root)
+        restarted = build_regular_workflow(self.gateway, self.model, self.config, runs_root)
         with self.assertRaisesRegex(ResearchError, "backtest cache hit"):
-            restarted.run_once("different lending objective", dataset_id="risk60")
+            restarted.execute("different lending objective", dataset_id="risk60")
         self.assertEqual(sum(name == "simulate_batch"
                              for name, _ in self.gateway.calls), simulation_count)
 
         # If the index is lost, closed run artifacts rebuild it before a new run.
         cache_path.unlink()
-        rebuilt = ResearchAgent(self.gateway, self.model, self.config, runs_root)
+        rebuilt = build_regular_workflow(self.gateway, self.model, self.config, runs_root)
         with self.assertRaisesRegex(ResearchError, "backtest cache hit"):
-            rebuilt.run_once("third lending objective", dataset_id="risk60")
+            rebuilt.execute("third lending objective", dataset_id="risk60")
         self.assertEqual(sum(name == "simulate_batch"
                              for name, _ in self.gateway.calls), simulation_count)
 
     def test_bloom_maybe_hit_is_cached_and_keys_include_all_settings(self):
         runs_root = Path(self.tmp.name) / "cache-runs"
-        agent = ResearchAgent(self.gateway, self.model, self.config, runs_root)
+        agent = build_regular_workflow(self.gateway, self.model, self.config, runs_root)
         cache = getattr(agent, "backtest_cache", None)
         self.assertIsNotNone(cache)
         scope = {key: self.config["scope"][key]
@@ -1801,9 +1804,9 @@ class TestResearchAgent(unittest.TestCase):
                                "reason": "field B level"}]
         self.model.decisions["construct_batch"] = [
             first, deepcopy(first), second, deepcopy(second)]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        summary = agent.run_case("slow lending signal", max_batches=2,
+        summary = CaseRunner(batches=agent, decisions=agent.decisions, campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case("slow lending signal", max_batches=2,
                                  dataset_id="risk60")
         self.assertEqual(summary["status"], "BATCH_LIMIT_REACHED")
         self.assertEqual(summary["batches_completed"], 2)
@@ -1820,9 +1823,9 @@ class TestResearchAgent(unittest.TestCase):
         second["variants"] = [{"expression": "rank(signal_b)", "reason": "second"}]
         self.model.decisions["construct_batch"] = [
             first, deepcopy(first), second, deepcopy(second)]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        agent.run_case("slow lending signal", max_batches=2, dataset_id="risk60")
+        CaseRunner(batches=agent, decisions=agent.decisions, campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case("slow lending signal", max_batches=2, dataset_id="risk60")
         self.assertEqual(self.model.tasks.count("select_scope"), 1)
 
     def test_case_stops_at_three_candidate_datasets(self):
@@ -1834,13 +1837,13 @@ class TestResearchAgent(unittest.TestCase):
             "A3": [["OLD1", 0.2], ["OLD2", 0.3]]}
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_a)", "reason": "third dataset mechanism"}]
-        agent = ResearchAgent(self.gateway, self.model, self.config,
+        agent = build_regular_workflow(self.gateway, self.model, self.config,
                               Path(self.tmp.name))
-        first = agent.run_once("slow lending signal", dataset_id="other1")
+        first = agent.execute("slow lending signal", dataset_id="other1")
         self.assertEqual(first["gate"]["OLD1"]["status"], "CANDIDATE")
-        second = agent.run_once("slow lending signal", dataset_id="other2")
+        second = agent.execute("slow lending signal", dataset_id="other2")
         self.assertEqual(second["gate"]["OLD2"]["status"], "CANDIDATE")
-        summary = agent.run_case("slow lending signal", max_batches=5,
+        summary = CaseRunner(batches=agent, decisions=agent.decisions, campaigns=agent.preparation.campaigns, stop_flag=agent.stop_flag).run_case("slow lending signal", max_batches=5,
                                  dataset_id="risk60")
         self.assertEqual(summary["status"], "TARGET_REACHED")
         self.assertEqual(summary["batches_completed"], 1)

@@ -1,10 +1,9 @@
 """Durable Campaign state, checkpoints and iteration ledger synchronization."""
-import json
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from alpha_research.workflows.iteration import IterationLedger, _hash as _iteration_hash
+from alpha_research.workflows.iteration import _hash as _iteration_hash
 from alpha_research.state.store import (
-    atomic_write_json, has_only_completed_probes, is_pre_submission_draft, read_json,
+    atomic_write_json, read_json,
 )
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.progress import write_progress

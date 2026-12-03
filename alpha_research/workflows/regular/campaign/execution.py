@@ -135,7 +135,7 @@ def run_batches(*, resume_batch, scope_options, allow_optimization, agent, attem
                          history[(item["dataset_id"], item["region"], item["delay"], item["universe"])])[:3]
                 if prior:
                     run_kwargs["prior_research"] = prior
-                result = agent.run_once(objective, dataset_id=item["dataset_id"], **run_kwargs)
+                result = agent.execute(objective, dataset_id=item["dataset_id"], **run_kwargs)
             else:
                 saved_execution = any((resume_batch / name).exists() for name in
                                       ("field_research_plan.json", "simulation_intent.json"))
@@ -146,7 +146,7 @@ def run_batches(*, resume_batch, scope_options, allow_optimization, agent, attem
                                  if (resume_campaign_id is not None and execution_context is None
                                      and isinstance(plan, dict) and plan.get("schema_version") == 2)
                                  else {})
-                result = agent.recover(resume_batch, completed_probes_only=(
+                result = agent.resume(resume_batch, completed_probes_only=(
                     not saved_execution and has_only_completed_probes(resume_batch)),
                                        execution_context=execution_context, **resume_kwargs)
                 resume_batch = None

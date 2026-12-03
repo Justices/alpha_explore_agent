@@ -1,0 +1,248 @@
+"""Single-batch Regular Alpha research planning and execution."""
+from alpha_research.workflows.regular.contracts import platform_settings
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+import re
+import json
+from alpha_research.state.store import (
+    atomic_write_json,
+)
+from alpha_research.expressions.validator import regular_operator_names
+from alpha_research.workflows.regular.scope import (
+    category_matches, dataset_category, exact_catalog_scope, regular_delay,
+)
+from alpha_research.progress import write_progress
+from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.field_catalog import (
+    _rows, _field_summaries, _campaign_field_pool,
+)
+from alpha_research.workflows.regular.events import _emit_execution_event
+
+
+
+
+class BatchPreparationService:
+    def __init__(self, *, campaigns, case_evidence, config, decisions, gateway, recorder, runs_root, scope_resolver):
+        self.campaigns = campaigns
+        self.case_evidence = case_evidence
+        self.config = config
+        self.decisions = decisions
+        self.gateway = gateway
+        self.recorder = recorder
+        self.runs_root = runs_root
+        self.scope_resolver = scope_resolver
+
+    def prepare(self, *, diagnosis_id, remedy_id, objective, dataset_id, fixed_scope, scope_options, remedy_reference, expected_category, dataset_scope_proof, field_research, field_pool_path, research_type, prior_research, allow_diagnostic_simulations, execution_context, resume_batch_dir, cached_context, recovered_probe_results):
+        probe_context = None
+        if resume_batch_dir is None:
+            supplied_dataset = (self.config.get("scope") or {}).get("dataset_id")
+            if supplied_dataset and dataset_id and dataset_id != supplied_dataset:
+                raise ResearchError("requested Dataset conflicts with configured scope")
+            requested_dataset = dataset_id
+            dataset_id = supplied_dataset or dataset_id
+            scope = self.scope_resolver.resolve(objective, fixed_scope, options=scope_options)
+            if remedy_reference is not None and any(
+                    scope.get(key) != value for key, value in
+                    remedy_reference["scope"].items() if value is not None):
+                raise ResearchError("remedy must keep the diagnosis Region/Delay/Universe locked")
+            prior_case = self.case_evidence.read_case(objective, scope)
+            case_path = self.case_evidence.case_path(objective, scope)
+            campaign_id = case_path.stem
+            self.gateway.call("validate_simulation_settings",
+                              settings=platform_settings(scope))
+            platform_case_key = campaign_id
+            platform_run_id = self.recorder.session_id
+            self.gateway.call("set_case", case_key=platform_case_key,
+                              run_id=platform_run_id)
+            self.campaigns.update(
+                campaign_id, objective=objective,
+                scope={key: scope[key] for key in ("region", "universe", "delay")},
+                current_dataset=dataset_id, dataset_state="selecting",
+                selection_mode="fixed" if dataset_id else "autonomous",
+                locked=bool(dataset_id), current_batch=None,
+                candidate_ledger_ref=str(case_path),
+                auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
+                status="active")
+            context = {k: scope[k] for k in ("region", "universe", "delay")}
+            detail = None
+            if dataset_scope_proof is None:
+                datasets = _rows(self.gateway.call("get_datasets", instrument_type="EQUITY", **context))
+                available = {row.get("id"): row for row in datasets if isinstance(row, dict)}
+                if dataset_id is None:
+                    selection = self.decisions.decide("select_dataset", {
+                        "objective": objective, "scope": scope, "datasets": datasets,
+                        "prior_batches": prior_case.get("batches", [])})
+                    dataset_id = selection.get("dataset_id")
+                    if not isinstance(selection.get("reason"), str) or not selection["reason"].strip():
+                        raise ResearchError("autonomous Dataset choice needs an economic reason")
+                    dataset_selection = {"mode": "autonomous", "reason": selection["reason"]}
+                else:
+                    dataset_selection = {"mode": "fixed", "reason": (
+                        f"remedy reference {diagnosis_id}/{remedy_id}" if remedy_reference else
+                        "configured Dataset" if supplied_dataset else
+                        "Dataset specified for this run" if requested_dataset else
+                        "fixed Dataset")}
+                if dataset_id not in available:
+                    raise ResearchError(f"Dataset not available in exact scope: {dataset_id}")
+                dataset_row = available[dataset_id]
+                scope_evidence = exact_catalog_scope(dataset_row, scope)
+                source = "exact_catalog"
+                category_value = dataset_row.get("category")
+                description = dataset_row.get("description")
+                if scope_evidence is None or (expected_category is not None
+                                              and dataset_category(category_value) is None):
+                    detail = self.gateway.call("get_dataset_details", dataset_id=dataset_id)
+                    if not isinstance(detail, dict) or detail.get("id") != dataset_id:
+                        raise ResearchError(f"Dataset detail does not confirm exact scope: {dataset_id}")
+                    if dataset_category(detail.get("category")) is not None:
+                        category_value = detail["category"]
+                    description = description or detail.get("description")
+                    if scope_evidence is None:
+                        data = detail.get("data")
+                        if isinstance(data, list):
+                            scope_evidence = next((row for row in data if exact_catalog_scope(row, scope)), None)
+                        source = "dataset_detail"
+                if scope_evidence is None:
+                    raise ResearchError(f"Dataset detail does not confirm exact scope: {dataset_id}")
+                if expected_category is not None and not category_matches(category_value, expected_category):
+                    raise ResearchError(f"Dataset no longer matches the requested Category: {dataset_id}")
+                dataset_selection.update(detail_scope=scope_evidence, scope_evidence_source=source)
+                dataset_selection["description"] = description
+            else:
+                scope_evidence = exact_catalog_scope(dataset_scope_proof.get("detail_scope"), scope)
+                if (not dataset_id or dataset_scope_proof.get("dataset_id") != dataset_id
+                        or dataset_scope_proof.get("requested_category") != expected_category
+                        or scope_evidence is None):
+                    raise ResearchError("Campaign Dataset evidence does not match the effective scope")
+                dataset_selection = {
+                    "mode": "fixed", "reason": "Dataset verified in this Campaign's scope plan",
+                    "detail_scope": scope_evidence,
+                    "scope_evidence_source": dataset_scope_proof["scope_evidence_source"],
+                    "plan_evidence_ref": dataset_scope_proof["plan_evidence_ref"],
+                    "description": dataset_scope_proof.get("dataset_description"),
+                }
+            if field_research:
+                description = dataset_selection.get("description")
+                if detail is None and (not isinstance(description, str) or not description.strip()):
+                    detail = self.gateway.call("get_dataset_details", dataset_id=dataset_id)
+                    if isinstance(detail, dict) and detail.get("id") == dataset_id:
+                        dataset_selection["description"] = detail.get("description")
+            self.campaigns.update(
+                campaign_id, current_dataset=dataset_id, dataset_state="selected",
+                selection_mode=dataset_selection["mode"],
+                locked=dataset_selection["mode"] == "fixed",
+                candidate_ledger_ref=str(case_path), status="active")
+            _emit_execution_event(execution_context, "regular.dataset_scope_verified",
+                                  research_id=self.recorder.research_id,
+                                  dataset_id=dataset_id, scope=scope,
+                                  selection_mode=dataset_selection["mode"],
+                                  category=expected_category)
+            write_progress("正在读取字段和算子目录")
+            fields = _rows(self.gateway.call("get_datafields", instrument_type="EQUITY",
+                                             dataset_id=dataset_id, **context))
+            if field_pool_path is not None:
+                fields = _campaign_field_pool(field_pool_path, fields, dataset_id, scope)
+            else:
+                write_progress(f"本批研究字段目录共 {len(fields)} 条")
+            operator_rows = _rows(self.gateway.call("get_operators", **context))
+            operators = regular_operator_names(operator_rows)
+            operator_catalog = [row for row in operator_rows if isinstance(row, dict)
+                                and row.get("name") in operators
+                                and isinstance(row.get("scope"), list)
+                                and "REGULAR" in row["scope"]]
+            if not operators:
+                raise ResearchError("operator catalog unavailable")
+            for value in (scope["region"], scope["universe"], dataset_id):
+                if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+                    raise ResearchError("unsafe scope or Dataset path component")
+            batch_dir = (self.runs_root / scope["region"] / f"D{scope['delay']}"
+                         / scope["universe"] / dataset_id
+                         / (datetime.now().strftime("%Y%m%d_%H%M%S")
+                            + "_" + uuid4().hex[:8]))
+            batch_dir.mkdir(parents=True)
+            atomic_write_json(batch_dir / "batch_context.json", {
+                "objective": objective, "research_type": research_type,
+                "field_research": field_research,
+                "scope": scope, "dataset_id": dataset_id,
+                "research_id": self.recorder.research_id,
+                "platform_case_key": platform_case_key,
+                "platform_run_id": platform_run_id,
+                "dataset_selection": dataset_selection,
+                "field_pool_ref": str(field_pool_path) if field_pool_path else None,
+                "prior_research": prior_research or [],
+                "fields": fields, "operators": sorted(operators),
+                "operator_catalog": operator_rows,
+                "started_at": datetime.now().astimezone().isoformat()})
+            self.recorder.bind_batch(batch_dir)
+            self.decisions.write_batch_knowledge_packs(batch_dir)
+            _emit_execution_event(execution_context, "regular.batch_context_persisted",
+                                  research_id=self.recorder.research_id,
+                                  dataset_id=dataset_id, batch_ref=str(batch_dir),
+                                  batch_context_ref=str(batch_dir / "batch_context.json"),
+                                  operator_count=len(operators), field_count=len(fields))
+            self.campaigns.update(campaign_id, current_batch=str(batch_dir),
+                                  dataset_state="active", status="active")
+            probe_context = {
+                "objective": objective, "scope": scope, "dataset_id": dataset_id,
+                "fields": _field_summaries(fields), "operators": sorted(operators),
+                "prior_batches": prior_case.get("batches", []),
+                "diagnostic_simulations_allowed": allow_diagnostic_simulations}
+            if field_research:
+                probe_context["screening_only"] = True
+            if prior_research:
+                probe_context["prior_campaign_findings"] = prior_research
+            probe_plan = self.decisions.decide("plan_probes", probe_context, batch_dir=batch_dir)
+            if not isinstance(probe_plan, dict):
+                raise ResearchError("model probe plan must be a JSON object")
+            if type(allow_diagnostic_simulations) is not bool:
+                raise ResearchError("diagnostic Simulation policy must be boolean")
+            if not allow_diagnostic_simulations:
+                proposed_probes = probe_plan.get("probes")
+                suppressed_count = len(proposed_probes) if isinstance(proposed_probes, list) else 0
+                probe_plan = {
+                    **probe_plan,
+                    "probes": [],
+                    "diagnostic_probe_policy": {
+                        "allowed": False,
+                        "suppressed_probe_count": suppressed_count,
+                        "reason": "single_post_local_regular_pilot",
+                    },
+                }
+        else:
+            batch_dir = Path(resume_batch_dir).resolve()
+            if not batch_dir.is_relative_to(self.runs_root.resolve()):
+                raise ResearchError("resume batch path outside research runs")
+            if not isinstance(cached_context, dict) or recovered_probe_results is None:
+                raise ResearchError("recovery context is incomplete")
+            scope = cached_context["scope"]
+            regular_delay(scope["delay"])
+            dataset_id = cached_context["dataset_id"]
+            dataset_selection = cached_context["dataset_selection"]
+            fields = cached_context["fields"]
+            operators = set(cached_context["operators"])
+            operator_catalog = cached_context.get("operator_catalog", [])
+            probe_plan = json.loads((batch_dir / "probe_plan.json").read_text(
+                encoding="utf-8"))
+            prior_case = self.case_evidence.read_case(objective, scope)
+            self.recorder.bind_batch(batch_dir)
+            self.decisions.write_batch_knowledge_packs(batch_dir)
+            campaign_id = self.case_evidence.case_path(objective, scope).stem
+            platform_case_key = cached_context.get("platform_case_key")
+            platform_run_id = cached_context.get("platform_run_id")
+            if (not isinstance(platform_case_key, str) or not platform_case_key
+                    or not isinstance(platform_run_id, str) or not platform_run_id):
+                raise ResearchError("saved batch lacks its local platform case reference")
+            self.gateway.call("set_case", case_key=platform_case_key,
+                              run_id=platform_run_id)
+            self.campaigns.update(
+                campaign_id, objective=objective,
+                scope={key: scope[key] for key in ("region", "universe", "delay")},
+                current_dataset=dataset_id, dataset_state="active",
+                selection_mode=dataset_selection.get("mode"),
+                locked=dataset_selection.get("mode") == "fixed",
+                current_batch=str(batch_dir),
+                candidate_ledger_ref=str(self.case_evidence.case_path(objective, scope)),
+                auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
+                status="active")
+        return scope, dataset_id, dataset_selection, fields, operators, operator_catalog, batch_dir, prior_case, platform_case_key, platform_run_id, probe_plan, probe_context

@@ -8,7 +8,13 @@ from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
 
 
-class ResearchCaseMixin:
+class CaseRunner:
+    def __init__(self, *, batches, decisions, campaigns, stop_flag):
+        self.batches = batches
+        self.decisions = decisions
+        self.campaigns = campaigns
+        self.stop_flag = stop_flag
+
     def run_case(self, objective: str, max_batches: int, dataset_id: str = None, *,
                  diagnosis_id=None, remedy_id=None,
                  allow_remedy_round_overrun=False) -> dict:
@@ -30,7 +36,7 @@ class ResearchCaseMixin:
                 status = "USER_STOPPED"
                 break
             try:
-                result = self.run_once(objective, dataset_id=dataset_id,
+                result = self.batches.execute(objective, dataset_id=dataset_id,
                                        fixed_scope=fixed_scope,
                                        diagnosis_id=diagnosis_id, remedy_id=remedy_id,
                                        allow_remedy_round_overrun=allow_remedy_round_overrun,
@@ -120,4 +126,5 @@ class ResearchCaseMixin:
                 "case_path": str(case_path),
                 **({"failures": failures} if failures else {}),
                 **({"ppa_eligibility": ppa_eligibility} if ppa_eligibility else {})}
+
 

@@ -4,7 +4,6 @@ Only confirms observed metrics and platform RA check states. Research
 hypotheses are explicitly labeled and cannot become Candidate/admission.
 No Gateway, model, correlation, POST/PATCH or re-simulation is invoked.
 """
-import json
 from pathlib import Path
 
 from alpha_research.workflows.regular.canary.service import CanaryError, _canary_path, _read
