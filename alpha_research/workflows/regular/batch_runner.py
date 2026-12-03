@@ -110,6 +110,13 @@ class RegularBatchRunner:
             completed_only=completed_probes_only,
             execution_context=execution_context,
         )
+        if self.stop_flag and self.stop_flag.exists():
+            return {
+                "batch_dir": str(batch),
+                "alpha_ids": [],
+                "candidate_status": {},
+                "field_research_status": "user_stopped",
+            }
         return self.execute(
             saved.context["objective"],
             resume_batch_dir=batch,

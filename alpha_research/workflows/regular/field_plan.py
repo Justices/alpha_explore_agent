@@ -379,15 +379,20 @@ class FieldPlanService:
         completed, failures = [], []
         stopped = False
         for start in range(0, len(plan_variants), 8):
-            if self.stop_flag and self.stop_flag.exists():
-                stopped = True
-                break
             group = plan_variants[start : start + 8]
             index = start // 8 + 1
             suffix = hashlib.sha256(f"{batch_dir.name}:{index}".encode()).hexdigest()[
                 :8
             ]
             child = batch_dir / "execution" / f"{batch_dir.name[:-8]}{suffix}"
+            if self.stop_flag and self.stop_flag.exists():
+                stopped = True
+                intent = read_json(child / "simulation_intent.json")
+                if intent is None or intent.get("status") in {
+                    "PREPARED",
+                    "STOPPED_BEFORE_SUBMISSION",
+                }:
+                    continue
             child_context = {
                 key: context[key]
                 for key in (

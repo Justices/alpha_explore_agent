@@ -1,0 +1,107 @@
+"""Workbench commands share research admission and task lifecycle owners."""
+
+from alpha_research.application.task_configuration import checked_selection
+from workbench.api.requests import plan_arguments, research_arguments
+from workbench.application.actions import research_action
+
+
+class WorkbenchCommands:
+    def __init__(self, workspace):
+        self.workspace = workspace
+
+    def execute(self, path, request, credentials):
+        if not isinstance(request, dict):
+            raise ValueError("请求必须是 JSON 对象")
+        if path == "/api/research":
+            return research_action(self.workspace, request, credentials)
+        if path == "/api/tasks" and request.get("action") == "stop":
+            if set(request) != {"action", "task_id"}:
+                raise ValueError("任务停止参数无效")
+            return 202, self.workspace.request_stop(request["task_id"])
+        if path in {"/api/launch", "/api/plan"}:
+            return self.start(path, request, credentials)
+        application = self.workspace.open(credentials)
+        if path == "/api/catalog/pull":
+            return self.pull_catalog(application, request)
+        if path == "/api/tasks":
+            action = request.get("action")
+            if action == "resume-queue" and set(request) == {"action"}:
+                return 202, application.supervisor.resume_queue()
+            if action == "recover" and set(request) == {
+                "action",
+                "task_id",
+                "workflow",
+                "target",
+            }:
+                return 202, application.resume(
+                    request["task_id"], request["target"], request["workflow"]
+                )
+        raise ValueError("任务操作无效")
+
+    def start(self, path, request, credentials):
+        request = dict(request)
+        operation_id = request.pop("operation_id", None)
+        planning = path == "/api/plan"
+        selection = (
+            None
+            if planning
+            else checked_selection(
+                {key: request.get(key) for key in ("lead", "executor")},
+                self.workspace.arguments,
+                self.workspace.root,
+            )
+        )
+        scope = {
+            key: value
+            for key, value in request.items()
+            if key not in {"lead", "executor"}
+        }
+        workflow, arguments, _ = (
+            plan_arguments(scope) if planning else research_arguments(scope)
+        )
+        application = self.workspace.open(credentials)
+        self.workspace.catalog.validate_request(workflow, scope)
+        slots = (
+            scope.get("simulation_slots", 8)
+            if workflow == "regular" and not planning
+            else 1
+        )
+        row = application.start(
+            workflow + "_plan" if planning else workflow,
+            arguments,
+            selection,
+            slots,
+            operation_id=operation_id,
+        )
+        return 202, row
+
+    def pull_catalog(self, application, request):
+        kind = request.get("kind")
+        expected = (
+            {"kind"} if kind == "operators" else {"kind", "region", "delay", "universe"}
+        )
+        if kind == "fields":
+            expected.add("dataset_ids")
+        if kind not in {"datasets", "fields", "operators"} or set(request) != expected:
+            raise ValueError("目录拉取参数无效")
+        with application.supervisor.lock:
+            if self.workspace.account.allocator.snapshot()["reserved"]:
+                return 409, {"error": "存在运行中研究，暂不能刷新研究快照"}
+            catalog = self.workspace.catalog
+            if kind == "operators":
+                result = catalog.pull_operators()
+            elif kind == "fields":
+                result = catalog.pull_fields(
+                    request["region"],
+                    request["delay"],
+                    request["universe"],
+                    request["dataset_ids"],
+                )
+            else:
+                result = catalog.datasets(
+                    request["region"],
+                    request["delay"],
+                    request["universe"],
+                    refresh=True,
+                )
+        return 200, result

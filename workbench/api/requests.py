@@ -1,41 +1,47 @@
 """Validated request-to-command translation for the Chinese Workbench API."""
-from pathlib import Path
-
-from alpha_research.application.queries.service import QueryService
-from alpha_research.application.task_configuration import _argument, research_config_path
-from alpha_research.state.paths import default_state_root, expand_path
-from alpha_research.integrations.process.transport import StatusReadError
-
-PROJECT = Path(__file__).resolve().parents[2]
-
-
-def read_status(agent_args):
-    root = expand_path(_argument(agent_args, "--state-root") or default_state_root()).resolve()
-    return QueryService(root=root).research(config=research_config_path(agent_args, root))
 
 
 def campaign_arguments(data):
     required = ("region", "objective")
     optional_text = ("category", "universe")
-    if (not isinstance(data, dict)
-            or not all(key in data for key in required)
-            or set(data) - {*required, *optional_text, "dataset_ids", "delay", "ppa", "max_batches", "simulation_slots"}):
+    if (
+        not isinstance(data, dict)
+        or not all(key in data for key in required)
+        or set(data)
+        - {
+            *required,
+            *optional_text,
+            "dataset_ids",
+            "delay",
+            "ppa",
+            "max_batches",
+            "simulation_slots",
+        }
+    ):
         raise ValueError("需要 Region 和研究目标")
     for key in ("region", "objective", *optional_text):
-        if key in data and (not isinstance(data[key], str) or not data[key].strip()
-                            or "\x00" in data[key]):
+        if key in data and (
+            not isinstance(data[key], str)
+            or not data[key].strip()
+            or "\x00" in data[key]
+        ):
             raise ValueError(f"{key} 必须是非空文本")
-    if "max_batches" in data and (type(data["max_batches"]) is not int or data["max_batches"] < 1):
+    if "max_batches" in data and (
+        type(data["max_batches"]) is not int or data["max_batches"] < 1
+    ):
         raise ValueError("批次预算必须是正整数")
-    if "simulation_slots" in data and (type(data["simulation_slots"]) is not int
-                                        or not 1 <= data["simulation_slots"] <= 8):
+    if "simulation_slots" in data and (
+        type(data["simulation_slots"]) is not int
+        or not 1 <= data["simulation_slots"] <= 8
+    ):
         raise ValueError("回测槽位必须是 1 到 8 的整数")
     if "delay" in data and (type(data["delay"]) is not int or data["delay"] != 1):
         raise ValueError("Regular 研究仅支持 Delay 1")
     datasets = data.get("dataset_ids", [])
-    if (not isinstance(datasets, list)
-            or any(not isinstance(value, str) or not value.strip() or "\x00" in value
-                   for value in datasets)):
+    if not isinstance(datasets, list) or any(
+        not isinstance(value, str) or not value.strip() or "\x00" in value
+        for value in datasets
+    ):
         raise ValueError("Dataset ID 必须是互不重复的非空文本")
     datasets = [value.strip() for value in datasets]
     if len(set(datasets)) != len(datasets):
@@ -44,9 +50,18 @@ def campaign_arguments(data):
     if type(ppa) is not bool:
         raise ValueError("PPA Profile 必须显式启用")
     args = ["run-campaign"]
-    for key in (*required, "max_batches", "category", "delay", "universe", "simulation_slots"):
+    for key in (
+        *required,
+        "max_batches",
+        "category",
+        "delay",
+        "universe",
+        "simulation_slots",
+    ):
         if key in data:
-            value = data[key].strip() if key in (*required, *optional_text) else data[key]
+            value = (
+                data[key].strip() if key in (*required, *optional_text) else data[key]
+            )
             args.append(f"--{key.replace('_', '-')}={value}")
     args.extend(f"--dataset={dataset}" for dataset in datasets)
     if ppa:
@@ -60,9 +75,13 @@ def research_arguments(data):
         raise ValueError("研究启动请求必须是 JSON 对象")
     workflow = data.get("workflow", "regular")
     if workflow == "regular":
-        return workflow, campaign_arguments({
-            key: value for key, value in data.items() if key != "workflow"
-        }), None
+        return (
+            workflow,
+            campaign_arguments(
+                {key: value for key, value in data.items() if key != "workflow"}
+            ),
+            None,
+        )
 
     if workflow == "super":
         allowed = {"workflow", "region", "objective", "delay", "max_iterations"}
@@ -79,7 +98,8 @@ def research_arguments(data):
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Super 迭代预算必须是 1 到 20 的整数")
         args = [
-            "run-super", f"--region={data['region'].strip()}",
+            "run-super",
+            f"--region={data['region'].strip()}",
             f"--objective={data['objective'].strip()}",
             f"--max-iterations={iterations}",
         ]
@@ -97,13 +117,15 @@ def research_arguments(data):
                 raise ValueError(f"{key} 必须是非空文本")
         region = data.get("region")
         if region is not None and (
-                not isinstance(region, str) or not region.strip() or "\x00" in region):
+            not isinstance(region, str) or not region.strip() or "\x00" in region
+        ):
             raise ValueError("Region 必须是非空文本")
         iterations = data.get("max_iterations", 1)
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Alpha 优化迭代预算必须是 1 到 20 的整数")
         args = [
-            "run-optimization", f"--alpha-id={data['alpha_id'].strip()}",
+            "run-optimization",
+            f"--alpha-id={data['alpha_id'].strip()}",
             f"--objective={data['objective'].strip()}",
             f"--max-iterations={iterations}",
         ]
@@ -131,9 +153,14 @@ def plan_arguments(data):
             raise ValueError("Regular 预检必须使用 Delay 1")
         dataset_ids = data.get("dataset_ids")
         if dataset_ids is not None:
-            if (not isinstance(dataset_ids, list) or not dataset_ids
-                    or any(not isinstance(item, str) or not item.strip() or "\x00" in item
-                           for item in dataset_ids)):
+            if (
+                not isinstance(dataset_ids, list)
+                or not dataset_ids
+                or any(
+                    not isinstance(item, str) or not item.strip() or "\x00" in item
+                    for item in dataset_ids
+                )
+            ):
                 raise ValueError("Dataset ID 必须是非空且不重复的列表")
             dataset_ids = [item.strip() for item in dataset_ids]
             if len(set(dataset_ids)) != len(dataset_ids):
@@ -159,7 +186,8 @@ def plan_arguments(data):
             if not isinstance(value, str) or not value.strip() or "\x00" in value:
                 raise ValueError(f"{key} 必须是非空文本")
         args = [
-            "plan-super", f"--region={data['region'].strip()}",
+            "plan-super",
+            f"--region={data['region'].strip()}",
             f"--objective={data['objective'].strip()}",
         ]
         delay = data.get("delay")
@@ -179,7 +207,11 @@ def plan_arguments(data):
         args = ["plan-optimization", f"--alpha-id={alpha_id.strip()}"]
         objective = data.get("objective")
         if objective is not None:
-            if not isinstance(objective, str) or not objective.strip() or "\x00" in objective:
+            if (
+                not isinstance(objective, str)
+                or not objective.strip()
+                or "\x00" in objective
+            ):
                 raise ValueError("优化目标必须是非空文本")
             args.append(f"--objective={objective.strip()}")
         region = data.get("region")

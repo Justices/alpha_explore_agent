@@ -1,7 +1,7 @@
 """Validate a requested task recovery against its locked workflow evidence."""
 
 from alpha_research.orchestration.recovery import RecoveryCoordinator
-from alpha_research.orchestration.tasks.launch_evidence import recovery_intent_path
+from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository

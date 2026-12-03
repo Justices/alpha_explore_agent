@@ -120,21 +120,21 @@ function showLaunchState(state){
    state.source_type?"来源类型 "+state.source_type:"",
    state.region?"Region "+state.region:""
  ].filter(Boolean).join(" / ");
- const messages={idle:"",running:state.stop_requested?"正在终止研究":workflowLabel+(state.reattached?" · 已重新接管旧 Agent":" 执行中"),
-                 execution_unknown:state.recovery_message||"服务重启后旧任务执行状态未知；新任务已阻断。",
+ const messages={idle:"",queued:"任务已排队，等待完整配额",cancelled:"任务已取消",running:state.stop_requested?"正在终止研究":workflowLabel+(state.reattached?" · 已重新接管旧 Agent":" 执行中"),
+                 execution_unknown:state.recovery_message||"此任务的退出结果待核实，请在任务面板显式恢复。",
                  interrupted_acknowledged:"旧任务本地中断已确认；平台回执仍需独立核对。",
                  failed:"研究进程异常退出"+(Number.isInteger(state.exit_code)?"（退出码 "+state.exit_code+"）":"")};
  $("#launch-status").textContent=state.status==="exited"
    ? workflowLabel+" · "+[resultId,resultStatus,iterationText,planDetails].filter(Boolean).join(" · ")
    : messages[state.status]||"启动状态待核实";
  ["#launch-campaign","#launch-super","#launch-optimization"].forEach(selector=>{
-   $(selector).disabled=launchSubmitting||["running","execution_unknown"].includes(state.status);
+   $(selector).disabled=launchSubmitting;
  });
  if(dialog.open&&editing?.kind==="launch"){
    const submit=$("#form").querySelector('button[type="submit"]');
    const preflight=$("#preflight");
-   if(submit)submit.disabled=launchSubmitting||editing.catalogReady!==true||["running","execution_unknown"].includes(state.status);
-   if(preflight)preflight.disabled=launchSubmitting||editing.catalogReady!==true||["running","execution_unknown"].includes(state.status);
+   if(submit)submit.disabled=launchSubmitting||editing.catalogReady!==true;
+   if(preflight)preflight.disabled=launchSubmitting||editing.catalogReady!==true;
  }
  if(previous==="running"&&state.status!=="running")refreshAgent();
  if(view==="cases"&&(previous!==state.status||previouslyStopping!==state.stop_requested||previousProcess!==state.process_state||previousId!==state.launch_id))render();
@@ -161,7 +161,7 @@ async function refreshLaunch(){
    const recovered=launchReadFailed;
    launchReadFailed=false;
    showLaunchState(nextState);
-   if(nextState.parallel){refreshParallelTasks();refreshSlotState();}
+   refreshTasks();refreshSlotState();
    if(recovered&&view==="cases")render();
    const historyResponse=await fetch("/api/launches",{cache:"no-store"});
    if(historyResponse.ok){
@@ -181,7 +181,7 @@ async function refreshLaunch(){
    launchRefreshing=false;
    const statusInterval=launchState?.status==="running"?10000:30000;
    if(Date.now()-agentRefreshAt>=statusInterval)refreshAgent();
-   launchTimer=setTimeout(refreshLaunch,launchReadFailed||launchState?.parallel||launchState?.status==="running"?2500:10000);
+   launchTimer=setTimeout(refreshLaunch,2500);
  }
 }
 function agentPanel(){
@@ -244,7 +244,7 @@ let data=empty(), recordsReady=!localAgent, recordsRevision=null;
 if(!localAgent){try { const saved=localStorage.getItem(key); if(saved) data=JSON.parse(saved); } catch {}}
 let view="board", selected=new Set(), filters={}, editing, toastTimer;
 const tag=(s,t="")=>'<span class="tag '+t+'">'+esc(s)+'</span>';
-const button=(label, action, id="", css="", workflow="")=>'<button type="button" class="'+css+'" data-act="'+action+'" data-id="'+esc(id)+'"'+(workflow?' data-workflow="'+esc(workflow)+'"':"")+'>'+esc(label)+'</button>';
+const button=(label, action, id="", css="", workflow="", task="")=>'<button type="button" class="'+css+'" data-act="'+action+'" data-id="'+esc(id)+'"'+(workflow?' data-workflow="'+esc(workflow)+'"':"")+(task?' data-task="'+esc(task)+'"':"")+'>'+esc(label)+'</button>';
 const text=(v)=>typeof v==="string" && v.trim().length>0;
 const numeric=(v)=>typeof v==="number" && Number.isFinite(v);
 const num=(v)=>numeric(v)?String(v):"—";
@@ -462,13 +462,13 @@ function campaignDetails(row){
 function runtimeTasks(){
  if(!localAgent)return "";
  const running=launchState?.status==="running";
- const launchBlocked=launchReadFailed||["running","execution_unknown"].includes(launchState?.status);
+ const launchBlocked=launchReadFailed;
  const rows=(agentStatus?.v11_campaigns||[]).filter(row=>row.campaign_id).map(row=>[
    esc(row.campaign_id),esc(row.status||"—"),esc(row.batches_completed??"—"),
    esc(row.batches_attempted??"—"),campaignDetails(row),
-   [row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet"):"",
-    !launchBlocked&&row.resumable?button("恢复研究","resume-research",row.campaign_id):"",
-    !launchBlocked&&row.status!=="unreadable"?button("删除研究","delete-research",row.campaign_id,"quiet"):""].filter(Boolean).join(" ")||"—"
+   [row.task_id&&row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet","",row.task_id):"",
+    !launchBlocked&&row.task_id&&row.resumable?button("恢复研究","resume-research",row.campaign_id,"","",row.task_id):"",
+    !launchBlocked&&row.task_id&&row.status!=="unreadable"?button("删除研究","delete-research",row.campaign_id,"quiet","",row.task_id):""].filter(Boolean).join(" ")||"—"
  ]);
  const domainRecords=[
    ...(agentStatus?.v11_super_runs||[]).map(row=>({kind:"Super",workflow:"super",row})),
@@ -476,7 +476,7 @@ function runtimeTasks(){
    ...(agentStatus?.v11_candidate_branches||[]).map(row=>({kind:"优化候选分支",workflow:"optimization",row}))
  ];
  const domainRows=domainRecords.map(({kind,workflow,row})=>{
-   const canRecover=!launchBlocked&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
+   const canRecover=!launchBlocked&&row.task_id&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
    const sourceMetrics=row.source_metrics||{},candidateMetrics=row.candidate_metrics||{},delta=row.metric_deltas||{};
    const optimization=workflow==="optimization";
    const scope=optimization
@@ -507,7 +507,7 @@ function runtimeTasks(){
      optimization?num(sourceMetrics.drawdown)+" → "+num(candidateMetrics.drawdown)+" ("+num(delta.drawdown)+")":"—",
      optimization?num(sourceMetrics.margin)+" → "+num(candidateMetrics.margin)+" ("+num(delta.margin)+")":"—",
      optimization?num(sourceMetrics.weight)+" → "+num(candidateMetrics.weight)+" ("+num(delta.weight)+")":"—",
-     canRecover?button("核对回测回执","recover-workflow",row.simulation_intent_ref,"quiet",workflow):esc(row.recovery_status||"—")
+     canRecover?button("核对回测回执","recover-workflow",row.simulation_intent_ref,"quiet",workflow,row.task_id):esc(row.recovery_status||"—")
    ];
  });
  const evidenceRows=domainRecords.map(({kind,row})=>({
@@ -563,9 +563,9 @@ function runtimeTasks(){
    ((running||launchState.status==="execution_unknown")&&launchState.launch_id&&!launchState.stop_requested&&
       !String(launchState.workflow||"").endsWith("_recovery")&&
       !String(launchState.workflow||"").endsWith("_plan")
-      ?button(running?"终止研究":"请求旧任务安全停止","stop-research",launchState.launch_id):"")+
+      ?button(running?"终止研究":"请求旧任务安全停止","stop-research",launchState.launch_id,"","",launchState.task_id):"")+
    (launchState.status==="execution_unknown"&&launchState.launch_id
-      ?button("确认旧任务已结束","acknowledge-interrupted",launchState.launch_id,"quiet"):"")+'</p>'+
+      ?button("确认旧任务已结束","acknowledge-interrupted",launchState.launch_id,"quiet","",launchState.task_id):"")+'</p>'+
    ((launchState.platform_pending_refs||[]).length?
       '<details><summary>本地待核对回执（整个状态目录，不代表平台仍在运行）</summary><pre class="detail">'+
       esc(launchState.platform_pending_refs.map(row=>row.status+" · "+row.ref).join("\n"))+'</pre></details>':"")+
@@ -646,9 +646,9 @@ async function researchAction(action,id,selection={}){
  }
 }
 
-async function showResearchSummary(id){
+async function showResearchSummary(id,taskId){
  try{
-   const response=await fetch("/api/research-summary?id="+encodeURIComponent(id),{cache:"no-store"});
+   const response=await fetch("/api/research-summary?id="+encodeURIComponent(id)+"&task_id="+encodeURIComponent(taskId),{cache:"no-store"});
    const result=await readWorkbenchJson(response);
    if(!response.ok)throw Error(result.error||"无法读取研究复盘");
    const rows=result.combinations.map(row=>[
@@ -839,7 +839,7 @@ function catalogReady(mode,ready,message){
  $("#catalog-state").textContent=message;
  const submit=$("#form").querySelector('button[type="submit"]');
  const preflight=$("#preflight");
- const blocked=!ready||(mode.kind==="launch"&&(launchSubmitting||launchReadFailed||["running","execution_unknown"].includes(launchState?.status)));
+ const blocked=!ready||(mode.kind==="launch"&&(launchSubmitting||launchReadFailed));
  submit.disabled=blocked;
  if(preflight)preflight.disabled=blocked;
 }
@@ -886,7 +886,7 @@ function updateSlotPreview(){
  if(!state||!preview||editing?.kind!=="launch")return;
  const slots=Number($("#form").elements.simulation_slots.value||1);
  const s=currentSlotState;
- state.textContent=s?"总容量 "+s.limit+" · 已分配 "+s.reserved+" · 平台在途 "+s.pending+" · 可分配 "+s.available+" · 等待 "+s.waiting:"槽位状态暂不可读";
+ state.textContent=s?"总容量 "+s.limit+" · 已分配 "+(s.reserved??"待连接")+" · 平台在途 "+(s.pending??"待核实")+" · 可分配 "+(s.available??"待核实")+" · 等待 "+s.waiting:"槽位状态暂不可读";
  preview.textContent=!s?"提交后由调度器核实容量":s.queue_paused?"等待队列已暂停":s.waiting||slots>s.available?"预计排队：等待全部 "+slots+" 槽可用，不会提前启动研究":"预计可直接分配 "+slots+" 槽；以服务端调度结果为准";
 }
 async function initScopeCatalog(mode,initial={}){
@@ -1077,7 +1077,7 @@ async function launchForm(workflow="regular"){
  await initScopeCatalog(editing);
 }
 
-async function resumeForm(campaignId){
+async function resumeForm(campaignId,taskId){
  try{
   await refreshModels();
  }catch(error){notify(error.message||"注册中心不可用");return;}
@@ -1085,7 +1085,7 @@ async function resumeForm(campaignId){
   '<p>模型必须与原任务选择及配置一致。恢复不会自动重发未知结果的 Simulation。</p>'+
   grid(field("lead","研究 Lead",launchState?.lead||"","text",true,modelOptions),
        field("executor","研究 Executor",launchState?.executor||"","text",true,modelOptions)),
-  {kind:"resume",campaignId});
+  {kind:"resume",campaignId,taskId});
 }
 
 function credentialsForm(){
@@ -1126,7 +1126,7 @@ async function saveCredentials(form){
 
 async function planResearch(form,button){
  if(launchSubmitting||launchReadFailed||!editing?.catalogReady)return;
- const workflow=editing.workflow||"regular";
+ const mode=editing, workflow=mode.workflow||"regular";
  if(workflow==="regular"&&!window.confirm("Regular 范围预检会读取平台目录并保存本次研究的范围证据，不会发起 Simulation 或提交 Alpha。确认继续？"))return;
  const fields=Object.fromEntries(new FormData(form));
  const request={workflow};
@@ -1152,7 +1152,7 @@ async function planResearch(form,button){
  $("#form-error").textContent="";
  try{
    const response=await fetch("/api/plan",{method:"POST",
-     headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+     headers:{"Content-Type":"application/json"},body:JSON.stringify(operationRequest(mode,request,"plan"))});
    const result=await readWorkbenchJson(response);
    if(response.status===401)refreshCredentials();
    if(!response.ok)throw Error(result.error||"范围预检请求被拒绝");
@@ -1163,12 +1163,17 @@ async function planResearch(form,button){
    $("#form-error").textContent=error.message||"预检状态待核实";
  }finally{
    launchSubmitting=false;
-   button.disabled=launchState?.status==="running";
-   save.disabled=launchState?.status==="running";
+   button.disabled=launchReadFailed||!editing?.catalogReady;
+   save.disabled=launchReadFailed||!editing?.catalogReady;
    await refreshLaunch();
  }
 }
 
+function operationRequest(mode,request,kind){
+ const payload=kind+JSON.stringify(request);
+ if(mode.operationPayload!==payload){mode.operationPayload=payload;mode.operationId=crypto.randomUUID().replaceAll("-","");}
+ return {...request,operation_id:mode.operationId};
+}
 async function launchCampaign(form){
  if(launchSubmitting||launchReadFailed||!editing?.catalogReady)return;
  if(!window.confirm("即将启动真实 BRAIN 研究，可能发起 Simulation；系统不会自动提交 Alpha。确认已核对研究范围和预算并继续？"))return;
@@ -1200,12 +1205,12 @@ async function launchCampaign(form){
  $("#form-error").textContent="";
  try{
    const response=await fetch("/api/launch",{method:"POST",
-     headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+     headers:{"Content-Type":"application/json"},body:JSON.stringify(operationRequest(mode,request,"research"))});
    const result=await readWorkbenchJson(response);
    if(response.status===401)refreshCredentials();
    if(!response.ok)throw Error(result.error||"启动请求被拒绝");
    showLaunchState(result);
-   if(result.parallel)notify(result.task_status==="queued"?"任务已排队，等待完整槽位配额":"任务已获得槽位并启动");
+   notify(result.status==="queued"?"任务已排队，等待完整槽位配额":"任务已获得槽位并启动");
    if(editing===mode)dialog.close();
  }catch(error){
    if(editing===mode)$("#form-error").textContent=error.message||"启动状态待核实";
@@ -1226,7 +1231,7 @@ async function resumeCampaign(form){
  try{
   const response=await fetch("/api/research",{
    method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({action:"resume",id:mode.campaignId,
+   body:JSON.stringify({action:"resume",id:mode.campaignId,task_id:mode.taskId,
                         lead:fields.lead,executor:fields.executor})
   });
   const result=await readWorkbenchJson(response);
@@ -1519,7 +1524,7 @@ function addAgentComparison(id){if(!id||!agentAlphaRows().some(a=>a.id===id))ret
 document.addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b)return;
  if(b.dataset.view){view=b.dataset.view;render();return;}
- const {act,id,workflow}=b.dataset;
+ const {act,id,workflow,task}=b.dataset;
  if(!act)return;
  const a=data.alphas.find(x=>x.id===id),c=findCase(id);
  switch(act){
@@ -1527,12 +1532,12 @@ document.addEventListener("click",e=>{
  case "agent-alpha":inspectAgentAlpha(id);return;
  case "add-agent-comparison":addAgentComparison($("#agent-comparison-options").value);break;
  case "remove-agent-comparison":agentSelected.delete(id);break;
- case "resume-research":resumeForm(id);return;
- case "stop-research":researchAction("stop",id);return;
- case "acknowledge-interrupted":researchAction("acknowledge-interrupted",id);return;
- case "delete-research":researchAction("delete",id);return;
- case "research-summary":showResearchSummary(id);return;
- case "recover-workflow":researchAction("recover",id,{workflow});return;
+ case "resume-research":resumeForm(id,task);return;
+ case "stop-research":researchAction("stop",id,{task_id:task});return;
+ case "acknowledge-interrupted":researchAction("acknowledge-interrupted",id,{task_id:task});return;
+ case "delete-research":researchAction("delete",id,{task_id:task});return;
+ case "research-summary":showResearchSummary(id,task);return;
+ case "recover-workflow":researchAction("recover",id,{workflow,task_id:task});return;
  case "new-case":caseForm();return;
  case "edit-case":caseForm(c);return;
  case "case":inspectCase(c);return;
@@ -1602,23 +1607,23 @@ if(localAgent){
 }
 
 
-async function refreshParallelTasks(){
+async function refreshTasks(){
  try{
   const response=await fetch("/api/tasks",{cache:"no-store"});
   const data=await response.json();
   if(!response.ok||!data.enabled)return;
-  let panel=document.getElementById("parallel-tasks");
+  let panel=document.getElementById("research-tasks");
   if(!panel){
    panel=document.createElement("section");
-   panel.id="parallel-tasks";
+   panel.id="research-tasks";
    panel.style.cssText="position:fixed;right:12px;bottom:12px;z-index:20;width:min(520px,94vw);max-height:48vh;overflow:auto;padding:12px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px #0002";
    document.body.append(panel);
   }
   panel.replaceChildren();
   const title=document.createElement("strong");
-  title.textContent="并行研究 · 分配 "+data.scheduler.reserved+"/8 · 平台在途 "+data.platform.pending+"/8 · 可分配 "+data.scheduler.effective_available;
+  title.textContent="研究任务 · 分配 "+(data.scheduler.reserved??"待连接")+"/8 · 平台在途 "+(data.platform.pending??"待核实")+"/8 · 可分配 "+(data.scheduler.effective_available??"待核实");
   panel.append(title);
-  if(data.queue_paused){const resume=document.createElement("button");resume.textContent="恢复未启动任务队列";resume.onclick=()=>parallelTaskAction({action:"resume-queue"});panel.append(resume);}
+  if(data.queue_paused){const resume=document.createElement("button");resume.textContent="恢复未启动任务队列";resume.onclick=()=>taskAction({action:"resume-queue"});panel.append(resume);}
   const list=document.createElement("div");
   panel.append(list);
   for(const row of data.items){
@@ -1626,7 +1631,7 @@ async function refreshParallelTasks(){
    card.style.cssText="border-top:1px solid #aaa5;padding:8px 0";
    const label=document.createElement("div");
    label.textContent=row.workflow+" · "+row.task_id.slice(0,8)+" · "+row.status+
-    " · 槽位 "+row.reserved_slots+"/"+row.slots+" · 在途 "+row.pending_simulations;
+    " · 槽位 "+(row.reserved_slots??"待核实")+"/"+row.slots+" · 在途 "+(row.pending_simulations??"待核实");
    card.append(label);
    if(row.expression_queue){const q=row.expression_queue;const groups=document.createElement("div");groups.textContent="表达式 "+q.published_expressions+" · 组 "+q.published_groups+" · 等待 "+q.waiting+" · 已提交 "+q.submitted+" · 已回读 "+q.read_back+" · 异常 "+q.unresolved;card.append(groups);}
    if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位 · 队列 "+(row.queue_position??"—");card.append(wait);}
@@ -1637,13 +1642,13 @@ async function refreshParallelTasks(){
    const events=document.createElement("a");events.href="/api/tasks/"+row.task_id+"/events";events.target="_blank";events.rel="noopener";events.textContent=" · 进度";card.append(events);
    if(["queued","running","recovering","execution_unknown"].includes(row.status)){
     const stop=document.createElement("button");stop.type="button";stop.textContent=row.stop_requested?"已请求停止":"停止";stop.disabled=!!row.stop_requested;
-    stop.onclick=()=>parallelTaskAction({action:"stop",task_id:row.task_id});card.append(stop);
+    stop.onclick=()=>taskAction({action:"stop",task_id:row.task_id});card.append(stop);
    }
    if(["exited","execution_unknown"].includes(row.status)&&["regular","super","optimization"].includes(row.workflow)){
     const recover=document.createElement("button");recover.type="button";recover.textContent="恢复 / 回执核对";
     recover.onclick=()=>{
      const target=window.prompt(row.workflow==="regular"?"输入原 Campaign ID":"输入该任务下的 Simulation Intent 绝对路径",row.outcome?.campaign_id||row.outcome?.simulation_intent_ref||"");
-     if(target)parallelTaskAction({action:"recover",task_id:row.task_id,workflow:row.workflow,target});
+     if(target)taskAction({action:"recover",task_id:row.task_id,workflow:row.workflow,target});
     };
     card.append(recover);
    }
@@ -1651,12 +1656,12 @@ async function refreshParallelTasks(){
   }
  }catch(error){console.warn("并行任务状态不可读取");}
 }
-async function parallelTaskAction(request){
+async function taskAction(request){
  try{
   const response=await fetch("/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
   const data=await response.json();
   if(!response.ok)throw Error(data.error||"任务操作失败");
-  refreshParallelTasks();
+  refreshTasks();
  }catch(error){window.alert(error.message);}
 }
 </script></body></html>

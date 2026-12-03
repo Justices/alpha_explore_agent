@@ -1,11 +1,13 @@
+from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
+from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
+
 """Offline subprocess and restart contracts; no BRAIN or provider calls."""
 
-from workbench.application.launches import PROJECT
-from alpha_research.orchestration.tasks.launch_evidence import restore_launch_state
-from alpha_research.orchestration.tasks.launch_evidence import write_launch_manifest
 import json
 import os
 from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[1]
 import subprocess
 import sys
 import tempfile
@@ -30,14 +32,22 @@ class WorkbenchChildLifecycleTests(unittest.TestCase):
         self.log_dir = self.root / "state" / "logs" / "workbench"
         self.launch_id = "a" * 32
         self.manifest, self.receipt, self.lease = lifecycle_paths(
-            self.log_dir, self.launch_id)
+            self.log_dir, self.launch_id
+        )
         self.release = self.root / "release"
-        write_launch_manifest(self.log_dir, self.launch_id, {
-            "status": "running", "workflow": "regular",
-            "lifecycle_protocol": PROTOCOL,
-            "models": {"lead": "glm", "executor": "kimi",
-                       "profile_sha256": "a" * 64},
-        })
+        LaunchRepository(self.log_dir).save(
+            self.launch_id,
+            {
+                "status": "running",
+                "workflow": "regular",
+                "lifecycle_protocol": PROTOCOL,
+                "models": {
+                    "lead": "glm",
+                    "executor": "kimi",
+                    "profile_sha256": "a" * 64,
+                },
+            },
+        )
 
     def start_child(self):
         code = """
@@ -56,11 +66,24 @@ def fixture_main():
 raise SystemExit(run_child(fixture_main))
 """
         child = subprocess.Popen(
-            [sys.executable, "-c", code, "--state-root", str(self.root), str(self.release)],
+            [
+                sys.executable,
+                "-c",
+                code,
+                "--state-root",
+                str(self.root),
+                str(self.release),
+            ],
             cwd=PROJECT,
-            env={**os.environ, LAUNCH_ID_ENV: self.launch_id,
-                 LAUNCH_ROOT_ENV: str(self.root)},
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            env={
+                **os.environ,
+                LAUNCH_ID_ENV: self.launch_id,
+                LAUNCH_ROOT_ENV: str(self.root),
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         self.addCleanup(self.cleanup_child, child)
         deadline = time.monotonic() + 5
         while not self.receipt.is_file() and time.monotonic() < deadline:
@@ -87,28 +110,30 @@ raise SystemExit(run_child(fixture_main))
 
     def test_reconnect_live_child_and_restore_result_without_relaunch(self):
         child = self.start_child()
-        live = restore_launch_state(self.log_dir)
+        live = LaunchRepository(self.log_dir).current()
         self.assertEqual(live["status"], "running")
-        self.assertTrue(live["reattached"])
+        self.assertTrue(live["old_process_may_be_running"])
         self.assertEqual(live["child_pid"], child.pid)
         self.assertEqual(live["process_state"], "LIVE_LEASE")
         self.finish_child(child)
-        restored = restore_launch_state(self.log_dir)
+        restored = LaunchRepository(self.log_dir).current()
         self.assertEqual(restored["status"], "exited")
         self.assertEqual(restored["process_state"], "EXIT_VERIFIED")
         self.assertEqual(restored["platform_state"], "NOT_VERIFIED")
-        self.assertTrue(restored["recovered_from_child_receipt"])
+        self.assertTrue(restored["local_exit_verified"])
         self.assertEqual(restored["campaign_id"], "b" * 32)
-        self.assertTrue((self.log_dir / (("b" * 32) + ".models.json")).is_file())
+        self.assertFalse((self.log_dir / (("b" * 32) + ".models.json")).exists())
 
     def test_hard_kill_never_becomes_completed_exit(self):
         child = self.start_child()
         child.kill()
         child.communicate(timeout=5)
-        restored = restore_launch_state(self.log_dir)
+        restored = LaunchRepository(self.log_dir).current()
         self.assertEqual(restored["status"], "execution_unknown")
         self.assertEqual(restored["process_state"], "LEASE_RELEASED_NO_EXIT_RECEIPT")
-        self.assertEqual(read_receipt(self.receipt, self.launch_id)["status"], "running")
+        self.assertEqual(
+            read_receipt(self.receipt, self.launch_id)["status"], "running"
+        )
 
     def test_terminal_receipt_corruption_is_blocked(self):
         child = self.start_child()
@@ -116,7 +141,7 @@ raise SystemExit(run_child(fixture_main))
         record = json.loads(self.receipt.read_text(encoding="utf-8"))
         record["pid"] += 1
         self.receipt.write_text(json.dumps(record), encoding="utf-8")
-        restored = restore_launch_state(self.log_dir)
+        restored = LaunchRepository(self.log_dir).current()
         self.assertEqual(restored["status"], "execution_unknown")
         self.assertEqual(restored["process_state"], "EVIDENCE_INVALID")
 
@@ -126,26 +151,45 @@ raise SystemExit(run_child(fixture_main))
         path.parent.mkdir(parents=True)
         path.write_text('{"status":"POSTING"}', encoding="utf-8")
         self.finish_child(child)
-        restored = restore_launch_state(self.log_dir)
-        self.assertEqual(restored["status"], "execution_unknown")
+        restored = LaunchRepository(self.log_dir).current()
+        self.assertEqual(restored["status"], "exited")
         self.assertEqual(restored["process_state"], "EXIT_VERIFIED")
         self.assertEqual(restored["platform_state"], "LOCAL_PENDING_INTENTS")
         self.assertEqual(restored["platform_pending_count"], 1)
         self.assertTrue(restored["platform_scan_complete"])
 
     def test_runner_post_without_matching_complete_progress_is_pending(self):
-        folder = self.root / "state" / "platform" / "cases" / "case" / "sessions" / "run" / "batches"
+        folder = (
+            self.root
+            / "state"
+            / "platform"
+            / "cases"
+            / "case"
+            / "sessions"
+            / "run"
+            / "batches"
+        )
         folder.mkdir(parents=True)
         marker = folder / "batch.post_started.json"
         progress = folder / "batch.progress.json"
         marker.write_text('{"request_sha256":"request"}', encoding="utf-8")
         pending = inspect_local_platform_evidence(self.root)
         self.assertEqual(pending["platform_pending_count"], 1)
-        self.assertEqual(pending["platform_pending_refs"][0]["status"], "RUNNER_POST_UNRESOLVED")
-        progress.write_text('{"status":"COMPLETE","request_sha256":"different"}', encoding="utf-8")
-        self.assertEqual(inspect_local_platform_evidence(self.root)["platform_pending_count"], 1)
-        progress.write_text('{"status":"COMPLETE","request_sha256":"request"}', encoding="utf-8")
-        self.assertEqual(inspect_local_platform_evidence(self.root)["platform_pending_count"], 0)
+        self.assertEqual(
+            pending["platform_pending_refs"][0]["status"], "RUNNER_POST_UNRESOLVED"
+        )
+        progress.write_text(
+            '{"status":"COMPLETE","request_sha256":"different"}', encoding="utf-8"
+        )
+        self.assertEqual(
+            inspect_local_platform_evidence(self.root)["platform_pending_count"], 1
+        )
+        progress.write_text(
+            '{"status":"COMPLETE","request_sha256":"request"}', encoding="utf-8"
+        )
+        self.assertEqual(
+            inspect_local_platform_evidence(self.root)["platform_pending_count"], 0
+        )
 
     def test_no_pending_local_evidence_is_not_platform_confirmation(self):
         evidence = inspect_local_platform_evidence(self.root)
@@ -160,8 +204,11 @@ raise SystemExit(run_child(fixture_main))
         evidence = inspect_local_platform_evidence(self.root)
         self.assertFalse(evidence["platform_scan_complete"])
         self.assertEqual(evidence["platform_unreadable_intents"], 1)
-        self.assertFalse(inspect_local_platform_evidence(
-            self.root, max_files=0)["platform_scan_complete"])
+        self.assertFalse(
+            inspect_local_platform_evidence(self.root, max_files=0)[
+                "platform_scan_complete"
+            ]
+        )
 
 
 if __name__ == "__main__":

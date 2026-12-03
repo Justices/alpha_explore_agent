@@ -9,6 +9,16 @@ from alpha_research.integrations.brain.runtime.account import BrainAccountRuntim
 from alpha_research.integrations.brain.runtime.bindings import TaskCapacityBinding
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.state.store import StopSignals
+from alpha_research.integrations.brain.client import BrainHttpClient
+from alpha_research.state.launch_lifecycle import (
+    LAUNCH_ID_ENV,
+    LAUNCH_ROOT_ENV,
+    LaunchExecution,
+)
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import subprocess
 
 
 class RuntimeFixture:
@@ -55,16 +65,74 @@ def query_resources(runtime):
 @contextmanager
 def admitted_cli_runtime():
     """Supply only local account resources to the existing CLI execution cases."""
+
     @contextmanager
     def service(root, *, credentials=None):
-        account = BrainAccountRuntime(Path(root) / "state",
-            client=Mock(catalog_account="fixture-account"), snapshot_root=Path(root) / "knowledge")
+        account = BrainAccountRuntime(
+            Path(root) / "state",
+            client=Mock(catalog_account="fixture-account"),
+            snapshot_root=Path(root) / "knowledge",
+        )
         try:
-            yield SimpleNamespace(account=account, attach_task_control=lambda control: None)
+            yield SimpleNamespace(
+                account=account, attach_task_control=lambda control: None
+            )
         finally:
             account.close()
 
-    with patch("alpha_research.application.standalone.running_service", service), patch(
+    with (
+        patch("alpha_research.application.runtime_host.running_service", service),
+        patch(
             "alpha_research.application.task_configuration.inspect_live_model_roles",
-            return_value={"status": "READY_LOCAL", "profile_sha256": "fixture-profile", "roles": {}}):
+            return_value={
+                "status": "READY_LOCAL",
+                "profile_sha256": "fixture-profile",
+                "roles": {},
+            },
+        ),
+    ):
         yield
+
+
+@contextmanager
+def workbench_runtime():
+    """Use shared account ownership in the existing Workbench HTTP fixtures."""
+    credentials_used = []
+
+    @contextmanager
+    def service(root, *, credentials=None):
+        client = BrainHttpClient(credentials=credentials)
+        credentials_used.append(client._auth())
+        account = BrainAccountRuntime(
+            Path(root) / "state", client=client, snapshot_root=Path(root) / "knowledge"
+        )
+        try:
+            yield SimpleNamespace(
+                account=account, attach_task_control=lambda control: None
+            )
+        finally:
+            account.close()
+
+    with (
+        patch("alpha_research.application.runtime_host.running_service", service),
+        patch(
+            "workbench.platform.catalog.PlatformCatalog.validate_request",
+            return_value=None,
+        ),
+    ):
+        yield credentials_used
+
+
+def complete_workbench_child(command, options, payload):
+    """Publish the actual lifecycle receipt for an existing fake child transport."""
+    environment = options["env"]
+    root, launch_id = environment[LAUNCH_ROOT_ENV], environment[LAUNCH_ID_ENV]
+    output = StringIO()
+
+    def main():
+        print(json.dumps(payload))
+        return 0
+
+    with redirect_stdout(output):
+        code = LaunchExecution(root, launch_id).run(main)
+    return subprocess.CompletedProcess(command, code, output.getvalue())

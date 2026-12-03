@@ -8,14 +8,12 @@ from threading import Event
 from uuid import uuid4
 
 from alpha_research.application.research_application import ResearchCommandApplication
-from alpha_research.application.task_composition import build_task_application
+from alpha_research.application.runtime_host import ResearchServiceHost
 from alpha_research.application.task_configuration import (
     checked_selection,
     TaskConfiguration,
 )
-from alpha_research.application.task_control import TaskControlEndpoint
 from alpha_research.application.attached_execution import AttachedResearchExecution
-from alpha_research.integrations.brain.service import running_service
 from alpha_research.integrations.process.launcher import InProcessLauncher
 from alpha_research.integrations.process.admission_client import TaskAdmissionClient
 from alpha_research.state.task_workspace import task_identity
@@ -145,7 +143,9 @@ class StandaloneResearchExecution:
         endpoint = shared_root / "state" / "brain-runtime.json"
         if endpoint.exists() or endpoint.is_symlink():
             try:
-                TaskAdmissionClient(endpoint).request("health")
+                health = TaskAdmissionClient(endpoint).request("health")
+                if not health.get("task_control_ready"):
+                    raise ValueError("shared research supervisor is not ready")
                 if credentials is not None:
                     raise ValueError(
                         "the existing account runtime owns its credentials"
@@ -164,16 +164,16 @@ class StandaloneResearchExecution:
                 # Only the account and agent writer leases below can prove
                 # the endpoint owner has exited. Never delete its POST ledger.
                 pass
-        with running_service(shared_root, credentials=credentials) as transport:
-            application = build_task_application(
-                shared_root,
-                options,
-                transport.account,
-                Path(__file__).resolve().parents[2],
-                launcher=InProcessLauncher(execute=execute),
-            )
-            supervisor = application.supervisor.open(restore_waiting=False)
-            transport.attach_task_control(TaskControlEndpoint(application))
+        with ResearchServiceHost(
+            root=shared_root,
+            arguments=options,
+            project=Path(__file__).resolve().parents[2],
+            credentials=credentials,
+            launcher=InProcessLauncher(execute=execute),
+            restore_waiting=False,
+        ) as host:
+            application = host.application
+            supervisor = application.supervisor
             task = None
             try:
                 if identity:
@@ -207,5 +207,3 @@ class StandaloneResearchExecution:
                 if task is not None:
                     application.stop(task["task_id"])
                 return 130
-            finally:
-                supervisor.close()

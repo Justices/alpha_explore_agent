@@ -23,9 +23,23 @@ from alpha_research.workflows.regular.campaign.iteration_projection import (
 
 
 class CampaignRunner:
-    def __init__(self, *, repository, campaign, path, state_root, batches, reviews, gateway,
-                 stop_flag, history, execution_context, emit_event, iteration_ledger,
-                 resume_campaign_id):
+    def __init__(
+        self,
+        *,
+        repository,
+        campaign,
+        path,
+        state_root,
+        batches,
+        reviews,
+        gateway,
+        stop_flag,
+        history,
+        execution_context,
+        emit_event,
+        iteration_ledger,
+        resume_campaign_id,
+    ):
         self.campaign = campaign
         self.path = path
         self.state_root = state_root
@@ -39,7 +53,9 @@ class CampaignRunner:
         self.emit_event = emit_event
         self.iteration_ledger = iteration_ledger
         self.resume_campaign_id = resume_campaign_id
-        self.allow_optimization = (execution_context or {}).get("allow_dataset_optimization", True)
+        self.allow_optimization = (execution_context or {}).get(
+            "allow_dataset_optimization", True
+        )
         self.reviewed_this_run = set()
 
     def sync_iteration_ledger(self):
@@ -58,36 +74,61 @@ class CampaignRunner:
         reviewed_this_run = self.reviewed_this_run
         reviews = state.setdefault("dataset_reviews", {})
         for dataset_id, last in last_attempt.items():
-            if last > state["budget"]["used"]["batches"] or dataset_id in reviewed_this_run:
+            if (
+                last > state["budget"]["used"]["batches"]
+                or dataset_id in reviewed_this_run
+            ):
                 continue
             if self.stop_flag and self.stop_flag.exists():
                 return
-            receipts = [row for row in state["completed"] if row["dataset_id"] == dataset_id]
+            receipts = [
+                row for row in state["completed"] if row["dataset_id"] == dataset_id
+            ]
             if not any(_needs_dataset_review(row, reviews) for row in receipts):
                 continue
             reviewed_this_run.add(dataset_id)
-            directory = (path.parent / "dataset_reviews" / campaign_id /
-                         _key({"dataset_id": dataset_id}))
+            directory = (
+                path.parent
+                / "dataset_reviews"
+                / campaign_id
+                / _key({"dataset_id": dataset_id})
+            )
             try:
                 reviews[dataset_id] = self.reviews.review(
-                    directory, request, dataset_id, receipts,
-                    [failure for failure in state.get("failures", [])
-                     if items[failure["item_index"]]["dataset_id"] == dataset_id],
+                    directory,
+                    request,
+                    dataset_id,
+                    receipts,
+                    [
+                        failure
+                        for failure in state.get("failures", [])
+                        if items[failure["item_index"]]["dataset_id"] == dataset_id
+                    ],
                     allow_optimization=allow_optimization,
-                    execution_context=execution_context)
-                emit_event("regular.dataset_review_completed", {
-                    "campaign_id": campaign_id, "dataset_id": dataset_id,
-                    "status": reviews[dataset_id].get("status"),
-                    "review_ref": (str(directory / "review.json")
-                                   if (directory / "review.json").is_file() else None),
-                })
+                    execution_context=execution_context,
+                )
+                emit_event(
+                    "regular.dataset_review_completed",
+                    {
+                        "campaign_id": campaign_id,
+                        "dataset_id": dataset_id,
+                        "status": reviews[dataset_id].get("status"),
+                        "review_ref": (
+                            str(directory / "review.json")
+                            if (directory / "review.json").is_file()
+                            else None
+                        ),
+                    },
+                )
                 if reviews[dataset_id]["status"] == "attribution_pending":
                     write_progress(f"{dataset_id} · 数据集归因待补")
             except KeyboardInterrupt:
                 saved = read_json(directory / "review.json", default={})
                 reviews[dataset_id] = {
-                    **saved, "status": saved.get("status", "attribution_pending"),
-                    "error_type": "KeyboardInterrupt"}
+                    **saved,
+                    "status": saved.get("status", "attribution_pending"),
+                    "error_type": "KeyboardInterrupt",
+                }
                 state["status"] = "unresolved"
                 state["error"] = "Dataset review interrupted; recovery required"
                 self.repository.save(state, path)
@@ -95,17 +136,31 @@ class CampaignRunner:
             except Exception as exc:
                 saved = read_json(directory / "review.json", default={})
                 reviews[dataset_id] = {
-                    **saved, "status": saved.get("status", "attribution_pending"),
-                    "error_type": type(exc).__name__, "error": str(exc)}
-                emit_event("regular.dataset_review_blocked", {
-                    "campaign_id": campaign_id, "dataset_id": dataset_id,
-                    "exception_type": type(exc).__name__,
-                    "review_ref": str(directory / "review.json"),
-                })
-                write_progress(f"{dataset_id} · 数据集收尾待恢复 · {type(exc).__name__} · {exc}")
+                    **saved,
+                    "status": saved.get("status", "attribution_pending"),
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                }
+                emit_event(
+                    "regular.dataset_review_blocked",
+                    {
+                        "campaign_id": campaign_id,
+                        "dataset_id": dataset_id,
+                        "exception_type": type(exc).__name__,
+                        "review_ref": str(directory / "review.json"),
+                    },
+                )
+                write_progress(
+                    f"{dataset_id} · 数据集收尾待恢复 · {type(exc).__name__} · {exc}"
+                )
             self.repository.save(state, path)
-            if (reviews[dataset_id].get("status") in {"optimization_pending", "optimization_prepared"}
-                    or reviews[dataset_id].get("error_type") in {"ModelError", "ModelBudgetError"}):
+            if reviews[dataset_id].get("status") in {
+                "optimization_pending",
+                "optimization_prepared",
+            } or reviews[dataset_id].get("error_type") in {
+                "ModelError",
+                "ModelBudgetError",
+            }:
                 state["status"] = "unresolved"
                 state["error"] = "Dataset review requires recovery before new research"
                 self.repository.save(state, path)
@@ -134,7 +189,7 @@ class CampaignRunner:
         while state["budget"]["used"]["batches"] < attempt_limit:
             if resume_batch is None and self.finish_ready_datasets() is False:
                 break
-            if self.stop_flag and self.stop_flag.exists():
+            if self.stop_flag and self.stop_flag.exists() and resume_batch is None:
                 state["status"] = "user_stopped"
                 break
             used = state["budget"]["used"]["batches"]

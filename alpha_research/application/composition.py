@@ -1,4 +1,5 @@
 """Construct one execution graph while its workspace lease is held."""
+
 import json
 import os
 import sys
@@ -24,17 +25,41 @@ class ResearchCompositionRoot:
     def __init__(self, dependencies):
         self.dependencies = dependencies
 
-    def open(self, args, root, identity, registry_path, registry_assignments, *, environment=None):
+    def open(
+        self,
+        args,
+        root,
+        identity,
+        registry_path,
+        registry_assignments,
+        *,
+        environment=None,
+    ):
         root = Path(root).resolve()
         stop_signals = StopSignals(root / "state")
         if identity:
             shared, task_id = identity
             stop_signals.global_flag = shared / "state" / "stop.flag"
             stop_signals.launch_flag = task_stop_flag(shared, task_id)
-        if stop_signals.exists() and args.command not in {
-                "recover", "recover-research", "recover-workflow", "recover-task",
-                "sync-backtest-cache", "tag-alpha"}:
-            raise ResearchSetupError("research is stopped; no new platform work will start")
+        recovering_campaign = args.command == "run-campaign" and bool(
+            getattr(args, "resume_campaign", None)
+        )
+        if (
+            stop_signals.exists()
+            and not recovering_campaign
+            and args.command
+            not in {
+                "recover",
+                "recover-research",
+                "recover-workflow",
+                "recover-task",
+                "sync-backtest-cache",
+                "tag-alpha",
+            }
+        ):
+            raise ResearchSetupError(
+                "research is stopped; no new platform work will start"
+            )
         resources = ExecutionResources(root, stop_signals)
         resources.acquire()
         try:
@@ -42,13 +67,22 @@ class ResearchCompositionRoot:
                 shared, task_id = identity
                 binding_environment = os.environ if environment is None else environment
                 admitted = TaskRepository(shared).load(task_id)
-                if (admitted["status"] not in {"running", "recovering"}
-                        or admitted["launch_id"] != binding_environment.get("ALPHA_RESEARCH_TASK_LAUNCH_ID")
-                        or admitted["task_id"] != binding_environment.get("ALPHA_RESEARCH_TASK_ID")
-                        or str(admitted["slots"]) != binding_environment.get("ALPHA_SIMULATION_SLOTS")):
-                    raise ResearchSetupError("execution does not have the current full task admission")
+                if (
+                    admitted["status"] not in {"running", "recovering"}
+                    or admitted["launch_id"]
+                    != binding_environment.get("ALPHA_RESEARCH_TASK_LAUNCH_ID")
+                    or admitted["task_id"]
+                    != binding_environment.get("ALPHA_RESEARCH_TASK_ID")
+                    or str(admitted["slots"])
+                    != binding_environment.get("ALPHA_SIMULATION_SLOTS")
+                ):
+                    raise ResearchSetupError(
+                        "execution does not have the current full task admission"
+                    )
                 TaskConfiguration(root=shared, arguments=()).verify(root, admitted)
-            self._assemble(resources, args, registry_path, registry_assignments, environment)
+            self._assemble(
+                resources, args, registry_path, registry_assignments, environment
+            )
         except BaseException as exc:
             try:
                 resources.close()
@@ -57,36 +91,54 @@ class ResearchCompositionRoot:
             raise
         return resources
 
-    def _assemble(self, resources, args, registry_path, registry_assignments, environment):
+    def _assemble(
+        self, resources, args, registry_path, registry_assignments, environment
+    ):
         root = resources.root
         config_path = args.config or root / "config" / "nastu_quant.json"
         cfg = load_config(
             config_path,
-            initialize=(args.config is None or is_default_config_path(config_path, root)))
-        model_free = (
-            args.command in {"plan-regular", "plan-optimization", "plan-super",
-                             "recover-research", "sync-backtest-cache", "tag-alpha"}
-            or (args.command in {"recover-workflow", "recover-task"}
-                and args.workflow != "regular")
+            initialize=(
+                args.config is None or is_default_config_path(config_path, root)
+            ),
+        )
+        model_free = args.command in {
+            "plan-regular",
+            "plan-optimization",
+            "plan-super",
+            "recover-research",
+            "sync-backtest-cache",
+            "tag-alpha",
+        } or (
+            args.command in {"recover-workflow", "recover-task"}
+            and args.workflow != "regular"
         )
         if not model_free:
             if registry_assignments:
-                cfg = prepare_registered_model_runtime(cfg, registry_assignments, registry_path)
+                cfg = prepare_registered_model_runtime(
+                    cfg, registry_assignments, registry_path
+                )
             else:
                 cfg["model"] = load_role_profile(cfg)
                 if cfg["model"].get("provider") == "role_router":
-                    raise ModelRegistryError("select registered roles with --lead <id> --executor <id>")
+                    raise ModelRegistryError(
+                        "select registered roles with --lead <id> --executor <id>"
+                    )
             resources.model = self.dependencies.model_client_factory(cfg["model"])
         resources.config = cfg
         # A private environment snapshot belongs to this transport. Preparing
         # another execution must not redirect an already-assembled gateway.
         environ = dict(os.environ if environment is None else environment)
         environ["NASTU_QUANT_STATE_DIR"] = str(root / "state")
-        credential_env = (cfg.get("auth") or {}).get("credential_env", "BRAIN_CREDENTIALS_FILE")
+        credential_env = (cfg.get("auth") or {}).get(
+            "credential_env", "BRAIN_CREDENTIALS_FILE"
+        )
         if not environ.get("BRAIN_CREDENTIALS_FILE") and credential_env:
             configured = environ.get(credential_env)
             if configured:
-                environ["BRAIN_CREDENTIALS_FILE"] = str(expand_path(configured).resolve())
+                environ["BRAIN_CREDENTIALS_FILE"] = str(
+                    expand_path(configured).resolve()
+                )
         credentials = None
         if getattr(args, "brain_credentials_stdin", False):
             try:
@@ -94,11 +146,18 @@ class ResearchCompositionRoot:
                 if not isinstance(credentials, dict):
                     raise ValueError("credentials must be an object")
             except (OSError, ValueError) as exc:
-                raise ResearchSetupError("BRAIN credentials input is unavailable or invalid") from exc
+                raise ResearchSetupError(
+                    "BRAIN credentials input is unavailable or invalid"
+                ) from exc
         resources.gateway = self.dependencies.gateway_factory(
-            credentials=credentials, environ=environ)
+            credentials=credentials, environ=environ
+        )
         if not model_free and args.command not in {"run-super", "run-optimization"}:
             resources.agent = build_regular_batch_runner(
-                resources.gateway, resources.model, cfg, root / "runs",
+                resources.gateway,
+                resources.model,
+                cfg,
+                root / "runs",
                 stop_flag=resources.stop_signals,
-                simulation_slots=getattr(args, "simulation_slots", None))
+                simulation_slots=getattr(args, "simulation_slots", None),
+            )

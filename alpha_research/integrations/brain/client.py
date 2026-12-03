@@ -1,4 +1,5 @@
 """The sole authenticated HTTP session for a BRAIN account."""
+
 import json
 import os
 from threading import RLock
@@ -12,15 +13,17 @@ from alpha_research.integrations.brain.common import PlatformError
 
 class BrainHttpClient:
     """One in-memory session using injected credentials or the selected file."""
+
     base_url = "https://api.worldquantbrain.com"
 
     def __init__(self, session=None, *, credentials=None):
         self._credentials = None
         self._account = None
         if credentials is not None:
-            if (not isinstance(credentials, dict)
-                    or not all(isinstance(credentials.get(key), str) and credentials[key].strip()
-                               for key in ("username", "password"))):
+            if not isinstance(credentials, dict) or not all(
+                isinstance(credentials.get(key), str) and credentials[key].strip()
+                for key in ("username", "password")
+            ):
                 raise PlatformError("BRAIN credentials input is invalid")
             self._credentials = credentials["username"], credentials["password"]
         self.session = session or requests.Session()
@@ -33,10 +36,35 @@ class BrainHttpClient:
     def _url(self, path):
         url = urljoin(self.base_url + "/", path)
         parts = urlsplit(url)
-        if (parts.scheme != "https" or parts.hostname != "api.worldquantbrain.com"
-                or parts.port not in (None, 443) or parts.username or parts.password):
+        if (
+            parts.scheme != "https"
+            or parts.hostname != "api.worldquantbrain.com"
+            or parts.port not in (None, 443)
+            or parts.username
+            or parts.password
+        ):
             raise PlatformError("platform URL has an unexpected origin")
         return url
+
+    def replace_credentials(self, credentials):
+        """Refresh an in-memory password without changing the account identity."""
+        if (
+            not isinstance(credentials, dict)
+            or set(credentials) != {"username", "password"}
+            or not all(
+                isinstance(value, str) and value.strip()
+                for value in credentials.values()
+            )
+        ):
+            raise PlatformError("BRAIN credentials input is invalid")
+        replacement = credentials["username"], credentials["password"]
+        with self._session_lock:
+            if self._closed or replacement[0] != self.catalog_account:
+                raise ValueError("当前工作区已绑定另一个 BRAIN 账号")
+            if replacement != self._credentials:
+                self._credentials = replacement
+                self.authenticated = False
+                self.session.cookies.clear()
 
     def _file_credentials(self):
         source = os.environ.get("BRAIN_CREDENTIALS_FILE")
@@ -49,10 +77,17 @@ class BrainHttpClient:
                 raise ValueError("invalid credentials object")
             email = nested.get("email") or data.get("email")
             password = nested.get("password") or data.get("password")
-            if not isinstance(email, str) or not email or not isinstance(password, str) or not password:
+            if (
+                not isinstance(email, str)
+                or not email
+                or not isinstance(password, str)
+                or not password
+            ):
                 raise ValueError("incomplete credentials")
         except (OSError, ValueError, AttributeError, TypeError) as exc:
-            raise PlatformError("BRAIN credentials file is unavailable or invalid") from exc
+            raise PlatformError(
+                "BRAIN credentials file is unavailable or invalid"
+            ) from exc
         return email, password
 
     def _auth(self):
@@ -65,13 +100,20 @@ class BrainHttpClient:
     def _login(self):
         auth = self._auth()
         try:
-            response = self.session.post(self.base_url + "/authentication",
-                                         auth=auth, timeout=40,
-                                         allow_redirects=False)
+            response = self.session.post(
+                self.base_url + "/authentication",
+                auth=auth,
+                timeout=40,
+                allow_redirects=False,
+            )
         except requests.RequestException as exc:
-            raise PlatformError(f"BRAIN authentication failed: {type(exc).__name__}") from exc
+            raise PlatformError(
+                f"BRAIN authentication failed: {type(exc).__name__}"
+            ) from exc
         if response.status_code not in (200, 201):
-            raise PlatformError(f"BRAIN authentication failed: HTTP {response.status_code}")
+            raise PlatformError(
+                f"BRAIN authentication failed: HTTP {response.status_code}"
+            )
         self.authenticated = True
 
     @property
@@ -90,16 +132,25 @@ class BrainHttpClient:
         if not self.authenticated:
             self._login()
         try:
-            response = self.session.request(method, url, params=params, json=json, timeout=40,
-                                            allow_redirects=False)
+            response = self.session.request(
+                method, url, params=params, json=json, timeout=40, allow_redirects=False
+            )
             if response.status_code == 401:
                 self.authenticated = False
                 if method in {"GET", "OPTIONS"}:
                     self._login()
-                    response = self.session.request(method, url, params=params, json=json, timeout=40,
-                                                    allow_redirects=False)
+                    response = self.session.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        timeout=40,
+                        allow_redirects=False,
+                    )
         except requests.RequestException as exc:
-            raise PlatformError(f"platform request failed: {type(exc).__name__}") from exc
+            raise PlatformError(
+                f"platform request failed: {type(exc).__name__}"
+            ) from exc
         return response
 
     def close(self):
@@ -108,6 +159,3 @@ class BrainHttpClient:
                 self._closed = True
                 self.authenticated = False
                 self.session.close()
-
-
-

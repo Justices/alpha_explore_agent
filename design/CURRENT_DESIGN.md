@@ -163,7 +163,7 @@ stateDiagram-v2
 
 ## 6. 中文工作台与平台目录
 
-工作台以 `workbench/serve.py` 作为服务组合入口；请求契约、HTTP Handler、应用用例、持久化、平台适配及 `ResearchTaskManager` 分属独立模块。服务入口不再转发或导出历史工具函数，HTML 资源纳入 Python 打包配置。工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
+工作台以 `workbench/serve.py` 作为服务组合入口；请求契约、HTTP Handler、应用用例、持久化、平台适配分属独立模块，任务生命周期统一归属 application/orchestration 的 TaskSupervisor。服务入口不再转发或导出历史工具函数，HTML 资源纳入 Python 打包配置。工作台具备研究记录管理、实际研究创建、预检、任务槽位申请、进度/结果、停止和显式恢复。手工「新建研究记录」只保存证据，不申请槽位或启动 Simulation；「启动研究」才调用任务管理器。两种表单复用同一个平台选择组件。
 
 Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category，再填写其余条件，Dataset 多选区域位于最后。Universe 依赖 Region + Delay；Category 从有效范围的 Dataset 目录提取；Dataset 依赖所有上游条件。Universe 留空时合并全部有效 Universe，Category 留空不过滤，Dataset 不选择即自动探索。上游改变清除不适用的下游选择；搜索、全选当前搜索结果和清空仅改变选择，不扩大查询范围。平台失败时禁止把静态伪数据当作有效选项。
 
@@ -176,7 +176,7 @@ Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category
 | GET /api/tasks、/api/tasks/{id}/status、/events | 独立任务、队列、证据及进度 |
 | POST /api/tasks | 停止、恢复及恢复等待队列 |
 
-当前平台级联选择要求并行共享 Runtime 和配置文件凭证；独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。工作台所有状态查询子进程统一使用 UTF-8 Python 环境，以二进制管道接收输出后在请求线程严格解析 UTF-8 JSON 对象；无效输出、超时或子进程失败返回 HTTP 503，不输出原始子进程日志，不修改研究状态。
+平台级联选择使用共享 Runtime；配置文件凭证和浏览器内存凭证都通过 ResearchServiceHost 装配同一个 TaskSupervisor。独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。状态、任务、进度、退出回执和研究摘要直接使用 QueryService，查询不启动子进程、不修改任务记录。配置模式在服务启动时打开宿主，浏览器模式在明确保存凭证时打开；GET 目录接口只消费已打开的服务。
 
 ### 6.1 手动维护目录与七天文件缓存
 
@@ -834,3 +834,10 @@ Agent/Session、账号 Runtime 组合、统一 Supervisor/Workbench、资格依�
 独立 CLI 通过 InProcessLauncher 执行已准入任务；已有服务通过认证的 TaskControlEndpoint 提供同一队列和配额，AttachedExecutionMonitor 只核实调用方进程回执。遗留端点只有在旧账号/Agent 写锁均已释放后才可接管。全局停止下可显式恢复原回执，所有新 POST 仍受 StopToken 阻断；任务停止会从等待队列取消。工作台状态查询直接使用 QueryService，不再启动查询子进程。Local Regular 控制面与隔离执行工作区分别绑定，原 Task/授权记录留在控制根，研究证据及恢复日记归属执行工作区。当前仅静态校验；没有运行测试、模型或平台调用。
 
 该组不代表全部迁移完成：工作台单任务启动实现仍需并入同一应用服务；ResearchAgent/ResearchSession、原生运行聚合、资格依赖注入、控制面组合与历史命名清理继续实施。现有用例只迁移装配与引用，不新增案例；运行验收仍待用户授权后的统一离线验证。
+
+
+第十组完成工作台单一任务生命周期：删除 WorkbenchLaunchService、旧 launch_evidence 函数集合和查询子进程；ResearchServiceHost 统一 CLI、工作台及独立服务的资源装配与关闭，底层 BRAIN service 只拥有传输资源。两种凭证来源共用 TaskSupervisor，密码更正只更新同账号内存会话，不写入任务或传给子进程。WorkbenchCommands 负责请求适配，TaskMaintenance 处理明确删除；停止、恢复和人工核实均交给共享任务核心。
+
+LaunchRepository 与 ProcessObserver 只投影已封存回执和 OS 租约；TaskSupervisor 是任务终态唯一写入者，进程已退出与平台未决占用独立呈现。共享页面的研究、摘要和恢复操作使用 task_id + 领域目标，避免相同范围的 Campaign ID 跨任务碰撞。页面允许多个任务排队，未知容量显示待核实；启动操作保存固定 OperationId 以支持同请求重试。全局停止下的显式 Campaign 恢复只协调已存在回执，不展开新诊断、模型规划、已发布未提交组或 Dataset 优化。
+
+本组仍只做静态检查并迁移现有用例，没有新增或运行测试，也没有调用模型或 BRAIN。原根工作区的既有证据归属迁移仍需完成：必须保留原路径和签名，以明确的研究/工作流/配置绑定接入新任务，不能用新建空工作区冒充恢复。后续还包括 ResearchAgent/Session、原生运行聚合、资格依赖、控制面与历史命名收口；当前没有宣称全部开发完成。

@@ -9,6 +9,7 @@ from uuid import uuid4
 from alpha_research.orchestration.tasks.capacity import SlotAdmissionError
 from alpha_research.orchestration.tasks.contracts import LaunchSpec
 from alpha_research.state.launch_lifecycle import PROTOCOL, read_receipt
+from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.state.store import atomic_write_json, update_stop_flag
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 
@@ -66,16 +67,20 @@ class TaskSupervisor:
                 manifest, receipt, lease = self.tasks.launch_paths(
                     row["task_id"], row["launch_id"]
                 )
-                with SingleWriterLock(lease):
-                    saved = json.loads(manifest.read_text(encoding="utf-8"))
-                    if (
-                        saved.get("status") == "queued"
-                        and read_receipt(receipt, row["launch_id"]) is None
-                    ):
-                        rows.append(row)
-                    else:
-                        row["status"] = "execution_unknown"
-                        self.tasks.save(row)
+                try:
+                    with SingleWriterLock(lease):
+                        saved = json.loads(manifest.read_text(encoding="utf-8"))
+                        if (
+                            saved.get("status") == "queued"
+                            and read_receipt(receipt, row["launch_id"]) is None
+                        ):
+                            rows.append(row)
+                            continue
+                except (OSError, ValueError, KeyError, TypeError, WriterLockError):
+                    pass
+                row["status"] = "execution_unknown"
+                self.tasks.save(row)
+                self.reconcile_exit(row)
             else:
                 self.reconcile_exit(row)
         self.pending.extend(
@@ -269,27 +274,15 @@ class TaskSupervisor:
             or task_id in self.threads
         ):
             return row
-        _, receipt, lease = self.tasks.launch_paths(task_id, row["launch_id"])
-        try:
-            evidence = read_receipt(receipt, row["launch_id"])
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            evidence = None
-            row["receipt_error"] = type(exc).__name__
-        row["local_exit_verified"] = False
-        if evidence and evidence["status"] == "exited":
-            row["outcome"] = evidence["outcome"]
-            row["status"] = "exited"
-            row["local_exit_verified"] = True
-        else:
-            row["status"] = "execution_unknown"
-            if not lease_held:
-                try:
-                    with SingleWriterLock(lease):
-                        row.pop("old_process_may_be_running", None)
-                except WriterLockError:
-                    row["old_process_may_be_running"] = True
-            else:
-                row.pop("old_process_may_be_running", None)
+        observed = ProcessObserver().inspect(
+            self.tasks.workspace(task_id),
+            row["launch_id"],
+            workflow=row["active_workflow"],
+            lease_held=lease_held,
+        )
+        for key in ("old_process_may_be_running", "receipt_error"):
+            row.pop(key, None)
+        row.update(observed)
         self.tasks.save(row)
         return row
 
@@ -315,6 +308,27 @@ class TaskSupervisor:
                 self.pending.remove(task_id)
                 row.update(status="cancelled", local_exit_verified=True)
             self.tasks.save(row)
+            return row
+
+    def acknowledge_exit(self, task_id):
+        with self.lock:
+            row = self.tasks.load(task_id)
+            if row["status"] != "execution_unknown" or task_id in self.threads:
+                raise ValueError("task does not have an interrupted execution")
+            workspace = self.tasks.workspace(task_id)
+            manifest, _, lease = self.tasks.launch_paths(task_id, row["launch_id"])
+            with (
+                SingleWriterLock(lease),
+                SingleWriterLock(workspace / "state" / "agent.lock"),
+            ):
+                saved = json.loads(manifest.read_text(encoding="utf-8"))
+                atomic_write_json(manifest, {**saved, "status": "superseded"})
+                row["exit_acknowledged_at"] = now()
+                row.pop("old_process_may_be_running", None)
+                self.tasks.save(row)
+            # Acknowledgement prevents a delayed launch; it never changes an
+            # unknown platform intent or fabricates a sealed exit receipt.
+            self.admission.retire(task_id)
             return row
 
     def resume(self, task_id, target, workflow):
@@ -360,7 +374,11 @@ class TaskSupervisor:
 
     def queue_snapshot(self):
         with self.lock:
-            return {"paused": self.queue_paused, "waiting": tuple(self.pending)}
+            return {
+                "paused": self.queue_paused,
+                "waiting": tuple(self.pending),
+                "active": tuple(self.threads),
+            }
 
     def retire_if_idle(self):
         with self.lock:

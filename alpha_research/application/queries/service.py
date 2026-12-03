@@ -8,12 +8,15 @@ from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report
 from alpha_research.orchestration.tasks.capacity import effective_capacity
-from alpha_research.orchestration.tasks.launch_evidence import recent_progress
+from alpha_research.application.queries.progress import recent_progress
+from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
+from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.qualification.pool import CandidatePool, policy_hash
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_identity, task_stop_flag
 from alpha_research.workflows.regular.campaign import campaign_can_resume
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 
 
 class QueryService:
@@ -44,11 +47,159 @@ class QueryService:
         self.tasks.load(task_id)
         return self.research(self.tasks.workspace(task_id))
 
+    def owner_for(self, target, task_id):
+        if not isinstance(target, str) or not target.strip() or "\x00" in target:
+            raise ValueError("研究目标无效")
+        matches = []
+        for row in [self.tasks.load(task_id)]:
+            values = {row["task_id"], row["launch_id"]}
+            values.update(
+                value
+                for key, value in (row.get("outcome") or {}).items()
+                if key
+                in {"campaign_id", "run_id", "simulation_intent_ref", "record_ref"}
+                and isinstance(value, str)
+            )
+            workspace = self.tasks.workspace(row["task_id"])
+            owns_path = Path(target).is_absolute() and Path(
+                target
+            ).resolve().is_relative_to(workspace)
+            owns_campaign = (
+                len(target) == 32
+                and all(c in "0123456789abcdef" for c in target)
+                and (
+                    workspace
+                    / "state"
+                    / "research_v1_1"
+                    / "campaign_runs"
+                    / (target + ".json")
+                ).is_file()
+            )
+            if target in values or owns_path or owns_campaign:
+                matches.append(row)
+        if len(matches) != 1:
+            raise ValueError("研究记录未唯一绑定到受管任务")
+        return matches[0]
+
+    def observed_task(self, row, active=()):
+        if row["task_id"] not in active and row["status"] in {
+            "running",
+            "recovering",
+            "execution_unknown",
+        }:
+            return {
+                **row,
+                **ProcessObserver().inspect(
+                    self.tasks.workspace(row["task_id"]),
+                    row["launch_id"],
+                    workflow=row["active_workflow"],
+                ),
+            }
+        return row
+
+    def launches(self, *, active=()):
+        rows = []
+        for task in self.tasks.list():
+            for launch in LaunchRepository(self.tasks.logs(task["task_id"])).history():
+                current = launch["launch_id"] == task["launch_id"]
+                projection = (
+                    self.observed_task(task, active)
+                    if current
+                    else LaunchRepository(self.tasks.logs(task["task_id"])).observe(
+                        launch
+                    )
+                )
+                rows.append(
+                    {
+                        **launch,
+                        **(projection.get("outcome") or {}),
+                        **projection,
+                        "task_id": task["task_id"],
+                        "events": self.events(task["task_id"]) if current else [],
+                    }
+                )
+        return sorted(
+            rows,
+            key=lambda row: (
+                row.get("updated_at", row.get("started_at", "")),
+                row["launch_id"],
+            ),
+            reverse=True,
+        )[:50]
+
+    def campaign_summary(self, campaign_id, task_id):
+        task = self.owner_for(campaign_id, task_id)
+        workspace = self.tasks.workspace(task["task_id"])
+        path, _ = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(
+            campaign_id
+        )
+        return json.loads(
+            path.with_name(f"{campaign_id}_summary.json").read_text(encoding="utf-8")
+        )
+
+    def workspace_report(self, config=None):
+        report = self.research(config=config)
+        if self.tasks is None:
+            return report
+        for task in self.tasks.list():
+            snapshot = self.task(task["task_id"])
+            for key, values in snapshot.items():
+                if isinstance(values, list):
+                    report[key].extend(
+                        {**item, "task_id": task["task_id"]}
+                        if isinstance(item, dict)
+                        else item
+                        for item in values
+                    )
+            pool = snapshot["global_alpha_pool"]
+            if pool["status"] != "available":
+                report["global_alpha_pool"]["status"] = "unavailable"
+            report["global_alpha_pool"].setdefault("entries", []).extend(
+                {**item, "task_id": task["task_id"]} for item in pool.get("entries", [])
+            )
+        pool = report["global_alpha_pool"]
+        grouped = {}
+        for item in pool.get("entries", []):
+            grouped.setdefault(item["alpha_id"], []).append(item)
+        pool["entries"] = [
+            max(rows, key=lambda row: (row["latest_updated_at"], row["candidate_id"]))
+            for rows in grouped.values()
+        ]
+        pool["alpha_count"] = len(pool["entries"])
+        pool["candidate_count"] = sum(
+            row["candidate_status"] == "CANDIDATE" for row in pool["entries"]
+        )
+        pool["preferred_count"] = sum(
+            row["candidate_status"] == "CANDIDATE"
+            and row["preferred_status"] == "PREFERRED"
+            for row in pool["entries"]
+        )
+        report["v11_candidates"] = [
+            row for row in pool["entries"] if row["candidate_status"] == "CANDIDATE"
+        ]
+        report["v11_preferred"] = [
+            row
+            for row in report["v11_candidates"]
+            if row["preferred_status"] == "PREFERRED"
+        ]
+        return report
+
     def events(self, task_id):
         row = self.tasks.load(task_id)
         return recent_progress(self.tasks.logs(task_id) / (row["launch_id"] + ".jsonl"))
 
     def capacity(self):
+        if self.runtime is None:
+            return {
+                "scheduler": {
+                    "limit": 8,
+                    "reserved": None,
+                    "effective_available": None,
+                    "allocations": {},
+                    "status": "unavailable",
+                },
+                "platform": {"pending": None, "by_task": {}, "status": "unavailable"},
+            }
         allocation = self.runtime.allocator.snapshot()
         platform = self.runtime.capacity_snapshot()
         return {
@@ -62,12 +213,19 @@ class QueryService:
         }
 
     def task_list(self, queue):
-        rows = self.tasks.list()
+        rows = [
+            self.observed_task(row, queue.get("active", ()))
+            for row in self.tasks.list()
+        ]
         capacity = self.capacity()
         allocation, pending = capacity["scheduler"], capacity["platform"]
         for row in rows:
             task_id = row["task_id"]
-            row["reserved_slots"] = allocation["allocations"].get(task_id, 0)
+            row["reserved_slots"] = (
+                allocation["allocations"].get(task_id, 0)
+                if self.runtime is not None
+                else None
+            )
             if row["status"] in {"queued", "running", "recovering"}:
                 row["scheduler_state"] = (
                     "admitted" if row["reserved_slots"] else "waiting"
@@ -77,7 +235,9 @@ class QueryService:
                 if task_id in queue["waiting"]
                 else None
             )
-            row["pending_simulations"] = pending["by_task"].get(task_id, 0)
+            row["pending_simulations"] = (
+                pending["by_task"].get(task_id, 0) if self.runtime is not None else None
+            )
             row["expression_queue"] = self.expression_queue(task_id)
         return {
             "enabled": True,
