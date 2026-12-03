@@ -1,4 +1,10 @@
 """Offline checks for runtime readiness and persisted model call governance."""
+
+from alpha_research.agents.decisions import (
+    DecisionIdentity,
+    DecisionRequest,
+    DecisionResult,
+)
 import io
 import json
 import sys
@@ -10,12 +16,16 @@ from unittest.mock import patch
 
 from alpha_research.agents.doctor import check_registered_roles
 from alpha_research.agents.governance import (
-    ModelBudgetError, ModelCallLedger, validate_policy,
+    ModelBudgetError,
+    ModelCallLedger,
+    validate_policy,
 )
 from alpha_research.agents.registry import (
-    bundled_registry_path, load_registry, select_registered_backends,
+    bundled_registry_path,
+    load_registry,
+    select_registered_backends,
 )
-from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.application.model_factory import build_model_runtime
 from alpha_research.cli import main as research_main
 
@@ -29,10 +39,14 @@ def _model_config():
 
 
 def _selected(lead="codex", executor="glm"):
-    profile = json.loads((ROOT / "alpha_research" / "agents" /
-                          "role_profile.json").read_text(encoding="utf-8"))
+    profile = json.loads(
+        (ROOT / "alpha_research" / "agents" / "role_profile.json").read_text(
+            encoding="utf-8"
+        )
+    )
     return select_registered_backends(
-        profile, load_registry(bundled_registry_path()),
+        profile,
+        load_registry(bundled_registry_path()),
         assignments={"research_lead": lead, "research_executor": executor},
     )
 
@@ -40,8 +54,11 @@ def _selected(lead="codex", executor="glm"):
 class ModelDoctorTests(unittest.TestCase):
     def test_reports_local_cli_and_credentials_without_remote_calls(self):
         result = check_registered_roles(
-            _selected(), environ={"ZAI_API_KEY": "unprinted-secret"},
-            which=lambda executable, **kw: sys.executable if executable in {"codex", "codex.exe"} else None,
+            _selected(),
+            environ={"ZAI_API_KEY": "unprinted-secret"},
+            which=lambda executable, **kw: sys.executable
+            if executable in {"codex", "codex.exe"}
+            else None,
             sdk_present=lambda: False,
         )
         self.assertEqual(result["status"], "READY_LOCAL")
@@ -54,7 +71,9 @@ class ModelDoctorTests(unittest.TestCase):
 
     def test_missing_executable_and_key_block_locally(self):
         result = check_registered_roles(
-            _selected(), environ={}, which=lambda executable, **kw: None,
+            _selected(),
+            environ={},
+            which=lambda executable, **kw: None,
             sdk_present=lambda: False,
         )
         self.assertEqual(result["status"], "BLOCKED_LOCAL")
@@ -64,23 +83,36 @@ class ModelDoctorTests(unittest.TestCase):
     def test_sdk_ready_only_with_package_and_environment(self):
         result = check_registered_roles(
             _selected(lead="antigravity", executor="kimi"),
-            environ={"GEMINI_API_KEY": "fixture"}, sdk_present=lambda: True,
+            environ={"GEMINI_API_KEY": "fixture"},
+            sdk_present=lambda: True,
         )
         self.assertFalse(result["roles"]["research_executor"]["ready_local"])
         self.assertTrue(result["roles"]["research_lead"]["ready_local"])
         self.assertEqual(result["status"], "BLOCKED_LOCAL")
 
     def test_cli_doctor_never_calls_provider_or_brain(self):
-        with tempfile.TemporaryDirectory() as folder, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("brain call")), \
-             patch("subprocess.run", side_effect=AssertionError("agent call")), \
-             patch("alpha_research.agents.doctor.shutil.which", return_value=None):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch(
+                "alpha_research.cli.Gateway", side_effect=AssertionError("brain call")
+            ),
+            patch("subprocess.run", side_effect=AssertionError("agent call")),
+            patch("alpha_research.agents.doctor.shutil.which", return_value=None),
+        ):
             stdout = io.StringIO()
             with redirect_stdout(stdout):
-                result = research_main([
-                    "--state-root", folder, "--lead", "codex",
-                    "--executor", "glm", "models", "doctor",
-                ])
+                result = research_main(
+                    [
+                        "--state-root",
+                        folder,
+                        "--lead",
+                        "codex",
+                        "--executor",
+                        "glm",
+                        "models",
+                        "doctor",
+                    ]
+                )
             self.assertEqual(result, 2)
             report = json.loads(stdout.getvalue())
             self.assertEqual(report["status"], "BLOCKED_LOCAL")
@@ -94,8 +126,9 @@ class ModelLedgerTests(unittest.TestCase):
             ledger.reserve("R1", "C1", task="plan_experiments", role="research_lead")
             ledger.settle("R1", "C1", success=True, token_in=5, token_out=7)
             reloaded = ModelCallLedger(folder, POLICY)
-            reloaded.reserve("R1", "C2", task="attribute_results",
-                             role="research_executor")
+            reloaded.reserve(
+                "R1", "C2", task="attribute_results", role="research_executor"
+            )
             reloaded.settle("R1", "C2", success=False)
             status = ledger.status("R1")
             self.assertEqual(status["attempts"], 2)
@@ -177,8 +210,11 @@ class ModelLedgerTests(unittest.TestCase):
                 ledger._load(path, "R2")
             with self.assertRaisesRegex(ModelBudgetError, "lock symlink forbidden"):
                 ledger.reserve("R2", "C1", task="offline")
-            self.assertEqual(list(external.iterdir()), [],
-                             "linked budget directory must remain untouched")
+            self.assertEqual(
+                list(external.iterdir()),
+                [],
+                "linked budget directory must remain untouched",
+            )
 
     def test_automatic_failover_policy_is_disallowed(self):
         with self.assertRaisesRegex(ModelBudgetError, "automatic model failover"):
@@ -200,28 +236,58 @@ class ModelLedgerTests(unittest.TestCase):
 
     def test_recorder_counts_calls_before_model_execution(self):
         with tempfile.TemporaryDirectory() as folder:
-            recorder = DecisionRecorder(
+            recorder = build_model_invocations(
                 build_model_runtime(_model_config()),
-                Path(folder), governance=POLICY,
+                Path(folder),
+                governance=POLICY,
             )
-            recorder.begin_session(research_id="R1")
-            recorder.complete_json("plan_experiments", {"iteration": 1})
-            recorder.complete_json("attribute_results", {"iteration": 2})
+            recorder_identity = DecisionIdentity.create(research_id="R1")
+            (
+                _decision_result := recorder.invoke(
+                    DecisionRequest.create(
+                        "plan_experiments", {"iteration": 1}, identity=recorder_identity
+                    )
+                )
+            ).decision
+            (
+                _decision_result := recorder.invoke(
+                    DecisionRequest.create(
+                        "attribute_results",
+                        {"iteration": 2},
+                        identity=recorder_identity,
+                    )
+                )
+            ).decision
             status = recorder.budget.status("R1")
             self.assertEqual(status["attempts"], 2)
             self.assertEqual(status["successful"], 2)
             with self.assertRaisesRegex(ModelBudgetError, "attempt budget exhausted"):
-                recorder.complete_json("plan_experiments", {"iteration": 3})
+                (
+                    _decision_result := recorder.invoke(
+                        DecisionRequest.create(
+                            "plan_experiments",
+                            {"iteration": 3},
+                            identity=recorder_identity,
+                        )
+                    )
+                ).decision
 
     def test_recorder_counts_error_as_attempt_not_retry(self):
         with tempfile.TemporaryDirectory() as folder:
-            recorder = DecisionRecorder(
+            recorder = build_model_invocations(
                 build_model_runtime(_model_config()),
-                Path(folder), governance=POLICY,
+                Path(folder),
+                governance=POLICY,
             )
-            recorder.begin_session(research_id="R1")
+            recorder_identity = DecisionIdentity.create(research_id="R1")
             with self.assertRaises(Exception):
-                recorder.complete_json("task_without_mock_response", {})
+                (
+                    _decision_result := recorder.invoke(
+                        DecisionRequest.create(
+                            "task_without_mock_response", {}, identity=recorder_identity
+                        )
+                    )
+                ).decision
             report = recorder.budget.status("R1")
             self.assertEqual(report["attempts"], 1)
             self.assertEqual(report["failed"], 1)
@@ -231,19 +297,37 @@ class ModelLedgerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             policy = dict(POLICY, max_calls=1)
             batch = Path(folder) / "batch"
-            first = DecisionRecorder(
-                build_model_runtime(_model_config()), Path(folder), governance=policy,
+            first = build_model_invocations(
+                build_model_runtime(_model_config()),
+                Path(folder),
+                governance=policy,
             )
-            first.begin_session(research_id="R1")
-            first.bind_batch(batch)
-            result = first.complete_json("plan_experiments", {"step": 1})
-            second = DecisionRecorder(
-                build_model_runtime(_model_config()), Path(folder), governance=policy,
+            first_identity = DecisionIdentity.create(research_id="R1")
+            first_identity = first.attach_batch(first_identity, batch)
+            result = (
+                _decision_result := first.invoke(
+                    DecisionRequest.create(
+                        "plan_experiments", {"step": 1}, identity=first_identity
+                    )
+                )
+            ).decision
+            second = build_model_invocations(
+                build_model_runtime(_model_config()),
+                Path(folder),
+                governance=policy,
             )
-            second.begin_session(research_id="R1")
-            second.bind_batch(batch)
+            second_identity = DecisionIdentity.create(research_id="R1")
+            second_identity = second.attach_batch(second_identity, batch)
             self.assertEqual(
-                second.complete_json("plan_experiments", {"step": 1}), result)
+                (
+                    _decision_result := second.invoke(
+                        DecisionRequest.create(
+                            "plan_experiments", {"step": 1}, identity=second_identity
+                        )
+                    )
+                ).decision,
+                result,
+            )
             self.assertEqual(second.budget.status("R1")["attempts"], 1)
 
     def test_role_model_identity_pinned_across_calls_and_restart(self):
@@ -252,21 +336,41 @@ class ModelLedgerTests(unittest.TestCase):
             first = "a" * 64
             second = "b" * 64
             ledger.reserve(
-                "R1", "C1", task="plan_experiments", role="research_lead",
-                backend="registry:glm", backend_sha256=first)
+                "R1",
+                "C1",
+                task="plan_experiments",
+                role="research_lead",
+                backend="registry:glm",
+                backend_sha256=first,
+            )
             ledger.settle("R1", "C1", success=True)
             restarted = ModelCallLedger(folder, dict(POLICY, max_calls=4))
             with self.assertRaisesRegex(ModelBudgetError, "backend changed"):
                 restarted.reserve(
-                    "R1", "C2", task="research_decide", role="research_lead",
-                    backend="registry:glm", backend_sha256=second)
+                    "R1",
+                    "C2",
+                    task="research_decide",
+                    role="research_lead",
+                    backend="registry:glm",
+                    backend_sha256=second,
+                )
             with self.assertRaisesRegex(ModelBudgetError, "backend changed"):
                 restarted.reserve(
-                    "R1", "C2", task="research_decide", role="research_lead",
-                    backend="registry:deepseek", backend_sha256=first)
+                    "R1",
+                    "C2",
+                    task="research_decide",
+                    role="research_lead",
+                    backend="registry:deepseek",
+                    backend_sha256=first,
+                )
             restarted.reserve(
-                "R1", "C2", task="research_decide", role="research_lead",
-                backend="registry:glm", backend_sha256=first)
+                "R1",
+                "C2",
+                task="research_decide",
+                role="research_lead",
+                backend="registry:glm",
+                backend_sha256=first,
+            )
             restarted.settle("R1", "C2", success=True)
 
     def test_unknown_outcome_is_not_mislabeled_as_failure_or_retried(self):
@@ -274,7 +378,8 @@ class ModelLedgerTests(unittest.TestCase):
             ledger = ModelCallLedger(folder, POLICY)
             ledger.reserve("R1", "C1", task="plan_experiments")
             summary = ledger.acknowledge_unknown(
-                "R1", "C1", reason="Operator could not confirm provider reply")
+                "R1", "C1", reason="Operator could not confirm provider reply"
+            )
             self.assertEqual(summary["unknown"], 1)
             self.assertEqual(summary["failed"], 0)
             self.assertEqual(summary["unresolved"], 0)
@@ -288,20 +393,37 @@ class ModelLedgerTests(unittest.TestCase):
             ledger.settle("R2", "C1", success=True)
 
     def test_explicit_cli_unknown_acknowledgement_is_local_only(self):
-        with tempfile.TemporaryDirectory() as folder, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch(
+                "alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")
+            ),
+        ):
             root = Path(folder)
             cfg_path = root / "config.json"
-            cfg_path.write_text(json.dumps({"model_governance": POLICY}), encoding="utf-8")
+            cfg_path.write_text(
+                json.dumps({"model_governance": POLICY}), encoding="utf-8"
+            )
             ledger = ModelCallLedger(root / "state", POLICY)
             ledger.reserve("R1", "C1", task="plan_experiments")
             buf = io.StringIO()
             with redirect_stdout(buf):
-                code = research_main([
-                    "--state-root", str(root), "--config", str(cfg_path),
-                    "models", "acknowledge-unknown", "--research-id", "R1",
-                    "--call-id", "C1", "--reason", "Manual outcome unknown after crash",
-                ])
+                code = research_main(
+                    [
+                        "--state-root",
+                        str(root),
+                        "--config",
+                        str(cfg_path),
+                        "models",
+                        "acknowledge-unknown",
+                        "--research-id",
+                        "R1",
+                        "--call-id",
+                        "C1",
+                        "--reason",
+                        "Manual outcome unknown after crash",
+                    ]
+                )
             self.assertEqual(code, 0)
             report = json.loads(buf.getvalue())
             self.assertEqual(report["unknown"], 1)
@@ -309,20 +431,34 @@ class ModelLedgerTests(unittest.TestCase):
             self.assertEqual(report["attempts"], 1)
 
     def test_models_budget_cli_is_local_only(self):
-        with tempfile.TemporaryDirectory() as folder, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch(
+                "alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")
+            ),
+        ):
             root = Path(folder)
             cfg_path = root / "config.json"
-            cfg_path.write_text(json.dumps({"model_governance": POLICY}), encoding="utf-8")
+            cfg_path.write_text(
+                json.dumps({"model_governance": POLICY}), encoding="utf-8"
+            )
             ledger = ModelCallLedger(root / "state", POLICY)
             ledger.reserve("R1", "C1", task="plan_experiments")
             ledger.settle("R1", "C1", success=True, token_in=3, token_out=4)
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = research_main([
-                    "--state-root", str(root), "--config", str(cfg_path),
-                    "models", "budget", "--research-id", "R1",
-                ])
+                rc = research_main(
+                    [
+                        "--state-root",
+                        str(root),
+                        "--config",
+                        str(cfg_path),
+                        "models",
+                        "budget",
+                        "--research-id",
+                        "R1",
+                    ]
+                )
             self.assertEqual(rc, 0)
             output = json.loads(buf.getvalue())
             self.assertEqual(output["reported_tokens"], 7)

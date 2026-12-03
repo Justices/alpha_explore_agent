@@ -1,9 +1,19 @@
-from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Adversarial offline model replay evidence-path trust boundary tests.
 
 The manifest is never allowed to select which filesystem path is opened.
 All fixtures are local, with no CLI, HTTP, SDK, or BRAIN calls.
 """
+
+from alpha_research.agents.decisions import (
+    DecisionIdentity,
+    DecisionRequest,
+    DecisionResult,
+)
+from alpha_research.agents.model_contracts import (
+    ProviderRequest,
+    ProviderResponse,
+    ProviderReceipt,
+)
 import json
 import os
 import tempfile
@@ -11,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.evidence import check_trusted_path
 
@@ -23,15 +33,20 @@ POLICY = {"max_calls": 5, "max_reported_tokens": 1000, "failover": "manual"}
 class WindowsResolvedPathTests(unittest.TestCase):
     def test_resolve_may_return_an_extended_prefix_for_the_same_path(self):
         for name, resolved_name in (
-                (r"C:\pilot\index.json", r"\\?\C:\pilot\index.json"),
-                (r"\\server\share\index.json", r"\\?\UNC\server\share\index.json")):
+            (r"C:\pilot\index.json", r"\\?\C:\pilot\index.json"),
+            (r"\\server\share\index.json", r"\\?\UNC\server\share\index.json"),
+        ):
             with self.subTest(name=name):
                 path = Path(name)
-                with patch.object(type(path), "resolve", return_value=Path(resolved_name)):
+                with patch.object(
+                    type(path), "resolve", return_value=Path(resolved_name)
+                ):
                     self.assertEqual(check_trusted_path(path, label="index"), path)
                 other = Path(resolved_name).with_name("different.json")
                 with patch.object(type(path), "resolve", return_value=other):
-                    with self.assertRaisesRegex(ModelError, "escapes trusted evidence path"):
+                    with self.assertRaisesRegex(
+                        ModelError, "escapes trusted evidence path"
+                    ):
                         check_trusted_path(path, label="index")
 
 
@@ -42,9 +57,17 @@ class OfflineModel:
         self.calls = 0
 
     def complete(self, invocation):
-        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
+        task, context, thread_path = (
+            invocation.task,
+            invocation.context,
+            invocation.thread_path,
+        )
         self.calls += 1
-        return ProviderResponse.create({"accepted": True, "index": context["index"]}, usage={"input_tokens": 5, "output_tokens": 3}, model="fixture")
+        return ProviderResponse.create(
+            {"accepted": True, "index": context["index"]},
+            usage={"input_tokens": 5, "output_tokens": 3},
+            model="fixture",
+        )
 
 
 class ReplayEvidencePathsTests(unittest.TestCase):
@@ -54,18 +77,28 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.batch = self.root / "batch"
         self.first = OfflineModel()
-        recorder = self.recorder(self.first)
-        self.assertEqual(recorder.complete_json("task", {"index": 1}),
-                         {"accepted": True, "index": 1})
+        recorder, recorder_identity = self.recorder(self.first)
+        self.assertEqual(
+            (
+                _decision_result := recorder.invoke(
+                    DecisionRequest.create(
+                        "task", {"index": 1}, identity=recorder_identity
+                    )
+                )
+            ).decision,
+            {"accepted": True, "index": 1},
+        )
         self.assertEqual(self.first.calls, 1)
         self.manifest_path = self.batch / "model_call_manifest.json"
         self.row = self.load_manifest()["calls"][0]
 
     def recorder(self, model=None):
-        r = DecisionRecorder(model or OfflineModel(), self.root, governance=POLICY)
-        r.begin_session(research_id="R1")
-        r.bind_batch(self.batch)
-        return r
+        r = build_model_invocations(
+            model or OfflineModel(), self.root, governance=POLICY
+        )
+        r_identity = DecisionIdentity.create(research_id="R1")
+        r_identity = r.attach_batch(r_identity, self.batch)
+        return r, r_identity
 
     def load_manifest(self):
         return json.loads(self.manifest_path.read_text(encoding="utf-8"))
@@ -78,16 +111,25 @@ class ReplayEvidencePathsTests(unittest.TestCase):
     def replay_without_binding(self, model):
         # Binding may repair the manifest, which would hide adversarial input;
         # enter the provider-free replay path directly for each damage case.
-        recorder = DecisionRecorder(model, self.root, governance=POLICY)
-        recorder.begin_session(research_id="R1")
-        recorder.batch_dir = self.batch
-        return recorder.complete_json("task", {"index": 1})
+        recorder = build_model_invocations(model, self.root, governance=POLICY)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
+        recorder_identity = recorder_identity.for_batch(self.batch)
+        return (
+            _decision_result := recorder.invoke(
+                DecisionRequest.create("task", {"index": 1}, identity=recorder_identity)
+            )
+        ).decision
 
     def test_every_manifest_evidence_path_is_pinned_before_opening(self):
         outside = self.root / "outside.json"
         outside.write_text('{"status": "ok"}', encoding="utf-8")
-        for field in ("context_ref", "response_ref", "global_response_ref",
-                      "record_ref", "global_record_ref"):
+        for field in (
+            "context_ref",
+            "response_ref",
+            "global_response_ref",
+            "record_ref",
+            "global_record_ref",
+        ):
             with self.subTest(field=field):
                 saved = self.manifest_path.read_bytes()
                 try:
@@ -101,8 +143,11 @@ class ReplayEvidencePathsTests(unittest.TestCase):
                     self.manifest_path.write_bytes(saved)
 
     def test_relative_and_traversal_paths_rejected_even_if_file_exists(self):
-        for forged in ("../outside.json", "model_calls/../outside.json",
-                       str(self.root / "outside.json")):
+        for forged in (
+            "../outside.json",
+            "model_calls/../outside.json",
+            str(self.root / "outside.json"),
+        ):
             with self.subTest(path=forged):
                 original = self.manifest_path.read_bytes()
                 try:
@@ -130,8 +175,9 @@ class ReplayEvidencePathsTests(unittest.TestCase):
 
     def test_symlinked_batch_response_cannot_escape_batch(self):
         target = self.root / "outside.json"
-        target.write_text(Path(self.row["response_ref"]).read_text(encoding="utf-8"),
-                          encoding="utf-8")
+        target.write_text(
+            Path(self.row["response_ref"]).read_text(encoding="utf-8"), encoding="utf-8"
+        )
         copied = Path(self.row["response_ref"])
         copied.unlink()
         try:
@@ -171,8 +217,9 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         self.assertEqual(model.calls, 0)
 
     def test_tampered_original_input_blocks_verified_budget_replay(self):
-        context_path = (self.root / "logs" / "model_calls" /
-                        (self.row["call_id"] + ".context.json"))
+        context_path = (
+            self.root / "logs" / "model_calls" / (self.row["call_id"] + ".context.json")
+        )
         context_path.write_text('{"index": 999}', encoding="utf-8")
         model = OfflineModel()
         with self.assertRaisesRegex(ModelError, "input checksum mismatch"):
@@ -181,33 +228,52 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         self.assertEqual(self.first.calls, 1)
         # Previously settled budget remains exactly one attempt. No replay
         # may silently amend its usage or issue a second reservation.
-        self.assertEqual(self.recorder().budget.status("R1")["attempts"], 1)
+        self.assertEqual(self.recorder()[0].budget.status("R1")["attempts"], 1)
 
     def test_corrupt_input_cannot_settle_unresolved_original_budget(self):
-        first = self.recorder(OfflineModel())
-        with patch.object(first.budget, "settle",
-                          side_effect=RuntimeError("before settlement")):
+        first, first_identity = self.recorder(OfflineModel())
+        with patch.object(
+            first.budget, "settle", side_effect=RuntimeError("before settlement")
+        ):
             with self.assertRaisesRegex(RuntimeError, "before settlement"):
-                first.complete_json("other_task", {"index": 2})
+                (
+                    _decision_result := first.invoke(
+                        DecisionRequest.create(
+                            "other_task", {"index": 2}, identity=first_identity
+                        )
+                    )
+                ).decision
         rows = self.load_manifest()["calls"]
         second = next(row for row in rows if row["task"] == "other_task")
-        context = (self.root / "logs" / "model_calls" /
-                   (second["call_id"] + ".context.json"))
+        context = (
+            self.root / "logs" / "model_calls" / (second["call_id"] + ".context.json")
+        )
         context.write_text('{"index": 999}', encoding="utf-8")
         model = OfflineModel()
-        resumed = DecisionRecorder(model, self.root, governance=POLICY)
-        resumed.begin_session(research_id="R1")
-        resumed.batch_dir = self.batch
+        resumed = build_model_invocations(model, self.root, governance=POLICY)
+        resumed_identity = DecisionIdentity.create(research_id="R1")
+        resumed_identity = resumed_identity.for_batch(self.batch)
         with self.assertRaisesRegex(ModelError, "input checksum mismatch"):
-            resumed.complete_json("other_task", {"index": 2})
+            (
+                _decision_result := resumed.invoke(
+                    DecisionRequest.create(
+                        "other_task", {"index": 2}, identity=resumed_identity
+                    )
+                )
+            ).decision
         self.assertEqual(model.calls, 0)
         self.assertEqual(
-            (resumed.budget.status("R1")["attempts"],
-             resumed.budget.status("R1")["unresolved"]), (2, 1))
+            (
+                resumed.budget.status("R1")["attempts"],
+                resumed.budget.status("R1")["unresolved"],
+            ),
+            (2, 1),
+        )
 
     def test_symlinked_global_context_rejected_before_budget_settlement(self):
-        context = (self.root / "logs" / "model_calls" /
-                   (self.row["call_id"] + ".context.json"))
+        context = (
+            self.root / "logs" / "model_calls" / (self.row["call_id"] + ".context.json")
+        )
         outside = self.root / "external-context.json"
         outside.write_bytes(context.read_bytes())
         context.unlink()
@@ -251,8 +317,7 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         # All paths remain canonical here. Without a cross-check against the
         # original audit, these edits make a recorded call look unrelated,
         # permitting a second paid request for the exact same input.
-        for field, forged in (("task", "different_task"),
-                              ("context_sha256", "f" * 64)):
+        for field, forged in (("task", "different_task"), ("context_sha256", "f" * 64)):
             with self.subTest(field=field):
                 previous = self.manifest_path.read_bytes()
                 try:
@@ -261,7 +326,9 @@ class ReplayEvidencePathsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ModelError, "audit identity mismatch"):
                         self.replay_without_binding(model)
                     self.assertEqual(model.calls, 0)
-                    self.assertEqual(self.recorder().budget.status("R1")["attempts"], 1)
+                    self.assertEqual(
+                        self.recorder()[0].budget.status("R1")["attempts"], 1
+                    )
                 finally:
                     self.manifest_path.write_bytes(previous)
 
@@ -276,11 +343,17 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         manifest["calls"].append(forged)
         self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         model = OfflineModel()
-        resumed = DecisionRecorder(model, self.root, governance=POLICY)
-        resumed.begin_session(research_id="R1")
-        resumed.batch_dir = self.batch
+        resumed = build_model_invocations(model, self.root, governance=POLICY)
+        resumed_identity = DecisionIdentity.create(research_id="R1")
+        resumed_identity = resumed_identity.for_batch(self.batch)
         with self.assertRaisesRegex(ModelError, "trusted evidence path"):
-            resumed.complete_json("new_task", {"index": 2})
+            (
+                _decision_result := resumed.invoke(
+                    DecisionRequest.create(
+                        "new_task", {"index": 2}, identity=resumed_identity
+                    )
+                )
+            ).decision
         self.assertEqual(model.calls, 0)
         self.assertEqual(resumed.budget.status("R1")["attempts"], 1)
 
@@ -322,10 +395,10 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"symlink unavailable on this runner: {exc}")
         model = OfflineModel()
-        recorder = DecisionRecorder(model, self.root, governance=POLICY)
-        recorder.begin_session(session_id, research_id="R1")
+        recorder = build_model_invocations(model, self.root, governance=POLICY)
+        recorder_identity = DecisionIdentity.create(session_id, research_id="R1")
         with self.assertRaisesRegex(ModelError, "trusted evidence path"):
-            recorder.bind_batch(self.batch)
+            recorder_identity = recorder.attach_batch(recorder_identity, self.batch)
         self.assertEqual(model.calls, 0)
 
     def test_symlinked_batch_evidence_directory_blocks_binding(self):
@@ -350,17 +423,24 @@ class ReplayEvidencePathsTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"symlink unavailable on this runner: {exc}")
         model = OfflineModel()
-        recorder = DecisionRecorder(model, self.root, governance=POLICY)
-        recorder.begin_session(research_id="R1")
+        recorder = build_model_invocations(model, self.root, governance=POLICY)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
         with self.assertRaisesRegex(ModelError, "trusted evidence path"):
-            recorder.complete_json("different_task", {"index": 2})
+            (
+                _decision_result := recorder.invoke(
+                    DecisionRequest.create(
+                        "different_task", {"index": 2}, identity=recorder_identity
+                    )
+                )
+            ).decision
         self.assertEqual(model.calls, 0)
         self.assertEqual(recorder.budget.status("R1")["unresolved"], 1)
 
     def test_normal_verified_replay_returns_without_new_provider_call(self):
         model = OfflineModel()
-        self.assertEqual(self.replay_without_binding(model),
-                         {"accepted": True, "index": 1})
+        self.assertEqual(
+            self.replay_without_binding(model), {"accepted": True, "index": 1}
+        )
         self.assertEqual(model.calls, 0)
 
 

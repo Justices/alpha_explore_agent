@@ -1,9 +1,19 @@
-from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Deterministic offline swap races at the check/open boundary.
 
 POSIX must bind each evidence read to a no-follow descriptor walk.
 Windows checks pre/post-open identity and rejects observable reparse swaps.
 """
+
+from alpha_research.agents.decisions import (
+    DecisionIdentity,
+    DecisionRequest,
+    DecisionResult,
+)
+from alpha_research.agents.model_contracts import (
+    ProviderRequest,
+    ProviderResponse,
+    ProviderReceipt,
+)
 import json
 import os
 from contextlib import contextmanager
@@ -12,7 +22,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.evidence import open_trusted_evidence
 from alpha_research.integrations.model.evidence import read_trusted_json
@@ -27,9 +37,17 @@ class OfflineBackend:
         self.calls = 0
 
     def complete(self, invocation):
-        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
+        task, context, thread_path = (
+            invocation.task,
+            invocation.context,
+            invocation.thread_path,
+        )
         self.calls += 1
-        return ProviderResponse.create({"task": task, "value": context["value"]}, usage={"input_tokens": 2, "output_tokens": 1}, model="fixture")
+        return ProviderResponse.create(
+            {"task": task, "value": context["value"]},
+            usage={"input_tokens": 2, "output_tokens": 1},
+            model="fixture",
+        )
 
 
 class EvidenceSwapTests(unittest.TestCase):
@@ -39,19 +57,28 @@ class EvidenceSwapTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.batch = self.root / "batch"
         self.original = OfflineBackend()
-        recorder = DecisionRecorder(self.original, self.root)
-        recorder.begin_session(research_id="R1")
-        recorder.bind_batch(self.batch)
-        self.expected = recorder.complete_json("task", {"value": 7})
+        recorder = build_model_invocations(self.original, self.root)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
+        recorder_identity = recorder.attach_batch(recorder_identity, self.batch)
+        self.expected = (
+            _decision_result := recorder.invoke(
+                DecisionRequest.create("task", {"value": 7}, identity=recorder_identity)
+            )
+        ).decision
         manifest = json.loads(
-            (self.batch / "model_call_manifest.json").read_text(encoding="utf-8"))
+            (self.batch / "model_call_manifest.json").read_text(encoding="utf-8")
+        )
         self.row = manifest["calls"][0]
 
     def replay(self, backend):
-        recorder = DecisionRecorder(backend, self.root)
-        recorder.begin_session(research_id="R1")
-        recorder.batch_dir = self.batch
-        return recorder.complete_json("task", {"value": 7})
+        recorder = build_model_invocations(backend, self.root)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
+        recorder_identity = recorder_identity.for_batch(self.batch)
+        return (
+            _decision_result := recorder.invoke(
+                DecisionRequest.create("task", {"value": 7}, identity=recorder_identity)
+            )
+        ).decision
 
     def swap_to_link(self, path, data):
         outside = self.root / ("outside-" + path.name)
@@ -77,15 +104,17 @@ class EvidenceSwapTests(unittest.TestCase):
             return paths
 
         backend = OfflineBackend()
-        with patch.object(model_replay, "trusted_replay_paths",
-                          side_effect=swap_after_validation):
+        with patch.object(
+            model_replay, "trusted_replay_paths", side_effect=swap_after_validation
+        ):
             with self.assertRaisesRegex(ModelError, "trusted evidence path"):
                 self.replay(backend)
         self.assertEqual(backend.calls, 0)
 
     def test_original_context_replaced_immediately_before_open_fails_closed(self):
-        context_path = (self.root / "logs" / "model_calls" /
-                        (self.row["call_id"] + ".context.json"))
+        context_path = (
+            self.root / "logs" / "model_calls" / (self.row["call_id"] + ".context.json")
+        )
         original = model_replay.read_trusted_json
         changed = []
 
@@ -96,8 +125,7 @@ class EvidenceSwapTests(unittest.TestCase):
             return original(path, label=label)
 
         backend = OfflineBackend()
-        with patch.object(model_replay, "read_trusted_json",
-                          side_effect=swap_at_read):
+        with patch.object(model_replay, "read_trusted_json", side_effect=swap_at_read):
             with self.assertRaisesRegex(ModelError, "trusted evidence path"):
                 self.replay(backend)
         self.assertEqual(backend.calls, 0)
@@ -111,8 +139,8 @@ class EvidenceSwapTests(unittest.TestCase):
             evidence.write_text('{"source":"forged"}', encoding="utf-8")
             self.assertEqual(json.load(handle), {"source": "trusted"})
         self.assertEqual(
-            read_trusted_json(evidence, label="fixture"),
-            {"source": "forged"})
+            read_trusted_json(evidence, label="fixture"), {"source": "forged"}
+        )
 
     def test_batch_copy_refuses_global_source_swapped_after_validation(self):
         original = model_journal.open_trusted_evidence
@@ -126,13 +154,20 @@ class EvidenceSwapTests(unittest.TestCase):
             return original(path, label=label)
 
         backend = OfflineBackend()
-        recorder = DecisionRecorder(backend, self.root)
-        recorder.begin_session(research_id="R1")
-        recorder.batch_dir = self.batch
-        with patch.object(model_journal, "open_trusted_evidence",
-                          side_effect=swap_at_copy):
+        recorder = build_model_invocations(backend, self.root)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
+        recorder_identity = recorder_identity.for_batch(self.batch)
+        with patch.object(
+            model_journal, "open_trusted_evidence", side_effect=swap_at_copy
+        ):
             with self.assertRaisesRegex(ModelError, "trusted evidence path"):
-                recorder.complete_json("other_task", {"value": 9})
+                (
+                    _decision_result := recorder.invoke(
+                        DecisionRequest.create(
+                            "other_task", {"value": 9}, identity=recorder_identity
+                        )
+                    )
+                ).decision
         self.assertEqual(backend.calls, 0)
 
     @unittest.skipUnless(os.name == "posix", "POSIX pinned destination dir_fd")
@@ -154,27 +189,42 @@ class EvidenceSwapTests(unittest.TestCase):
                 yield fd
 
         backend = OfflineBackend()
-        recorder = DecisionRecorder(backend, self.root)
-        recorder.begin_session(research_id="R1")
-        recorder.batch_dir = self.batch
-        with patch.object(model_journal, "open_trusted_directory",
-                          side_effect=swap_after_open):
+        recorder = build_model_invocations(backend, self.root)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
+        recorder_identity = recorder_identity.for_batch(self.batch)
+        with patch.object(
+            model_journal, "open_trusted_directory", side_effect=swap_after_open
+        ):
             with self.assertRaisesRegex(ModelError, "trusted evidence path"):
-                recorder.complete_json("another_task", {"value": 4})
+                (
+                    _decision_result := recorder.invoke(
+                        DecisionRequest.create(
+                            "another_task", {"value": 4}, identity=recorder_identity
+                        )
+                    )
+                ).decision
         self.assertEqual(backend.calls, 0)
         self.assertEqual(list(outside.iterdir()), [])
         self.assertTrue(backed_up.is_dir())
 
     def test_unchanged_batch_rebinding_avoids_evidence_copy_and_sync_writes(self):
         backend = OfflineBackend()
-        recorder = DecisionRecorder(backend, self.root)
-        recorder.begin_session(research_id="R1")
-        recorder.bind_batch(self.batch)
-        with patch.object(recorder.journal, "_copy_batch_evidence",
-                          side_effect=AssertionError("redundant copy")), patch.object(
-                              model_journal, "atomic_write_json",
-                              side_effect=AssertionError("redundant persisted write")):
-            recorder.bind_batch(self.batch)
+        recorder = build_model_invocations(backend, self.root)
+        recorder_identity = DecisionIdentity.create(research_id="R1")
+        recorder_identity = recorder.attach_batch(recorder_identity, self.batch)
+        with (
+            patch.object(
+                recorder.journal,
+                "_copy_batch_evidence",
+                side_effect=AssertionError("redundant copy"),
+            ),
+            patch.object(
+                model_journal,
+                "atomic_write_json",
+                side_effect=AssertionError("redundant persisted write"),
+            ),
+        ):
+            recorder_identity = recorder.attach_batch(recorder_identity, self.batch)
         self.assertEqual(backend.calls, 0)
 
     def test_no_race_keeps_verified_replay_provider_free(self):

@@ -1,7 +1,12 @@
-from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
+"""Offline checks for the agent's own BRAIN runtime."""
+
+from alpha_research.agents.model_contracts import (
+    ProviderRequest,
+    ProviderResponse,
+    ProviderReceipt,
+)
 from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
 from alpha_research.qualification.service import CandidateQualificationService
-"""Offline checks for the agent's own BRAIN runtime."""
 import json
 import os
 import subprocess
@@ -17,7 +22,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime, BrainHttpClient
+from alpha_research.integrations.brain.runtime import (
+    PlatformError,
+    PlatformRuntime,
+    BrainHttpClient,
+)
 from alpha_research.application.regular_composition import build_regular_batch_runner
 from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.simulation.cache import BacktestCache
@@ -27,25 +36,48 @@ from alpha_research.integrations.brain.gateway import Gateway
 
 
 SETTINGS = {
-    "instrument_type": "EQUITY", "region": "GLB", "universe": "TOP3000",
-    "delay": 1, "decay": 4, "neutralization": "MARKET", "truncation": 0.08,
-    "pasteurization": "ON", "unit_handling": "VERIFY", "nan_handling": "OFF",
-    "max_trade": "OFF", "language": "FASTEXPR", "visualization": False,
+    "instrument_type": "EQUITY",
+    "region": "GLB",
+    "universe": "TOP3000",
+    "delay": 1,
+    "decay": 4,
+    "neutralization": "MARKET",
+    "truncation": 0.08,
+    "pasteurization": "ON",
+    "unit_handling": "VERIFY",
+    "nan_handling": "OFF",
+    "max_trade": "OFF",
+    "language": "FASTEXPR",
+    "visualization": False,
     "test_period": "P0Y0M",
 }
-RESEARCH = {name: "evidence" for name in (
-    "idea", "data_rationale", "operator_rationale", "field_relationship",
-    "settings_rationale", "expected_behavior", "failure_criterion")}
+RESEARCH = {
+    name: "evidence"
+    for name in (
+        "idea",
+        "data_rationale",
+        "operator_rationale",
+        "field_relationship",
+        "settings_rationale",
+        "expected_behavior",
+        "failure_criterion",
+    )
+}
 
 
 def settings_schema():
     def by_region(values):
-        return {"instrumentType": {"EQUITY": {"region": {"GLB":
-            [{"value": value} for value in values]}}}}
+        return {
+            "instrumentType": {
+                "EQUITY": {"region": {"GLB": [{"value": value} for value in values]}}
+            }
+        }
+
     return {
         "instrumentType": {"choices": [{"value": "EQUITY"}]},
         "region": {"choices": {"instrumentType": {"EQUITY": [{"value": "GLB"}]}}},
-        "delay": {"choices": by_region([1])}, "universe": {"choices": by_region(["TOP3000"])},
+        "delay": {"choices": by_region([1])},
+        "universe": {"choices": by_region(["TOP3000"])},
         "neutralization": {"choices": by_region(["MARKET", "NONE"])},
         "decay": {"minValue": 0, "maxValue": 512},
         "truncation": {"minValue": 0, "maxValue": 1},
@@ -92,28 +124,63 @@ class FakeClient:
     def request(self, method, path, *, params=None, json=None):
         self.calls.append((method, path, params, json))
         if method == "OPTIONS" and path == "/simulations":
-            return Response({"actions": {"POST": {"settings": {"children": settings_schema()}}}})
+            return Response(
+                {"actions": {"POST": {"settings": {"children": settings_schema()}}}}
+            )
         if path == "/data-sets":
             return Response({"count": 1, "results": [{"id": "analyst69"}]})
         if path == "/data-sets/analyst69":
-            return Response({"id": "analyst69", "data": [
-                {"region": "GLB", "universe": "TOP3000", "delay": 1}]})
+            return Response(
+                {
+                    "id": "analyst69",
+                    "data": [{"region": "GLB", "universe": "TOP3000", "delay": 1}],
+                }
+            )
         if path == "/data-fields":
-            return Response({"count": 1, "results": [{"id": "field_a", "type": "MATRIX",
-                "dataset": {"id": "analyst69"}, "description": "fixture", "coverage": 1.0,
-                "zeroFraction": 0.1, "updateFrequency": "daily", "units": "score",
-                "median": 0.5, "distribution": "bounded"}]})
+            return Response(
+                {
+                    "count": 1,
+                    "results": [
+                        {
+                            "id": "field_a",
+                            "type": "MATRIX",
+                            "dataset": {"id": "analyst69"},
+                            "description": "fixture",
+                            "coverage": 1.0,
+                            "zeroFraction": 0.1,
+                            "updateFrequency": "daily",
+                            "units": "score",
+                            "median": 0.5,
+                            "distribution": "bounded",
+                        }
+                    ],
+                }
+            )
         if path == "/operators":
-            return Response([
-                {"name": "rank", "scope": ["REGULAR"], "definition": "rank(x, rate=2)"},
-                {"name": "ts_mean", "scope": ["REGULAR"], "definition": "ts_mean(x, d)"},
-                {"name": "combo_a", "scope": ["COMBO"], "definition": "combo_a(x)"},
-            ])
+            return Response(
+                [
+                    {
+                        "name": "rank",
+                        "scope": ["REGULAR"],
+                        "definition": "rank(x, rate=2)",
+                    },
+                    {
+                        "name": "ts_mean",
+                        "scope": ["REGULAR"],
+                        "definition": "ts_mean(x, d)",
+                    },
+                    {"name": "combo_a", "scope": ["COMBO"], "definition": "combo_a(x)"},
+                ]
+            )
         if path == "/users/self/alphas":
             offset = (params or {}).get("offset", 0)
             limit = (params or {}).get("limit", 50)
-            return Response({"count": len(self.os_alphas),
-                             "results": self.os_alphas[offset:offset + limit]})
+            return Response(
+                {
+                    "count": len(self.os_alphas),
+                    "results": self.os_alphas[offset : offset + limit],
+                }
+            )
         if method == "POST" and path == "/simulations":
             if self.post_error:
                 raise self.post_error
@@ -127,24 +194,47 @@ class FakeClient:
             if self.poll_error:
                 error, self.poll_error = self.poll_error, None
                 raise error
-            return Response({"status": "COMPLETE", "children": ["S2", {"id": "S3"}]}
-                            if self.multi else {"status": "COMPLETE", "alpha": self.active_alpha})
+            return Response(
+                {"status": "COMPLETE", "children": ["S2", {"id": "S3"}]}
+                if self.multi
+                else {"status": "COMPLETE", "alpha": self.active_alpha}
+            )
         if path in {"/simulations/S2", "/simulations/S3"}:
-            return Response({"status": "COMPLETE", "alpha": "A1" if path.endswith("S2") else "A2"})
+            return Response(
+                {"status": "COMPLETE", "alpha": "A1" if path.endswith("S2") else "A2"}
+            )
         if path in {"/alphas/A1", "/alphas/A2", "/alphas/A3"}:
             ra_result = self.ra_results.pop(0) if self.ra_results else self.ra_result
-            keys = {"instrument_type": "instrumentType", "unit_handling": "unitHandling",
-                    "nan_handling": "nanHandling", "test_period": "testPeriod",
-                    "max_trade": "maxTrade"}
+            keys = {
+                "instrument_type": "instrumentType",
+                "unit_handling": "unitHandling",
+                "nan_handling": "nanHandling",
+                "test_period": "testPeriod",
+                "max_trade": "maxTrade",
+            }
             alpha_id = path.rsplit("/", 1)[-1]
-            details = {"id": alpha_id, "type": "REGULAR",
+            details = {
+                "id": alpha_id,
+                "type": "REGULAR",
                 "dateCreated": datetime.now(timezone.utc).isoformat(),
-                "regular": {"code": self.expressions_by_alpha.get(
-                    alpha_id, "rank(field_a)" if alpha_id == "A1" else "rank(ts_mean(field_a, 5))")},
+                "regular": {
+                    "code": self.expressions_by_alpha.get(
+                        alpha_id,
+                        "rank(field_a)"
+                        if alpha_id == "A1"
+                        else "rank(ts_mean(field_a, 5))",
+                    )
+                },
                 "settings": {keys.get(k, k): v for k, v in SETTINGS.items()},
-                "is": {"sharpe": 1.8, "fitness": 1.2, "sharpe_2y": 1.8,
-                       "margin": 0.001, "turnover": 0.2,
-                       "checks": [{"name": "LOW_SHARPE", "result": ra_result}]}}
+                "is": {
+                    "sharpe": 1.8,
+                    "fitness": 1.2,
+                    "sharpe_2y": 1.8,
+                    "margin": 0.001,
+                    "turnover": 0.2,
+                    "checks": [{"name": "LOW_SHARPE", "result": ra_result}],
+                },
+            }
             if self.include_risk:
                 details["is"]["riskNeutralized"] = self.risk
             if details["id"] in self.sharpe_by_alpha:
@@ -153,12 +243,23 @@ class FakeClient:
             return Response(details)
         if path in self.correlation_responses and self.correlation_responses[path]:
             return self.correlation_responses[path].pop(0)
-        if path in {f"/alphas/{alpha_id}/correlations/prod" for alpha_id in ("A1", "A2", "A3")}:
+        if path in {
+            f"/alphas/{alpha_id}/correlations/prod" for alpha_id in ("A1", "A2", "A3")
+        }:
             return Response({"max": 0.4})
-        if path in {f"/alphas/{alpha_id}/correlations/self" for alpha_id in ("A1", "A2", "A3")}:
-            return Response({"count": 1, "next": None,
-                "schema": {"properties": [{"name": "alphaId"}, {"name": "correlation"}]},
-                "records": [["OTHER", 0.5]]})
+        if path in {
+            f"/alphas/{alpha_id}/correlations/self" for alpha_id in ("A1", "A2", "A3")
+        }:
+            return Response(
+                {
+                    "count": 1,
+                    "next": None,
+                    "schema": {
+                        "properties": [{"name": "alphaId"}, {"name": "correlation"}]
+                    },
+                    "records": [["OTHER", 0.5]],
+                }
+            )
         if path.startswith("/alphas/") and path.endswith("/recordsets/pnl"):
             alpha_id = path.split("/")[2]
             if alpha_id in self.pnl:
@@ -171,41 +272,72 @@ class FakeClient:
 
 class TestIndependentRuntime(unittest.TestCase):
     def setUp(self):
-        self.snapshot_root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "knowledge"
-        self.enterContext(patch("alpha_research.integrations.brain.runtime.CATALOG_SNAPSHOT_ROOT",
-                                self.snapshot_root))
+        self.snapshot_root = (
+            Path(self.enterContext(tempfile.TemporaryDirectory())) / "knowledge"
+        )
+        self.enterContext(
+            patch(
+                "alpha_research.integrations.brain.runtime.CATALOG_SNAPSHOT_ROOT",
+                self.snapshot_root,
+            )
+        )
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.client = FakeClient()
         self.runtime = PlatformRuntime(Path(self.tmp.name), client=self.client)
         self.addCleanup(self.runtime.close)
         self.runtime.set_case("case_1", "run_1")
-        self.scope = {"instrument_type": "EQUITY", "region": "GLB",
-                      "universe": "TOP3000", "delay": 1}
-        self.runner = {"case_key": "case_1", "run_id": "run_1",
-                       "batch_id": "20261028_120000_abcdef12", "label": "production",
-                       "self_corr_max": 0.7}
+        self.scope = {
+            "instrument_type": "EQUITY",
+            "region": "GLB",
+            "universe": "TOP3000",
+            "delay": 1,
+        }
+        self.runner = {
+            "case_key": "case_1",
+            "run_id": "run_1",
+            "batch_id": "20261028_120000_abcdef12",
+            "label": "production",
+            "self_corr_max": 0.7,
+        }
         self._set_case_pnl()
 
     def _admit(self):
-        self.runtime.dispatch("get_datafields", {**self.scope, "dataset_id": "analyst69"})
+        self.runtime.dispatch(
+            "get_datafields", {**self.scope, "dataset_id": "analyst69"}
+        )
         self.runtime.dispatch("get_operators", self.scope)
 
     def _request(self):
-        return {**self.runner, "dataset_id": "analyst69", "settings": SETTINGS,
-                "variants": [{"name": "variant_1", "expression": "rank(field_a)",
-                              "dataset": "analyst69", "research": RESEARCH}]}
+        return {
+            **self.runner,
+            "dataset_id": "analyst69",
+            "settings": SETTINGS,
+            "variants": [
+                {
+                    "name": "variant_1",
+                    "expression": "rank(field_a)",
+                    "dataset": "analyst69",
+                    "research": RESEARCH,
+                }
+            ],
+        }
 
     def _set_case_pnl(self):
         def recordset(values):
-            return {"count": len(values), "next": None,
-                    "schema": {"properties": [{"name": "date"}, {"name": "pnl"}]},
-                    "records": [[f"2024-01-{i + 1:02d}", value]
-                                for i, value in enumerate(values)]}
-        self.client.pnl = {"A1": recordset([0, 1, 3, 6]),
-                           "B1": recordset([0, 1, 4, 5])}
-        self.client.os_alphas = [{"id": "B1", "settings": {"region": "GLB"},
-                                  "classifications": []}]
+            return {
+                "count": len(values),
+                "next": None,
+                "schema": {"properties": [{"name": "date"}, {"name": "pnl"}]},
+                "records": [
+                    [f"2024-01-{i + 1:02d}", value] for i, value in enumerate(values)
+                ],
+            }
+
+        self.client.pnl = {"A1": recordset([0, 1, 3, 6]), "B1": recordset([0, 1, 4, 5])}
+        self.client.os_alphas = [
+            {"id": "B1", "settings": {"region": "GLB"}, "classifications": []}
+        ]
 
     def test_catalogs_and_case_are_local_without_brain_flow(self):
         rows = self.runtime.dispatch("get_datasets", self.scope)
@@ -218,13 +350,17 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(self.client.calls[1][2]["dataset.id"], "analyst69")
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
         field_path = self.runtime._catalog_snapshot_path(relative)
-        self.assertEqual(field_path.relative_to(self.snapshot_root),
-                         Path("data_fields/GLB/1/TOP3000/analyst69.json"))
+        self.assertEqual(
+            field_path.relative_to(self.snapshot_root),
+            Path("data_fields/GLB/1/TOP3000/analyst69.json"),
+        )
         snapshot = json.loads(field_path.read_text(encoding="utf-8"))
         self.assertTrue(snapshot["metadata"]["complete"])
         self.assertEqual(snapshot["metadata"]["count"], len(snapshot["fields"]))
         self.assertFalse((self.runtime.run_root / relative).exists())
-        self.assertTrue((self.runtime.run_root / relative.with_suffix(".ref.json")).is_file())
+        self.assertTrue(
+            (self.runtime.run_root / relative.with_suffix(".ref.json")).is_file()
+        )
 
     def test_dataset_catalogs_keep_complete_evidence_for_each_exact_scope(self):
         for universe in ("TOP3000", "TOP1000"):
@@ -232,14 +368,17 @@ class TestIndependentRuntime(unittest.TestCase):
         for universe in ("TOP3000", "TOP1000"):
             relative = Path("catalogs", "GLB", "1", universe, "datasets.json")
             path = self.runtime._catalog_snapshot_path(relative)
-            self.assertEqual(path.relative_to(self.snapshot_root),
-                             Path("datasets", "GLB", "1", universe, "datasets.json"))
+            self.assertEqual(
+                path.relative_to(self.snapshot_root),
+                Path("datasets", "GLB", "1", universe, "datasets.json"),
+            )
             self.assertTrue(path.is_file())
             self.assertFalse((self.runtime.run_root / relative).exists())
             evidence = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(evidence["scope"]["universe"], universe)
-            self.assertEqual(evidence["metadata"]["source"],
-                             self.client.base_url + "/data-sets")
+            self.assertEqual(
+                evidence["metadata"]["source"], self.client.base_url + "/data-sets"
+            )
             self.assertEqual(evidence["metadata"]["count"], len(evidence["rows"]))
             self.assertTrue(evidence["metadata"]["complete"])
 
@@ -250,14 +389,18 @@ class TestIndependentRuntime(unittest.TestCase):
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
         first_path = self.runtime.run_root / relative.with_suffix(".ref.json")
         client = FakeClient()
-        restarted = PlatformRuntime(Path(self.tmp.name) / "different-state-root", client=client)
+        restarted = PlatformRuntime(
+            Path(self.tmp.name) / "different-state-root", client=client
+        )
         self.addCleanup(restarted.close)
         restarted.set_case("case_2", "run_1")
         self.assertEqual(restarted.dispatch("get_datafields", request), original)
         self.assertEqual(restarted.dispatch("get_datasets", self.scope), datasets)
         second_path = restarted.run_root / relative.with_suffix(".ref.json")
-        self.assertEqual(json.loads(first_path.read_text(encoding="utf-8")),
-                         json.loads(second_path.read_text(encoding="utf-8")))
+        self.assertEqual(
+            json.loads(first_path.read_text(encoding="utf-8")),
+            json.loads(second_path.read_text(encoding="utf-8")),
+        )
         self.assertEqual(self.runtime.CATALOG_MAX_AGE, timedelta(days=7))
         self.assertEqual(client.calls, [])
         restarted.dispatch("get_datafields", {**request, "refresh": True})
@@ -273,16 +416,22 @@ class TestIndependentRuntime(unittest.TestCase):
         other_runtime.set_case("case_3", "run_1")
         other_runtime.dispatch("get_datafields", request)
         self.assertEqual([call[1] for call in other.calls], ["/data-fields"])
-        self.assertEqual(other_runtime._catalog_snapshot_path(relative),
-                         restarted._catalog_snapshot_path(relative))
+        self.assertEqual(
+            other_runtime._catalog_snapshot_path(relative),
+            restarted._catalog_snapshot_path(relative),
+        )
         restarted.dispatch("get_datafields", request)
         self.assertEqual([call[1] for call in client.calls][-1], "/data-fields")
 
     def test_operator_snapshot_is_reused_and_referenced_across_runs(self):
         operators = self.runtime.dispatch("get_operators", self.scope)
         relative = Path("catalogs", "operators.json")
-        self.assertEqual(self.runtime._catalog_snapshot_path(relative)
-                         .relative_to(self.snapshot_root), Path("operator/operators.json"))
+        self.assertEqual(
+            self.runtime._catalog_snapshot_path(relative).relative_to(
+                self.snapshot_root
+            ),
+            Path("operator/operators.json"),
+        )
         first_ref = self.runtime.run_root / relative.with_suffix(".ref.json")
         self.assertTrue(first_ref.is_file())
         self.assertFalse((self.runtime.run_root / relative).exists())
@@ -292,8 +441,10 @@ class TestIndependentRuntime(unittest.TestCase):
         restarted.set_case("case_2", "run_1")
         self.assertEqual(restarted.dispatch("get_operators", {}), operators)
         second_ref = restarted.run_root / relative.with_suffix(".ref.json")
-        self.assertEqual(json.loads(first_ref.read_text(encoding="utf-8")),
-                         json.loads(second_ref.read_text(encoding="utf-8")))
+        self.assertEqual(
+            json.loads(first_ref.read_text(encoding="utf-8")),
+            json.loads(second_ref.read_text(encoding="utf-8")),
+        )
         self.assertEqual(client.calls, [])
         restarted.dispatch("get_operators", {"refresh": True})
         self.assertEqual([call[1] for call in client.calls], ["/operators"])
@@ -306,21 +457,30 @@ class TestIndependentRuntime(unittest.TestCase):
             self.runtime.dispatch("get_datafields", request)
             with patch.object(self.runtime, "CATALOG_MAX_AGE", timedelta(0)):
                 self.runtime.dispatch("get_datafields", request)
-        messages = [json.loads(line)["message"]
-                    for line in progress.read_text(encoding="utf-8").splitlines()]
+        messages = [
+            json.loads(line)["message"]
+            for line in progress.read_text(encoding="utf-8").splitlines()
+        ]
         for expected in ("缓存不存在", "命中缓存", "缓存已过期", "快照已写入"):
             self.assertTrue(any(expected in message for message in messages), messages)
         path = self.runtime._catalog_snapshot_path(
-            Path("fields", "GLB", "1", "TOP3000", "analyst69.json"))
-        self.assertTrue(any(str(path) in message and "analyst69" in message for message in messages))
+            Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
+        )
+        self.assertTrue(
+            any(str(path) in message and "analyst69" in message for message in messages)
+        )
         self.assertEqual([call[1] for call in self.client.calls], ["/data-fields"] * 2)
 
     def test_duplicate_catalog_rows_are_not_treated_as_complete(self):
         original = self.client.request
+
         def duplicate(method, path, *, params=None, json=None):
             if path == "/data-sets":
-                return Response({"count": 2, "results": [{"id": "same"}, {"id": "same"}]})
+                return Response(
+                    {"count": 2, "results": [{"id": "same"}, {"id": "same"}]}
+                )
             return original(method, path, params=params, json=json)
+
         self.client.request = duplicate
         with self.assertRaises(PlatformError):
             self.runtime.dispatch("get_datasets", self.scope)
@@ -334,7 +494,9 @@ class TestIndependentRuntime(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         with self.assertRaisesRegex(PlatformError, "field snapshot changed"):
             self.runtime.run_simulation_batch(self._request())
-        self.assertFalse(any(call[:2] == ("POST", "/simulations") for call in self.client.calls))
+        self.assertFalse(
+            any(call[:2] == ("POST", "/simulations") for call in self.client.calls)
+        )
 
     def test_changed_canonical_operator_snapshot_blocks_old_admission(self):
         self._admit()
@@ -344,7 +506,9 @@ class TestIndependentRuntime(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         with self.assertRaisesRegex(PlatformError, "operator snapshot changed"):
             self.runtime.run_simulation_batch(self._request())
-        self.assertFalse(any(call[:2] == ("POST", "/simulations") for call in self.client.calls))
+        self.assertFalse(
+            any(call[:2] == ("POST", "/simulations") for call in self.client.calls)
+        )
 
     def test_regular_production_submission_does_not_recheck_catalog_coverage(self):
         original = self.client.request
@@ -360,7 +524,10 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.request = request
         self._admit()
         for overrides in ({"label": "probe_1"}, {"origin_alpha_id": "source_alpha"}):
-            with self.subTest(overrides=overrides), self.assertRaisesRegex(PlatformError, "coverage evidence"):
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaisesRegex(PlatformError, "coverage evidence"),
+            ):
                 self.runtime.run_simulation_batch({**self._request(), **overrides})
         result = self.runtime.run_simulation_batch(self._request())
         self.assertEqual(result["runner"]["status"], "COMPLETE")
@@ -371,24 +538,42 @@ class TestIndependentRuntime(unittest.TestCase):
         request = {**self._request(), "batch_id": "20261028_120001_abcdef12"}
         with self.assertRaisesRegex(PlatformError, "backtest cache"):
             self.runtime.run_simulation_batch(request)
-        self.assertEqual(sum(call[:2] == ("POST", "/simulations") for call in self.client.calls), 1)
+        self.assertEqual(
+            sum(call[:2] == ("POST", "/simulations") for call in self.client.calls), 1
+        )
 
     def test_history_sync_indexes_regular_and_skips_super(self):
-        regular = {"id": "HIST1", "type": "REGULAR", "regular": {"code": "rank(field_a)"},
-                   "settings": self.runtime._platform_settings(SETTINGS)}
-        super_settings = {**SETTINGS, "selectionHandling": "POSITIVE",
-                          "selectionLimit": 20, "componentActivation": "IS"}
-        super_alpha = {"id": "HIST2", "type": "SUPER", "selection": {"code": "1"},
-                       "combo": {"code": "rank(x)"},
-                       "settings": self.runtime._platform_settings(super_settings)}
+        regular = {
+            "id": "HIST1",
+            "type": "REGULAR",
+            "regular": {"code": "rank(field_a)"},
+            "settings": self.runtime._platform_settings(SETTINGS),
+        }
+        super_settings = {
+            **SETTINGS,
+            "selectionHandling": "POSITIVE",
+            "selectionLimit": 20,
+            "componentActivation": "IS",
+        }
+        super_alpha = {
+            "id": "HIST2",
+            "type": "SUPER",
+            "selection": {"code": "1"},
+            "combo": {"code": "rank(x)"},
+            "settings": self.runtime._platform_settings(super_settings),
+        }
         original = self.client.request
 
         def request(method, path, *, params=None, json=None):
             if path == "/users/self/alphas":
                 rows = [regular, super_alpha] if params["stage"] == "IS" else [regular]
                 start = params["offset"]
-                return Response({"count": len(rows),
-                                 "results": rows[start:start + params["limit"]]})
+                return Response(
+                    {
+                        "count": len(rows),
+                        "results": rows[start : start + params["limit"]],
+                    }
+                )
             return original(method, path, params=params, json=json)
 
         self.client.request = request
@@ -398,54 +583,103 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(summary["skipped"], 1)
         self.assertEqual(summary["duplicate_across_stages"], 1)
         with self.assertRaisesRegex(PlatformError, "backtest cache"):
-            self.runtime.check_simulation_cache({
-                "settings": SETTINGS, "expressions": ["rank(field_a)"]})
+            self.runtime.check_simulation_cache(
+                {"settings": SETTINGS, "expressions": ["rank(field_a)"]}
+            )
 
     def test_account_cache_can_be_created_before_any_research_case(self):
         runtime = PlatformRuntime(Path(self.tmp.name) / "fresh", client=FakeClient())
         self.addCleanup(runtime.close)
-        self.assertEqual(runtime.check_simulation_cache({
-            "settings": SETTINGS, "expressions": ["rank(field_a)"]}), {"status": "clear"})
+        self.assertEqual(
+            runtime.check_simulation_cache(
+                {"settings": SETTINGS, "expressions": ["rank(field_a)"]}
+            ),
+            {"status": "clear"},
+        )
         self.assertTrue((runtime.root / ".catalog-snapshot-key").is_file())
 
     def test_capped_history_is_partitioned_without_losing_rows(self):
         cutoff = datetime(2026, 11, 10, tzinfo=timezone.utc)
-        rows = [{"id": f"A{index}", "dateCreated": (cutoff - timedelta(days=5-index)).isoformat()}
-                for index in range(5)]
+        rows = [
+            {
+                "id": f"A{index}",
+                "dateCreated": (cutoff - timedelta(days=5 - index)).isoformat(),
+            }
+            for index in range(5)
+        ]
 
         def request(method, path, *, params):
             upper = datetime.fromisoformat(params["dateCreated<"])
-            lower = datetime.fromisoformat(params["dateCreated>"]) if "dateCreated>" in params else None
-            matching = [row for row in rows if datetime.fromisoformat(row["dateCreated"]) < upper
-                        and (lower is None or datetime.fromisoformat(row["dateCreated"]) > lower)]
+            lower = (
+                datetime.fromisoformat(params["dateCreated>"])
+                if "dateCreated>" in params
+                else None
+            )
+            matching = [
+                row
+                for row in rows
+                if datetime.fromisoformat(row["dateCreated"]) < upper
+                and (
+                    lower is None or datetime.fromisoformat(row["dateCreated"]) > lower
+                )
+            ]
             start = params["offset"]
-            return Response({"count": min(len(matching), 2),
-                             "results": matching[start:start + params["limit"]]})
+            return Response(
+                {
+                    "count": min(len(matching), 2),
+                    "results": matching[start : start + params["limit"]],
+                }
+            )
 
-        with patch.object(self.runtime, "ALPHA_HISTORY_CAP", 2), \
-                patch.object(self.runtime, "_request", side_effect=request):
+        with (
+            patch.object(self.runtime, "ALPHA_HISTORY_CAP", 2),
+            patch.object(self.runtime, "_request", side_effect=request),
+        ):
             observed = list(self.runtime._history_stage("IS", cutoff))
         self.assertEqual([row["id"] for row in observed], [row["id"] for row in rows])
 
     def test_super_simulation_bypasses_bloom_and_tag_plan(self):
-        settings = {**SETTINGS, "selectionHandling": "POSITIVE",
-                    "selectionLimit": 20, "componentActivation": "IS"}
-        alpha = {"id": "A_SUPER", "type": "SUPER", "selection": {"code": "1"},
-                 "combo": {"code": "rank(x)"},
-                 "settings": self.runtime._platform_settings(settings)}
+        settings = {
+            **SETTINGS,
+            "selectionHandling": "POSITIVE",
+            "selectionLimit": 20,
+            "componentActivation": "IS",
+        }
+        alpha = {
+            "id": "A_SUPER",
+            "type": "SUPER",
+            "selection": {"code": "1"},
+            "combo": {"code": "rank(x)"},
+            "settings": self.runtime._platform_settings(settings),
+        }
         responses = {
-            ("POST", "/simulations"): Response({}, status=201, headers={"Location": "/simulations/S1"}),
+            ("POST", "/simulations"): Response(
+                {}, status=201, headers={"Location": "/simulations/S1"}
+            ),
             ("GET", "/simulations/S1"): Response({"alpha": "A_SUPER"}),
             ("GET", "/alphas/A_SUPER"): Response(alpha),
         }
-        with patch.object(self.runtime, "validate_super_settings"), \
-                patch.object(self.runtime, "_platform_backtest_cache") as cache, \
-                patch.object(self.runtime, "_request",
-                             side_effect=lambda method, path, **kwargs: responses[method, path]):
-            result = self.runtime.run_super_simulation({
-                "batch_id": "20261028_120000_abcdef12", "selection": "1", "combo": "rank(x)",
-                "settings": settings, "research": {key: "test" for key in
-                    ("hypothesis", "rationale", "failure_criterion")}})
+        with (
+            patch.object(self.runtime, "validate_super_settings"),
+            patch.object(self.runtime, "_platform_backtest_cache") as cache,
+            patch.object(
+                self.runtime,
+                "_request",
+                side_effect=lambda method, path, **kwargs: responses[method, path],
+            ),
+        ):
+            result = self.runtime.run_super_simulation(
+                {
+                    "batch_id": "20261028_120000_abcdef12",
+                    "selection": "1",
+                    "combo": "rank(x)",
+                    "settings": settings,
+                    "research": {
+                        key: "test"
+                        for key in ("hypothesis", "rationale", "failure_criterion")
+                    },
+                }
+            )
         cache.assert_not_called()
         self.assertNotIn("research_tags", result["results"][0])
         self.assertFalse((self.runtime.root / "tag_plans").exists())
@@ -467,37 +701,61 @@ class TestIndependentRuntime(unittest.TestCase):
             return original(method, path, params=params, json=json)
 
         self.client.request = request
-        result = self.runtime.run_simulation_batch({**self._request(), "label": "probe_1"})
-        self.assertEqual(result["results"][0]["research_tags"]["tags"],
-                         ["DS:analyst69", "ORG_ALPHA"])
+        result = self.runtime.run_simulation_batch(
+            {**self._request(), "label": "probe_1"}
+        )
+        self.assertEqual(
+            result["results"][0]["research_tags"]["tags"], ["DS:analyst69", "ORG_ALPHA"]
+        )
         self.assertEqual(platform_tags, ["existing", "DS:analyst69", "ORG_ALPHA"])
         self.assertEqual(len(writes), 1)
         receipt = self.runtime._tag_plan_path("A1").with_suffix(".receipt.json")
-        self.assertEqual(json.loads(receipt.read_text(encoding="utf-8"))["status"], "applied")
+        self.assertEqual(
+            json.loads(receipt.read_text(encoding="utf-8"))["status"], "applied"
+        )
         preview = self.runtime.dispatch("tag_alpha", {"alpha_id": "A1"})
         self.assertEqual(preview["status"], "preview")
-        self.assertEqual(self.runtime.dispatch("tag_alpha", {
-            "alpha_id": "A1", "apply": True})["status"], "already_applied")
+        self.assertEqual(
+            self.runtime.dispatch("tag_alpha", {"alpha_id": "A1", "apply": True})[
+                "status"
+            ],
+            "already_applied",
+        )
         self.assertEqual(len(writes), 1)
 
     def test_tag_failure_keeps_completed_simulation_and_resume_retries_only_tags(self):
         self._admit()
         request = self._request()
-        with patch.object(self.runtime, "tag_alpha", side_effect=PlatformError("tag write failed")):
+        with patch.object(
+            self.runtime, "tag_alpha", side_effect=PlatformError("tag write failed")
+        ):
             completed = self.runtime.run_simulation_batch(request)
         self.assertEqual(completed["runner"]["status"], "COMPLETE")
-        with patch.object(self.runtime, "tag_alpha",
-                          return_value={"status": "applied"}) as tag:
-            self.runtime.resume_simulation_batch({
-                "batch_id": request["batch_id"], "label": request["label"]})
+        with patch.object(
+            self.runtime, "tag_alpha", return_value={"status": "applied"}
+        ) as tag:
+            self.runtime.resume_simulation_batch(
+                {"batch_id": request["batch_id"], "label": request["label"]}
+            )
         self.assertTrue(tag.called)
-        self.assertEqual(sum(method == "POST" and path == "/simulations"
-                             for method, path, _, _ in self.client.calls), 1)
+        self.assertEqual(
+            sum(
+                method == "POST" and path == "/simulations"
+                for method, path, _, _ in self.client.calls
+            ),
+            1,
+        )
 
     def test_live_schema_is_translated_to_exact_scope_choices(self):
         def by_region(values):
-            return {"instrumentType": {"EQUITY": {"region": {"GLB":
-                [{"value": value} for value in values]}}}}
+            return {
+                "instrumentType": {
+                    "EQUITY": {
+                        "region": {"GLB": [{"value": value} for value in values]}
+                    }
+                }
+            }
+
         schema = {
             "instrumentType": {"choices": [{"value": "EQUITY"}]},
             "region": {"choices": {"instrumentType": {"EQUITY": [{"value": "GLB"}]}}},
@@ -506,16 +764,32 @@ class TestIndependentRuntime(unittest.TestCase):
             "neutralization": {"choices": by_region(["MARKET", "NONE"])},
         }
         original = self.client.request
+
         def with_options(method, path, *, params=None, json=None):
             if method == "OPTIONS" and path == "/simulations":
-                return Response({"actions": {"POST": {"settings": {"children": schema}}}})
+                return Response(
+                    {"actions": {"POST": {"settings": {"children": schema}}}}
+                )
             return original(method, path, params=params, json=json)
+
         self.client.request = with_options
-        options = self.runtime.dispatch("get_platform_setting_options", {"include_schema": True})
+        options = self.runtime.dispatch(
+            "get_platform_setting_options", {"include_schema": True}
+        )
         self.assertEqual(options["simulation_settings_schema"], schema)
         rows = options["instrument_options"]
-        self.assertEqual(rows, [{"InstrumentType": "EQUITY", "Region": "GLB", "Delay": 1,
-                                 "Universe": ["TOP3000"], "Neutralization": ["MARKET", "NONE"]}])
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "InstrumentType": "EQUITY",
+                    "Region": "GLB",
+                    "Delay": 1,
+                    "Universe": ["TOP3000"],
+                    "Neutralization": ["MARKET", "NONE"],
+                }
+            ],
+        )
 
     def test_simulation_preserves_settings_and_creates_local_receipt(self):
         self._admit()
@@ -526,8 +800,12 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertIsInstance(posts[0][3], dict)
         self.assertEqual(posts[0][3]["settings"]["testPeriod"], "P0Y0M")
         self.assertEqual(posts[0][3]["settings"]["pasteurization"], "ON")
-        self.assertTrue(Path(result["runner"]["output"]).is_relative_to(Path(self.tmp.name)))
-        self.assertTrue(Path(result["runner"]["output"]).with_suffix(".admission.json").is_file())
+        self.assertTrue(
+            Path(result["runner"]["output"]).is_relative_to(Path(self.tmp.name))
+        )
+        self.assertTrue(
+            Path(result["runner"]["output"]).with_suffix(".admission.json").is_file()
+        )
 
     def test_regular_runtime_admits_more_than_eight_operators(self):
         self._admit()
@@ -541,10 +819,12 @@ class TestIndependentRuntime(unittest.TestCase):
         self._admit()
         original = self.runtime._admission
         stop_flag = self.runtime.state_root / "stop.flag"
+
         def stop_after_admission(request):
             admission = original(request)
             stop_flag.write_text("stop\n", encoding="utf-8")
             return admission
+
         self.runtime._admission = stop_after_admission
 
         with self.assertRaisesRegex(PlatformError, "stop"):
@@ -628,17 +908,26 @@ class TestIndependentRuntime(unittest.TestCase):
         worker.start()
         self.assertTrue(started.wait(5), "simulation did not reach the POST")
         ready = root / "stop-process-ready"
-        script = ("import sys; from pathlib import Path; "
-                  "from alpha_research.cli import main; "
-                  "Path(sys.argv[1]).write_text('ready'); "
-                  "sys.exit(main(['--state-root', sys.argv[2], 'stop']))")
+        script = (
+            "import sys; from pathlib import Path; "
+            "from alpha_research.cli import main; "
+            "Path(sys.argv[1]).write_text('ready'); "
+            "sys.exit(main(['--state-root', sys.argv[2], 'stop']))"
+        )
         proc = subprocess.Popen(
             [sys.executable, "-c", script, str(ready), str(root)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         try:
             deadline = time.monotonic() + 5
-            while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+            while (
+                not ready.exists()
+                and proc.poll() is None
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.02)
             self.assertTrue(ready.exists(), "stop process did not reach the command")
             with self.assertRaises(subprocess.TimeoutExpired):
@@ -667,16 +956,20 @@ class TestIndependentRuntime(unittest.TestCase):
         barrier = threading.Barrier(2)
         admission = self.runtime._admission
         observed = []
+
         def simultaneous_admission(request):
             result = admission(request)
             barrier.wait(timeout=5)
             return result
+
         self.runtime._admission = simultaneous_admission
+
         def execute():
             try:
                 observed.append(self.runtime.run_simulation_batch(self._request()))
             except PlatformError:
                 observed.append(None)
+
         workers = [threading.Thread(target=execute, daemon=True) for _ in range(2)]
         for worker in workers:
             worker.start()
@@ -691,14 +984,22 @@ class TestIndependentRuntime(unittest.TestCase):
     def test_multisim_preserves_variant_order(self):
         self._admit()
         request = self._request()
-        request["variants"].append({"name": "variant_2", "dataset": "analyst69",
-            "expression": "rank(ts_mean(field_a, 5))", "research": RESEARCH})
+        request["variants"].append(
+            {
+                "name": "variant_2",
+                "dataset": "analyst69",
+                "expression": "rank(ts_mean(field_a, 5))",
+                "research": RESEARCH,
+            }
+        )
         result = self.runtime.run_simulation_batch(request)
         self.assertEqual([row["alpha_id"] for row in result["results"]], ["A1", "A2"])
         posts = [call for call in self.client.calls if call[0] == "POST"]
         self.assertEqual(len(posts), 1)
-        self.assertEqual([row["regular"] for row in posts[0][3]],
-                         ["rank(field_a)", "rank(ts_mean(field_a, 5))"])
+        self.assertEqual(
+            [row["regular"] for row in posts[0][3]],
+            ["rank(field_a)", "rank(ts_mean(field_a, 5))"],
+        )
 
     def test_duplicate_expressions_are_blocked_before_post(self):
         self._admit()
@@ -710,7 +1011,11 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_non_regular_and_wrong_arity_operators_are_blocked_before_post(self):
         self._admit()
-        for expression in ("combo_a(field_a)", "rank(field_a, 2, 3)", "rank(ts_mean(field_a))"):
+        for expression in (
+            "combo_a(field_a)",
+            "rank(field_a, 2, 3)",
+            "rank(ts_mean(field_a))",
+        ):
             request = self._request()
             request["variants"][0]["expression"] = expression
             with self.subTest(expression=expression), self.assertRaises(PlatformError):
@@ -719,8 +1024,13 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_invalid_settings_are_rejected_before_post(self):
         self._admit()
-        for key, invalid in (("region", "../GLB"), ("delay", True), ("decay", -1),
-                             ("truncation", float("nan")), ("visualization", "false")):
+        for key, invalid in (
+            ("region", "../GLB"),
+            ("delay", True),
+            ("decay", -1),
+            ("truncation", float("nan")),
+            ("visualization", "false"),
+        ):
             request = self._request()
             request["settings"] = {**SETTINGS, key: invalid}
             with self.subTest(key=key), self.assertRaises(PlatformError):
@@ -748,16 +1058,23 @@ class TestIndependentRuntime(unittest.TestCase):
         self.runtime.set_case("other_case", "other_run")
         self._admit()
         request = self._request()
-        with self.assertRaisesRegex(PlatformError, "identical simulation request is pending"):
-            self.runtime.check_simulation_cache({
-                "settings": SETTINGS, "expressions": ["rank(field_a)"]})
-        with self.assertRaisesRegex(PlatformError, "identical simulation request is pending"):
+        with self.assertRaisesRegex(
+            PlatformError, "identical simulation request is pending"
+        ):
+            self.runtime.check_simulation_cache(
+                {"settings": SETTINGS, "expressions": ["rank(field_a)"]}
+            )
+        with self.assertRaisesRegex(
+            PlatformError, "identical simulation request is pending"
+        ):
             self.runtime.run_simulation_batch(request)
         marker = json.loads(marker_path.read_text(encoding="utf-8"))
         marker.pop("submission_keys")
         marker.pop("account_namespace")
         marker_path.write_text(json.dumps(marker), encoding="utf-8")
-        with self.assertRaisesRegex(PlatformError, "identical simulation request is pending"):
+        with self.assertRaisesRegex(
+            PlatformError, "identical simulation request is pending"
+        ):
             self.runtime.run_simulation_batch(request)
         request["batch_id"] = "20261028_120001_abcdef12"
         request["variants"][0]["expression"] = "rank(ts_mean(field_a, 5))"
@@ -796,20 +1113,37 @@ class TestIndependentRuntime(unittest.TestCase):
         polls_before = sum(call[1] == "/simulations/S1" for call in self.client.calls)
         resumed = self.runtime.resume_simulation_batch(self.runner)
         self.assertEqual(resumed["results"][0]["alpha_id"], "A1")
-        self.assertGreater(sum(call[1] == "/simulations/S1" for call in self.client.calls), polls_before)
+        self.assertGreater(
+            sum(call[1] == "/simulations/S1" for call in self.client.calls),
+            polls_before,
+        )
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
-        self.assertTrue(json.loads(progress.read_text(encoding="utf-8"))["output_sha256"])
+        self.assertTrue(
+            json.loads(progress.read_text(encoding="utf-8"))["output_sha256"]
+        )
 
     def test_audit_reads_local_receipt_and_live_platform_evidence(self):
         self._admit()
         result = self.runtime.run_simulation_batch(self._request())
         output = Path(result["runner"]["output"])
         review = {"status": "clear", "evidence": "reviewed"}
-        entries = {"A1": {"dataset": "analyst69", "variant": "variant_1",
-            "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-            "reviews": {"robustness": review, "tradeoff": review}}}
-        audited = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-                                             "entries": entries, "contender_ids": ["A1"]})
+        entries = {
+            "A1": {
+                "dataset": "analyst69",
+                "variant": "variant_1",
+                "receipt": str(output.with_suffix(".admission.json")),
+                "results": str(output),
+                "reviews": {"robustness": review, "tradeoff": review},
+            }
+        }
+        audited = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": entries,
+                "contender_ids": ["A1"],
+            }
+        )
         row = audited["results"][0]
         self.assertTrue(row["evidence_complete"])
         self.assertNotIn("candidate_eligible", row)
@@ -824,11 +1158,21 @@ class TestIndependentRuntime(unittest.TestCase):
         result = self.runtime.run_simulation_batch(self._request())
         output = Path(result["runner"]["output"])
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1",
-                 "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-                 "reviews": {"robustness": review, "tradeoff": review}}
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1", "MISSING"]})["results"][0]
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(output.with_suffix(".admission.json")),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1", "MISSING"],
+            }
+        )["results"][0]
         self.assertFalse(row["evidence_complete"])
         self.assertIn("pairwise_correlation_unavailable", row["gate_pending"])
 
@@ -837,13 +1181,23 @@ class TestIndependentRuntime(unittest.TestCase):
         result = self.runtime.run_simulation_batch(self._request())
         output = Path(result["runner"]["output"])
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1",
-                 "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-                 "reviews": {"robustness": review, "tradeoff": review}}
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(output.with_suffix(".admission.json")),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
         self.client.ra_result = "PENDING"
 
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1"]})["results"][0]
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1"],
+            }
+        )["results"][0]
 
         # RA must settle with zero failures before local or platform correlations.
         self.assertIsNone(row["local_self_correlation"])
@@ -857,8 +1211,9 @@ class TestIndependentRuntime(unittest.TestCase):
         self.runtime.run_simulation_batch(self._request())
         self.client.ra_results = ["PASS", "FAIL"]
 
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-                                         "entries": {}, "contender_ids": []})["results"][0]
+        row = self.runtime.audit_alphas(
+            {**self.runner, "alpha_ids": ["A1"], "entries": {}, "contender_ids": []}
+        )["results"][0]
 
         self.assertFalse(any("/correlations/" in call[1] for call in self.client.calls))
         self.assertFalse(row["evidence_complete"])
@@ -870,28 +1225,59 @@ class TestIndependentRuntime(unittest.TestCase):
         self._admit()
         self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])
         request = self._request()
-        request["variants"].append({"name": "variant_2", "expression": "rank(ts_mean(field_a, 5))",
-                                    "dataset": "analyst69", "research": RESEARCH})
+        request["variants"].append(
+            {
+                "name": "variant_2",
+                "expression": "rank(ts_mean(field_a, 5))",
+                "dataset": "analyst69",
+                "research": RESEARCH,
+            }
+        )
         self.runtime.run_simulation_batch(request)
-        params = {**self.runner, "alpha_ids": ["A1", "A2"], "entries": {}, "contender_ids": []}
+        params = {
+            **self.runner,
+            "alpha_ids": ["A1", "A2"],
+            "entries": {},
+            "contender_ids": [],
+        }
 
         first = self.runtime.audit_alphas(params)["results"]
-        self.assertEqual([row["local_self_correlation"]["status"] for row in first], ["pass", "pass"])
-        self.assertEqual(sum(call[1] == "/users/self/alphas" for call in self.client.calls), 1)
-        self.assertEqual(sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 1)
+        self.assertEqual(
+            [row["local_self_correlation"]["status"] for row in first], ["pass", "pass"]
+        )
+        self.assertEqual(
+            sum(call[1] == "/users/self/alphas" for call in self.client.calls), 1
+        )
+        self.assertEqual(
+            sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 1
+        )
 
         self.client.pnl["B1"] = deepcopy(self.client.pnl["A1"])
         second = self.runtime.audit_alphas(params)["results"]
-        self.assertEqual([row["local_self_correlation"]["status"] for row in second], ["fail", "fail"])
-        self.assertEqual(sum(call[1] == "/users/self/alphas" for call in self.client.calls), 2)
+        self.assertEqual(
+            [row["local_self_correlation"]["status"] for row in second],
+            ["fail", "fail"],
+        )
+        self.assertEqual(
+            sum(call[1] == "/users/self/alphas" for call in self.client.calls), 2
+        )
 
     def test_new_audit_breach_invalidates_earlier_local_self_pass(self):
         self._admit()
         self.runtime.run_simulation_batch(self._request())
-        params = {"alpha_id": "A1", "self_corr_max": 0.7, "batch_id": self.runner["batch_id"]}
-        self.assertEqual(self.runtime.dispatch("check_local_self_correlation", params)["status"], "pass")
+        params = {
+            "alpha_id": "A1",
+            "self_corr_max": 0.7,
+            "batch_id": self.runner["batch_id"],
+        }
+        self.assertEqual(
+            self.runtime.dispatch("check_local_self_correlation", params)["status"],
+            "pass",
+        )
         self.client.pnl["B1"] = deepcopy(self.client.pnl["A1"])
-        self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"], "entries": {}, "contender_ids": []})
+        self.runtime.audit_alphas(
+            {**self.runner, "alpha_ids": ["A1"], "entries": {}, "contender_ids": []}
+        )
 
         with self.assertRaises(PlatformError):
             self.runtime.dispatch("check_correlation", params)
@@ -902,31 +1288,47 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])
         batch = self.runner["batch_id"]
         for alpha_id in ("A1", "A2"):
-            self.runtime.dispatch("check_local_self_correlation", {
-                "alpha_id": alpha_id, "self_corr_max": 0.7, "batch_id": batch})
-        self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"], "entries": {}, "contender_ids": []})
+            self.runtime.dispatch(
+                "check_local_self_correlation",
+                {"alpha_id": alpha_id, "self_corr_max": 0.7, "batch_id": batch},
+            )
+        self.runtime.audit_alphas(
+            {**self.runner, "alpha_ids": ["A1"], "entries": {}, "contender_ids": []}
+        )
 
         with self.assertRaises(PlatformError):
-            self.runtime.dispatch("check_correlation", {"alpha_id": "A2", "self_corr_max": 0.7,
-                                                         "batch_id": batch})
+            self.runtime.dispatch(
+                "check_correlation",
+                {"alpha_id": "A2", "self_corr_max": 0.7, "batch_id": batch},
+            )
 
     def test_correlation_uses_case_pnl_for_unsubmitted_contenders(self):
         self._set_case_pnl()
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
-        raw = self.runtime.dispatch("check_correlation", {"alpha_id": "A1", "contender_ids": ["B1"],
-                                                            "self_corr_max": 0.7})
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
+        raw = self.runtime.dispatch(
+            "check_correlation",
+            {"alpha_id": "A1", "contender_ids": ["B1"], "self_corr_max": 0.7},
+        )
         self.assertEqual(raw["case_pairwise"]["B1"]["observations"], 3)
         self.assertTrue(Path(raw["case_pairwise"]["B1"]["alpha_pnl"]["path"]).is_file())
         self.assertAlmostEqual(parse_correlations(raw, ["B1"])["pairwise"]["B1"], 0.0)
 
     def test_platform_correlation_polls_a_retry_after_response(self):
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         path = "/alphas/A1/correlations/prod"
         self.client.correlation_responses[path] = [
-            Response({}, headers={"Retry-After": "0"}), Response({"max": 0.4})]
+            Response({}, headers={"Retry-After": "0"}),
+            Response({"max": 0.4}),
+        ]
 
         with patch("alpha_research.integrations.brain.runtime.time.sleep"):
-            raw = self.runtime.dispatch("check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+            raw = self.runtime.dispatch(
+                "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+            )
 
         self.assertEqual(parse_correlations(raw)["prod"], 0.4)
         self.assertEqual(sum(call[1] == path for call in self.client.calls), 2)
@@ -936,10 +1338,14 @@ class TestIndependentRuntime(unittest.TestCase):
             {"name": "PROD_CORRELATION", "result": "PASS", "value": 0.35},
             {"name": "SELF_CORRELATION", "result": "FAIL", "value": -0.8},
         ]
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
 
-        raw = self.runtime.dispatch("check_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7, "contender_ids": ["B1"]})
+        raw = self.runtime.dispatch(
+            "check_correlation",
+            {"alpha_id": "A1", "self_corr_max": 0.7, "contender_ids": ["B1"]},
+        )
 
         parsed = parse_correlations(raw, ["B1"])
         self.assertEqual(parsed["prod"], 0.35)
@@ -949,22 +1355,34 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_pending_platform_check_value_is_not_used_as_correlation(self):
         self.client.correlation_checks = [
-            {"name": "PROD_CORRELATION", "result": "PENDING", "value": 0.1}]
-        self.client.correlation_responses["/alphas/A1/correlations/prod"] = [Response(status=503)]
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+            {"name": "PROD_CORRELATION", "result": "PENDING", "value": 0.1}
+        ]
+        self.client.correlation_responses["/alphas/A1/correlations/prod"] = [
+            Response(status=503)
+        ]
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
 
-        raw = self.runtime.dispatch("check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+        raw = self.runtime.dispatch(
+            "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
 
         self.assertIsNone(parse_correlations(raw)["prod"])
 
     def test_pending_platform_correlation_poll_is_bounded(self):
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         path = "/alphas/A1/correlations/prod"
-        self.client.correlation_responses[path] = [Response({}, status=202, headers={"Retry-After": "0"})
-                                                   for _ in range(5)]
+        self.client.correlation_responses[path] = [
+            Response({}, status=202, headers={"Retry-After": "0"}) for _ in range(5)
+        ]
 
         with patch("alpha_research.integrations.brain.runtime.time.sleep") as sleep:
-            raw = self.runtime.dispatch("check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+            raw = self.runtime.dispatch(
+                "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+            )
 
         self.assertIsNone(parse_correlations(raw)["prod"])
         self.assertEqual(parse_correlations(raw)["self"], 0.5)
@@ -972,11 +1390,17 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(sleep.call_count, 4)
 
     def test_unavailable_platform_correlation_preserves_other_evidence(self):
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
-        self.client.correlation_responses["/alphas/A1/correlations/prod"] = [Response(status=503)]
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
+        self.client.correlation_responses["/alphas/A1/correlations/prod"] = [
+            Response(status=503)
+        ]
 
-        raw = self.runtime.dispatch("check_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7, "contender_ids": ["B1"]})
+        raw = self.runtime.dispatch(
+            "check_correlation",
+            {"alpha_id": "A1", "self_corr_max": 0.7, "contender_ids": ["B1"]},
+        )
 
         parsed = parse_correlations(raw, ["B1"])
         self.assertIsNone(parsed["prod"])
@@ -985,105 +1409,168 @@ class TestIndependentRuntime(unittest.TestCase):
 
     def test_local_self_prefilter_uses_same_region_non_power_pool_pnl(self):
         self._set_case_pnl()
-        self.client.os_alphas.extend([
-            {"id": "OTHER_REGION", "settings": {"region": "USA"}, "classifications": []},
-            {"id": "PPAC", "settings": {"region": "GLB"},
-             "classifications": [{"name": "Power Pool Alpha"}]},
-        ])
-        result = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7})
+        self.client.os_alphas.extend(
+            [
+                {
+                    "id": "OTHER_REGION",
+                    "settings": {"region": "USA"},
+                    "classifications": [],
+                },
+                {
+                    "id": "PPAC",
+                    "settings": {"region": "GLB"},
+                    "classifications": [{"name": "Power Pool Alpha"}],
+                },
+            ]
+        )
+        result = self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         self.assertEqual(result["status"], "pass")
         self.assertTrue(result["complete"])
         self.assertAlmostEqual(result["value"], 0.0)
         self.assertEqual(result["comparison_count"], 1)
-        self.assertFalse(any("/correlations/prod" in call[1] for call in self.client.calls))
+        self.assertFalse(
+            any("/correlations/prod" in call[1] for call in self.client.calls)
+        )
 
     def test_local_self_prefilter_rejects_breach_and_keeps_missing_data_pending(self):
         self._set_case_pnl()
         self.client.pnl["B1"] = self.client.pnl["A1"]
-        result = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7})
+        result = self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         self.assertEqual(result["status"], "fail")
         self.assertAlmostEqual(result["value"], 1.0)
         del self.client.pnl["B1"]
-        result = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7})
+        result = self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         self.assertEqual(result["status"], "pending")
         self.assertFalse(result["complete"])
-        self.assertFalse(any("/correlations/prod" in call[1] for call in self.client.calls))
+        self.assertFalse(
+            any("/correlations/prod" in call[1] for call in self.client.calls)
+        )
 
     def test_local_self_prefilter_does_not_guess_missing_classification(self):
         self._set_case_pnl()
         self.client.os_alphas[0].pop("classifications")
-        result = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7})
+        result = self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         self.assertEqual(result["status"], "pending")
         self.assertFalse(result["complete"])
 
     def test_local_self_prefilter_rejects_invalid_limits(self):
-        for value in (True, float("nan"), 1.1, 10 ** 1000):
+        for value in (True, float("nan"), 1.1, 10**1000):
             with self.subTest(value=str(value)[:20]), self.assertRaises(PlatformError):
-                self.runtime.dispatch("check_local_self_correlation", {
-                    "alpha_id": "A1", "self_corr_max": value})
+                self.runtime.dispatch(
+                    "check_local_self_correlation",
+                    {"alpha_id": "A1", "self_corr_max": value},
+                )
 
     def test_local_self_reuses_pnl_within_batch_and_refreshes_for_next_batch(self):
         self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])
         first = {"self_corr_max": 0.7, "batch_id": "batch_1"}
 
-        a1 = self.runtime.dispatch("check_local_self_correlation", {**first, "alpha_id": "A1"})
-        a2 = self.runtime.dispatch("check_local_self_correlation", {**first, "alpha_id": "A2"})
+        a1 = self.runtime.dispatch(
+            "check_local_self_correlation", {**first, "alpha_id": "A1"}
+        )
+        a2 = self.runtime.dispatch(
+            "check_local_self_correlation", {**first, "alpha_id": "A2"}
+        )
         self.assertEqual((a1["status"], a2["status"]), ("pass", "pass"))
-        self.assertEqual(sum(call[1] == "/users/self/alphas" for call in self.client.calls), 1)
-        self.assertEqual(sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 1)
+        self.assertEqual(
+            sum(call[1] == "/users/self/alphas" for call in self.client.calls), 1
+        )
+        self.assertEqual(
+            sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 1
+        )
 
         self.client.pnl["B1"] = deepcopy(self.client.pnl["A2"])
-        next_batch = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A2", "self_corr_max": 0.7, "batch_id": "batch_2"})
+        next_batch = self.runtime.dispatch(
+            "check_local_self_correlation",
+            {"alpha_id": "A2", "self_corr_max": 0.7, "batch_id": "batch_2"},
+        )
         self.assertEqual(next_batch["status"], "fail")
-        self.assertEqual(sum(call[1] == "/users/self/alphas" for call in self.client.calls), 2)
-        self.assertEqual(sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 2)
+        self.assertEqual(
+            sum(call[1] == "/users/self/alphas" for call in self.client.calls), 2
+        )
+        self.assertEqual(
+            sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 2
+        )
 
     def test_local_self_cache_retries_incomplete_pnl_within_batch(self):
         self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])
         complete = deepcopy(self.client.pnl["B1"])
         self.client.pnl["B1"]["next"] = "unavailable page"
         params = {"self_corr_max": 0.7, "batch_id": "batch_1"}
-        self.assertEqual(self.runtime.dispatch("check_local_self_correlation", {
-            **params, "alpha_id": "A1"})["status"], "pending")
+        self.assertEqual(
+            self.runtime.dispatch(
+                "check_local_self_correlation", {**params, "alpha_id": "A1"}
+            )["status"],
+            "pending",
+        )
 
         self.client.pnl["B1"] = complete
-        result = self.runtime.dispatch("check_local_self_correlation", {**params, "alpha_id": "A2"})
+        result = self.runtime.dispatch(
+            "check_local_self_correlation", {**params, "alpha_id": "A2"}
+        )
 
         self.assertEqual(result["status"], "pass")
-        self.assertEqual(sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 2)
+        self.assertEqual(
+            sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 2
+        )
 
     def test_case_pairwise_reuses_pnl_from_the_same_batch_prefilter(self):
-        self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7, "batch_id": "batch_1"})
+        self.runtime.dispatch(
+            "check_local_self_correlation",
+            {"alpha_id": "A1", "self_corr_max": 0.7, "batch_id": "batch_1"},
+        )
 
-        raw = self.runtime.dispatch("check_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7, "batch_id": "batch_1", "contender_ids": ["B1"]})
+        raw = self.runtime.dispatch(
+            "check_correlation",
+            {
+                "alpha_id": "A1",
+                "self_corr_max": 0.7,
+                "batch_id": "batch_1",
+                "contender_ids": ["B1"],
+            },
+        )
 
         self.assertIn("B1", parse_correlations(raw, ["B1"])["pairwise"])
-        self.assertEqual(sum(call[1] == "/alphas/A1/recordsets/pnl" for call in self.client.calls), 1)
-        self.assertEqual(sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 1)
+        self.assertEqual(
+            sum(call[1] == "/alphas/A1/recordsets/pnl" for call in self.client.calls), 1
+        )
+        self.assertEqual(
+            sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 1
+        )
 
     def test_local_self_cache_preserves_other_targets_in_os_pool(self):
         self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])
-        self.client.os_alphas.append({"id": "A1", "settings": {"region": "GLB"},
-                                      "classifications": []})
+        self.client.os_alphas.append(
+            {"id": "A1", "settings": {"region": "GLB"}, "classifications": []}
+        )
         params = {"self_corr_max": 0.7, "batch_id": "batch_1"}
-        self.assertEqual(self.runtime.dispatch("check_local_self_correlation", {
-            **params, "alpha_id": "A1"})["status"], "pass")
+        self.assertEqual(
+            self.runtime.dispatch(
+                "check_local_self_correlation", {**params, "alpha_id": "A1"}
+            )["status"],
+            "pass",
+        )
 
-        result = self.runtime.dispatch("check_local_self_correlation", {**params, "alpha_id": "A2"})
+        result = self.runtime.dispatch(
+            "check_local_self_correlation", {**params, "alpha_id": "A2"}
+        )
 
         self.assertEqual(result["status"], "fail")
         self.assertEqual(result["comparison_count"], 2)
 
     def test_changed_pnl_evidence_is_unavailable_not_overwritten(self):
         self._set_case_pnl()
-        self.runtime.dispatch("check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+        self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         params = {"alpha_id": "A1", "contender_ids": ["B1"], "self_corr_max": 0.7}
         first = self.runtime.dispatch("check_correlation", params)
         evidence = Path(first["case_pairwise"]["B1"]["alpha_pnl"]["path"])
@@ -1091,22 +1578,28 @@ class TestIndependentRuntime(unittest.TestCase):
         second = self.runtime.dispatch("check_correlation", params)
         self.assertNotIn("B1", second["case_pairwise"])
         self.assertIn("B1", second["case_pairwise_unavailable"])
-        self.assertEqual(json.loads(evidence.read_text(encoding="utf-8")), {"changed": True})
+        self.assertEqual(
+            json.loads(evidence.read_text(encoding="utf-8")), {"changed": True}
+        )
 
     def test_platform_correlation_cannot_bypass_local_prefilter(self):
         with self.assertRaises(PlatformError):
-            self.runtime.dispatch("check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7})
+            self.runtime.dispatch(
+                "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+            )
         self.assertFalse(any("/correlations/" in call[1] for call in self.client.calls))
 
     def test_platform_correlation_rejects_failed_local_prefilter(self):
         self._set_case_pnl()
         self.client.pnl["B1"] = deepcopy(self.client.pnl["A1"])
-        local = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7})
+        local = self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
         self.assertEqual(local["status"], "fail")
         with self.assertRaises(PlatformError):
-            self.runtime.dispatch("check_correlation", {
-                "alpha_id": "A1", "self_corr_max": 0.7})
+            self.runtime.dispatch(
+                "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+            )
         self.assertFalse(any("/correlations/" in call[1] for call in self.client.calls))
 
     def test_audit_accepts_case_pnl_pairwise_evidence(self):
@@ -1115,11 +1608,21 @@ class TestIndependentRuntime(unittest.TestCase):
         result = self.runtime.run_simulation_batch(self._request())
         output = Path(result["runner"]["output"])
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1",
-                 "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-                 "reviews": {"robustness": review, "tradeoff": review}}
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1", "B1"]})["results"][0]
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(output.with_suffix(".admission.json")),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1", "B1"],
+            }
+        )["results"][0]
         self.assertTrue(row["evidence_complete"])
         self.assertAlmostEqual(row["pairwise"][0]["corr"], 0.0)
 
@@ -1128,38 +1631,68 @@ class TestIndependentRuntime(unittest.TestCase):
         result = self.runtime.run_simulation_batch(self._request())
         batch = Path(self.tmp.name) / self.runner["batch_id"]
         batch.mkdir()
-        (batch / "simulation_raw.json").write_text(json.dumps({"runner": result["runner"]}),
-                                                    encoding="utf-8")
-        prereg = {"dataset_id": "analyst69", "scope": {"region": "GLB", "delay": 1,
-                  "universe": "TOP3000"}, "simulation_settings": SETTINGS,
-                  "variants": [{"expression": "rank(field_a)"}],
-                  "operator_counts": {"rank(field_a)": 1}}
+        (batch / "simulation_raw.json").write_text(
+            json.dumps({"runner": result["runner"]}), encoding="utf-8"
+        )
+        prereg = {
+            "dataset_id": "analyst69",
+            "scope": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
+            "simulation_settings": SETTINGS,
+            "variants": [{"expression": "rank(field_a)"}],
+            "operator_counts": {"rank(field_a)": 1},
+        }
         details = self.client.request("GET", "/alphas/A1").json()
-        local = self.runtime.dispatch("check_local_self_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7})
-        raw = self.runtime.dispatch("check_correlation", {
-            "alpha_id": "A1", "self_corr_max": 0.7, "contender_ids": []})
+        local = self.runtime.dispatch(
+            "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
+        )
+        raw = self.runtime.dispatch(
+            "check_correlation",
+            {"alpha_id": "A1", "self_corr_max": 0.7, "contender_ids": []},
+        )
         correlations = parse_correlations(raw, [])
-        verdict = evaluate_candidate(details, {"checks": details["is"]["checks"]}, "GLB",
-            DEFAULT_CONFIG, correlations=correlations, pairwise={}, expected_pairwise_ids=[],
-            operator_count=1, local_self=local)
+        verdict = evaluate_candidate(
+            details,
+            {"checks": details["is"]["checks"]},
+            "GLB",
+            DEFAULT_CONFIG,
+            correlations=correlations,
+            pairwise={},
+            expected_pairwise_ids=[],
+            operator_count=1,
+            local_self=local,
+        )
         verdict["correlations"] = correlations
         self.assertEqual(verdict["status"], "CANDIDATE")
-        readback = {"A1": {"details": details, "correlation_raw": raw,
-                           "review": {"verdict": "CLEAR", "reason": "reviewed",
-                                      "evidence_refs": ["readback"]}}}
+        readback = {
+            "A1": {
+                "details": details,
+                "correlation_raw": raw,
+                "review": {
+                    "verdict": "CLEAR",
+                    "reason": "reviewed",
+                    "evidence_refs": ["readback"],
+                },
+            }
+        }
         runtime = self.runtime
+
         class Gateway:
             def call(self, command, **params):
                 return runtime.dispatch(command, params)
+
         agent = RegularBatchRunner.__new__(RegularBatchRunner)
         agent.gateway, agent.config = Gateway(), DEFAULT_CONFIG
         agent.receipts = ReceiptVerifier(
-            gateway=agent.gateway, config=agent.config,
-            qualification=CandidateQualificationService(agent.gateway, batch.parent, agent.config))
+            gateway=agent.gateway,
+            config=agent.config,
+            qualification=CandidateQualificationService(
+                agent.gateway, batch.parent, agent.config
+            ),
+        )
         gate = {"A1": verdict}
-        agent.receipts.audit(batch, prereg, ["A1"], readback, gate,
-                                     contender_ids=["A1"])
+        agent.receipts.audit(
+            batch, prereg, ["A1"], readback, gate, contender_ids=["A1"]
+        )
         self.assertEqual(gate["A1"]["status"], "CANDIDATE", gate["A1"])
         self.assertTrue(gate["A1"]["canonical_audit"]["evidence_complete"])
 
@@ -1168,42 +1701,102 @@ class TestIndependentRuntime(unittest.TestCase):
         self.addCleanup(runtime.close)
         gateway = Gateway()
         gateway.proc = type("Process", (), {"poll": lambda self: None})()
+
         def send(payload):
-            return {"ok": True, "result": runtime.dispatch(
-                payload["cmd"], {key: value for key, value in payload.items() if key != "cmd"})}
+            return {
+                "ok": True,
+                "result": runtime.dispatch(
+                    payload["cmd"],
+                    {key: value for key, value in payload.items() if key != "cmd"},
+                ),
+            }
+
         gateway._send = send
         cfg = deepcopy(DEFAULT_CONFIG)
-        cfg["scope"].update({key: SETTINGS[key] for key in (
-            "region", "universe", "delay", "decay", "neutralization", "truncation",
-            "pasteurization", "unit_handling", "nan_handling", "test_period", "max_trade")})
-        dimensions = ("nominal_coverage", "usable_observations", "refresh_rate",
-                      "scale_units", "typical_level", "distribution")
+        cfg["scope"].update(
+            {
+                key: SETTINGS[key]
+                for key in (
+                    "region",
+                    "universe",
+                    "delay",
+                    "decay",
+                    "neutralization",
+                    "truncation",
+                    "pasteurization",
+                    "unit_handling",
+                    "nan_handling",
+                    "test_period",
+                    "max_trade",
+                )
+            }
+        )
+        dimensions = (
+            "nominal_coverage",
+            "usable_observations",
+            "refresh_rate",
+            "scale_units",
+            "typical_level",
+            "distribution",
+        )
         decisions = {
-            "plan_probes": {"core_fields": ["field_a"], "probes": [], "reason": "catalog evidence"},
-            "construct_batch": {"hypothesis": "The field predicts returns", "expected_sign": "positive",
-                "structure_window_rationale": "compare field levels", "data_rationale": "field is a forecast",
-                "operator_rationale": "rank compares instruments", "field_relationship": "one field",
-                "settings_rationale": "fixed supported settings", "failure_criterion": "no return spread",
-                "field_report": [{"field_id": "field_a", "verdict": "ADMIT",
-                    "constraints": ["use ranked values"], "evidence": {name: {
-                        "source": "catalog", "observation": "observed"} for name in dimensions}}],
-                "variants": [{"expression": "rank(field_a)", "reason": "baseline"}]},
-            "review_candidate": {"verdict": "CLEAR", "reason": "evidence reviewed",
-                                 "evidence_refs": ["readback", "correlation"]},
+            "plan_probes": {
+                "core_fields": ["field_a"],
+                "probes": [],
+                "reason": "catalog evidence",
+            },
+            "construct_batch": {
+                "hypothesis": "The field predicts returns",
+                "expected_sign": "positive",
+                "structure_window_rationale": "compare field levels",
+                "data_rationale": "field is a forecast",
+                "operator_rationale": "rank compares instruments",
+                "field_relationship": "one field",
+                "settings_rationale": "fixed supported settings",
+                "failure_criterion": "no return spread",
+                "field_report": [
+                    {
+                        "field_id": "field_a",
+                        "verdict": "ADMIT",
+                        "constraints": ["use ranked values"],
+                        "evidence": {
+                            name: {"source": "catalog", "observation": "observed"}
+                            for name in dimensions
+                        },
+                    }
+                ],
+                "variants": [{"expression": "rank(field_a)", "reason": "baseline"}],
+            },
+            "review_candidate": {
+                "verdict": "CLEAR",
+                "reason": "evidence reviewed",
+                "evidence_refs": ["readback", "correlation"],
+            },
             "attribute_results": {"summary": "measured result"},
         }
+
         class Model:
             config = {}
+
             def complete(self, invocation):
-                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
+                task, context, thread_path = (
+                    invocation.task,
+                    invocation.context,
+                    invocation.thread_path,
+                )
                 return ProviderResponse.create(deepcopy(decisions[task]))
+
         stop_flag = Path(self.tmp.name) / "state" / "stop.flag"
-        agent = build_regular_batch_runner(gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag)
+        agent = build_regular_batch_runner(
+            gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag
+        )
         admission = runtime._admission
+
         def stop_after_admission(request):
             result = admission(request)
             stop_flag.write_text("stop\n", encoding="utf-8")
             return result
+
         runtime._admission = stop_after_admission
         with self.assertRaisesRegex(PlatformError, "stop"):
             agent.execute("forecast future returns", dataset_id="analyst69")
@@ -1215,76 +1808,164 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(result["candidate_status"], "CANDIDATE", result["gate"])
         self.assertEqual(result["alpha_ids"], ["A1"])
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
-        self.assertTrue(agent.simulation.cache.backtest_cache.find("rank(field_a)", "analyst69",
-                                                 result["scope"], SETTINGS))
+        self.assertTrue(
+            agent.simulation.cache.backtest_cache.find(
+                "rank(field_a)", "analyst69", result["scope"], SETTINGS
+            )
+        )
         reloaded = BacktestCache(Path(self.tmp.name) / "runs" / "backtest_cache.cache")
-        self.assertTrue(reloaded.find("rank(field_a)", "analyst69", result["scope"], SETTINGS))
+        self.assertTrue(
+            reloaded.find("rank(field_a)", "analyst69", result["scope"], SETTINGS)
+        )
 
     def test_retained_candidate_is_reaudited_through_independent_runtime(self):
         def pnl(values):
-            return {"count": len(values), "next": None,
-                    "schema": {"properties": [{"name": "date"}, {"name": "pnl"}]},
-                    "records": [[f"2024-01-{index + 1:02d}", value]
-                                for index, value in enumerate(values)]}
-        self.client.pnl = {"A1": pnl([0, 0, 1, 1, 0]), "B1": pnl([0, 1, 1, 0, 0]),
-                           "A2": pnl([0, 1, 0, 1, 0]), "A3": pnl([0, 1, 0, 1, 0])}
+            return {
+                "count": len(values),
+                "next": None,
+                "schema": {"properties": [{"name": "date"}, {"name": "pnl"}]},
+                "records": [
+                    [f"2024-01-{index + 1:02d}", value]
+                    for index, value in enumerate(values)
+                ],
+            }
+
+        self.client.pnl = {
+            "A1": pnl([0, 0, 1, 1, 0]),
+            "B1": pnl([0, 1, 1, 0, 0]),
+            "A2": pnl([0, 1, 0, 1, 0]),
+            "A3": pnl([0, 1, 0, 1, 0]),
+        }
         self.client.single_alpha_ids = ["A1", "A2", "A3"]
         runtime = PlatformRuntime(Path(self.tmp.name) / "state", client=self.client)
         self.addCleanup(runtime.close)
         gateway = Gateway()
         gateway.proc = type("Process", (), {"poll": lambda self: None})()
-        gateway._send = lambda payload: {"ok": True, "result": runtime.dispatch(
-            payload["cmd"], {key: value for key, value in payload.items() if key != "cmd"})}
+        gateway._send = lambda payload: {
+            "ok": True,
+            "result": runtime.dispatch(
+                payload["cmd"],
+                {key: value for key, value in payload.items() if key != "cmd"},
+            ),
+        }
         cfg = deepcopy(DEFAULT_CONFIG)
-        cfg["scope"].update({key: SETTINGS[key] for key in (
-            "region", "universe", "delay", "decay", "neutralization", "truncation",
-            "pasteurization", "unit_handling", "nan_handling", "test_period", "max_trade")})
-        dimensions = ("nominal_coverage", "usable_observations", "refresh_rate",
-                      "scale_units", "typical_level", "distribution")
+        cfg["scope"].update(
+            {
+                key: SETTINGS[key]
+                for key in (
+                    "region",
+                    "universe",
+                    "delay",
+                    "decay",
+                    "neutralization",
+                    "truncation",
+                    "pasteurization",
+                    "unit_handling",
+                    "nan_handling",
+                    "test_period",
+                    "max_trade",
+                )
+            }
+        )
+        dimensions = (
+            "nominal_coverage",
+            "usable_observations",
+            "refresh_rate",
+            "scale_units",
+            "typical_level",
+            "distribution",
+        )
         decisions = {
-            "plan_probes": {"core_fields": ["field_a"], "probes": [], "reason": "catalog evidence"},
-            "construct_batch": {"hypothesis": "The field predicts returns", "expected_sign": "positive",
-                "structure_window_rationale": "compare field levels", "data_rationale": "field is a forecast",
-                "operator_rationale": "rank compares instruments", "field_relationship": "one field",
-                "settings_rationale": "fixed supported settings", "failure_criterion": "no return spread",
-                "field_report": [{"field_id": "field_a", "verdict": "ADMIT", "constraints": ["use ranked values"],
-                    "evidence": {name: {"source": "catalog", "observation": "observed"} for name in dimensions}}],
-                "variants": [{"expression": "rank(field_a)", "reason": "baseline"}]},
-            "review_candidate": {"verdict": "CLEAR", "reason": "evidence reviewed",
-                                 "evidence_refs": ["readback", "correlation"]},
+            "plan_probes": {
+                "core_fields": ["field_a"],
+                "probes": [],
+                "reason": "catalog evidence",
+            },
+            "construct_batch": {
+                "hypothesis": "The field predicts returns",
+                "expected_sign": "positive",
+                "structure_window_rationale": "compare field levels",
+                "data_rationale": "field is a forecast",
+                "operator_rationale": "rank compares instruments",
+                "field_relationship": "one field",
+                "settings_rationale": "fixed supported settings",
+                "failure_criterion": "no return spread",
+                "field_report": [
+                    {
+                        "field_id": "field_a",
+                        "verdict": "ADMIT",
+                        "constraints": ["use ranked values"],
+                        "evidence": {
+                            name: {"source": "catalog", "observation": "observed"}
+                            for name in dimensions
+                        },
+                    }
+                ],
+                "variants": [{"expression": "rank(field_a)", "reason": "baseline"}],
+            },
+            "review_candidate": {
+                "verdict": "CLEAR",
+                "reason": "evidence reviewed",
+                "evidence_refs": ["readback", "correlation"],
+            },
             "attribute_results": {"summary": "measured result"},
         }
+
         class Model:
             config = {}
+
             def complete(self, invocation):
-                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
+                task, context, thread_path = (
+                    invocation.task,
+                    invocation.context,
+                    invocation.thread_path,
+                )
                 return ProviderResponse.create(deepcopy(decisions[task]))
-        agent = build_regular_batch_runner(gateway, Model(), cfg, Path(self.tmp.name) / "runs")
+
+        agent = build_regular_batch_runner(
+            gateway, Model(), cfg, Path(self.tmp.name) / "runs"
+        )
         first = agent.execute("forecast future returns", dataset_id="analyst69")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
-        original_audit = runtime.case_root / "audits" / f"{Path(first['batch_dir']).name}.json"
+        original_audit = (
+            runtime.case_root / "audits" / f"{Path(first['batch_dir']).name}.json"
+        )
         original_bytes = original_audit.read_bytes()
         decisions["construct_batch"]["variants"] = [
-            {"expression": "rank(ts_mean(field_a, 5))", "reason": "slow horizon"}]
+            {"expression": "rank(ts_mean(field_a, 5))", "reason": "slow horizon"}
+        ]
 
         second = agent.execute("forecast future returns", dataset_id="analyst69")
         case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
-        clean = json.loads((Path(second["batch_dir"]) / "retained_candidate_audits.json")
-                           .read_text(encoding="utf-8"))
-        self.assertEqual(case["contenders"]["A1"]["status"], "CANDIDATE",
-                         clean.get("A1"))
+        clean = json.loads(
+            (Path(second["batch_dir"]) / "retained_candidate_audits.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(
+            case["contenders"]["A1"]["status"], "CANDIDATE", clean.get("A1")
+        )
         self.assertEqual(clean["A1"]["status"], "CANDIDATE")
 
         self.client.sharpe_by_alpha["A1"] = 1.0
         decisions["construct_batch"]["variants"] = [
-            {"expression": "rank(ts_mean(field_a, 7))", "reason": "independent slow horizon"}]
+            {
+                "expression": "rank(ts_mean(field_a, 7))",
+                "reason": "independent slow horizon",
+            }
+        ]
         third = agent.execute("forecast future returns", dataset_id="analyst69")
         case = json.loads(Path(third["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
-        evidence = json.loads((Path(third["batch_dir"]) / "retained_candidate_audits.json")
-                              .read_text(encoding="utf-8"))
+        evidence = json.loads(
+            (Path(third["batch_dir"]) / "retained_candidate_audits.json").read_text(
+                encoding="utf-8"
+            )
+        )
         self.assertIn("sharpe", evidence["A1"]["failures"])
-        reaudit = runtime.case_root / "audits" / f"{Path(third['batch_dir']).name}_A1.json"
+        reaudit = (
+            runtime.case_root / "audits" / f"{Path(third['batch_dir']).name}_A1.json"
+        )
         self.assertTrue(reaudit.is_file())
         self.assertEqual(original_audit.read_bytes(), original_bytes)
 
@@ -1294,13 +1975,25 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.pnl["B1"] = self.client.pnl["A1"]
         output = Path(result["runner"]["output"])
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1",
-                 "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-                 "reviews": {"robustness": review, "tradeoff": review}}
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1"]})["results"][0]
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(output.with_suffix(".admission.json")),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1"],
+            }
+        )["results"][0]
         self.assertEqual(row["local_self_correlation"]["status"], "fail")
-        self.assertIn("platform_correlation_skipped_after_local_self_failure", row["gate_pending"])
+        self.assertIn(
+            "platform_correlation_skipped_after_local_self_failure", row["gate_pending"]
+        )
         self.assertFalse(any("/correlations/" in call[1] for call in self.client.calls))
 
     def test_audit_detects_changed_local_receipt(self):
@@ -1312,10 +2005,21 @@ class TestIndependentRuntime(unittest.TestCase):
         value["dataset"] = "other"
         receipt.write_text(json.dumps(value), encoding="utf-8")
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1", "receipt": str(receipt),
-                 "results": str(output), "reviews": {"robustness": review, "tradeoff": review}}
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1"]})["results"][0]
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(receipt),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1"],
+            }
+        )["results"][0]
         self.assertFalse(row["evidence_complete"])
         self.assertIn("pre_backtest_evidence_unverified", row["gate_pending"])
 
@@ -1326,11 +2030,21 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.include_risk = True
         self.client.risk = {"sharpe": 1.2}
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1",
-                 "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-                 "reviews": {"robustness": review, "tradeoff": review}}
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1"]})["results"][0]
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(output.with_suffix(".admission.json")),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1"],
+            }
+        )["results"][0]
         self.assertEqual(row["risk_neutralized_state"], "present")
         self.assertFalse(row["evidence_complete"])
         self.assertIn("risk_neutralized_fitness_unavailable", row["gate_pending"])
@@ -1344,11 +2058,21 @@ class TestIndependentRuntime(unittest.TestCase):
         rows[0]["details"]["is"]["sharpe"] = -9
         output.write_text(json.dumps(rows), encoding="utf-8")
         review = {"status": "clear", "evidence": "reviewed"}
-        entry = {"dataset": "analyst69", "variant": "variant_1",
-                 "receipt": str(output.with_suffix(".admission.json")), "results": str(output),
-                 "reviews": {"robustness": review, "tradeoff": review}}
-        row = self.runtime.audit_alphas({**self.runner, "alpha_ids": ["A1"],
-            "entries": {"A1": entry}, "contender_ids": ["A1"]})["results"][0]
+        entry = {
+            "dataset": "analyst69",
+            "variant": "variant_1",
+            "receipt": str(output.with_suffix(".admission.json")),
+            "results": str(output),
+            "reviews": {"robustness": review, "tradeoff": review},
+        }
+        row = self.runtime.audit_alphas(
+            {
+                **self.runner,
+                "alpha_ids": ["A1"],
+                "entries": {"A1": entry},
+                "contender_ids": ["A1"],
+            }
+        )["results"][0]
         self.assertFalse(row["evidence_complete"])
         self.assertIn("pre_backtest_evidence_unverified", row["gate_pending"])
 
@@ -1370,7 +2094,9 @@ class TestSessionBehavior(unittest.TestCase):
 
         session = Session()
         client = BrainHttpClient(
-            session, credentials={"username": "fixture-user", "password": "fixture-password"})
+            session,
+            credentials={"username": "fixture-user", "password": "fixture-password"},
+        )
         self.assertEqual(client.request("GET", "/data-sets").status_code, 200)
         self.assertEqual(session.methods, ["GET", "GET"])
         self.assertEqual(session.auth, [("fixture-user", "fixture-password")] * 2)
@@ -1379,16 +2105,23 @@ class TestSessionBehavior(unittest.TestCase):
         class Session:
             def __init__(self):
                 self.requests = []
+
             def post(self, url, **kwargs):
                 return Response({}, status=201)
+
             def request(self, method, url, **kwargs):
                 self.requests.append((method, url))
                 return Response({}, status=401)
+
             def close(self):
                 pass
+
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "credentials.json"
-            path.write_text(json.dumps({"email": "fixture", "password": "fixture"}), encoding="utf-8")
+            path.write_text(
+                json.dumps({"email": "fixture", "password": "fixture"}),
+                encoding="utf-8",
+            )
             old = os.environ.get("BRAIN_CREDENTIALS_FILE")
             os.environ["BRAIN_CREDENTIALS_FILE"] = str(path)
             try:

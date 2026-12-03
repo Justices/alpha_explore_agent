@@ -1,4 +1,5 @@
 """Validate and resolve the effective Regular research scope."""
+
 import math
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.workflows.regular.scope import (
@@ -18,7 +19,10 @@ class RegularScopeResolver:
         configured = self.config.get("gate")
         if not isinstance(configured, dict):
             raise ResearchError("gate configuration is missing or invalid")
-        legacy_defaults = {"risk_neutralized_sharpe_min", "risk_neutralized_fitness_min"}
+        legacy_defaults = {
+            "risk_neutralized_sharpe_min",
+            "risk_neutralized_fitness_min",
+        }
         values = {}
         for name, default in DEFAULT_CONFIG["gate"].items():
             value = configured.get(name, default if name in legacy_defaults else None)
@@ -31,21 +35,26 @@ class RegularScopeResolver:
             if not finite:
                 raise ResearchError(f"invalid gate threshold: {name}")
             values[name] = value
-        for name in ("turnover_min", "turnover_max", "prod_corr_max",
-                     "self_corr_max", "pairwise_corr_max"):
+        for name in (
+            "turnover_min",
+            "turnover_max",
+            "prod_corr_max",
+            "self_corr_max",
+            "pairwise_corr_max",
+        ):
             if not 0 <= values[name] <= 1:
                 raise ResearchError(f"invalid gate threshold: {name}")
         if values["turnover_min"] > values["turnover_max"]:
             raise ResearchError("turnover_min exceeds turnover_max")
 
-
     def validate_authorization(self):
         mode = (self.config.get("auth") or {}).get("mode", "auto")
         if mode != "auto":
-            raise ResearchError(f"authorization mode {mode} is not implemented for unattended execution")
+            raise ResearchError(
+                f"authorization mode {mode} is not implemented for unattended execution"
+            )
 
-
-    def resolve(self, objective, scope_override=None, *, options=None):
+    def resolve(self, objective, scope_override=None, *, identity, options=None):
         scope = dict(self.config.get("scope") or {})
         for key, value in (scope_override or {}).items():
             if scope.get(key) is not None and scope[key] != value:
@@ -55,8 +64,12 @@ class RegularScopeResolver:
             raise ResearchError("Region is required before platform research")
         scope["delay"] = regular_delay(scope.get("delay"))
         if options is None:
-            options = self.gateway.call("get_platform_setting_options", include_schema=True)
-        combos = options.get("instrument_options") if isinstance(options, dict) else None
+            options = self.gateway.call(
+                "get_platform_setting_options", include_schema=True
+            )
+        combos = (
+            options.get("instrument_options") if isinstance(options, dict) else None
+        )
         if not isinstance(combos, list) or not combos:
             raise ResearchError("live platform setting options unavailable")
         effective = dict(scope)
@@ -66,37 +79,63 @@ class RegularScopeResolver:
         if not isinstance(schema, dict):
             raise ResearchError("live simulation settings schema unavailable")
         setting_schema_keys = {
-            "decay": "decay", "truncation": "truncation",
-            "pasteurization": "pasteurization", "unit_handling": "unitHandling",
-            "nan_handling": "nanHandling", "test_period": "testPeriod",
+            "decay": "decay",
+            "truncation": "truncation",
+            "pasteurization": "pasteurization",
+            "unit_handling": "unitHandling",
+            "nan_handling": "nanHandling",
+            "test_period": "testPeriod",
             "max_trade": "maxTrade",
         }
         selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
         if any(effective.get(key) is None for key in selected_keys):
-            selected = self.decisions.decide("select_scope", {
-                "objective": objective, "supplied_scope": scope,
-                "supported_combinations": combos,
-                "supported_settings_schema": {
-                    key: schema.get(platform_key)
-                    for key, platform_key in setting_schema_keys.items()},
-                "missing_settings": [
-                    key for key in selected_keys if effective.get(key) is None]})
-            if not isinstance(selected.get("reason"), str) or not selected["reason"].strip():
-                raise ResearchError("effective setting selection needs an economic reason")
+            selected = (
+                _decision := self.decisions.decide(
+                    "select_scope",
+                    {
+                        "objective": objective,
+                        "supplied_scope": scope,
+                        "supported_combinations": combos,
+                        "supported_settings_schema": {
+                            key: schema.get(platform_key)
+                            for key, platform_key in setting_schema_keys.items()
+                        },
+                        "missing_settings": [
+                            key for key in selected_keys if effective.get(key) is None
+                        ],
+                    },
+                    identity=identity,
+                )
+            ).decision
+            if (
+                not isinstance(selected.get("reason"), str)
+                or not selected["reason"].strip()
+            ):
+                raise ResearchError(
+                    "effective setting selection needs an economic reason"
+                )
             effective["_settings_reason"] = selected["reason"]
             for key in selected_keys:
                 if effective.get(key) is None:
                     effective[key] = selected.get(key)
             missing = [key for key in selected_keys if effective.get(key) is None]
             if missing:
-                raise ResearchError("missing effective scope settings: " + ", ".join(missing))
-        selected_row = next((row for row in combos if isinstance(row, dict)
-                             and row.get("InstrumentType") == "EQUITY"
-                             and row.get("Region") == effective["region"]
-                             and row.get("Delay") == effective.get("delay")
-                             and effective.get("universe") in (row.get("Universe") or [])
-                             and effective.get("neutralization") in
-                             (row.get("Neutralization") or [])), None)
+                raise ResearchError(
+                    "missing effective scope settings: " + ", ".join(missing)
+                )
+        selected_row = next(
+            (
+                row
+                for row in combos
+                if isinstance(row, dict)
+                and row.get("InstrumentType") == "EQUITY"
+                and row.get("Region") == effective["region"]
+                and row.get("Delay") == effective.get("delay")
+                and effective.get("universe") in (row.get("Universe") or [])
+                and effective.get("neutralization") in (row.get("Neutralization") or [])
+            ),
+            None,
+        )
         if selected_row is None:
             raise ResearchError("effective scope is not a live supported combination")
         effective["_supported_neutralizations"] = selected_row["Neutralization"]
@@ -104,25 +143,39 @@ class RegularScopeResolver:
             rule = schema.get(key)
             value = effective.get(key)
             expected = int if key == "decay" else (int, float)
-            if (not isinstance(rule, dict) or not isinstance(value, expected)
-                    or isinstance(value, bool)
-                    or not isinstance(rule.get("minValue"), (int, float))
-                    or not isinstance(rule.get("maxValue"), (int, float))
-                    or not rule["minValue"] <= value <= rule["maxValue"]):
+            if (
+                not isinstance(rule, dict)
+                or not isinstance(value, expected)
+                or isinstance(value, bool)
+                or not isinstance(rule.get("minValue"), (int, float))
+                or not isinstance(rule.get("maxValue"), (int, float))
+                or not rule["minValue"] <= value <= rule["maxValue"]
+            ):
                 raise ResearchError(f"{key} out of range for live simulation settings")
-        for key, platform_key in (("pasteurization", "pasteurization"),
-                                  ("unit_handling", "unitHandling"),
-                                  ("nan_handling", "nanHandling"),
-                                  ("max_trade", "maxTrade")):
+        for key, platform_key in (
+            ("pasteurization", "pasteurization"),
+            ("unit_handling", "unitHandling"),
+            ("nan_handling", "nanHandling"),
+            ("max_trade", "maxTrade"),
+        ):
             rule = schema.get(platform_key)
-            choices = (rule.get("choices") if isinstance(rule, dict) else None)
-            if (not isinstance(choices, list) or effective.get(key) not in
-                    {row.get("value") for row in choices if isinstance(row, dict)}):
+            choices = rule.get("choices") if isinstance(rule, dict) else None
+            if not isinstance(choices, list) or effective.get(key) not in {
+                row.get("value") for row in choices if isinstance(row, dict)
+            }:
                 raise ResearchError(f"{key} is not a live supported setting")
-        for key in ("decay", "truncation", "pasteurization",
-                    "unit_handling", "nan_handling", "test_period", "max_trade"):
+        for key in (
+            "decay",
+            "truncation",
+            "pasteurization",
+            "unit_handling",
+            "nan_handling",
+            "test_period",
+            "max_trade",
+        ):
             if effective.get(key) is None:
                 raise ResearchError(f"missing effective scope setting: {key}")
         effective["_test_period_evidence"] = _validate_test_period(
-            effective["test_period"], schema.get("testPeriod"))
+            effective["test_period"], schema.get("testPeriod")
+        )
         return effective

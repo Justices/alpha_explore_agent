@@ -4,6 +4,8 @@ Default: validate a selected route, no model call.
 Actual model requests require allow_model_call=True and use a fresh,
 audited one-call research ID. BRAIN is never imported or exposed.
 """
+
+from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 import copy
 import hashlib
 import json
@@ -11,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.agents.configuration import RoleRoutingConfig
-from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.application.model_factory import build_model_runtime
 
 
@@ -24,7 +26,9 @@ _PROBE_POLICY = {"max_calls": 1, "max_reported_tokens": 2048, "failover": "manua
 
 def prepare_probe(model_config, *, role):
     if role not in {"research_lead", "research_executor"}:
-        raise ModelProbeError("model probe role must be research_lead or research_executor")
+        raise ModelProbeError(
+            "model probe role must be research_lead or research_executor"
+        )
     routing = RoleRoutingConfig.parse(model_config)
     if role not in routing.roles:
         raise ModelProbeError("selected role does not exist")
@@ -39,13 +43,19 @@ def prepare_probe(model_config, *, role):
     }
 
 
-def run_model_probe(model_config, state_root, *, role, allow_model_call=False,
-                    model_factory=build_model_runtime):
+def run_model_probe(
+    model_config,
+    state_root,
+    *,
+    role,
+    allow_model_call=False,
+    model_factory=build_model_runtime,
+):
     """Attempt exactly one model JSON task, without any BRAIN gateway.
 
     No retries, no automatic failover, no exposure of credentials or the raw
     returned response in the printed report. Full input/output remains in the
-    existing local DecisionRecorder audit log.
+    existing local ModelInvocationService audit log.
     """
     effective, binding = prepare_probe(model_config, role=role)
     if allow_model_call is not True:
@@ -59,25 +69,37 @@ def run_model_probe(model_config, state_root, *, role, allow_model_call=False,
         }
     state_root = Path(state_root).expanduser().resolve()
     research_id = "model-probe:" + uuid4().hex
-    recorder = DecisionRecorder(
-        model_factory(effective), state_root / "state",
+    recorder = build_model_invocations(
+        model_factory(effective),
+        state_root / "state",
         governance=_PROBE_POLICY,
     )
-    recorder.begin_session(research_id=research_id)
-    response = recorder.complete_json("model_probe", {
-        "purpose": "model JSON contract connectivity only",
-        "schema": {"ready": True, "contract": "model_probe_v1"},
-        "no_tools": True,
-        "no_brain_requests": True,
-    })
+    identity = DecisionIdentity.for_research(research_id)
+    response = (
+        _decision := recorder.invoke(
+            DecisionRequest.create(
+                "model_probe",
+                {
+                    "purpose": "model JSON contract connectivity only",
+                    "schema": {"ready": True, "contract": "model_probe_v1"},
+                    "no_tools": True,
+                    "no_brain_requests": True,
+                },
+                identity=identity,
+            )
+        )
+    ).decision
     # The model response is untrusted. Never execute or forward it to BRAIN.
     if not isinstance(response, dict):
         raise ModelProbeError("model probe response is not a JSON object")
-    valid = (response.get("ready") is True
-             and response.get("contract") == "model_probe_v1"
-             and set(response) == {"ready", "contract"})
-    digest = hashlib.sha256(json.dumps(
-        response, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    valid = (
+        response.get("ready") is True
+        and response.get("contract") == "model_probe_v1"
+        and set(response) == {"ready", "contract"}
+    )
+    digest = hashlib.sha256(
+        json.dumps(response, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     return {
         "status": "PASS" if valid else "CONTRACT_MISMATCH",
         **binding,

@@ -1,8 +1,9 @@
+"""Assemble the Regular workflow from explicit domain service owners."""
+
 from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
 from alpha_research.application.workflow_composition import build_optimization_workflow
 from alpha_research.simulation.intent import recover_simulation_intent
-"""Assemble the Regular workflow from explicit domain service owners."""
 from alpha_research.workflows.regular.contracts import platform_settings
 from pathlib import Path
 from alpha_research.simulation.cache import BacktestCache, BacktestCacheError
@@ -11,12 +12,16 @@ from alpha_research.state.store import (
 )
 from alpha_research.workflows.regular.campaign_state import CampaignStore
 from alpha_research.knowledge import KnowledgeService
-from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.decisions import ResearchDecisionSession
+from alpha_research.agents.reasoner import ResearchReasoner
 from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
-from alpha_research.workflows.regular.batch_qualification import RegularBatchQualification
-from alpha_research.workflows.regular.retained_candidates import RetainedCandidateService
+from alpha_research.workflows.regular.batch_qualification import (
+    RegularBatchQualification,
+)
+from alpha_research.workflows.regular.retained_candidates import (
+    RetainedCandidateService,
+)
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
 from alpha_research.qualification.service import CandidateQualificationService
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
@@ -29,7 +34,10 @@ from alpha_research.workflows.regular.attribution import AttributionService
 
 
 from alpha_research.workflows.regular.field_plan import FieldPlanService
-from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory, research_slots
+from alpha_research.workflows.regular.field_pipeline import (
+    FieldPipelineFactory,
+    research_slots,
+)
 from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.workflows.regular.recovery import BatchRecoveryService
 from alpha_research.workflows.regular.preparation import BatchPreparationService
@@ -38,13 +46,20 @@ from alpha_research.workflows.regular.proposals import ProposalService
 from alpha_research.workflows.regular.diagnostic_policy import DiagnosticPlanPolicy
 
 
-def build_regular_batch_runner(gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None):
+def build_regular_batch_runner(
+    gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None
+):
     runs_root = Path(runs_root)
     state_root = runs_root.resolve().parent / "state"
-    stop_flag = (stop_flag if isinstance(stop_flag, StopSignals)
-                      else Path(stop_flag) if stop_flag else None)
+    stop_flag = (
+        stop_flag
+        if isinstance(stop_flag, StopSignals)
+        else Path(stop_flag)
+        if stop_flag
+        else None
+    )
     knowledge = KnowledgeService(state_root, runs_root, config)
-    recorder = DecisionRecorder(
+    recorder = build_model_invocations(
         model, state_root, governance=config.get("model_governance")
     )
     campaigns = CampaignStore(state_root)
@@ -53,94 +68,181 @@ def build_regular_batch_runner(gateway, model, config, runs_root, stop_flag=None
     backtest_cache = BacktestCache(cache_path)
     try:
         if cache_missing or backtest_cache.needs_rebuild:
-            backtest_cache.sync_closed_runs(runs_root,
-                                                 platform_settings)
+            backtest_cache.sync_closed_runs(runs_root, platform_settings)
     except BacktestCacheError as exc:
         raise ResearchError(f"backtest cache initialization failed: {exc}") from exc
-    decisions = ResearchDecisionSession(
-        knowledge, recorder, state_root,
+    decisions = ResearchReasoner(
+        knowledge,
+        recorder,
+        state_root,
     )
     attribution = AttributionService(
-        runs_root=runs_root, decisions=decisions, remedies=knowledge.remedies)
+        runs_root=runs_root, decisions=decisions, remedies=knowledge.remedies
+    )
     case_evidence = CaseEvidenceStore(runs_root, knowledge)
     receipts = ReceiptVerifier(
-        gateway=gateway, config=config,
-        qualification=CandidateQualificationService(gateway, runs_root.resolve().parent, config),
+        gateway=gateway,
+        config=config,
+        qualification=CandidateQualificationService(
+            gateway, runs_root.resolve().parent, config
+        ),
     )
     retained_candidates = RetainedCandidateService(
-        gateway=gateway, config=config, runs_root=runs_root,
-        case_evidence=case_evidence, decisions=decisions,
+        gateway=gateway,
+        config=config,
+        runs_root=runs_root,
+        case_evidence=case_evidence,
+        decisions=decisions,
         receipts=receipts,
     )
     batch_qualification = RegularBatchQualification(
-        gateway=gateway, config=config, case_evidence=case_evidence,
-        decisions=decisions, retained_candidates=retained_candidates,
+        gateway=gateway,
+        config=config,
+        case_evidence=case_evidence,
+        decisions=decisions,
+        retained_candidates=retained_candidates,
         receipts=receipts,
     )
     batches = BatchRepository(
-        runs_root=runs_root, case_evidence=case_evidence, campaigns=campaigns)
+        runs_root=runs_root, case_evidence=case_evidence, campaigns=campaigns
+    )
     diagnosis = FailureDiagnosisService(
-        config=config, remedies=knowledge.remedies, decisions=decisions,
-        attribution=attribution)
+        config=config,
+        remedies=knowledge.remedies,
+        decisions=decisions,
+        attribution=attribution,
+    )
     completion = BatchCompletionService(
-        config=config, qualification=batch_qualification, diagnosis=diagnosis,
-        attribution=attribution, campaigns=campaigns)
+        config=config,
+        qualification=batch_qualification,
+        diagnosis=diagnosis,
+        attribution=attribution,
+        campaigns=campaigns,
+    )
     scope_resolver = RegularScopeResolver(
-        gateway=gateway, config=config, decisions=decisions)
+        gateway=gateway, config=config, decisions=decisions
+    )
     simulation_cache = ResearchSimulationCache(
-        cache=backtest_cache, gateway=gateway, batches=batches)
+        cache=backtest_cache, gateway=gateway, batches=batches
+    )
     simulation = RegularSimulationCoordinator(
-        gateway=gateway, stop_flag=stop_flag, cache=simulation_cache,
-        completion=completion)
+        gateway=gateway,
+        stop_flag=stop_flag,
+        cache=simulation_cache,
+        completion=completion,
+    )
     recovery = BatchRecoveryService(
-        runs_root=runs_root, gateway=gateway, config=config, decisions=decisions,
-        recorder=recorder, stop_flag=stop_flag, simulation_cache=simulation_cache,
-        simulation=simulation, case_evidence=case_evidence, campaigns=campaigns,
-        completion=completion, attribution=attribution)
+        runs_root=runs_root,
+        gateway=gateway,
+        config=config,
+        decisions=decisions,
+        stop_flag=stop_flag,
+        simulation_cache=simulation_cache,
+        simulation=simulation,
+        case_evidence=case_evidence,
+        campaigns=campaigns,
+        completion=completion,
+        attribution=attribution,
+    )
     slots = research_slots(simulation_slots)
     pipelines = FieldPipelineFactory(
-        gateway=gateway, simulation=simulation, simulation_cache=simulation_cache,
-        batches=batches, recovery=recovery, decisions=decisions, recorder=recorder,
-        case_evidence=case_evidence, stop_flag=stop_flag, slots=slots)
+        gateway=gateway,
+        simulation=simulation,
+        simulation_cache=simulation_cache,
+        batches=batches,
+        recovery=recovery,
+        case_evidence=case_evidence,
+        stop_flag=stop_flag,
+        slots=slots,
+    )
     field_plans = FieldPlanService(
-        gateway=gateway, stop_flag=stop_flag, decisions=decisions, recorder=recorder,
-        simulation_cache=simulation_cache, simulation=simulation, recovery=recovery,
-        case_evidence=case_evidence, pipelines=pipelines)
+        gateway=gateway,
+        stop_flag=stop_flag,
+        decisions=decisions,
+        simulation_cache=simulation_cache,
+        simulation=simulation,
+        recovery=recovery,
+        case_evidence=case_evidence,
+        pipelines=pipelines,
+    )
     preparation = BatchPreparationService(
-        campaigns=campaigns, case_evidence=case_evidence, config=config,
-        decisions=decisions, gateway=gateway, recorder=recorder, runs_root=runs_root,
-        scope_resolver=scope_resolver)
+        campaigns=campaigns,
+        case_evidence=case_evidence,
+        config=config,
+        decisions=decisions,
+        gateway=gateway,
+        runs_root=runs_root,
+        scope_resolver=scope_resolver,
+    )
     diagnostics = DiagnosticService(
-        gateway=gateway, recorder=recorder, simulation=simulation, simulation_cache=simulation_cache)
+        gateway=gateway, simulation=simulation, simulation_cache=simulation_cache
+    )
     proposals = ProposalService(
-        batches=batches, decisions=decisions, knowledge=knowledge, recorder=recorder,
-        simulation_cache=simulation_cache)
+        batches=batches,
+        decisions=decisions,
+        knowledge=knowledge,
+        simulation_cache=simulation_cache,
+    )
     if hasattr(gateway, "alpha_lookup"):
         gateway.alpha_lookup = case_evidence.lookup_alpha_state
     dataset_reviews = DatasetReviewService(
-        runs_root=runs_root, state_root=runs_root.resolve().parent,
-        decisions=decisions, attribution=attribution, recorder=recorder,
-        execute_optimization=build_optimization_workflow(gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag).execute,
-        recover_optimization=partial(recover_simulation_intent, gateway, runs_root.resolve().parent, config=config))
-    return RegularBatchRunner(dataset_reviews=dataset_reviews,
-        decisions=decisions, recorder=recorder, case_evidence=case_evidence,
-        scope_resolver=scope_resolver, preparation=preparation, diagnostics=diagnostics,
-        proposals=proposals, probe_policy=DiagnosticPlanPolicy(batches), field_plans=field_plans,
-        simulation=simulation, recovery=recovery, batches=batches, attribution=attribution,
-        runs_root=runs_root, stop_flag=stop_flag, gateway=gateway, model=model, config=config,
-        simulation_slots=slots)
+        runs_root=runs_root,
+        state_root=runs_root.resolve().parent,
+        decisions=decisions,
+        attribution=attribution,
+        execute_optimization=build_optimization_workflow(
+            gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag
+        ).execute,
+        recover_optimization=partial(
+            recover_simulation_intent,
+            gateway,
+            runs_root.resolve().parent,
+            config=config,
+        ),
+    )
+    return RegularBatchRunner(
+        dataset_reviews=dataset_reviews,
+        decisions=decisions,
+        case_evidence=case_evidence,
+        scope_resolver=scope_resolver,
+        preparation=preparation,
+        diagnostics=diagnostics,
+        proposals=proposals,
+        probe_policy=DiagnosticPlanPolicy(batches),
+        field_plans=field_plans,
+        simulation=simulation,
+        recovery=recovery,
+        batches=batches,
+        attribution=attribution,
+        runs_root=runs_root,
+        stop_flag=stop_flag,
+        gateway=gateway,
+        model=model,
+        config=config,
+        simulation_slots=slots,
+    )
 
 
 def build_regular_workflow(batches, gateway):
     """Assemble campaign services around a batch executor with a fixed allocation."""
     from alpha_research.workflows.regular.workflow import RegularWorkflow
-    from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryService
+    from alpha_research.workflows.regular.campaign.recovery import (
+        CampaignRecoveryService,
+    )
     from alpha_research.workflows.regular.campaign.repository import CampaignRepository
     from alpha_research.state.records import ResearchRecordStore
+
     root = Path(batches.runs_root).resolve().parent
     return RegularWorkflow(
-        repository=CampaignRepository(root, ResearchRecordStore(root)), batches=batches, reviews=batches.dataset_reviews, gateway=gateway,
-        recovery=CampaignRecoveryService(runs_root=batches.runs_root, batches=batches.batches),
+        repository=CampaignRepository(root, ResearchRecordStore(root)),
+        batches=batches,
+        reviews=batches.dataset_reviews,
+        gateway=gateway,
+        recovery=CampaignRecoveryService(
+            runs_root=batches.runs_root, batches=batches.batches
+        ),
         state_root=Path(batches.runs_root).resolve().parent,
-        stop_flag=batches.stop_flag, simulation_slots=research_slots(batches.simulation_slots),
-        saved_review_call_id=getattr(batches, "call_id", None))
+        stop_flag=batches.stop_flag,
+        simulation_slots=research_slots(batches.simulation_slots),
+        saved_review_call_id=getattr(batches, "call_id", None),
+    )

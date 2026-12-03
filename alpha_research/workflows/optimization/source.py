@@ -1,13 +1,21 @@
+"""Immutable source Alpha inspection and snapshot capture."""
+
 import json
 from dataclasses import dataclass
-"""Immutable source Alpha inspection and snapshot capture."""
 from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.optimization.contracts import (
-    OptimizationError, _now, _digest, _code, _source_properties_digest,
-    _emit, _effective_settings, _fields, _source_dataset,
+    OptimizationError,
+    _now,
+    _digest,
+    _code,
+    _source_properties_digest,
+    _emit,
+    _effective_settings,
+    _fields,
+    _source_dataset,
 )
 
 
@@ -25,7 +33,9 @@ class SourceSnapshotService:
         self.state_root = Path(state_root).resolve()
         self.records = records
 
-    def capture(self, *, alpha_id: str, objective: str | None=None, region: str | None=None):
+    def capture(
+        self, *, alpha_id: str, objective: str | None = None, region: str | None = None
+    ):
         """Capture current platform details without changing the source Alpha."""
         if not isinstance(alpha_id, str) or not alpha_id.strip():
             raise OptimizationError("Alpha ID is required")
@@ -48,10 +58,19 @@ class SourceSnapshotService:
             if not isinstance(_code(expression), str) or not _code(expression).strip():
                 raise OptimizationError("Regular source expression is unavailable")
         else:
-            super_details = details.get("super") if isinstance(details.get("super"), dict) else {}
-            selection = _code(details.get("selection") or super_details.get("selection"))
+            super_details = (
+                details.get("super") if isinstance(details.get("super"), dict) else {}
+            )
+            selection = _code(
+                details.get("selection") or super_details.get("selection")
+            )
             combo = _code(details.get("combo") or super_details.get("combo"))
-            if not isinstance(selection, str) or not selection.strip() or not isinstance(combo, str) or not combo.strip():
+            if (
+                not isinstance(selection, str)
+                or not selection.strip()
+                or not isinstance(combo, str)
+                or not combo.strip()
+            ):
                 raise OptimizationError("Super source expressions are unavailable")
         source_id = uuid4().hex
         observed_at = _now()
@@ -59,39 +78,73 @@ class SourceSnapshotService:
         snapshot_path = root / "snapshots" / f"{source_id}.json"
         atomic_write_json(snapshot_path, details)
         captured = {
-            "schema_version": 1, "source_id": source_id,
-            "alpha_id": alpha_id, "source_type": family.lower(),
-            "region": source_region, "objective": objective,
-            "snapshot_ref": str(snapshot_path), "details_sha256": _digest(details),
+            "schema_version": 1,
+            "source_id": source_id,
+            "alpha_id": alpha_id,
+            "source_type": family.lower(),
+            "region": source_region,
+            "objective": objective,
+            "snapshot_ref": str(snapshot_path),
+            "details_sha256": _digest(details),
             "source_properties_sha256": _source_properties_digest(details),
-            "observed_at": observed_at, "status": "captured",
-            "created_at": observed_at, "updated_at": observed_at}
+            "observed_at": observed_at,
+            "status": "captured",
+            "created_at": observed_at,
+            "updated_at": observed_at,
+        }
         path = self.records.put("optimization_source", captured)
-        return {"source_id": captured["source_id"], "source_type": captured["source_type"],
-                "alpha_id": alpha_id, "region": source_region,
-                "source_ref": str(path), "snapshot_ref": str(snapshot_path),
-                "details_sha256": captured["details_sha256"],
-                "source_properties_sha256": captured["source_properties_sha256"]}
+        return {
+            "source_id": captured["source_id"],
+            "source_type": captured["source_type"],
+            "alpha_id": alpha_id,
+            "region": source_region,
+            "source_ref": str(path),
+            "snapshot_ref": str(snapshot_path),
+            "details_sha256": captured["details_sha256"],
+            "source_properties_sha256": captured["source_properties_sha256"],
+        }
 
-    def resolve(self, *, alpha_id, objective, region, run_id, expected_settings,
-                expected_dataset, execution_context=None):
+    def resolve(
+        self,
+        *,
+        alpha_id,
+        objective,
+        region,
+        run_id,
+        expected_settings,
+        expected_dataset,
+        execution_context=None,
+    ):
         gateway = self.gateway
-        source_info = self.capture(alpha_id=alpha_id,
-                                     objective=objective, region=region)
-        _emit(execution_context, "optimization.source_snapshot_captured",
-              run_id=run_id, source_alpha_id=alpha_id,
-              source_ref=source_info["source_ref"],
-              snapshot_ref=source_info["snapshot_ref"],
-              details_sha256=source_info["details_sha256"],
-              source_properties_sha256=source_info["source_properties_sha256"])
-        details = json.loads(Path(source_info["snapshot_ref"]).read_text(encoding="utf-8"))
+        source_info = self.capture(
+            alpha_id=alpha_id, objective=objective, region=region
+        )
+        _emit(
+            execution_context,
+            "optimization.source_snapshot_captured",
+            run_id=run_id,
+            source_alpha_id=alpha_id,
+            source_ref=source_info["source_ref"],
+            snapshot_ref=source_info["snapshot_ref"],
+            details_sha256=source_info["details_sha256"],
+            source_properties_sha256=source_info["source_properties_sha256"],
+        )
+        details = json.loads(
+            Path(source_info["snapshot_ref"]).read_text(encoding="utf-8")
+        )
         settings = _effective_settings(details)
         family = source_info["source_type"]
         if expected_settings is not None and (
-                family != "regular" or any(settings.get(key) != value
-                                           for key, value in expected_settings.items()
-                                           if key != "test_period" or key in settings)):
-            raise OptimizationError("optimization source does not match the Dataset backtest settings")
+            family != "regular"
+            or any(
+                settings.get(key) != value
+                for key, value in expected_settings.items()
+                if key != "test_period" or key in settings
+            )
+        ):
+            raise OptimizationError(
+                "optimization source does not match the Dataset backtest settings"
+            )
         if expected_settings is not None:
             # BRAIN can omit testPeriod from Alpha details. Preserve the setting
             # recorded in the original simulation receipt in that case.
@@ -105,13 +158,26 @@ class SourceSnapshotService:
             source_fields = _fields(source_expression)
             if not source_fields:
                 raise OptimizationError("source Regular fields cannot be resolved")
-            dataset_id, fields = _source_dataset(gateway, settings, source_fields, expected_dataset)
+            dataset_id, fields = _source_dataset(
+                gateway, settings, source_fields, expected_dataset
+            )
         else:
             source_expression = None
             source_fields = []
-        return ResolvedOptimizationSource(json.dumps({
-            "info": source_info, "details": details, "settings": settings,
-            "family": family, "operators": operators, "dataset_id": dataset_id,
-            "fields": fields, "source_fields": source_fields,
-            "source_expression": source_expression,
-        }, ensure_ascii=False, allow_nan=False))
+        return ResolvedOptimizationSource(
+            json.dumps(
+                {
+                    "info": source_info,
+                    "details": details,
+                    "settings": settings,
+                    "family": family,
+                    "operators": operators,
+                    "dataset_id": dataset_id,
+                    "fields": fields,
+                    "source_fields": source_fields,
+                    "source_expression": source_expression,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )

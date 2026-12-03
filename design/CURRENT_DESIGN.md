@@ -14,7 +14,7 @@
 本轮按以下依赖顺序整合实现，模块迁移同步更新调用方和文档；现有测试仅迁移引用，不新增测试用例：
 
 1. 基础契约与控制面：按 admission、authorization、execution、evidence、release、authority、governance、recovery 归属实现；删除无实现的历史转发模块。
-2. 模型：provider 只负责传输，角色路由和 DecisionRecorder 属于 agents，应用装配负责构建角色客户端；调用日志、会话和重放不反向依赖工作流。
+2. 模型：provider 只负责传输，角色路由和 ModelInvocationService 属于 agents，应用装配负责构建角色客户端；调用日志、会话和重放不反向依赖工作流。
 3. 研究生命周期：Regular/PPA 按范围准备、诊断、提案、执行与归因划分；Super 和 Optimization 保留各自范围与来源契约，共用资格与平台能力。
 4. 资格与状态：证据收集、确定性判定、评估记录发布分别归属；知识和状态基础设施不得依赖 CLI 或工作台。
 5. Simulation/BRAIN：共享 Runtime 持有 Session、槽位和远端回执；本地 simulation 域管理意图、缓存、协议与结果，不增加第二条提交实现。
@@ -198,7 +198,7 @@ Research Lead 与 Research Executor 是业务角色；Codex、Claude、Antigravi
 
 模型输入包括已核验范围、字段/算子、历史归因和失败条件。Regular 历史反馈限制同 Dataset/Region/Delay/Universe；Super 限同 Region/Objective；优化限同源 Alpha 及源定义摘要，排除当前执行。历史建议不替代平台事实。
 
-调用前锁定 Research ID、角色、backend 配置摘要、上下文和预算。DecisionRecorder 与 ModelCallLedger 管理调用保留和 journal；顺序为预算 reserve → 全局 context/in-flight audit → batch manifest → provider → sealed response → settle → 更新索引。预算、日志和索引跨文件不可视为单次事务；断点恢复必须核对各文件。所有成功、失败尝试均计入硬调用次数；token 仅记录实际返回，未知不得填零。Provider 层 micro-USD 保留和账单审计不等于独立认证的真实扣费。
+调用前锁定 Research ID、角色、backend 配置摘要、上下文和预算。ModelInvocationService 与 ModelCallLedger 管理调用保留和 journal；顺序为预算 reserve → 全局 context/in-flight audit → batch manifest → provider → sealed response → settle → 更新索引。预算、日志和索引跨文件不可视为单次事务；断点恢复必须核对各文件。所有成功、失败尝试均计入硬调用次数；token 仅记录实际返回，未知不得填零。Provider 层 micro-USD 保留和账单审计不等于独立认证的真实扣费。
 
 未知调用不得自动重试、切换模型、退款或重放。只有与原 research、session、batch、call、route、context、响应摘要及原预算保留一致的持久化成功响应可离线复用；ERROR 或 UNKNOWN 不触发真实调用。模型 Session index 当前 v2；禁止把旧索引、缺失身份或未绑定证据自动升级成有效调用。会话、研究、批次、调用、预算和全局追加日志使用相应本地锁；角色路由返回副本，不泄漏跨调用可变用量元数据。
 
@@ -414,7 +414,7 @@ Research Lead 与 Research Executor 继续是业务角色，由 RoleRouter 解�
 
 ResearchReasoner 持有 KnowledgeService 和 ModelInvocationService，返回领域草稿。Provider 返回完整 ProviderResponse，取代 `last_usage/last_model/last_response_text` 这样的旁路可变元数据；错误响应也须绑定本次调用。CLI/SDK/API 的会话续接属于各自 Provider 内部，不传播到研究领域。
 
-现有 DecisionRecorder 的 journal、保留、sealed response、结算与恢复顺序进入 ModelInvocationService，不能再让 ResearchDecisionSession、RoleRouter 和 Recorder 分别维护同一份当前批次身份。每次调用携带身份和值对象；预算所有者仍为既有账本，类封装不引入第二套计费规则。
+现有 ModelInvocationService 的 journal、保留、sealed response、结算与恢复顺序进入 ModelInvocationService，不能再让 ResearchReasoner、RoleRouter 和 Recorder 分别维护同一份当前批次身份。每次调用携带身份和值对象；预算所有者仍为既有账本，类封装不引入第二套计费规则。
 
 ### 12.6 三类工作流的对象组合
 
@@ -508,7 +508,7 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 
 1. 确认请求、身份、证据、结果值对象和 Repository 协议；给现有存储布局建立明确 codec，不改变政策或自动转换历史证据。
 2. 建立 ResearchCompositionRoot 和显式资源生命周期；解决先构造/写状态再获取执行锁的问题。模型之外的查询、规划独立装配。
-3. 将 DecisionRecorder/ResearchDecisionSession 的实际行为整合到 ModelInvocationService 与 ResearchReasoner；Provider 改为完整响应值，删除当前身份旁路。
+3. 将 ModelInvocationService/ResearchReasoner 的实际行为整合到 ModelInvocationService 与 ResearchReasoner；Provider 改为完整响应值，删除当前身份旁路。
 4. 在 Regular 上完成整个垂直链：Campaign/Batch 对象 → 阶段服务 → 实际流水线组合 → 共享资格/归因；移除整 Agent 注入和七个业务 Mixin。不能只交付类定义而仍调用旧长函数。
 5. Super、Optimization 实现同一小型 Workflow 生命周期协议，删除 SimpleNamespace 和函数式主流程；复用已确定的服务，不硬套 Regular 算法。
 6. 用账号 Runtime、任务 Binding 和提交/收集对象替换平台 Mixin；维持唯一 POST 与 Session 所有者，逐条迁移调用方。
@@ -820,4 +820,6 @@ Agent/Session、模型调用旁路元数据、共享模拟协调与 Intent 聚�
 
 本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。
 
-第五组完成模型 Provider 边界：RoleRouter 仅接受组合根注入的 Provider 工厂；CLI/OpenAI/Antigravity/Mock 各自拥有传输实现，每次调用返回不可变 ProviderRequest/ProviderResponse/ProviderReceipt，错误携带本次回执，删除 ConfiguredModelClient 与 InvocationMetadata。实际模型不可读时保持未知；角色与 backend 快照通过 JSON 值隔离。既有调用者和并发/账本夹具静态迁移，1252 个测试用例与 84 个 CLI 声明数量不变，未执行测试。ModelInvocationService/ResearchReasoner 的身份生命周期仍在下一组迁移中。
+第五组完成模型 Provider 边界：RoleRouter 仅接受组合根注入的 Provider 工厂；CLI/OpenAI/Antigravity/Mock 各自拥有传输实现，每次调用返回不可变 ProviderRequest/ProviderResponse/ProviderReceipt，错误携带本次回执，删除 ConfiguredModelClient 与 InvocationMetadata。实际模型不可读时保持未知；角色与 backend 快照通过 JSON 值隔离。既有调用者和并发/账本夹具静态迁移，1252 个测试用例与 84 个 CLI 声明数量不变，未执行测试。ModelInvocationService/ResearchReasoner 的身份生命周期已在第六组落实。
+
+第六组落实 ModelInvocationService 与 ResearchReasoner：调用方通过 DecisionIdentity/DecisionRequest 显式传入研究和批次，返回 DecisionResult 的 call_id；删除 begin_session/bind_batch、Recorder 当前身份和 journal 的进程内 session_calls。模型会话是 research_id 的稳定命名空间，研究执行会话的 Agent 所有权仍待后续迁移。组合根注入 journal/预算账本，Reasoner 只负责知识增强与证据关联；Regular/Super/Optimization、保存响应恢复、离线模型夹具均已迁移接口。Regular 的活动批次由 BatchRunner 自己记录，准备阶段通过显式批次创建通知登记恢复路径。

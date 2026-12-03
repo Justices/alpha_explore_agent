@@ -1,5 +1,6 @@
-from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
 """Run local CLI model tools and normalize their decision envelopes."""
+
+from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
 
 import json
 import math
@@ -11,7 +12,9 @@ from uuid import UUID
 from alpha_research.state.store import atomic_write_json
 
 from alpha_research.integrations.model.providers.executable import CliModelError
-from alpha_research.integrations.model.providers.executable import resolve_cli_executable
+from alpha_research.integrations.model.providers.executable import (
+    resolve_cli_executable,
+)
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompts import instruction_for
@@ -22,19 +25,48 @@ CLI_COMMANDS = {
     "claude_cli": "claude",
 }
 _CLI_ENVIRONMENT = {
-    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
-    "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
-    "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-    "XDG_STATE_HOME", "LANG", "LC_ALL",
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "CODEX_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "LANG",
+    "LC_ALL",
 }
 
 
-def _command(provider, executable, workspace, prompt, *, persistent=False, thread_id=None):
+def _command(
+    provider, executable, workspace, prompt, *, persistent=False, thread_id=None
+):
     if provider == "claude_cli":
-        return [executable, "--print", "--output-format", "json",
-                "--no-session-persistence", "--setting-sources", "",
-                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-                "--tools", ""], prompt
+        return [
+            executable,
+            "--print",
+            "--output-format",
+            "json",
+            "--no-session-persistence",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            '{"mcpServers":{}}',
+            "--tools",
+            "",
+        ], prompt
     command = [executable, "-a", "never", "exec", "--sandbox", "read-only"]
     if thread_id:
         command.append("resume")
@@ -91,14 +123,21 @@ def _verify_thread(path, expected, stdout):
 def _response(provider, stdout):
     if provider == "claude_cli":
         result = json.loads(stdout)
-        if result["type"] != "result" or result["subtype"] != "success" or result.get("is_error"):
+        if (
+            result["type"] != "result"
+            or result["subtype"] != "success"
+            or result.get("is_error")
+        ):
             raise CliModelError("Claude CLI did not complete a decision")
         return result["result"], result.get("usage"), result.get("model")
     events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
-    completed, = [event for event in events if event.get("type") == "turn.completed"]
-    messages = [event["item"]["text"] for event in events
-                if event.get("type") == "item.completed"
-                and event["item"].get("type") == "agent_message"]
+    (completed,) = [event for event in events if event.get("type") == "turn.completed"]
+    messages = [
+        event["item"]["text"]
+        for event in events
+        if event.get("type") == "item.completed"
+        and event["item"].get("type") == "agent_message"
+    ]
     return messages[-1], completed.get("usage"), completed.get("model")
 
 
@@ -115,23 +154,38 @@ class LocalCliModelTool:
         if not isinstance(name, str):
             raise CliModelError("local model executable must be a path or program name")
         timeout = self.config.get("timeout_seconds", 180)
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        if (
+            type(timeout) not in (int, float)
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise CliModelError("local model timeout must be positive")
         model = self.config.get("model")
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise CliModelError("local model name must be nonempty")
-        env = {key: value for key, value in self.environ.items()
-               if key.upper() in _CLI_ENVIRONMENT}
+        env = {
+            key: value
+            for key, value in self.environ.items()
+            if key.upper() in _CLI_ENVIRONMENT
+        }
         executable = resolve_cli_executable(provider, name, env)
         thread_id = _bound_thread(thread_path) if thread_path else None
         try:
-            with TemporaryDirectory(prefix="alpha-model-", ignore_cleanup_errors=True) as directory:
+            with TemporaryDirectory(
+                prefix="alpha-model-", ignore_cleanup_errors=True
+            ) as directory:
                 workspace = Path(directory)
                 if thread_path:
                     workspace = thread_path.parent / "workspace"
                     workspace.mkdir(parents=True, exist_ok=True)
-                args, stdin = _command(provider, executable, workspace, prompt,
-                                       persistent=thread_path is not None, thread_id=thread_id)
+                args, stdin = _command(
+                    provider,
+                    executable,
+                    workspace,
+                    prompt,
+                    persistent=thread_path is not None,
+                    thread_id=thread_id,
+                )
                 if model:
                     args.extend(["--model", model])
                 if provider == "codex_cli":
@@ -142,15 +196,24 @@ class LocalCliModelTool:
                     with thread_path.open("x", encoding="utf-8") as pending:
                         json.dump({"status": "starting"}, pending)
                 process = subprocess.run(
-                    args, input=stdin, cwd=workspace, env=env, encoding="utf-8",
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+                    args,
+                    input=stdin,
+                    cwd=workspace,
+                    env=env,
+                    encoding="utf-8",
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=timeout,
+                )
         except subprocess.TimeoutExpired as exc:
             if thread_path and _thread_from_output(exc.stdout):
                 _verify_thread(thread_path, thread_id, exc.stdout)
             raise CliModelError(f"{provider} timed out") from exc
         except (OSError, UnicodeError) as exc:
             raise CliModelError(f"{provider} could not execute") from exc
-        if thread_path and (not process.returncode or _thread_from_output(process.stdout)):
+        if thread_path and (
+            not process.returncode or _thread_from_output(process.stdout)
+        ):
             thread_id = _verify_thread(thread_path, thread_id, process.stdout)
         if process.returncode:
             raise CliModelError(f"{provider} exited with code {process.returncode}")
@@ -158,7 +221,9 @@ class LocalCliModelTool:
             message, usage, reported_model = _response(provider, process.stdout)
             return message, usage, reported_model, thread_id
         except (AttributeError, KeyError, IndexError, ValueError, TypeError) as exc:
-            raise CliModelError(f"{provider} returned an invalid decision envelope") from exc
+            raise CliModelError(
+                f"{provider} returned an invalid decision envelope"
+            ) from exc
 
 
 class CliModelProvider:
@@ -168,21 +233,30 @@ class CliModelProvider:
 
     def complete(self, invocation):
         task, context = invocation.task, invocation.context
-        prompt = json.dumps({
-            "task": task, "context": context,
-            "instruction": instruction_for(task, forbid_tools=True),
-        }, ensure_ascii=False, allow_nan=False)
+        prompt = json.dumps(
+            {
+                "task": task,
+                "context": context,
+                "instruction": instruction_for(task, forbid_tools=True),
+            },
+            ensure_ascii=False,
+            allow_nan=False,
+        )
         try:
             message, usage, model, thread_id = self.tool.invoke(
-                prompt, thread_path=invocation.thread_path)
+                prompt, thread_path=invocation.thread_path
+            )
         except CliModelError as exc:
             raise ModelError(str(exc)) from exc
-        receipt = ProviderReceipt.capture(model=model, usage=usage,
-                                          response_text=message, thread_id=thread_id)
+        receipt = ProviderReceipt.capture(
+            model=model, usage=usage, response_text=message, thread_id=thread_id
+        )
         try:
             result = decode_decision(message)
         except (TypeError, ValueError) as exc:
-            raise ModelError("local CLI returned an invalid JSON decision", receipt=receipt) from exc
+            raise ModelError(
+                "local CLI returned an invalid JSON decision", receipt=receipt
+            ) from exc
         if not isinstance(result, dict):
             raise ModelError("model decision must be a JSON object", receipt=receipt)
         return ProviderResponse.create(result, receipt=receipt)

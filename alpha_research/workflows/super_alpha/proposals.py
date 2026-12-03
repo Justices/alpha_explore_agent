@@ -1,11 +1,16 @@
 """Super proposal construction and validation using supplied native scope evidence."""
+
+from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from dataclasses import dataclass
 from copy import deepcopy
 from pathlib import Path
 import hashlib
 import json
 from alpha_research.state.store import atomic_write_json
-from alpha_research.expressions.super_alpha import SuperScopeError, validate_super_expressions
+from alpha_research.expressions.super_alpha import (
+    SuperScopeError,
+    validate_super_expressions,
+)
 from alpha_research.workflows.super_alpha.contracts import _emit, _prior_super_findings
 
 
@@ -35,8 +40,17 @@ class SuperProposalService:
         self.knowledge = knowledge
         self.recorder = recorder
 
-    def construct(self, *, run, run_path, region, objective, delay, research_id,
-                  execution_context=None):
+    def construct(
+        self,
+        *,
+        run,
+        run_path,
+        region,
+        objective,
+        delay,
+        research_id,
+        execution_context=None,
+    ):
         gateway, config, store = self.gateway, self.config, self.records
         run_id = run["run_id"]
         operators = gateway.call("get_operators")
@@ -44,37 +58,65 @@ class SuperProposalService:
             raise SuperScopeError("live operator catalog is unavailable")
         knowledge = self.knowledge
         prior_super_findings = _prior_super_findings(
-            store, region, objective, exclude_run_id=run_id)
+            store, region, objective, exclude_run_id=run_id
+        )
         context = {
-            "objective": objective, "scope": {"region": region, "delay": delay},
+            "objective": objective,
+            "scope": {"region": region, "delay": delay},
             "active_submitted_pool": run["active_submitted_pool"],
             "prior_super_findings": prior_super_findings,
             "platform_super_schema": run["platform_super_schema"],
             "allowed_delays": run["allowed_delays"],
-            "operator_catalog": [row for row in operators if isinstance(row, dict)
-                                 and isinstance(row.get("scope"), list)
-                                 and any(scope in row["scope"] for scope in
-                                         ("SELECTION", "COMBO"))],
+            "operator_catalog": [
+                row
+                for row in operators
+                if isinstance(row, dict)
+                and isinstance(row.get("scope"), list)
+                and any(scope in row["scope"] for scope in ("SELECTION", "COMBO"))
+            ],
         }
         rule_pack = knowledge.build_pack("construct_super", context)
         pack_path = run_path.with_name(f"{run_id}_knowledge_pack.json")
         atomic_write_json(pack_path, rule_pack)
-        _emit(execution_context, "super.knowledge_pack_persisted",
-              run_id=run_id, knowledge_pack_ref=str(pack_path))
+        _emit(
+            execution_context,
+            "super.knowledge_pack_persisted",
+            run_id=run_id,
+            knowledge_pack_ref=str(pack_path),
+        )
         recorder = self.recorder
-        recorder.begin_session(research_id=research_id)
-        proposal = recorder.complete_json(
-            "construct_super", {**context, "knowledge_pack": rule_pack},
-            knowledge_pack_ref=str(pack_path))
-        _emit(execution_context, "super.proposal_generated", run_id=run_id,
-              model_session_id=recorder.session_id,
-              model_call_id=recorder.call_id,
-              proposal_sha256=__import__("hashlib").sha256(json.dumps(
-                  proposal, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest(),
-              knowledge_pack_ref=str(pack_path),
-              prior_super_finding_count=len(prior_super_findings))
-        for key in ("selection", "combo", "hypothesis", "rationale",
-                    "failure_criterion"):
+        identity = DecisionIdentity.for_research(research_id)
+        proposal = (
+            _decision := recorder.invoke(
+                DecisionRequest.create(
+                    "construct_super",
+                    {**context, "knowledge_pack": rule_pack},
+                    knowledge_pack_ref=str(pack_path),
+                    identity=identity,
+                )
+            )
+        ).decision
+        _emit(
+            execution_context,
+            "super.proposal_generated",
+            run_id=run_id,
+            model_session_id=_decision.identity.session_id,
+            model_call_id=_decision.call_id,
+            proposal_sha256=__import__("hashlib")
+            .sha256(
+                json.dumps(proposal, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            )
+            .hexdigest(),
+            knowledge_pack_ref=str(pack_path),
+            prior_super_finding_count=len(prior_super_findings),
+        )
+        for key in (
+            "selection",
+            "combo",
+            "hypothesis",
+            "rationale",
+            "failure_criterion",
+        ):
             if not isinstance(proposal.get(key), str) or not proposal[key].strip():
                 raise SuperScopeError(f"Super proposal lacks {key}")
         settings = proposal.get("settings")
@@ -82,23 +124,44 @@ class SuperProposalService:
             raise SuperScopeError("Super proposal changed the required Region")
         if delay is not None and settings.get("delay") != delay:
             raise SuperScopeError("Super proposal changed the required Delay")
-        for key in ("universe", "neutralization", "decay", "truncation",
-                    "pasteurization"):
+        for key in (
+            "universe",
+            "neutralization",
+            "decay",
+            "truncation",
+            "pasteurization",
+        ):
             fixed = (config.get("scope") or {}).get(key)
             if fixed is not None and settings.get(key) != fixed:
                 raise SuperScopeError(f"Super proposal changed configured {key}")
         validation = validate_super_expressions(
-            proposal["selection"], proposal["combo"], operators)
-        proposal_sha256 = hashlib.sha256(json.dumps(
-            proposal, ensure_ascii=False, sort_keys=True,
-            separators=(",", ":")).encode("utf-8")).hexdigest()
-        candidate_definition_sha256 = hashlib.sha256(json.dumps(
-            {"selection": proposal["selection"], "combo": proposal["combo"],
-             "settings": settings}, ensure_ascii=False, sort_keys=True,
-            separators=(",", ":")).encode("utf-8")).hexdigest()
+            proposal["selection"], proposal["combo"], operators
+        )
+        proposal_sha256 = hashlib.sha256(
+            json.dumps(
+                proposal, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest()
+        candidate_definition_sha256 = hashlib.sha256(
+            json.dumps(
+                {
+                    "selection": proposal["selection"],
+                    "combo": proposal["combo"],
+                    "settings": settings,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         return ValidatedSuperProposal(
             json.dumps(proposal, ensure_ascii=False, allow_nan=False),
             json.dumps(validation, ensure_ascii=False, allow_nan=False),
-            pack_path, proposal_sha256, candidate_definition_sha256,
-            any(row.get("candidate_definition_sha256") == candidate_definition_sha256
-                for row in prior_super_findings))
+            pack_path,
+            proposal_sha256,
+            candidate_definition_sha256,
+            any(
+                row.get("candidate_definition_sha256") == candidate_definition_sha256
+                for row in prior_super_findings
+            ),
+        )

@@ -1,4 +1,5 @@
 """Offline regression tests for deferred Regular execution evidence."""
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,25 +20,65 @@ class TestStreamingFieldRecovery(unittest.TestCase):
         self.agent.simulation_slots = 2
         self.settings = {"region": "USA", "delay": 1, "universe": "TOP3000"}
         self.addCleanup(patch.stopall)
-        patch("alpha_research.workflows.regular.field_pipeline.producer.platform_settings", return_value=self.settings).start()
-        patch("alpha_research.workflows.regular.field_pipeline.groups.platform_settings", return_value=self.settings).start()
-        patch("alpha_research.workflows.regular.field_pipeline.recovery.platform_settings", return_value=self.settings).start()
-        self.context = {"dataset_id": "analyst10", "scope": self.settings,
-                        "research_id": "test", "objective": "test",
-                        "research_type": "REGULAR", "platform_case_key": "case",
-                        "platform_run_id": "run", "started_at": "test",
-                        "dataset_selection": {}, "fields": [{"id": "field_a"}]}
-        self.pipeline = FieldPipelineFactory(gateway=self.agent.gateway, simulation=self.agent.simulation, simulation_cache=self.agent.simulation_cache, batches=self.agent.batches, recovery=self.agent.recovery, decisions=self.agent.decisions, recorder=self.agent.recorder, case_evidence=self.agent.case_evidence, stop_flag=self.agent.stop_flag, slots=self.agent.simulation_slots).create(self.batch, self.context)
-        self.variant = {"field_id": "field_a", "expression": "rank(field_a)",
-                        "research": {"idea": "test", "failure_criterion": "test"}}
-        self.validation = {"rank(field_a)": {"fields": ["field_a"], "operator_count": 1}}
+        patch(
+            "alpha_research.workflows.regular.field_pipeline.producer.platform_settings",
+            return_value=self.settings,
+        ).start()
+        patch(
+            "alpha_research.workflows.regular.field_pipeline.groups.platform_settings",
+            return_value=self.settings,
+        ).start()
+        patch(
+            "alpha_research.workflows.regular.field_pipeline.recovery.platform_settings",
+            return_value=self.settings,
+        ).start()
+        self.context = {
+            "dataset_id": "analyst10",
+            "scope": self.settings,
+            "research_id": "test",
+            "objective": "test",
+            "research_type": "REGULAR",
+            "platform_case_key": "case",
+            "platform_run_id": "run",
+            "started_at": "test",
+            "dataset_selection": {},
+            "fields": [{"id": "field_a"}],
+        }
+        self.pipeline = FieldPipelineFactory(
+            gateway=self.agent.gateway,
+            simulation=self.agent.simulation,
+            simulation_cache=self.agent.simulation_cache,
+            batches=self.agent.batches,
+            recovery=self.agent.recovery,
+            case_evidence=self.agent.case_evidence,
+            stop_flag=self.agent.stop_flag,
+            slots=self.agent.simulation_slots,
+        ).create(self.batch, self.context)
+        self.variant = {
+            "field_id": "field_a",
+            "expression": "rank(field_a)",
+            "research": {"idea": "test", "failure_criterion": "test"},
+        }
+        self.validation = {
+            "rank(field_a)": {"fields": ["field_a"], "operator_count": 1}
+        }
 
     def publish_plan(self):
         self.agent.gateway.call.return_value = {"limit": 8, "available": 8}
-        self.agent.simulation.execute.return_value = {"status": "SUBMITTED", "job_id": "job"}
-        self.pipeline.dispatcher.collect = Mock(side_effect=lambda **_: self.pipeline.dispatcher.jobs.clear())
-        self.pipeline.producer.publish(target_fields=["field_a"], variants=[self.variant],
-                              validation=self.validation, failures=[], final=True)
+        self.agent.simulation.execute.return_value = {
+            "status": "SUBMITTED",
+            "job_id": "job",
+        }
+        self.pipeline.dispatcher.collect = Mock(
+            side_effect=lambda **_: self.pipeline.dispatcher.jobs.clear()
+        )
+        self.pipeline.producer.publish(
+            target_fields=["field_a"],
+            variants=[self.variant],
+            validation=self.validation,
+            failures=[],
+            final=True,
+        )
         self.pipeline.dispatcher.drain()
         return read_json(self.pipeline.producer.repository.plan_path)
 
@@ -45,12 +86,18 @@ class TestStreamingFieldRecovery(unittest.TestCase):
         self.agent.gateway.call.return_value = {"limit": 8, "available": 8}
         self.agent.simulation.execute.side_effect = TimeoutError("lost response")
         with self.assertRaises(BatchRecoveryRequired):
-            self.pipeline.producer.publish(target_fields=["field_a"], variants=[self.variant],
-                                  validation=self.validation, failures=[], final=True)
+            self.pipeline.producer.publish(
+                target_fields=["field_a"],
+                variants=[self.variant],
+                validation=self.validation,
+                failures=[],
+                final=True,
+            )
             self.pipeline.dispatcher.drain()
         child = self.pipeline.producer.repository.child(1)
-        self.assertEqual(read_json(child / "execution_failure.json")["status"],
-                         "RECOVERY_REQUIRED")
+        self.assertEqual(
+            read_json(child / "execution_failure.json")["status"], "RECOVERY_REQUIRED"
+        )
         with self.assertRaises(BatchRecoveryRequired):
             self.pipeline.dispatcher.wait_slot()
         self.agent.simulation.execute.assert_called_once()
@@ -58,12 +105,16 @@ class TestStreamingFieldRecovery(unittest.TestCase):
     def test_failed_collection_is_not_collected_twice(self):
         child = self.pipeline.producer.repository.child(1)
         self.pipeline.dispatcher.jobs["job"] = child
-        self.agent.gateway.call.return_value = {"status": "COMPLETE", "job_id": "job",
-                                                "result": None}
+        self.agent.gateway.call.return_value = {
+            "status": "COMPLETE",
+            "job_id": "job",
+            "result": None,
+        }
         self.pipeline.dispatcher.collect(wait_seconds=0)
         self.assertEqual(self.pipeline.dispatcher.jobs, {})
-        self.assertEqual(read_json(child / "execution_failure.json")["status"],
-                         "RECOVERY_REQUIRED")
+        self.assertEqual(
+            read_json(child / "execution_failure.json")["status"], "RECOVERY_REQUIRED"
+        )
         with self.assertRaises(BatchRecoveryRequired):
             self.pipeline.dispatcher.drain()
 
