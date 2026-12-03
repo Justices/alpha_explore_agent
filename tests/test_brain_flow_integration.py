@@ -1,3 +1,6 @@
+from alpha_research.simulation.coordinator import SimulationCoordinator
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.workflows.regular.simulation import RegularSimulationService
 from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
 from alpha_research.qualification.service import CandidateQualificationService
 import json
@@ -22,25 +25,47 @@ from alpha_research.qualification.gates import evaluate_candidate
 class TestBrainFlowRecovery(unittest.TestCase):
     def test_legacy_probe_draft_without_runner_ids_stops_before_model_call(self):
         agent = BatchRecoveryService.__new__(BatchRecoveryService)
-        agent.decisions = SimpleNamespace(decide=lambda *args, **kwargs: self.fail("model must not be called"))
+        agent.decisions = SimpleNamespace(
+            decide=lambda *args, **kwargs: self.fail("model must not be called")
+        )
         with tempfile.TemporaryDirectory() as tmp:
             batch = Path(tmp)
-            (batch / "batch_context.json").write_text(json.dumps({
-                "objective": "fundamental forecast", "scope": {"region": "GLB"},
-                "dataset_id": "analyst69", "fields": []
-            }), encoding="utf-8")
+            (batch / "batch_context.json").write_text(
+                json.dumps(
+                    {
+                        "research_id": "regular:batch:case",
+                        "objective": "fundamental forecast",
+                        "scope": {"region": "GLB"},
+                        "dataset_id": "analyst69",
+                        "fields": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
             with self.assertRaisesRegex(ResearchError, "runner reference"):
                 agent.recover_diagnostics(batch)
 
     def test_resumed_runner_results_are_saved_in_agent_result_format(self):
-        runner = {"case_key": "case", "run_id": "run", "batch_id": "batch",
-                  "label": "production"}
+        runner = {
+            "case_key": "case",
+            "run_id": "run",
+            "batch_id": "batch",
+            "label": "production",
+        }
         metadata = {"case_key": "case", "run_id": "run", "output": "result.json"}
-        row = {"name": "variant_1", "expression": "rank(field)", "success": True,
-               "alpha_id": "A1", "is": {"sharpe": 1.8}}
+        row = {
+            "name": "variant_1",
+            "expression": "rank(field)",
+            "success": True,
+            "alpha_id": "A1",
+            "is": {"sharpe": 1.8},
+            "details": {"id": "A1", "is": {"sharpe": 1.8}},
+        }
 
         class Gateway:
             def call(self, command, **params):
+                if command == "set_case":
+                    return {}
                 if command != "resume_simulation_batch" or params != runner:
                     raise AssertionError("unexpected recovery request")
                 return {"results": [row], "runner": metadata}
@@ -50,16 +75,55 @@ class TestBrainFlowRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             batch_dir = Path(tmp)
             raw_path = batch_dir / "simulation_raw.json"
-            recovered = agent.reconcile_receipt(
-                {"runner": runner}, batch_dir, raw_path, "production")
+            runner["batch_id"] = batch_dir.name
+            coordinator = SimulationCoordinator(
+                gateway=agent.gateway, intents=IntentRepository(batch_dir)
+            )
+            agent.simulation = RegularSimulationService(
+                coordinator=coordinator, cache=None, completion=None
+            )
+            variants, settings = [{"expression": "rank(field)"}], {"region": "GLB"}
+            path = batch_dir / "simulation_intent.json"
+            coordinator.prepare(
+                path,
+                workflow="regular",
+                run_id="run",
+                batch_id=batch_dir.name,
+                request={
+                    "variants": variants,
+                    "dataset_id": "analyst69",
+                    "label": "production",
+                },
+                settings=settings,
+                metadata={"runner": runner},
+            )
+            coordinator.intents.transition(
+                path, expected_status="PREPARED", status="POSTING"
+            )
+            recovered = agent._restore(
+                batch_dir,
+                {
+                    "platform_case_key": "case",
+                    "platform_run_id": "run",
+                    "dataset_id": "analyst69",
+                },
+                "production",
+                variants,
+                settings,
+            )
 
             self.assertIsNotNone(recovered)
             self.assertEqual(recovered["alpha_results"][0]["alpha_id"], "A1")
             self.assertEqual(recovered["alpha_results"][0]["details"]["is"], row["is"])
             self.assertEqual(recovered["runner"], metadata)
-            self.assertEqual(json.loads(raw_path.read_text(encoding="utf-8")), recovered)
-            status = json.loads((batch_dir / "production_runner_recovery.json").read_text(
-                encoding="utf-8"))
+            self.assertEqual(
+                json.loads(raw_path.read_text(encoding="utf-8")), recovered
+            )
+            status = json.loads(
+                (batch_dir / "production_runner_recovery.json").read_text(
+                    encoding="utf-8"
+                )
+            )
             self.assertEqual(status["status"], "RESUMED")
 
 

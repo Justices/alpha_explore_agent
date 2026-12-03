@@ -73,14 +73,13 @@ class DiagnosticService:
                     }
                     for index, probe in enumerate(group)
                 ]
-                atomic_write_json(
-                    batch_dir / f"{label}_intent.json",
-                    {
-                        "status": "PREPARED",
-                        "expressions": expressions,
-                        "settings": platform_settings(scope, probe=True),
-                        "runner": runner_ref,
-                    },
+                self.simulation.prepare_probe(
+                    batch_dir,
+                    label=label,
+                    variants=simulation_variants,
+                    settings=probe_settings,
+                    dataset_id=dataset_id,
+                    runner=runner_ref,
                 )
                 _emit_execution_event(
                     execution_context,
@@ -172,15 +171,6 @@ class DiagnosticService:
                     expressions,
                     rows,
                     probe_settings,
-                )
-                atomic_write_json(
-                    batch_dir / f"{label}_intent.json",
-                    {
-                        "status": "READ_BACK",
-                        "expressions": expressions,
-                        "settings": probe_settings,
-                        "runner": runner_ref,
-                    },
                 )
                 _emit_execution_event(
                     execution_context,

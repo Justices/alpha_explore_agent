@@ -1,3 +1,6 @@
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.simulation.receipts import SimulationReceiptStore
+
 """File-backed scalable Bloom filter for completed backtests."""
 from datetime import datetime
 import hashlib
@@ -233,73 +236,69 @@ class BacktestCache:
             raise BacktestCacheError("closed simulation has duplicate or missing Alpha IDs")
         return alpha_ids
 
-    def sync_closed_runs(self, runs_root: Path, settings_resolver):
-        """Seed a missing or legacy cache from completed local artifacts."""
+    def sync_closed_runs(self, runs_root: Path):
+        """Reconstruct the deduplication index from verified local readbacks."""
         runs_root = Path(runs_root).resolve()
-        if not runs_root.exists():
-            self._save(self._layers)
-            self.needs_rebuild = False
-            return 0
+        intents = IntentRepository(runs_root)
+        receipts = SimulationReceiptStore(intents)
         records = []
-        try:
-            for intent_path in sorted(runs_root.rglob("simulation_intent.json")):
-                batch_dir = intent_path.parent
-                try:
-                    intent = json.loads(intent_path.read_text(encoding="utf-8"))
-                    if not isinstance(intent, dict) or intent.get("status") != "READ_BACK":
-                        continue
-                    prereg_path = batch_dir / "prereg.json"
-                    state = json.loads((batch_dir / "state.json").read_text(encoding="utf-8"))
-                    prereg = json.loads(prereg_path.read_text(encoding="utf-8"))
-                    if not (batch_dir / "results.json").is_file() or not verify_prereg(
-                            prereg_path, state):
-                        raise BacktestCacheError(
-                            f"closed batch has no valid pre-registration/results: {batch_dir}")
-                    variants = prereg.get("variants")
-                    alpha_ids = intent.get("alpha_ids")
-                    if (not isinstance(variants, list) or not isinstance(alpha_ids, list) or
-                            len(variants) != len(alpha_ids)):
-                        raise BacktestCacheError(
-                            f"closed batch expression/Alpha counts differ: {batch_dir}")
-                    scope = self._scope_key(prereg["scope"])
-                    settings = (intent.get("settings") or
-                                prereg.get("simulation_settings") or
-                                settings_resolver(prereg["scope"]))
-                    for variant in variants:
-                        if not isinstance(variant, dict) or not variant.get("expression"):
-                            raise BacktestCacheError(
-                                f"closed batch has an unreadable expression: {batch_dir}")
-                        records.append({"expression": variant["expression"],
-                                        "dataset_id": prereg["dataset_id"],
-                                        "scope": scope, "settings": settings})
-                except (OSError, ValueError, KeyError, TypeError) as exc:
+        paths = sorted(runs_root.rglob("simulation_intent.json")) + sorted(
+            runs_root.rglob("probe_*_intent.json")
+        )
+        for path in paths:
+            try:
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(saved, dict) or saved.get("status") != "READ_BACK":
+                    continue
+                intent = intents.load(path).snapshot
+                if intent["workflow"] not in {"regular", "diagnostic"}:
+                    continue
+                variants = intent["request"]["variants"]
+                if not isinstance(variants, list) or not variants:
+                    raise BacktestCacheError("closed simulation has no variants")
+                _, receipt = receipts.readback(path, expected_count=len(variants))
+                if [row["alpha_id"] for row in receipt.rows] != intent["alpha_ids"]:
                     raise BacktestCacheError(
-                        f"closed batch could not be indexed: {batch_dir}: {exc}") from exc
-
-            for intent_path in sorted(runs_root.rglob("probe_*_intent.json")):
-                batch_dir = intent_path.parent
-                try:
-                    intent = json.loads(intent_path.read_text(encoding="utf-8"))
-                    if not isinstance(intent, dict) or intent.get("status") != "READ_BACK":
-                        continue
-                    expressions = intent.get("expressions")
-                    raw_path = batch_dir / intent_path.name.replace("_intent.json", "_raw.json")
-                    raw = json.loads(raw_path.read_text(encoding="utf-8"))
-                    if not isinstance(expressions, list) or not expressions:
-                        raise BacktestCacheError("closed probe has no expressions")
-                    self._alpha_ids(raw, len(expressions))
-                    context = json.loads((batch_dir / "batch_context.json").read_text(
-                        encoding="utf-8"))
-                    for expression in expressions:
-                        records.append({"expression": expression,
-                                        "dataset_id": context["dataset_id"],
-                                        "scope": self._scope_key(context["scope"]),
-                                        "settings": intent["settings"]})
-                except (OSError, ValueError, KeyError, TypeError) as exc:
+                        "simulation Alpha identities differ from its receipt"
+                    )
+                batch = path.parent
+                if intent["workflow"] == "regular":
+                    prereg_path = batch / "prereg.json"
+                    state = json.loads(
+                        (batch / "state.json").read_text(encoding="utf-8")
+                    )
+                    evidence = json.loads(prereg_path.read_text(encoding="utf-8"))
+                    if (
+                        not verify_prereg(prereg_path, state)
+                        or intent["metadata"].get("prereg_sha256")
+                        != state.get("prereg_hashes", {}).get(str(prereg_path))
+                        or [v["expression"] for v in evidence["variants"]]
+                        != [v["expression"] for v in variants]
+                    ):
+                        raise BacktestCacheError(
+                            "closed simulation pre-registration changed"
+                        )
+                else:
+                    evidence = json.loads(
+                        (batch / "batch_context.json").read_text(encoding="utf-8")
+                    )
+                if intent["request"]["dataset_id"] != evidence["dataset_id"]:
                     raise BacktestCacheError(
-                        f"closed probe could not be indexed: {batch_dir}: {exc}") from exc
-        except BacktestCacheError:
-            raise
+                        "closed simulation Dataset evidence differs"
+                    )
+                for variant in variants:
+                    records.append(
+                        {
+                            "expression": variant["expression"],
+                            "dataset_id": evidence["dataset_id"],
+                            "scope": self._scope_key(evidence["scope"]),
+                            "settings": intent["settings"],
+                        }
+                    )
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise BacktestCacheError(
+                    f"closed simulation could not be indexed: {path}: {exc}"
+                ) from exc
         added = sum(self.record_many(records)) if records else 0
         if not self.path.exists() or self.needs_rebuild:
             self._save(self._layers)

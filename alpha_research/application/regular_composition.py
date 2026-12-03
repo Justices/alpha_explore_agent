@@ -1,10 +1,12 @@
+from alpha_research.simulation.coordinator import SimulationCoordinator
+from alpha_research.simulation.repository import IntentRepository
+
 """Assemble the Regular workflow from explicit domain service owners."""
 
 from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
 from alpha_research.application.workflow_composition import build_optimization_workflow
 from alpha_research.application.workflow_composition import build_workflow_recovery
-from alpha_research.workflows.regular.contracts import platform_settings
 from pathlib import Path
 from alpha_research.simulation.cache import BacktestCache, BacktestCacheError
 from alpha_research.state.store import (
@@ -26,7 +28,7 @@ from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
 from alpha_research.qualification.service import CandidateQualificationService
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from alpha_research.workflows.regular.simulation_cache import ResearchSimulationCache
-from alpha_research.workflows.regular.simulation import RegularSimulationCoordinator
+from alpha_research.workflows.regular.simulation import RegularSimulationService
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.batch_completion import BatchCompletionService
 from alpha_research.workflows.regular.failure_diagnosis import FailureDiagnosisService
@@ -68,7 +70,7 @@ def build_regular_batch_runner(
     backtest_cache = BacktestCache(cache_path)
     try:
         if cache_missing or backtest_cache.needs_rebuild:
-            backtest_cache.sync_closed_runs(runs_root, platform_settings)
+            backtest_cache.sync_closed_runs(runs_root)
     except BacktestCacheError as exc:
         raise ResearchError(f"backtest cache initialization failed: {exc}") from exc
     decisions = ResearchReasoner(
@@ -112,9 +114,11 @@ def build_regular_batch_runner(
         decisions=decisions,
         attribution=attribution,
     )
+    intents = IntentRepository(runs_root.resolve().parent)
     completion = BatchCompletionService(
         config=config,
         qualification=batch_qualification,
+        intents=intents,
         diagnosis=diagnosis,
         attribution=attribution,
         campaigns=campaigns,
@@ -125,9 +129,10 @@ def build_regular_batch_runner(
     simulation_cache = ResearchSimulationCache(
         cache=backtest_cache, gateway=gateway, batches=batches
     )
-    simulation = RegularSimulationCoordinator(
-        gateway=gateway,
-        stop_flag=stop_flag,
+    simulation = RegularSimulationService(
+        coordinator=SimulationCoordinator(
+            gateway=gateway, intents=intents, stop_token=stop_flag
+        ),
         cache=simulation_cache,
         completion=completion,
     )
@@ -194,7 +199,8 @@ def build_regular_batch_runner(
             gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag
         ).execute,
         recover_optimization=build_workflow_recovery(
-            gateway, runs_root.resolve().parent, config=config).recover,
+            gateway, runs_root.resolve().parent, config=config
+        ).recover,
     )
     return RegularBatchRunner(
         dataset_reviews=dataset_reviews,

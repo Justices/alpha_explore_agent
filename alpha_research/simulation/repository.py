@@ -58,6 +58,7 @@ class IntentRepository:
         receipt_ref=None,
         response_sha256=None,
         response_ref=None,
+        alpha_ids=None,
     ):
         path = self.resolve(path)
         with self._guard(path):
@@ -70,6 +71,7 @@ class IntentRepository:
                 receipt_ref=receipt_ref,
                 response_sha256=response_sha256,
                 response_ref=response_ref,
+                alpha_ids=alpha_ids,
             )
             atomic_write_json(path, updated.snapshot)
         return updated

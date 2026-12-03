@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.qualification.pending_audit import record_pending_audit
-from alpha_research.simulation.coordinator import SimulationReadbackError
+from alpha_research.simulation.receipts import SimulationReadbackError
 from alpha_research.workflows.optimization.contracts import (
     _emit,
     OptimizationError,

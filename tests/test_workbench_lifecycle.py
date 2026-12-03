@@ -13,7 +13,11 @@ import time
 import unittest
 
 from alpha_research.state.launch_lifecycle import (
-    LAUNCH_ID_ENV, LAUNCH_ROOT_ENV, PROTOCOL, lifecycle_paths, read_receipt,
+    LAUNCH_ID_ENV,
+    LAUNCH_ROOT_ENV,
+    PROTOCOL,
+    lifecycle_paths,
+    read_receipt,
 )
 from workbench.platform.recovery import inspect_local_platform_evidence
 
@@ -120,7 +124,7 @@ raise SystemExit(run_child(fixture_main))
         child = self.start_child()
         path = self.root / "runs" / "USA" / "batch" / "simulation_intent.json"
         path.parent.mkdir(parents=True)
-        path.write_text('{"status":"SUBMITTING"}', encoding="utf-8")
+        path.write_text('{"status":"POSTING"}', encoding="utf-8")
         self.finish_child(child)
         restored = restore_launch_state(self.log_dir)
         self.assertEqual(restored["status"], "execution_unknown")

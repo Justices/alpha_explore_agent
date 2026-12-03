@@ -1,3 +1,5 @@
+from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
+
 """Single-batch Regular Alpha research planning and execution."""
 
 from alpha_research.agents.decisions import DecisionIdentity
@@ -6,7 +8,6 @@ from uuid import uuid4
 from alpha_research.state.store import (
     atomic_write_json,
     read_json,
-    has_only_completed_probes,
 )
 from alpha_research.qualification.ppa import (
     ppa_requested,
@@ -97,7 +98,10 @@ class RegularBatchRunner:
                 execution_context=execution_context,
                 resume_published=resume_published,
             )
-        if completed_probes_only and not has_only_completed_probes(batch):
+        if (
+            completed_probes_only
+            and not BatchEvidenceInspector(batch).has_only_completed_probes()
+        ):
             raise ResearchError("diagnostic results require reconciliation")
         if (batch / "simulation_intent.json").exists():
             return self.recovery.recover(batch, execution_context=execution_context)

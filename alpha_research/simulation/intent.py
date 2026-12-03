@@ -79,6 +79,18 @@ class SimulationIntent:
     def prepare(cls, *, workflow, run_id, batch_id, request, settings, metadata=None):
         if metadata is not None and not isinstance(metadata, dict):
             raise ValueError("metadata must be an object")
+        metadata = dict(metadata or {})
+        metadata.setdefault(
+            "runner",
+            {
+                "case_key": run_id,
+                "run_id": run_id,
+                "batch_id": batch_id,
+                "label": "super"
+                if "selection" in request
+                else request.get("label", "production"),
+            },
+        )
         now = _now()
         return cls.from_record(
             {
@@ -114,6 +126,7 @@ class SimulationIntent:
         receipt_ref=None,
         response_sha256=None,
         response_ref=None,
+        alpha_ids=None,
     ):
         record = self.snapshot
         if self.status != expected_status:
@@ -140,25 +153,19 @@ class SimulationIntent:
             ):
                 raise ValueError("response_sha256 must be a SHA-256 hex digest")
             record["response_sha256"] = response_sha256
+        if alpha_ids is not None:
+            if (
+                status != "READ_BACK"
+                or not isinstance(alpha_ids, list)
+                or not alpha_ids
+                or any(not isinstance(x, str) or not x for x in alpha_ids)
+                or len(set(alpha_ids)) != len(alpha_ids)
+            ):
+                raise ValueError("READ_BACK requires distinct Alpha identities")
+            record["alpha_ids"] = list(alpha_ids)
         record["status"] = status
         record["updated_at"] = _now()
         record["history"].append(
             {"from": expected_status, "status": status, "at": record["updated_at"]}
         )
         return self.from_record(record)
-
-
-def valid_single_readback(rows, *, source_alpha_id=None):
-    """Validate the result identity before settling a non-idempotent Intent."""
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-        return False
-    row = rows[0]
-    alpha_id = row.get("alpha_id")
-    details = row.get("details")
-    return (
-        isinstance(alpha_id, str)
-        and bool(alpha_id.strip())
-        and alpha_id != source_alpha_id
-        and isinstance(details, dict)
-        and details.get("id", alpha_id) == alpha_id
-    )

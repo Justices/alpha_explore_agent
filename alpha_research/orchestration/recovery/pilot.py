@@ -90,7 +90,7 @@ class SavedPilotEvidence:
             not isinstance(self.research_id, str)
             or self.research_id != context.get("research_id")
             or not verify_prereg(batch / "prereg.json", state)
-            or intent.get("prereg_sha256") != prereg_digest
+            or (intent.get("metadata") or {}).get("prereg_sha256") != prereg_digest
             or intent.get("status") != "READ_BACK"
             or settings != prereg.get("simulation_settings")
             or not isinstance(settings, dict)

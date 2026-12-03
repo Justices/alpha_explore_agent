@@ -113,7 +113,9 @@ def build_workflow_recovery(gateway, state_root, config=None):
         else:
             config = DEFAULT_CONFIG
     return WorkflowRecoveryService(
-        intents=IntentRepository(root),
+        simulation=SimulationCoordinator(
+            gateway=gateway, intents=IntentRepository(root)
+        ),
         gateway=gateway,
         state_root=root,
         records=ResearchRecordStore(root),

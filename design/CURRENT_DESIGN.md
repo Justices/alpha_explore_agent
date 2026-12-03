@@ -816,7 +816,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 第四组已将 SuperWorkflow、SuperScopeResolver、SuperProposalService，以及 OptimizationWorkflow、SourceSnapshotService、OptimizationPlanner、BranchFactory 接入实际入口；删除对应函数式主流程。范围/源快照可独立装配，工作流不再自行创建模型 recorder、KnowledgeService 或资格服务。已验证提案与已解析来源采用不可变 JSON 保存值，对外返回副本；应用层统一装配三类研究。
 
-Agent/Session、模型调用旁路元数据、共享模拟协调与 Intent 聚合、账号 Runtime 组合、统一 Supervisor/Workbench、资格依赖装配及其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
+Agent/Session、账号 Runtime 组合、统一 Supervisor/Workbench、资格依赖装配及其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
 
 本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。
 
@@ -824,4 +824,4 @@ Agent/Session、模型调用旁路元数据、共享模拟协调与 Intent 聚�
 
 第六组落实 ModelInvocationService 与 ResearchReasoner：调用方通过 DecisionIdentity/DecisionRequest 显式传入研究和批次，返回 DecisionResult 的 call_id；删除 begin_session/bind_batch、Recorder 当前身份和 journal 的进程内 session_calls。模型会话是 research_id 的稳定命名空间，研究执行会话的 Agent 所有权仍待后续迁移。组合根注入 journal/预算账本，Reasoner 只负责知识增强与证据关联；Regular/Super/Optimization、保存响应恢复、离线模型夹具均已迁移接口。Regular 的活动批次由 BatchRunner 自己记录，准备阶段通过显式批次创建通知登记恢复路径。
 
-第七组首先收拢原生工作流回测：SimulationIntent 持有当前 schema、请求摘要与状态转换，IntentRepository 执行工作区约束、写入锁和比较转换；SimulationCoordinator 统一 Super/Optimization 的写前意图、唯一提交、响应保存、读回身份/摘要核验和未知结果处理。工作流继续拥有 Candidate/分支记录，恢复转入注入记录库与审核服务的 WorkflowRecoveryService，simulation 不再反向依赖领域工作流或资格服务。Regular/诊断的意图格式和异步收集仍在本组后续迁移中。复核修正同时保证 saved-call 使用原始模型 session，平台 run 每批独立生成并从保存证据恢复。
+第七组首先收拢原生工作流回测：SimulationIntent 持有当前 schema、请求摘要与状态转换，IntentRepository 执行工作区约束、写入锁和比较转换；SimulationCoordinator 统一 Super/Optimization 的写前意图、唯一提交、响应保存、读回身份/摘要核验和未知结果处理。工作流继续拥有 Candidate/分支记录，恢复转入注入记录库与审核服务的 WorkflowRecoveryService，simulation 不再反向依赖领域工作流或资格服务。Regular/诊断现已使用同一 Intent schema；异步收集经统一响应持久化和读回核验，原始平台 response 与领域 raw 投影分开存储。READ_BACK 只表示平台回执已核实，结果记录/资格审核尚未完成时由工作流恢复接续。SimulationReceiptStore 统一本地回执核验，BatchEvidenceInspector 拥有 Regular 草稿/诊断证据分类，State 不再包含领域判断。回测缓存重建只读取当前格式的已核实回执，不要求后续资格记录已完成，不从缺失设置推导默认值。复核修正同时保证 saved-call 使用原始模型 session，平台 run 每批独立生成并从保存证据恢复。

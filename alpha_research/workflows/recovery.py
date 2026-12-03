@@ -5,12 +5,12 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from alpha_research.state.store import atomic_write_json
-from alpha_research.simulation.intent import valid_single_readback, _digest
+from alpha_research.state.fingerprint import fingerprint_json as _digest
 
 
 class WorkflowRecoveryService:
-    def __init__(self, *, intents, gateway, state_root, records, qualification):
-        self.intents = intents
+    def __init__(self, *, simulation, gateway, state_root, records, qualification):
+        self.simulation = simulation
         self.gateway = gateway
         self.root = Path(state_root).resolve()
         self.records = records
@@ -27,121 +27,21 @@ class WorkflowRecoveryService:
         from datetime import timedelta
         from alpha_research.qualification.pending_audit import record_pending_audit
 
-        root, gateway, state_root = self.root, self.gateway, self.root
-        original = Path(intent_path)
-        path = original.resolve()
-        if original.is_symlink() or not path.is_relative_to(root):
-            raise ValueError("simulation intent outside state root or symlinked")
-        record = self.intents.load(path).snapshot
-        status, workflow = record.get("status"), record.get("workflow")
+        root, gateway = self.root, self.gateway
+        path = self.simulation.intents.resolve(intent_path)
+        record = self.simulation.intents.load(path).snapshot
+        workflow = record["workflow"]
         if workflow not in {"super", "optimization"}:
             raise ValueError("unsupported simulation intent workflow")
-        run_id, batch_id = record.get("run_id"), record.get("batch_id")
-        request, settings = record.get("request"), record.get("settings")
-        if (
-            not isinstance(request, dict)
-            or not isinstance(settings, dict)
-            or not run_id
-            or not batch_id
-        ):
-            raise ValueError("intent lacks platform recovery identifiers")
-        if _digest({"request": request, "settings": settings}) != record.get(
-            "request_sha256"
-        ):
-            raise ValueError("simulation intent request fingerprint changed")
-
-        if status == "READ_BACK":
-            try:
-                receipt_ref = Path(record["receipt_ref"])
-                response_ref = Path(record["response_ref"])
-                receipt_path, response_path = (
-                    receipt_ref.resolve(),
-                    response_ref.resolve(),
-                )
-                if (
-                    receipt_ref.is_symlink()
-                    or response_ref.is_symlink()
-                    or receipt_path.parent != path.parent
-                    or response_path.parent != path.parent
-                ):
-                    raise ValueError("READ_BACK evidence must be local to its intent")
-                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-                result = json.loads(response_path.read_text(encoding="utf-8"))
-            except (KeyError, OSError, ValueError, TypeError) as exc:
-                raise ValueError(
-                    "READ_BACK receipt or response is missing/unreadable"
-                ) from exc
-            response_bytes = json.dumps(
-                result, ensure_ascii=False, sort_keys=True, default=str
-            ).encode("utf-8")
-            if hashlib.sha256(response_bytes).hexdigest() != record.get(
-                "response_sha256"
-            ):
-                raise ValueError("READ_BACK response fingerprint changed")
-            rows = [receipt]
-            response_rows = result.get("results") if isinstance(result, dict) else None
-            if (
-                not isinstance(response_rows, list)
-                or len(response_rows) != 1
-                or not isinstance(response_rows[0], dict)
-                or not isinstance(receipt, dict)
-                or not isinstance(receipt.get("alpha_id"), str)
-                or not receipt["alpha_id"]
-                or response_rows[0].get("alpha_id") != receipt.get("alpha_id")
-                or not valid_single_readback(rows)
-                or _digest(response_rows[0]) != _digest(receipt)
-            ):
-                raise ValueError("READ_BACK response and receipt do not agree")
-        else:
-            if status not in {"POSTING", "OUTCOME_UNKNOWN", "RESPONSE_RECEIVED"}:
-                raise ValueError(f"intent status is not recoverable: {status}")
-            label = (
-                "super"
-                if workflow == "super" or "selection" in request
-                else "production"
-            )
-            gateway.call("set_case", case_key=run_id, run_id=run_id)
-            # Resume/poll the saved runner only; never submit another simulation.
-            result = gateway.call(
-                "resume_simulation_batch",
-                case_key=run_id,
-                run_id=run_id,
-                batch_id=batch_id,
-                label=label,
-            )
-            rows = result.get("results") if isinstance(result, dict) else None
-            if not valid_single_readback(rows):
-                raise ValueError(
-                    "platform recovery did not return one complete Alpha readback"
-                )
-            response_path = path.with_name(
+        run_id, batch_id = record["run_id"], record["batch_id"]
+        response, receipt = self.simulation.reconcile(
+            path,
+            response_path=path.with_name(
                 f"{run_id}_{batch_id}_recovered_response.json"
-            )
-            receipt_path = path.with_name(
-                f"{run_id}_{batch_id}_recovered_readback.json"
-            )
-            atomic_write_json(response_path, result)
-            atomic_write_json(receipt_path, rows[0])
-            response_bytes = json.dumps(
-                result, ensure_ascii=False, sort_keys=True, default=str
-            ).encode("utf-8")
-            digest = hashlib.sha256(response_bytes).hexdigest()
-            if status != "RESPONSE_RECEIVED":
-                self.intents.transition(
-                    path,
-                    expected_status=status,
-                    status="RESPONSE_RECEIVED",
-                    response_sha256=digest,
-                    response_ref=str(response_path),
-                )
-            self.intents.transition(
-                path,
-                expected_status="RESPONSE_RECEIVED",
-                status="READ_BACK",
-                receipt_ref=str(receipt_path),
-                response_sha256=digest,
-                response_ref=str(response_path),
-            )
+            ),
+            receipt_path=path.with_name(f"{run_id}_{batch_id}_recovered_readback.json"),
+        )
+        result, rows, receipt_path = response.result, receipt.rows, receipt.receipt_ref
 
         store = self.records
 

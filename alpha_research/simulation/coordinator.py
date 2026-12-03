@@ -1,11 +1,15 @@
 """One write-ahead submission and receipt boundary for research workflows."""
 
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
 
-from alpha_research.simulation.intent import valid_single_readback
+from alpha_research.simulation.receipts import (
+    SimulationReadbackError,
+    SimulationResponse,
+    SimulationReadback,
+    SimulationReceiptStore,
+    valid_single_readback,
+)
 from alpha_research.state.store import atomic_write_json
 
 
@@ -13,35 +17,11 @@ class SimulationStopped(RuntimeError):
     """Local stop was observed before this submission entered POSTING."""
 
 
-class SimulationReadbackError(ValueError):
-    """The platform response does not prove a complete simulation result."""
-
-
-@dataclass(frozen=True)
-class SimulationResponse:
-    result_json: str
-    response_ref: Path
-    response_sha256: str
-
-    @property
-    def result(self):
-        return json.loads(self.result_json)
-
-
-@dataclass(frozen=True)
-class SimulationReadback:
-    rows_json: str
-    receipt_ref: Path
-
-    @property
-    def rows(self):
-        return json.loads(self.rows_json)
-
-
 class SimulationCoordinator:
     def __init__(self, *, gateway, intents, stop_token=None):
         self.gateway = gateway
         self.intents = intents
+        self.receipts = SimulationReceiptStore(intents)
         self.stop_token = stop_token
 
     def prepare(self, path, **evidence):
@@ -164,7 +144,88 @@ class SimulationCoordinator:
             expected_status="RESPONSE_RECEIVED",
             status="READ_BACK",
             receipt_ref=str(receipt_path),
+            alpha_ids=[row["alpha_id"] for row in rows],
         )
         return SimulationReadback(
             json.dumps(rows, ensure_ascii=False, allow_nan=False), receipt_path
         )
+
+    def record_response(self, path, result, *, response_path):
+        """Persist a collected response for this existing operation; never POST."""
+        record = self.intents.load(path).snapshot
+        status = record["status"]
+        if status not in {"POSTING", "OUTCOME_UNKNOWN"}:
+            raise ValueError("simulation is not awaiting a platform response")
+        response_path = self.intents.resolve(response_path)
+        if response_path.parent != self.intents.resolve(path).parent:
+            raise ValueError("simulation response must be next to its intent")
+        raw = json.dumps(
+            result, ensure_ascii=False, sort_keys=True, default=str, allow_nan=False
+        )
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        atomic_write_json(response_path, result)
+        self.intents.transition(
+            path,
+            expected_status=status,
+            status="RESPONSE_RECEIVED",
+            response_ref=str(response_path),
+            response_sha256=digest,
+        )
+        return SimulationResponse(raw, response_path, digest)
+
+    def reconcile(
+        self,
+        path,
+        *,
+        response_path,
+        receipt_path,
+        expected_count=1,
+        source_alpha_id=None,
+    ):
+        record = self.intents.load(path).snapshot
+        status = record["status"]
+        if status == "READ_BACK":
+            return self.receipts.readback(
+                path, expected_count=expected_count, source_alpha_id=source_alpha_id
+            )
+        if status == "RESPONSE_RECEIVED":
+            response = self.receipts.response(path)
+            try:
+                return response, self.accept_readback(
+                    path,
+                    response,
+                    receipt_path=receipt_path,
+                    expected_count=expected_count,
+                    source_alpha_id=source_alpha_id,
+                )
+            except SimulationReadbackError:
+                status = self.intents.load(path).status
+                if status != "OUTCOME_UNKNOWN":
+                    raise
+        if status not in {"POSTING", "OUTCOME_UNKNOWN"}:
+            raise ValueError(
+                "simulation intent is not recoverable without a new authorized submission"
+            )
+        runner = record["metadata"].get("runner")
+        if not isinstance(runner, dict) or set(runner) != {
+            "case_key",
+            "run_id",
+            "batch_id",
+            "label",
+        }:
+            raise SimulationReadbackError(
+                "simulation intent lacks its original runner identity"
+            )
+        self.gateway.call(
+            "set_case", case_key=runner["case_key"], run_id=runner["run_id"]
+        )
+        result = self.gateway.call("resume_simulation_batch", **runner)
+        response = self.record_response(path, result, response_path=response_path)
+        receipt = self.accept_readback(
+            path,
+            response,
+            receipt_path=receipt_path,
+            expected_count=expected_count,
+            source_alpha_id=source_alpha_id,
+        )
+        return response, receipt

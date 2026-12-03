@@ -1,5 +1,7 @@
 """Pure Regular request and receipt conversions; no service state."""
+
 from alpha_research.workflows.regular.errors import ResearchError
+
 
 def platform_settings(scope, *, probe=False):
     return {
@@ -55,12 +57,12 @@ def normalize_runner_result(result):
             continue
         item = dict(row)
         if not isinstance(item.get("details"), dict):
-            item["details"] = {"is": item.get("is")}
+            raise ResearchError("simulation result lacks its platform readback")
         normalized.append(item)
-    return {"alpha_results": normalized,
-            "runner": result.get("runner") if isinstance(result, dict) else None}
-
-
+    return {
+        "alpha_results": normalized,
+        "runner": result.get("runner") if isinstance(result, dict) else None,
+    }
 
 
 def saved_research_id(context):

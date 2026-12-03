@@ -1,12 +1,16 @@
 """Bounded submission and receipt collection; never invokes a model."""
+
 import time
 from queue import Queue, Empty, Full
 from threading import Event, Thread
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json
-from alpha_research.workflows.regular.contracts import production_runner_variant, normalize_runner_result
+from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.workflows.regular.field_pipeline.common import MAX_SLOTS, research_slots
+from alpha_research.workflows.regular.field_pipeline.common import (
+    MAX_SLOTS,
+    research_slots,
+)
 
 
 class SimulationDispatcher:
@@ -54,12 +58,10 @@ class SimulationDispatcher:
         if self._consumer_error is not None or self.failed:
             raise BatchRecoveryRequired("simulation consumer requires recovery") from self._consumer_error
 
-
     def _start_consumer(self):
         if self._consumer is None:
             self._consumer = Thread(target=self._consume, name="regular-group-dispatch")
             self._consumer.start()
-
 
     def wait_slot(self):
         deadline = time.monotonic() + 1200
@@ -90,7 +92,6 @@ class SimulationDispatcher:
                     time.sleep(2)
             if time.monotonic() >= deadline:
                 raise BatchRecoveryRequired("simulation slot wait timed out; reconcile pending jobs")
-
 
     def enqueue(self, entry):
         path, group = self.groups.load_group(entry)
@@ -173,10 +174,9 @@ class SimulationDispatcher:
         write_progress(f"在途回测组 {len(self.jobs)}/{self.slots} · 已提交第 {entry['group']} 组 · {len(variants)} 条表达式")
         return True
 
-
     def _consume(self):
         """One dispatcher owns all job IDs; Runtime workers poll independently.
-    
+
         The producer owns the model/recorder; the dispatcher only uses the
         existing deferred preregistration/transport path. Qualification is
         performed on the research thread after the dispatcher has joined.
@@ -210,14 +210,16 @@ class SimulationDispatcher:
                 if self._consumer_error is None:
                     self._consumer_error = exc
 
-
     def collect(self, *, wait_seconds):
         if not self.jobs:
             return
         response = self.gateway.call(
-            "collect_simulation_job", job_ids=list(self.jobs), wait_seconds=wait_seconds)
+            "collect_simulation_job", job_ids=list(self.jobs), wait_seconds=wait_seconds
+        )
         if not isinstance(response, dict):
-            raise BatchRecoveryRequired("simulation collector returned unreadable result")
+            raise BatchRecoveryRequired(
+                "simulation collector returned unreadable result"
+            )
         if response.get("status") == "PENDING":
             return
         job_id = response.get("job_id")
@@ -227,24 +229,26 @@ class SimulationDispatcher:
         try:
             if response.get("status") != "COMPLETE":
                 raise BatchRecoveryRequired("deferred simulation result unresolved")
-            raw = normalize_runner_result(response.get("result"))
+            raw = self.simulation.collect(child, response.get("result"))
             if not isinstance(raw, dict) or raw.get("error"):
                 raise BatchRecoveryRequired("deferred simulation result is unreadable")
-            atomic_write_json(child / "simulation_raw.json", raw)
         except Exception as exc:
             self.failed.append(child)
-            atomic_write_json(child / "execution_failure.json", {
-                "status": "RECOVERY_REQUIRED", "batch_dir": str(child),
-                "reason": "deferred simulation result unresolved",
-                "exception_type": type(exc).__name__,
-            })
+            atomic_write_json(
+                child / "execution_failure.json",
+                {
+                    "status": "RECOVERY_REQUIRED",
+                    "batch_dir": str(child),
+                    "reason": "deferred simulation result unresolved",
+                    "exception_type": type(exc).__name__,
+                },
+            )
         else:
             write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
         finally:
             # The gateway has consumed the terminal receipt; retry recovery
             # from durable intent, never collect the same job twice.
             self.jobs.pop(job_id, None)
-
 
     def _drain_jobs(self):
         deadline = time.monotonic() + self.drain_timeout
@@ -254,7 +258,6 @@ class SimulationDispatcher:
             self.collect(wait_seconds=2)
         if self.failed:
             raise BatchRecoveryRequired("one or more deferred simulations require recovery")
-
 
     def drain(self):
         if self._consumer is None:

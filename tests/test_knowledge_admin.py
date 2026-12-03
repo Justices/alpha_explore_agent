@@ -129,27 +129,45 @@ class TestKnowledgeAdmin(unittest.TestCase):
 
     def test_verified_remedy_rejects_missing_open_and_unmatched_batch_evidence(self):
         open_batch = self._write_closed_batch(
-            status="SUBMITTING", batch_name="20261027_120001_abcd1235")
+            status="POSTING", batch_name="20261027_120001_abcd1235"
+        )
         unmatched_batch = self._write_closed_batch(
-            readback_ids=["alpha-other"], gate_ids=["alpha-other"],
-            batch_name="20261027_120002_abcd1236")
+            readback_ids=["alpha-other"],
+            gate_ids=["alpha-other"],
+            batch_name="20261027_120002_abcd1236",
+        )
         for remedy_id, batch_dir in (
-                ("R-MISSING", self.service.runs_root / "missing-batch"),
-                ("R-OPEN", open_batch), ("R-UNMATCHED", unmatched_batch)):
-            self.service.remedies.add_remedy({
-                "remedy_id": remedy_id, "applies_to": ["S_SHARPE"],
-                "preconditions": {}, "action": "change structure",
-                "rationale": "test", "expected_effect": "improve Sharpe",
-                "evidence": [{"batch": str(batch_dir), "alpha_id": "alpha-1",
-                              "measured_change": "observed"}],
-            }, operator="researcher")
+            ("R-MISSING", self.service.runs_root / "missing-batch"),
+            ("R-OPEN", open_batch),
+            ("R-UNMATCHED", unmatched_batch),
+        ):
+            self.service.remedies.add_remedy(
+                {
+                    "remedy_id": remedy_id,
+                    "applies_to": ["S_SHARPE"],
+                    "preconditions": {},
+                    "action": "change structure",
+                    "rationale": "test",
+                    "expected_effect": "improve Sharpe",
+                    "evidence": [
+                        {
+                            "batch": str(batch_dir),
+                            "alpha_id": "alpha-1",
+                            "measured_change": "observed",
+                        }
+                    ],
+                },
+                operator="researcher",
+            )
             with self.subTest(remedy_id=remedy_id):
                 with self.assertRaises(KnowledgeError):
                     self.service.remedies.review_remedy(
-                        remedy_id, "verified", reviewer="researcher",
-                        reason="reviewed")
-                self.assertEqual(self.service.get_managed(
-                    "remedy", remedy_id)["status"], "pending_review")
+                        remedy_id, "verified", reviewer="researcher", reason="reviewed"
+                    )
+                self.assertEqual(
+                    self.service.get_managed("remedy", remedy_id)["status"],
+                    "pending_review",
+                )
 
     def test_verified_remedy_is_disabled_when_its_batch_changes_after_review(self):
         batch_dir = self._write_closed_batch()

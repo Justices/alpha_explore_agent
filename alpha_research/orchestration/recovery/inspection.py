@@ -1,4 +1,5 @@
 """Recovery target inspection, journal management and manual disposition."""
+
 import hashlib
 import json
 import os
@@ -10,7 +11,9 @@ from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _canonical_sha256
 from alpha_research.orchestration.recovery.contracts import (
-    RecoveryError, _now, _sha256_bytes,
+    RecoveryError,
+    _now,
+    _sha256_bytes,
 )
 
 
@@ -40,20 +43,19 @@ class RecoveryInspectionMixin:
                     "Regular recovery is allowed only after submission began "
                     "or after READ_BACK; PREPARED intents are never submitted by recovery"
                 )
-            if status == "READ_BACK" and not (path / "results.json").is_file():
-                raise RecoveryError("Regular READ_BACK intent has no saved results")
             prereg_path = path / "prereg.json"
             prereg_digest = (
                 _sha256_bytes(prereg_path.read_bytes())
-                if prereg_path.is_file() else None
+                if prereg_path.is_file()
+                else None
             )
             immutable = {
                 "workflow": "regular",
                 "batch_dir": str(path),
-                "expressions": intent.get("expressions"),
+                "request": intent.get("request"),
                 "settings": intent.get("settings"),
-                "runner": intent.get("runner"),
-                "prereg_sha256": intent.get("prereg_sha256"),
+                "runner": (intent.get("metadata") or {}).get("runner"),
+                "prereg_sha256": (intent.get("metadata") or {}).get("prereg_sha256"),
                 "prereg_file_sha256": prereg_digest,
             }
             return "regular", path, intent, _canonical_sha256(immutable)
@@ -248,4 +250,3 @@ class RecoveryInspectionMixin:
             "execution_unblocked": False, "automatic_replay_allowed": False,
             "simulation_invoked": False, "alpha_submission_invoked": False,
         }
-

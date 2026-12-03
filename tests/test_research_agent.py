@@ -279,6 +279,7 @@ class FakeGateway:
                     {
                         "alpha_id": alpha_id,
                         "is": metrics,
+                        "details": {"id": alpha_id, "is": metrics},
                         "name": variant["name"],
                         "expression": variant["expression"],
                         "success": True,
@@ -1242,8 +1243,12 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         intent = json.loads(
             (batch.parent / "probe_1_intent.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(intent["runner"]["case_key"], context["platform_case_key"])
-        self.assertEqual(intent["runner"]["run_id"], context["platform_run_id"])
+        self.assertEqual(
+            intent["metadata"]["runner"]["case_key"], context["platform_case_key"]
+        )
+        self.assertEqual(
+            intent["metadata"]["runner"]["run_id"], context["platform_run_id"]
+        )
 
     def test_probe_settings_must_be_live_supported(self):
         self.gateway.allow_probe_neutralization = False
@@ -1306,7 +1311,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         intent = json.loads(
             (batch / "simulation_intent.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(intent["status"], "SUBMITTING")
+        self.assertEqual(intent["status"], "OUTCOME_UNKNOWN")
         # Platform records carry settings in the platform's own
         # (camelCase) key shape, not the intent's snake_case shape.
         platform_keys = {
@@ -1331,10 +1336,12 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 "settings": platform_settings,
             },
         ]
-        with self.assertRaisesRegex(ResearchError, "provenance"):
+        with self.assertRaisesRegex(ResearchError, "unresolved"):
             agent.resume(batch)
-        recovery = json.loads((batch / "recovery.json").read_text(encoding="utf-8"))
-        self.assertEqual(recovery["status"], "UNRESOLVED_PROVENANCE")
+        recovery = json.loads(
+            (batch / "production_runner_recovery.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(recovery["status"], "UNRESOLVED")
         self.assertFalse((batch / "results.json").exists())
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1
@@ -1916,12 +1923,12 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 "settings": intent["settings"],
             },
         ]
-        with self.assertRaisesRegex(ResearchError, "provenance"):
+        with self.assertRaisesRegex(ResearchError, "unresolved"):
             agent.resume(batch)
         recovery = json.loads(
-            (batch / "probe_1_recovery.json").read_text(encoding="utf-8")
+            (batch / "probe_1_runner_recovery.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(recovery["status"], "UNRESOLVED_PROVENANCE")
+        self.assertEqual(recovery["status"], "UNRESOLVED")
         self.assertNotIn("construct_batch", self.model.tasks)
         self.assertEqual(
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1

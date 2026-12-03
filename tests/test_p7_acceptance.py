@@ -1,12 +1,15 @@
 """P7 workflow acceptance contracts; entirely offline fixtures."""
+
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from alpha_research.simulation.intent import valid_single_readback
+from alpha_research.simulation.receipts import valid_single_readback
 from alpha_research.workflows.iteration import (
-    IterationError, IterationLedger, run_bounded_iterations,
+    IterationError,
+    IterationLedger,
+    run_bounded_iterations,
 )
 from alpha_research.state.launch_lifecycle import project_outcome
 

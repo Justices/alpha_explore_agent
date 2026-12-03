@@ -1,4 +1,5 @@
 from alpha_research.simulation.repository import IntentRepository
+
 """Offline tests for the unified fail-closed recovery coordinator."""
 
 import json
@@ -21,7 +22,6 @@ from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryS
 from alpha_research.application.regular_composition import build_regular_workflow
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
-
 
 
 class FakeAgent:
@@ -86,7 +86,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         atomic_write_json(
             batch / "probe_plan.json", {"core_fields": ["field_a"], "probes": []}
         )
-        atomic_write_json(intent, {"status": "SUBMITTING"})
+        atomic_write_json(intent, {"status": "POSTING"})
         with self.assertRaisesRegex(ValueError, "requires recovery"):
             CampaignRecoveryService(
                 runs_root=agent.runs_root, batches=agent.batches
@@ -340,9 +340,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                     "started_at": datetime.now(timezone.utc).isoformat(),
                 },
             )
-            atomic_write_json(
-                batch / "simulation_intent.json", {"status": "SUBMITTING"}
-            )
+            atomic_write_json(batch / "simulation_intent.json", {"status": "POSTING"})
             agent.active_batch_path = batch
             raise ResearchError("platform result unknown")
 
@@ -459,7 +457,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(saved["failures"]), 1)
         self.assertEqual(saved["budget"]["used"]["batches"], 2)
 
-    def _regular_target(self, status="SUBMITTING"):
+    def _regular_target(self, status="POSTING"):
         batch = self.root / "runs" / "batch-001"
         batch.mkdir(parents=True)
         (batch / "prereg.json").write_text('{"variants":[]}', encoding="utf-8")
@@ -718,7 +716,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         atomic_write_json(
             batch / "simulation_intent.json",
             {
-                "status": "SUBMITTING",
+                "status": "POSTING",
                 "expressions": ["rank(x)"],
                 "settings": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
                 "runner": {

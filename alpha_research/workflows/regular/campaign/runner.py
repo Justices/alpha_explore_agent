@@ -1,19 +1,26 @@
+from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
+
 """Focused lifecycle stages with explicit dependencies."""
 from pathlib import Path
 from alpha_research.workflows.regular.campaign_report import (
     current_campaign_findings,
 )
 from alpha_research.state.store import (
-    has_only_completed_probes, read_json,
+    read_json,
 )
 from alpha_research.progress import write_progress
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
 from alpha_research.workflows.regular.campaign.contracts import (
-    _now, _key, _needs_dataset_review,
+    _now,
+    _key,
+    _needs_dataset_review,
 )
-from alpha_research.workflows.regular.campaign.iteration_projection import sync_campaign_iterations
+from alpha_research.workflows.regular.campaign.iteration_projection import (
+    sync_campaign_iterations,
+)
+
 
 class CampaignRunner:
     def __init__(self, *, repository, campaign, path, state_root, batches, reviews, gateway,
@@ -106,7 +113,6 @@ class CampaignRunner:
                 return False
         return True
 
-
     def execute(self, *, resume_batch, scope_options, fresh_dataset_proofs):
         state = self.campaign.record
         request = self.campaign.request
@@ -137,74 +143,150 @@ class CampaignRunner:
             else:
                 index = schedule[used]
             item = items[index]
-            write_progress(f"开始执行第 {used + 1}/{attempt_limit} 批 · {item['dataset_id']}")
+            write_progress(
+                f"开始执行第 {used + 1}/{attempt_limit} 批 · {item['dataset_id']}"
+            )
             self.campaign.reserve(index, resuming=resume_batch is not None)
             self.repository.save(state, path)
-            emit_event("regular.batch_started", {
-                "campaign_id": campaign_id, "item_index": index,
-                "dataset_id": item["dataset_id"], "batch_number": used + 1,
-                "batch_limit": attempt_limit, "resume": resume_batch is not None,
-            })
+            emit_event(
+                "regular.batch_started",
+                {
+                    "campaign_id": campaign_id,
+                    "item_index": index,
+                    "dataset_id": item["dataset_id"],
+                    "batch_number": used + 1,
+                    "batch_limit": attempt_limit,
+                    "resume": resume_batch is not None,
+                },
+            )
             try:
                 run_kwargs = {
-                    "fixed_scope": {"region": region, "delay": item["delay"],
-                                    "universe": item["universe"]},
+                    "fixed_scope": {
+                        "region": region,
+                        "delay": item["delay"],
+                        "universe": item["universe"],
+                    },
                     "ppa_profile": ppa_profile,
                     "research_id": research_id,
-                    "field_pool_path": path.parent / "field_pools" / campaign_id / f"{_key(item)}.json",
+                    "field_pool_path": path.parent
+                    / "field_pools"
+                    / campaign_id
+                    / f"{_key(item)}.json",
                     "expected_category": category,
                 }
                 if execution_context is not None:
                     run_kwargs["execution_context"] = execution_context
                     allow_diagnostic_simulations = execution_context.get(
-                        "allow_diagnostic_simulations", True)
+                        "allow_diagnostic_simulations", True
+                    )
                     if type(allow_diagnostic_simulations) is not bool:
                         raise ValueError("diagnostic Simulation policy must be boolean")
-                    run_kwargs["allow_diagnostic_simulations"] = allow_diagnostic_simulations
+                    run_kwargs["allow_diagnostic_simulations"] = (
+                        allow_diagnostic_simulations
+                    )
                 if state["plan"].get("field_research"):
                     run_kwargs["field_research"] = True
                 if resume_batch is None:
                     if scope_options is None:
-                        scope_options = gateway.call("get_platform_setting_options", include_schema=True)
+                        scope_options = gateway.call(
+                            "get_platform_setting_options", include_schema=True
+                        )
                     if isinstance(scope_options, dict):
                         run_kwargs["scope_options"] = scope_options
-                    proof = fresh_dataset_proofs.get((item["dataset_id"], item["delay"], item["universe"]))
+                    proof = fresh_dataset_proofs.get(
+                        (item["dataset_id"], item["delay"], item["universe"])
+                    )
                     if proof is not None:
                         run_kwargs["dataset_scope_proof"] = proof
-                    prior = (current_campaign_findings(state, item, limit=3) +
-                             history[(item["dataset_id"], item["region"], item["delay"], item["universe"])])[:3]
+                    prior = (
+                        current_campaign_findings(state, item, limit=3)
+                        + history[
+                            (
+                                item["dataset_id"],
+                                item["region"],
+                                item["delay"],
+                                item["universe"],
+                            )
+                        ]
+                    )[:3]
                     if prior:
                         run_kwargs["prior_research"] = prior
-                    result = self.batches.execute(objective, dataset_id=item["dataset_id"], **run_kwargs)
+                    result = self.batches.execute(
+                        objective, dataset_id=item["dataset_id"], **run_kwargs
+                    )
                 else:
-                    saved_execution = any((resume_batch / name).exists() for name in
-                                          ("field_research_plan.json", "simulation_intent.json"))
-                    write_progress("正在恢复已保存的设计和回测进度" if saved_execution else
-                                   "核验并恢复已保存的字段诊断回测")
-                    plan = read_json(resume_batch / "field_research_plan.json", default={})
-                    resume_kwargs = ({"resume_published": True}
-                                     if (resume_campaign_id is not None and execution_context is None
-                                         and isinstance(plan, dict) and plan.get("schema_version") == 2)
-                                     else {})
-                    result = self.batches.resume(resume_batch, completed_probes_only=(
-                        not saved_execution and has_only_completed_probes(resume_batch)),
-                                           execution_context=execution_context, **resume_kwargs)
+                    saved_execution = any(
+                        (resume_batch / name).exists()
+                        for name in (
+                            "field_research_plan.json",
+                            "simulation_intent.json",
+                        )
+                    )
+                    write_progress(
+                        "正在恢复已保存的设计和回测进度"
+                        if saved_execution
+                        else "核验并恢复已保存的字段诊断回测"
+                    )
+                    plan = read_json(
+                        resume_batch / "field_research_plan.json", default={}
+                    )
+                    resume_kwargs = (
+                        {"resume_published": True}
+                        if (
+                            resume_campaign_id is not None
+                            and execution_context is None
+                            and isinstance(plan, dict)
+                            and plan.get("schema_version") == 2
+                        )
+                        else {}
+                    )
+                    result = self.batches.resume(
+                        resume_batch,
+                        completed_probes_only=(
+                            not saved_execution
+                            and BatchEvidenceInspector(
+                                resume_batch
+                            ).has_only_completed_probes()
+                        ),
+                        execution_context=execution_context,
+                        **resume_kwargs,
+                    )
                     resume_batch = None
-                batch_dir = result.get("batch_dir") if isinstance(result, dict) else None
-                if isinstance(result, dict) and result.get("field_research_status") == "user_stopped":
+                batch_dir = (
+                    result.get("batch_dir") if isinstance(result, dict) else None
+                )
+                if (
+                    isinstance(result, dict)
+                    and result.get("field_research_status") == "user_stopped"
+                ):
                     state["status"] = "user_stopped"
                     break
-                if isinstance(result, dict) and result.get("field_research_status") == "unresolved":
-                    raise ValueError(f"no field expression completed; see {Path(batch_dir) / 'results.json'}")
-                if (not isinstance(batch_dir, (str, Path)) or not str(batch_dir).strip()
-                        or not isinstance(result.get("alpha_ids"), list) or not result["alpha_ids"]
-                        or any(not isinstance(value, str) or not value.strip() for value in result["alpha_ids"])
-                        or not isinstance(result.get("candidate_status"), (dict, str))):
+                if (
+                    isinstance(result, dict)
+                    and result.get("field_research_status") == "unresolved"
+                ):
+                    raise ValueError(
+                        f"no field expression completed; see {Path(batch_dir) / 'results.json'}"
+                    )
+                if (
+                    not isinstance(batch_dir, (str, Path))
+                    or not str(batch_dir).strip()
+                    or not isinstance(result.get("alpha_ids"), list)
+                    or not result["alpha_ids"]
+                    or any(
+                        not isinstance(value, str) or not value.strip()
+                        for value in result["alpha_ids"]
+                    )
+                    or not isinstance(result.get("candidate_status"), (dict, str))
+                ):
                     raise ValueError("batch returned an incomplete receipt")
                 receipt = {
-                    "item_index": index, "dataset_id": item["dataset_id"],
-                    "batch_dir": str(batch_dir), "alpha_ids": result["alpha_ids"],
-                    "candidate_status": result["candidate_status"], "completed_at": _now(),
+                    "item_index": index,
+                    "dataset_id": item["dataset_id"],
+                    "batch_dir": str(batch_dir),
+                    "alpha_ids": result["alpha_ids"],
+                    "candidate_status": result["candidate_status"],
+                    "completed_at": _now(),
                 }
                 if result.get("field_research_status"):
                     receipt["field_research_status"] = result["field_research_status"]
@@ -232,10 +314,17 @@ class CampaignRunner:
                     evidence_present = any(
                         p.name.endswith(("_intent.json", "_raw.json"))
                         or p.name in {"simulation_intent.json", "simulation_raw.json"}
-                        for p in batch_path.rglob("*.json"))
-                if isinstance(exc, BatchRecoveryRequired) or evidence_present or resume_batch is not None:
+                        for p in batch_path.rglob("*.json")
+                    )
+                if (
+                    isinstance(exc, BatchRecoveryRequired)
+                    or evidence_present
+                    or resume_batch is not None
+                ):
                     state["status"] = "unresolved"
-                    state["error"] = "active batch requires recovery: " + type(exc).__name__
+                    state["error"] = (
+                        "active batch requires recovery: " + type(exc).__name__
+                    )
                     self.repository.save(state, path)
                     write_progress("当前批次含执行证据，Campaign 已暂停，需先恢复")
                     if execution_context and attempt_limit == 1:
@@ -246,14 +335,22 @@ class CampaignRunner:
                     resume_batch = None
                     self.repository.save(state, path)
                     self.sync_iteration_ledger()
-                    emit_event("regular.batch_failed", {
-                        "campaign_id": campaign_id, "item_index": index,
-                        "dataset_id": item["dataset_id"],
-                        "exception_type": type(exc).__name__,
-                        "batch_ref": str(batch_ref) if batch_ref else None,
-                    })
-                    detail = f" · {str(exc)[:250]}" if isinstance(exc, ResearchError) else ""
-                    write_progress(f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}{detail}")
+                    emit_event(
+                        "regular.batch_failed",
+                        {
+                            "campaign_id": campaign_id,
+                            "item_index": index,
+                            "dataset_id": item["dataset_id"],
+                            "exception_type": type(exc).__name__,
+                            "batch_ref": str(batch_ref) if batch_ref else None,
+                        },
+                    )
+                    detail = (
+                        f" · {str(exc)[:250]}" if isinstance(exc, ResearchError) else ""
+                    )
+                    write_progress(
+                        f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}{detail}"
+                    )
                     # Model failures are not evidence that the next Dataset is bad.
                     # Pause rather than consuming the entire remaining Campaign;
                     # the attempted batch remains charged and its evidence intact.
@@ -261,34 +358,49 @@ class CampaignRunner:
                         state["status"] = "unresolved"
                         state["error"] = str(exc)
                         self.repository.save(state, path)
-                        write_progress("模型调用或预算异常，Campaign 已暂停；请核对模型记录后再继续")
+                        write_progress(
+                            "模型调用或预算异常，Campaign 已暂停；请核对模型记录后再继续"
+                        )
                         break
                     continue
                 state["status"] = "unresolved"
                 state["error"] = str(exc)
-                state.setdefault("failures", []).append({
-                    "item_index": index, "reason": state["error"],
-                    "recorded_at": state["updated_at"]})
+                state.setdefault("failures", []).append(
+                    {
+                        "item_index": index,
+                        "reason": state["error"],
+                        "recorded_at": state["updated_at"],
+                    }
+                )
                 self.repository.save(state, path)
-                emit_event("regular.batch_blocked", {
-                    "campaign_id": campaign_id, "item_index": index,
-                    "dataset_id": item["dataset_id"],
-                    "exception_type": type(exc).__name__,
-                    "batch_ref": str(self.batches.active_batch_path) or None,
-                })
+                emit_event(
+                    "regular.batch_blocked",
+                    {
+                        "campaign_id": campaign_id,
+                        "item_index": index,
+                        "dataset_id": item["dataset_id"],
+                        "exception_type": type(exc).__name__,
+                        "batch_ref": str(self.batches.active_batch_path) or None,
+                    },
+                )
                 raise
             self.campaign.complete(receipt)
             write_progress(f"已完成 {len(state['completed'])}/{attempt_limit} 批")
             self.repository.save(state, path)
             self.sync_iteration_ledger()
-            emit_event("regular.batch_completed", {
-                "campaign_id": campaign_id, "item_index": index,
-                "dataset_id": item["dataset_id"],
-                "batch_ref": str(batch_dir), "alpha_ids": result["alpha_ids"],
-                "candidate_status": result["candidate_status"],
-                "completed_batch_count": len(state["completed"]),
-                "budget_used": state["budget"]["used"]["batches"],
-            })
+            emit_event(
+                "regular.batch_completed",
+                {
+                    "campaign_id": campaign_id,
+                    "item_index": index,
+                    "dataset_id": item["dataset_id"],
+                    "batch_ref": str(batch_dir),
+                    "alpha_ids": result["alpha_ids"],
+                    "candidate_status": result["candidate_status"],
+                    "completed_batch_count": len(state["completed"]),
+                    "budget_used": state["budget"]["used"]["batches"],
+                },
+            )
         else:
             review_ready = self.finish_ready_datasets()
             if review_ready is False:
@@ -297,14 +409,25 @@ class CampaignRunner:
                 state["status"] = "user_stopped"
             elif not state["completed"]:
                 state["status"] = "unresolved"
-            elif (any(review["status"] not in {"complete", "no_selection"}
-                      and (allow_optimization or review["status"] != "optimization_deferred")
-                      for review in state.get("dataset_reviews", {}).values())
-                  or state["budget"]["used"]["batches"] > len(state["completed"])
-                  or any(entry.get("field_research_status") == "partial"
-                         or entry.get("attribution_status") == "unresolved"
-                         for entry in state["completed"])):
+            elif (
+                any(
+                    review["status"] not in {"complete", "no_selection"}
+                    and (
+                        allow_optimization
+                        or review["status"] != "optimization_deferred"
+                    )
+                    for review in state.get("dataset_reviews", {}).values()
+                )
+                or state["budget"]["used"]["batches"] > len(state["completed"])
+                or any(
+                    entry.get("field_research_status") == "partial"
+                    or entry.get("attribution_status") == "unresolved"
+                    for entry in state["completed"]
+                )
+            ):
                 state["status"] = "partial"
             else:
-                state["status"] = "scope_complete" if max_batches is None else "budget_complete"
+                state["status"] = (
+                    "scope_complete" if max_batches is None else "budget_complete"
+                )
                 state.pop("error", None)

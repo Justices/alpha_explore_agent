@@ -966,19 +966,34 @@ class WorkbenchLaunchTests(unittest.TestCase):
             release.wait(5)
             return CompletedProcess(command, 0, '{"campaign_id":"case","status":"budget_complete"}')
 
-        with TemporaryDirectory() as root, \
-                patch.dict(os.environ, {"ZAI_API_KEY": "offline-fixture",
-                                         "MOONSHOT_API_KEY": "offline-fixture"}), \
-                patch.object(subprocess, "run", side_effect=run), \
-                patch.object(http_handler, "monotonic", create=True, return_value=100) as clock:
+        with (
+            TemporaryDirectory() as root,
+            patch.dict(
+                os.environ,
+                {
+                    "ZAI_API_KEY": "offline-fixture",
+                    "MOONSHOT_API_KEY": "offline-fixture",
+                },
+            ),
+            patch.object(subprocess, "run", side_effect=run),
+            patch.object(
+                http_handler, "monotonic", create=True, return_value=100
+            ) as clock,
+        ):
             cfg = Path(root) / "config" / "nastu_quant.json"
             cfg.parent.mkdir(parents=True)
-            cfg.write_text(json.dumps({
-                "model_governance": {
-                    "max_calls": 5, "max_reported_tokens": 1000,
-                    "failover": "manual",
-                },
-            }), encoding="utf-8")
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "model_governance": {
+                            "max_calls": 5,
+                            "max_reported_tokens": 1000,
+                            "failover": "manual",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
             server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
             port = server.server_address[1]
             server.RequestHandlerClass = handler_for(["--state-root", root], port)
@@ -986,36 +1001,65 @@ class WorkbenchLaunchTests(unittest.TestCase):
             thread.start()
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
-            request = {"lead": "glm", "executor": "kimi",
-                       "region": "EUR", "objective": "--example",
-                       "dataset_ids": ["risk60", "model110"], "delay": 1,
-                       "universe": "TOPCS1600", "ppa": True}
+            request = {
+                "lead": "glm",
+                "executor": "kimi",
+                "region": "EUR",
+                "objective": "--example",
+                "dataset_ids": ["risk60", "model110"],
+                "delay": 1,
+                "universe": "TOPCS1600",
+                "ppa": True,
+            }
             body = json.dumps(request)
             saved_id = "a" * 32
-            saved_path = Path(root) / "state/research_v1_1/campaign_runs" / f"{saved_id}.json"
+            saved_path = (
+                Path(root) / "state/research_v1_1/campaign_runs" / f"{saved_id}.json"
+            )
             saved_path.parent.mkdir(parents=True)
-            saved_path.write_text(json.dumps({
-                "campaign_id": saved_id, "status": "user_stopped", "active_item": 0,
-            }), encoding="utf-8")
+            saved_path.write_text(
+                json.dumps(
+                    {
+                        "campaign_id": saved_id,
+                        "status": "user_stopped",
+                        "active_item": 0,
+                    }
+                ),
+                encoding="utf-8",
+            )
             batch = Path(root) / "runs/EUR/D1/TOPCS1600/risk60/batch1"
             batch.mkdir(parents=True)
             (batch / "batch_context.json").write_text(
-                json.dumps({"research_id": f"regular:campaign:{saved_id}"}), encoding="utf-8")
+                json.dumps({"research_id": f"regular:campaign:{saved_id}"}),
+                encoding="utf-8",
+            )
             intent = batch / "simulation_intent.json"
-            intent.write_text('{"status":"SUBMITTING"}', encoding="utf-8")
+            intent.write_text('{"status":"POSTING"}', encoding="utf-8")
             summary = saved_path.with_name(f"{saved_id}_summary.json")
             summary.write_text(json.dumps({"campaign_id": saved_id}), encoding="utf-8")
 
             def post(origin, data=body, *, path="/api/launch", cookie=""):
-                with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
-                    connection.request("POST", path, data, {
-                        "Origin": origin, "Content-Type": "application/json", "Cookie": cookie})
+                with closing(
+                    http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                ) as connection:
+                    connection.request(
+                        "POST",
+                        path,
+                        data,
+                        {
+                            "Origin": origin,
+                            "Content-Type": "application/json",
+                            "Cookie": cookie,
+                        },
+                    )
                     response = connection.getresponse()
                     response.read()
                     return response.status, response.getheader("Set-Cookie")
 
             def status():
-                with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+                with closing(
+                    http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                ) as connection:
                     connection.request("GET", "/api/launch")
                     response = connection.getresponse()
                     self.assertEqual(response.status, 200)
@@ -1024,16 +1068,22 @@ class WorkbenchLaunchTests(unittest.TestCase):
             try:
                 self.assertEqual(post("https://example.com")[0], 403)
                 origin = f"http://127.0.0.1:{port}"
-                credentials = {"username": "offline@example.invalid", "password": "offline-secret"}
+                credentials = {
+                    "username": "offline@example.invalid",
+                    "password": "offline-secret",
+                }
                 self.assertEqual(post(origin)[0], 401)
-                code, header = post(origin, json.dumps(credentials), path="/api/credentials")
+                code, header = post(
+                    origin, json.dumps(credentials), path="/api/credentials"
+                )
                 self.assertEqual(code, 200)
                 self.assertIn("Max-Age=86400", header)
                 self.assertIn("HttpOnly", header)
                 self.assertNotIn(credentials["password"], header)
                 cookie = header.split(";", 1)[0]
-                with closing(http.client.HTTPConnection(
-                        "127.0.0.1", port, timeout=5)) as connection:
+                with closing(
+                    http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                ) as connection:
                     connection.request("GET", "/api/models")
                     response = connection.getresponse()
                     models = json.loads(response.read())
@@ -1041,52 +1091,102 @@ class WorkbenchLaunchTests(unittest.TestCase):
                     self.assertIn("glm", {row["id"] for row in models["entries"]})
                     self.assertFalse(models["provider_invoked"])
                     self.assertNotIn("offline-secret", json.dumps(models))
-                self.assertEqual(post(origin, '{"region":"EUR"}', cookie=cookie)[0], 400)
-                self.assertEqual(post(origin, json.dumps({
-                    key: value for key, value in request.items() if key != "executor"
-                }), cookie=cookie)[0], 400)
-                self.assertEqual(post(origin, json.dumps({
-                    **request, "lead": "unregistered"
-                }), cookie=cookie)[0], 400)
-                self.assertEqual(post(origin, json.dumps({**request, "delay": 0}), cookie=cookie)[0], 400)
+                self.assertEqual(
+                    post(origin, '{"region":"EUR"}', cookie=cookie)[0], 400
+                )
+                self.assertEqual(
+                    post(
+                        origin,
+                        json.dumps(
+                            {
+                                key: value
+                                for key, value in request.items()
+                                if key != "executor"
+                            }
+                        ),
+                        cookie=cookie,
+                    )[0],
+                    400,
+                )
+                self.assertEqual(
+                    post(
+                        origin,
+                        json.dumps({**request, "lead": "unregistered"}),
+                        cookie=cookie,
+                    )[0],
+                    400,
+                )
+                self.assertEqual(
+                    post(origin, json.dumps({**request, "delay": 0}), cookie=cookie)[0],
+                    400,
+                )
                 self.assertEqual(post(origin, cookie=cookie)[0], 202)
                 self.assertTrue(entered.wait(3))
                 running = status()
                 self.assertEqual(running["status"], "running")
-                self.assertIn("正在规划字段诊断", [event["message"] for event in running["events"]])
+                self.assertIn(
+                    "正在规划字段诊断",
+                    [event["message"] for event in running["events"]],
+                )
                 self.assertEqual(post(origin, cookie=cookie)[0], 409)
+
                 def action(name, target, session=cookie, **model_override):
                     payload = {"action": name, "id": target}
                     if name == "resume":
                         payload.update(lead="glm", executor="kimi")
                     payload.update(model_override)
-                    return post(origin, json.dumps(payload),
-                                path="/api/research", cookie=session)[0]
+                    return post(
+                        origin,
+                        json.dumps(payload),
+                        path="/api/research",
+                        cookie=session,
+                    )[0]
 
                 self.assertEqual(action("stop", "stale-launch"), 409)
                 self.assertEqual(action("delete", saved_id), 409)
                 self.assertEqual(action("stop", running["launch_id"]), 202)
-                launch_flag = Path(root) / "state" / f"workbench-{running['launch_id']}.stop"
+                launch_flag = (
+                    Path(root) / "state" / f"workbench-{running['launch_id']}.stop"
+                )
                 self.assertTrue(launch_flag.exists())
                 self.assertFalse((Path(root) / "state/stop.flag").exists())
                 self.assertTrue(status()["stop_requested"])
                 self.assertEqual(len(commands), 1)
                 self.assertEqual(child_credentials, [credentials])
-                metadata = Path(root) / "state/logs/workbench" / f"{running['launch_id']}.launch.json"
+                metadata = (
+                    Path(root)
+                    / "state/logs/workbench"
+                    / f"{running['launch_id']}.launch.json"
+                )
                 recorded = json.loads(metadata.read_text(encoding="utf-8"))
                 self.assertEqual(recorded["args"][0], "run-campaign")
                 self.assertEqual(recorded["models"]["lead"], "glm")
                 self.assertEqual(recorded["models"]["executor"], "kimi")
                 self.assertEqual(len(recorded["models"]["profile_sha256"]), 64)
                 self.assertIn("--region=EUR", recorded["args"])
-                self.assertNotIn(credentials["password"], metadata.read_text(encoding="utf-8"))
-                self.assertEqual(commands[0][4:], [
-                    "--state-root", root, "--lead", "glm", "--executor", "kimi",
-                    "run-campaign", "--region=EUR",
-                    "--objective=--example",
-                    "--delay=1", "--universe=TOPCS1600",
-                    "--dataset=risk60", "--dataset=model110", "--ppa",
-                    "--brain-credentials-stdin"])
+                self.assertNotIn(
+                    credentials["password"], metadata.read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    commands[0][4:],
+                    [
+                        "--state-root",
+                        root,
+                        "--lead",
+                        "glm",
+                        "--executor",
+                        "kimi",
+                        "run-campaign",
+                        "--region=EUR",
+                        "--objective=--example",
+                        "--delay=1",
+                        "--universe=TOPCS1600",
+                        "--dataset=risk60",
+                        "--dataset=model110",
+                        "--ppa",
+                        "--brain-credentials-stdin",
+                    ],
+                )
             finally:
                 release.set()
             deadline = time.monotonic() + 3
@@ -1096,31 +1196,50 @@ class WorkbenchLaunchTests(unittest.TestCase):
             self.assertEqual(report["status"], "exited")
             self.assertEqual(report["campaign_status"], "budget_complete")
             self.assertEqual(report["campaign_id"], "case")
-            self.assertIn("正在规划字段诊断", [event["message"] for event in report["events"]])
+            self.assertIn(
+                "正在规划字段诊断", [event["message"] for event in report["events"]]
+            )
             self.assertNotIn(credentials["password"], json.dumps(report))
             self.assertNotIn("password", report)
-            manifest_path = Path(root) / "state/logs/workbench" / f"{report['launch_id']}.launch.json"
+            manifest_path = (
+                Path(root)
+                / "state/logs/workbench"
+                / f"{report['launch_id']}.launch.json"
+            )
             persisted = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(persisted["status"], "exited")
             self.assertEqual(persisted["campaign_status"], "budget_complete")
-            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+            with closing(
+                http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            ) as connection:
                 connection.request("GET", "/api/launches")
                 response = connection.getresponse()
                 history = json.loads(response.read())
                 self.assertEqual(response.status, 200)
-                self.assertIn(report["launch_id"], {item["launch_id"] for item in history["items"]})
+                self.assertIn(
+                    report["launch_id"],
+                    {item["launch_id"] for item in history["items"]},
+                )
             self.assertFalse(launch_flag.exists())
             entered.clear()
             self.assertEqual(action("resume", saved_id, ""), 401)
             pinned = Path(root) / "state/logs/workbench" / f"{saved_id}.models.json"
-            pinned.write_text(json.dumps({
-                "campaign_id": saved_id, **recorded["models"]}), encoding="utf-8")
+            pinned.write_text(
+                json.dumps({"campaign_id": saved_id, **recorded["models"]}),
+                encoding="utf-8",
+            )
             self.assertEqual(action("resume", saved_id, lead="kimi"), 400)
             self.assertEqual(len(commands), 1)
             self.assertEqual(action("resume", saved_id), 202)
             self.assertTrue(entered.wait(3))
-            self.assertEqual(commands[-1][10:], [
-                "run-campaign", f"--resume-campaign={saved_id}", "--brain-credentials-stdin"])
+            self.assertEqual(
+                commands[-1][10:],
+                [
+                    "run-campaign",
+                    f"--resume-campaign={saved_id}",
+                    "--brain-credentials-stdin",
+                ],
+            )
             deadline = time.monotonic() + 3
             while status()["status"] == "running" and time.monotonic() < deadline:
                 time.sleep(0.01)

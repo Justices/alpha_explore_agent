@@ -133,7 +133,12 @@ class FieldGroupRecovery:
                         {"batch_dir": str(child), "reason": "group not submitted"}
                     )
                 continue
-            if intent.get("status") not in {"SUBMITTING", "READ_BACK"}:
+            if intent.get("status") not in {
+                "POSTING",
+                "OUTCOME_UNKNOWN",
+                "RESPONSE_RECEIVED",
+                "READ_BACK",
+            }:
                 raise BatchRecoveryRequired("unrecognized field group intent")
             completed_by_group[entry["group"]] = self._qualify_child(entry, child)
         # A possibly submitted group must settle before a new POST.
