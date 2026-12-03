@@ -98,7 +98,7 @@ class P0PreflightTests(unittest.TestCase):
         for arguments in commands:
             with self.subTest(arguments=arguments):
                 with patch.object(entry, "Gateway") as gateway, patch.object(
-                    entry, "build_model_client",
+                    entry, "build_model_runtime",
                     side_effect=AssertionError("model should not be created")
                 ), patch.object(
                     entry, "dispatch_research", return_value={"status": "planned"}
@@ -132,7 +132,7 @@ class P0PreflightTests(unittest.TestCase):
             "MOONSHOT_API_KEY": "offline-model-secret",
             "BRAIN_CREDENTIALS_FILE": str(credentials),
         }), patch.object(entry, "Gateway") as gateway, patch.object(
-            entry, "build_model_client",
+            entry, "build_model_runtime",
             side_effect=AssertionError("no provider invocation allowed"),
         ), redirect_stdout(output):
             code = entry.main([

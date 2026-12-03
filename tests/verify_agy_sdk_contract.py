@@ -1,8 +1,8 @@
 """Contract-only SDK smoke test: no Agent startup, credentials, or model API calls."""
-from alpha_research.integrations.model.providers.antigravity import AntigravityModelClient
+from alpha_research.integrations.model.providers.antigravity import AntigravityModelProvider
 from google.antigravity import types
 
-client = AntigravityModelClient({
+client = AntigravityModelProvider({
     "provider": "antigravity_sdk",
     "api_key_env": "GEMINI_API_KEY",
     "timeout_seconds": 90,

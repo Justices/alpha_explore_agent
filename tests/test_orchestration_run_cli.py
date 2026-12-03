@@ -24,7 +24,7 @@ class PreparedMockCliTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("external Gateway is forbidden")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("provider model is forbidden")),
               patch("alpha_research.orchestration.execution.dispatch.dispatch",
                     side_effect=AssertionError("domain dispatch is forbidden")),

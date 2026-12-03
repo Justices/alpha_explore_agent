@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest
 """Offline tests for canonical model prompts and fail-closed routing input."""
 import copy
 import json
@@ -5,11 +6,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from alpha_research.integrations.model.providers.antigravity import AntigravityModelClient
+from alpha_research.integrations.model.providers.antigravity import AntigravityModelProvider
 from alpha_research.agents.configuration import (
     AgentConfigError, RoleRoutingConfig, backend_kind,
 )
-from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.application.model_factory import build_model_provider
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
 from alpha_research.integrations.model.prompts import instruction_for
@@ -68,27 +69,27 @@ class PromptBoundaryTests(unittest.TestCase):
                     choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(
                         content='{"ok":true}'))])
 
-        client = ConfiguredModelClient(
+        client = build_model_provider(
             {"provider": "openai_sdk",
              "base_url": "https://api.example.invalid/v1",
              "model": "offline-model", "api_key_env": "OFFLINE_KEY"},
             sdk_factory=lambda **kw: SDK(),
             environ={"OFFLINE_KEY": "fixture"},
         )
-        self.assertEqual(client.complete_json("plan_experiments", {"round": 1}),
+        self.assertEqual((_provider_response := client.complete(ProviderRequest.create("plan_experiments", {"round": 1}))).decision,
                          {"ok": True})
         self.assertEqual(
             json.loads(requests[0]["messages"][0]["content"])["instruction"],
             instruction_for("plan_experiments"))
 
     def test_agy_transport_uses_same_task_rules_without_real_sdk(self):
-        client = AntigravityModelClient(
+        client = AntigravityModelProvider(
             {"provider": "antigravity_sdk", "api_key_env": "AGY_TEST_KEY"},
             environ={"AGY_TEST_KEY": "offline-fixture"},
         )
         with patch.object(client, "_run", new_callable=AsyncMock) as run:
             run.return_value = '{"ok": true}'
-            self.assertEqual(client.complete_json("attribute_results", {"test": True}),
+            self.assertEqual((_provider_response := client.complete(ProviderRequest.create("attribute_results", {"test": True}))).decision,
                              {"ok": True})
             sent = json.loads(run.call_args.args[0])
         self.assertEqual(sent["instruction"],

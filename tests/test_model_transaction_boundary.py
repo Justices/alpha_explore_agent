@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Offline fault-injection tests for ledger/journal cross-file crash gaps.
 
 None of the fixtures can access a network, a BRAIN gateway or a real model.
@@ -20,17 +21,14 @@ POLICY = {"max_calls": 5, "max_reported_tokens": 1000, "failover": "manual"}
 
 class FakeModel:
     config = {"provider": "mock"}
-    last_usage = {"input_tokens": 4, "output_tokens": 3}
-    last_model = "offline-fixture"
-    last_response_text = None
-    last_thread_id = None
 
     def __init__(self):
         self.calls = 0
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
-        return {"accepted": True, "task": task, "step": context["step"]}
+        return ProviderResponse.create({"accepted": True, "task": task, "step": context["step"]}, usage={"input_tokens": 4, "output_tokens": 3}, model="offline-fixture")
 
 
 class ModelTransactionBoundaryTests(unittest.TestCase):

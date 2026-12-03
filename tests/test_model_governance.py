@@ -16,7 +16,7 @@ from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, select_registered_backends,
 )
 from alpha_research.agents.recorder import DecisionRecorder
-from alpha_research.application.model_factory import build_model_client
+from alpha_research.application.model_factory import build_model_runtime
 from alpha_research.cli import main as research_main
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -201,7 +201,7 @@ class ModelLedgerTests(unittest.TestCase):
     def test_recorder_counts_calls_before_model_execution(self):
         with tempfile.TemporaryDirectory() as folder:
             recorder = DecisionRecorder(
-                build_model_client(_model_config()),
+                build_model_runtime(_model_config()),
                 Path(folder), governance=POLICY,
             )
             recorder.begin_session(research_id="R1")
@@ -216,7 +216,7 @@ class ModelLedgerTests(unittest.TestCase):
     def test_recorder_counts_error_as_attempt_not_retry(self):
         with tempfile.TemporaryDirectory() as folder:
             recorder = DecisionRecorder(
-                build_model_client(_model_config()),
+                build_model_runtime(_model_config()),
                 Path(folder), governance=POLICY,
             )
             recorder.begin_session(research_id="R1")
@@ -232,13 +232,13 @@ class ModelLedgerTests(unittest.TestCase):
             policy = dict(POLICY, max_calls=1)
             batch = Path(folder) / "batch"
             first = DecisionRecorder(
-                build_model_client(_model_config()), Path(folder), governance=policy,
+                build_model_runtime(_model_config()), Path(folder), governance=policy,
             )
             first.begin_session(research_id="R1")
             first.bind_batch(batch)
             result = first.complete_json("plan_experiments", {"step": 1})
             second = DecisionRecorder(
-                build_model_client(_model_config()), Path(folder), governance=policy,
+                build_model_runtime(_model_config()), Path(folder), governance=policy,
             )
             second.begin_session(research_id="R1")
             second.bind_batch(batch)

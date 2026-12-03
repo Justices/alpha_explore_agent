@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Replaceable JSON decision service for the research agent.
 
 The agent depends only on ``complete_json(task, context)``.
@@ -107,8 +108,8 @@ class DecisionRecorder:
         return self.state_root / "logs" / "model_research" / (digest + ".invoke.lock")
 
     @staticmethod
-    def _usage(model):
-        usage = getattr(model, "last_usage", None)
+    def _usage(receipt):
+        usage = receipt.usage if isinstance(receipt, ProviderReceipt) else None
         if not isinstance(usage, dict):
             return None, None
         prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
@@ -146,13 +147,9 @@ class DecisionRecorder:
             selected_role = binding.role
             selected_backend = binding.backend_name
         else:
-            config_for = getattr(self.model, "config_for", None)
-            config = (config_for(task) if callable(config_for)
-                      else getattr(self.model, "config", {})) or {}
-            role_for = getattr(self.model, "role_for", None)
-            selected_role = role_for(task) if callable(role_for) else None
-            backend_name_for = getattr(self.model, "backend_name_for", None)
-            selected_backend = backend_name_for(task) if callable(backend_name_for) else None
+            config = self.model.config
+            selected_role = None
+            selected_backend = None
         route_sha = None
         if selected_role is not None:
             identity = {
@@ -295,6 +292,7 @@ class DecisionRecorder:
         started = time.perf_counter()
         response_payload = None
         error = None
+        receipt = None
         task_label = task if task in TASK_INSTRUCTIONS else "research"
         write_progress(f"正在请求模型决策 · {task_label}")
         try:
@@ -306,22 +304,26 @@ class DecisionRecorder:
                              f"{self.research_id}:role:{selected_role}")
                 thread_key = hashlib.sha256(namespace.encode("utf-8")).hexdigest()
                 thread_path = self.state_root / "codex_threads" / thread_key / "thread.json"
-                result = self.model.complete_json(task, context, thread_path=thread_path)
+                provider_response = self.model.complete(ProviderRequest.create(task, context, thread_path=thread_path))
             else:
                 # Explicit Codex session=ephemeral does not create a thread.
-                result = self.model.complete_json(task, context)
-            if not isinstance(result, dict):
-                raise ModelError("model decision must be a JSON object")
-            token_in, token_out = self._usage(self.model)
+                provider_response = self.model.complete(ProviderRequest.create(task, context))
+            if not isinstance(provider_response, ProviderResponse):
+                raise ModelError("provider returned no invocation response")
+            receipt = provider_response.receipt
+            result = provider_response.decision
+            token_in, token_out = self._usage(receipt)
             response_payload = {"status": "ok", "result": result,
                                 "token_in": token_in, "token_out": token_out}
             return_value = result
         except Exception as exc:
-            token_in, token_out = self._usage(self.model)
+            if isinstance(exc, ModelError) and isinstance(exc.receipt, ProviderReceipt):
+                receipt = exc.receipt
+            token_in, token_out = self._usage(receipt)
             response_payload = {"status": "error", "error_type": type(exc).__name__,
                                 "error": str(exc), "token_in": token_in,
                                 "token_out": token_out}
-            service_text = getattr(self.model, "last_response_text", None)
+            service_text = receipt.response_text if receipt is not None else None
             if isinstance(service_text, str):
                 response_payload["service_text"] = service_text[:10000]
             error = exc
@@ -331,8 +333,8 @@ class DecisionRecorder:
             record, response_payload, paths,
             batch_dir=self.batch_dir, session_id=self.session_id,
             token_in=token_in, token_out=token_out, latency_ms=latency_ms,
-            actual_model=getattr(self.model, "last_model", None),
-            thread_id=getattr(self.model, "last_thread_id", None))
+            actual_model=receipt.model if receipt is not None else None,
+            thread_id=receipt.thread_id if receipt is not None else None)
         if self.budget is not None:
             self.budget.settle(
                 self.research_id, call_id, success=(error is None),

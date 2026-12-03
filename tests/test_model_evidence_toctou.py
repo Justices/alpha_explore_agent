@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Deterministic offline swap races at the check/open boundary.
 
 POSIX must bind each evidence read to a no-follow descriptor walk.
@@ -21,17 +22,14 @@ from alpha_research.integrations.model import replay as model_replay
 
 class OfflineBackend:
     config = {"provider": "mock"}
-    last_usage = {"input_tokens": 2, "output_tokens": 1}
-    last_model = "fixture"
-    last_thread_id = None
-    last_response_text = None
 
     def __init__(self):
         self.calls = 0
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
-        return {"task": task, "value": context["value"]}
+        return ProviderResponse.create({"task": task, "value": context["value"]}, usage={"input_tokens": 2, "output_tokens": 1}, model="fixture")
 
 
 class EvidenceSwapTests(unittest.TestCase):

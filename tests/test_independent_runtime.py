@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
 from alpha_research.qualification.service import CandidateQualificationService
 """Offline checks for the agent's own BRAIN runtime."""
@@ -1192,8 +1193,10 @@ class TestIndependentRuntime(unittest.TestCase):
             "attribute_results": {"summary": "measured result"},
         }
         class Model:
-            def complete_json(self, task, context):
-                return deepcopy(decisions[task])
+            config = {}
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
+                return ProviderResponse.create(deepcopy(decisions[task]))
         stop_flag = Path(self.tmp.name) / "state" / "stop.flag"
         agent = build_regular_batch_runner(gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag)
         admission = runtime._admission
@@ -1252,8 +1255,10 @@ class TestIndependentRuntime(unittest.TestCase):
             "attribute_results": {"summary": "measured result"},
         }
         class Model:
-            def complete_json(self, task, context):
-                return deepcopy(decisions[task])
+            config = {}
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
+                return ProviderResponse.create(deepcopy(decisions[task]))
         agent = build_regular_batch_runner(gateway, Model(), cfg, Path(self.tmp.name) / "runs")
         first = agent.execute("forecast future returns", dataset_id="analyst69")
         self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")

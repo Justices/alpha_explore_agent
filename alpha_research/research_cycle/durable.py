@@ -1,3 +1,5 @@
+from dataclasses import asdict
+from alpha_research.agents.model_contracts import ProviderResponse, ProviderReceipt
 """Durable, bounded OFFLINE research orchestration; deliberately no live BRAIN client.
 
 Journaled task model:
@@ -57,12 +59,8 @@ class _RoundModel:
     def __init__(self, runner, state, index):
         self.runner, self.state, self.index = runner, state, index
 
-    def begin_session(self, *, research_id):
-        begin = getattr(self.runner.model, "begin_session", None)
-        if callable(begin):
-            begin(research_id=research_id)
-
-    def complete_json(self, task, context):
+    def complete(self, invocation):
+        task, context = invocation.task, invocation.context
         if not isinstance(context, dict):
             raise ResearchContractError("model context must be an object")
         round_record = self.state["rounds"][self.index]
@@ -72,16 +70,18 @@ class _RoundModel:
         if cached is not None:
             if cached["context_sha256"] != digest:
                 raise ResearchContractError("model checkpoint context mismatch")
-            return copy.deepcopy(cached["response"])
-        result = self.runner.model.complete_json(task, context)
+            return ProviderResponse.create(cached["response"], receipt=ProviderReceipt(**cached["receipt"]))
+        response = self.runner.model.complete(invocation)
+        result = response.decision
         if not isinstance(result, dict):
             raise ResearchContractError("model checkpoint requires a JSON object")
         fingerprint(result)
         round_record["model_calls"][key] = {
             "context_sha256": digest, "response": copy.deepcopy(result),
+            "receipt": asdict(response.receipt),
         }
         self.runner._save(self.state)
-        return copy.deepcopy(result)
+        return response
 
 
 class _JournaledSimulationGateway:

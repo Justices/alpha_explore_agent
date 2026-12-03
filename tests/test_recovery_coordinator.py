@@ -218,6 +218,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             })
             atomic_write_json(batch / "simulation_intent.json", {"status": "SUBMITTING"})
             agent.recorder.batch_dir = batch
+            agent.active_batch_path = batch
             raise ResearchError("platform result unknown")
         agent.execute.side_effect = fail_after_post
         with patch("alpha_research.workflows.regular.workflow.discover_regular_scope",
@@ -476,7 +477,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             "dataset_ids": ["analyst69"], "category": None, "delay": 1,
             "universe": "TOP3000", "max_batches": 1, "ppa_profile": False,
         }
-        campaign_id = _key(request)
+        campaign_id = _key({**request, "batch_budget": "per_dataset"})
         runs_root = self.root / "runs"
         batch = (runs_root / "GLB" / "D1" / "TOP3000" / "analyst69" / "batch-regular")
         batch.mkdir(parents=True)

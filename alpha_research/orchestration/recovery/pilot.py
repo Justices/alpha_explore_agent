@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 from alpha_research.agents.recorder import DecisionRecorder
-from alpha_research.application.model_factory import build_model_client
+from alpha_research.application.model_factory import build_model_runtime
 from alpha_research.integrations.model.evidence import check_trusted_path
 from alpha_research.orchestration.engine import MainOrchestrator, pool_snapshot
 from alpha_research.orchestration.recovery import RecoveryCoordinator, RecoveryError
@@ -47,7 +47,7 @@ class SavedPilotEvidence:
         self.research_id = (task.get("research_identity") or {}).get("research_id")
         self.call_id = call_id
         self.recorder = DecisionRecorder(
-            build_model_client(config["model"]), root / "state",
+            build_model_runtime(config["model"]), root / "state",
             governance=config["model_governance"])
         self.decisions = SavedPilotDecisions(self.recorder, self.research_id, call_id)
         self.dataset_reviews = DatasetReviewService(

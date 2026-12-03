@@ -7,8 +7,7 @@ Usage:
 import argparse
 import json
 from pathlib import Path
-from alpha_research.application.model_factory import build_model_client
-from alpha_research.agents.recorder import DecisionRecorder
+from alpha_research.application.model_factory import build_model_runtime
 from alpha_research.state.paths import default_state_root
 from alpha_research.state.store import atomic_write_json
 import hashlib
@@ -40,7 +39,7 @@ def main(argv=None):
             for v in backends.values()):
         p.error("offline cycle permits only mock model providers")
     fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
-    model = DecisionRecorder(build_model_client(model_cfg), args.state_root)
+    model = build_model_runtime(model_cfg)
     gateway = OfflineSimulationGateway(fixtures)
     if args.durable:
         report = DurableOfflineResearchRunner(

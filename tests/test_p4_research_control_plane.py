@@ -274,7 +274,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("BRAIN connection forbidden")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("paid model forbidden")),
               redirect_stdout(out), redirect_stderr(err)):
             result = main(prefix + [
@@ -287,7 +287,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("BRAIN connection forbidden")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("paid model forbidden")),
               redirect_stdout(out), redirect_stderr(err)):
             result = main(prefix + ["orchestration-research-status", task_id])

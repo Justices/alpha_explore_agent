@@ -4,16 +4,18 @@ The SDK is optional (pip install google-antigravity). This adapter does NOT
 expose tools, MCP servers, filesystem mutation or BRAIN operations.
 The research gateway separately owns all non-idempotent simulation intents.
 """
+from copy import deepcopy
 import asyncio
 import json
 import os
 
 from alpha_research.integrations.model.prompts import instruction_for
-from alpha_research.integrations.model.metadata import InvocationMetadata
+from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
+from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 
 
-class AntigravityAdapterError(RuntimeError):
+class AntigravityAdapterError(ModelError):
     pass
 
 
@@ -29,12 +31,11 @@ def decode_json_object(message: str) -> dict:
         raise AntigravityAdapterError("AGY response must be a JSON object")
     return result
 
-class AntigravityModelClient(InvocationMetadata):
+class AntigravityModelProvider:
     def __init__(self, config, environ=None, agent_factory=None):
-        self.config = dict(config)
-        self.environ = os.environ if environ is None else environ
+        self.config = deepcopy(config)
+        self.environ = dict(os.environ if environ is None else environ)
         self.agent_factory = agent_factory
-        self._init_invocation_metadata()
 
     def build_local_config(self, secret):
         """Construct read-only SDK configuration without starting an Agent."""
@@ -80,9 +81,8 @@ class AntigravityModelClient(InvocationMetadata):
                 return await response.text()
         return await asyncio.wait_for(interact(), timeout=timeout)
 
-    def complete_json(self, task, context, *, thread_path=None):
-        # Credential and option failures must not retain an older response.
-        self._reset_invocation_metadata()
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         if thread_path is not None:
             raise AntigravityAdapterError("AGY SDK does not accept Codex thread bindings")
         key_name = self.config.get("api_key_env")
@@ -98,10 +98,13 @@ class AntigravityModelClient(InvocationMetadata):
             "task": task, "context": context,
             "instruction": instruction_for(task, forbid_tools=True),
         }, ensure_ascii=False, allow_nan=False)
-        self.last_model = self.config.get("model")
         try:
             message = asyncio.run(self._run(prompt, timeout, secret))
-            self.last_response_text = message
-            return decode_json_object(message)
+            receipt = ProviderReceipt.capture(response_text=message)
+            try:
+                decision = decode_json_object(message)
+            except AntigravityAdapterError as exc:
+                raise AntigravityAdapterError(str(exc), receipt=receipt) from exc
+            return ProviderResponse.create(decision, receipt=receipt)
         except (TimeoutError, asyncio.TimeoutError) as exc:
             raise AntigravityAdapterError("AGY SDK request timed out") from exc

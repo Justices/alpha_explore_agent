@@ -264,7 +264,7 @@ class TestLocalRegularPilot(unittest.TestCase):
     def test_cli_denies_without_explicit_both_flags_before_any_live_io(self):
         from alpha_research.cli import main
         with patch("alpha_research.cli.Gateway") as real_gateway, patch(
-                "alpha_research.cli.build_model_client") as real_model:
+                "alpha_research.cli.build_model_runtime") as real_model:
             result = main([
                 "--state-root", str(self.root),
                 "orchestration-local-pilot-regular", self.task["task_id"]])
@@ -280,7 +280,7 @@ class TestLocalRegularPilot(unittest.TestCase):
             task = self.runner.execute(self.task["task_id"])
         self.assertEqual(task["status"], "BLOCKED")
         with (patch("alpha_research.cli.Gateway") as gateway,
-              patch("alpha_research.cli.build_model_client") as model):
+              patch("alpha_research.cli.build_model_runtime") as model):
             self.assertEqual(main([
                 "--state-root", str(self.root), "recover-task", "--workflow", "regular",
                 self.task["task_id"],

@@ -28,7 +28,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("release cannot connect to BRAIN")),
-              patch("alpha_research.application.model_factory.build_model_client",
+              patch("alpha_research.application.model_factory.build_model_runtime",
                     side_effect=AssertionError("release cannot call paid models"))):
             report = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
@@ -61,7 +61,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("recovery inspection cannot contact BRAIN")),
-              patch("alpha_research.application.model_factory.build_model_client",
+              patch("alpha_research.application.model_factory.build_model_runtime",
                     side_effect=AssertionError("recovery inspection cannot call a model"))):
             report = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,
@@ -128,7 +128,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         before = sorted(str(p) for p in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("audit must not open BRAIN")),
-              patch("alpha_research.application.model_factory.build_model_client",
+              patch("alpha_research.application.model_factory.build_model_runtime",
                     side_effect=AssertionError("audit must not invoke model"))):
             result = inspect_production_release_gate(
                 self.runner, self.super["task_id"], {}, _POLICY,

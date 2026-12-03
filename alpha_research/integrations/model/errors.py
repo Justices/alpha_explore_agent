@@ -2,4 +2,6 @@
 
 
 class ModelError(RuntimeError):
-    pass
+    def __init__(self, message, *, receipt=None):
+        super().__init__(message)
+        self.receipt = receipt

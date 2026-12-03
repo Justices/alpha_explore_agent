@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from alpha_research.agents.configuration import RoleRoutingConfig
 from alpha_research.agents.recorder import DecisionRecorder
-from alpha_research.application.model_factory import build_model_client
+from alpha_research.application.model_factory import build_model_runtime
 
 
 class ModelProbeError(ValueError):
@@ -40,7 +40,7 @@ def prepare_probe(model_config, *, role):
 
 
 def run_model_probe(model_config, state_root, *, role, allow_model_call=False,
-                    model_factory=build_model_client):
+                    model_factory=build_model_runtime):
     """Attempt exactly one model JSON task, without any BRAIN gateway.
 
     No retries, no automatic failover, no exposure of credentials or the raw

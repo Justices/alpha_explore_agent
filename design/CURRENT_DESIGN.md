@@ -819,3 +819,5 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 Agent/Session、模型调用旁路元数据、共享模拟协调与 Intent 聚合、账号 Runtime 组合、统一 Supervisor/Workbench、资格依赖装配及其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
 
 本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。
+
+第五组完成模型 Provider 边界：RoleRouter 仅接受组合根注入的 Provider 工厂；CLI/OpenAI/Antigravity/Mock 各自拥有传输实现，每次调用返回不可变 ProviderRequest/ProviderResponse/ProviderReceipt，错误携带本次回执，删除 ConfiguredModelClient 与 InvocationMetadata。实际模型不可读时保持未知；角色与 backend 快照通过 JSON 值隔离。既有调用者和并发/账本夹具静态迁移，1252 个测试用例与 84 个 CLI 声明数量不变，未执行测试。ModelInvocationService/ResearchReasoner 的身份生命周期仍在下一组迁移中。

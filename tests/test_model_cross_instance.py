@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Cross-recorder and cross-process model-call exclusivity tests.
 
 Every backend is an in-memory offline fixture. No BRAIN or remote provider
@@ -29,12 +30,9 @@ class LocalModel:
         self.entered = entered
         self.release = release
         self.abort = abort
-        self.last_usage = {"input_tokens": 2, "output_tokens": 1}
-        self.last_model = "offline-fixture"
-        self.last_thread_id = None
-        self.last_response_text = None
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
         if self.entered is not None:
             self.entered.set()
@@ -42,7 +40,7 @@ class LocalModel:
             raise AssertionError("test model was not released")
         if self.abort:
             raise KeyboardInterrupt("synthetic process termination")
-        return {"task": task, "seq": context["seq"]}
+        return ProviderResponse.create({"task": task, "seq": context["seq"]}, usage={"input_tokens": 2, "output_tokens": 1}, model="offline-fixture")
 
 
 def recorder(root, research_id, batch, model):
@@ -115,9 +113,10 @@ class CrossInstanceModelTests(unittest.TestCase):
         barrier = threading.Barrier(2, timeout=8)
 
         class ParallelModel(LocalModel):
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 barrier.wait()
-                return super().complete_json(task, context, thread_path=thread_path)
+                return super().complete(invocation)
 
         a = recorder(self.root, "RA", self.root / "batch-a", ParallelModel())
         b = recorder(self.root, "RB", self.root / "batch-b", ParallelModel())

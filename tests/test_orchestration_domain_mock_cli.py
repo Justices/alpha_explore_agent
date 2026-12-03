@@ -24,7 +24,7 @@ class DomainMockCliTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("real gateway forbidden")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("real model forbidden")),
               redirect_stdout(out), redirect_stderr(err)):
             code = main(self.prefix + command)

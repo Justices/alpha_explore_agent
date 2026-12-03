@@ -1,3 +1,5 @@
+from alpha_research.integrations.model.errors import ModelError
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Offline concurrency contract for shared Agent runtimes and audit records."""
 import json
 import tempfile
@@ -8,11 +10,11 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from alpha_research.agents.router import RoleRoutedModelClient
+from alpha_research.agents.router import RoleRouter
 from alpha_research.integrations.model.providers.antigravity import (
-    AntigravityAdapterError, AntigravityModelClient,
+    AntigravityAdapterError, AntigravityModelProvider,
 )
-from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.application.model_factory import build_model_provider
 from alpha_research.agents.recorder import DecisionRecorder
 
 
@@ -32,47 +34,40 @@ def role_config(*, shared=False):
 
 
 class MetadataBackend:
+    config = {}
     def __init__(self, config):
         self.config = config
-        self.last_usage = None
-        self.last_model = None
-        self.last_response_text = None
-        self.last_thread_id = None
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         marker = context["marker"]
-        self.last_usage = {"input_tokens": marker, "output_tokens": marker + 1}
-        self.last_model = "model-" + str(marker)
-        self.last_response_text = "response-" + str(marker)
-        self.last_thread_id = "thread-" + str(marker)
         if context.get("fail"):
-            raise RuntimeError("synthetic provider error")
-        return {"marker": marker}
+            raise ModelError("synthetic provider error", receipt=ProviderReceipt.capture(usage={"input_tokens": marker, "output_tokens": marker + 1}, model="model-" + str(marker), response_text="response-" + str(marker), thread_id="thread-" + str(marker)))
+        return ProviderResponse.create({"marker": marker}, usage={"input_tokens": marker, "output_tokens": marker + 1}, model="model-" + str(marker), response_text="response-" + str(marker), thread_id="thread-" + str(marker))
 
 
-def reported(router):
-    return (router.last_usage, router.last_model,
-            router.last_response_text, router.last_thread_id)
+def reported(receipt):
+    return (receipt.usage, receipt.model, receipt.response_text, receipt.thread_id)
 
 
 class AgentRuntimeConcurrencyTests(unittest.TestCase):
     def test_interleaved_different_backend_calls_preserve_thread_local_receipts(self):
-        router = RoleRoutedModelClient(
+        router = RoleRouter(
             role_config(), backend_factory=MetadataBackend)
         first_returned = threading.Event()
         second_returned = threading.Event()
 
         def first():
-            result = router.complete_json("first", {"marker": 1})
+            result = (_provider_response := router.complete(ProviderRequest.create("first", {"marker": 1}))).decision
             first_returned.set()
             self.assertTrue(second_returned.wait(5))
-            return result, reported(router)
+            return result, reported(_provider_response.receipt)
 
         def second():
             self.assertTrue(first_returned.wait(5))
-            result = router.complete_json("second", {"marker": 2})
+            result = (_provider_response := router.complete(ProviderRequest.create("second", {"marker": 2}))).decision
             second_returned.set()
-            return result, reported(router)
+            return result, reported(_provider_response.receipt)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             f1 = pool.submit(first)
@@ -86,7 +81,7 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         self.assertEqual(b[1], (
             {"input_tokens": 2, "output_tokens": 3},
             "model-2", "response-2", "thread-2"))
-        self.assertIsNone(router.last_model)  # main thread never called it
+        self.assertFalse(hasattr(router, "last_model"))
 
     def test_same_backend_is_serialized_across_threads(self):
         entered = threading.Event()
@@ -96,7 +91,8 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         activity_lock = threading.Lock()
 
         class BlockingBackend(MetadataBackend):
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 with activity_lock:
                     active[0] += 1
                     active[1] = max(active)
@@ -106,20 +102,20 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
                     if context["marker"] == 1:
                         if not release.wait(5):
                             raise RuntimeError("fixture timed out")
-                    return super().complete_json(task, context, thread_path=thread_path)
+                    return super().complete(invocation)
                 finally:
                     with activity_lock:
                         active[0] -= 1
 
-        router = RoleRoutedModelClient(
+        router = RoleRouter(
             role_config(shared=True), backend_factory=BlockingBackend)
 
         def second():
             second_started.set()
-            return router.complete_json("second", {"marker": 2})
+            return (_provider_response := router.complete(ProviderRequest.create("second", {"marker": 2}))).decision
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            a = pool.submit(router.complete_json, "first", {"marker": 1})
+            a = pool.submit(router.complete, ProviderRequest.create("first", {"marker": 1}))
             try:
                 self.assertTrue(entered.wait(5))
                 b = pool.submit(second)
@@ -128,7 +124,7 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
                 self.assertEqual(active, [1, 1])
             finally:
                 release.set()
-            self.assertEqual(a.result(timeout=10), {"marker": 1})
+            self.assertEqual(a.result(timeout=10).decision, {"marker": 1})
             self.assertEqual(b.result(timeout=10), {"marker": 2})
         self.assertEqual(active, [0, 1])
         self.assertEqual(len(router.instances), 1)
@@ -137,18 +133,18 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         inside = threading.Barrier(2, timeout=8)
 
         class ParallelBackend(MetadataBackend):
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 inside.wait()  # globally serializing all backends would time out
-                return super().complete_json(task, context,
-                                             thread_path=thread_path)
+                return super().complete(invocation)
 
-        router = RoleRoutedModelClient(
+        router = RoleRouter(
             role_config(), backend_factory=ParallelBackend)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            first = pool.submit(router.complete_json, "first", {"marker": 1})
-            second = pool.submit(router.complete_json, "second", {"marker": 2})
-            self.assertEqual(first.result(timeout=12), {"marker": 1})
-            self.assertEqual(second.result(timeout=12), {"marker": 2})
+            first = pool.submit(router.complete, ProviderRequest.create("first", {"marker": 1}))
+            second = pool.submit(router.complete, ProviderRequest.create("second", {"marker": 2}))
+            self.assertEqual(first.result(timeout=12).decision, {"marker": 1})
+            self.assertEqual(second.result(timeout=12).decision, {"marker": 2})
 
     def test_backend_factory_runs_once_under_contention(self):
         construct_count = []
@@ -161,13 +157,13 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
             time.sleep(0.025)
             return MetadataBackend(cfg)
 
-        router = RoleRoutedModelClient(
+        router = RoleRouter(
             role_config(shared=True), backend_factory=make_backend)
 
         def call(marker):
             simultaneous.wait()
-            result = router.complete_json("first", {"marker": marker})
-            return result, router.last_model
+            result = (_provider_response := router.complete(ProviderRequest.create("first", {"marker": marker}))).decision
+            return result, _provider_response.receipt.model
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [pool.submit(call, i) for i in range(1, 5)]
@@ -180,23 +176,23 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
             ["model-1", "model-2", "model-3", "model-4"])
 
     def test_failure_metadata_does_not_inherit_other_call_response(self):
-        router = RoleRoutedModelClient(
+        router = RoleRouter(
             role_config(shared=True), backend_factory=MetadataBackend)
         failure_finished = threading.Event()
         success_finished = threading.Event()
 
         def failing():
-            with self.assertRaisesRegex(RuntimeError, "synthetic"):
-                router.complete_json("first", {"marker": 4, "fail": True})
+            with self.assertRaisesRegex(ModelError, "synthetic") as failure:
+                (_provider_response := router.complete(ProviderRequest.create("first", {"marker": 4, "fail": True}))).decision
             failure_finished.set()
             self.assertTrue(success_finished.wait(5))
-            return reported(router)
+            return reported(failure.exception.receipt)
 
         def succeeding():
             self.assertTrue(failure_finished.wait(5))
-            result = router.complete_json("second", {"marker": 8})
+            result = (_provider_response := router.complete(ProviderRequest.create("second", {"marker": 8}))).decision
             success_finished.set()
-            return result, reported(router)
+            return result, reported(_provider_response.receipt)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             fail = pool.submit(failing)
@@ -210,11 +206,11 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         self.assertEqual(current[2], "response-8")
 
     def test_snapshot_does_not_expose_mutable_usage_to_callers(self):
-        router = RoleRoutedModelClient(role_config(), backend_factory=MetadataBackend)
-        router.complete_json("first", {"marker": 3})
-        usage = router.last_usage
+        router = RoleRouter(role_config(), backend_factory=MetadataBackend)
+        (_provider_response := router.complete(ProviderRequest.create("first", {"marker": 3}))).decision
+        usage = _provider_response.receipt.usage
         usage["input_tokens"] = 999
-        self.assertEqual(router.last_usage["input_tokens"], 3)
+        self.assertEqual(_provider_response.receipt.usage["input_tokens"], 3)
 
     def test_direct_sdk_client_metadata_is_invocation_local(self):
         class OfflineSDK:
@@ -236,7 +232,7 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
                     choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(
                         content=json.dumps({"marker": marker})))])
 
-        client = ConfiguredModelClient(
+        client = build_model_provider(
             {"provider": "openai_sdk",
              "base_url": "https://api.example.invalid/v1",
              "model": "offline", "api_key_env": "TEST_MODEL_KEY"},
@@ -246,16 +242,16 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         second_finished = threading.Event()
 
         def first():
-            response = client.complete_json("task", {"marker": 9})
+            response = (_provider_response := client.complete(ProviderRequest.create("task", {"marker": 9}))).decision
             first_finished.set()
             self.assertTrue(second_finished.wait(5))
-            return response, client.last_usage
+            return response, _provider_response.receipt.usage
 
         def second():
             self.assertTrue(first_finished.wait(5))
-            response = client.complete_json("task", {"marker": 5})
+            response = (_provider_response := client.complete(ProviderRequest.create("task", {"marker": 5}))).decision
             second_finished.set()
-            return response, client.last_usage
+            return response, _provider_response.receipt.usage
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             a = pool.submit(first)
@@ -265,10 +261,10 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
             {"marker": 9}, {"prompt_tokens": 9, "completion_tokens": 10}))
         self.assertEqual(new, (
             {"marker": 5}, {"prompt_tokens": 5, "completion_tokens": 6}))
-        self.assertIsNone(client.last_usage)  # owner thread never invoked
+        self.assertFalse(hasattr(client, "last_usage"))
 
     def test_direct_antigravity_client_isolates_metadata_and_invalid_call(self):
-        class OfflineAntigravity(AntigravityModelClient):
+        class OfflineAntigravity(AntigravityModelProvider):
             async def _run(self, prompt, timeout, secret):
                 marker = json.loads(prompt)["context"]["marker"]
                 return json.dumps({"marker": marker})
@@ -280,16 +276,16 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         second_finished = threading.Event()
 
         def first():
-            response = client.complete_json("task", {"marker": 17})
+            response = (_provider_response := client.complete(ProviderRequest.create("task", {"marker": 17}))).decision
             first_finished.set()
             self.assertTrue(second_finished.wait(5))
-            return response, client.last_response_text
+            return response, _provider_response.receipt.response_text
 
         def second():
             self.assertTrue(first_finished.wait(5))
-            response = client.complete_json("task", {"marker": 23})
+            response = (_provider_response := client.complete(ProviderRequest.create("task", {"marker": 23}))).decision
             second_finished.set()
-            return response, client.last_response_text
+            return response, _provider_response.receipt.response_text
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             a = pool.submit(first)
@@ -298,15 +294,14 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         self.assertEqual(old, ({"marker": 17}, '{"marker": 17}'))
         self.assertEqual(new, ({"marker": 23}, '{"marker": 23}'))
 
-        # The same context must clear successful raw text when a subsequent
-        # call is rejected before contacting the provider.
-        client.complete_json("task", {"marker": 1})
-        self.assertEqual(client.last_response_text, '{"marker": 1}')
+        # A rejected invocation cannot mutate the prior successful receipt.
+        (_provider_response := client.complete(ProviderRequest.create("task", {"marker": 1}))).decision
+        self.assertEqual(_provider_response.receipt.response_text, '{"marker": 1}')
         client.environ.clear()
-        with self.assertRaises(AntigravityAdapterError):
-            client.complete_json("task", {"marker": 2})
-        self.assertIsNone(client.last_response_text)
-        self.assertIsNone(client.last_model)
+        with self.assertRaises(AntigravityAdapterError) as failure:
+            (_provider_response := client.complete(ProviderRequest.create("task", {"marker": 2}))).decision
+        self.assertIsNone(failure.exception.receipt)
+        self.assertEqual(_provider_response.receipt.response_text, '{"marker": 1}')
 
     def test_one_recorder_serializes_its_own_session_and_manifest(self):
         entered = threading.Event()
@@ -314,17 +309,17 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         next_started = threading.Event()
 
         class BlockingBackend(MetadataBackend):
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 if context["marker"] == 1:
                     entered.set()
                     if not release.wait(5):
                         raise RuntimeError("fixture timed out")
-                return super().complete_json(task, context,
-                                             thread_path=thread_path)
+                return super().complete(invocation)
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            router = RoleRoutedModelClient(
+            router = RoleRouter(
                 role_config(), backend_factory=BlockingBackend)
             recorder = DecisionRecorder(router, root)
             recorder.begin_session(research_id="R1")

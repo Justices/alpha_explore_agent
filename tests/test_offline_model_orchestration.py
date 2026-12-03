@@ -1,3 +1,5 @@
+from alpha_research.agents.model_contracts import ProviderRequest
+from alpha_research.application.model_factory import build_model_provider
 """Offline integration contracts for model routing and durable orchestration.
 
 No provider API, subprocess, or BRAIN gateway is allowed here.
@@ -6,7 +8,7 @@ import tempfile
 import unittest
 
 from alpha_research.agents.registry import load_role_profile
-from alpha_research.agents.router import RoleRoutedModelClient
+from alpha_research.agents.router import RoleRouter
 from alpha_research.orchestration.engine import MainOrchestrator
 
 
@@ -27,13 +29,13 @@ class OfflineModelOrchestrationTests(unittest.TestCase):
                 "responses": {"attribute_results": {"source": "executor"}},
             },
         }
-        router = RoleRoutedModelClient(profile)
-        self.assertEqual(router.role_for("construct_batch"), "research_lead")
-        self.assertEqual(router.role_for("attribute_results"), "research_executor")
+        router = RoleRouter(profile, backend_factory=build_model_provider)
+        self.assertEqual(router.route_for("construct_batch").role, "research_lead")
+        self.assertEqual(router.route_for("attribute_results").role, "research_executor")
         self.assertEqual(
-            router.complete_json("construct_batch", {})["source"], "lead")
+            (_provider_response := router.complete(ProviderRequest.create("construct_batch", {}))).decision["source"], "lead")
         self.assertEqual(
-            router.complete_json("attribute_results", {})["source"], "executor")
+            (_provider_response := router.complete(ProviderRequest.create("attribute_results", {}))).decision["source"], "executor")
         self.assertEqual(len(router.instances), 2)
 
     def test_lead_executor_handoff_with_durable_offline_checkpoints(self):
@@ -50,18 +52,18 @@ class OfflineModelOrchestrationTests(unittest.TestCase):
                 "responses": {"attribute_results": {"analysis": "synthetic-only"}},
             },
         }
-        router = RoleRoutedModelClient(profile)
+        router = RoleRouter(profile, backend_factory=build_model_provider)
 
         class RoleHandoffAdapter:
             def run(self, workflow, step, request, checkpoints, context=None):
                 if step == "validate":
                     return {"validated": True}
                 if step == "execute":
-                    return router.complete_json("construct_batch", request)
+                    return (_provider_response := router.complete(ProviderRequest.create("construct_batch", request))).decision
                 if step == "qualify":
                     if checkpoints["execute"]["hypothesis"] != "synthetic":
                         raise AssertionError("missing Lead checkpoint")
-                    return router.complete_json("attribute_results", checkpoints["execute"])
+                    return (_provider_response := router.complete(ProviderRequest.create("attribute_results", checkpoints["execute"]))).decision
                 if step == "collect":
                     return {"lead": checkpoints["execute"],
                             "executor": checkpoints["qualify"]}

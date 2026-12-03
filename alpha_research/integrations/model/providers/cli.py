@@ -1,8 +1,8 @@
+from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
 """Run local CLI model tools and normalize their decision envelopes."""
 
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -161,23 +161,28 @@ class LocalCliModelTool:
             raise CliModelError(f"{provider} returned an invalid decision envelope") from exc
 
 
-def complete_cli(client, task, context, *, thread_path=None):
-    """Invoke exactly one isolated CLI Agent decision using existing guards."""
-    prompt = json.dumps({
-        "task": task, "context": context,
-        "instruction": instruction_for(task, forbid_tools=True),
-    }, ensure_ascii=False)
-    try:
-        message, client.last_usage, client.last_model, client.last_thread_id = (
-            LocalCliModelTool(client.config, client.environ).invoke(
-                prompt, thread_path=thread_path))
-        if isinstance(message, str):
-            client.last_response_text = message
-        result = decode_decision(message)
-    except CliModelError as exc:
-        raise ModelError(str(exc)) from exc
-    except (TypeError, ValueError) as exc:
-        raise ModelError("local CLI returned an invalid JSON decision") from exc
-    if not isinstance(result, dict):
-        raise ModelError("model decision must be a JSON object")
-    return result
+class CliModelProvider:
+    def __init__(self, config, *, tool):
+        self.config = dict(config)
+        self.tool = tool
+
+    def complete(self, invocation):
+        task, context = invocation.task, invocation.context
+        prompt = json.dumps({
+            "task": task, "context": context,
+            "instruction": instruction_for(task, forbid_tools=True),
+        }, ensure_ascii=False, allow_nan=False)
+        try:
+            message, usage, model, thread_id = self.tool.invoke(
+                prompt, thread_path=invocation.thread_path)
+        except CliModelError as exc:
+            raise ModelError(str(exc)) from exc
+        receipt = ProviderReceipt.capture(model=model, usage=usage,
+                                          response_text=message, thread_id=thread_id)
+        try:
+            result = decode_decision(message)
+        except (TypeError, ValueError) as exc:
+            raise ModelError("local CLI returned an invalid JSON decision", receipt=receipt) from exc
+        if not isinstance(result, dict):
+            raise ModelError("model decision must be a JSON object", receipt=receipt)
+        return ProviderResponse.create(result, receipt=receipt)

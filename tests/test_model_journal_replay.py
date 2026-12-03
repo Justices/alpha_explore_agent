@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Offline boundary tests for durable model-call journaling and replay.
 
 No provider transport, CLI, SDK, or BRAIN gateway is used.
@@ -17,14 +18,11 @@ class CountingModel:
 
     def __init__(self):
         self.calls = 0
-        self.last_usage = {"input_tokens": 3, "output_tokens": 2}
-        self.last_model = "offline-counting"
-        self.last_thread_id = None
-        self.last_response_text = None
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
-        return {"task": task, "round": context["round"]}
+        return ProviderResponse.create({"task": task, "round": context["round"]}, usage={"input_tokens": 3, "output_tokens": 2}, model="offline-counting")
 
 
 class JournalReplayTests(unittest.TestCase):
@@ -62,7 +60,8 @@ class JournalReplayTests(unittest.TestCase):
                 super().__init__()
                 self.root = root
 
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 records = list((self.root / "logs" / "model_calls").glob("*.record.json"))
                 self_test.assertEqual(len(records), 1)
                 record = json.loads(records[0].read_text(encoding="utf-8"))
@@ -71,7 +70,7 @@ class JournalReplayTests(unittest.TestCase):
                 manifest = json.loads((self.root / "batch" / "model_call_manifest.json")
                                       .read_text(encoding="utf-8"))
                 self_test.assertEqual(len(manifest["calls"]), 1)
-                return super().complete_json(task, context, thread_path=thread_path)
+                return super().complete(invocation)
 
         self_test = self
         with tempfile.TemporaryDirectory() as d:
@@ -135,7 +134,8 @@ class JournalReplayTests(unittest.TestCase):
 
     def test_non_object_decision_is_persisted_as_an_error(self):
         class InvalidModel(CountingModel):
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 self.calls += 1
                 return ["not a JSON object"]
 
@@ -145,7 +145,7 @@ class JournalReplayTests(unittest.TestCase):
             recorder = DecisionRecorder(model, root)
             recorder.begin_session(research_id="offline-research")
             recorder.bind_batch(root / "batch")
-            with self.assertRaisesRegex(ModelError, "must be a JSON object"):
+            with self.assertRaisesRegex(ModelError, "provider returned no invocation response"):
                 recorder.complete_json("sample_task", {"round": 1})
             self.assertEqual(model.calls, 1)
             record, = list((root / "logs" / "model_calls").glob("*.record.json"))

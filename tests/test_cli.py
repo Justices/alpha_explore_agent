@@ -28,7 +28,7 @@ class TestCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / "config.json"
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
-            with patch.object(entry, "build_model_client") as build, patch.object(entry, "Gateway"), \
+            with patch.object(entry, "build_model_runtime") as build, patch.object(entry, "Gateway"), \
                     patch("alpha_research.application.composition.build_regular_batch_runner") as regular, \
                     patch("alpha_research.orchestration.execution.dispatch.dispatch", return_value={}) as dispatch, \
                     patch.dict(os.environ), redirect_stdout(StringIO()):
@@ -46,7 +46,7 @@ class TestCli(unittest.TestCase):
             config = Path(temp) / "config.json"
             config.write_text(json.dumps({"model": {}}), encoding="utf-8")
             output = StringIO()
-            with patch.object(entry, "build_model_client"), patch.object(entry, "Gateway"), \
+            with patch.object(entry, "build_model_runtime"), patch.object(entry, "Gateway"), \
                     patch("alpha_research.application.composition.build_regular_batch_runner") as agent, patch.dict(os.environ), \
                     redirect_stdout(output):
                 agent.return_value.execute.return_value = {

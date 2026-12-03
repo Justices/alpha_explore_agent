@@ -200,7 +200,7 @@ class AutoManifestCliTests(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("live BRAIN forbidden")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("paid model forbidden")),
               redirect_stdout(stdout), redirect_stderr(stderr)):
             code = main(self.prefix + argv)

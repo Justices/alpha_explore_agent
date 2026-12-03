@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest
 """P0 research loop using ONLY explicit offline simulation fixtures.
 
 Production simulation, candidate qualification, persisted recovery, and
@@ -70,14 +71,11 @@ class OfflineResearchCycle:
             history = []
         if not isinstance(history, list):
             raise ResearchContractError("history must be an array")
-        begin_session = getattr(self.model, "begin_session", None)
-        if callable(begin_session):
-            begin_session(research_id=research_id)
-        plan = self.model.complete_json("plan_experiments", {
+        plan = self.model.complete(ProviderRequest.create("plan_experiments", {
             "research_id": research_id, "objective": objective, "region": region,
             "max_experiments": self.max_experiments, "execution": "offline_mock",
             "round_index": round_index, "history": copy.deepcopy(history),
-        })
+        })) .decision
         if not isinstance(plan, dict) or not isinstance(plan.get("experiments"), list):
             raise ResearchContractError("research lead must return experiments array")
         raw = plan["experiments"]
@@ -119,7 +117,7 @@ class OfflineResearchCycle:
         # AGY prepares the delegated execution order. The orchestrator, not
         # AGY, authorizes and invokes the experiment gateway. No proposed
         # extra experiment can be executed.
-        execution = self.model.complete_json("prepare_execution", {
+        execution = self.model.complete(ProviderRequest.create("prepare_execution", {
             "research_id": research_id,
             "region": region,
             "round_index": round_index,
@@ -127,7 +125,7 @@ class OfflineResearchCycle:
             "execution_mode": "offline_mock",
             "authorized_ids": ids,
             "budget": self.max_experiments,
-        })
+        })) .decision
         if not isinstance(execution, dict) or not isinstance(execution.get("experiment_ids"), list):
             raise ResearchContractError("executor must return ordered experiment_ids")
         ordered_ids = execution["experiment_ids"]
@@ -153,7 +151,7 @@ class OfflineResearchCycle:
             "results": results, "evidence_source": "offline_fixture",
             "note": "Synthetic data cannot establish BRAIN Candidate eligibility.",
         }
-        attribution = self.model.complete_json("attribute_results", feedback_context)
+        attribution = self.model.complete(ProviderRequest.create("attribute_results", feedback_context)) .decision
         if not isinstance(attribution, dict) or not isinstance(attribution.get("summary"), str):
             raise ResearchContractError("executor must return structured attribution")
         findings = attribution.get("findings")
@@ -170,14 +168,14 @@ class OfflineResearchCycle:
             else f"offline:{research_id}:round{round_index + 1}:{eid}"
             for eid in ids
         ]
-        decision_raw = self.model.complete_json("research_decide", {
+        decision_raw = self.model.complete(ProviderRequest.create("research_decide", {
             "research_id": research_id, "objective": objective, "region": region,
             "round_index": round_index, "history": copy.deepcopy(history),
             "attribution": attribution, "results": results,
             "evidence_refs": evidence_refs,
             "remaining_simulation_budget": 0,
             "candidate_qualification": "NOT_EVALUATED",
-        })
+        })) .decision
         decision = ResearchDecision.from_dict(decision_raw)
         if not set(decision.evidence_refs).issubset(set(evidence_refs)):
             raise ResearchContractError("decision cites evidence outside this research cycle")

@@ -34,7 +34,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("gateway unexpectedly created")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("model unexpectedly created")),
               redirect_stdout(stdout), redirect_stderr(stderr)):
             status = main(args)

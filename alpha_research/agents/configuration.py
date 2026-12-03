@@ -1,5 +1,5 @@
 """Validate the role -> backend -> transport configuration before any model call."""
-import copy
+import json
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -13,15 +13,31 @@ from alpha_research.agents.backend_validation import (
 class RoleBinding:
     role: str
     backend_name: str
-    backend: dict
+    backend_json: str
+
+    @property
+    def backend(self):
+        return json.loads(self.backend_json)
 
 
 @dataclass(frozen=True)
 class RoleRoutingConfig:
     default_role: str
-    task_roles: dict
-    roles: dict
-    backends: dict
+    task_roles_json: str
+    roles_json: str
+    backends_json: str
+
+    @property
+    def task_roles(self):
+        return json.loads(self.task_roles_json)
+
+    @property
+    def roles(self):
+        return json.loads(self.roles_json)
+
+    @property
+    def backends(self):
+        return json.loads(self.backends_json)
 
     @classmethod
     def parse(cls, config: Mapping):
@@ -49,8 +65,8 @@ class RoleRoutingConfig:
             if (not isinstance(task, str) or not task
                     or not isinstance(role, str) or role not in roles):
                 raise AgentConfigError("task_roles must map tasks to defined roles")
-        return cls(default, copy.deepcopy(task_roles), copy.deepcopy(roles),
-                   copy.deepcopy(backends))
+        return cls(default, json.dumps(task_roles, allow_nan=False),
+                   json.dumps(roles, allow_nan=False), json.dumps(backends, allow_nan=False))
 
     def resolve(self, task: str) -> RoleBinding:
         if not isinstance(task, str) or not task:
@@ -59,4 +75,4 @@ class RoleRoutingConfig:
         name = self.roles[role]["backend"]
         # Do not leak nested registry data through a mutable route binding.
         # In particular, mock response fixtures must not be caller-mutable.
-        return RoleBinding(role, name, copy.deepcopy(self.backends[name]))
+        return RoleBinding(role, name, json.dumps(self.backends[name], allow_nan=False))

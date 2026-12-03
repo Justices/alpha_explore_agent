@@ -1,15 +1,44 @@
-"""Replaceable JSON decision service for the research agent.
-
-The agent depends only on ``complete_json(task, context)``.
-"""
-
+"""Explicit provider registration and role runtime composition."""
+import os
+from copy import deepcopy
+from alpha_research.agents.router import RoleRouter
 from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.model.providers.cli import CLI_COMMANDS, CliModelProvider, LocalCliModelTool
+from alpha_research.integrations.model.providers.openai import OpenAIModelProvider
+from alpha_research.integrations.model.providers.antigravity import AntigravityModelProvider
+from alpha_research.integrations.model.providers.mock import MockModelProvider
 
 
-def build_model_client(config):
+class ModelProviderRegistry:
+    def __init__(self, *, environ=None, sdk_factory=None):
+        self.environ = dict(os.environ if environ is None else environ)
+        self.sdk_factory = sdk_factory
+
+    def build(self, config):
+        if not isinstance(config, dict):
+            raise ModelError("model configuration must be an object")
+        config = deepcopy(config)
+        provider = config.get("provider")
+        if not isinstance(provider, str) or not provider:
+            raise ModelError("model provider must be a nonempty string")
+        if provider in CLI_COMMANDS:
+            return CliModelProvider(config, tool=LocalCliModelTool(config, dict(self.environ)))
+        if provider == "openai_sdk":
+            return OpenAIModelProvider(config, sdk_factory=self.sdk_factory, environ=self.environ)
+        if provider == "antigravity_sdk":
+            return AntigravityModelProvider(config, environ=self.environ)
+        if provider == "mock":
+            return MockModelProvider(config)
+        raise ModelError(f"unsupported model provider: {provider}")
+
+
+def build_model_provider(config, *, sdk_factory=None, environ=None):
+    return ModelProviderRegistry(environ=environ, sdk_factory=sdk_factory).build(config)
+
+
+def build_model_runtime(config):
     if not isinstance(config, dict):
         raise ModelError("model configuration must be an object")
     if config.get("provider") != "role_router":
         raise ModelError("model runtime requires provider=role_router and registered roles")
-    from alpha_research.agents.router import RoleRoutedModelClient
-    return RoleRoutedModelClient(config)
+    return RoleRouter(config, backend_factory=ModelProviderRegistry().build)

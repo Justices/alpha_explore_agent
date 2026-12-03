@@ -111,7 +111,7 @@ class ReadonlyBrainProbeTests(unittest.TestCase):
             stdout = io.StringIO()
             with (patch.dict(os.environ, {"BRAIN_CREDENTIALS_FILE": str(creds)}),
                   patch.object(cli, "Gateway", return_value=gateway) as ctor,
-                  patch.object(cli, "build_model_client",
+                  patch.object(cli, "build_model_runtime",
                                side_effect=AssertionError("model forbidden")),
                   redirect_stdout(stdout), redirect_stderr(io.StringIO())):
                 rc = cli.main(["--state-root", str(root), "brain-readonly-check",
@@ -200,7 +200,7 @@ class ReadonlyBrainProbeTests(unittest.TestCase):
             out = io.StringIO()
             with (patch.dict(os.environ, {"BRAIN_CREDENTIALS_FILE": str(credentials)}),
                   patch.object(cli, "Gateway", return_value=Stub()) as gateway_ctor,
-                  patch.object(cli, "build_model_client",
+                  patch.object(cli, "build_model_runtime",
                                side_effect=AssertionError("model forbidden")),
                   redirect_stdout(out), redirect_stderr(io.StringIO())):
                 code = cli.main([

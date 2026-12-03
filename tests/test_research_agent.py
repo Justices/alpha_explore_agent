@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 from alpha_research.workflows.regular.case_runner import CaseRunner
 from alpha_research.workflows.regular.contracts import platform_settings
 import json
@@ -23,13 +24,15 @@ from alpha_research.orchestration.execution.offline import MockWorkflowAdapter
 
 
 class ScriptedModel:
+    config = {}
     def __init__(self, decisions):
         self.decisions = decisions
         self.tasks = []
         self.contexts = {}
         self.fail_task_once = None
 
-    def complete_json(self, task, context):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.tasks.append(task)
         self.contexts[task] = context
         if self.fail_task_once == task:
@@ -44,7 +47,7 @@ class ScriptedModel:
                     for key in ("idea", "data_rationale", "operator_rationale",
                                 "field_relationship", "settings_rationale",
                                 "expected_behavior", "failure_criterion")})
-        return result
+        return ProviderResponse.create(result)
 
 
 class FakeGateway:
@@ -1756,7 +1759,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         agent.execute("slow lending signal", dataset_id="risk60")
         simulation_count = sum(name == "simulate_batch"
                                for name, _ in self.gateway.calls)
-        cache = getattr(agent, "backtest_cache", None)
+        cache = agent.simulation.cache.backtest_cache
         self.assertIsNotNone(cache)
         cache_path = cache.path
         self.assertTrue(cache_path.exists())
@@ -1779,7 +1782,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
     def test_bloom_maybe_hit_is_cached_and_keys_include_all_settings(self):
         runs_root = Path(self.tmp.name) / "cache-runs"
         agent = build_regular_batch_runner(self.gateway, self.model, self.config, runs_root)
-        cache = getattr(agent, "backtest_cache", None)
+        cache = agent.simulation.cache.backtest_cache
         self.assertIsNotNone(cache)
         scope = {key: self.config["scope"][key]
                  for key in ("region", "universe", "delay")}

@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Offline crash-gap tests: durable response versus unsettled budget.
 
 Uses only a deterministic fake model, isolated temporary files, and no BRAIN
@@ -28,16 +29,13 @@ class CountingModel:
     def __init__(self, fail=False):
         self.calls = 0
         self.fail = fail
-        self.last_usage = {"input_tokens": 7, "output_tokens": 3}
-        self.last_model = "offline"
-        self.last_response_text = None
-        self.last_thread_id = None
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
         if self.fail:
             raise TimeoutError("synthetic failed model call")
-        return {"task": task, "step": context["step"]}
+        return ProviderResponse.create({"task": task, "step": context["step"]}, usage={"input_tokens": 7, "output_tokens": 3}, model="offline")
 
 
 class BudgetRecoveryTests(unittest.TestCase):
@@ -89,7 +87,7 @@ class BudgetRecoveryTests(unittest.TestCase):
             ledger_path, _ = original.budget._paths("R1")
             pending = ledger_path.read_bytes()
             index_path.unlink()
-            with patch.object(model, "complete_json", side_effect=AssertionError("provider called")):
+            with patch.object(model, "complete", side_effect=AssertionError("provider called")):
                 with self.assertRaisesRegex(ModelError, "session index"):
                     original.reconcile_saved_call("R1", call_id)
                 self.assertEqual(pending, ledger_path.read_bytes())
@@ -125,7 +123,7 @@ class BudgetRecoveryTests(unittest.TestCase):
                 config_path = root.parent / "config.json"
                 config_path.write_text(json.dumps({"model_governance": POLICY}), encoding="utf-8")
                 with (patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")),
-                      patch("alpha_research.cli_commands.models.build_model_client", return_value=model),
+                      patch("alpha_research.cli_commands.models.build_model_runtime", return_value=model),
                       redirect_stdout(StringIO()) as output):
                     self.assertEqual(main([
                         "--state-root", str(root.parent), "--config", str(config_path),

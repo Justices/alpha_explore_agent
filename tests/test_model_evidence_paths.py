@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Adversarial offline model replay evidence-path trust boundary tests.
 
 The manifest is never allowed to select which filesystem path is opened.
@@ -36,17 +37,14 @@ class WindowsResolvedPathTests(unittest.TestCase):
 
 class OfflineModel:
     config = {"provider": "mock"}
-    last_usage = {"input_tokens": 5, "output_tokens": 3}
-    last_model = "fixture"
-    last_thread_id = None
-    last_response_text = None
 
     def __init__(self):
         self.calls = 0
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
-        return {"accepted": True, "index": context["index"]}
+        return ProviderResponse.create({"accepted": True, "index": context["index"]}, usage={"input_tokens": 5, "output_tokens": 3}, model="fixture")
 
 
 class ReplayEvidencePathsTests(unittest.TestCase):

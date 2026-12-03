@@ -352,7 +352,7 @@ class ExternalConsentTests(unittest.TestCase):
         before = intent_path.read_bytes()
         with patch("alpha_research.integrations.brain.gateway.Gateway",
                    side_effect=AssertionError("no Gateway permitted")), patch(
-                       "alpha_research.application.model_factory.build_model_client",
+                       "alpha_research.application.model_factory.build_model_runtime",
                        side_effect=AssertionError("no model permitted")):
             status = reserve_pre_dispatch_escrow(
                 self.runner, self.task["task_id"], self.policy)

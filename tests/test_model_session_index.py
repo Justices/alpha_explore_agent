@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """Offline multi-batch model-session index invariants (current contract only)."""
 import json
 import tempfile
@@ -16,17 +17,14 @@ from alpha_research.integrations.model.sessions import merge_index
 
 class CountingModel:
     config = {"provider": "mock"}
-    last_usage = {"input_tokens": 2, "output_tokens": 1}
-    last_model = "offline"
-    last_thread_id = None
-    last_response_text = None
 
     def __init__(self):
         self.calls = 0
 
-    def complete_json(self, task, context, *, thread_path=None):
+    def complete(self, invocation):
+        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
         self.calls += 1
-        return {"task": task, "round": context["round"]}
+        return ProviderResponse.create({"task": task, "round": context["round"]}, usage={"input_tokens": 2, "output_tokens": 1}, model="offline")
 
 
 class SessionIndexTests(unittest.TestCase):

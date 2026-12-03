@@ -3,6 +3,6 @@
 Agent roles are domain-level capabilities; model vendors and transports are replaceable.
 No adapter in this package is authorized to submit a BRAIN simulation or Alpha.
 """
-from alpha_research.agents.router import RoleRoutedModelClient
+from alpha_research.agents.router import RoleRouter
 
-__all__ = ["RoleRoutedModelClient"]
+__all__ = ["RoleRouter"]

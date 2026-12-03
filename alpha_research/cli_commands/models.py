@@ -16,7 +16,7 @@ from alpha_research.application.model_probe import ModelProbeError
 from alpha_research.agents.governance import ModelCallLedger, ModelBudgetError
 from alpha_research.agents.recorder import DecisionRecorder
 from alpha_research.integrations.model.errors import ModelError
-from alpha_research.application.model_factory import build_model_client
+from alpha_research.application.model_factory import build_model_runtime
 from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.state.writer_lock import WriterLockError
 
@@ -40,7 +40,7 @@ def run_models_command(args, root, registry_path, registry_assignments, *,
                 runtime = prepare_registered_model_runtime(
                     config, registry_assignments, registry_path)
                 recorder = DecisionRecorder(
-                    build_model_client(runtime["model"]), root / "state",
+                    build_model_runtime(runtime["model"]), root / "state",
                     governance=runtime["model_governance"])
                 result = recorder.reconcile_saved_call(args.research_id, args.call_id)
             else:

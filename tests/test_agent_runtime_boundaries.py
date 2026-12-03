@@ -1,3 +1,5 @@
+from alpha_research.agents.model_contracts import ProviderRequest
+from alpha_research.application.model_factory import build_model_provider
 """Offline regression tests for role routing and shared admission primitives.
 
 All providers are synthetic: no SDK, CLI subprocess or BRAIN requests.
@@ -13,7 +15,7 @@ from alpha_research.integrations.model.providers.antigravity import (
 )
 from alpha_research.agents.configuration import AgentConfigError, RoleRoutingConfig
 from alpha_research.agents.registry import bundled_registry_path, load_registry
-from alpha_research.agents.router import RoleRoutedModelClient
+from alpha_research.agents.router import RoleRouter
 from alpha_research.agents.recorder import DecisionRecorder
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.orchestration.evidence.gateway import ModelGatewayPermissionError
@@ -40,14 +42,14 @@ def routes():
 
 class AgentRuntimeBoundaryTests(unittest.TestCase):
     def test_resolved_nested_backend_state_cannot_mutate_router(self):
-        router = RoleRoutedModelClient(routes())
+        router = RoleRouter(routes(), backend_factory=build_model_provider)
         first = router.route_for("sample_task")
         first.backend["responses"]["sample_task"]["result"] = "injected"
         first.backend["responses"]["sample_task"]["extra"] = True
         second = router.route_for("sample_task")
         self.assertEqual(second.backend["responses"]["sample_task"],
                          {"result": "original"})
-        self.assertEqual(router.complete_json("sample_task", {}),
+        self.assertEqual((_provider_response := router.complete(ProviderRequest.create("sample_task", {}))).decision,
                          {"result": "original"})
 
     def test_recorder_uses_one_metadata_resolution_per_decision(self):
@@ -60,7 +62,7 @@ class AgentRuntimeBoundaryTests(unittest.TestCase):
                 self.resolutions += 1
                 return self.inner.resolve(task)
 
-        router = RoleRoutedModelClient(routes())
+        router = RoleRouter(routes(), backend_factory=build_model_provider)
         wrapper = CountingRoutes(router.routing)
         router.routing = wrapper
         with tempfile.TemporaryDirectory() as directory:
@@ -76,14 +78,14 @@ class AgentRuntimeBoundaryTests(unittest.TestCase):
             self.assertTrue(record["route_sha256"])
 
     def test_invalid_followup_route_clears_previous_backend_identity(self):
-        router = RoleRoutedModelClient(routes())
-        router.complete_json("sample_task", {})
-        self.assertEqual(router.last_model, "offline-mock")
+        router = RoleRouter(routes(), backend_factory=build_model_provider)
+        (_provider_response := router.complete(ProviderRequest.create("sample_task", {}))).decision
+        self.assertEqual(_provider_response.receipt.model, "offline-mock")
         with self.assertRaisesRegex(AgentConfigError, "model task"):
-            router.complete_json("", {})
-        self.assertIsNone(router.last_model)
-        self.assertIsNone(router.last_usage)
-        self.assertIsNone(router.last_thread_id)
+            (_provider_response := router.complete(ProviderRequest.create("", {}))).decision
+        self.assertEqual(_provider_response.receipt.model, "offline-mock")
+        self.assertIsNone(_provider_response.receipt.usage)
+        self.assertIsNone(_provider_response.receipt.thread_id)
 
     def test_registry_admission_never_builds_dummy_router(self):
         with patch("alpha_research.agents.registry.RoleRoutingConfig.parse",

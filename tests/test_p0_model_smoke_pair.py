@@ -1,3 +1,4 @@
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse, ProviderReceipt
 """P0.2 dual-role smoke admission is offline-tested without provider calls."""
 import json
 import os
@@ -10,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.integrations.model.client import ConfiguredModelClient
+from alpha_research.application.model_factory import build_model_provider
 from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, load_role_profile,
     select_registered_backends,
@@ -33,7 +34,7 @@ class ModelSmokePairTests(unittest.TestCase):
         out = StringIO()
         with patch("alpha_research.cli.Gateway",
                    side_effect=AssertionError("BRAIN access forbidden")), patch(
-                       "alpha_research.cli.build_model_client",
+                       "alpha_research.cli.build_model_runtime",
                        side_effect=AssertionError("model access forbidden")), \
                 redirect_stdout(out):
             rc = main(self.args)
@@ -133,16 +134,16 @@ class ModelSmokePairTests(unittest.TestCase):
             "model": "fixture",
             "response_format": "none",
         }
-        client = ConfiguredModelClient(
+        client = build_model_provider(
             config, sdk_factory=factory,
             environ={"FIXTURE_MODEL_KEY": "secret"})
-        response = client.complete_json("model_probe", {"no_tools": True})
+        response = (_provider_response := client.complete(ProviderRequest.create("model_probe", {"no_tools": True}))).decision
         self.assertEqual(response,
                          {"ready": True, "contract": "model_probe_v1"})
         self.assertEqual(envelopes[0]["max_tokens"], 512)
         self.assertNotIn("tools", envelopes[0])
         self.assertEqual(options[0]["max_retries"], 0)
-        client.complete_json("attribute_results", {})
+        (_provider_response := client.complete(ProviderRequest.create("attribute_results", {}))).decision
         self.assertNotIn("max_tokens", envelopes[1])
 
     def test_probe_persists_one_attempt_and_sealed_response_with_fake_transport(self):
@@ -153,22 +154,19 @@ class ModelSmokePairTests(unittest.TestCase):
 
         class OfflineClient:
             config = {"provider": "offline-fixture"}
-            last_usage = {"prompt_tokens": 7, "completion_tokens": 5}
-            last_model = "offline-fixture"
-            last_thread_id = None
-            last_response_text = None
 
             def __init__(self):
                 self.calls = 0
 
-            def complete_json(self, task, context, *, thread_path=None):
+            def complete(self, invocation):
+                task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
                 self.calls += 1
                 if task != "model_probe" or not context["no_brain_requests"]:
                     raise AssertionError("only model_probe is authorized")
-                return {"ready": True, "contract": "model_probe_v1"}
+                return ProviderResponse.create({"ready": True, "contract": "model_probe_v1"}, usage={"prompt_tokens": 7, "completion_tokens": 5}, model="offline-fixture")
 
         client = OfflineClient()
-        with patch("alpha_research.application.model_probe.build_model_client",
+        with patch("alpha_research.application.model_probe.build_model_runtime",
                    side_effect=AssertionError("real client must not be built")):
             report = run_model_probe(
                 effective, self.root, role="research_lead",

@@ -35,7 +35,7 @@ class LocalPilotReadinessCliTests(unittest.TestCase):
               }),
               patch("alpha_research.cli.Gateway",
                     side_effect=AssertionError("BRAIN Gateway must not start")),
-              patch("alpha_research.cli.build_model_client",
+              patch("alpha_research.cli.build_model_runtime",
                     side_effect=AssertionError("no model factory allowed")),
               redirect_stdout(output), redirect_stderr(errors)):
             status = main(self.prefix + command)
