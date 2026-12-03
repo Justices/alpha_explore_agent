@@ -1,3 +1,5 @@
+from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
+from alpha_research.qualification.service import CandidateQualificationService
 """Offline checks for the agent's own BRAIN runtime."""
 import json
 import os
@@ -1150,8 +1152,11 @@ class TestIndependentRuntime(unittest.TestCase):
                 return runtime.dispatch(command, params)
         agent = ResearchAgent.__new__(ResearchAgent)
         agent.gateway, agent.config = Gateway(), DEFAULT_CONFIG
+        agent.receipts = ReceiptVerifier(
+            gateway=agent.gateway, config=agent.config,
+            qualification=CandidateQualificationService(agent.gateway, batch.parent, agent.config))
         gate = {"A1": verdict}
-        agent.results.audit(batch, prereg, ["A1"], readback, gate,
+        agent.receipts.audit(batch, prereg, ["A1"], readback, gate,
                                      contender_ids=["A1"])
         self.assertEqual(gate["A1"]["status"], "CANDIDATE", gate["A1"])
         self.assertTrue(gate["A1"]["canonical_audit"]["evidence_complete"])

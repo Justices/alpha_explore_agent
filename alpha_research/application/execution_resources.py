@@ -1,0 +1,53 @@
+"""Execution-scoped ownership of the writer lease and platform connection."""
+from pathlib import Path
+
+from alpha_research.state.writer_lock import SingleWriterLock
+
+
+class ExecutionResources:
+    """Acquire before assembly; release every resource even after partial startup.
+
+    Providers currently own no persistent transport. A gateway connection is
+    owned here; a shared account Runtime remains owned by its server.
+    """
+
+    def __init__(self, root, stop_signals):
+        self.root = Path(root).resolve()
+        self.stop_signals = stop_signals
+        self.lock = SingleWriterLock(self.root / "state" / "agent.lock")
+        self.config = None
+        self.model = None
+        self.gateway = None
+        self.agent = None
+        self._opened = False
+        self._closed = False
+
+    def acquire(self):
+        if self._opened or self._closed:
+            raise RuntimeError("execution resources cannot be reopened")
+        self.lock.__enter__()
+        self._opened = True
+
+    def start(self):
+        if not self._opened or self._closed or self.gateway is None:
+            raise RuntimeError("execution resources have not been assembled")
+        return self.gateway.start()
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        errors = []
+        if self.gateway is not None:
+            try:
+                self.gateway.shutdown()
+            except Exception as exc:
+                errors.append(exc)
+        if self._opened:
+            try:
+                self.lock.__exit__(None, None, None)
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            # Keep every close failure without printing transport/credential data.
+            raise ExceptionGroup("execution resource cleanup failed", errors)

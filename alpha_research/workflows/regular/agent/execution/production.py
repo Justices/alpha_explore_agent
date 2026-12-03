@@ -4,7 +4,7 @@ import json
 
 from alpha_research.state.store import atomic_write_json, lock_prereg, verify_prereg
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.agent.support import _emit_execution_event
+from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 class ResearchProductionMixin:

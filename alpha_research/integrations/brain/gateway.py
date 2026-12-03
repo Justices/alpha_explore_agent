@@ -68,11 +68,12 @@ class Gateway:
                  credentials=None, read_only=False,
                  orchestration_guarded=False,
                  research_catalog_scope=None,
-                 research_catalog_source_alpha_id=None):
+                 research_catalog_source_alpha_id=None, environ=None):
         """alpha_lookup: callable(alpha_id) -> alpha state dict, used for
         the correlation precondition check (design §3.3, second layer)."""
         if type(read_only) is not bool or type(orchestration_guarded) is not bool:
             raise GatewayError("Gateway execution modes require explicit booleans")
+        self.environ = dict(os.environ if environ is None else environ)
         self._custom_driver = driver_path is not None
         self.driver_path = driver_path or (Path(__file__).with_name("driver.py"))
         self.alpha_lookup = alpha_lookup
@@ -117,11 +118,11 @@ class Gateway:
             # A local key file or claim cannot permit subprocess startup.
             raise GatewayError(
                 "research Catalog requires independent grant consumer; live disabled")
-        endpoint = os.environ.get("ALPHA_BRAIN_RUNTIME_ENDPOINT")
+        endpoint = self.environ.get("ALPHA_BRAIN_RUNTIME_ENDPOINT")
         if not self._custom_driver:
             from alpha_research.state.paths import default_state_root
             from alpha_research.state.task_workspace import task_identity
-            state = Path(os.environ.get("NASTU_QUANT_STATE_DIR",
+            state = Path(self.environ.get("NASTU_QUANT_STATE_DIR",
                          default_state_root() / "state")).resolve()
             identity = task_identity(state.parent)
             if identity and not endpoint:
@@ -134,7 +135,7 @@ class Gateway:
             if self._credentials is not None:
                 raise GatewayError("shared runtime owns credentials; per-task credentials forbidden")
             return self._connect_shared(endpoint)
-        env = os.environ.copy()
+        env = dict(self.environ)
         command = [sys.executable, str(self.driver_path)]
         if self.read_only:
             command.append("--read-only")
@@ -171,10 +172,10 @@ class Gateway:
         try:
             from alpha_research.state.paths import default_state_root
             from alpha_research.state.task_workspace import task_workspace
-            state = Path(os.environ.get("NASTU_QUANT_STATE_DIR",
+            state = Path(self.environ.get("NASTU_QUANT_STATE_DIR",
                          default_state_root() / "state")).resolve()
-            task_id = os.environ.get("ALPHA_RESEARCH_TASK_ID")
-            parent = Path(os.environ.get("ALPHA_BRAIN_SHARED_ROOT", str(state.parent))).resolve()
+            task_id = self.environ.get("ALPHA_RESEARCH_TASK_ID")
+            parent = Path(self.environ.get("ALPHA_BRAIN_SHARED_ROOT", str(state.parent))).resolve()
             if task_id and task_workspace(parent, task_id) / "state" != state:
                 raise ValueError("task workspace mismatch")
             if not task_id and parent / "state" != state:
@@ -193,11 +194,11 @@ class Gateway:
             self._socket = socket.create_connection(("127.0.0.1", info["port"]), timeout=10)
             self._stream = self._socket.makefile("rwb")
             mode = "read_only" if self.read_only else "guarded" if self.orchestration_guarded else "regular"
-            slots = int(os.environ.get("ALPHA_SIMULATION_SLOTS", "1"))
+            slots = int(self.environ.get("ALPHA_SIMULATION_SLOTS", "1"))
             self._socket.settimeout(1230)
             self.auth_info = self._send({"token": info["token"], "mode": mode,
                                         "task_id": task_id, "slots": slots,
-                                        "launch_id": os.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"),
+                                        "launch_id": self.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"),
                                         "runtime_id": info["runtime_id"]})
             if not self.auth_info.get("ok"):
                 raise ValueError("runtime admission failed")

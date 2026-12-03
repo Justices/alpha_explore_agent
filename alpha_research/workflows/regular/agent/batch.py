@@ -1,7 +1,6 @@
 """Batch lifecycle, voiding and canonical candidate audit responsibilities for ResearchAgent."""
 
 from alpha_research.workflows.regular.agent.execution.diagnose_completed_batch import diagnose_completed_batch
-from alpha_research.workflows.regular.agent.execution.qualify_batch import qualify_batch
 from datetime import datetime
 from pathlib import Path
 import re
@@ -10,7 +9,7 @@ from alpha_research.state.store import (
 )
 import json
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.agent.support import _emit_execution_event
+from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 
@@ -116,7 +115,7 @@ class ResearchBatchMixin:
     
     def _complete(self, batch_dir, prereg, alpha_ids, digest,
                   simulation_settings=None, *, execution_context=None):
-        (readback, scope, simulation_settings, case_path, case, gate) = qualify_batch(self,
+        (readback, scope, simulation_settings, case_path, case, gate) = self.batch_qualification.qualify(
             batch_dir=batch_dir,
             prereg=prereg,
             alpha_ids=alpha_ids,

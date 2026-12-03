@@ -1,6 +1,6 @@
 # Alpha Research 系统设计
 
-**状态：当前功能分支的统一设计。第 1–11 节描述已有实现与约束；第 12 节为基于 `4baf993b` 源码审视后的面向对象目标设计，尚未实现或完成运行验收。对象边界调整以第 12 节为准，研究范围与安全约束不变。**
+**状态：当前功能分支的统一设计。第 1–11 节描述已有实现与约束；第 12 节为基于 `4baf993b` 源码审视后的面向对象目标设计，正在分批实现，尚未完成运行验收；已落地边界见第 12.21 节。对象边界调整以第 12 节为准，研究范围与安全约束不变。**
 研究业务规则由 [研究范围](RESEARCH_SCOPE.md) 与 [项目契约](../AGENTS.md) 定义。本文只定义系统设计与实现边界，不是操作手册、历史迭代记录、生产批准或测试通过证明。有效配置和持久化证据决定实际运行结果。
 
 ## 1. 系统边界与架构
@@ -67,8 +67,8 @@ flowchart TD
 | BRAIN Runtime | `integrations/brain/runtime/` | `PlatformRuntime` 组合 core、catalog、simulation、jobs、history、audit；jobs 管理占用和异步收集，history 管理已完成缓存，simulation 唯一负责提交与恢复 |
 | 配额与容量 | `integrations/brain/scheduler.py` | 完整槽位分配、FIFO、未决容量核算 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
-| Regular Agent | `workflows/regular/agent/` | `__init__.py` 仅负责依赖装配；context、batch、attribution、recovery 独立分工；`execution/once.py` 串接 prepare_batch、collect_diagnostics、construct_proposal；qualify_batch 和 diagnose_completed_batch 分别负责结果审核与诊断；production 负责持久化意图和提交 |
-| 结果处理 | `workflows/regular/result_processor.py`、`qualification/` | Regular 的 ResultProcessor 是已核验回执审核的唯一拥有者；三个工作流均复用 CandidateQualificationService；publication 管理评估发布，comparators 管理比较池发现 |
+| Regular Agent | `workflows/regular/agent/` | `__init__.py` 仅负责依赖装配；context、batch、attribution、recovery 独立分工；`execution/once.py` 串接 prepare_batch、collect_diagnostics、construct_proposal；batch_qualification 服务和 diagnose_completed_batch 分别负责结果审核与诊断；production 负责持久化意图和提交 |
+| 结果处理 | `workflows/regular/batch_qualification.py`、`receipt_verifier.py`、`retained_candidates.py`、`qualification/` | RegularBatchQualification 管理审核顺序；ReceiptVerifier 核验回执并调用注入的共享资格服务；RetainedCandidateService 负责保留候选复核，三者均不持有 Agent；publication 管理评估发布 |
 | 研究生产与消费 | `workflows/regular/field_pipeline/` | `StreamingFieldPipeline` 为唯一流水线身份；producer、queue、consumer 分别负责发布、有界队列与背压、提交与收集，不保留 ResearchProducer 别名 |
 | Campaign 编排 | `workflows/regular/campaign/` | `contracts.py` 管理请求/工作项契约，`state.py` 管理持久化与迭代账本，`recovery.py` 管理活动批次协调，`runner.py` 负责恢复与范围装配，`execution.py` 负责轮次执行和数据集收尾 |
 | Super Alpha | `workflows/super_alpha/` | `preparation.py` 读取平台原生设置、Schema 和 Alpha 池；`contracts.py` 管理反馈契约；`workflow.py` 负责提案、验证和资格 |
@@ -288,7 +288,7 @@ Candidate/Preferred 评估账本保留所有失败及待核实结果。池索引
 
 ### 12.1 设计依据与边界
 
-本节回应用户要求：以面向对象思想构建 Agent，用对象组合明确职责、状态和协作关系，不再以拆脚本或增加 Mixin 作为架构完成标准。此次只形成设计，不修改实现，不新增测试代码，不运行测试或平台操作。
+本节回应用户要求：以面向对象思想构建 Agent，用对象组合明确职责、状态和协作关系，不再以拆脚本或增加 Mixin 作为架构完成标准。设计补齐阶段只形成设计；随后实现进度见 12.21，仍不新增测试代码，不运行测试或平台操作。
 
 基线源码暴露了以下具体问题：
 
@@ -796,4 +796,20 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 实现时的具体局部字段名、私有方法长度和不改变契约的拆分可以随代码调整；任何改变状态所有者、schema 含义、授权、预算或副作用顺序的修改必须回到本设计更新，不能作为“实现细节”偷偷改变。尚未取得的工作台附件不属于已设计的新需求；获得后如有新增产品要求，另行对照范围处理。
 
-设计完成不等于代码已完成或运行已验证。本轮仅更新本文，没有生成实现、类骨架或测试代码，也没有运行自动化测试、模型调用、BRAIN 操作或部署。
+设计完成不等于代码已完成或运行已验证。设计补齐阶段仅更新本文；后续实现进度与验证边界见 12.21。
+
+
+### 12.21 已实现边界与剩余迁移
+
+当前已落实第一组执行资源与审核对象边界：
+
+- `application/composition.py` 的 ResearchCompositionRoot 在工作区执行锁已取得后装配资源；返回 ExecutionResources，不再混用整数错误码与服务字典。配置/模型/Agent 构造失败时清理部分资源。
+- ExecutionResources 唯一拥有本执行的 Gateway 连接与工作区锁；关闭失败不会跳过后续释放，应用返回非成功状态。共享账号 Runtime 不由连接借用者关闭。现有模型 Provider 未持有跨调用连接，模型生命周期改造尚待后续波次。
+- ResearchCommandApplication / ResearchCommandExecutor 分开资源生命周期与命令路由；删除 research_setup.py、research_runtime.py。这里只落实命令执行边界，尚未实现统一 TaskSupervisor 或独立 CLI 的全量共享准入。
+- Gateway 持有私有环境快照；组合根不再修改进程级 NASTU_QUANT_STATE_DIR 和凭证路径变量。Super/Optimization 通过明确的 model/stop_signals 输入进入分派，不再构造 SimpleNamespace Agent。
+- RegularBatchQualification、ReceiptVerifier、RetainedCandidateService 通过构造参数接收网关、政策、决策和证据服务；删除 ResultProcessor 和 qualify_batch 长参数函数。审核依赖已锁定的 simulation_settings，缺失时阻断，不重新推导平台设置。共享资格记录固定写入研究工作区的 state/research_v1_1。
+- 受控执行和本地 Pilot 创建绑定受控网关的独立研究对象图，复用已有模型传输；不再运行中替换 Agent.gateway，避免子服务保留未受控依赖。
+
+ResearchAgent 的七个 Mixin、FieldPlanWorkflow/StreamingFieldPipeline 的整 Agent 依赖、模型调用旁路元数据、Super/Optimization 领域对象、账号 Runtime 组合、统一 Supervisor/Workbench 与 Repository 契约仍待迁移。第一组完成不等于整套第 12 节已经实现。
+
+本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。

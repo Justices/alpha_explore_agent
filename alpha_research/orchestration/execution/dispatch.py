@@ -42,7 +42,8 @@ def _regular_scope(args, cfg):
     }
 
 
-def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_context=None):
+def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_context=None, *,
+             model=None, stop_signals=None):
     if command not in COMMANDS:
         raise ValueError(f"unknown research workflow command: {command}")
     # Defense in depth: the domain dispatcher must not trust callers who
@@ -53,9 +54,10 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
         inspect_mock_workspace(root)
         if not getattr(gateway, "is_offline_mock", False):
             raise ValueError("live Gateway forbidden in offline mock workspace")
-        if (agent is not None
-                and not getattr(getattr(agent, "model", None),
-                                "is_offline_mock", False)):
+        if agent is not None and not getattr(
+                getattr(agent, "model", None), "is_offline_mock", False):
+            raise ValueError("live model forbidden in offline mock workspace")
+        if model is not None and not getattr(model, "is_offline_mock", False):
             raise ValueError("live model forbidden in offline mock workspace")
     if command == "recover-research":
         return RecoveryCoordinator(root).recover(args.intent_path, gateway=gateway, config=cfg)
@@ -63,20 +65,20 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
         region = _constraint(args.region, (cfg.get("scope") or {}).get("region"),
                              "Region")
         if command == "run-optimization":
-            if agent is None:
+            if model is None:
                 raise ValueError("Optimization model is unavailable")
             max_iterations = getattr(args, "max_iterations", 1)
             return run_bounded_iterations(
                 root, workflow="optimization", objective=args.objective,
                 scope={"source_alpha_id": args.alpha_id, "region": region},
                 source_ref=args.alpha_id, max_iterations=max_iterations,
-                stop_flag=getattr(agent, "stop_flag", None),
+                stop_flag=stop_signals,
                 execution_context=execution_context,
                 run_one=lambda _number, research_id: run_optimization(
-                    gateway, agent.model, cfg, root, alpha_id=args.alpha_id,
+                    gateway, model, cfg, root, alpha_id=args.alpha_id,
                     objective=args.objective, region=region,
                     execution_context=execution_context, research_id=research_id,
-                    stop_flag=getattr(agent, "stop_flag", None)))
+                    stop_flag=stop_signals))
         return prepare_source(gateway, root, alpha_id=args.alpha_id,
                               objective=args.objective, region=region)
     if command in {"plan-super", "run-super"}:
@@ -84,20 +86,20 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
         region = _constraint(args.region, configured.get("region"), "Region")
         delay = _constraint(args.delay, configured.get("delay"), "Delay")
         if command == "run-super":
-            if agent is None:
+            if model is None:
                 raise ValueError("Super research model is unavailable")
             max_iterations = getattr(args, "max_iterations", 1)
             return run_bounded_iterations(
                 root, workflow="super", objective=args.objective,
                 scope={"region": region, "delay": delay},
                 source_ref=None, max_iterations=max_iterations,
-                stop_flag=getattr(agent, "stop_flag", None),
+                stop_flag=stop_signals,
                 execution_context=execution_context,
                 run_one=lambda _number, research_id: run_super_research(
-                    gateway, agent.model, cfg, root, region=region,
+                    gateway, model, cfg, root, region=region,
                     objective=args.objective, delay=delay,
                     execution_context=execution_context, research_id=research_id,
-                    stop_flag=getattr(agent, "stop_flag", None)))
+                    stop_flag=stop_signals))
         return prepare_super_run(gateway, root, region=region,
                                  objective=args.objective, delay=delay)
     if command == "run-campaign":

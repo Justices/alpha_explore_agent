@@ -1,4 +1,4 @@
-"""Small pure helpers shared by the Regular ResearchAgent mixins."""
+"""Execution event emission shared by Regular domain services."""
 
 
 def _emit_execution_event(execution_context, event_type, **payload):

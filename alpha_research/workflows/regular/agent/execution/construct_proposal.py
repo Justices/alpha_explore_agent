@@ -11,7 +11,7 @@ from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.field_catalog import (
     _field_summaries,
 )
-from alpha_research.workflows.regular.agent.support import _emit_execution_event
+from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 

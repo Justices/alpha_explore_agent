@@ -26,7 +26,7 @@ class RuntimeContextTests(unittest.TestCase):
                 runtime = CliRuntimeContext.from_active_cli(
                     root, config, gateway, model, agent, lock)
                 def fake_dispatch(command, args, cfg, state_root, gw, worker,
-                                  execution_context=None):
+                                  execution_context=None, *, model=None, stop_signals=None):
                     calls.append((command, args, cfg, state_root, gw, worker,
                                   execution_context))
                     return {"status": "synthetic"}

@@ -58,13 +58,14 @@ class MockWorkflowAdapter:
             emit = (context or {}).get("emit_event")
             if callable(emit):
                 emit("domain.dispatch_started", {"command": command})
-            if context is None or self.dispatcher is not dispatch:
+            if self.dispatcher is not dispatch:
                 result = self.dispatcher(command, args, self.config, self.root,
                                          self.gateway, self.agent)
             else:
                 result = self.dispatcher(command, args, self.config, self.root,
                                          self.gateway, self.agent,
-                                         execution_context=context)
+                                         execution_context=context, model=self.agent.model,
+                                         stop_signals=getattr(self.agent, "stop_flag", None))
             if not isinstance(result, dict):
                 raise ResearchControlError("research executor returned non-object")
             emit = (context or {}).get("emit_event")

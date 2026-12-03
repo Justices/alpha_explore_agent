@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from alpha_research.workflows.regular.agent import ResearchAgent, ResearchError
 from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
-from alpha_research.workflows.regular.result_processor import ResultProcessor
+from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
+from alpha_research.workflows.regular.retained_candidates import RetainedCandidateService
 from alpha_research.workflows.regular.decisions import ResearchDecisionSession
 from alpha_research.workflows.regular.field_catalog import (
     _admissible_field_rows, _campaign_field_pool, _rows,
@@ -119,19 +120,22 @@ class RegularBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchError, "test_period"):
             _validate_test_period("P1Y0M0D", {})
 
-    def test_result_processor_is_the_audit_owner(self):
+    def test_receipt_verifier_is_the_audit_owner(self):
         agent = ResearchAgent.__new__(ResearchAgent)
-        agent.results = ResultProcessor(agent)
-        with patch.object(ResultProcessor, "audit",
+        agent.receipts = ReceiptVerifier(gateway=None, config={}, qualification=None)
+        agent.retained_candidates = RetainedCandidateService(
+            gateway=None, config={}, runs_root=Path("runs"),
+            case_evidence=None, decisions=None, receipts=agent.receipts)
+        with patch.object(ReceiptVerifier, "audit",
                           return_value={"safe": True}) as call:
-            result = agent.results.audit(
+            result = agent.receipts.audit(
                 Path("batch"), {"dataset_id": "risk60"}, ["A1"], {}, {})
             self.assertEqual(result, {"safe": True})
             self.assertEqual(call.call_count, 1)
-        with patch.object(ResultProcessor, "refresh_retained",
+        with patch.object(RetainedCandidateService, "refresh_retained",
                           return_value=([], {})):
             self.assertEqual(
-                agent.results.refresh_retained({}, [], {}, 0.7, Path("batch")),
+                agent.retained_candidates.refresh_retained({}, [], {}, 0.7, Path("batch")),
                 ([], {}))
 
     def test_agent_field_workflow_delegates_without_starting_platform(self):

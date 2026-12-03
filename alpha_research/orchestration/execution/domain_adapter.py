@@ -171,20 +171,19 @@ class AdmittedCliDomainAdapter:
             bounded = BoundedSimulationGateway(
                 self.runtime.gateway,
                 max_simulation_requests=receipt["max_simulation_requests"])
-            # RegularAgent is already owned by the CLI; it must not retain a
-            # shadow unrestricted gateway while the domain dispatcher uses
-            # the admitted wrapper. Restore the original reference afterward.
-            previous = self.runtime.agent.gateway
-            if previous is not self.runtime.gateway:
+            # Every service in this execution is constructed with the admitted
+            # transport. Never mutate a live Agent's dependency graph.
+            from alpha_research.workflows.regular.agent import ResearchAgent
+            if self.runtime.agent.gateway is not self.runtime.gateway:
                 raise ResearchControlError("CLI Agent Gateway identity drift")
-            self.runtime.agent.gateway = bounded
-            try:
-                outcome = dispatch(
-                    command, args, self.runtime.config,
-                    self.runtime.state_root, bounded,
-                    self.runtime.agent, execution_context=context)
-            finally:
-                self.runtime.agent.gateway = previous
+            agent = ResearchAgent(
+                bounded, self.runtime.model, self.runtime.config,
+                self.runtime.state_root / "runs",
+                stop_flag=self.runtime.stop_signals,
+            )
+            outcome = dispatch(
+                command, args, self.runtime.config,
+                self.runtime.state_root, bounded, agent, execution_context=context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("live domain execution returned non-object")
             # Do not turn unresolved, failed or empty campaigns into a

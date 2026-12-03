@@ -8,7 +8,7 @@ from alpha_research.state.store import (
 from alpha_research.integrations.model.prompts import FIELD_EVIDENCE_KEYS
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.agent.support import _emit_execution_event
+from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 

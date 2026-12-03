@@ -17,7 +17,11 @@ from alpha_research.integrations.model.prompts import REQUIRED_FIELD_DIMENSIONS
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.decisions import ResearchDecisionSession
 from alpha_research.workflows.regular.field_plan import FieldPlanWorkflow
-from alpha_research.workflows.regular.result_processor import ResultProcessor
+from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
+from alpha_research.workflows.regular.batch_qualification import RegularBatchQualification
+from alpha_research.workflows.regular.retained_candidates import RetainedCandidateService
+from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
+from alpha_research.qualification.service import CandidateQualificationService
 from alpha_research.workflows.regular.agent.context import ResearchContextMixin
 from alpha_research.workflows.regular.agent.batch import ResearchBatchMixin
 from alpha_research.workflows.regular.agent.attribution import ResearchAttributionMixin
@@ -25,7 +29,7 @@ from alpha_research.workflows.regular.agent.recovery import ResearchRecoveryMixi
 from alpha_research.workflows.regular.agent.execution.once import ResearchOnceMixin
 from alpha_research.workflows.regular.agent.execution.production import ResearchProductionMixin
 from alpha_research.workflows.regular.agent.execution.case import ResearchCaseMixin
-from alpha_research.workflows.regular.agent.support import _emit_execution_event
+from alpha_research.workflows.regular.events import _emit_execution_event
 
 
 class ResearchAgent(
@@ -57,7 +61,21 @@ class ResearchAgent(
         self._decisions = ResearchDecisionSession(
             self.knowledge, self.recorder, self.state_root,
         )
-        self.results = ResultProcessor(self)
+        self.case_evidence = CaseEvidenceStore(self.runs_root, self.knowledge)
+        self.receipts = ReceiptVerifier(
+            gateway=gateway, config=config,
+            qualification=CandidateQualificationService(gateway, self.runs_root.resolve().parent, config),
+        )
+        self.retained_candidates = RetainedCandidateService(
+            gateway=gateway, config=config, runs_root=self.runs_root,
+            case_evidence=self.case_evidence, decisions=self._decisions,
+            receipts=self.receipts,
+        )
+        self.batch_qualification = RegularBatchQualification(
+            gateway=gateway, config=config, case_evidence=self.case_evidence,
+            decisions=self._decisions, retained_candidates=self.retained_candidates,
+            receipts=self.receipts,
+        )
         self.field_plans = FieldPlanWorkflow(self)
         if hasattr(gateway, "alpha_lookup"):
             gateway.alpha_lookup = self._lookup_alpha_state

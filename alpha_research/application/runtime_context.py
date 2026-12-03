@@ -21,9 +21,10 @@ class CliRuntimeContext:
     model: object
     agent: object
     execution_lock_path: Path
+    stop_signals: object = None
 
     @classmethod
-    def from_active_cli(cls, root, config, gateway, model, agent, lock):
+    def from_active_cli(cls, root, config, gateway, model, agent, lock, *, stop_signals=None):
         root = Path(root).resolve()
         expected = root / "state" / "agent.lock"
         if (lock is None or Path(getattr(lock, "path", "")).resolve() != expected
@@ -39,17 +40,14 @@ class CliRuntimeContext:
                     or not getattr(model, "is_offline_mock", False)):
                 raise ResearchControlError(
                     "active live CLI runtime forbidden in offline mock workspace")
-        return cls(root, config, gateway, model, agent, expected)
+        return cls(root, config, gateway, model, agent, expected, stop_signals)
 
     def dispatch(self, command, args, *, dispatcher=None, execution_context=None):
         """Reuse the original domain Dispatch with existing CLI objects."""
         if dispatcher is None:
             from alpha_research.orchestration.execution.dispatch import dispatch as dispatcher
 
-        if execution_context is None:
-            return dispatcher(
-                command, args, self.config, self.state_root,
-                self.gateway, self.agent)
         return dispatcher(
             command, args, self.config, self.state_root,
-            self.gateway, self.agent, execution_context=execution_context)
+            self.gateway, self.agent, execution_context=execution_context,
+            model=self.model, stop_signals=self.stop_signals)

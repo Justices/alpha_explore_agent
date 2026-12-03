@@ -100,12 +100,12 @@ class CliBoundaryTests(unittest.TestCase):
         application_root = package_root / "application"
         for module in (
                 "cli.py", "cli_guards.py", "cli_registry.py",
-                "research_runtime.py", "research_setup.py",
+                "research_application.py", "composition.py", "execution_resources.py",
                 "research_execution.py", "dependencies.py"):
             self.assertTrue((application_root / module).is_file(), module)
         self.assertLessEqual(
-            len((application_root / "research_runtime.py").read_text(
-                encoding="utf-8").splitlines()), 30)
+            len((application_root / "research_application.py").read_text(
+                encoding="utf-8").splitlines()), 60)
         for module in application_root.rglob("*.py"):
             source = module.read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.cli_commands", source, str(module))

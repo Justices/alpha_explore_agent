@@ -1719,7 +1719,7 @@ class TestResearchAgent(unittest.TestCase):
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
         self.gateway.ra_by_alpha["A1"] = "FAIL"
 
-        agent.results.refresh_retained(case["contenders"], [], case["scope"], 0.7,
+        agent.retained_candidates.refresh_retained(case["contenders"], [], case["scope"], 0.7,
                                            Path(result["batch_dir"]))
 
         self.assertTrue(case["contenders"]["A1"]["ra_rejected"])

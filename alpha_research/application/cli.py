@@ -5,7 +5,7 @@ from alpha_research.application.cli_guards import (
     resolve_stop_flag, validate_entry_guards,
 )
 from alpha_research.application.cli_registry import resolve_registry
-from alpha_research.application.research_runtime import run_research_runtime
+from alpha_research.application.research_application import ResearchCommandApplication
 
 
 def run_application(args, dependencies):
@@ -23,6 +23,5 @@ def run_application(args, dependencies):
     if result is not None:
         return result
 
-    return run_research_runtime(
-        args, root, identity, registry_path,
-        registry_assignments, dependencies)
+    return ResearchCommandApplication(dependencies).run(
+        args, root, identity, registry_path, registry_assignments)

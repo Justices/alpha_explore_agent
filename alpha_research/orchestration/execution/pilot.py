@@ -178,25 +178,20 @@ class LocalRegularPilotAdapter:
             if StopSignals(self.runner.state_root / "state").exists():
                 raise ResearchControlError("pilot stopped before workflow dispatch")
             command, args = command_and_args("regular", request)
-            agent = self.runtime.agent
-            original_gateway = agent.gateway
-            # The SAME active model and domain agent are reused. Both paths
-            # pass through one bounded gateway; the wrapper is never persisted.
-            try:
-                agent.gateway = self.gateway
-                # The supervised one-POST pilot reserves its only BRAIN
-                # Simulation for the production batch. Catalog coverage is
-                # checked deterministically; optional diagnostic probes are
-                # disabled and cannot consume or collide with that reservation.
-                domain_context = {
-                    **context, "allow_diagnostic_simulations": False,
-                    "allow_dataset_optimization": False,
-                }
-                outcome = dispatch(
-                    command, args, self.config, self.runner.state_root,
-                    self.gateway, agent, execution_context=domain_context)
-            finally:
-                agent.gateway = original_gateway
+            from alpha_research.workflows.regular.agent import ResearchAgent
+            agent = ResearchAgent(
+                self.gateway, self.runtime.model, self.config,
+                self.runner.state_root / "runs",
+                stop_flag=self.runtime.stop_signals,
+            )
+            # The only reserved Simulation is the production batch.
+            domain_context = {
+                **context, "allow_diagnostic_simulations": False,
+                "allow_dataset_optimization": False,
+            }
+            outcome = dispatch(
+                command, args, self.config, self.runner.state_root,
+                self.gateway, agent, execution_context=domain_context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("pilot domain executor returned invalid result")
             # A campaign can return an unresolved/empty result without throwing.

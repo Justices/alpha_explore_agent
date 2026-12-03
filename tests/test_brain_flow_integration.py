@@ -1,3 +1,5 @@
+from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
+from alpha_research.qualification.service import CandidateQualificationService
 import json
 import sys
 import tempfile
@@ -200,6 +202,9 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         self.agent = ResearchAgent.__new__(ResearchAgent)
         self.agent.gateway = Gateway()
         self.agent.config = self.config
+        self.agent.receipts = ReceiptVerifier(
+            gateway=self.agent.gateway, config=self.config,
+            qualification=CandidateQualificationService(self.agent.gateway, self.batch.parent, self.config))
 
     def _run(self):
         verdict = evaluate_candidate(
@@ -208,7 +213,7 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
             expected_pairwise_ids=list(self.correlations["pairwise"]), operator_count=1)
         verdict["correlations"] = deepcopy(self.correlations)
         gate = {"A1": verdict}
-        self.agent.results.audit(
+        self.agent.receipts.audit(
             self.batch, self.prereg, ["A1"], self.readback, gate)
         return gate["A1"]
 

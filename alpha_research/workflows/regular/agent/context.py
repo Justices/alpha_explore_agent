@@ -13,7 +13,6 @@ from alpha_research.workflows.regular.scope import (
 from alpha_research.progress import write_progress
 import json
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.case_evidence import CaseEvidenceStore
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
 
 
@@ -30,27 +29,23 @@ class ResearchContextMixin:
     def _decide(self, task, context, batch_dir=None):
         return self._decisions.decide(task, context, batch_dir)
     
-    def _case_evidence(self):
-        # Also works for minimal audit test fixtures that bypass __init__.
-        return CaseEvidenceStore(self.runs_root, getattr(self, "knowledge", None))
-    
     def _lookup_alpha_state(self, alpha_id):
-        return self._case_evidence().lookup_alpha_state(alpha_id)
+        return self.case_evidence.lookup_alpha_state(alpha_id)
     
     def _register_alpha_state(self, alpha_id, state):
-        return self._case_evidence().register_alpha_state(alpha_id, state)
+        return self.case_evidence.register_alpha_state(alpha_id, state)
     
     def _case_path(self, objective, scope):
-        return self._case_evidence().case_path(objective, scope)
+        return self.case_evidence.case_path(objective, scope)
     
     def _resolve_remedy_reference(self, objective, diagnosis_id, remedy_id,
                                   allow_round_overrun=False):
-        return self._case_evidence().resolve_remedy_reference(
+        return self.case_evidence.resolve_remedy_reference(
             objective, diagnosis_id, remedy_id, allow_round_overrun,
         )
     
     def _read_case(self, objective, scope):
-        return self._case_evidence().read_case(objective, scope)
+        return self.case_evidence.read_case(objective, scope)
     
     def _assert_gate_config(self):
         configured = self.config.get("gate")

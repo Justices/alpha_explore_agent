@@ -1,186 +1,26 @@
-"""Canonical BRAIN audit and retained-candidate revalidation.
-
-All platform operations remain delegated through ResearchAgent's authorized
-Gateway and recovery context. This component never submits an Alpha, changes
-the user scope, or bypasses RA / platform / correlation qualification.
-"""
+"""Revalidate retained candidates using their bound evidence and current audits."""
 import json
-from datetime import datetime
+from copy import deepcopy
 from pathlib import Path
 
-from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.qualification.audit_policy import reconcile_audit_evidence
 from alpha_research.qualification.gates import (
     evaluate_candidate, local_self_correlation_state, parse_correlations,
 )
 from alpha_research.qualification.ppa import ppa_gate_kwargs
-from alpha_research.qualification.service import CandidateQualificationService
 from alpha_research.state.store import atomic_write_json, verify_prereg
 from alpha_research.workflows.regular.errors import ResearchError
 
 
-class ResultProcessor:
-    def __init__(self, agent):
-        self.agent = agent
+class RetainedCandidateService:
+    """Own retained-candidate refresh without access to the parent Agent."""
 
-    def audit(self, batch_dir, prereg, alpha_ids, readback, gate,
-                               contender_ids=None, *, audit_id=None, error_dir=None):
-        raw_path = Path(batch_dir) / "simulation_raw.json"
-        try:
-            runner = json.loads(raw_path.read_text(encoding="utf-8")).get("runner")
-            if not isinstance(runner, dict):
-                raise ResearchError("canonical runner evidence is missing")
-            results_path = Path(runner["output"]).resolve()
-            receipt_path = results_path.with_suffix(".admission.json")
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-            variants = receipt.get("variants")
-            if not isinstance(variants, list):
-                raise ResearchError("canonical admission receipt has no variants")
-            entries = {}
-            for index, alpha_id in enumerate(alpha_ids):
-                expression = prereg["variants"][index]["expression"]
-                matches = [row for row in variants
-                           if isinstance(row, dict) and row.get("expression") == expression]
-                if len(matches) != 1:
-                    raise ResearchError("canonical receipt variant does not bind uniquely")
-                review = readback[alpha_id].get("review") or {}
-                review_reason = review.get("reason")
-                if not isinstance(review_reason, str) or not review_reason.strip():
-                    review_reason = "No completed model review evidence was recorded."
-                review_clear = (review.get("verdict") == "CLEAR"
-                                and isinstance(review.get("evidence_refs"), list)
-                                and bool(review["evidence_refs"]))
-                review_status = "clear" if review_clear else "pending"
-                reviews = {
-                    "robustness": {"status": review_status, "evidence": review_reason},
-                    "tradeoff": {"status": review_status, "evidence": review_reason},
-                }
-                entries[alpha_id] = {
-                    "dataset": prereg["dataset_id"], "subtype": "REGULAR",
-                    "receipt": str(receipt_path), "results": str(results_path),
-                    "variant": matches[0].get("name"),
-                    "field_cache_root": runner.get("field_cache_root"),
-                    "reviews": reviews,
-                }
-            params = {"case_key": runner["case_key"], "run_id": runner["run_id"],
-                      "batch_id": Path(batch_dir).name, "alpha_ids": alpha_ids, "entries": entries,
-                      "self_corr_max": self.agent.config["gate"]["self_corr_max"],
-                      "contender_ids": contender_ids if contender_ids is not None else alpha_ids}
-            if audit_id is not None:
-                params["audit_id"] = audit_id
-            audited = self.agent.gateway.call("audit_alphas", **params)
-            rows = audited.get("results") if isinstance(audited, dict) else None
-            audit_path = audited.get("audit_path") if isinstance(audited, dict) else None
-            if not isinstance(rows, list) or any(
-                    not isinstance(row, dict) or not isinstance(row.get("alpha_id"), str)
-                    or not row["alpha_id"] for row in rows):
-                raise ResearchError("canonical audit rows are malformed")
-            by_id, duplicates = {}, set()
-            for row in rows:
-                alpha_id = row["alpha_id"]
-                if alpha_id in by_id:
-                    duplicates.add(alpha_id)
-                else:
-                    by_id[alpha_id] = row
-            for alpha_id in duplicates:
-                by_id.pop(alpha_id, None)
-        except Exception as exc:
-            error_path = (Path(error_dir) / f"{audit_id}_error.json"
-                          if error_dir is not None and audit_id is not None
-                          else Path(batch_dir) / "canonical_audit_error.json")
-            atomic_write_json(error_path, {
-                "status": "UNAVAILABLE", "error_type": type(exc).__name__,
-                "reason": str(exc)[:2000],
-                "at": datetime.now().astimezone().isoformat()})
-            by_id = {}
-            audit_path = None
-
-        for alpha_id, verdict in gate.items():
-            result = by_id.get(alpha_id)
-            if not isinstance(result, dict):
-                verdict.setdefault("pending", []).append("canonical_audit_unavailable")
-                verdict["pending"] = sorted(set(verdict["pending"]))
-                if verdict.get("status") == "CANDIDATE":
-                    verdict["status"] = "PENDING_FULL_AUDIT"
-                verdict["canonical_audit"] = {"status": "unavailable",
-                                               "audit_path": audit_path}
-                continue
-            audit_summary = {
-                "candidate_eligible": result.get("candidate_eligible"),
-                "evidence_complete": result.get("evidence_complete"),
-                "candidate_status": result.get("candidate_status"),
-                "risk_neutralized_state": result.get("risk_neutralized_state"),
-                "gate_failures": result.get("gate_failures", []),
-                "gate_pending": result.get("gate_pending", []),
-                "audit_path": audit_path,
-            }
-            configured_gate = self.agent.config.get("gate")
-            effective_gate = dict(configured_gate) if isinstance(configured_gate, dict) else {}
-            for key in ("risk_neutralized_sharpe_min", "risk_neutralized_fitness_min"):
-                effective_gate.setdefault(key, DEFAULT_CONFIG["gate"][key])
-            audit_summary["gate_config"] = effective_gate
-            verdict["canonical_audit"] = audit_summary
-            try:
-                expression = prereg["variants"][alpha_ids.index(alpha_id)]["expression"]
-                reconciled = reconcile_audit_evidence(
-                    alpha_id, result, verdict, readback.get(alpha_id) or {},
-                    prereg, self.agent.config, expression)
-            except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
-                reconciled = {"failures": [], "pending": [
-                    f"canonical_audit:reconciliation_unavailable:{type(exc).__name__}"]}
-            audit_summary["local_gate"] = reconciled.get("local_gate")
-            audit_summary["local_correlations"] = reconciled.get("correlations")
-            if (isinstance(reconciled.get("local_gate"), dict)
-                    and "ppa_eligibility" in reconciled["local_gate"]):
-                verdict["ppa_eligibility"] = reconciled["local_gate"]["ppa_eligibility"]
-            verdict["failures"] = sorted(set(verdict.get("failures", []) +
-                                              reconciled.get("failures", [])))
-            verdict["pending"] = sorted(set(verdict.get("pending", []) +
-                                             reconciled.get("pending", [])))
-            if any(item.startswith("pairwise:") for item in verdict["failures"]):
-                verdict["status"] = "PAIRWISE_CONFLICT"
-            elif any(item.startswith("ra:") for item in verdict["failures"]):
-                verdict["status"] = "RA_FAILED"
-            elif any(item.startswith("platform_check:") for item in verdict["failures"]):
-                verdict["status"] = "PLATFORM_CHECK_FAILED"
-            elif any(item.endswith("_correlation") for item in verdict["failures"]):
-                verdict["status"] = "CORR_REJECTED"
-            elif verdict["failures"] and verdict.get("status") == "CANDIDATE":
-                verdict["status"] = "METRICS_FAILED"
-            elif verdict["pending"] and verdict.get("status") == "CANDIDATE":
-                verdict["status"] = "PENDING_FULL_AUDIT"
-            # Preferred is strictly downstream of a fully reconciled Candidate.
-            # It cannot promote a pending/failed Alpha or alter Candidate status.
-            try:
-                qualification = CandidateQualificationService(
-                    self.agent.gateway, getattr(self, "state_root", batch_dir.parent), self.agent.config).qualify_from_evidence(
-                        workflow="regular", alpha_id=alpha_id,
-                        candidate_ref=str(batch_dir),
-                        source_ref=str(audit_path or batch_dir),
-                        details=result.get("raw_details"),
-                        correlations=reconciled.get("correlations"),
-                        pairwise=(reconciled.get("correlations") or {}).get("pairwise", {}),
-                        expected_pairwise_ids=list(
-                            ((reconciled.get("correlations") or {}).get("pairwise") or {}).keys()),
-                        evidence_refs={"canonical_audit": str(audit_path or ""),
-                                       "batch_dir": str(batch_dir),
-                                       "local_self_correlation": result.get("local_self_correlation")},
-                        external_failures=verdict.get("failures", []),
-                        external_pending=verdict.get("pending", []),
-                        external_status=verdict.get("status"))
-                verdict["status"] = qualification["candidate_status"]
-                verdict["candidate_id"] = qualification["candidate_id"]
-                verdict["candidate_record_ref"] = qualification["candidate_ref"]
-                verdict["preferred_record_ref"] = qualification["preferred_ref"]
-                verdict["preferred"] = qualification["preferred"]
-                verdict["preferred_status"] = qualification["preferred"]["status"]
-            except (KeyError, TypeError, ValueError, AttributeError) as exc:
-                verdict.setdefault("pending", []).append(
-                    "candidate_pool_persistence_unavailable:" + type(exc).__name__)
-                verdict["pending"] = sorted(set(verdict["pending"]))
-                if verdict.get("status") == "CANDIDATE":
-                    verdict["status"] = "PENDING_FULL_AUDIT"
-        return by_id
+    def __init__(self, *, gateway, config, runs_root, case_evidence, decisions, receipts):
+        self.gateway = gateway
+        self.config = deepcopy(config)
+        self.runs_root = Path(runs_root).resolve()
+        self.case_evidence = case_evidence
+        self.decisions = decisions
+        self.receipts = receipts
 
     def refresh_retained(self, contenders, current_ids, scope, self_limit, batch_dir):
         """Recheck retained candidates before using them in the active review pool."""
@@ -190,7 +30,7 @@ class ResultProcessor:
                 continue
             details = None
             try:
-                details = self.agent.gateway.call("get_alpha_details", alpha_id=alpha_id)
+                details = self.gateway.call("get_alpha_details", alpha_id=alpha_id)
                 settings = details.get("settings") if isinstance(details, dict) else None
                 if (not isinstance(details, dict) or details.get("id") != alpha_id
                         or details.get("type") != "REGULAR" or not isinstance(settings, dict)
@@ -201,12 +41,12 @@ class ResultProcessor:
                     raise ResearchError("retained contender scope is unavailable or changed")
                 is_data = details.get("is")
                 checks = {"checks": is_data.get("checks") if isinstance(is_data, dict) else None}
-                verdict = evaluate_candidate(details, checks, scope["region"], self.agent.config)
+                verdict = evaluate_candidate(details, checks, scope["region"], self.config)
                 entry = {"details": details, "ra_fail_count": verdict["ra_fail_count"]}
                 item["retained_unverified"] = False
                 if verdict["ra_fail_count"]:
                     item["ra_rejected"] = True
-                    self.agent._register_alpha_state(alpha_id, {"state": "RA_FAILED",
+                    self.case_evidence.register_alpha_state(alpha_id, {"state": "RA_FAILED",
                         "ra_fail_count": verdict["ra_fail_count"], "ra_readable": True,
                         "self_corr_max": self_limit})
                     if item.get("status") != "PAIRWISE_CONFLICT":
@@ -220,9 +60,9 @@ class ResultProcessor:
                     item["ra_rejected"] = False
                     state = {"state": "RA_PASSED", "ra_fail_count": 0,
                              "ra_readable": True, "self_corr_max": self_limit}
-                    self.agent._register_alpha_state(alpha_id, state)
+                    self.case_evidence.register_alpha_state(alpha_id, state)
                     try:
-                        local_self = self.agent.gateway.call("check_local_self_correlation",
+                        local_self = self.gateway.call("check_local_self_correlation",
                                                        alpha_id=alpha_id, self_corr_max=self_limit,
                                                        batch_id=Path(batch_dir).name)
                     except Exception as exc:
@@ -233,14 +73,14 @@ class ResultProcessor:
                         details = latest
                         is_data = details.get("is")
                         checks = {"checks": is_data.get("checks") if isinstance(is_data, dict) else None}
-                        verdict = evaluate_candidate(details, checks, scope["region"], self.agent.config)
+                        verdict = evaluate_candidate(details, checks, scope["region"], self.config)
                         entry["prefilter_details"] = details
                         entry["ra_fail_count"] = verdict["ra_fail_count"]
                         if verdict["ra_fail_count"]:
                             item["ra_rejected"] = True
                             if item.get("status") != "PAIRWISE_CONFLICT":
                                 item["status"] = "RA_FAILED"
-                            self.agent._register_alpha_state(alpha_id, {"state": "RA_FAILED",
+                            self.case_evidence.register_alpha_state(alpha_id, {"state": "RA_FAILED",
                                 "ra_fail_count": verdict["ra_fail_count"], "ra_readable": True,
                                 "self_corr_max": self_limit})
                             entry.update({"status": "ra_failed", "local_self": local_self})
@@ -249,7 +89,7 @@ class ResultProcessor:
                         if not verdict["correlation_allowed"]:
                             raise ResearchError("retained contender RA checks changed or are unavailable")
                     state["local_self"] = local_self
-                    self.agent._register_alpha_state(alpha_id, state)
+                    self.case_evidence.register_alpha_state(alpha_id, state)
                     local_state = local_self_correlation_state(local_self, self_limit)
                     item["local_self_rejected"] = local_state == "fail"
                     if local_state == "fail":
@@ -262,7 +102,7 @@ class ResultProcessor:
                 evidence[alpha_id] = entry
             except Exception as exc:
                 item["retained_unverified"] = True
-                self.agent._register_alpha_state(alpha_id, {"state": "RA_UNAVAILABLE",
+                self.case_evidence.register_alpha_state(alpha_id, {"state": "RA_UNAVAILABLE",
                     "ra_fail_count": None, "ra_readable": False, "self_corr_max": self_limit})
                 if item.get("status") == "CANDIDATE":
                     item["status"] = "EVIDENCE_PENDING"
@@ -297,7 +137,7 @@ class ResultProcessor:
                 verdict = None
                 try:
                     prior_dir = Path(item["batch"]).resolve()
-                    if not prior_dir.is_relative_to(self.agent.runs_root.resolve()):
+                    if not prior_dir.is_relative_to(self.runs_root.resolve()):
                         raise ResearchError("retained batch is outside this research root")
                     prereg_path = prior_dir / "prereg.json"
                     state = json.loads((prior_dir / "state.json").read_text(encoding="utf-8"))
@@ -321,16 +161,16 @@ class ResultProcessor:
                     if not isinstance(expression, str) or prior_code != expression:
                         raise ResearchError("retained expression is not bound to its pre-registration")
                     prereg = {**prereg, "variants": [variant]}
-                    self.agent.gateway.call("set_case", **current_case)
-                    self_limit = self.agent.config["gate"]["self_corr_max"]
+                    self.gateway.call("set_case", **current_case)
+                    self_limit = self.config["gate"]["self_corr_max"]
                     state = {"state": "RA_PASSED", "ra_fail_count": 0,
                              "ra_readable": True, "self_corr_max": self_limit}
-                    self.agent._register_alpha_state(alpha_id, state)
-                    local_self = self.agent.gateway.call("check_local_self_correlation",
+                    self.case_evidence.register_alpha_state(alpha_id, state)
+                    local_self = self.gateway.call("check_local_self_correlation",
                                                    alpha_id=alpha_id, self_corr_max=self_limit,
                                                    batch_id=Path(batch_dir).name)
                     state["local_self"] = local_self
-                    self.agent._register_alpha_state(alpha_id, state)
+                    self.case_evidence.register_alpha_state(alpha_id, state)
                     detail = ((local_self.get("ra_details") if isinstance(local_self, dict) else None)
                               or (prechecks.get(alpha_id) or {}).get("prefilter_details")
                               or (prechecks.get(alpha_id) or {}).get("details"))
@@ -343,17 +183,17 @@ class ResultProcessor:
                                  and not row.get("retained_unverified")]
                     raw, correlations = None, None
                     verdict = evaluate_candidate(
-                        detail, checks, scope["region"], self.agent.config,
+                        detail, checks, scope["region"], self.config,
                         expected_pairwise_ids=other_ids,
                         operator_count=(prereg.get("operator_counts") or {}).get(expression),
                         local_self=local_self, **ppa_gate_kwargs(prereg, expression))
                     if local_self_correlation_state(local_self, self_limit) == "pass":
-                        raw = self.agent.gateway.call("check_correlation", alpha_id=alpha_id,
+                        raw = self.gateway.call("check_correlation", alpha_id=alpha_id,
                                                 contender_ids=other_ids, self_corr_max=self_limit,
                                                 batch_id=Path(batch_dir).name)
                         correlations = parse_correlations(raw, other_ids)
                     verdict = evaluate_candidate(
-                        detail, checks, scope["region"], self.agent.config, correlations=correlations,
+                        detail, checks, scope["region"], self.config, correlations=correlations,
                         pairwise=(correlations or {}).get("pairwise"), expected_pairwise_ids=other_ids,
                         operator_count=(prereg.get("operator_counts") or {}).get(expression),
                         local_self=local_self, **ppa_gate_kwargs(prereg, expression))
@@ -367,7 +207,7 @@ class ResultProcessor:
                         if verdict["pending"] and verdict["status"] == "CANDIDATE":
                             verdict["status"] = "EVIDENCE_PENDING"
                     if verdict["status"] == "CANDIDATE":
-                        review = self.agent._decide("review_candidate", {
+                        review = self.decisions.decide("review_candidate", {
                             "objective": prereg["objective"], "dataset_id": prereg["dataset_id"],
                             "scope": prereg["scope"], "preregistration": prereg,
                             "alpha_id": alpha_id, "evidence": readback, "gate": verdict},
@@ -381,7 +221,7 @@ class ResultProcessor:
                             verdict["status"] = "REVIEW_PENDING"
                             verdict["pending"].append("candidate_review")
                     gate = {alpha_id: verdict}
-                    self.agent.results.audit(
+                    self.receipts.audit(
                         prior_dir, prereg, [alpha_id], {alpha_id: readback}, gate,
                         contender_ids=[alpha_id, *other_ids],
                         audit_id=f"{Path(batch_dir).name}_{alpha_id}", error_dir=batch_dir)
@@ -416,5 +256,5 @@ class ResultProcessor:
                             contenders[other]["reaudit_required"] = True
             atomic_write_json(Path(batch_dir) / "retained_candidate_audits.json", reaudits)
         finally:
-            self.agent.gateway.call("set_case", **current_case)
+            self.gateway.call("set_case", **current_case)
 
