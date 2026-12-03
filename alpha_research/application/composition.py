@@ -15,6 +15,11 @@ from alpha_research.state.task_workspace import task_stop_flag
 from alpha_research.application.regular_composition import build_regular_batch_runner
 from alpha_research.application.task_configuration import TaskConfiguration
 from alpha_research.orchestration.tasks.repository import TaskRepository
+from alpha_research.application.research_requests import ResearchRequestResolver
+from alpha_research.application.agent_composition import (
+    bind_session,
+    build_research_agent,
+)
 
 
 class ResearchSetupError(ValueError):
@@ -89,6 +94,13 @@ class ResearchCompositionRoot:
                 TaskConfiguration(root=shared, arguments=()).verify(
                     TaskRepository(shared).configuration(task_id), admitted
                 )
+                resources.admitted = admitted
+                resources.binding = TaskRepository(shared).binding(task_id)
+                requested_slots = getattr(args, "simulation_slots", None)
+                if requested_slots is not None and requested_slots != admitted["slots"]:
+                    raise ResearchSetupError(
+                        "requested allocation differs from the admitted task"
+                    )
             self._assemble(
                 resources, args, registry_path, registry_assignments, environment
             )
@@ -111,18 +123,45 @@ class ResearchCompositionRoot:
                 args.config is None or is_default_config_path(config_path, root)
             ),
         )
-        model_free = args.command in {
-            "plan-regular",
-            "plan-optimization",
-            "plan-super",
-            "recover-research",
-            "sync-backtest-cache",
-            "tag-alpha",
-        } or (
-            args.command in {"recover-workflow", "recover-task"}
-            and args.workflow != "regular"
+        control = None
+        if args.command == "recover-task":
+            from alpha_research.orchestration.engine import MainOrchestrator
+
+            control = MainOrchestrator(
+                resources.identity[0] if resources.identity else root
+            )
+        resources.research = ResearchRequestResolver(
+            root, cfg, control=control
+        ).resolve(args)
+        model_free = (
+            not resources.research.needs_model
+            if resources.research
+            else args.command
+            in {
+                "plan-regular",
+                "plan-optimization",
+                "plan-super",
+                "recover-research",
+                "sync-backtest-cache",
+                "tag-alpha",
+            }
+            or (
+                args.command in {"recover-workflow", "recover-task"}
+                and args.workflow != "regular"
+            )
         )
-        if not model_free:
+        selections = (resources.admitted or {}).get("models")
+        if resources.research and selections:
+            admitted_assignments = {
+                "research_lead": selections["lead"],
+                "research_executor": selections["executor"],
+            }
+            if registry_assignments and registry_assignments != admitted_assignments:
+                raise ResearchSetupError(
+                    "requested models differ from the admitted task"
+                )
+            registry_assignments = admitted_assignments
+        if not model_free or (resources.research and registry_assignments):
             if registry_assignments:
                 cfg = prepare_registered_model_runtime(
                     cfg, registry_assignments, registry_path
@@ -133,7 +172,13 @@ class ResearchCompositionRoot:
                     raise ModelRegistryError(
                         "select registered roles with --lead <id> --executor <id>"
                     )
-            resources.model = self.dependencies.model_client_factory(cfg["model"])
+            if selections:
+                from alpha_research.state.fingerprint import fingerprint_json
+
+                if fingerprint_json(cfg["model"]) != selections["profile_sha256"]:
+                    raise ResearchSetupError("admitted model profile changed")
+            if not model_free:
+                resources.model = self.dependencies.model_client_factory(cfg["model"])
         resources.config = cfg
         # A private environment snapshot belongs to this transport. Preparing
         # another execution must not redirect an already-assembled gateway.
@@ -161,12 +206,34 @@ class ResearchCompositionRoot:
         resources.gateway = self.dependencies.gateway_factory(
             credentials=credentials, environ=environ
         )
-        if not model_free and args.command not in {"run-super", "run-optimization"}:
-            resources.agent = build_regular_batch_runner(
+        in_flight = None
+        if resources.research:
+            session, sessions, in_flight = bind_session(
+                resources, resources.research, resources.admitted, resources.binding
+            )
+        if not model_free and (
+            resources.research is None
+            or resources.research.request.workflow == "regular"
+        ):
+            resources.batches = build_regular_batch_runner(
                 resources.gateway,
                 resources.model,
                 cfg,
                 root / "runs",
                 stop_flag=resources.stop_signals,
-                simulation_slots=getattr(args, "simulation_slots", None),
+                simulation_slots=(
+                    resources.admitted["slots"]
+                    if resources.admitted
+                    else getattr(args, "simulation_slots", None)
+                ),
+                in_flight=in_flight,
+            )
+        if resources.research:
+            resources.agent = build_research_agent(
+                resources,
+                resources.research,
+                session,
+                sessions,
+                in_flight,
+                control=control,
             )

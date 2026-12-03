@@ -11,7 +11,7 @@ The workspace is permanently marked as mock-only before any task is created.
 from pathlib import Path
 
 from alpha_research.config import is_default_config_path
-from alpha_research.orchestration.execution.dispatch import _constraint
+from alpha_research.application.research_requests import scope_constraint
 from alpha_research.orchestration.execution.mock import build_domain_mock_adapter
 from alpha_research.orchestration.execution.mock import mock_domain_boundary
 from alpha_research.errors import ResearchControlError
@@ -30,9 +30,9 @@ from alpha_research.state.writer_lock import SingleWriterLock
 
 def _build_request(args, config):
     scope = config["scope"]
-    region = _constraint(args.region, scope.get("region"), "Region")
-    delay = _constraint(args.delay, scope.get("delay"), "Delay")
-    universe = _constraint(args.universe, scope.get("universe"), "Universe")
+    region = scope_constraint(args.region, scope.get("region"), "Region")
+    delay = scope_constraint(args.delay, scope.get("delay"), "Delay")
+    universe = scope_constraint(args.universe, scope.get("universe"), "Universe")
     if not isinstance(region, str) or not region.strip():
         raise ResearchControlError("offline E2E requires Region")
     if delay is None:
@@ -63,7 +63,7 @@ def _build_request(args, config):
             raise ResearchControlError(
                 "offline E2E requires a nonempty list of unique valid Dataset IDs")
         request["dataset_ids"] = datasets
-        request["category"] = _constraint(
+        request["category"] = scope_constraint(
             args.category, scope.get("category"), "Category")
         request["ppa_profile"] = bool(args.ppa)
     else:

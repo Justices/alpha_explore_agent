@@ -227,14 +227,14 @@ def prepare_offline_research(orchestrator, task_id):
                 # reservation are active only during this context.
                 with runtime, mock_domain_boundary(request["region"]):
                     if task["workflow"] == "super":
-                        from alpha_research.application.workflow_composition import build_super_workflow
-                        result = build_super_workflow(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
+                        from alpha_research.application.workflow_composition import build_super_run_runner
+                        result = build_super_run_runner(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
                                      delay=request["delay"],
                                      objective=request["objective"],
                                      preparation_handoff=handoff)
                     else:
-                        from alpha_research.application.workflow_composition import build_optimization_workflow
-                        result = build_optimization_workflow(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
+                        from alpha_research.application.workflow_composition import build_optimization_run_runner
+                        result = build_optimization_run_runner(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
                                      alpha_id=request["alpha_id"],
                                      objective=request["objective"],
                                      preparation_handoff=handoff)

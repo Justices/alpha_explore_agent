@@ -35,19 +35,19 @@ class OfflineResearchAdapter:
 
 
 class MockWorkflowAdapter:
-    def __init__(self, state_root, config, gateway, agent, *,
+    def __init__(self, state_root, config, gateway, batches, *,
                  dispatcher=dispatch):
         if not getattr(gateway, "is_offline_mock", False):
             raise ResearchControlError("explicit offline mock gateway is required")
-        if agent is None:
+        if batches is None:
             raise ResearchControlError("mock agent is required")
-        if dispatcher is dispatch and not getattr(getattr(agent, "model", None),
+        if dispatcher is dispatch and not getattr(getattr(batches, "model", None),
                                                   "is_offline_mock", False):
             raise ResearchControlError("explicit offline mock model is required")
         self.root = state_root
         self.config = config
         self.gateway = gateway
-        self.agent = agent
+        self.batches = batches
         self.dispatcher = dispatcher
 
     def run(self, workflow, step, request, checkpoints, context=None):
@@ -60,12 +60,12 @@ class MockWorkflowAdapter:
                 emit("domain.dispatch_started", {"command": command})
             if self.dispatcher is not dispatch:
                 result = self.dispatcher(command, args, self.config, self.root,
-                                         self.gateway, self.agent)
+                                         self.gateway, self.batches)
             else:
                 result = self.dispatcher(command, args, self.config, self.root,
-                                         self.gateway, self.agent,
-                                         execution_context=context, model=self.agent.model,
-                                         stop_signals=getattr(self.agent, "stop_flag", None))
+                                         self.gateway, self.batches,
+                                         execution_context=context, model=self.batches.model,
+                                         stop_signals=getattr(self.batches, "stop_flag", None))
             if not isinstance(result, dict):
                 raise ResearchControlError("research executor returned non-object")
             emit = (context or {}).get("emit_event")

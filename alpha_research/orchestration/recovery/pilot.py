@@ -192,7 +192,7 @@ def recover_saved_pilot(root, task_id, call_id, config):
             runner,
             task_id,
             gateway=None,
-            agent=evidence,
+            batches=evidence,
             expected_workflow="regular",
             saved_pilot=True,
         )

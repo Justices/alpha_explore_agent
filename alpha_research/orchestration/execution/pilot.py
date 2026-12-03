@@ -150,7 +150,7 @@ class LocalRegularPilotAdapter:
                 identity is None or identity[0] != runner.state_root):
             raise ResearchControlError("pilot runtime state-root identity mismatch")
         if (runtime.gateway is None or runtime.model is None
-                or runtime.agent is None
+                or runtime.batches is None
                 or getattr(runtime.gateway, "is_offline_mock", False)
                 or getattr(runtime.model, "is_offline_mock", False)):
             raise ResearchControlError("pilot cannot run with absent or mock live providers")
@@ -183,7 +183,7 @@ class LocalRegularPilotAdapter:
                 raise ResearchControlError("pilot stopped before workflow dispatch")
             command, args = command_and_args("regular", request)
             from alpha_research.application.regular_composition import build_regular_batch_runner
-            agent = build_regular_batch_runner(
+            batches = build_regular_batch_runner(
                 self.gateway, self.runtime.model, self.config,
                 self.runtime.state_root / "runs",
                 stop_flag=self.runtime.stop_signals,
@@ -196,7 +196,7 @@ class LocalRegularPilotAdapter:
             }
             outcome = dispatch(
                 command, args, self.config, self.runtime.state_root,
-                self.gateway, agent, execution_context=domain_context)
+                self.gateway, batches, execution_context=domain_context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("pilot domain executor returned invalid result")
             # A campaign can return an unresolved/empty result without throwing.

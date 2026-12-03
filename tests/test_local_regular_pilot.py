@@ -53,7 +53,7 @@ class TestLocalRegularPilot(unittest.TestCase):
         self.cfg["scope"]["delay"] = 1
         self.runtime = CliRuntimeContext(
             state_root=self.root.resolve(), config=self.cfg,
-            gateway=self.gateway, model=self.model, agent=self.agent,
+            gateway=self.gateway, model=self.model, batches=self.agent,
             execution_lock_path=self.root / "state" / "agent.lock")
         self.runner = MainOrchestrator(self.root, config=self.cfg)
         self.request = {
@@ -108,7 +108,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                      "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
             }
 
-        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+        with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                    side_effect=domain):
             done = self.runner.execute(self.task["task_id"])
         self.assertEqual(done["status"], "COMPLETED")
@@ -139,7 +139,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                 "status": "unresolved", "completed": [],
                 "unresolved": [{"reason": "platform_fields_unavailable"}],
             }
-        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+        with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                    side_effect=no_work) as domain:
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(domain.call_count, 1)
@@ -163,7 +163,7 @@ class TestLocalRegularPilot(unittest.TestCase):
                     {"alpha_ids": ["A1"],
                      "candidate_status": {"A1": "EVIDENCE_PENDING"}}],
             }
-        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+        with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                    side_effect=broken_domain):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -179,7 +179,7 @@ class TestLocalRegularPilot(unittest.TestCase):
             gateway.call("simulate_batch", label="production",
                          variants=[{"name": "a", "expression": "rank(close)"}])
             raise TimeoutError("synthetic uncertain provider ACK")
-        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+        with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                    side_effect=uncertain) as function:
             blocked = self.runner.execute(self.task["task_id"])
             with self.assertRaisesRegex(ResearchControlError, "explicit reconciliation"):
@@ -202,7 +202,7 @@ class TestLocalRegularPilot(unittest.TestCase):
             for _ in range(2):
                 gateway.call("simulate_batch", label="production",
                              variants=[{"name": "a", "expression": "rank(close)"}])
-        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+        with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                    side_effect=repeated):
             blocked = self.runner.execute(self.task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
@@ -275,7 +275,7 @@ class TestLocalRegularPilot(unittest.TestCase):
     def test_cli_requires_saved_review_for_a_blocked_pilot_before_live_setup(self):
         from alpha_research.cli import main
         self._make_adapter()
-        with patch("alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+        with patch("alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                    return_value={"status": "partial"}):
             task = self.runner.execute(self.task["task_id"])
         self.assertEqual(task["status"], "BLOCKED")

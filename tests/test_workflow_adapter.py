@@ -48,9 +48,9 @@ class WorkflowAdapterTests(unittest.TestCase):
                              "candidate_ref": "c2.json", "preferred_ref": "p2.json"},
         }
         functions = {
-            "regular": "alpha_research.workflows.regular.workflow.RegularWorkflow.execute",
-            "super": "alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
-            "optimization": "alpha_research.workflows.optimization.workflow.OptimizationWorkflow.execute",
+            "regular": "alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute",
+            "super": "alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
+            "optimization": "alpha_research.workflows.optimization.run.OptimizationRunRunner.execute",
         }
         for workflow in outputs:
             with self.subTest(workflow=workflow):

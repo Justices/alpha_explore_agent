@@ -44,15 +44,15 @@ class ProductionAdapterContractTests(unittest.TestCase):
             is_offline_mock = True
 
         for workflow, function, result in (
-            ("regular", "alpha_research.workflows.regular.workflow.RegularWorkflow.execute", {
+            ("regular", "alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", {
                 "status": "budget_complete", "completed": [
                     {"alpha_ids": ["mock-A"],
                      "candidate_status": {"mock-A": "CANDIDATE"}}]}),
-            ("super", "alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute", {
+            ("super", "alpha_research.workflows.super_alpha.run.SuperRunRunner.execute", {
                 "candidate_id": "mock-S", "candidate_status": "CANDIDATE",
                 "preferred_status": "NOT_PREFERRED",
                 "candidate_ref": "candidate.json", "preferred_ref": "preferred.json"}),
-            ("optimization", "alpha_research.workflows.optimization.workflow.OptimizationWorkflow.execute", {
+            ("optimization", "alpha_research.workflows.optimization.run.OptimizationRunRunner.execute", {
                 "candidate_id": "mock-O", "candidate_status": "CANDIDATE",
                 "preferred_status": "NOT_PREFERRED",
                 "candidate_ref": "candidate.json", "preferred_ref": "preferred.json"}),
@@ -133,7 +133,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 context["bind_research_identity"]("super:" + "a" * 32)
                 context["bind_recovery_target"]("simulation_intent", target)
                 raise RuntimeError("synthetic uncertain outcome")
-            with patch("alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
+            with patch("alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
                        side_effect=interrupted) as domain:
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")

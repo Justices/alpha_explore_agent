@@ -65,14 +65,14 @@ def project_outcome(exit_code, stdout, workflow, root):
     """Same allowlisted CLI result projection for the parent and child receipt."""
     outcome = {"status": "failed", "workflow": workflow, "exit_code": exit_code}
     try:
-        if exit_code == 0:
+        if isinstance(stdout, str):
             report = json.loads(stdout)
             if isinstance(report, dict):
                 report_status = report.get("status")
                 if workflow == "optimization_plan" and report.get("source_id"):
                     report_status = report_status or "source_captured"
                 if isinstance(report_status, str):
-                    outcome["status"] = "exited"
+                    outcome["status"] = "exited" if exit_code == 0 else "failed"
                     outcome["result_status"] = report_status
                     if workflow == "regular":
                         outcome["campaign_status"] = report_status
@@ -91,6 +91,8 @@ def project_outcome(exit_code, stdout, workflow, root):
                         "source_ref", "snapshot_ref", "details_sha256",
                         "source_properties_sha256", "coverage_complete", "dataset_count",
                         "combination_count", "requested", "allowed_delays", "region", "delay",
+                        "execution_session_ref", "workflow_outcome",
+                        "control_task_id", "control_status", "recovery_receipt_ref", "explicit_continuation_required",
                     ):
                         value = report.get(key)
                         if isinstance(value, (str, int, float, bool, dict, list)):

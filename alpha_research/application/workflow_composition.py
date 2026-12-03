@@ -13,9 +13,9 @@ from alpha_research.application.qualification_composition import build_qualifica
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.optimization.branch import BranchFactory
 from alpha_research.workflows.optimization.source import SourceSnapshotService
-from alpha_research.workflows.optimization.workflow import OptimizationWorkflow
+from alpha_research.workflows.optimization.run import OptimizationRunRunner
 from alpha_research.workflows.super_alpha.preparation import SuperScopeResolver
-from alpha_research.workflows.super_alpha.workflow import SuperWorkflow
+from alpha_research.workflows.super_alpha.run import SuperRunRunner
 
 
 def build_source_snapshots(gateway, state_root):
@@ -37,7 +37,7 @@ def build_super_scope(gateway, state_root):
     )
 
 
-def build_super_workflow(gateway, model, config, state_root, *, stop_flag=None):
+def build_super_run_runner(gateway, model, config, state_root, *, stop_flag=None, in_flight=None):
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
     proposals = SuperProposalService(
@@ -46,12 +46,12 @@ def build_super_workflow(gateway, model, config, state_root, *, stop_flag=None):
         records=records,
         knowledge=KnowledgeService(root / "state", root / "runs", config),
         recorder=build_model_invocations(
-            model, root / "state", governance=config.get("model_governance")
+            model, root / "state", governance=config.get("model_governance"), in_flight=in_flight
         ),
     )
-    return SuperWorkflow(
+    return SuperRunRunner(
         simulation=SimulationCoordinator(
-            gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag
+            gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag, in_flight=in_flight
         ),
         state_root=root,
         records=records,
@@ -59,12 +59,12 @@ def build_super_workflow(gateway, model, config, state_root, *, stop_flag=None):
         scope_resolver=SuperScopeResolver(
             gateway=gateway, state_root=root, records=records
         ),
-        qualification=build_qualification(gateway, root, config),
+        qualification=build_qualification(gateway, root, config, in_flight=in_flight),
         stop_flag=stop_flag,
     )
 
 
-def build_optimization_workflow(gateway, model, config, state_root, *, stop_flag=None):
+def build_optimization_run_runner(gateway, model, config, state_root, *, stop_flag=None, in_flight=None):
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
     planner = OptimizationPlanner(
@@ -72,12 +72,12 @@ def build_optimization_workflow(gateway, model, config, state_root, *, stop_flag
         records=records,
         knowledge=KnowledgeService(root / "state", root / "runs", config),
         recorder=build_model_invocations(
-            model, root / "state", governance=config.get("model_governance")
+            model, root / "state", governance=config.get("model_governance"), in_flight=in_flight
         ),
     )
-    return OptimizationWorkflow(
+    return OptimizationRunRunner(
         simulation=SimulationCoordinator(
-            gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag
+            gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag, in_flight=in_flight
         ),
         gateway=gateway,
         state_root=root,
@@ -87,12 +87,12 @@ def build_optimization_workflow(gateway, model, config, state_root, *, stop_flag
             gateway=gateway, state_root=root, records=records
         ),
         branches=BranchFactory(state_root=root, records=records),
-        qualification=build_qualification(gateway, root, config),
+        qualification=build_qualification(gateway, root, config, in_flight=in_flight),
         stop_flag=stop_flag,
     )
 
 
-def build_workflow_recovery(gateway, state_root, config=None):
+def build_workflow_recovery(gateway, state_root, config=None, *, in_flight=None):
     from alpha_research.workflows.recovery import WorkflowRecoveryService
     from alpha_research.config import DEFAULT_CONFIG
     import json
@@ -113,10 +113,10 @@ def build_workflow_recovery(gateway, state_root, config=None):
             config = DEFAULT_CONFIG
     return WorkflowRecoveryService(
         simulation=SimulationCoordinator(
-            gateway=gateway, intents=IntentRepository(root)
+            gateway=gateway, intents=IntentRepository(root), in_flight=in_flight
         ),
         gateway=gateway,
         state_root=root,
         records=ResearchRecordStore(root),
-        qualification=build_qualification(gateway, root, config),
+        qualification=build_qualification(gateway, root, config, in_flight=in_flight),
     )

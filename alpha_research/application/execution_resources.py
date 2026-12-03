@@ -22,9 +22,14 @@ class ExecutionResources:
         self.config = None
         self.model = None
         self.gateway = None
+        self.batches = None
         self.agent = None
+        self.research = None
+        self.admitted = None
+        self.binding = None
         self._opened = False
         self._closed = False
+        self._drained = False
 
     def acquire(self):
         if self._opened or self._closed:
@@ -42,11 +47,10 @@ class ExecutionResources:
             return
         self._closed = True
         errors = []
-        if self.gateway is not None:
-            try:
-                self.gateway.shutdown()
-            except Exception as exc:
-                errors.append(exc)
+        try:
+            self.drain()
+        except Exception as exc:
+            errors.append(exc)
         if self._opened:
             try:
                 self.lock.__exit__(None, None, None)
@@ -55,3 +59,11 @@ class ExecutionResources:
         if errors:
             # Keep every close failure without printing transport/credential data.
             raise ExceptionGroup("execution resource cleanup failed", errors)
+
+    def drain(self):
+        """Close the owned platform connection while retaining the workspace lease."""
+        if self._drained:
+            return
+        if self.gateway is not None:
+            self.gateway.shutdown()
+        self._drained = True

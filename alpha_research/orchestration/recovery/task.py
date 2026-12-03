@@ -25,7 +25,7 @@ class RecoveryTaskMixin:
         task_id,
         *,
         gateway,
-        agent=None,
+        batches=None,
         config=None,
         expected_workflow=None,
         saved_pilot=False,
@@ -40,7 +40,7 @@ class RecoveryTaskMixin:
                     orchestrator,
                     task_id,
                     gateway=gateway,
-                    agent=agent,
+                    batches=batches,
                     config=config,
                     expected_workflow=expected_workflow,
                     saved_pilot=saved_pilot,
@@ -56,7 +56,7 @@ class RecoveryTaskMixin:
         task_id,
         *,
         gateway,
-        agent=None,
+        batches=None,
         config=None,
         expected_workflow=None,
         saved_pilot=False,
@@ -81,7 +81,7 @@ class RecoveryTaskMixin:
         result = self.recover(
             target["ref"],
             gateway=gateway,
-            agent=agent,
+            batches=batches,
             config=config,
             expected_workflow=task["workflow"],
             task_id=task_id,
@@ -89,10 +89,10 @@ class RecoveryTaskMixin:
         )
         if task["workflow"] == "regular":
             from alpha_research.application.regular_composition import (
-                build_regular_workflow,
+                build_campaign_execution,
             )
 
-            result = build_regular_workflow(agent, gateway).execute(
+            result = build_campaign_execution(batches, gateway).execute(
                 objective=request["objective"],
                 region=request["region"],
                 dataset_ids=request.get("dataset_ids"),

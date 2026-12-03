@@ -106,7 +106,7 @@ class ResearchPreparationCliTests(unittest.TestCase):
     def test_interrupted_mock_preparation_blocks_replay_without_simulation(self):
         task_id = self.prepare("super")
         with patch(
-            "alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
+            "alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
             side_effect=RuntimeError("synthetic interrupted planning"),
         ):
             code, out, error = self.call([

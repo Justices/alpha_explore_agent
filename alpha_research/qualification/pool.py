@@ -7,6 +7,7 @@ import hashlib
 import json
 
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.json_contract import read_strict_object
 
 
 def _hash(value):
@@ -152,6 +153,14 @@ class CandidatePool:
                 return state
         atomic_write_json(self.index_path, state)
         return state
+
+    def publication_verified(self, current_policy_sha256):
+        """Read back the complete derived publication; never repair during inspection."""
+        if any(path.is_symlink() for path in (self.index_path, *self.index_path.parents)):
+            raise ValueError("pool index path is symlinked")
+        if not self.index_path.exists():
+            return False
+        return read_strict_object(self.index_path, "pool index") == self.build_index(current_policy_sha256)
 
     def list_candidates(self):
         return [row for row in self.build_index()["entries"]

@@ -849,3 +849,11 @@ CLI 与工作台的显式接续通过 ResearchApplication.adopt，先核对研�
 
 
 第十二组落实资格领域组合：QualificationService 只协调注入的 CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher 与 EvaluationRepository；组合根统一装配三个工作流。ResearchPolicySnapshot 固定配置，QualificationEvidence/QualificationResult 以不可变值传递，入口/报告明确序列化。CandidatePolicy 负责所有确定性 Candidate 规则和平台检查，PreferredPolicy 只评估既定 Candidate；相关性取证保持 RA → 本地 SC → 平台相关性 → 最新读回的顺序。Publisher 不再自行构造仓库或计算资格，持评估发布锁完成暂存 Candidate、Preferred、最终 Candidate 和索引；EvaluationRepository 保存历史与比较写入，底层记录存储拒绝重复键、非有限数和不可信路径，并对比较与写入持短锁。旧构造接口、私有发布入口和全部调用方/现有测试引用已迁移，不增加测试用例。
+
+第十三组接通研究 Agent 生命周期：ResearchAgent 独占不可变 ResearchSession，由 Prepared、Running、Draining 到明确的 WorkflowOutcome；SessionRepository 固定 request、policy、task/launch/runtime/execution 身份并比较 revision。RegularRequest、SuperRequest、OptimizationRequest 保存原始约束；Regular 的省略 Delay 与显式 1 均执行 Delay 1，但保留原请求表达以核验既有 Campaign 身份。恢复从原批次、原生 run/branch 与迭代账本重建请求和预算，不换 research_id；新执行生成独立 execution_id。
+
+RegularWorkflow、SuperWorkflow、OptimizationWorkflow 实现相同的 execute/resume 契约。CampaignExecution、RegularBatchRunner、SuperRunRunner、OptimizationRunRunner 分别拥有领域执行；IterationRunner 持有固定执行服务，不逐轮重建对象图。CLI 的 Agent 不再指代批次执行器，控制面与既有调用方对应引用同步改为 batches。CaseRunner 在批次异常后保留未决范围并停止新批次；不会通过下一批掩盖前一批尚未核实的结果。
+
+InFlightRegistry 只登记本执行的模型、Simulation 和资格发布引用，不拥有账号容量。服务在副作用前登记，完成后核对原 owner 的回执与结算；Agent 在关闭平台连接后重新发现并检查原研究证据，再保存终态，最后由 ExecutionResources 释放工作区租约。ModelCallLedger 验证原预算；模型上下文、封存响应、用量与结算互相核对；Simulation 使用原 Intent/receipt 读回；Candidate/Preferred 及派生索引完整发布后才算发布完成。资格已发布但 Candidate 或 Preferred 尚缺证据时，研究仍为 Unresolved。登记文件消失或被其他写入者改变不被当作零在途操作。
+
+ResearchCommandExecutor 集中映射 CLI 退出码；进程回执独立保存 workflow_outcome 与 execution_session_ref，非零退出也保留结构化结果。控制任务恢复先核对固定恢复回执和实际 checkpoint，提取领域结果再投影；原任务仍需显式继续时显示 Partial，保留控制状态及回执。只读 plan 不创建 ResearchAgent 或模型实例。该组只做静态检查和现有用例迁移；原生运行聚合、BatchContext、控制面组合及历史命名清理仍继续实施，不宣称全部开发完成。

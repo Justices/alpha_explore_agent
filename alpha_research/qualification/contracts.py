@@ -4,6 +4,13 @@ from dataclasses import dataclass
 import json
 
 
+UNRESOLVED_STATUSES = frozenset({
+    "EVIDENCE_PENDING", "PENDING_FULL_AUDIT", "REVIEW_PENDING", "CHECKS_PENDING",
+    "PAIRWISE_PENDING", "PENDING_FULL_GATE", "ROBUSTNESS_REVIEW", "TRADEOFF_REVIEW",
+    "RA_UNAVAILABLE", "POLICY_STALE", "EVALUATION_PENDING", "PENDING_PREFERRED",
+})
+
+
 @dataclass(frozen=True)
 class QualificationEvidence:
     workflow: str

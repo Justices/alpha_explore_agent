@@ -20,11 +20,12 @@ class SimulationStopped(RuntimeError):
 
 
 class SimulationCoordinator:
-    def __init__(self, *, gateway, intents, stop_token=None):
+    def __init__(self, *, gateway, intents, stop_token=None, in_flight=None):
         self.gateway = gateway
         self.intents = intents
         self.receipts = SimulationReceiptStore(intents)
         self.stop_token = stop_token
+        self.in_flight = in_flight
 
     def prepare(self, path, **evidence):
         return self.intents.create(path, **evidence)
@@ -58,6 +59,8 @@ class SimulationCoordinator:
         response_path = self.intents.resolve(response_path)
         if response_path.parent != self.intents.resolve(path).parent:
             raise ValueError("simulation response must be next to its intent")
+        if self.in_flight is not None:
+            self.in_flight.register(path, "simulation")
         self.intents.transition(path, expected_status=intent.status, status="POSTING")
         try:
             gateway = PlatformCasePort(self.gateway, CaseBinding(
@@ -150,6 +153,8 @@ class SimulationCoordinator:
             receipt_ref=str(receipt_path),
             alpha_ids=[row["alpha_id"] for row in rows],
         )
+        if self.in_flight is not None:
+            self.in_flight.settle(path)
         return SimulationReadback(
             json.dumps(rows, ensure_ascii=False, allow_nan=False), receipt_path
         )
@@ -186,6 +191,8 @@ class SimulationCoordinator:
         expected_count=1,
         source_alpha_id=None,
     ):
+        if self.in_flight is not None:
+            self.in_flight.register(path, "simulation")
         record = self.intents.load(path).snapshot
         status = record["status"]
         if status == "READ_BACK":

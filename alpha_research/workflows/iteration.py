@@ -9,19 +9,13 @@ import json
 import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json, read_json
 
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _TERMINAL = {"COMPLETED", "PARTIAL", "BLOCKED", "STOPPED"}
-_PENDING = {
-    "EVIDENCE_PENDING", "PENDING_FULL_AUDIT", "REVIEW_PENDING",
-    "CHECKS_PENDING", "PAIRWISE_PENDING", "PENDING_FULL_GATE",
-    "ROBUSTNESS_REVIEW", "TRADEOFF_REVIEW", "RA_UNAVAILABLE",
-    "POLICY_STALE", "EVALUATION_PENDING",
-}
+from alpha_research.qualification.contracts import UNRESOLVED_STATUSES
 
 
 class IterationError(ValueError):
@@ -318,139 +312,146 @@ class IterationLedger:
         return self.record
 
 
-def run_bounded_iterations(state_root, *, workflow, objective, scope,
-                           source_ref, max_iterations, run_one,
-                           stop_flag=None, execution_context=None):
-    """Run independent domain rounds with one shared research identity.
+class IterationRunner:
+    """Own a bounded series of domain rounds with one fixed run service."""
 
-    Each domain invocation creates its own immutable run/branch and Simulation
-    Intent. The orchestration recovery target is rebound before each sequential
-    round, so at most one round can be in flight. Unknown outcomes stop the
-    loop and require explicit recovery; they are never automatically retried.
-    """
-    if not callable(run_one):
-        raise IterationError("run_one callback is required")
-    if type(max_iterations) is not int or not 1 <= max_iterations <= 20:
-        raise IterationError("max_iterations must be an integer from 1 to 20")
-    session_id = uuid4().hex
-    research_id = workflow + ":" + session_id
-    ledger = IterationLedger(
-        state_root, session_id=session_id, workflow=workflow,
-        objective=objective, scope=scope, source_ref=source_ref,
-        max_iterations=max_iterations)
-    results = []
-    previous_failure = None
-    repeated_failure_count = 0
-    stop_reason = "iteration_budget_exhausted"
-    terminal_status = "COMPLETED"
+    def __init__(self, state_root, *, run_one, stop_flag=None, execution_context=None):
+        if not callable(run_one):
+            raise IterationError("run_one callback is required")
+        self.state_root = Path(state_root).resolve()
+        self.run_one = run_one
+        self.stop_flag = stop_flag
+        self.execution_context = execution_context
 
-    for number in range(1, max_iterations + 1):
-        if is_stop_requested(stop_flag):
-            stop_reason, terminal_status = "user_stop_requested", "STOPPED"
-            break
-        started = _now()
-        try:
-            result = run_one(number, research_id)
-            if not isinstance(result, dict):
-                raise IterationError("domain workflow returned a non-object result")
-        except Exception as exc:
-            target_state = _orchestration_target_state(
-                state_root, execution_context)
-            if (target_state is None or target_state not in {"NO_TARGET", "PREPARED"}):
-                # Unknown/unreadable states are not evidence that POST did not
-                # happen. Preserve the recovery/manual-review path fail-closed.
-                ledger.record_round(
-                    round_key="iteration:" + str(number), status="RECOVERY_REQUIRED",
-                    reason=type(exc).__name__, started_at=started,
-                    completed_at=_now())
-                ledger.mark_recovery_pending(
-                    "iteration_failed_recovery_or_manual_review_required:" +
-                    type(exc).__name__)
-            else:
-                ledger.record_round(
-                    round_key="iteration:" + str(number), status="FAILED",
-                    reason=type(exc).__name__, started_at=started,
-                    completed_at=_now())
-                ledger.finish(
-                    "BLOCKED",
-                    "iteration_failed_without_recoverable_dispatch:" +
-                    type(exc).__name__)
-            raise
-
-        evidence = _candidate_evidence(result, state_root)
-        failure_signature = _failure_signature(result, state_root)
-        refs = {
-            key: result[key] for key in (
-                "record_ref", "report_ref", "candidate_ref", "preferred_ref",
-                "candidate_record_ref", "preferred_record_ref", "branch_ref",
-                "prereg_ref", "knowledge_pack_ref", "simulation_intent_ref",
-                "receipt_ref", "readback_ref", "audit_ref", "source_ref")
-            if isinstance(result.get(key), str) and result[key]
-        }
-        alpha_ids = []
-        for key in ("alpha_id", "candidate_alpha_id"):
-            value = result.get(key)
-            if isinstance(value, str) and value and value not in alpha_ids:
-                alpha_ids.append(value)
-        for value in result.get("alpha_ids", []):
-            if isinstance(value, str) and value and value not in alpha_ids:
-                alpha_ids.append(value)
-        ledger.record_round(
-            round_key="iteration:" + str(number),
-            status=str(result.get("status") or "UNKNOWN"),
-            candidate_status=evidence.get("candidate_status"),
-            preferred_status=evidence.get("preferred_status"),
-            alpha_ids=alpha_ids,
-            proposal_sha256=result.get("proposal_sha256"),
-            definition_sha256=result.get("candidate_definition_sha256"),
-            failure_signature_sha256=failure_signature,
-            evidence_refs=refs, started_at=started, completed_at=_now())
-        results.append(result)
-
-        if result.get("status") == "DUPLICATE_PROPOSAL_BLOCKED":
-            stop_reason, terminal_status = "duplicate_candidate_definition", "PARTIAL"
-            break
-        if result.get("status") == "USER_STOPPED":
-            stop_reason, terminal_status = "user_stop_requested", "STOPPED"
-            break
-        if result.get("status") == "AWAITING_INDEPENDENT_AUTHORIZATION":
-            stop_reason, terminal_status = "independent_authorization_handoff", "PARTIAL"
-            break
-        if evidence.get("preferred_status") == "PREFERRED":
-            stop_reason = "preferred_candidate_reached"
-            break
-        if (evidence.get("candidate_status") in _PENDING
-                or evidence.get("preferred_status") == "PENDING_PREFERRED"
-                or result.get("status") in {"outcome_unknown", "unresolved",
-                                            "simulation_prepared", "simulation_posting",
-                                            "source_integrity_unresolved"}):
-            stop_reason = "qualification_or_execution_evidence_unresolved"
-            terminal_status = "PARTIAL"
-            break
-        if failure_signature is not None and failure_signature == previous_failure:
-            repeated_failure_count += 1
-        else:
-            repeated_failure_count = 0
-        previous_failure = failure_signature
-        if repeated_failure_count >= 1:
-            stop_reason = "no_progress_repeated_failure_signature"
-            terminal_status = "PARTIAL"
-            break
-    else:
+    def run(self, *, workflow, objective, scope, source_ref, max_iterations, research_id):
+        if type(max_iterations) is not int or not 1 <= max_iterations <= 20:
+            raise IterationError("max_iterations must be an integer from 1 to 20")
+        prefix = workflow + ":"
+        if not isinstance(research_id, str) or not research_id.startswith(prefix):
+            raise IterationError("iteration must use its admitted research identity")
+        session_id = research_id.removeprefix(prefix)
+        if not _HEX32.fullmatch(session_id):
+            raise IterationError("native research identity has no iteration session")
+        state_root = self.state_root
+        stop_flag = self.stop_flag
+        execution_context = self.execution_context
+        ledger = IterationLedger(
+            state_root, session_id=session_id, workflow=workflow,
+            objective=objective, scope=scope, source_ref=source_ref,
+            max_iterations=max_iterations)
+        results = []
+        previous_failure = None
+        repeated_failure_count = 0
         stop_reason = "iteration_budget_exhausted"
+        terminal_status = "COMPLETED"
 
-    if is_stop_requested(stop_flag) and stop_reason == "iteration_budget_exhausted":
-        stop_reason, terminal_status = "user_stop_requested", "STOPPED"
-    record = ledger.finish(terminal_status, stop_reason)
-    return {
-        **(results[-1] if results else {"status": "USER_STOPPED",
-                                         "simulation_invoked": False,
-                                         "alpha_submission_invoked": False}),
-        "iteration_status": record["status"],
-        "iteration_session_id": session_id,
-        "iteration_ref": str(ledger.path),
-        "iterations_completed": len(results),
-        "iteration_budget": record["budget"],
-        "iteration_stop_reason": stop_reason,
-        "iteration_results": results,
-    }
+        for number in range(1, max_iterations + 1):
+            if is_stop_requested(stop_flag):
+                stop_reason, terminal_status = "user_stop_requested", "STOPPED"
+                break
+            started = _now()
+            try:
+                result = self.run_one(number, research_id)
+                if not isinstance(result, dict):
+                    raise IterationError("domain workflow returned a non-object result")
+            except Exception as exc:
+                target_state = _orchestration_target_state(
+                    state_root, execution_context)
+                if (target_state is None or target_state not in {"NO_TARGET", "PREPARED"}):
+                    # Unknown/unreadable states are not evidence that POST did not
+                    # happen. Preserve the recovery/manual-review path fail-closed.
+                    ledger.record_round(
+                        round_key="iteration:" + str(number), status="RECOVERY_REQUIRED",
+                        reason=type(exc).__name__, started_at=started,
+                        completed_at=_now())
+                    ledger.mark_recovery_pending(
+                        "iteration_failed_recovery_or_manual_review_required:" +
+                        type(exc).__name__)
+                else:
+                    ledger.record_round(
+                        round_key="iteration:" + str(number), status="FAILED",
+                        reason=type(exc).__name__, started_at=started,
+                        completed_at=_now())
+                    ledger.finish(
+                        "BLOCKED",
+                        "iteration_failed_without_recoverable_dispatch:" +
+                        type(exc).__name__)
+                raise
+
+            evidence = _candidate_evidence(result, state_root)
+            failure_signature = _failure_signature(result, state_root)
+            refs = {
+                key: result[key] for key in (
+                    "record_ref", "report_ref", "candidate_ref", "preferred_ref",
+                    "candidate_record_ref", "preferred_record_ref", "branch_ref",
+                    "prereg_ref", "knowledge_pack_ref", "simulation_intent_ref",
+                    "receipt_ref", "readback_ref", "audit_ref", "source_ref")
+                if isinstance(result.get(key), str) and result[key]
+            }
+            alpha_ids = []
+            for key in ("alpha_id", "candidate_alpha_id"):
+                value = result.get(key)
+                if isinstance(value, str) and value and value not in alpha_ids:
+                    alpha_ids.append(value)
+            for value in result.get("alpha_ids", []):
+                if isinstance(value, str) and value and value not in alpha_ids:
+                    alpha_ids.append(value)
+            ledger.record_round(
+                round_key="iteration:" + str(number),
+                status=str(result.get("status") or "UNKNOWN"),
+                candidate_status=evidence.get("candidate_status"),
+                preferred_status=evidence.get("preferred_status"),
+                alpha_ids=alpha_ids,
+                proposal_sha256=result.get("proposal_sha256"),
+                definition_sha256=result.get("candidate_definition_sha256"),
+                failure_signature_sha256=failure_signature,
+                evidence_refs=refs, started_at=started, completed_at=_now())
+            results.append(result)
+
+            if result.get("status") == "DUPLICATE_PROPOSAL_BLOCKED":
+                stop_reason, terminal_status = "duplicate_candidate_definition", "PARTIAL"
+                break
+            if result.get("status") == "USER_STOPPED":
+                stop_reason, terminal_status = "user_stop_requested", "STOPPED"
+                break
+            if result.get("status") == "AWAITING_INDEPENDENT_AUTHORIZATION":
+                stop_reason, terminal_status = "independent_authorization_handoff", "PARTIAL"
+                break
+            if evidence.get("preferred_status") == "PREFERRED":
+                stop_reason = "preferred_candidate_reached"
+                break
+            if (evidence.get("candidate_status") in UNRESOLVED_STATUSES
+                    or evidence.get("preferred_status") == "PENDING_PREFERRED"
+                    or result.get("status") in {"outcome_unknown", "unresolved",
+                                                "simulation_prepared", "simulation_posting",
+                                                "source_integrity_unresolved"}):
+                stop_reason = "qualification_or_execution_evidence_unresolved"
+                terminal_status = "PARTIAL"
+                break
+            if failure_signature is not None and failure_signature == previous_failure:
+                repeated_failure_count += 1
+            else:
+                repeated_failure_count = 0
+            previous_failure = failure_signature
+            if repeated_failure_count >= 1:
+                stop_reason = "no_progress_repeated_failure_signature"
+                terminal_status = "PARTIAL"
+                break
+        else:
+            stop_reason = "iteration_budget_exhausted"
+
+        if is_stop_requested(stop_flag) and stop_reason == "iteration_budget_exhausted":
+            stop_reason, terminal_status = "user_stop_requested", "STOPPED"
+        record = ledger.finish(terminal_status, stop_reason)
+        return {
+            **(results[-1] if results else {"status": "USER_STOPPED",
+                                             "simulation_invoked": False,
+                                             "alpha_submission_invoked": False}),
+            "iteration_status": record["status"],
+            "iteration_session_id": session_id,
+            "iteration_ref": str(ledger.path),
+            "iterations_completed": len(results),
+            "iteration_budget": record["budget"],
+            "iteration_stop_reason": stop_reason,
+            "iteration_results": results,
+        }

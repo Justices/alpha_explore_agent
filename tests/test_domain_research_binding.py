@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from alpha_research.application.regular_composition import build_regular_workflow
-from alpha_research.application.workflow_composition import build_super_workflow
-from alpha_research.application.workflow_composition import build_optimization_workflow
+from alpha_research.application.regular_composition import build_campaign_execution
+from alpha_research.application.workflow_composition import build_super_run_runner
+from alpha_research.application.workflow_composition import build_optimization_run_runner
 
 
 class AbortAfterIdentity(Exception):
@@ -35,13 +35,13 @@ class DomainBindingTests(unittest.TestCase):
             context = {"bind_research_identity": bind}
             agent = SimpleNamespace(runs_root=root / "runs", stop_flag=None, simulation_slots=1, batches=None, dataset_reviews=None)
             with self.assertRaises(AbortAfterIdentity):
-                build_regular_workflow(agent, NoGateway()).execute(objective="offline identity", region="CHN",
+                build_campaign_execution(agent, NoGateway()).execute(objective="offline identity", region="CHN",
                     delay=1, max_batches=1, execution_context=context)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^regular:campaign:[0-9a-f]{32}$")
 
             with self.assertRaises(AbortAfterIdentity):
-                build_super_workflow(NoGateway(), None, {}, root).execute(region="CHN",
+                build_super_run_runner(NoGateway(), None, {}, root).execute(region="CHN",
                     objective="offline identity",
                     delay=1,
                     execution_context=context)
@@ -49,7 +49,7 @@ class DomainBindingTests(unittest.TestCase):
             self.assertRegex(observed.pop(), r"^super:[0-9a-f]{32}$")
 
             with self.assertRaises(AbortAfterIdentity):
-                build_optimization_workflow(NoGateway(), None, {}, root).execute(alpha_id="synthetic-source",
+                build_optimization_run_runner(NoGateway(), None, {}, root).execute(alpha_id="synthetic-source",
                     objective="offline identity",
                     region="CHN",
                     execution_context=context)

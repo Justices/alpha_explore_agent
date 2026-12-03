@@ -92,7 +92,7 @@ class LiveDomainBridgeTests(unittest.TestCase):
                         }],
                     }
             with patch(
-                    "alpha_research.workflows.regular.workflow.RegularWorkflow.execute", autospec=True,
+                    "alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute", autospec=True,
                     side_effect=domain) as mocked:
                 result = runner.execute(task["task_id"])
             return runner, task, result, consumer, mocked.call_count

@@ -4,8 +4,8 @@ import json
 from alpha_research.state.paths import default_state_root
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.execution.dispatch import _regular_scope
-from alpha_research.orchestration.execution.dispatch import _constraint
+from alpha_research.application.research_requests import regular_scope
+from alpha_research.application.research_requests import scope_constraint
 from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 from alpha_research.orchestration.authorization.identity import persist_execution_identity
 from alpha_research.orchestration.authorization.identity import inspect_domain_research_handoff
@@ -27,7 +27,7 @@ def run_execution_command(args, root, registry_path, cfg, config_source,
             if args.workflow == "regular":
                 if args.alpha_id:
                     raise ResearchControlError("Alpha ID applies only to optimization")
-                scope = _regular_scope(args, cfg)
+                scope = regular_scope(args, cfg)
                 if not scope["region"]:
                     raise ResearchControlError("Region is required")
                 if scope["delay"] not in (None, 1):
@@ -40,13 +40,13 @@ def run_execution_command(args, root, registry_path, cfg, config_source,
                     raise ResearchControlError(
                         "Dataset, Category and PPA apply only to Regular")
                 fixed_scope = cfg.get("scope") or {}
-                request["region"] = _constraint(
+                request["region"] = scope_constraint(
                     args.region, fixed_scope.get("region"), "Region")
-                request["delay"] = _constraint(
+                request["delay"] = scope_constraint(
                     args.delay, fixed_scope.get("delay"), "Delay")
                 # A Simulation receipt cannot expand an unset scope.
                 # Pin the Universe here, not during later staging.
-                request["universe"] = _constraint(
+                request["universe"] = scope_constraint(
                     args.universe, fixed_scope.get("universe"), "Universe")
                 if not request["region"]:
                     raise ResearchControlError("Region is required")

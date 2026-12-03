@@ -300,11 +300,15 @@ class ModelCallLedger:
             self._write(path, state)
             return self._summarize(state)
 
-    def status(self, research_id):
+    def read(self, research_id):
+        """Return validated durable attempts without changing their outcome."""
         path, lock = self._paths(research_id)
         with self._ledger_guard(lock):
-            state = self._load(path, research_id)
-            summary = self._summarize(state)
+            return self._load(path, research_id)
+
+    def status(self, research_id):
+        state = self.read(research_id)
+        summary = self._summarize(state)
         return {
             "research_id": research_id,
             "policy": dict(self.policy),

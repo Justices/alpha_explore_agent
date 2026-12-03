@@ -576,7 +576,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self,
     ):
         from alpha_research.application.regular_composition import (
-            build_regular_workflow,
+            build_campaign_execution,
         )
 
         field_ids = [f"signal_{index}" for index in range(10)]
@@ -766,13 +766,13 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 "max_batches": 1,
             }
             with self.assertRaises(KeyboardInterrupt):
-                build_regular_workflow(agent, self.gateway).execute(**request)
-            pending = build_regular_workflow(agent, self.gateway).execute(**request)
+                build_campaign_execution(agent, self.gateway).execute(**request)
+            pending = build_campaign_execution(agent, self.gateway).execute(**request)
             self.assertEqual(pending["status"], "unresolved")
             self.assertEqual(pending["budget"]["reserved"]["batches"], 1)
             self.assertEqual(pending["budget"]["used"]["batches"], 0)
             self.assertEqual(len(actual_posts), 1)
-            result = build_regular_workflow(agent, self.gateway).execute(**request)
+            result = build_campaign_execution(agent, self.gateway).execute(**request)
             self.assertEqual(
                 result["status"],
                 "unresolved",
@@ -791,7 +791,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 result["dataset_reviews"]["risk60"]["status"], "optimization_pending"
             )
             self.assertEqual(result["completed"][0]["attribution_status"], "complete")
-            resumed = build_regular_workflow(agent, self.gateway).execute(**request)
+            resumed = build_campaign_execution(agent, self.gateway).execute(**request)
             self.assertEqual(resumed["status"], "partial")
             self.assertEqual(resumed["budget"]["reserved"]["batches"], 0)
             self.assertEqual(resumed["budget"]["used"]["batches"], 1)
@@ -923,7 +923,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             decisions=agent.decisions,
             campaigns=agent.preparation.campaigns,
             stop_flag=agent.stop_flag,
-        ).run_case("探索 PPA", max_batches=1, dataset_id="risk60")
+        ).run_case("探索 PPA", max_batches=1, dataset_id="risk60", research_id="regular:" + "a" * 32)
         self.assertIn("A1", summary.get("ppa_eligibility", {}))
         self.assertEqual(summary["ppa_eligibility"]["A1"]["status"], "PASS")
 
@@ -962,7 +962,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             decisions=agent.decisions,
             campaigns=agent.preparation.campaigns,
             stop_flag=agent.stop_flag,
-        ).run_case("探索 PPA", max_batches=2, dataset_id="risk60")
+        ).run_case("探索 PPA", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
         self.assertEqual(summary["ppa_eligibility"]["A1"]["status"], "FAIL")
         self.assertIn("sharpe", summary["ppa_eligibility"]["A1"]["failures"])
 
@@ -1961,7 +1961,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(agent.batches.find_unfinished(), draft)
         self.assertFalse((draft / "void.json").exists())
 
-    def test_run_case_continues_after_failed_batch_and_counts_only_completed_batches(
+    def test_run_case_stops_at_failed_batch_without_new_work(
         self,
     ):
         self.model.fail_task_once = "plan_probes"
@@ -1973,11 +1973,11 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             decisions=agent.decisions,
             campaigns=agent.preparation.campaigns,
             stop_flag=agent.stop_flag,
-        ).run_case("bounded research", max_batches=2, dataset_id="risk60")
-        self.assertEqual(summary["status"], "PARTIAL")
-        self.assertEqual(summary["batches_completed"], 1)
+        ).run_case("bounded research", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
+        self.assertEqual(summary["status"], "UNRESOLVED")
+        self.assertEqual(summary["batches_completed"], 0)
         self.assertEqual(summary["failures"][0]["attempt"], 1)
-        self.assertEqual(summary["new_alpha_ids"], ["A1", "A2"])
+        self.assertEqual(summary["new_alpha_ids"], [])
 
     def test_recover_after_simulation_response_uses_saved_children(self):
         self.model.fail_task_once = "attribute_results"
@@ -2849,7 +2849,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             decisions=agent.decisions,
             campaigns=agent.preparation.campaigns,
             stop_flag=agent.stop_flag,
-        ).run_case("slow lending signal", max_batches=2, dataset_id="risk60")
+        ).run_case("slow lending signal", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
         self.assertEqual(summary["status"], "BATCH_LIMIT_REACHED")
         self.assertEqual(summary["batches_completed"], 2)
         self.assertEqual(summary["new_alpha_ids"], ["A1", "A2"])
@@ -2878,7 +2878,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             decisions=agent.decisions,
             campaigns=agent.preparation.campaigns,
             stop_flag=agent.stop_flag,
-        ).run_case("slow lending signal", max_batches=2, dataset_id="risk60")
+        ).run_case("slow lending signal", max_batches=2, dataset_id="risk60", research_id="regular:" + "a" * 32)
         self.assertEqual(self.model.tasks.count("select_scope"), 1)
 
     def test_case_stops_at_three_candidate_datasets(self):
@@ -2905,7 +2905,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             decisions=agent.decisions,
             campaigns=agent.preparation.campaigns,
             stop_flag=agent.stop_flag,
-        ).run_case("slow lending signal", max_batches=5, dataset_id="risk60")
+        ).run_case("slow lending signal", max_batches=5, dataset_id="risk60", research_id="regular:" + "a" * 32)
         self.assertEqual(summary["status"], "TARGET_REACHED")
         self.assertEqual(summary["batches_completed"], 1)
         self.assertEqual(summary["candidate_datasets"], ["other1", "other2", "risk60"])

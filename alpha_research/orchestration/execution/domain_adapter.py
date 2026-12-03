@@ -82,7 +82,7 @@ class AdmittedCliDomainAdapter:
                 or runtime.gateway.research_catalog_scope is not None
                 or getattr(runtime.gateway, "is_offline_mock", False)
                 or getattr(runtime.model, "is_offline_mock", False)
-                or runtime.agent is None):
+                or runtime.batches is None):
             raise ResearchControlError(
                 "live domain bridge requires an active CLI and independent authority consumer")
         self.runner = orchestrator
@@ -173,16 +173,16 @@ class AdmittedCliDomainAdapter:
             # Every service in this execution is constructed with the admitted
             # transport. Never mutate a live Agent's dependency graph.
             from alpha_research.application.regular_composition import build_regular_batch_runner
-            if self.runtime.agent.gateway is not self.runtime.gateway:
+            if self.runtime.batches.gateway is not self.runtime.gateway:
                 raise ResearchControlError("CLI Agent Gateway identity drift")
-            agent = build_regular_batch_runner(
+            batches = build_regular_batch_runner(
                 bounded, self.runtime.model, self.runtime.config,
                 self.runtime.state_root / "runs",
                 stop_flag=self.runtime.stop_signals,
             )
             outcome = dispatch(
                 command, args, self.runtime.config,
-                self.runtime.state_root, bounded, agent, execution_context=context)
+                self.runtime.state_root, bounded, batches, execution_context=context)
             if not isinstance(outcome, dict):
                 raise ResearchControlError("live domain execution returned non-object")
             # Do not turn unresolved, failed or empty campaigns into a

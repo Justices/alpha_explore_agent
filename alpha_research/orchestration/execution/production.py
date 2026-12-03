@@ -34,7 +34,7 @@ class ProductionWorkflowAdapter:
                     or offline_test_adapter.dispatcher is not dispatch
                     or not getattr(offline_test_adapter.gateway, "is_offline_mock", False)
                     or not getattr(
-                        getattr(offline_test_adapter.agent, "model", None),
+                        getattr(offline_test_adapter.batches, "model", None),
                         "is_offline_mock", False)
                     or Path(offline_test_adapter.root).resolve() != Path(state_root).resolve()):
                 raise ResearchControlError(

@@ -35,7 +35,7 @@ from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 class ModelInvocationService:
     """Record each model input/output and append a hash-indexed audit line."""
 
-    def __init__(self, model, *, journal, budget=None):
+    def __init__(self, model, *, journal, budget=None, in_flight=None):
         self.model = model
         # Serialize this service's append/settlement operations. Identity is
         # an immutable request value, never shared mutable session state.
@@ -43,6 +43,7 @@ class ModelInvocationService:
         self.state_root = journal.logs_root.parent
         self.journal = journal
         self.budget = budget
+        self.in_flight = in_flight
 
     def attach_batch(self, identity, batch_dir):
         """Explicitly attach this session's unbound evidence to one batch."""
@@ -332,6 +333,8 @@ class ModelInvocationService:
         global_context, global_response, global_record = self.journal.call_paths(
             call_id
         )
+        if self.in_flight is not None:
+            self.in_flight.register(global_record, "model")
         record = {
             "ts": datetime.now().astimezone().isoformat(),
             "call_id": call_id,
@@ -441,6 +444,8 @@ class ModelInvocationService:
                 token_in=token_in,
                 token_out=token_out,
             )
+        if self.in_flight is not None:
+            self.in_flight.settle(global_record)
         if error is not None:
             write_progress(f"模型调用失败 · {task_label}")
             raise error

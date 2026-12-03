@@ -60,9 +60,10 @@ def build_model_runtime(config):
     return RoleRouter(config, backend_factory=ModelProviderRegistry().build)
 
 
-def build_model_invocations(model, state_root, *, governance=None):
+def build_model_invocations(model, state_root, *, governance=None, in_flight=None):
     return ModelInvocationService(
         model,
+        in_flight=in_flight,
         journal=ModelCallJournal(state_root),
         budget=ModelCallLedger(state_root, governance)
         if governance is not None

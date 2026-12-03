@@ -3,7 +3,6 @@
 from alpha_research.agents.decisions import DecisionIdentity
 import json
 from pathlib import Path
-from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.progress import write_progress
@@ -23,6 +22,8 @@ class CaseRunner:
         max_batches: int,
         dataset_id: str = None,
         *,
+        research_id,
+        ppa_profile=False,
         diagnosis_id=None,
         remedy_id=None,
         allow_remedy_round_overrun=False,
@@ -43,10 +44,11 @@ class CaseRunner:
         candidate_datasets = []
         case_path = None
         fixed_scope = None
-        research_id = f"regular:{uuid4().hex}"
         identity = DecisionIdentity.for_research(research_id)
         completed = 0
         failures = []
+        completed_batches = []
+        unresolved_refs = []
         for number in range(max_batches):
             if self.stop_flag and self.stop_flag.exists():
                 status = "USER_STOPPED"
@@ -60,18 +62,29 @@ class CaseRunner:
                     remedy_id=remedy_id,
                     allow_remedy_round_overrun=allow_remedy_round_overrun,
                     research_id=research_id,
+                    ppa_profile=ppa_profile,
                 )
             except Exception as exc:
                 if max_batches == 1:
                     raise
                 failures.append(
-                    {"attempt": number + 1, "stage": "batch", "reason": str(exc)}
+                    {"attempt": number + 1, "stage": "batch", "reason": type(exc).__name__}
                 )
                 write_progress(
                     f"第 {number + 1} 批未完成，已记录失败 · {type(exc).__name__}"
                 )
-                continue
+                status = "UNRESOLVED"
+                if self.batches.active_batch_path is not None:
+                    unresolved_refs.append(str(self.batches.active_batch_path))
+                break
+            if result.get("status") == "USER_STOPPED":
+                status = "USER_STOPPED"
+                break
             completed += 1
+            completed_batches.append({"dataset_id": result["dataset_id"], "batch_dir": result["batch_dir"],
+                                      "alpha_ids": result["alpha_ids"]})
+            if result.get("attribution_status") == "unresolved":
+                unresolved_refs.append(str(result["batch_dir"]))
             diagnosis_id = remedy_id = None
             allow_remedy_round_overrun = False
             if fixed_scope is None:
@@ -208,6 +221,8 @@ class CaseRunner:
             "new_alpha_ids": new_alpha_ids,
             "candidate_datasets": candidate_datasets,
             "case_path": str(case_path),
+            "completed": completed_batches,
+            "unresolved_refs": unresolved_refs,
             **({"failures": failures} if failures else {}),
             **({"ppa_eligibility": ppa_eligibility} if ppa_eligibility else {}),
         }

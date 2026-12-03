@@ -19,7 +19,7 @@ from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.workflows.regular.campaign.contracts import _key
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryService
-from alpha_research.application.regular_composition import build_regular_workflow
+from alpha_research.application.regular_composition import build_campaign_execution
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
 
@@ -136,7 +136,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             return {}
 
         gateway.call.side_effect = call
-        result = build_regular_workflow(agent, gateway).execute(
+        result = build_campaign_execution(agent, gateway).execute(
             region="HKG",
             category="Analyst",
             objective="all eligible datasets",
@@ -168,11 +168,11 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         ]
         self.assertEqual(len(set(paths)), 5)
         with self.assertRaisesRegex(ValueError, "Delay 1 only"):
-            build_regular_workflow(agent, gateway).execute(
+            build_campaign_execution(agent, gateway).execute(
                 region="HKG", delay=0, objective="unsupported delay", max_batches=1
             )
         agent.execute.reset_mock()
-        result = build_regular_workflow(agent, gateway).execute(
+        result = build_campaign_execution(agent, gateway).execute(
             region="HKG",
             category="Analyst",
             objective="two rounds across eligible datasets",
@@ -196,7 +196,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         )
         self.assertNotIn("prior_research", agent.execute.call_args_list[5].kwargs)
         agent.execute.reset_mock()
-        result = build_regular_workflow(agent, gateway).execute(
+        result = build_campaign_execution(agent, gateway).execute(
             region="HKG", category="Analyst", objective="entire selected scope"
         )
         self.assertEqual(
@@ -214,7 +214,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(result["status"], "scope_complete")
         self.assertFalse(result["remaining_items"])
         with self.assertRaisesRegex(ValueError, "Universe='TOP3000'.*TOP500.*TOP800"):
-            build_regular_workflow(agent, gateway).execute(
+            build_campaign_execution(agent, gateway).execute(
                 region="HKG",
                 category="Analyst",
                 universe="TOP3000",
@@ -245,11 +245,11 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         }
         store = ResearchRecordStore(self.root)
         with patch(
-            "alpha_research.workflows.regular.workflow.discover_regular_scope",
+            "alpha_research.workflows.regular.campaign.execution.discover_regular_scope",
             return_value=plan,
         ):
             gateway = Mock()
-            outcome = build_regular_workflow(agent, gateway).execute(**request)
+            outcome = build_campaign_execution(agent, gateway).execute(**request)
 
             (campaign,) = store.list("campaign")
             blocked, untouched = sorted(
@@ -269,7 +269,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 ["analyst69", "analyst70"],
             )
 
-            resumed = build_regular_workflow(agent, gateway).execute(**request)
+            resumed = build_campaign_execution(agent, gateway).execute(**request)
         self.assertEqual(outcome["status"], "partial")
         self.assertEqual(resumed["status"], "partial")
         self.assertEqual(resumed["budget"]["used"]["batches"], 2)
@@ -300,10 +300,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 )
                 agent.execute.side_effect = error
                 with patch(
-                    "alpha_research.workflows.regular.workflow.discover_regular_scope",
+                    "alpha_research.workflows.regular.campaign.execution.discover_regular_scope",
                     return_value=plan,
                 ):
-                    outcome = build_regular_workflow(agent, Mock()).execute(
+                    outcome = build_campaign_execution(agent, Mock()).execute(
                         objective="model pause",
                         region="GLB",
                         dataset_ids=["analyst69", "analyst70"],
@@ -346,10 +346,10 @@ class RecoveryCoordinatorTests(unittest.TestCase):
 
         agent.execute.side_effect = fail_after_post
         with patch(
-            "alpha_research.workflows.regular.workflow.discover_regular_scope",
+            "alpha_research.workflows.regular.campaign.execution.discover_regular_scope",
             return_value=plan,
         ):
-            outcome = build_regular_workflow(agent, Mock()).execute(
+            outcome = build_campaign_execution(agent, Mock()).execute(
                 objective="unknown POST",
                 region="GLB",
                 dataset_ids=["analyst69", "analyst70"],
@@ -396,7 +396,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             return {}
 
         gateway.call.side_effect = call
-        outcome = build_regular_workflow(agent, gateway).execute(
+        outcome = build_campaign_execution(agent, gateway).execute(
             objective="partial scope", region="HKG", max_batches=1
         )
         self.assertEqual(
@@ -439,14 +439,14 @@ class RecoveryCoordinatorTests(unittest.TestCase):
 
         with (
             patch(
-                "alpha_research.workflows.regular.workflow.discover_regular_scope",
+                "alpha_research.workflows.regular.campaign.execution.discover_regular_scope",
                 return_value=plan,
             ),
             patch.object(
                 CampaignRepository, "publish_record", autospec=True, side_effect=persist
             ),
         ):
-            result = build_regular_workflow(agent, Mock()).execute(
+            result = build_campaign_execution(agent, Mock()).execute(
                 objective="isolation", region="GLB", max_batches=1
             )
         saved = json.loads(Path(result["state_path"]).read_text(encoding="utf-8"))
@@ -492,8 +492,8 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         batch = self._regular_target()
         agent = FakeAgent()
         coordinator = RecoveryCoordinator(self.root)
-        first = coordinator.recover(batch, gateway=self.gateway, agent=agent)
-        second = coordinator.recover(batch, gateway=self.gateway, agent=agent)
+        first = coordinator.recover(batch, gateway=self.gateway, batches=agent)
+        second = coordinator.recover(batch, gateway=self.gateway, batches=agent)
         self.assertEqual(first, second)
         self.assertEqual(agent.calls, 1)
         journal = coordinator.journal_for(batch)
@@ -506,7 +506,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         agent = FakeAgent()
         with self.assertRaisesRegex(RecoveryError, "PREPARED"):
             RecoveryCoordinator(self.root).recover(
-                batch, gateway=self.gateway, agent=agent
+                batch, gateway=self.gateway, batches=agent
             )
         self.assertEqual(agent.calls, 0)
 
@@ -514,7 +514,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         batch = self._regular_target(status="READ_BACK")
         (batch / "results.json").unlink()
         agent = FakeAgent()
-        RecoveryCoordinator(self.root).recover(batch, gateway=self.gateway, agent=agent)
+        RecoveryCoordinator(self.root).recover(batch, gateway=self.gateway, batches=agent)
         self.assertEqual(agent.calls, 1)
         self.assertEqual(self.gateway.calls, [])
 
@@ -558,9 +558,9 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         agent = FakeAgent(error=RuntimeError("injected recovery failure"))
         coordinator = RecoveryCoordinator(self.root)
         with self.assertRaisesRegex(RecoveryError, "blocked"):
-            coordinator.recover(batch, gateway=self.gateway, agent=agent)
+            coordinator.recover(batch, gateway=self.gateway, batches=agent)
         with self.assertRaisesRegex(RecoveryError, "replay"):
-            coordinator.recover(batch, gateway=self.gateway, agent=agent)
+            coordinator.recover(batch, gateway=self.gateway, batches=agent)
         self.assertEqual(agent.calls, 1)
         self.assertEqual(coordinator.journal_for(batch)["status"], "BLOCKED")
 
@@ -570,7 +570,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         agent = FakeAgent(error=RuntimeError("upstream rejected " + secret))
         coordinator = RecoveryCoordinator(self.root)
         with self.assertRaisesRegex(RecoveryError, "blocked for manual review"):
-            coordinator.recover(batch, gateway=self.gateway, agent=agent)
+            coordinator.recover(batch, gateway=self.gateway, batches=agent)
         journal = coordinator.journal_for(batch)
         self.assertEqual(journal["status"], "BLOCKED")
         self.assertEqual(journal["failure"]["type"], "RuntimeError")
@@ -582,7 +582,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             outside = Path(outside_root)
             with self.assertRaisesRegex(RecoveryError, "outside"):
                 RecoveryCoordinator(self.root).recover(
-                    outside, gateway=self.gateway, agent=FakeAgent()
+                    outside, gateway=self.gateway, batches=FakeAgent()
                 )
 
     def test_task_recovery_reconciles_only_with_coordinator_receipt(self):
@@ -801,7 +801,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         agent = RegularAgent()
         coordinator = RecoveryCoordinator(self.root)
         reconciled = coordinator.recover_task(
-            runner, task["task_id"], gateway=self.gateway, agent=agent
+            runner, task["task_id"], gateway=self.gateway, batches=agent
         )
         self.assertEqual(
             reconciled["status"], "RECOVERED_AWAITING_EXPLICIT_CONTINUATION"
@@ -816,7 +816,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertFalse(receipt["automatic_resume_allowed"])
         self.assertEqual(agent.calls, 1)
         with self.assertRaisesRegex(ValueError, "missing from Campaign receipts"):
-            build_regular_workflow(agent, self.gateway).execute(
+            build_campaign_execution(agent, self.gateway).execute(
                 **request, recovery_batch=batch.with_name("other-batch")
             )
         self.assertEqual(agent.calls, 1)
@@ -830,13 +830,13 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         batch = self._regular_target()
         coordinator = RecoveryCoordinator(self.root)
         agent = FakeAgent()
-        coordinator.recover(batch, gateway=self.gateway, agent=agent)
+        coordinator.recover(batch, gateway=self.gateway, batches=agent)
         intent_path = batch / "simulation_intent.json"
         saved = json.loads(intent_path.read_text(encoding="utf-8"))
         saved["settings"]["region"] = "USA"
         intent_path.write_text(json.dumps(saved), encoding="utf-8")
         with self.assertRaisesRegex(RecoveryError, "evidence changed"):
-            coordinator.recover(batch, gateway=self.gateway, agent=agent)
+            coordinator.recover(batch, gateway=self.gateway, batches=agent)
         self.assertEqual(agent.calls, 1)
 
 

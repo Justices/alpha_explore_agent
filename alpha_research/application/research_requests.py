@@ -1,0 +1,272 @@
+"""Resolve CLI input or retained evidence into one immutable domain request."""
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+from uuid import uuid4
+
+from alpha_research.domain.requests import (
+    RegularRequest,
+    SuperRequest,
+    OptimizationRequest,
+    RecoveryRequest,
+)
+from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
+from alpha_research.state.json_contract import read_strict_object
+from alpha_research.state.records import ResearchRecordStore
+from alpha_research.workflows.regular.campaign.contracts import _key
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+
+
+RESEARCH_EXECUTIONS = {
+    "run-campaign",
+    "run",
+    "run-once",
+    "run-super",
+    "run-optimization",
+    "recover",
+    "recover-workflow",
+    "recover-research",
+    "recover-task",
+}
+
+
+def scope_constraint(supplied, configured, name):
+    if supplied is not None and configured is not None and supplied != configured:
+        raise ValueError(f"requested {name} conflicts with configured scope")
+    return configured if supplied is None else supplied
+
+
+def regular_scope(args, config):
+    configured = config.get("scope") or {}
+    fixed_dataset = configured.get("dataset_id")
+    supplied = args.dataset
+    if isinstance(supplied, str):
+        supplied = [supplied]
+    if fixed_dataset and supplied and supplied != [fixed_dataset]:
+        raise ValueError("requested Datasets conflict with configured scope")
+    return {
+        "region": scope_constraint(
+            getattr(args, "region", None), configured.get("region"), "Region"
+        ),
+        "dataset_ids": supplied or ([fixed_dataset] if fixed_dataset else None),
+        "category": scope_constraint(
+            getattr(args, "category", None), configured.get("category"), "Category"
+        ),
+        "delay": scope_constraint(
+            getattr(args, "delay", None), configured.get("delay"), "Delay"
+        ),
+        "universe": scope_constraint(
+            getattr(args, "universe", None), configured.get("universe"), "Universe"
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class ResolvedResearch:
+    request: RegularRequest | SuperRequest | OptimizationRequest
+    research_id: str
+    recovery: RecoveryRequest | None = None
+
+    @property
+    def needs_model(self):
+        return self.recovery is None or self.request.workflow == "regular"
+
+
+class ResearchRequestResolver:
+    def __init__(self, root, config, *, control=None):
+        self.root = Path(root).resolve()
+        self.config = config
+        self.control = control
+        self.records = ResearchRecordStore(self.root)
+
+    def resolve(self, args):
+        command = args.command
+        if command not in RESEARCH_EXECUTIONS:
+            return None
+        if command == "run-campaign":
+            resume_id = getattr(args, "resume_campaign", None)
+            if resume_id:
+                _, saved = CampaignRepository(self.root, self.records).load(resume_id)
+                request = RegularRequest(**saved["request"])
+                return ResolvedResearch(
+                    request,
+                    "regular:campaign:" + resume_id,
+                    RecoveryRequest("regular", "campaign", resume_id),
+                )
+            request = RegularRequest(
+                objective=args.objective,
+                max_batches=args.max_batches,
+                ppa_profile=args.ppa,
+                **regular_scope(args, self.config),
+            )
+            campaign_id = _key(
+                {**request.campaign_arguments(), "batch_budget": "per_dataset"}
+            )
+            return ResolvedResearch(request, "regular:campaign:" + campaign_id)
+        if command in {"run", "run-once"}:
+            from alpha_research.qualification.ppa import ppa_requested
+
+            request = RegularRequest(
+                objective=args.objective,
+                mode="case" if command == "run" else "batch",
+                max_batches=getattr(args, "max_batches", 1),
+                ppa_profile=ppa_requested(args.objective),
+                diagnosis_id=args.diagnosis_id,
+                remedy_id=args.remedy_id,
+                allow_remedy_round_overrun=args.allow_remedy_round_overrun,
+                **regular_scope(args, self.config),
+            )
+            return ResolvedResearch(request, "regular:" + uuid4().hex)
+        if command in {"run-super", "run-optimization"}:
+            scope = self.config.get("scope") or {}
+            region = scope_constraint(args.region, scope.get("region"), "Region")
+            request = (
+                SuperRequest(
+                    args.objective,
+                    region,
+                    scope_constraint(args.delay, scope.get("delay"), "Delay"),
+                    args.max_iterations,
+                )
+                if command == "run-super"
+                else OptimizationRequest(
+                    args.objective, args.alpha_id, region, args.max_iterations
+                )
+            )
+            return ResolvedResearch(request, request.workflow + ":" + uuid4().hex)
+        if command == "recover-task":
+            if self.control is None:
+                raise ValueError("control recovery was not composed")
+            target = ControlRecoveryTarget.load(
+                self.control, args.task_id, self.root, expected_workflow=args.workflow
+            )
+            resolved = self._saved(target.reference, expected=target.workflow)
+            return ResolvedResearch(
+                resolved.request,
+                resolved.research_id,
+                RecoveryRequest(
+                    target.workflow, "control", str(target.reference), args.task_id
+                ),
+            )
+        target = (
+            args.batch_dir
+            if command == "recover"
+            else args.intent_path
+            if command == "recover-research"
+            else args.target
+        )
+        return self._saved(target, expected=getattr(args, "workflow", None))
+
+    def _saved(self, target, *, expected):
+        path = Path(target).absolute()
+        if not path.is_relative_to(self.root) or any(
+            item.is_symlink() for item in (path, *path.parents)
+        ):
+            raise ValueError("saved research target is outside its workspace")
+        path = path.resolve()
+        if path.is_dir():
+            context = read_strict_object(path / "batch_context.json", "batch context")
+            scope = context["scope"]
+            request = RegularRequest(
+                objective=context["objective"],
+                region=scope["region"],
+                delay=scope["delay"],
+                universe=scope["universe"],
+                dataset_ids=(context["dataset_id"],),
+                mode="batch",
+                max_batches=1,
+                ppa_profile=context.get("research_type") == "PPA",
+            )
+            research_id, kind = context["research_id"], "batch"
+        else:
+            from alpha_research.simulation.repository import IntentRepository
+
+            intent = IntentRepository(self.root).load(path).snapshot
+            workflow, run_id = intent["workflow"], intent["run_id"]
+            if workflow == "super":
+                saved = self.records.get("super_run", run_id)
+                request = SuperRequest(
+                    saved["objective"],
+                    saved["region"],
+                    self._object(saved["platform_record_ref"], "Super scope").get(
+                        "requested_delay"
+                    ),
+                )
+            elif workflow == "optimization":
+                matches = [
+                    row
+                    for row in self.records.list("candidate_branch")
+                    if row.get("run_id") == run_id
+                    and row.get("simulation_intent_ref") == str(path)
+                ]
+                if len(matches) != 1:
+                    raise ValueError("saved Optimization has no unique branch")
+                saved = matches[0]
+                request = OptimizationRequest(
+                    saved["objective"],
+                    saved["source_alpha_id"],
+                    saved["effective_settings"]["region"],
+                )
+            else:
+                raise ValueError("saved native workflow is unsupported")
+            research_id, kind = saved["research_id"], "intent"
+            session_id = research_id.removeprefix(workflow + ":")
+            if len(session_id) == 32 and all(
+                char in "0123456789abcdef" for char in session_id
+            ):
+                ledger_path = (
+                    self.root
+                    / "state/research_v1_1/iterations"
+                    / (session_id + ".json")
+                )
+                if ledger_path.exists() or ledger_path.is_symlink():
+                    ledger = self._object(ledger_path, "iteration request")
+                    original = ledger["request"]
+                    from alpha_research.state.fingerprint import fingerprint_json
+
+                    if (
+                        ledger.get("session_id") != session_id
+                        or original.get("workflow") != workflow
+                        or original.get("objective") != request.objective
+                        or ledger.get("request_sha256") != fingerprint_json(original)
+                    ):
+                        raise ValueError(
+                            "saved iteration request differs from its research"
+                        )
+                    scope = original["scope"]
+                    if workflow == "super":
+                        if (
+                            scope["region"] != request.region
+                            or scope.get("delay") != request.delay
+                        ):
+                            raise ValueError("saved Super scope changed")
+                    else:
+                        if scope[
+                            "source_alpha_id"
+                        ] != request.source_alpha_id or scope.get("region") not in {
+                            None,
+                            request.region,
+                        }:
+                            raise ValueError(
+                                "saved Optimization source or Region changed"
+                            )
+                        request = replace(request, region=scope.get("region"))
+                    request = replace(
+                        request, max_iterations=original["max_iterations"]
+                    )
+        if expected is not None and request.workflow != expected:
+            raise ValueError("saved workflow differs from the requested recovery")
+        if not isinstance(research_id, str) or not research_id:
+            raise ValueError("saved research identity is unavailable")
+        return ResolvedResearch(
+            request, research_id, RecoveryRequest(request.workflow, kind, str(path))
+        )
+
+    def _object(self, reference, label):
+        path = Path(reference).absolute()
+        if (
+            not path.is_relative_to(self.root)
+            or any(item.is_symlink() for item in (path, *path.parents))
+            or not path.resolve().is_relative_to(self.root)
+        ):
+            raise ValueError("saved research evidence is outside its workspace")
+        return read_strict_object(path, label)

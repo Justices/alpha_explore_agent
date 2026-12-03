@@ -125,7 +125,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
         from alpha_research.orchestration.execution.mock import mock_domain_boundary
-        from alpha_research.application.workflow_composition import build_super_workflow
+        from alpha_research.application.workflow_composition import build_super_run_runner
         gateway = DomainMockGateway("USA")
         cfg = deepcopy(DEFAULT_CONFIG)
         cfg["scope"]["region"] = "USA"
@@ -134,7 +134,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.state.mock_workspace import claim_mock_workspace
         claim_mock_workspace(self.root)
         with mock_domain_boundary("USA"):
-            result = build_super_workflow(gateway, DomainMockModel(), cfg, self.root).execute(region="USA",
+            result = build_super_run_runner(gateway, DomainMockModel(), cfg, self.root).execute(region="USA",
                          delay=1,
                          objective="offline Agent candidate",
                          preparation_handoff=make_agent_preparation_handoff(
@@ -156,7 +156,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.orchestration.execution.mock import DomainMockGateway
         from alpha_research.orchestration.execution.mock import DomainMockModel
         from alpha_research.orchestration.execution.mock import mock_domain_boundary
-        from alpha_research.application.workflow_composition import build_optimization_workflow
+        from alpha_research.application.workflow_composition import build_optimization_run_runner
         task = self.runner.create(
             "optimization", {
                 "objective": "offline optimization proposal", "region": "USA",
@@ -170,7 +170,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         from alpha_research.state.mock_workspace import claim_mock_workspace
         claim_mock_workspace(self.root)
         with mock_domain_boundary("USA"):
-            result = build_optimization_workflow(gw, DomainMockModel(), cfg, self.root).execute(alpha_id="SOURCE",
+            result = build_optimization_run_runner(gw, DomainMockModel(), cfg, self.root).execute(alpha_id="SOURCE",
                          region="USA",
                          objective="offline optimization proposal",
                          preparation_handoff=make_agent_preparation_handoff(

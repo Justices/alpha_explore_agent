@@ -21,9 +21,10 @@ def _stable_id(value):
 
 
 class EvaluationPublisher:
-    def __init__(self, repository, pool):
+    def __init__(self, repository, pool, *, in_flight=None):
         self.repository = repository
         self.pool = pool
+        self.in_flight = in_flight
 
     def publish(
         self, *, evidence, gate, correlations, preferred, policy_sha256, thresholds
@@ -36,7 +37,10 @@ class EvaluationPublisher:
             }
         )
         with self.repository.publication_lease(candidate_id):
-            return self._publish(
+            reference = self.repository.path_for("candidate", candidate_id)
+            if self.in_flight is not None:
+                self.in_flight.register(reference, "evaluation")
+            result = self._publish(
                 evidence=evidence,
                 gate=gate,
                 correlations=correlations,
@@ -44,6 +48,9 @@ class EvaluationPublisher:
                 policy_sha256=policy_sha256,
                 thresholds=thresholds,
             )
+            if self.in_flight is not None:
+                self.in_flight.settle(reference)
+            return result
 
     def _publish(
         self, *, evidence, gate, correlations, preferred, policy_sha256, thresholds

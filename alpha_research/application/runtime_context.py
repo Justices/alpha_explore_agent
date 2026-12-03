@@ -21,7 +21,7 @@ class CliRuntimeContext:
     config: dict
     gateway: object
     model: object
-    agent: object
+    batches: object
     execution_lock_path: Path
     stop_signals: object = None
     simulation_slots: int | None = None
@@ -34,7 +34,7 @@ class CliRuntimeContext:
         config,
         gateway,
         model,
-        agent,
+        batches,
         lock,
         *,
         stop_signals=None,
@@ -71,7 +71,7 @@ class CliRuntimeContext:
             config,
             gateway,
             model,
-            agent,
+            batches,
             expected,
             stop_signals,
             simulation_slots,
@@ -91,7 +91,7 @@ class CliRuntimeContext:
             self.config,
             self.state_root,
             self.gateway,
-            self.agent,
+            self.batches,
             execution_context=execution_context,
             model=self.model,
             stop_signals=self.stop_signals,

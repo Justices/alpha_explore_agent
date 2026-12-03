@@ -1,0 +1,140 @@
+"""Immutable research requests, independent of CLI arguments and adapters."""
+
+from dataclasses import dataclass, asdict
+from typing import ClassVar
+
+
+def _text(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(label + " is required")
+
+
+def _budget(value, label, maximum=None):
+    if type(value) is not int or value < 1 or (maximum is not None and value > maximum):
+        raise ValueError(label + " is outside the research budget")
+
+
+@dataclass(frozen=True)
+class RegularRequest:
+    objective: str
+    region: str
+    dataset_ids: tuple[str, ...] | None = None
+    category: str | None = None
+    delay: int | None = 1
+    universe: str | None = None
+    max_batches: int | None = None
+    ppa_profile: bool = False
+    mode: str = "campaign"
+    diagnosis_id: str | None = None
+    remedy_id: str | None = None
+    allow_remedy_round_overrun: bool = False
+    workflow: ClassVar[str] = "regular"
+
+    def __post_init__(self):
+        _text(self.objective, "objective")
+        _text(self.region, "Region")
+        if self.delay is not None and (type(self.delay) is not int or self.delay != 1):
+            raise ValueError("Regular research requires Delay 1")
+        if self.dataset_ids is not None:
+            if not isinstance(self.dataset_ids, (list, tuple)) or not self.dataset_ids:
+                raise ValueError(
+                    "Dataset selection must be a nonempty sequence or omitted"
+                )
+            for item in self.dataset_ids:
+                _text(item, "Dataset")
+            object.__setattr__(self, "dataset_ids", tuple(self.dataset_ids))
+        if self.mode not in {"campaign", "case", "batch"}:
+            raise ValueError("unsupported Regular research mode")
+        if self.max_batches is not None:
+            _budget(self.max_batches, "batch limit")
+        if self.mode == "case" and self.max_batches is None:
+            raise ValueError("a bounded case requires its batch limit")
+        if (
+            self.mode != "campaign"
+            and self.dataset_ids is not None
+            and len(self.dataset_ids) != 1
+        ):
+            raise ValueError("a Regular batch or case has one optional Dataset")
+        if any(
+            type(value) is not bool
+            for value in (self.ppa_profile, self.allow_remedy_round_overrun)
+        ):
+            raise ValueError("research profile flags must be boolean")
+
+    def campaign_arguments(self):
+        return {
+            key: value
+            for key, value in request_record(self).items()
+            if key
+            in {
+                "objective",
+                "region",
+                "dataset_ids",
+                "category",
+                "delay",
+                "universe",
+                "max_batches",
+                "ppa_profile",
+            }
+        }
+
+
+@dataclass(frozen=True)
+class SuperRequest:
+    objective: str
+    region: str
+    delay: int | None = None
+    max_iterations: int = 1
+    workflow: ClassVar[str] = "super"
+
+    def __post_init__(self):
+        _text(self.objective, "objective")
+        _text(self.region, "Region")
+        _budget(self.max_iterations, "iteration limit", 20)
+        if self.delay is not None and (type(self.delay) is not int or self.delay < 0):
+            raise ValueError("Super Delay is invalid")
+
+
+@dataclass(frozen=True)
+class OptimizationRequest:
+    objective: str
+    source_alpha_id: str
+    region: str | None = None
+    max_iterations: int = 1
+    workflow: ClassVar[str] = "optimization"
+
+    def __post_init__(self):
+        _text(self.objective, "objective")
+        _text(self.source_alpha_id, "source Alpha")
+        _budget(self.max_iterations, "iteration limit", 20)
+        if self.region is not None:
+            _text(self.region, "Region")
+
+
+ResearchRequest = RegularRequest | SuperRequest | OptimizationRequest
+
+
+def request_record(request: ResearchRequest):
+    values = asdict(request)
+    if isinstance(request, RegularRequest) and request.dataset_ids is not None:
+        values["dataset_ids"] = list(request.dataset_ids)
+    return {"workflow": request.workflow, **values}
+
+
+@dataclass(frozen=True)
+class RecoveryRequest:
+    workflow: str
+    kind: str
+    target: str
+    control_task_id: str | None = None
+
+    def __post_init__(self):
+        if self.workflow not in {"regular", "super", "optimization"}:
+            raise ValueError("unsupported recovery workflow")
+        if self.kind not in {"campaign", "batch", "intent", "control"}:
+            raise ValueError("unsupported recovery target kind")
+        _text(self.target, "recovery target")
+        if self.kind == "control":
+            _text(self.control_task_id, "control task identity")
+        elif self.control_task_id is not None:
+            raise ValueError("control identity requires a control recovery")

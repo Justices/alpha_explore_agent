@@ -6,7 +6,7 @@ from alpha_research.simulation.repository import IntentRepository
 
 from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
-from alpha_research.application.workflow_composition import build_optimization_workflow
+from alpha_research.application.workflow_composition import build_optimization_run_runner
 from alpha_research.application.workflow_composition import build_workflow_recovery
 from pathlib import Path
 from alpha_research.simulation.cache import BacktestCache, BacktestCacheError
@@ -50,7 +50,7 @@ from alpha_research.workflows.regular.diagnostic_policy import DiagnosticPlanPol
 
 
 def build_regular_batch_runner(
-    gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None
+    gateway, model, config, runs_root, stop_flag=None, *, simulation_slots=None, in_flight=None
 ):
     runs_root = Path(runs_root)
     state_root = runs_root.resolve().parent / "state"
@@ -63,7 +63,7 @@ def build_regular_batch_runner(
     )
     knowledge = KnowledgeService(state_root, runs_root, config)
     recorder = build_model_invocations(
-        model, state_root, governance=config.get("model_governance")
+        model, state_root, governance=config.get("model_governance"), in_flight=in_flight
     )
     campaigns = CampaignStore(state_root)
     cache_path = runs_root / "backtest_cache.cache"
@@ -86,7 +86,7 @@ def build_regular_batch_runner(
     receipts = ReceiptVerifier(
         gateway=gateway,
         config=config,
-        qualification=build_qualification(gateway, runs_root.resolve().parent, config),
+        qualification=build_qualification(gateway, runs_root.resolve().parent, config, in_flight=in_flight),
     )
     retained_candidates = RetainedCandidateService(
         gateway=gateway,
@@ -130,7 +130,7 @@ def build_regular_batch_runner(
     )
     simulation = RegularSimulationService(
         coordinator=SimulationCoordinator(
-            gateway=gateway, intents=intents, stop_token=stop_flag
+            gateway=gateway, intents=intents, stop_token=stop_flag, in_flight=in_flight
         ),
         cache=simulation_cache,
         completion=completion,
@@ -193,11 +193,11 @@ def build_regular_batch_runner(
         state_root=runs_root.resolve().parent,
         decisions=decisions,
         attribution=attribution,
-        execute_optimization=build_optimization_workflow(
-            gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag
+        execute_optimization=build_optimization_run_runner(
+            gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag, in_flight=in_flight
         ).execute,
         recover_optimization=build_workflow_recovery(
-            gateway, runs_root.resolve().parent, config=config
+            gateway, runs_root.resolve().parent, config=config, in_flight=in_flight
         ).recover,
     )
     return RegularBatchRunner(
@@ -223,9 +223,9 @@ def build_regular_batch_runner(
     )
 
 
-def build_regular_workflow(batches, gateway):
+def build_campaign_execution(batches, gateway):
     """Assemble campaign services around a batch executor with a fixed allocation."""
-    from alpha_research.workflows.regular.workflow import RegularWorkflow
+    from alpha_research.workflows.regular.campaign.execution import CampaignExecution
     from alpha_research.workflows.regular.campaign.recovery import (
         CampaignRecoveryService,
     )
@@ -233,7 +233,7 @@ def build_regular_workflow(batches, gateway):
     from alpha_research.state.records import ResearchRecordStore
 
     root = Path(batches.runs_root).resolve().parent
-    return RegularWorkflow(
+    return CampaignExecution(
         repository=CampaignRepository(root, ResearchRecordStore(root)),
         batches=batches,
         reviews=batches.dataset_reviews,

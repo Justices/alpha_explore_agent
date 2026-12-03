@@ -9,7 +9,7 @@ from alpha_research.simulation.receipts import valid_single_readback
 from alpha_research.workflows.iteration import (
     IterationError,
     IterationLedger,
-    run_bounded_iterations,
+    IterationRunner,
 )
 from alpha_research.state.launch_lifecycle import project_outcome
 
@@ -26,10 +26,11 @@ class P7AcceptanceTests(unittest.TestCase):
         for workflow in ("super", "optimization"):
             with self.subTest(workflow=workflow):
                 callback = Mock()
-                result = run_bounded_iterations(
-                    self.root, workflow=workflow, objective="test",
+                result = IterationRunner(
+                    self.root, run_one=callback, stop_flag=flag).run(
+                    workflow=workflow, objective="test",
                     scope={"region": "USA"}, source_ref=None,
-                    max_iterations=2, run_one=callback, stop_flag=flag)
+                    max_iterations=2, research_id=workflow + ":" + ("a" if workflow == "super" else "b") * 32)
                 callback.assert_not_called()
                 self.assertEqual(result["status"], "USER_STOPPED")
                 self.assertEqual(result["iteration_status"], "STOPPED")
@@ -45,10 +46,10 @@ class P7AcceptanceTests(unittest.TestCase):
                     "candidate_status": "BELOW_THRESHOLD",
                     "failures": ["LOW_SHARPE"],
                 })
-                result = run_bounded_iterations(
-                    self.root, workflow=workflow, objective="test",
+                result = IterationRunner(self.root, run_one=callback).run(
+                    workflow=workflow, objective="test",
                     scope={"region": "USA"}, source_ref=None,
-                    max_iterations=4, run_one=callback)
+                    max_iterations=4, research_id=workflow + ":" + ("a" if workflow == "super" else "b") * 32)
                 self.assertEqual(callback.call_count, 2)
                 self.assertEqual(result["iteration_status"], "PARTIAL")
                 self.assertEqual(result["iteration_stop_reason"],

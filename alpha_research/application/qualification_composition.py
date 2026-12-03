@@ -10,7 +10,7 @@ from alpha_research.qualification.correlation_coordinator import CorrelationCoor
 from alpha_research.qualification.service import QualificationService
 
 
-def build_qualification(gateway, state_root, config):
+def build_qualification(gateway, state_root, config, *, in_flight=None):
     policy = ResearchPolicySnapshot.capture(config)
     records = ResearchRecordStore(state_root)
     evaluations = EvaluationRepository(records)
@@ -19,7 +19,7 @@ def build_qualification(gateway, state_root, config):
         correlations=CorrelationCoordinator(gateway=gateway, policy=policy),
         candidate_policy=CandidatePolicy(policy),
         preferred_policy=PreferredPolicy(policy),
-        publisher=EvaluationPublisher(evaluations, pool),
+        publisher=EvaluationPublisher(evaluations, pool, in_flight=in_flight),
         evaluations=evaluations,
         pool=pool,
     )

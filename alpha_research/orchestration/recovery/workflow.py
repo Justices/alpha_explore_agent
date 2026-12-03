@@ -15,7 +15,7 @@ from alpha_research.orchestration.recovery.contracts import (
 
 
 class RecoveryExecutionMixin:
-    def recover(self, target, *, gateway, agent=None, config=None, expected_workflow=None,
+    def recover(self, target, *, gateway, batches=None, config=None, expected_workflow=None,
                 task_id=None, step=None):
         """Serialize recovery by target across processes, including handler work.
 
@@ -30,7 +30,7 @@ class RecoveryExecutionMixin:
                 # Re-inspect under the lock: the intent could have changed
                 # since the initial safety preflight.
                 return self._recover_locked(
-                    path, gateway=gateway, agent=agent, config=config,
+                    path, gateway=gateway, batches=batches, config=config,
                     expected_workflow=expected_workflow,
                     task_id=task_id, step=step)
         except WriterLockError as exc:
@@ -90,18 +90,21 @@ class RecoveryExecutionMixin:
             objective=request.get("objective"), scope=request.get("scope"),
             source_ref=request.get("source_ref"),
             max_iterations=request.get("max_iterations"))
-        if not any(row.get("status") == "RECOVERY_REQUIRED"
-                   for row in ledger.record.get("rounds", [])):
-            return result
-        reconciled = ledger.reconcile_recovery(
-            recovery_ref=str(recovery_ref), result=result)
+        reconciled = ledger.record
+        if any(row.get("status") == "RECOVERY_REQUIRED"
+               for row in ledger.record.get("rounds", [])):
+            reconciled = ledger.reconcile_recovery(
+                recovery_ref=str(recovery_ref), result=result)
         output = dict(result)
         output["iteration_session_id"] = session_id
         output["iteration_ref"] = str(ledger.path)
         output["iteration_status"] = reconciled.get("status")
+        output["iteration_budget"] = reconciled["budget"]
+        output["iteration_stop_reason"] = reconciled["stop_reason"]
+        output["iterations_completed"] = len(reconciled["rounds"])
         return output
 
-    def _recover_locked(self, target, *, gateway, agent=None, config=None,
+    def _recover_locked(self, target, *, gateway, batches=None, config=None,
                         expected_workflow=None, task_id=None, step=None):
         """Recover one existing intent without reposting unknown simulation.
 
@@ -115,7 +118,7 @@ class RecoveryExecutionMixin:
             raise RecoveryError(
                 f"recovery target is {workflow}, not requested {expected_workflow}"
             )
-        if workflow == "regular" and agent is None:
+        if workflow == "regular" and batches is None:
             raise RecoveryError("Regular recovery requires the existing ResearchAgent")
         if workflow in {"super", "optimization"} and gateway is None:
             raise RecoveryError("Super/Optimization recovery requires the platform gateway")
@@ -163,7 +166,7 @@ class RecoveryExecutionMixin:
 
         try:
             if workflow == "regular":
-                result = agent.resume(resolved)
+                result = batches.resume(resolved)
             else:
                 recover_fn = self._simulation_recover
                 if recover_fn is None:
