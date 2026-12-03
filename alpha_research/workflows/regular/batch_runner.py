@@ -17,7 +17,7 @@ from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.field_catalog import (
     _catalog,
 )
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 from alpha_research.workflows.regular.contracts import saved_research_id
@@ -157,7 +157,7 @@ class RegularBatchRunner:
         self._active_batch_path = (
             Path(resume_batch_dir).resolve() if resume_batch_dir else None
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.research_batch_started",
             research_id=identity.research_id,
@@ -175,7 +175,7 @@ class RegularBatchRunner:
             research_type = (
                 "PPA" if ppa_profile or ppa_requested(objective) else "REGULAR"
             )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.research_type_selected",
             research_id=identity.research_id,
@@ -286,7 +286,7 @@ class RegularBatchRunner:
             if isinstance(row, dict) and row.get("id") in core_fields
         }
         atomic_write_json(batch_dir / "probe_plan.json", probe_plan)
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.probe_plan_validated",
             research_id=identity.research_id,
@@ -312,7 +312,7 @@ class RegularBatchRunner:
                 prior_case,
                 execution_context=execution_context,
             )
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.field_plan_constructed",
                 research_id=identity.research_id,

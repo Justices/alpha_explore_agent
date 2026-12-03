@@ -7,7 +7,7 @@ from alpha_research.state.store import (
 )
 from alpha_research.workflows.regular.diagnosis import DiagnosisError, diagnose_batch
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 class FailureDiagnosisService:
@@ -79,7 +79,7 @@ class FailureDiagnosisService:
                     "error": str(exc),
                 }
         atomic_write_json(batch_dir / "diagnosis.json", diagnosis)
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.diagnosis_completed",
             batch_ref=str(batch_dir),

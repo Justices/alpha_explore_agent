@@ -8,7 +8,12 @@ import re
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.state.records import ResearchRecordStore
-from alpha_research.state.workspaces import WorkspaceBinding, SharedWorkspaceLease
+from alpha_research.state.runs import RunRepository
+from alpha_research.state.workspaces import (
+    WorkspaceBinding,
+    SharedWorkspaceLease,
+    WorkspaceRegistry,
+)
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.fingerprint import fingerprint_json
@@ -100,7 +105,6 @@ class ResearchOwnershipInspector:
                 run_id = record["run_id"]
                 if re.fullmatch(r"[A-Za-z0-9_-]+", run_id) is None:
                     raise ValueError("invalid native research identity")
-                research_id = workflow + ":run:" + run_id
                 refs.update(
                     self._path(item)
                     for item in path.parent.glob(run_id + "*")
@@ -109,32 +113,9 @@ class ResearchOwnershipInspector:
                 )
                 runner = record["metadata"]["runner"]
                 sessions.add((runner["case_key"], runner["run_id"]))
-                store = ResearchRecordStore(self.root)
-                kind = "super_run" if workflow == "super" else "candidate_branch"
-                identity = "run_id" if workflow == "super" else "branch_id"
-                for row in store.list(kind):
-                    if row.get("run_id") == run_id:
-                        refs.add(store.path_for(kind, row[identity]))
-                        if workflow == "optimization":
-                            source = store.get("optimization_source", row["source_id"])
-                            snapshot = self._path(source["snapshot_ref"])
-                            if (
-                                source["alpha_id"] != row["source_alpha_id"]
-                                or source["details_sha256"]
-                                != row["source_snapshot_sha256"]
-                                or snapshot != self._path(row["source_snapshot_ref"])
-                                or fingerprint_json(self._object(snapshot))
-                                != source["details_sha256"]
-                            ):
-                                raise ValueError("Optimization source lineage changed")
-                            read_refs.update(
-                                (
-                                    store.path_for(
-                                        "optimization_source", source["source_id"]
-                                    ),
-                                    snapshot,
-                                )
-                            )
+                research_id = self._native_ownership(
+                    path, record, refs, read_refs, sessions
+                )
                 refs.add(path)
             target = str(path)
             command = ("recover-workflow", "--workflow=" + workflow, target)
@@ -188,6 +169,64 @@ class ResearchOwnershipInspector:
             else None,
         )
 
+    def _native_ownership(self, path, intent, refs, read_refs, sessions):
+        store = ResearchRecordStore(self.root)
+        runs = RunRepository(store)
+        workflow, run_id = intent["workflow"], intent["run_id"]
+        if workflow == "super":
+            aggregate = runs.load_super(run_id)
+            if aggregate.execution.simulation_intent_ref != str(path):
+                raise ValueError("Super run does not own the recovery intent")
+        else:
+            aggregate = runs.branch_for_intent(path, run_id=run_id)
+        research_id = aggregate.research_id
+        if not research_id:
+            raise ValueError("native recovery requires its original research identity")
+        kind = "super_run" if workflow == "super" else "candidate_branch"
+        identity = "run_id" if workflow == "super" else "branch_id"
+        for row in store.list(kind):
+            if row.get("research_id") != research_id:
+                continue
+            refs.add(store.path_for(kind, row[identity]))
+            intent_ref = row.get("simulation_intent_ref")
+            if intent_ref:
+                intent_path = self._path(intent_ref)
+                saved = SimulationIntent.from_record(self._object(intent_path)).snapshot
+                if saved["workflow"] != workflow:
+                    raise ValueError("native research includes a different workflow")
+                saved_run = saved["run_id"]
+                refs.add(intent_path)
+                refs.update(
+                    self._path(item)
+                    for item in intent_path.parent.glob(saved_run + "*")
+                    if item.is_file()
+                    and item.name.startswith((saved_run + "_", saved_run + "."))
+                )
+                runner = saved["metadata"]["runner"]
+                sessions.add((runner["case_key"], runner["run_id"]))
+            if workflow == "super":
+                refs.add(runs.evidence_path(row["platform_record_ref"]))
+            else:
+                source_ref = store.path_for("optimization_source", row["source_id"])
+                source, _ = runs.source_from_ref(source_ref)
+                if (
+                    source.alpha_id != row["source_alpha_id"]
+                    or source.snapshot_sha256 != row["source_snapshot_sha256"]
+                    or source.properties_sha256 != row["source_properties_sha256"]
+                ):
+                    raise ValueError("Optimization source lineage changed")
+                read_refs.update((source_ref, runs.evidence_path(source.snapshot_ref)))
+                if row.get("run_id"):
+                    run_path = store.path_for("optimization_run", row["run_id"])
+                    if run_path.exists():
+                        refs.add(run_path)
+        session_id = research_id.removeprefix(workflow + ":")
+        if re.fullmatch(r"[0-9a-f]{32}", session_id):
+            ledger = store.root / "iterations" / (session_id + ".json")
+            if ledger.exists():
+                refs.add(self._path(ledger))
+        return research_id
+
     def _batches(self, research_id, refs, sessions):
         for context_path in (self.root / "runs").rglob("batch_context.json"):
             context = self._object(context_path)
@@ -222,6 +261,76 @@ class ResearchOwnershipInspector:
 class ResearchOwnershipMigration:
     def __init__(self, tasks):
         self.tasks = tasks
+
+    def verify_binding(self, previous, ownership):
+        """Prove the old and proposed owners identify the same saved research."""
+        if (
+            previous.layout != "shared"
+            or previous.shared_root != ownership.binding.shared_root
+        ):
+            raise ValueError("recovery cannot change the workspace owner")
+        if previous.research_id == ownership.binding.research_id:
+            return
+        match = re.fullmatch(
+            r"(super|optimization):run:([0-9a-f]{32})", previous.research_id
+        )
+        if not match or match[1] != ownership.workflow:
+            raise ValueError("recovery target belongs to another research")
+        workflow, run_id = match.groups()
+        store = ResearchRecordStore(self.tasks.root)
+        runs = RunRepository(store)
+        if workflow == "super":
+            original = runs.load_super(run_id)
+            intent_ref = original.execution.simulation_intent_ref
+        else:
+            matches = []
+            for row in store.list("candidate_branch"):
+                ref = row.get("simulation_intent_ref")
+                if ref and previous.owns(ref):
+                    saved = SimulationIntent.from_record(
+                        runs.read_evidence(ref)
+                    ).snapshot
+                    if saved["workflow"] == workflow and saved["run_id"] == run_id:
+                        matches.append(runs.branch_for_intent(ref, run_id=run_id))
+            if len(matches) != 1:
+                raise ValueError("original native binding has no unique owned intent")
+            original = matches[0]
+            intent_ref = original.execution.simulation_intent_ref
+        if not intent_ref or not previous.owns(intent_ref):
+            raise ValueError("original native intent is not owned by this task")
+        intent = SimulationIntent.from_record(runs.read_evidence(intent_ref)).snapshot
+        runner = intent["metadata"]["runner"]
+        session = (runner["case_key"], runner["run_id"])
+        if (
+            intent["workflow"] != workflow
+            or intent["run_id"] != run_id
+            or session not in previous.platform_sessions
+            or session not in ownership.binding.platform_sessions
+            or original.research_id != ownership.binding.research_id
+        ):
+            raise ValueError(
+                "native binding and recovery target identify different research"
+            )
+
+    def restore_admission_binding(self, previous, ownership):
+        """Finish only the binding write interrupted after a saved admission."""
+        with SharedWorkspaceLease(previous.root):
+            self.verify_binding(previous, ownership)
+            if (
+                previous.directory / "task.json"
+            ).exists() or previous.configuration.exists():
+                raise ValueError("missing binding has already-created task state")
+            WorkspaceRegistry(self.tasks.root).bind(previous)
+
+    def refresh_binding(self, previous, ownership):
+        self.verify_binding(previous, ownership)
+        if previous == ownership.binding:
+            return previous
+        with SharedWorkspaceLease(previous.root):
+            self.verify_binding(previous, ownership)
+            return WorkspaceRegistry(self.tasks.root).migrate_research_binding(
+                previous, ownership.binding, evidence_ref=ownership.target
+            )
 
     def fence(self, ownership, selection):
         """The supervisor calls this under its admission lease, before launch."""

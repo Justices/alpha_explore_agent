@@ -23,10 +23,7 @@ from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 
 
-def _emit(execution_context, event_type, **payload):
-    callback = (execution_context or {}).get("emit_event")
-    if callable(callback):
-        callback(event_type, payload)
+from alpha_research.domain.events import emit_execution_event
 
 
 class FieldPlanService:
@@ -127,7 +124,7 @@ class FieldPlanService:
                                 identity=identity,
                             )
                         ).decision
-                        _emit(
+                        emit_execution_event(
                             execution_context,
                             "regular.field_expression_proposal_generated",
                             research_id=identity.research_id,
@@ -321,7 +318,7 @@ class FieldPlanService:
             "field_failures": failures,
         }
         atomic_write_json(batch_dir / "field_research_plan.json", plan)
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.field_plan_persisted",
             research_id=identity.research_id,
@@ -358,7 +355,7 @@ class FieldPlanService:
                 batch_dir, context
             ).recovery.recover_and_qualify(plan, resume_published=resume_published)
         digest = hashlib.sha256(plan_bytes).hexdigest()
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.field_plan_execution_started",
             research_id=context.get("research_id"),
@@ -421,7 +418,7 @@ class FieldPlanService:
                 if child.exists() and any(child.iterdir()):
                     raise ResearchError("execution group is missing its saved context")
                 atomic_write_json(context_path, child_context)
-            _emit(
+            emit_execution_event(
                 execution_context,
                 "regular.field_execution_group_started",
                 research_id=context.get("research_id"),
@@ -529,7 +526,7 @@ class FieldPlanService:
                 failure = {"group": index, "batch_dir": str(child), "reason": str(exc)}
                 atomic_write_json(failure_path, failure)
                 failures.append(failure)
-                _emit(
+                emit_execution_event(
                     execution_context,
                     "regular.field_execution_group_blocked",
                     research_id=context.get("research_id"),
@@ -558,7 +555,7 @@ class FieldPlanService:
                     "attribution_status": result.get("attribution_status", "complete"),
                 }
             )
-            _emit(
+            emit_execution_event(
                 execution_context,
                 "regular.field_execution_group_completed",
                 research_id=context.get("research_id"),
@@ -619,7 +616,7 @@ class FieldPlanService:
             "field_plan_ref": str(plan_path),
         }
         atomic_write_json(batch_dir / "results.json", result)
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.field_plan_execution_completed",
             research_id=context.get("research_id"),

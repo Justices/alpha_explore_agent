@@ -19,7 +19,7 @@ from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.field_catalog import (
     _field_summaries,
 )
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 class ProposalService:
@@ -102,7 +102,7 @@ class ProposalService:
                 "construct_batch", construction_context, identity=identity
             )
         ).decision
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.proposal_generated",
             research_id=identity.research_id,
@@ -159,7 +159,7 @@ class ProposalService:
                     identity=identity,
                 )
             ).decision
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.proposal_refined",
                 research_id=identity.research_id,
@@ -277,7 +277,7 @@ class ProposalService:
             reason = "expression already tested in this case and Dataset"
             self.batches.void_batch(batch_dir, reason)
             raise ResearchError(reason)
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.expressions_validated",
             research_id=identity.research_id,

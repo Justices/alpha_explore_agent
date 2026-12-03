@@ -4,11 +4,22 @@ from dataclasses import dataclass
 import json
 
 
-UNRESOLVED_STATUSES = frozenset({
-    "EVIDENCE_PENDING", "PENDING_FULL_AUDIT", "REVIEW_PENDING", "CHECKS_PENDING",
-    "PAIRWISE_PENDING", "PENDING_FULL_GATE", "ROBUSTNESS_REVIEW", "TRADEOFF_REVIEW",
-    "RA_UNAVAILABLE", "POLICY_STALE", "EVALUATION_PENDING", "PENDING_PREFERRED",
-})
+UNRESOLVED_STATUSES = frozenset(
+    {
+        "EVIDENCE_PENDING",
+        "PENDING_FULL_AUDIT",
+        "REVIEW_PENDING",
+        "CHECKS_PENDING",
+        "PAIRWISE_PENDING",
+        "PENDING_FULL_GATE",
+        "ROBUSTNESS_REVIEW",
+        "TRADEOFF_REVIEW",
+        "RA_UNAVAILABLE",
+        "POLICY_STALE",
+        "EVALUATION_PENDING",
+        "PENDING_PREFERRED",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -80,6 +91,7 @@ class QualificationResult:
     preferred_json: str
     candidate_ref: str
     preferred_ref: str
+    policy_sha256: str
 
     @property
     def preferred(self):
@@ -96,4 +108,5 @@ class QualificationResult:
             "preferred": self.preferred,
             "candidate_ref": self.candidate_ref,
             "preferred_ref": self.preferred_ref,
+            "policy_sha256": self.policy_sha256,
         }

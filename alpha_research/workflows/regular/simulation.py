@@ -6,7 +6,7 @@ from alpha_research.simulation.receipts import SimulationReadbackError
 from alpha_research.state.store import atomic_write_json, lock_prereg, verify_prereg
 from alpha_research.workflows.regular.scope import regular_delay
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 from alpha_research.workflows.regular.contracts import (
     has_complete_runner_research,
     normalize_runner_result,
@@ -152,7 +152,7 @@ class RegularSimulationService:
                 },
             },
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.preregistration_locked",
             batch_ref=str(batch_dir),
@@ -162,7 +162,7 @@ class RegularSimulationService:
             prereg_sha256=digest,
             state_ref=str(batch_dir / "state.json"),
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.simulation_intent_prepared",
             batch_ref=str(batch_dir),
@@ -199,7 +199,7 @@ class RegularSimulationService:
             platform_run_id,
             execution_context=execution_context,
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.simulation_posting",
             batch_ref=str(batch_dir),
@@ -216,7 +216,7 @@ class RegularSimulationService:
                 deferred=deferred,
             )
         except Exception as exc:
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.simulation_outcome_unknown",
                 batch_ref=str(batch_dir),
@@ -234,7 +234,7 @@ class RegularSimulationService:
             prereg["scope"],
             prereg["simulation_settings"],
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.simulation_children_resolved",
             batch_ref=str(batch_dir),

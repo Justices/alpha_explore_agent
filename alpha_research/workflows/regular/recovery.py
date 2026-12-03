@@ -18,7 +18,7 @@ from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.field_catalog import (
     _field_summaries,
 )
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 from dataclasses import dataclass
@@ -105,7 +105,7 @@ class BatchRecoveryService:
                 raise ResearchError(
                     "saved results differ from the verified simulation receipt"
                 )
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.recovery_readback_reused",
                 research_id=identity.research_id,
@@ -192,7 +192,7 @@ class BatchRecoveryService:
         if intent["status"] in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
             if self.stop_flag and self.stop_flag.exists():
                 raise ResearchError("stop flag is set; no new simulation posted")
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.recovery_simulation_posting",
                 batch_ref=str(batch_dir),
@@ -201,7 +201,7 @@ class BatchRecoveryService:
             return self.simulation.submit(
                 variants, settings, context["dataset_id"], batch_dir, label
             )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.canonical_runner_resume_started",
             batch_ref=str(batch_dir),
@@ -223,7 +223,7 @@ class BatchRecoveryService:
                     "reason": f"{type(exc).__name__}: {str(exc)[:1000]}",
                 },
             )
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.canonical_runner_resume_blocked",
                 batch_ref=str(batch_dir),
@@ -237,7 +237,7 @@ class BatchRecoveryService:
             batch_dir / f"{label}_runner_recovery.json",
             {**report, "status": "RESUMED", "result_rows": len(raw["alpha_results"])},
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.canonical_runner_resume_completed",
             batch_ref=str(batch_dir),
@@ -249,7 +249,7 @@ class BatchRecoveryService:
         self, batch_dir, *, completed_only=False, execution_context=None
     ):
         identity = BatchRepository.decision_identity(batch_dir)
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.probe_recovery_started",
             batch_ref=str(batch_dir),
@@ -332,7 +332,7 @@ class BatchRecoveryService:
             self.simulation_cache.record_probe_batch(
                 context, expressions, rows, expected_settings
             )
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.probe_recovery_readback_committed",
                 research_id=identity.research_id,
@@ -342,7 +342,7 @@ class BatchRecoveryService:
                 response_ref=str(raw_path),
                 simulation_intent_ref=str(intent_path),
             )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.probe_recovery_completed",
             research_id=identity.research_id,

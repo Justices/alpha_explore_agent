@@ -12,7 +12,8 @@ from alpha_research.expressions.super_alpha import (
     SuperScopeError,
     validate_super_expressions,
 )
-from alpha_research.workflows.super_alpha.contracts import _emit, _prior_super_findings
+from alpha_research.workflows.super_alpha.contracts import _prior_super_findings
+from alpha_research.domain.events import emit_execution_event
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,10 @@ class SuperProposalService:
         rule_pack = knowledge.build_pack("construct_super", context)
         pack_path = run_path.with_name(f"{run_id}_knowledge_pack.json")
         atomic_write_json(pack_path, rule_pack)
-        _emit(
+        emit_execution_event(
             execution_context,
             "super.knowledge_pack_persisted",
+            research_id=research_id,
             run_id=run_id,
             knowledge_pack_ref=str(pack_path),
         )
@@ -98,9 +100,10 @@ class SuperProposalService:
                 )
             )
         ).decision
-        _emit(
+        emit_execution_event(
             execution_context,
             "super.proposal_generated",
+            research_id=research_id,
             run_id=run_id,
             model_session_id=_decision.identity.session_id,
             model_call_id=_decision.call_id,

@@ -36,6 +36,7 @@ SCHEMA_VERSIONS = {
     "dataset_subtask": 1,
     "combination": 1,
     "optimization_source": 1,
+    "optimization_run": 1,
     "candidate_branch": 1,
     "super_run": 1,
     "candidate": 1,
@@ -57,6 +58,9 @@ IMMUTABLE_FIELDS = {
         "alpha_id",
         "source_type",
         "snapshot_ref",
+        "details_sha256",
+        "source_properties_sha256",
+        "region",
         "created_at",
     ),
     "candidate_branch": (
@@ -67,6 +71,19 @@ IMMUTABLE_FIELDS = {
         "source_snapshot_sha256",
         "source_properties_sha256",
         "source_type",
+        "created_at",
+    ),
+    "optimization_run": (
+        "run_id",
+        "research_id",
+        "source_id",
+        "source_alpha_id",
+        "source_type",
+        "source_snapshot_ref",
+        "source_snapshot_sha256",
+        "source_properties_sha256",
+        "objective",
+        "effective_settings",
         "created_at",
     ),
     "super_run": ("run_id", "workflow", "region", "created_at"),
@@ -92,6 +109,7 @@ RECORD_IDS = {
     "dataset_subtask": "subtask_id",
     "combination": "combination_id",
     "optimization_source": "source_id",
+    "optimization_run": "run_id",
     "candidate_branch": "branch_id",
     "super_run": "run_id",
     "candidate": "candidate_id",
@@ -239,6 +257,24 @@ def validate_record(kind: str, record: dict) -> None:
             "NOT_CANDIDATE",
         ):
             raise ValueError("invalid Preferred status")
+    elif kind == "optimization_run":
+        if record.get("workflow") != "optimization":
+            raise ValueError("optimization run workflow must be optimization")
+        for field in (
+            "research_id",
+            "source_alpha_id",
+            "objective",
+            "source_snapshot_ref",
+            "source_snapshot_sha256",
+            "source_properties_sha256",
+        ):
+            _nonempty(record.get(field), field)
+        _id(record.get("source_id"), "source_id")
+        _list(record.get("branch_ids"), "branch_ids")
+        if not isinstance(record.get("branch_outcomes"), dict):
+            raise ValueError("branch outcomes must be an object")
+        if not isinstance(record.get("effective_settings"), dict):
+            raise ValueError("optimization run requires locked settings")
     elif kind == "super_run":
         if record.get("workflow") != "super":
             raise ValueError("super run workflow must be super")

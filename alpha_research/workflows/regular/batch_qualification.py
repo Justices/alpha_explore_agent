@@ -17,7 +17,7 @@ from alpha_research.qualification.gates import (
 from alpha_research.qualification.ppa import ppa_gate_kwargs
 import json
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 class RegularBatchQualification:
@@ -43,7 +43,9 @@ class RegularBatchQualification:
     def qualify(
         self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context
     ):
-        gateway = PlatformCasePort(self.gateway, BatchRepository.platform_binding(batch_dir))
+        gateway = PlatformCasePort(
+            self.gateway, BatchRepository.platform_binding(batch_dir)
+        )
         identity = BatchRepository.decision_identity(batch_dir)
         readback = {}
         for alpha_id in alpha_ids:
@@ -64,7 +66,7 @@ class RegularBatchQualification:
                 readback, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             ).encode("utf-8")
         ).hexdigest()
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.readback_completed",
             batch_ref=str(batch_dir),
@@ -92,7 +94,7 @@ class RegularBatchQualification:
                 operator_count=operator_counts.get(expression),
                 **ppa_gate_kwargs(prereg, expression),
             )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.ra_gate_completed",
             batch_ref=str(batch_dir),
@@ -201,7 +203,7 @@ class RegularBatchQualification:
                 contenders[alpha_id]["local_self_rejected"] = (
                     local_self_correlation_state(prefilter, self_limit) == "fail"
                 )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.local_self_correlation_completed",
             batch_ref=str(batch_dir),
@@ -308,7 +310,7 @@ class RegularBatchQualification:
                     )
                 ).decision
                 evidence["review"] = review
-                _emit_execution_event(
+                emit_execution_event(
                     execution_context,
                     "regular.candidate_review_completed",
                     batch_ref=str(batch_dir),
@@ -387,7 +389,7 @@ class RegularBatchQualification:
         for alpha_id, verdict in gate.items():
             if contenders.get(alpha_id, {}).get("status") == "PAIRWISE_CONFLICT":
                 verdict["status"] = "PAIRWISE_CONFLICT"
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.qualification_records_persisted",
             batch_ref=str(batch_dir),
@@ -413,7 +415,7 @@ class RegularBatchQualification:
         )
         case["contenders"] = contenders
         atomic_write_json(batch_dir / "gate.json", gate)
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.correlation_gate_completed",
             batch_ref=str(batch_dir),

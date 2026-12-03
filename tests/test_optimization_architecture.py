@@ -1,18 +1,32 @@
 """Architecture checks for the Optimization source/branch/workflow boundary."""
+
 from pathlib import Path
 import unittest
 
 
 class OptimizationArchitectureTests(unittest.TestCase):
     def setUp(self):
-        self.package = (Path(__file__).resolve().parents[1] /
-                        "alpha_research" / "workflows" / "optimization")
+        self.package = (
+            Path(__file__).resolve().parents[1]
+            / "alpha_research"
+            / "workflows"
+            / "optimization"
+        )
 
     def test_workflow_is_separated_from_source_and_branch_lifecycle(self):
-        for module in ("contracts.py", "source.py", "branch.py", "planner.py", "workflow.py"):
+        for module in (
+            "contracts.py",
+            "source.py",
+            "branch.py",
+            "planner.py",
+            "run.py",
+            "workflow.py",
+        ):
             self.assertTrue((self.package / module).is_file(), module)
-        workflow = (self.package / "workflow.py").read_text(encoding="utf-8")
-        self.assertIn("from alpha_research.workflows.optimization.contracts import", workflow)
+        workflow = (self.package / "run.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "from alpha_research.workflows.optimization.contracts import", workflow
+        )
         self.assertIn("self.sources.resolve(", workflow)
         self.assertIn("self.branches.create(", workflow)
         self.assertNotIn("def prepare_source(", workflow)

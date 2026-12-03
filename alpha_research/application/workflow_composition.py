@@ -11,6 +11,9 @@ from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.knowledge import KnowledgeService
 from alpha_research.application.qualification_composition import build_qualification
 from alpha_research.state.records import ResearchRecordStore
+from alpha_research.state.runs import RunRepository
+from alpha_research.workflows.super_alpha.completion import SuperCompletion
+from alpha_research.workflows.optimization.completion import OptimizationCompletion
 from alpha_research.workflows.optimization.branch import BranchFactory
 from alpha_research.workflows.optimization.source import SourceSnapshotService
 from alpha_research.workflows.optimization.run import OptimizationRunRunner
@@ -21,73 +24,93 @@ from alpha_research.workflows.super_alpha.run import SuperRunRunner
 def build_source_snapshots(gateway, state_root):
     root = Path(state_root).resolve()
     return SourceSnapshotService(
-        gateway=gateway, state_root=root, records=ResearchRecordStore(root)
+        gateway=gateway, state_root=root, runs=RunRepository(ResearchRecordStore(root))
     )
-
-
-def build_branch_factory(state_root):
-    root = Path(state_root).resolve()
-    return BranchFactory(state_root=root, records=ResearchRecordStore(root))
 
 
 def build_super_scope(gateway, state_root):
     root = Path(state_root).resolve()
     return SuperScopeResolver(
-        gateway=gateway, state_root=root, records=ResearchRecordStore(root)
+        gateway=gateway, state_root=root, runs=RunRepository(ResearchRecordStore(root))
     )
 
 
-def build_super_run_runner(gateway, model, config, state_root, *, stop_flag=None, in_flight=None):
+def build_super_run_runner(
+    gateway, model, config, state_root, *, stop_flag=None, in_flight=None
+):
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
+    runs = RunRepository(records)
     proposals = SuperProposalService(
         gateway=gateway,
         config=config,
         records=records,
         knowledge=KnowledgeService(root / "state", root / "runs", config),
         recorder=build_model_invocations(
-            model, root / "state", governance=config.get("model_governance"), in_flight=in_flight
+            model,
+            root / "state",
+            governance=config.get("model_governance"),
+            in_flight=in_flight,
         ),
     )
     return SuperRunRunner(
         simulation=SimulationCoordinator(
-            gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag, in_flight=in_flight
+            gateway=gateway,
+            intents=IntentRepository(root),
+            stop_token=stop_flag,
+            in_flight=in_flight,
         ),
         state_root=root,
-        records=records,
+        runs=runs,
         proposals=proposals,
-        scope_resolver=SuperScopeResolver(
-            gateway=gateway, state_root=root, records=records
+        scope_resolver=SuperScopeResolver(gateway=gateway, state_root=root, runs=runs),
+        completion=SuperCompletion(
+            runs=runs,
+            qualification=build_qualification(
+                gateway, root, config, in_flight=in_flight
+            ),
         ),
-        qualification=build_qualification(gateway, root, config, in_flight=in_flight),
         stop_flag=stop_flag,
     )
 
 
-def build_optimization_run_runner(gateway, model, config, state_root, *, stop_flag=None, in_flight=None):
+def build_optimization_run_runner(
+    gateway, model, config, state_root, *, stop_flag=None, in_flight=None
+):
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
+    runs = RunRepository(records)
     planner = OptimizationPlanner(
         state_root=root,
         records=records,
         knowledge=KnowledgeService(root / "state", root / "runs", config),
         recorder=build_model_invocations(
-            model, root / "state", governance=config.get("model_governance"), in_flight=in_flight
+            model,
+            root / "state",
+            governance=config.get("model_governance"),
+            in_flight=in_flight,
         ),
     )
     return OptimizationRunRunner(
         simulation=SimulationCoordinator(
-            gateway=gateway, intents=IntentRepository(root), stop_token=stop_flag, in_flight=in_flight
+            gateway=gateway,
+            intents=IntentRepository(root),
+            stop_token=stop_flag,
+            in_flight=in_flight,
         ),
         gateway=gateway,
         state_root=root,
-        records=records,
+        runs=runs,
         planner=planner,
-        sources=SourceSnapshotService(
-            gateway=gateway, state_root=root, records=records
+        sources=SourceSnapshotService(gateway=gateway, state_root=root, runs=runs),
+        branches=BranchFactory(runs=runs),
+        completion=OptimizationCompletion(
+            runs=runs,
+            gateway=gateway,
+            qualification=build_qualification(
+                gateway, root, config, in_flight=in_flight
+            ),
         ),
-        branches=BranchFactory(state_root=root, records=records),
-        qualification=build_qualification(gateway, root, config, in_flight=in_flight),
         stop_flag=stop_flag,
     )
 
@@ -111,12 +134,15 @@ def build_workflow_recovery(gateway, state_root, config=None, *, in_flight=None)
                 raise ValueError("research configuration must be an object")
         else:
             config = DEFAULT_CONFIG
+    runs = RunRepository(ResearchRecordStore(root))
+    qualification = build_qualification(gateway, root, config, in_flight=in_flight)
     return WorkflowRecoveryService(
         simulation=SimulationCoordinator(
             gateway=gateway, intents=IntentRepository(root), in_flight=in_flight
         ),
-        gateway=gateway,
-        state_root=root,
-        records=ResearchRecordStore(root),
-        qualification=build_qualification(gateway, root, config, in_flight=in_flight),
+        runs=runs,
+        super_completion=SuperCompletion(runs=runs, qualification=qualification),
+        optimization_completion=OptimizationCompletion(
+            runs=runs, gateway=gateway, qualification=qualification
+        ),
     )

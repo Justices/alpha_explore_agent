@@ -11,7 +11,7 @@ from alpha_research.state.store import (
 from alpha_research.integrations.model.prompts import FIELD_EVIDENCE_KEYS
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 class DiagnosticService:
@@ -81,7 +81,7 @@ class DiagnosticService:
                     dataset_id=dataset_id,
                     runner=runner_ref,
                 )
-                _emit_execution_event(
+                emit_execution_event(
                     execution_context,
                     "regular.probe_simulation_intent_prepared",
                     research_id=identity.research_id,
@@ -91,7 +91,7 @@ class DiagnosticService:
                     simulation_intent_ref=str(batch_dir / f"{label}_intent.json"),
                     expression_count=len(expressions),
                 )
-                _emit_execution_event(
+                emit_execution_event(
                     execution_context,
                     "regular.probe_simulation_posting",
                     research_id=identity.research_id,
@@ -108,7 +108,7 @@ class DiagnosticService:
                         label,
                     )
                 except Exception as exc:
-                    _emit_execution_event(
+                    emit_execution_event(
                         execution_context,
                         "regular.probe_simulation_outcome_unknown",
                         research_id=identity.research_id,
@@ -128,7 +128,7 @@ class DiagnosticService:
                         separators=(",", ":"),
                     ).encode("utf-8")
                 ).hexdigest()
-                _emit_execution_event(
+                emit_execution_event(
                     execution_context,
                     "regular.probe_simulation_response_received",
                     research_id=identity.research_id,
@@ -172,7 +172,7 @@ class DiagnosticService:
                     rows,
                     probe_settings,
                 )
-                _emit_execution_event(
+                emit_execution_event(
                     execution_context,
                     "regular.probe_simulation_readback_committed",
                     research_id=identity.research_id,
@@ -278,7 +278,7 @@ class DiagnosticService:
                 f"field diagnostics unresolved; batch construction blocked: {missing}"
             )
 
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.field_diagnostics_completed",
             research_id=identity.research_id,

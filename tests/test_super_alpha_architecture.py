@@ -1,15 +1,26 @@
 """Architecture checks for native Super scope preparation and research execution."""
+
 from pathlib import Path
 import unittest
 
 
 class SuperAlphaArchitectureTests(unittest.TestCase):
     def setUp(self):
-        self.package = (Path(__file__).resolve().parents[1] /
-                        "alpha_research" / "workflows" / "super_alpha")
+        self.package = (
+            Path(__file__).resolve().parents[1]
+            / "alpha_research"
+            / "workflows"
+            / "super_alpha"
+        )
 
     def test_scope_preparation_is_separate_from_model_research(self):
-        for module in ("contracts.py", "preparation.py", "proposals.py", "run.py", "workflow.py"):
+        for module in (
+            "contracts.py",
+            "preparation.py",
+            "proposals.py",
+            "run.py",
+            "workflow.py",
+        ):
             self.assertTrue((self.package / module).is_file(), module)
         workflow = (self.package / "workflow.py").read_text(encoding="utf-8")
         run = (self.package / "run.py").read_text(encoding="utf-8")
@@ -20,8 +31,10 @@ class SuperAlphaArchitectureTests(unittest.TestCase):
         self.assertLessEqual(len(workflow.splitlines()), 360)
 
     def test_workflow_uses_feedback_contracts_without_reverse_dependency(self):
-        workflow = (self.package / "run.py").read_text(encoding="utf-8")
-        self.assertIn("from alpha_research.workflows.super_alpha.contracts import", workflow)
+        workflow = (self.package / "proposals.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "from alpha_research.workflows.super_alpha.contracts import", workflow
+        )
         for module in ("preparation.py", "contracts.py"):
             source = (self.package / module).read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.workflows.super_alpha.run", source)

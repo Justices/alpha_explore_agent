@@ -5,7 +5,7 @@ from alpha_research.state.store import (
     atomic_write_json,
 )
 import json
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 class BatchCompletionService:
@@ -133,7 +133,7 @@ class BatchCompletionService:
         }
         atomic_write_json(batch_dir / "metering.json", metering)
         atomic_write_json(batch_dir / "results.json", result)
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.batch_results_persisted",
             batch_ref=str(batch_dir),
@@ -143,7 +143,7 @@ class BatchCompletionService:
             diagnosis_ref=str(batch_dir / "diagnosis.json"),
             gate_ref=str(batch_dir / "gate.json"),
         )
-        _emit_execution_event(
+        emit_execution_event(
             execution_context,
             "regular.simulation_readback_committed",
             batch_ref=str(batch_dir),

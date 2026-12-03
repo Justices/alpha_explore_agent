@@ -6,18 +6,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
-from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.optimization.contracts import (
     OptimizationError,
     _now,
     _digest,
     _code,
     _source_properties_digest,
-    _emit,
     _effective_settings,
     _fields,
     _source_dataset,
 )
+from alpha_research.domain.events import emit_execution_event
 
 
 @dataclass(frozen=True)
@@ -29,14 +28,18 @@ class ResolvedOptimizationSource:
 
 
 class SourceSnapshotService:
-    def __init__(self, *, gateway, state_root, records):
+    def __init__(self, *, gateway, state_root, runs):
         self.gateway = gateway
         self.state_root = Path(state_root).resolve()
-        self.records = records
+        self.runs = runs
 
     def capture(
-        self, *, binding: CaseBinding, alpha_id: str,
-        objective: str | None = None, region: str | None = None
+        self,
+        *,
+        binding: CaseBinding,
+        alpha_id: str,
+        objective: str | None = None,
+        region: str | None = None,
     ):
         """Capture current platform details without changing the source Alpha."""
         if not isinstance(alpha_id, str) or not alpha_id.strip():
@@ -79,7 +82,6 @@ class SourceSnapshotService:
         observed_at = _now()
         root = self.state_root / "state" / "research_v1_1" / "optimization"
         snapshot_path = root / "snapshots" / f"{source_id}.json"
-        atomic_write_json(snapshot_path, details)
         captured = {
             "schema_version": 1,
             "source_id": source_id,
@@ -95,7 +97,7 @@ class SourceSnapshotService:
             "created_at": observed_at,
             "updated_at": observed_at,
         }
-        path = self.records.put("optimization_source", captured)
+        path = self.runs.capture_source(captured, details)
         return {
             "source_id": captured["source_id"],
             "source_type": captured["source_type"],
@@ -114,6 +116,7 @@ class SourceSnapshotService:
         objective,
         region,
         run_id,
+        research_id,
         expected_settings,
         expected_dataset,
         execution_context=None,
@@ -123,9 +126,10 @@ class SourceSnapshotService:
         source_info = self.capture(
             binding=binding, alpha_id=alpha_id, objective=objective, region=region
         )
-        _emit(
+        emit_execution_event(
             execution_context,
             "optimization.source_snapshot_captured",
+            research_id=research_id,
             run_id=run_id,
             source_alpha_id=alpha_id,
             source_ref=source_info["source_ref"],
@@ -133,9 +137,7 @@ class SourceSnapshotService:
             details_sha256=source_info["details_sha256"],
             source_properties_sha256=source_info["source_properties_sha256"],
         )
-        details = json.loads(
-            Path(source_info["snapshot_ref"]).read_text(encoding="utf-8")
-        )
+        _, details = self.runs.source_from_ref(source_info["source_ref"])
         settings = _effective_settings(details)
         family = source_info["source_type"]
         if expected_settings is not None and (

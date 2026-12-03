@@ -9,11 +9,11 @@ from alpha_research.expressions.validator import validate, regular_operator_name
 from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.workflows.optimization.contracts import (
     OptimizationError,
-    _emit,
     _fields,
     _digest,
     _prior_optimization_findings,
 )
+from alpha_research.domain.events import emit_execution_event
 
 
 @dataclass(frozen=True)
@@ -91,9 +91,10 @@ class OptimizationPlanner:
             / f"{run_id}_knowledge.json"
         )
         atomic_write_json(pack_path, pack)
-        _emit(
+        emit_execution_event(
             execution_context,
             "optimization.knowledge_pack_persisted",
+            research_id=research_id,
             run_id=run_id,
             knowledge_pack_ref=str(pack_path),
             dataset_id=dataset_id,
@@ -110,9 +111,10 @@ class OptimizationPlanner:
                 )
             )
         ).decision
-        _emit(
+        emit_execution_event(
             execution_context,
             "optimization.proposal_generated",
+            research_id=research_id,
             run_id=run_id,
             model_session_id=_decision.identity.session_id,
             model_call_id=_decision.call_id,
@@ -170,9 +172,10 @@ class OptimizationPlanner:
                 key: proposal[key]
                 for key in ("hypothesis", "rationale", "failure_criterion")
             }
-        _emit(
+        emit_execution_event(
             execution_context,
             "optimization.proposal_validated",
+            research_id=research_id,
             run_id=run_id,
             source_type=family,
             dataset_id=dataset_id,

@@ -15,10 +15,7 @@ from uuid import uuid4
 from alpha_research.state.store import atomic_write_json
 
 
-def _emit(execution_context, event_type, **payload):
-    callback = (execution_context or {}).get("emit_event")
-    if callable(callback):
-        callback(event_type, payload)
+from alpha_research.domain.events import emit_execution_event
 
 
 class DatasetReviewError(ValueError):
@@ -244,7 +241,7 @@ class DatasetReviewService:
         directory = _validate_directory(directory, self.state_root)
         path = directory / "review.json"
         campaign_id = directory.parent.name
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.dataset_review_started",
             campaign_id=campaign_id,
@@ -303,7 +300,7 @@ class DatasetReviewService:
                 # Genuine platform recovery reads the original saved intent,
                 # never a new optimization execution. The platform gateway controls
                 # whether an interrupted POST can be resumed.
-                _emit(
+                emit_execution_event(
                     execution_context,
                     "regular.dataset_optimization_recovery_started",
                     campaign_id=campaign_id,
@@ -317,7 +314,7 @@ class DatasetReviewService:
                     )
                 review["optimization"] = result
                 review["status"] = "complete"
-                _emit(
+                emit_execution_event(
                     execution_context,
                     "regular.dataset_optimization_recovered",
                     campaign_id=campaign_id,
@@ -374,7 +371,7 @@ class DatasetReviewService:
         identity = DecisionIdentity.for_research(
             f"regular:campaign:{campaign_id}", batch_dir=directory
         )
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.dataset_attribution_started",
             campaign_id=campaign_id,
@@ -403,7 +400,7 @@ class DatasetReviewService:
         ):
             raise DatasetReviewError("Dataset review requires a nonempty summary")
         selected = response.get("selection")
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.dataset_attribution_completed",
             campaign_id=campaign_id,
@@ -425,7 +422,7 @@ class DatasetReviewService:
             review.update(status="no_selection", attribution=response, source=None)
             review.pop("error", None)
             saved = _save(path, review)
-            _emit(
+            emit_execution_event(
                 execution_context,
                 "regular.dataset_no_selection",
                 campaign_id=campaign_id,
@@ -465,7 +462,7 @@ class DatasetReviewService:
             )
             review.pop("error", None)
             saved = _save(path, review)
-            _emit(
+            emit_execution_event(
                 execution_context,
                 "regular.dataset_optimization_deferred",
                 campaign_id=campaign_id,
@@ -490,7 +487,7 @@ class DatasetReviewService:
             optimization_intent_ref=str(intent),
         )
         _save(path, review)
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.dataset_optimization_prepared",
             campaign_id=campaign_id,
@@ -508,7 +505,7 @@ class DatasetReviewService:
         callback = (execution_context or {}).get("emit_event")
         if callable(callback):
             optimization_context = {"emit_event": callback}
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.dataset_optimization_started",
             campaign_id=campaign_id,
@@ -536,7 +533,7 @@ class DatasetReviewService:
         except Exception as exc:
             review["error"] = f"{type(exc).__name__}: {str(exc)[:400]}"
             saved = _save(path, review)
-            _emit(
+            emit_execution_event(
                 execution_context,
                 "regular.dataset_optimization_blocked",
                 campaign_id=campaign_id,
@@ -551,7 +548,7 @@ class DatasetReviewService:
         review["optimization"] = result
         review.pop("error", None)
         saved = _save(path, review)
-        _emit(
+        emit_execution_event(
             execution_context,
             "regular.dataset_optimization_completed",
             campaign_id=campaign_id,

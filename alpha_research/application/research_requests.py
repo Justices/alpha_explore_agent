@@ -13,6 +13,7 @@ from alpha_research.domain.requests import (
 from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.records import ResearchRecordStore
+from alpha_research.state.runs import RunRepository
 from alpha_research.workflows.regular.campaign.contracts import _key
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 
@@ -182,33 +183,24 @@ class ResearchRequestResolver:
 
             intent = IntentRepository(self.root).load(path).snapshot
             workflow, run_id = intent["workflow"], intent["run_id"]
+            runs = RunRepository(self.records)
             if workflow == "super":
-                saved = self.records.get("super_run", run_id)
+                saved = runs.load_super(run_id)
+                if saved.execution.simulation_intent_ref != str(path):
+                    raise ValueError("saved Super does not own this intent")
                 request = SuperRequest(
-                    saved["objective"],
-                    saved["region"],
-                    self._object(saved["platform_record_ref"], "Super scope").get(
-                        "requested_delay"
-                    ),
+                    saved.objective, saved.region, saved.requested_delay
                 )
             elif workflow == "optimization":
-                matches = [
-                    row
-                    for row in self.records.list("candidate_branch")
-                    if row.get("run_id") == run_id
-                    and row.get("simulation_intent_ref") == str(path)
-                ]
-                if len(matches) != 1:
-                    raise ValueError("saved Optimization has no unique branch")
-                saved = matches[0]
+                saved = runs.branch_for_intent(path, run_id=run_id)
                 request = OptimizationRequest(
-                    saved["objective"],
-                    saved["source_alpha_id"],
-                    saved["effective_settings"]["region"],
+                    saved.objective, saved.source.alpha_id, saved.settings["region"]
                 )
             else:
                 raise ValueError("saved native workflow is unsupported")
-            research_id, kind = saved["research_id"], "intent"
+            research_id, kind = saved.research_id, "intent"
+            if not research_id:
+                raise ValueError("saved native workflow has no research identity")
             session_id = research_id.removeprefix(workflow + ":")
             if len(session_id) == 32 and all(
                 char in "0123456789abcdef" for char in session_id

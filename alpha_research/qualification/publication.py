@@ -180,6 +180,7 @@ class EvaluationPublisher:
                 json.dumps(preferred, ensure_ascii=False, allow_nan=False),
                 str(candidate_path),
                 str(preferred_path),
+                policy_sha256,
             )
 
         # Two-phase publication keeps Candidate invisible until Preferred is durable.
@@ -199,4 +200,5 @@ class EvaluationPublisher:
             json.dumps(preferred, ensure_ascii=False, allow_nan=False),
             str(candidate_path),
             str(preferred_path),
+            policy_sha256,
         )

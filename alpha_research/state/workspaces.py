@@ -1,12 +1,13 @@
 """Fixed task workspace bindings, independent of research evidence location."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from contextlib import ExitStack
 from pathlib import Path
 import re
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.json_contract import read_strict_object
+from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.writer_lock import SingleWriterLock
 
 
@@ -111,6 +112,33 @@ class WorkspaceBinding:
             "read_references": list(self.read_references),
         }
 
+    @classmethod
+    def from_record(cls, root, record):
+        if (
+            not isinstance(record, dict)
+            or set(record)
+            != {
+                "schema_version",
+                "task_id",
+                "layout",
+                "research_id",
+                "references",
+                "platform_sessions",
+                "read_references",
+            }
+            or record["schema_version"] != 1
+        ):
+            raise ValueError("invalid workspace binding schema")
+        return cls(
+            root,
+            record["task_id"],
+            record["layout"],
+            record["research_id"],
+            tuple(record["references"]),
+            tuple(tuple(item) for item in record["platform_sessions"]),
+            tuple(record["read_references"]),
+        )
+
     def owns(self, target):
         candidate = Path(target).resolve()
         if self.layout == "isolated":
@@ -139,11 +167,6 @@ class WorkspaceBinding:
             row.get("campaign_id")
             and self.research_id == "regular:campaign:" + row["campaign_id"]
         ):
-            return True
-        if row.get("run_id") and self.research_id in {
-            "super:run:" + row["run_id"],
-            "optimization:run:" + row["run_id"],
-        }:
             return True
         return any(
             isinstance(row.get(key), str)
@@ -178,31 +201,9 @@ class WorkspaceRegistry:
         if not path.exists():
             return WorkspaceBinding(self.root, task_id)
         record = read_strict_object(path, "workspace binding")
-        if (
-            not isinstance(record, dict)
-            or set(record)
-            != {
-                "schema_version",
-                "task_id",
-                "layout",
-                "research_id",
-                "references",
-                "platform_sessions",
-                "read_references",
-            }
-            or record["schema_version"] != 1
-            or record["task_id"] != task_id
-        ):
-            raise ValueError("invalid workspace binding schema or identity")
-        return WorkspaceBinding(
-            self.root,
-            task_id,
-            record["layout"],
-            record["research_id"],
-            tuple(record["references"]),
-            tuple(tuple(item) for item in record["platform_sessions"]),
-            tuple(record["read_references"]),
-        )
+        if record.get("task_id") != task_id:
+            raise ValueError("workspace binding identity differs from its path")
+        return WorkspaceBinding.from_record(self.root, record)
 
     def list(self):
         directory = self.root / "state" / "research_tasks"
@@ -227,24 +228,117 @@ class WorkspaceRegistry:
                 if self.load(binding.task_id) != binding:
                     raise ValueError("task workspace binding is immutable")
                 return
-            if binding.layout == "shared":
-                for other in self.list():
-                    if other.task_id == binding.task_id or other.layout != "shared":
-                        continue
-                    if (
-                        other.research_id == binding.research_id
-                        or set(other.platform_sessions) & set(binding.platform_sessions)
-                        or any(
-                            other.owns(self.root / ref) for ref in binding.references
-                        )
-                        or any(
-                            binding.owns(self.root / ref) for ref in other.references
-                        )
-                    ):
-                        raise ValueError(
-                            "research evidence already belongs to another task"
-                        )
+            if self.overlapping_owners(binding):
+                raise ValueError("research evidence already belongs to another task")
             atomic_write_json(path, binding.to_record())
+
+    def overlapping_owners(self, binding):
+        if binding.layout != "shared":
+            return []
+        return [
+            other
+            for other in self.list()
+            if other.task_id != binding.task_id
+            and other.layout == "shared"
+            and (
+                other.research_id == binding.research_id
+                or set(other.platform_sessions) & set(binding.platform_sessions)
+                or any(other.owns(self.root / ref) for ref in binding.references)
+                or any(binding.owns(self.root / ref) for ref in other.references)
+            )
+        ]
+
+    def migrate_research_binding(self, previous, replacement, *, evidence_ref):
+        """Explicitly rebind verified research metadata, preserving admission evidence.
+
+        Called under the supervisor and workspace execution leases. The saved
+        before/after receipt makes interruption and operation retries auditable;
+        no research receipt, policy, credential or operation request is rewritten.
+        """
+        if (
+            previous.task_id != replacement.task_id
+            or previous.shared_root != self.root
+            or replacement.shared_root != self.root
+            or previous.layout != "shared"
+            or replacement.layout != "shared"
+            or not set(previous.platform_sessions) <= set(replacement.platform_sessions)
+        ):
+            raise ValueError(
+                "research binding migration changes its task or platform ownership"
+            )
+        if previous.research_id != replacement.research_id:
+            match = re.fullmatch(
+                r"(super|optimization):run:([0-9a-f]{32})", previous.research_id
+            )
+            if not match or not previous.platform_sessions:
+                raise ValueError(
+                    "only a verified native run binding can change research identity"
+                )
+        replacement = replace(
+            replacement,
+            references=tuple(
+                sorted(set(previous.references) | set(replacement.references))
+            ),
+            read_references=tuple(
+                sorted(set(previous.read_references) | set(replacement.read_references))
+            ),
+        )
+        path = previous.directory / "workspace_binding.json"
+        receipt = previous.directory / "workspace_binding_migration.json"
+        with SingleWriterLock(self.root / "state" / "workspace-bindings.lock"):
+            if self.load(previous.task_id) != previous:
+                raise ValueError("workspace binding changed before migration")
+            if self.overlapping_owners(replacement):
+                raise ValueError(
+                    "research has multiple task owners; ownership reconciliation is required"
+                )
+            before, after = previous.to_record(), replacement.to_record()
+            if receipt.exists():
+                saved = read_strict_object(receipt, "workspace migration receipt")
+                if (
+                    saved.get("schema_version") != 1
+                    or saved.get("task_id") != previous.task_id
+                    or saved.get("before_sha256")
+                    != fingerprint_json(saved.get("before"))
+                    or saved.get("after_sha256") != fingerprint_json(saved.get("after"))
+                ):
+                    raise ValueError(
+                        "workspace migration receipt identity or digest changed"
+                    )
+                if saved["after"] != before and saved["after"] != after:
+                    raise ValueError(
+                        "workspace migration receipt conflicts with current binding"
+                    )
+                original = saved["before"]
+            else:
+                original = before
+            migration = {
+                "schema_version": 1,
+                "task_id": previous.task_id,
+                "before": original,
+                "after": after,
+                "before_sha256": fingerprint_json(original),
+                "after_sha256": fingerprint_json(after),
+                "evidence_ref": str(evidence_ref),
+            }
+            atomic_write_json(receipt, migration)
+            atomic_write_json(path, after)
+        return replacement
+
+    def verifies_admission_binding(self, binding, original):
+        """Accept an original operation's binding only with its migration receipt."""
+        path = binding.directory / "workspace_binding_migration.json"
+        if not path.exists():
+            return False
+        receipt = read_strict_object(path, "workspace migration receipt")
+        return (
+            receipt.get("schema_version") == 1
+            and receipt.get("task_id") == binding.task_id
+            and receipt.get("before") == original
+            and receipt.get("after") == binding.to_record()
+            and receipt.get("before_sha256") == fingerprint_json(original)
+            and receipt.get("after_sha256") == fingerprint_json(binding.to_record())
+        )
 
     def owner(self, target):
         matches = [

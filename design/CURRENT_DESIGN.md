@@ -673,7 +673,7 @@ StopRequested 是持久化标记而非可直接释放资源的终态。任务正
 | `runs/.../batch_context.json`、`probe_plan/probe_evidence.json` | BatchContext、DiagnosticPlan/Evidence / BatchRepository | scope/dataset/research/platform case/run/字段池/时间分别映射；恢复必须核对这些身份一致 |
 | `prereg.json`、`state.json`、`simulation_intent.json` | Preregistration、PreregLock、SimulationIntent | prereg 摘要锁定字段/表达式/设置；Regular 与 Super/Optimization 的当前不同存储形状由各自当前 codec 显式解析，统一成一个 Intent 模型，不做字段猜测 |
 | `field_research_plan.json` v2、`execution_plans/<group>.json` | FieldPlan、ExpressionGroup / PlanRepository | 父记录保存有序 group refs、摘要和 generation_complete；组先落盘后发布，未发布孤儿组可核对但不能自动提交 |
-| `optimization_source` v1、源 snapshot、`candidate_branch` v1 | SourceSnapshot、CandidateBranch / RunRepository | source ID/type、definition/settings、snapshot/property 摘要不可变；分支自己的 proposal/settings/evaluation refs 独立 |
+| `optimization_source` v1、源 snapshot、`optimization_run` v1、`candidate_branch` v1 | SourceSnapshot、OptimizationRun、CandidateBranch / RunRepository | source ID/type、definition/settings、snapshot/property 摘要不可变；分支自己的 proposal/settings/evaluation refs 独立 |
 | `super_run` v1、selection/combo proposal、intent ref | SuperRun / RunRepository | 原生机制、预算、输入池和结果保持原身份；新执行只增加执行记录，不另造来源 |
 | `state/platform/cases/.../*.post_started.json`、request/progress/output/receipt | PlatformSubmission / SubmissionLedger、ReceiptStore | 请求摘要决定去重和容量；只有相符完整完成证据可抵消 marker 占用，文件存在本身不是成功 |
 | `state/logs/model_calls`、batch manifest、session index v2、模型预算账本 | ModelAttempt、DecisionJournal、ModelCallLedger | research/session/batch/call/route/backend/context/response 摘要逐项匹配；response 与 budget 不是单一事务 |
@@ -799,61 +799,33 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 设计完成不等于代码已完成或运行已验证。设计补齐阶段仅更新本文；后续实现进度与验证边界见 12.21。
 
 
-### 12.21 已实现边界与剩余迁移
+### 12.21 当前实现边界与剩余迁移
 
-当前已落实第一组执行资源与审核对象边界：
+本节按职责描述当前实现，替代逐波历史进度。此前迁移过程和旧实现保留在 Git 历史，不作为当前调用契约。
 
-- `application/composition.py` 的 ResearchCompositionRoot 在工作区执行锁已取得后装配资源；返回 ExecutionResources，不再混用整数错误码与服务字典。配置/模型/Agent 构造失败时清理部分资源。
-- ExecutionResources 唯一拥有本执行的 Gateway 连接与工作区锁；关闭失败不会跳过后续释放，应用返回非成功状态。共享账号 Runtime 不由连接借用者关闭。现有模型 Provider 未持有跨调用连接，模型生命周期改造尚待后续波次。
-- ResearchCommandApplication / ResearchCommandExecutor 分开资源生命周期与命令路由；删除 research_setup.py、research_runtime.py。这里只落实命令执行边界，尚未实现统一 TaskSupervisor 或独立 CLI 的全量共享准入。
-- Gateway 持有私有环境快照；组合根不再修改进程级 NASTU_QUANT_STATE_DIR 和凭证路径变量。Super/Optimization 通过明确的 model/stop_signals 输入进入分派，不再构造 SimpleNamespace Agent。
-- RegularBatchQualification、ReceiptVerifier、RetainedCandidateService 通过构造参数接收网关、政策、决策和证据服务；删除 ResultProcessor 和 qualify_batch 长参数函数。审核依赖已锁定的 simulation_settings，缺失时阻断，不重新推导平台设置。共享资格记录固定写入研究工作区的 state/research_v1_1。
-- 受控执行和本地 Pilot 创建绑定受控网关的独立研究对象图，复用已有模型传输；不再运行中替换 Agent.gateway，避免子服务保留未受控依赖。
+| 边界 | 当前唯一拥有者与已完成迁移 |
+| --- | --- |
+| Application / CLI | ResearchCompositionRoot 在工作区租约取得后构建 ExecutionResources；ResearchCommandApplication / Executor 管理关闭、请求分派、统一退出码和结构化 WorkflowOutcome。只读 planning 不创建模型或 ResearchAgent。 |
+| Agent / Session | ResearchAgent 拥有不可变 ResearchSession 与固定 request/policy/task/launch/runtime/execution 身份；SessionRepository 比较 revision 并保存 policy 摘要。Regular/Super/OptimizationWorkflow 共用 execute/resume 契约，IterationRunner 复用固定对象图。 |
+| 模型调用 | RoleRouter 接收 Provider 工厂；ProviderRequest/Response/Receipt、DecisionIdentity/Request/Result 固定每次调用。ModelInvocationService 与 ResearchReasoner 通过 journal、预算账本和证据服务组合，不存在可变“当前 batch/case”模型身份。 |
+| 账号与平台 | BrainAccountRuntime 拥有 HTTP、八线程池、SlotAllocator 和 SubmissionLedger；BrainTaskRuntime 固定完整 Task 配额；CaseBinding 显式确定 case/run。目录、审核、提交、收集、历史、标签和 transport 按职责分开。 |
+| Simulation | SimulationIntent / IntentRepository / SimulationCoordinator 统一三类工作流与诊断的写前意图、原始响应、严格读回、未知提交及恢复。缓存重建只消费验证过的回执；READ_BACK 不等于 Candidate。 |
+| Regular | RegularCampaign 拥有范围、预算与状态转换；CampaignRunner 执行轮次；RegularBatchRunner、准备/诊断/提案/恢复/资格/归因服务显式装配。CaseRunner 遇到未核实批次失败不继续生产。DatasetReviewService 接收限定的归因与优化能力。 |
+| Super | SuperRun 锁定平台输入池、Region/Delay、定义摘要及各执行阶段；SuperScopeResolver、SuperProposalService、SuperRunRunner 和 SuperCompletion 各自负责范围、提案、执行与结果完成。 |
+| Optimization | SourceSnapshotService 经 RunRepository 保存不可变源快照；OptimizationRun 固定源、设置和分支登记；BranchFactory 构造独立 CandidateBranch。分支读回后验证源定义未变，再审核并登记结果，不能写回源 Alpha。 |
+| 原生持久化 | RunRepository 比较整条记录 revision，保护来源、范围与已锁定定义。原生 aggregate 使用 NativeExecution 值对象进行明确转换；Experiment 使用量与平台容量账本分开。Super canonical record 为运行状态权威，platform file 是可重建投影。正常执行和 WorkflowRecoveryService 共用两个 Completion 服务。 |
+| Qualification | QualificationService 接收 CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher、EvaluationRepository、CandidatePool。保持 RA → 本地 SC → 平台相关性 → 最新读回的取证顺序；Publisher 持锁完成 Candidate 暂存、Preferred、最终 Candidate 与池索引。QualificationResult 携带对应 policy 摘要。 |
+| 任务 / Workbench | TaskSupervisor 是任务终态唯一写入者；AdmissionService、TaskRepository、LaunchRepository、ProcessObserver、ResearchApplication 和 QueryService 统一 CLI 与页面。ResearchServiceHost 拥有公共资源。独立 CLI 也先保留完整配额；多任务排队、未知占用及明确恢复分别呈现。 |
+| 原工作区接续 | WorkspaceBinding 分开任务元数据、固定配置和证据位置；共享目录使用独立执行租约。明确恢复依据原始研究身份、Intent 和平台会话收编；绑定迁移保存前后摘要，拒绝跨研究和多 Task 冲突，不改写原准入请求、预登记、模型响应或平台回执。状态查询不执行迁移。 |
+| 在途与退出 | InFlightRegistry 登记模型、Simulation、资格发布引用并核对各自 owner 的回执，不拥有容量。Agent 排空连接后再次检查研究证据，保存明确终态，再释放工作区租约。发布完成但资格仍缺证据时保持 Unresolved。 |
 
-第二组已删除 Regular Agent 业务 Mixin 和旧 agent 包，提取准备、诊断、提案、批次恢复、案例循环、范围、模拟、归因与持久化服务。FieldPlanService 与持久化分组生产/调度/恢复对象通过具体依赖装配；槽位数固定于装配，不在 Campaign 中修改。KnowledgeService 的规则、检索、笔记、补救与审计也改为组合。已有测试仅同步导入、装配与调用，没有新增用例或执行测试。
+原生记录 codec 只映射当前有效存储格式。此前 v1 Optimization branch 未直接保存 run_id、hypothesis、dataset_id：run 由唯一原始 Intent 核验，假设与 Dataset 从摘要相符的原 prereg/report 读取，冲突阻断。首次接续可登记 OptimizationRun，但不会凭空补造来源或改写原始证据。已收编的原生 run 绑定只在证明原 Intent 和新 research_id 属于同一研究后迁移；只有已核验原准入回执的部分写入可以补齐绑定。
 
-第三组已将 Campaign 预算/预留/完成/失败转换归到 RegularCampaign，轮次执行归到 CampaignRunner，批次链归到 RegularBatchRunner。RegularWorkflow 只协调 Campaign 范围、恢复和执行。DatasetReviewService 显式接收决策、归因、优化执行与恢复能力，不再依赖整个 Agent。CampaignRepository 统一主状态与派生记录、读取和删除，版本冲突阻断保存；CLI、工作台和受控恢复同步迁移。删除旧 Campaign 长参数执行函数、state 模块和函数入口，不保留兼容转发。
+剩余开发与迁移按依赖继续进行：
 
-第四组已将 SuperWorkflow、SuperScopeResolver、SuperProposalService，以及 OptimizationWorkflow、SourceSnapshotService、OptimizationPlanner、BranchFactory 接入实际入口；删除对应函数式主流程。范围/源快照可独立装配，工作流不再自行创建模型 recorder、KnowledgeService 或资格服务。已验证提案与已解析来源采用不可变 JSON 保存值，对外返回副本；应用层统一装配三类研究。
+1. RegularBatch / BatchSpec / BatchContext，以及 CaseRepository 和批次仓库的明确状态/读取契约；清理任意字典和重复 context 保存路径。
+2. 控制面 MainOrchestrator、RecoveryCoordinator 与受控执行组合的对象职责；移除业务 Mixin、服务袋和领域层反向装配，统一 Agent/会话和已准入配额。
+3. Catalog/Knowledge/EvidenceReader 的限定仓库接口，历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
+4. 全仓引用、打包、CLI、文档与现有测试引用收口，再形成集中离线验收清单。
 
-Agent/Session、账号 Runtime 组合、统一 Supervisor/Workbench、资格依赖装配及其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
-
-本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。
-
-第五组完成模型 Provider 边界：RoleRouter 仅接受组合根注入的 Provider 工厂；CLI/OpenAI/Antigravity/Mock 各自拥有传输实现，每次调用返回不可变 ProviderRequest/ProviderResponse/ProviderReceipt，错误携带本次回执，删除 ConfiguredModelClient 与 InvocationMetadata。实际模型不可读时保持未知；角色与 backend 快照通过 JSON 值隔离。既有调用者和并发/账本夹具静态迁移，1252 个测试用例与 84 个 CLI 声明数量不变，未执行测试。ModelInvocationService/ResearchReasoner 的身份生命周期已在第六组落实。
-
-第六组落实 ModelInvocationService 与 ResearchReasoner：调用方通过 DecisionIdentity/DecisionRequest 显式传入研究和批次，返回 DecisionResult 的 call_id；删除 begin_session/bind_batch、Recorder 当前身份和 journal 的进程内 session_calls。模型会话是 research_id 的稳定命名空间，研究执行会话的 Agent 所有权仍待后续迁移。组合根注入 journal/预算账本，Reasoner 只负责知识增强与证据关联；Regular/Super/Optimization、保存响应恢复、离线模型夹具均已迁移接口。Regular 的活动批次由 BatchRunner 自己记录，准备阶段通过显式批次创建通知登记恢复路径。
-
-第七组首先收拢原生工作流回测：SimulationIntent 持有当前 schema、请求摘要与状态转换，IntentRepository 执行工作区约束、写入锁和比较转换；SimulationCoordinator 统一 Super/Optimization 的写前意图、唯一提交、响应保存、读回身份/摘要核验和未知结果处理。工作流继续拥有 Candidate/分支记录，恢复转入注入记录库与审核服务的 WorkflowRecoveryService，simulation 不再反向依赖领域工作流或资格服务。Regular/诊断现已使用同一 Intent schema；异步收集经统一响应持久化和读回核验，原始平台 response 与领域 raw 投影分开存储。READ_BACK 只表示平台回执已核实，结果记录/资格审核尚未完成时由工作流恢复接续。SimulationReceiptStore 统一本地回执核验，BatchEvidenceInspector 拥有 Regular 草稿/诊断证据分类，State 不再包含领域判断。回测缓存重建只读取当前格式的已核实回执，不要求后续资格记录已完成，不从缺失设置推导默认值。复核修正同时保证 saved-call 使用原始模型 session，平台 run 每批独立生成并从保存证据恢复。
-
-第八组完成账号 Runtime 的主体迁移：BrainAccountRuntime 拥有 HTTP、八线程池、SlotAllocator、SubmissionLedger 和连接生命周期；BrainTaskRuntime 持有固定 TaskCapacityBinding 与自身 Job 注册表。CaseWorkspace/PlatformCasePort 使用不可变 CaseBinding，平台请求显式传入 case/run，删除 PlatformRuntime、六个 Mixin、set_case、SharedClient 及私有 ownership 字段互改。CatalogReader、AlphaAuditReader、SimulationSubmissionService、SimulationCollector、SimulationHistory、ResearchTagService 与 BrainTransport 按职责装配。关闭时先停止接纳并排空任务调用/在途 Job，再排空 HTTP 请求，最后由账号所有者关闭 Session。工作台目录直接消费账号目录服务；独立 driver 仅装配零回测配额的 QueryResources，独立 CLI 自动进入统一 Supervisor 的准入迁移仍待下一组完成。本组已通过静态复核：477 个 Python 文件语法/编译、内部导入与符号、全依赖图、调用签名和差异格式检查通过；1252 个现有用例与 84 个 CLI 声明保持不变。审查发现的原生工作流案例绑定及测试 patch 目标遗漏已修复；未执行任何自动测试或外部调用。
-
-
-第九组迁移统一任务核心：TaskSupervisor、AdmissionService、TaskRepository、ResearchApplication 与 QueryService 取代工作台内的 ResearchTaskManager。启动先保存 OperationReceipt，再固定配置与注册快照；同请求重试只补齐缺失关联，冲突拒绝。任务记录采用当前 schema=2 与内容 revision，Supervisor 持写锁后进行一次性 schema=1 元数据迁移并保存原记录；查询不执行迁移。Task.Exited 由已核实进程回执决定，研究失败和未决平台占用独立保存。
-
-独立 CLI 通过 InProcessLauncher 执行已准入任务；已有服务通过认证的 TaskControlEndpoint 提供同一队列和配额，AttachedExecutionMonitor 只核实调用方进程回执。遗留端点只有在旧账号/Agent 写锁均已释放后才可接管。全局停止下可显式恢复原回执，所有新 POST 仍受 StopToken 阻断；任务停止会从等待队列取消。工作台状态查询直接使用 QueryService，不再启动查询子进程。Local Regular 控制面与隔离执行工作区分别绑定，原 Task/授权记录留在控制根，研究证据及恢复日记归属执行工作区。当前仅静态校验；没有运行测试、模型或平台调用。
-
-该组不代表全部迁移完成：工作台单任务启动实现仍需并入同一应用服务；ResearchAgent/ResearchSession、原生运行聚合、资格依赖注入、控制面组合与历史命名清理继续实施。现有用例只迁移装配与引用，不新增案例；运行验收仍待用户授权后的统一离线验证。
-
-
-第十组完成工作台单一任务生命周期：删除 WorkbenchLaunchService、旧 launch_evidence 函数集合和查询子进程；ResearchServiceHost 统一 CLI、工作台及独立服务的资源装配与关闭，底层 BRAIN service 只拥有传输资源。两种凭证来源共用 TaskSupervisor，密码更正只更新同账号内存会话，不写入任务或传给子进程。WorkbenchCommands 负责请求适配，TaskMaintenance 处理明确删除；停止、恢复和人工核实均交给共享任务核心。
-
-LaunchRepository 与 ProcessObserver 只投影已封存回执和 OS 租约；TaskSupervisor 是任务终态唯一写入者，进程已退出与平台未决占用独立呈现。共享页面的研究、摘要和恢复操作使用 task_id + 领域目标，避免相同范围的 Campaign ID 跨任务碰撞。页面允许多个任务排队，未知容量显示待核实；启动操作保存固定 OperationId 以支持同请求重试。全局停止下的显式 Campaign 恢复只协调已存在回执，不展开新诊断、模型规划、已发布未提交组或 Dataset 优化。
-
-本组仍只做静态检查并迁移现有用例，没有新增或运行测试，也没有调用模型或 BRAIN。原根工作区的既有证据归属迁移仍需完成：必须保留原路径和签名，以明确的研究/工作流/配置绑定接入新任务，不能用新建空工作区冒充恢复。后续还包括 ResearchAgent/Session、原生运行聚合、资格依赖、控制面与历史命名收口；当前没有宣称全部开发完成。
-
-
-第十一组落实原工作区证据接续：WorkspaceBinding 将任务元数据、固定配置与研究证据位置分开。新研究仍使用隔离 workspace；原目录按 Campaign 或原生 run 的实际 research_id、文件引用与平台 case/run 单独登记共享绑定，不把多项研究虚构为一个 Task，不移动或重签预注册、Intent、模型响应和平台回执。共享目录的任务使用独立 research-execution lease 串行执行，账号服务仍持有根 agent lease；完整槽位准入同时检查共享执行位置，未知 POST 按已验证的绑定归属计算一次。
-
-CLI 与工作台的显式接续通过 ResearchApplication.adopt，先核对研究目标、原模型选择、控制面执行绑定及原子进程租约，再固定配置并进入统一 Supervisor。缺少或冲突的证据拒绝接续，不推测空闲槽位。只读查询按绑定归属投影，原工作区只汇总一次；未绑定 Campaign 可显式恢复或在进程和回执检查后删除，删除不移除任务所有的进程回执或租约。共享绑定不会绕过 Local Pilot 的离线保存响应限制。该迁移仍只完成代码和静态核对，未运行自动测试或真实研究。
-
-
-第十二组落实资格领域组合：QualificationService 只协调注入的 CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher 与 EvaluationRepository；组合根统一装配三个工作流。ResearchPolicySnapshot 固定配置，QualificationEvidence/QualificationResult 以不可变值传递，入口/报告明确序列化。CandidatePolicy 负责所有确定性 Candidate 规则和平台检查，PreferredPolicy 只评估既定 Candidate；相关性取证保持 RA → 本地 SC → 平台相关性 → 最新读回的顺序。Publisher 不再自行构造仓库或计算资格，持评估发布锁完成暂存 Candidate、Preferred、最终 Candidate 和索引；EvaluationRepository 保存历史与比较写入，底层记录存储拒绝重复键、非有限数和不可信路径，并对比较与写入持短锁。旧构造接口、私有发布入口和全部调用方/现有测试引用已迁移，不增加测试用例。
-
-第十三组接通研究 Agent 生命周期：ResearchAgent 独占不可变 ResearchSession，由 Prepared、Running、Draining 到明确的 WorkflowOutcome；SessionRepository 固定 request、policy、task/launch/runtime/execution 身份并比较 revision。RegularRequest、SuperRequest、OptimizationRequest 保存原始约束；Regular 的省略 Delay 与显式 1 均执行 Delay 1，但保留原请求表达以核验既有 Campaign 身份。恢复从原批次、原生 run/branch 与迭代账本重建请求和预算，不换 research_id；新执行生成独立 execution_id。
-
-RegularWorkflow、SuperWorkflow、OptimizationWorkflow 实现相同的 execute/resume 契约。CampaignExecution、RegularBatchRunner、SuperRunRunner、OptimizationRunRunner 分别拥有领域执行；IterationRunner 持有固定执行服务，不逐轮重建对象图。CLI 的 Agent 不再指代批次执行器，控制面与既有调用方对应引用同步改为 batches。CaseRunner 在批次异常后保留未决范围并停止新批次；不会通过下一批掩盖前一批尚未核实的结果。
-
-InFlightRegistry 只登记本执行的模型、Simulation 和资格发布引用，不拥有账号容量。服务在副作用前登记，完成后核对原 owner 的回执与结算；Agent 在关闭平台连接后重新发现并检查原研究证据，再保存终态，最后由 ExecutionResources 释放工作区租约。ModelCallLedger 验证原预算；模型上下文、封存响应、用量与结算互相核对；Simulation 使用原 Intent/receipt 读回；Candidate/Preferred 及派生索引完整发布后才算发布完成。资格已发布但 Candidate 或 Preferred 尚缺证据时，研究仍为 Unresolved。登记文件消失或被其他写入者改变不被当作零在途操作。
-
-ResearchCommandExecutor 集中映射 CLI 退出码；进程回执独立保存 workflow_outcome 与 execution_session_ref，非零退出也保留结构化结果。控制任务恢复先核对固定恢复回执和实际 checkpoint，提取领域结果再投影；原任务仍需显式继续时显示 Partial，保留控制状态及回执。只读 plan 不创建 ResearchAgent 或模型实例。该组只做静态检查和现有用例迁移；原生运行聚合、BatchContext、控制面组合及历史命名清理仍继续实施，不宣称全部开发完成。
+当前静态核对覆盖 Python 解析/编译、内部模块和导入符号、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。84 个 CLI 声明与 1252 个现有测试用例保持不变；仅迁移现有调用与夹具，没有新增或运行自动化测试。没有导入执行项目、调用真实模型/BRAIN Simulation、提交 Alpha、部署或合并。运行验收仍需在开发迁移完成后另行取得用户授权；静态通过不代表运行行为已验证。

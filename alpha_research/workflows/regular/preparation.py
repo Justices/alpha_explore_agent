@@ -25,7 +25,7 @@ from alpha_research.workflows.regular.field_catalog import (
     _field_summaries,
     _campaign_field_pool,
 )
-from alpha_research.workflows.regular.events import _emit_execution_event
+from alpha_research.domain.events import emit_execution_event
 
 
 class BatchPreparationService:
@@ -99,7 +99,10 @@ class BatchPreparationService:
             )
             platform_case_key = campaign_id
             platform_run_id = uuid4().hex
-            gateway = PlatformCasePort(self.gateway, CaseBinding(case_key=platform_case_key, run_id=platform_run_id))
+            gateway = PlatformCasePort(
+                self.gateway,
+                CaseBinding(case_key=platform_case_key, run_id=platform_run_id),
+            )
             self.campaigns.update(
                 campaign_id,
                 objective=objective,
@@ -117,9 +120,7 @@ class BatchPreparationService:
             detail = None
             if dataset_scope_proof is None:
                 datasets = _rows(
-                    gateway.call(
-                        "get_datasets", instrument_type="EQUITY", **context
-                    )
+                    gateway.call("get_datasets", instrument_type="EQUITY", **context)
                 )
                 available = {
                     row.get("id"): row for row in datasets if isinstance(row, dict)
@@ -175,9 +176,7 @@ class BatchPreparationService:
                     expected_category is not None
                     and dataset_category(category_value) is None
                 ):
-                    detail = gateway.call(
-                        "get_dataset_details", dataset_id=dataset_id
-                    )
+                    detail = gateway.call("get_dataset_details", dataset_id=dataset_id)
                     if not isinstance(detail, dict) or detail.get("id") != dataset_id:
                         raise ResearchError(
                             f"Dataset detail does not confirm exact scope: {dataset_id}"
@@ -240,9 +239,7 @@ class BatchPreparationService:
                 if detail is None and (
                     not isinstance(description, str) or not description.strip()
                 ):
-                    detail = gateway.call(
-                        "get_dataset_details", dataset_id=dataset_id
-                    )
+                    detail = gateway.call("get_dataset_details", dataset_id=dataset_id)
                     if isinstance(detail, dict) and detail.get("id") == dataset_id:
                         dataset_selection["description"] = detail.get("description")
             self.campaigns.update(
@@ -254,7 +251,7 @@ class BatchPreparationService:
                 candidate_ledger_ref=str(case_path),
                 status="active",
             )
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.dataset_scope_verified",
                 research_id=identity.research_id,
@@ -327,7 +324,7 @@ class BatchPreparationService:
 
             batch_started(batch_dir)
             identity = self.decisions.attach_evidence(identity, batch_dir)
-            _emit_execution_event(
+            emit_execution_event(
                 execution_context,
                 "regular.batch_context_persisted",
                 research_id=identity.research_id,
@@ -412,7 +409,10 @@ class BatchPreparationService:
                 raise ResearchError(
                     "saved batch lacks its local platform case reference"
                 )
-            gateway = PlatformCasePort(self.gateway, CaseBinding(case_key=platform_case_key, run_id=platform_run_id))
+            gateway = PlatformCasePort(
+                self.gateway,
+                CaseBinding(case_key=platform_case_key, run_id=platform_run_id),
+            )
             self.campaigns.update(
                 campaign_id,
                 objective=objective,

@@ -1,6 +1,7 @@
 """Shared research application boundary for CLI and Workbench adapters."""
 
 from uuid import uuid4
+from dataclasses import replace
 from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
 from alpha_research.orchestration.engine import MainOrchestrator
 from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
@@ -44,27 +45,57 @@ class ResearchApplication:
             ownership = self.ownership.inspect(
                 target, workflow, operation_id, control_target=control_target
             )
-            matching = [
-                binding
-                for binding in WorkspaceRegistry(self.supervisor.tasks.root).list()
-                if binding.research_id == ownership.binding.research_id
-            ]
+            registry = WorkspaceRegistry(self.supervisor.tasks.root)
+            operation = self.supervisor.tasks.operation(operation_id)
+            if (
+                operation is not None
+                and not (
+                    registry.load(operation_id).directory / "workspace_binding.json"
+                ).exists()
+            ):
+                original = operation["request"].get("workspace")
+                if original is not None:
+                    if selection is not None and selection != operation["request"].get(
+                        "models"
+                    ):
+                        raise ValueError(
+                            "recovery model selection conflicts with original admission"
+                        )
+                    previous = WorkspaceBinding.from_record(registry.root, original)
+                    if previous.task_id != operation_id:
+                        raise ValueError("original admission belongs to another task")
+                    self.ownership_migration.restore_admission_binding(
+                        previous, ownership
+                    )
+            matching = registry.overlapping_owners(ownership.binding)
+            same_task = registry.load(operation_id)
+            if same_task.layout == "shared":
+                self.ownership_migration.verify_binding(same_task, ownership)
+                matching.append(same_task)
             if len(matching) > 1:
                 raise ValueError("research has conflicting task owners")
             if matching:
                 binding = matching[0]
+                self.ownership_migration.verify_binding(binding, ownership)
                 if (binding.directory / "task.json").is_file():
                     row = self.supervisor.tasks.load(binding.task_id)
                     if selection is not None and row.get("models") != selection:
                         raise ValueError(
                             "recovery model selection conflicts with the original task"
                         )
+                    if row["status"] in {"running", "recovering"}:
+                        return row
+                    ownership = replace(
+                        ownership,
+                        binding=replace(ownership.binding, task_id=binding.task_id),
+                    )
+                    binding = self.ownership_migration.refresh_binding(
+                        binding, ownership
+                    )
                     if binding.task_id == operation_id:
                         return self.supervisor.restore_operation(
                             binding.task_id, attached=attached
                         )
-                    if row["status"] in {"running", "recovering"}:
-                        return row
                     if arguments is not None:
                         return self.supervisor.resume_cli(
                             binding.task_id, arguments, attached=attached
@@ -76,6 +107,8 @@ class ResearchApplication:
                 ownership = self.ownership.inspect(
                     target, workflow, operation_id, control_target=control_target
                 )
+                binding = self.ownership_migration.refresh_binding(binding, ownership)
+                ownership = replace(ownership, binding=binding)
             self.ownership_migration.fence(ownership, selection)
             command = (
                 self.supervisor.recovery.cli_command(
@@ -182,7 +215,16 @@ class ResearchApplication:
                     else self.configuration.snapshot(selection),
                 )
             elif operation["request"] != request:
-                raise ValueError("operation ID belongs to a different request")
+                original = operation["request"]
+                unchanged = {
+                    key: value for key, value in original.items() if key != "workspace"
+                } == {
+                    key: value for key, value in request.items() if key != "workspace"
+                }
+                if not unchanged or not WorkspaceRegistry(
+                    tasks.root
+                ).verifies_admission_binding(binding, original.get("workspace")):
+                    raise ValueError("operation ID belongs to a different request")
             WorkspaceRegistry(tasks.root).bind(binding)
             if (tasks.directory(task_id) / "task.json").exists():
                 saved = tasks.load(task_id)
@@ -217,7 +259,12 @@ class ResearchApplication:
         return self.supervisor.request_stop(task_id)
 
     def resume(self, task_id, target, workflow):
-        return self.supervisor.resume(task_id, target, workflow)
+        with self.supervisor.lock:
+            binding = self.supervisor.tasks.binding(task_id)
+            if binding.layout == "shared":
+                ownership = self.ownership.inspect(target, workflow, task_id)
+                self.ownership_migration.refresh_binding(binding, ownership)
+            return self.supervisor.resume(task_id, target, workflow)
 
     def snapshot(self):
         return self.queries.task_list(self.supervisor.queue_snapshot())
