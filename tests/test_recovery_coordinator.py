@@ -16,7 +16,7 @@ from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.workflows.regular.campaign.contracts import _key
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryService
-from alpha_research.workflows.regular.composition import build_regular_workflow
+from alpha_research.application.regular_composition import build_regular_workflow
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
 from alpha_research.simulation.intent import (

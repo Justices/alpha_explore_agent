@@ -218,7 +218,7 @@ class DatasetReviewService:
                 if not intent.is_file():
                     raise DatasetReviewError("optimization intent is missing; manual review required")
                 # Genuine platform recovery reads the original saved intent,
-                # not a new run_optimization call. The platform gateway controls
+                # never a new optimization execution. The platform gateway controls
                 # whether an interrupted POST can be resumed.
                 _emit(execution_context, "regular.dataset_optimization_recovery_started",
                       campaign_id=campaign_id, dataset_id=dataset_id,

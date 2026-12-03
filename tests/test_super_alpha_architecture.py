@@ -9,14 +9,13 @@ class SuperAlphaArchitectureTests(unittest.TestCase):
                         "alpha_research" / "workflows" / "super_alpha")
 
     def test_scope_preparation_is_separate_from_model_research(self):
-        for module in ("contracts.py", "preparation.py", "workflow.py"):
+        for module in ("contracts.py", "preparation.py", "proposals.py", "workflow.py"):
             self.assertTrue((self.package / module).is_file(), module)
         workflow = (self.package / "workflow.py").read_text(encoding="utf-8")
         preparation = (self.package / "preparation.py").read_text(encoding="utf-8")
-        self.assertIn("from alpha_research.workflows.super_alpha.preparation import prepare_super_run",
-                      workflow)
-        self.assertNotIn("def prepare_super_run(", workflow)
-        self.assertIn("def prepare_super_run(", preparation)
+        self.assertIn("self.scope_resolver.prepare(", workflow)
+        self.assertIn("class SuperWorkflow:", workflow)
+        self.assertIn("class SuperScopeResolver:", preparation)
         self.assertLessEqual(len(workflow.splitlines()), 360)
 
     def test_workflow_uses_feedback_contracts_without_reverse_dependency(self):

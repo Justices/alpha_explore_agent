@@ -48,9 +48,9 @@ class WorkflowAdapterTests(unittest.TestCase):
                              "candidate_ref": "c2.json", "preferred_ref": "p2.json"},
         }
         functions = {
-            "regular": "regular",
-            "super": "run_super_research",
-            "optimization": "run_optimization",
+            "regular": "alpha_research.workflows.regular.workflow.RegularWorkflow.execute",
+            "super": "alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
+            "optimization": "alpha_research.workflows.optimization.workflow.OptimizationWorkflow.execute",
         }
         for workflow in outputs:
             with self.subTest(workflow=workflow):
@@ -63,8 +63,7 @@ class WorkflowAdapterTests(unittest.TestCase):
                 request = {"objective": "offline"}
                 if workflow == "optimization":
                     request["alpha_id"] = "SOURCE"
-                with patch(("alpha_research.workflows.regular.workflow.RegularWorkflow.execute" if workflow == "regular"
-                            else "alpha_research.orchestration.execution.dispatch." + functions[workflow]),
+                with patch(functions[workflow],
                            return_value=outputs[workflow]) as mocked:
                     result = adapter.run(workflow, "execute", request, {})
                     if workflow == "regular":

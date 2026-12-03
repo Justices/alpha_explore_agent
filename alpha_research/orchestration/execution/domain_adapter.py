@@ -172,7 +172,7 @@ class AdmittedCliDomainAdapter:
                 max_simulation_requests=receipt["max_simulation_requests"])
             # Every service in this execution is constructed with the admitted
             # transport. Never mutate a live Agent's dependency graph.
-            from alpha_research.workflows.regular.composition import build_regular_batch_runner
+            from alpha_research.application.regular_composition import build_regular_batch_runner
             if self.runtime.agent.gateway is not self.runtime.gateway:
                 raise ResearchControlError("CLI Agent Gateway identity drift")
             agent = build_regular_batch_runner(

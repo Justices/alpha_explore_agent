@@ -143,5 +143,3 @@ def _source_dataset(gateway, settings, source_fields, expected_dataset=None):
     if len(matches) != 1:
         raise OptimizationError("source Dataset cannot be uniquely verified")
     return matches[0]
-
-

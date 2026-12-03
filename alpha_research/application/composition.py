@@ -11,7 +11,7 @@ from alpha_research.config import is_default_config_path, load_config
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_stop_flag
-from alpha_research.workflows.regular.composition import build_regular_batch_runner
+from alpha_research.application.regular_composition import build_regular_batch_runner
 
 
 class ResearchSetupError(ValueError):

@@ -131,10 +131,10 @@ class FullMockWorkflowTests(unittest.TestCase):
             request["alpha_id"] = "SOURCE"
         task = runner.create(workflow, request)
         patches = [
-            patch("alpha_research.workflows.super_alpha.workflow.KnowledgeService", FakeKnowledge),
-            patch("alpha_research.workflows.super_alpha.workflow.DecisionRecorder", ScriptedRecorder),
-            patch("alpha_research.workflows.optimization.workflow.KnowledgeService", FakeKnowledge),
-            patch("alpha_research.workflows.optimization.workflow.DecisionRecorder", ScriptedRecorder),
+            patch("alpha_research.application.workflow_composition.KnowledgeService", FakeKnowledge),
+            patch("alpha_research.application.workflow_composition.DecisionRecorder", ScriptedRecorder),
+            patch("alpha_research.application.workflow_composition.KnowledgeService", FakeKnowledge),
+            patch("alpha_research.application.workflow_composition.DecisionRecorder", ScriptedRecorder),
         ]
         from contextlib import ExitStack
         with ExitStack() as stack:

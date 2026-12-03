@@ -17,7 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alpha_research.integrations.brain.runtime import PlatformError, PlatformRuntime, BrainHttpClient
-from alpha_research.workflows.regular.composition import build_regular_batch_runner
+from alpha_research.application.regular_composition import build_regular_batch_runner
 from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.simulation.cache import BacktestCache
 from alpha_research.config import DEFAULT_CONFIG

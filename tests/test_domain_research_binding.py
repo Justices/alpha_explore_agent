@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from alpha_research.workflows.regular.composition import build_regular_workflow
-from alpha_research.workflows.super_alpha.workflow import run_super_research
-from alpha_research.workflows.optimization.workflow import run_optimization
+from alpha_research.application.regular_composition import build_regular_workflow
+from alpha_research.application.workflow_composition import build_super_workflow
+from alpha_research.application.workflow_composition import build_optimization_workflow
 
 
 class AbortAfterIdentity(Exception):
@@ -41,18 +41,18 @@ class DomainBindingTests(unittest.TestCase):
             self.assertRegex(observed.pop(), r"^regular:campaign:[0-9a-f]{32}$")
 
             with self.assertRaises(AbortAfterIdentity):
-                run_super_research(
-                    NoGateway(), None, {}, root,
-                    region="CHN", objective="offline identity", delay=1,
+                build_super_workflow(NoGateway(), None, {}, root).execute(region="CHN",
+                    objective="offline identity",
+                    delay=1,
                     execution_context=context)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^super:[0-9a-f]{32}$")
 
             with self.assertRaises(AbortAfterIdentity):
-                run_optimization(
-                    NoGateway(), None, {}, root,
-                    alpha_id="synthetic-source", objective="offline identity",
-                    region="CHN", execution_context=context)
+                build_optimization_workflow(NoGateway(), None, {}, root).execute(alpha_id="synthetic-source",
+                    objective="offline identity",
+                    region="CHN",
+                    execution_context=context)
             self.assertEqual(len(observed), 1)
             self.assertRegex(observed.pop(), r"^optimization:[0-9a-f]{32}$")
 

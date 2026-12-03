@@ -1,6 +1,6 @@
 from functools import partial
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
-from alpha_research.workflows.optimization.workflow import run_optimization
+from alpha_research.application.workflow_composition import build_optimization_workflow
 from alpha_research.simulation.intent import recover_simulation_intent
 """Assemble the Regular workflow from explicit domain service owners."""
 from alpha_research.workflows.regular.contracts import platform_settings
@@ -120,7 +120,7 @@ def build_regular_batch_runner(gateway, model, config, runs_root, stop_flag=None
     dataset_reviews = DatasetReviewService(
         runs_root=runs_root, state_root=runs_root.resolve().parent,
         decisions=decisions, attribution=attribution, recorder=recorder,
-        execute_optimization=partial(run_optimization, gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag),
+        execute_optimization=build_optimization_workflow(gateway, model, config, runs_root.resolve().parent, stop_flag=stop_flag).execute,
         recover_optimization=partial(recover_simulation_intent, gateway, runs_root.resolve().parent, config=config))
     return RegularBatchRunner(dataset_reviews=dataset_reviews,
         decisions=decisions, recorder=recorder, case_evidence=case_evidence,

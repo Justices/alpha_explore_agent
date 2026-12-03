@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.workflows.regular.composition import build_regular_batch_runner
+from alpha_research.application.regular_composition import build_regular_batch_runner
 from alpha_research.workflows.regular.batch_runner import RegularBatchRunner
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.integrations.brain.runtime import PlatformRuntime
@@ -360,7 +360,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertIsNone(metering["model_tokens"])
 
     def test_campaign_constructs_all_fields_before_execution_and_isolates_failed_group(self):
-        from alpha_research.workflows.regular.composition import build_regular_workflow
+        from alpha_research.application.regular_composition import build_regular_workflow
 
         field_ids = [f"signal_{index}" for index in range(10)]
         fields = [{"id": field, "type": "VECTOR" if field == "signal_8" else "MATRIX",
@@ -445,7 +445,8 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 raise KeyboardInterrupt
             return original_call(command, **params)
 
-        def lose_optimization_response(gateway, model, config, root, *, run_id, **kwargs):
+        def lose_optimization_response(*, run_id, **kwargs):
+            root = agent.runs_root.resolve().parent
             self.assertEqual(kwargs["alpha_id"], "A1")
             self.assertEqual(kwargs["expected_dataset"], "risk60")
             self.assertEqual(kwargs["expected_settings"]["universe"], "TOP3000")
@@ -453,12 +454,11 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             atomic_write_json(intent, {"status": "OUTCOME_UNKNOWN"})
             raise RuntimeError("simulated loss of optimization response")
 
-        review_module = "alpha_research.workflows.regular.dataset_review"
         with (
             patch.object(self.gateway, "call", side_effect=call),
             patch.object(agent.simulation, "execute", side_effect=execute),
-            patch(f"{review_module}.run_optimization", side_effect=lose_optimization_response) as optimize,
-            patch(f"{review_module}.recover_simulation_intent", return_value={
+            patch.object(agent.dataset_reviews, "execute_optimization", side_effect=lose_optimization_response) as optimize,
+            patch.object(agent.dataset_reviews, "recover_optimization", return_value={
                 "candidate_alpha_id": "OPT1", "candidate_status": "EVIDENCE_PENDING",
             }) as recover_optimization,
         ):

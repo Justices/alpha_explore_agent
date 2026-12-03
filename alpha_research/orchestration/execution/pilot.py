@@ -177,7 +177,7 @@ class LocalRegularPilotAdapter:
             if StopSignals(self.runner.state_root / "state").exists():
                 raise ResearchControlError("pilot stopped before workflow dispatch")
             command, args = command_and_args("regular", request)
-            from alpha_research.workflows.regular.composition import build_regular_batch_runner
+            from alpha_research.application.regular_composition import build_regular_batch_runner
             agent = build_regular_batch_runner(
                 self.gateway, self.runtime.model, self.config,
                 self.runner.state_root / "runs",

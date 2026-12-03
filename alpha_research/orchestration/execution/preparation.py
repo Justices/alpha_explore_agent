@@ -227,26 +227,17 @@ def prepare_offline_research(orchestrator, task_id):
                 # reservation are active only during this context.
                 with runtime, mock_domain_boundary(request["region"]):
                     if task["workflow"] == "super":
-                        from alpha_research.workflows.super_alpha.workflow import (
-                            run_super_research,
-                        )
-                        result = run_super_research(
-                            runtime.gateway, model, config, orchestrator.state_root,
-                            region=request["region"], delay=request["delay"],
-                            objective=request["objective"],
-                            preparation_handoff=handoff,
-                        )
+                        from alpha_research.application.workflow_composition import build_super_workflow
+                        result = build_super_workflow(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
+                                     delay=request["delay"],
+                                     objective=request["objective"],
+                                     preparation_handoff=handoff)
                     else:
-                        from alpha_research.workflows.optimization.workflow import (
-                            run_optimization,
-                        )
-                        result = run_optimization(
-                            runtime.gateway, model, config, orchestrator.state_root,
-                            region=request["region"],
-                            alpha_id=request["alpha_id"],
-                            objective=request["objective"],
-                            preparation_handoff=handoff,
-                        )
+                        from alpha_research.application.workflow_composition import build_optimization_workflow
+                        result = build_optimization_workflow(runtime.gateway, model, config, orchestrator.state_root).execute(region=request["region"],
+                                     alpha_id=request["alpha_id"],
+                                     objective=request["objective"],
+                                     preparation_handoff=handoff)
                 runtime_report = runtime.verify_completed()
                 snapshot = inspect_generated_manifest(orchestrator, task_id)
                 if (result.get("status") != "AWAITING_INDEPENDENT_AUTHORIZATION"

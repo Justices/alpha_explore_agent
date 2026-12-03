@@ -22,9 +22,9 @@ class FakeModel:
 class OfflineDomainContextIntegrationTests(unittest.TestCase):
     def test_all_workflows_forward_identity_and_intent_through_actual_dispatch(self):
         functions = {
-            "regular": "regular",
-            "super": "run_super_research",
-            "optimization": "run_optimization",
+            "regular": "alpha_research.workflows.regular.workflow.RegularWorkflow.execute",
+            "super": "alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
+            "optimization": "alpha_research.workflows.optimization.workflow.OptimizationWorkflow.execute",
         }
         outputs = {
             "regular": {"status": "budget_complete", "completed": [
@@ -77,7 +77,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                     targets.append(target.resolve())
                     return outputs[workflow]
 
-                with patch(("alpha_research.workflows.regular.workflow.RegularWorkflow.execute" if workflow == "regular" else "alpha_research.orchestration.execution.dispatch." + func),
+                with patch(func,
                            side_effect=fake_domain):
                     done = runner.execute(task["task_id"])
                 self.assertEqual(done["status"], "COMPLETED")
@@ -110,7 +110,7 @@ class OfflineDomainContextIntegrationTests(unittest.TestCase):
                 ctx["bind_recovery_target"]("simulation_intent", intent_path)
                 raise RuntimeError("synthetic unknown provider outcome")
 
-            with patch("alpha_research.orchestration.execution.dispatch.run_super_research",
+            with patch("alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
                        side_effect=mock_super):
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")

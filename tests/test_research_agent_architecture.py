@@ -9,7 +9,7 @@ class ResearchAgentArchitectureTests(unittest.TestCase):
                         "alpha_research" / "workflows" / "regular")
 
     def test_agent_is_a_thin_composition_root(self):
-        source = (self.regular / "composition.py").read_text(encoding="utf-8")
+        source = (self.regular.parents[1] / "application" / "regular_composition.py").read_text(encoding="utf-8")
         self.assertIn("def build_regular_batch_runner(", source)
         self.assertNotIn("Mixin", source)
         self.assertFalse((self.regular / "agent.py").exists())

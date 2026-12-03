@@ -64,7 +64,7 @@ class RecoveryTaskMixin:
             target["ref"], gateway=gateway, agent=agent, config=config,
             expected_workflow=task["workflow"], task_id=task_id, step=step)
         if task["workflow"] == "regular":
-            from alpha_research.workflows.regular.composition import build_regular_workflow
+            from alpha_research.application.regular_composition import build_regular_workflow
             result = build_regular_workflow(agent, gateway).execute(objective=request["objective"], region=request["region"],
                 dataset_ids=request.get("dataset_ids"), category=request.get("category"),
                 delay=request.get("delay"), universe=request.get("universe"),

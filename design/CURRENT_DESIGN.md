@@ -814,6 +814,8 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 
 第三组已将 Campaign 预算/预留/完成/失败转换归到 RegularCampaign，轮次执行归到 CampaignRunner，批次链归到 RegularBatchRunner。RegularWorkflow 只协调 Campaign 范围、恢复和执行。DatasetReviewService 显式接收决策、归因、优化执行与恢复能力，不再依赖整个 Agent。CampaignRepository 统一主状态与派生记录、读取和删除，版本冲突阻断保存；CLI、工作台和受控恢复同步迁移。删除旧 Campaign 长参数执行函数、state 模块和函数入口，不保留兼容转发。
 
-Agent/Session、模型调用旁路元数据、Super/Optimization 领域对象、账号 Runtime 组合、统一 Supervisor/Workbench 与其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
+第四组已将 SuperWorkflow、SuperScopeResolver、SuperProposalService，以及 OptimizationWorkflow、SourceSnapshotService、OptimizationPlanner、BranchFactory 接入实际入口；删除对应函数式主流程。范围/源快照可独立装配，工作流不再自行创建模型 recorder、KnowledgeService 或资格服务。已验证提案与已解析来源采用不可变 JSON 保存值，对外返回副本；应用层统一装配三类研究。
+
+Agent/Session、模型调用旁路元数据、共享模拟协调与 Intent 聚合、账号 Runtime 组合、统一 Supervisor/Workbench、资格依赖装配及其余 Repository 契约仍待迁移。上述进度不等于整套第 12 节已经实现。
 
 本组仅做语法、内部导入/循环依赖、未定义名称、CLI 声明和差异格式的静态核对；已有测试只同步引用和装配，不新增测试用例，不执行自动化测试。后续集中离线验收须覆盖部分启动失败后的资源释放、受控网关贯穿全对象图、Regular 审核顺序与未知证据、三工作流分派和状态路径；执行前另行取得用户授权。没有执行模型调用、BRAIN Simulation、Alpha 提交、部署或合并。

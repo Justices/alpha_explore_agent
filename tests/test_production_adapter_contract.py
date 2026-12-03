@@ -44,15 +44,15 @@ class ProductionAdapterContractTests(unittest.TestCase):
             is_offline_mock = True
 
         for workflow, function, result in (
-            ("regular", "regular", {
+            ("regular", "alpha_research.workflows.regular.workflow.RegularWorkflow.execute", {
                 "status": "budget_complete", "completed": [
                     {"alpha_ids": ["mock-A"],
                      "candidate_status": {"mock-A": "CANDIDATE"}}]}),
-            ("super", "run_super_research", {
+            ("super", "alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute", {
                 "candidate_id": "mock-S", "candidate_status": "CANDIDATE",
                 "preferred_status": "NOT_PREFERRED",
                 "candidate_ref": "candidate.json", "preferred_ref": "preferred.json"}),
-            ("optimization", "run_optimization", {
+            ("optimization", "alpha_research.workflows.optimization.workflow.OptimizationWorkflow.execute", {
                 "candidate_id": "mock-O", "candidate_status": "CANDIDATE",
                 "preferred_status": "NOT_PREFERRED",
                 "candidate_ref": "candidate.json", "preferred_ref": "preferred.json"}),
@@ -71,8 +71,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 if workflow == "optimization":
                     request["alpha_id"] = "synthetic-source"
                 task = runner.create(workflow, request)
-                with patch(("alpha_research.workflows.regular.workflow.RegularWorkflow.execute" if workflow == "regular"
-                            else "alpha_research.orchestration.execution.dispatch." + function),
+                with patch(function,
                            return_value=result) as domain:
                     completed = runner.execute(task["task_id"])
                 self.assertEqual(completed["status"], "COMPLETED")
@@ -134,7 +133,7 @@ class ProductionAdapterContractTests(unittest.TestCase):
                 context["bind_research_identity"]("super:" + "a" * 32)
                 context["bind_recovery_target"]("simulation_intent", target)
                 raise RuntimeError("synthetic uncertain outcome")
-            with patch("alpha_research.orchestration.execution.dispatch.run_super_research",
+            with patch("alpha_research.workflows.super_alpha.workflow.SuperWorkflow.execute",
                        side_effect=interrupted) as domain:
                 blocked = runner.execute(task["task_id"])
             self.assertEqual(blocked["status"], "BLOCKED")

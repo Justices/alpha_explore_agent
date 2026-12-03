@@ -1,9 +1,8 @@
 """Regression tests for scope-bound Super research feedback."""
 import unittest
 
-from alpha_research.workflows.super_alpha.workflow import (
-    SuperScopeError, _prior_super_findings,
-)
+from alpha_research.expressions.super_alpha import SuperScopeError
+from alpha_research.workflows.super_alpha.contracts import _prior_super_findings
 
 
 class FakeRecordStore:

@@ -41,5 +41,3 @@ def _prior_super_findings(store, region, objective, *, exclude_run_id=None, limi
             "readback_ref": row.get("readback_ref"),
         })
     return findings
-
-

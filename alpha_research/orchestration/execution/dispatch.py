@@ -12,9 +12,9 @@ from uuid import uuid4
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.scope import discover_regular_scope
 
-from alpha_research.workflows.regular.composition import build_regular_workflow
-from alpha_research.workflows.super_alpha.workflow import prepare_super_run, run_super_research
-from alpha_research.workflows.optimization.workflow import prepare_source, run_optimization
+from alpha_research.application.regular_composition import build_regular_workflow
+from alpha_research.application.workflow_composition import build_super_scope, build_super_workflow
+from alpha_research.application.workflow_composition import build_source_snapshots, build_optimization_workflow
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.mock_workspace import inspect_mock_workspace
@@ -77,13 +77,14 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
                 source_ref=args.alpha_id, max_iterations=max_iterations,
                 stop_flag=stop_signals,
                 execution_context=execution_context,
-                run_one=lambda _number, research_id: run_optimization(
-                    gateway, model, cfg, root, alpha_id=args.alpha_id,
-                    objective=args.objective, region=region,
-                    execution_context=execution_context, research_id=research_id,
-                    stop_flag=stop_signals))
-        return prepare_source(gateway, root, alpha_id=args.alpha_id,
-                              objective=args.objective, region=region)
+                run_one=lambda _number, research_id: build_optimization_workflow(gateway, model, cfg, root, stop_flag=stop_signals).execute(alpha_id=args.alpha_id,
+                                                         objective=args.objective,
+                                                         region=region,
+                                                         execution_context=execution_context,
+                                                         research_id=research_id))
+        return build_source_snapshots(gateway, root).capture(alpha_id=args.alpha_id,
+                   objective=args.objective,
+                   region=region)
     if command in {"plan-super", "run-super"}:
         configured = cfg.get("scope") or {}
         region = _constraint(args.region, configured.get("region"), "Region")
@@ -98,13 +99,14 @@ def dispatch(command, args, cfg, root: Path, gateway, agent=None, execution_cont
                 source_ref=None, max_iterations=max_iterations,
                 stop_flag=stop_signals,
                 execution_context=execution_context,
-                run_one=lambda _number, research_id: run_super_research(
-                    gateway, model, cfg, root, region=region,
-                    objective=args.objective, delay=delay,
-                    execution_context=execution_context, research_id=research_id,
-                    stop_flag=stop_signals))
-        return prepare_super_run(gateway, root, region=region,
-                                 objective=args.objective, delay=delay)
+                run_one=lambda _number, research_id: build_super_workflow(gateway, model, cfg, root, stop_flag=stop_signals).execute(region=region,
+                                                         objective=args.objective,
+                                                         delay=delay,
+                                                         execution_context=execution_context,
+                                                         research_id=research_id))
+        return build_super_scope(gateway, root).prepare(region=region,
+                   objective=args.objective,
+                   delay=delay)
     if command == "run-campaign":
         if agent is None:
             raise ValueError("Regular Campaign executor is unavailable")

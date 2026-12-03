@@ -1,7 +1,7 @@
 """Regression tests for source-bound optimization feedback."""
 import unittest
 
-from alpha_research.workflows.optimization.workflow import (
+from alpha_research.workflows.optimization.contracts import (
     OptimizationError, _prior_optimization_findings,
 )
 
