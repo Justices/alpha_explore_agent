@@ -1,6 +1,5 @@
 """Finish a one-POST pilot from its saved BRAIN readback and model response."""
 
-from alpha_research.agents.decisions import DecisionResult
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
 import hashlib
 from pathlib import Path
@@ -32,14 +31,13 @@ class SavedPilotDecisions:
     def decide(self, task, context, *, identity):
         if identity.research_id != self.research_id or identity.batch_dir is None:
             raise RecoveryError("saved Pilot decision belongs to a different research")
-        decision = self.recorder.replay_saved_decision(
+        return self.recorder.replay_saved_decision(
             self.research_id,
             self.call_id,
             task=task,
             context=context,
             batch_dir=identity.batch_dir,
         )
-        return DecisionResult.create(identity, self.call_id, decision, replayed=True)
 
 
 class SavedPilotEvidence:

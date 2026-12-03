@@ -258,7 +258,14 @@ class ModelInvocationService:
                 "batch_ref": str(batch),
                 "budget": self.budget.status(research_id),
             },
-            replay,
+            DecisionResult.create(
+                DecisionIdentity.create(
+                    session_id, research_id=research_id, batch_dir=batch
+                ),
+                call_id,
+                replay,
+                replayed=True,
+            ),
         )
 
     def _execute_model_call(self, request):

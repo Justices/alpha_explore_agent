@@ -140,7 +140,7 @@ class BudgetRecoveryTests(unittest.TestCase):
                         task="review_dataset_results",
                         batch_dir=owner,
                         context={"step": 2},
-                    )
+                    ).decision
                 self.assertEqual(pending, ledger_path.read_bytes())
                 with patch.object(
                     model, "config", {"provider": "mock", "model": "other"}
@@ -168,7 +168,7 @@ class BudgetRecoveryTests(unittest.TestCase):
                         task="review_dataset_results",
                         batch_dir=owner,
                         context={"step": 1},
-                    ),
+                    ).decision,
                     {"task": "review_dataset_results", "step": 1},
                 )
                 snapshot = (

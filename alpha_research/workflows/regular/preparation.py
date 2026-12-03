@@ -95,7 +95,7 @@ class BatchPreparationService:
                 "validate_simulation_settings", settings=platform_settings(scope)
             )
             platform_case_key = campaign_id
-            platform_run_id = identity.session_id
+            platform_run_id = uuid4().hex
             self.gateway.call(
                 "set_case", case_key=platform_case_key, run_id=platform_run_id
             )
