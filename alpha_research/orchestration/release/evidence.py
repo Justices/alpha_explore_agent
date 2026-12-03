@@ -57,7 +57,7 @@ def _check_negative(report, task_id, mandatory_flags, expected_fields):
             or report["schema_version"] != 1
             or report.get("permission_to_dispatch") is not False
             or any(report.get(name) is not False for name in mandatory_flags)):
-        raise ResearchControlError("P7 release component contract invalid")
+        raise ResearchControlError("release component contract invalid")
 
 
 def _check_billing(report, task_id):
@@ -71,7 +71,7 @@ def _check_billing(report, task_id):
             or not rows or len(rows) != report.get("operation_count")
             or type(report.get("operation_count")) is not int
             or len(rows) > 10000):
-        raise ResearchControlError("P7 billing report shape invalid")
+        raise ResearchControlError("billing report shape invalid")
     if (not isinstance(report.get("provider_hostname"), str)
             or report["provider_hostname"] not in PROVIDER_HOSTNAMES
             or not isinstance(report.get("invoice_id"), str)
@@ -82,7 +82,7 @@ def _check_billing(report, task_id):
                    or _HEX64.fullmatch(report[name]) is None
                    for name in ("invoice_rows_sha256",
                                 "reservation_rows_sha256"))):
-        raise ResearchControlError("P7 billing provenance metadata invalid")
+        raise ResearchControlError("billing provenance metadata invalid")
     totals = [0, 0, 0]
     mismatched = False
     attempts, operations = set(), set()
@@ -92,24 +92,24 @@ def _check_billing(report, task_id):
                                     "reserved_usd_micros", "estimated_usd_micros",
                                     "billed_usd_micros", "variance_usd_micros",
                                     "reservation_breached"}):
-            raise ResearchControlError("P7 billing finding invalid")
+            raise ResearchControlError("billing finding invalid")
         attempt, operation = row.get("attempt_id"), row.get("provider_operation_id")
         if (not isinstance(attempt, str) or not attempt
                 or not isinstance(operation, str) or not operation
                 or len(attempt) > 256 or len(operation) > 256
                 or attempt in attempts or operation in operations):
-            raise ResearchControlError("P7 billing finding duplicate")
+            raise ResearchControlError("billing finding duplicate")
         attempts.add(attempt)
         operations.add(operation)
         amounts = [row.get(k) for k in (
             "reserved_usd_micros", "estimated_usd_micros", "billed_usd_micros")]
         if any(type(value) is not int or value < 0 for value in amounts):
-            raise ResearchControlError("P7 billing finding cost invalid")
+            raise ResearchControlError("billing finding cost invalid")
         variance = row.get("variance_usd_micros")
         breach = amounts[1] > amounts[0] or amounts[2] > amounts[0]
         if (type(variance) is not int or variance != amounts[2] - amounts[1]
                 or row.get("reservation_breached") is not breach):
-            raise ResearchControlError("P7 billing finding variance drift")
+            raise ResearchControlError("billing finding variance drift")
         for index in range(3):
             totals[index] += amounts[index]
         mismatched |= variance != 0 or breach
@@ -117,8 +117,8 @@ def _check_billing(report, task_id):
                    report.get("estimated_total_usd_micros"),
                    report.get("billed_total_usd_micros")]
             or report.get("variance_total_usd_micros") != totals[2] - totals[1]
-            or (report["status"] == "P7_RECONCILIATION_REQUIRED") != mismatched):
-        raise ResearchControlError("P7 billing aggregation or verdict drift")
+            or (report["status"] == "RELEASE_RECONCILIATION_REQUIRED") != mismatched):
+        raise ResearchControlError("billing aggregation or verdict drift")
 
 
 def _check_brain(report, task_id, task):
@@ -142,17 +142,17 @@ def _check_brain(report, task_id, task):
                    for h in frames)
             or len(set(frames)) != len(frames)
             ):
-        raise ResearchControlError("P7 BRAIN audit report drift")
+        raise ResearchControlError("BRAIN audit report drift")
     valid = report.get("read_only_frames_valid")
     admitted = report.get("local_offline_admission_passed")
     stop = report.get("authority_stop_state")
     if (type(valid) is not bool or type(admitted) is not bool
             or not isinstance(stop, str)
             or stop not in {"ARMED", "STOPPED", "NOT_SUPPLIED"}):
-        raise ResearchControlError("P7 BRAIN evidence state invalid")
+        raise ResearchControlError("BRAIN evidence state invalid")
     expected = brain_read_status(valid, stop)
     if report["status"] != expected or admitted is not (valid and stop == "ARMED"):
-        raise ResearchControlError("P7 BRAIN admission verdict inconsistent")
+        raise ResearchControlError("BRAIN admission verdict inconsistent")
     scope = report.get("scope")
     requested = task.get("request")
     if (not isinstance(scope, dict) or set(scope) != _SCOPE_FIELDS
@@ -168,7 +168,7 @@ def _check_brain(report, task_id, task):
                 report.get("source_alpha_id") is not None)
             or (task["workflow"] == "optimization" and
                 report.get("source_alpha_id") != requested.get("alpha_id"))):
-        raise ResearchControlError("P7 BRAIN Task scope/source mismatch")
+        raise ResearchControlError("BRAIN Task scope/source mismatch")
 
 
 def _check_canary(report, task_id):
@@ -188,54 +188,54 @@ def _check_canary(report, task_id):
             or reasons != sorted(set(reasons))
             or report.get("stop_required") is not bool(reasons)
             or report.get("stop_latched") is not (
-                report["status"] == "P7_CANARY_STOP_ALREADY_LATCHED")
+                report["status"] == "RELEASE_CANARY_STOP_ALREADY_LATCHED")
             or report.get("operator_admin_stop_required") is not (
                 bool(reasons) and not report["stop_latched"])
-            or (report["status"] == "P7_CANARY_OFFLINE_OBSERVATION_ONLY"
+            or (report["status"] == "RELEASE_CANARY_OFFLINE_OBSERVATION_ONLY"
                 and (reasons or report.get("stop_state") != "ARMED"))):
-        raise ResearchControlError("P7 Canary supervision verdict drift")
+        raise ResearchControlError("Canary supervision verdict drift")
     for field in ("monitor_sha256", "billing_report_sha256",
                   "brain_report_sha256"):
         digest = report.get(field)
         if digest is not None and (
                 not isinstance(digest, str) or _HEX64.fullmatch(digest) is None):
-            raise ResearchControlError("P7 Canary evidence digest invalid")
+            raise ResearchControlError("Canary evidence digest invalid")
     if (not isinstance(report.get("stop_state"), str)
             or report["stop_state"] not in {"ARMED", "STOPPED", "UNKNOWN"}):
-        raise ResearchControlError("P7 Canary Stop state invalid")
-    if (("P7_GLOBAL_STOP_LATCHED" in reasons) !=
+        raise ResearchControlError("Canary Stop state invalid")
+    if (("RELEASE_GLOBAL_STOP_LATCHED" in reasons) !=
             (report["stop_state"] == "STOPPED")):
-        raise ResearchControlError("P7 Canary Stop incident disclosure drift")
-    if (("P7_MONITOR_MISSING" in reasons) !=
+        raise ResearchControlError("Canary Stop incident disclosure drift")
+    if (("RELEASE_MONITOR_MISSING" in reasons) !=
             (report["stop_state"] == "UNKNOWN")):
-        raise ResearchControlError("P7 Canary monitor incident disclosure drift")
+        raise ResearchControlError("Canary monitor incident disclosure drift")
     if report["stop_latched"] is not (report["stop_state"] == "STOPPED"):
-        raise ResearchControlError("P7 Canary Stop latch state mismatch")
+        raise ResearchControlError("Canary Stop latch state mismatch")
     if report["stop_state"] == "UNKNOWN":
-        if "P7_MONITOR_MISSING" not in reasons or report.get("monitor_sha256") is not None:
-            raise ResearchControlError("P7 Canary missing telemetry not disclosed")
+        if "RELEASE_MONITOR_MISSING" not in reasons or report.get("monitor_sha256") is not None:
+            raise ResearchControlError("Canary missing telemetry not disclosed")
     elif report.get("monitor_sha256") is None:
-        raise ResearchControlError("P7 Canary monitor fingerprint missing")
+        raise ResearchControlError("Canary monitor fingerprint missing")
     age = report.get("monitor_age_seconds")
     age_us = report.get("monitor_age_microseconds")
     limit = report.get("heartbeat_limit_seconds")
     if type(limit) is not int or not 1 <= limit <= 3600:
-        raise ResearchControlError("P7 Canary heartbeat policy invalid")
+        raise ResearchControlError("Canary heartbeat policy invalid")
     if report["stop_state"] == "UNKNOWN":
         if age is not None or age_us is not None:
-            raise ResearchControlError("P7 Canary missing monitor has heartbeat age")
-        if "P7_MONITOR_STALE" in reasons:
-            raise ResearchControlError("P7 Canary missing monitor cannot be stale")
+            raise ResearchControlError("Canary missing monitor has heartbeat age")
+        if "RELEASE_MONITOR_STALE" in reasons:
+            raise ResearchControlError("Canary missing monitor cannot be stale")
     else:
         if (type(age) is not int or type(age_us) is not int
                 or age_us < -5_000_000
                 or age != ((abs(age_us) // 1_000_000)
                            * (1 if age_us >= 0 else -1))
-                or ("P7_MONITOR_STALE" in reasons)
+                or ("RELEASE_MONITOR_STALE" in reasons)
                    != (age_us > limit * 1_000_000)):
-            raise ResearchControlError("P7 Canary heartbeat audit drift")
+            raise ResearchControlError("Canary heartbeat audit drift")
     expected_status = canary_status(report["stop_latched"], bool(reasons))
     if report["status"] != expected_status:
-        raise ResearchControlError("P7 Canary status does not match incident state")
+        raise ResearchControlError("Canary status does not match incident state")
 
 

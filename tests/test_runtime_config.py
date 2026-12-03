@@ -1,4 +1,4 @@
-"""P2.1 strict shared model-configuration assembly, offline only."""
+"""strict shared model-configuration assembly, offline only."""
 import copy
 import unittest
 

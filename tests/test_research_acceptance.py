@@ -1,4 +1,4 @@
-"""P7 workflow acceptance contracts; entirely offline fixtures."""
+"""workflow acceptance contracts; entirely offline fixtures."""
 
 import tempfile
 import unittest
@@ -14,7 +14,7 @@ from alpha_research.workflows.iteration import (
 from alpha_research.state.launch_lifecycle import project_outcome
 
 
-class P7AcceptanceTests(unittest.TestCase):
+class AcceptanceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

@@ -1,4 +1,4 @@
-"""P4.24 — fresh Task admission has one contract across research boundaries."""
+"""— fresh Task admission has one contract across research boundaries."""
 
 from copy import deepcopy
 import tempfile

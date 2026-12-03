@@ -1,4 +1,4 @@
-"""P7 isolated authority deployment prerequisites and read-only status probe.
+"""isolated authority deployment prerequisites and read-only status probe.
 
 This module cannot authorize an SDK request or BRAIN operation. A green local
 probe says only that the local audit/recovery database and operator-supplied
@@ -112,7 +112,7 @@ def load_authority_transport_secrets(environ=None, *, require_files=False):
 
 
 def make_protected_authority_mtls_context(config):
-    """P7 deployment-only context with protected private-key custody."""
+    """deployment-only context with protected private-key custody."""
     if not isinstance(config, dict) or not _TLS_FIELDS.issubset(config):
         raise ResearchControlError("authority mTLS configuration incomplete")
     _secure_file(config["server_private_key_file"], maximum=32_768)

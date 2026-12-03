@@ -1,4 +1,4 @@
-"""P6.1 TLS 1.2+ mutual authentication for an isolated authority pilot.
+"""TLS 1.2+ mutual authentication for an isolated authority pilot.
 
 Certificates are independently supplied by the operator. This module does
 NOT provision trusted production identity, route the server on public

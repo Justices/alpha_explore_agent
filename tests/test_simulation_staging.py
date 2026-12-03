@@ -1,4 +1,4 @@
-"""P4.5 one-shot staging contract; all checks are offline and synthetic."""
+"""one-shot staging contract; all checks are offline and synthetic."""
 import json
 import tempfile
 import unittest

@@ -20,7 +20,7 @@ from alpha_research.integrations.process.transport import agent_env, agent_comma
 from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.integrations.process.launcher import SubprocessLauncher
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
-from alpha_research.orchestration.tasks.contracts import AdmittedExecution, LaunchSpec
+from alpha_research.domain.tasks import AdmittedExecution, LaunchSpec
 from alpha_research.application.queries.service import QueryService
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from workbench.application.workspace import WorkbenchWorkspace

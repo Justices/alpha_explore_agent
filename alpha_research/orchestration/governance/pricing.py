@@ -1,4 +1,4 @@
-"""P4.27: model-specific signed tariff provenance and hard-limit audit.
+"""model-specific signed tariff provenance and hard-limit audit.
 
 Tariff evidence and the declared SDK token envelope are immutable inputs to
 a future global spend reservation. Neither is provider billing proof.

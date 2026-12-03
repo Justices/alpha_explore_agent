@@ -1,4 +1,4 @@
-"""P4.29: integrated, always non-executable research Canary release matrix.
+"""integrated, always non-executable research Canary release matrix.
 
 Evidence records below are audit reports only. An operator may supply signed
 reviews and real service observations, but *only* the external driver/global
@@ -37,10 +37,10 @@ def inspect_research_release_gate(orchestrator, task_id, *, receipt=None,
                                      model_pricing=None, remote_reconciliation=None,
                                      canary_approval=None, canary_trust=None,
                                      now=None):
-    """Report all five P4 deliverables; no credentials, network or disk writes."""
+    """Report all five deliverables; no credentials, network or disk writes."""
     task = orchestrator.load(task_id)
     if task["workflow"] not in {"super", "optimization"}:
-        raise ResearchControlError("research P4 Canary is only for Super/Optimization")
+        raise ResearchControlError("research Canary is only for Super/Optimization")
     reports = {
         "grant_ledger": grant_ledger, "driver_session": driver_session,
         "model_pricing": model_pricing,
@@ -53,7 +53,7 @@ def inspect_research_release_gate(orchestrator, task_id, *, receipt=None,
         evidence = reports[name]
         if evidence is None:
             presence[name] = "NOT_SUPPLIED"
-            blockers.append("P4_" + name.upper() + "_EVIDENCE_MISSING")
+            blockers.append("RESEARCH_PREPARATION_" + name.upper() + "_EVIDENCE_MISSING")
             continue
         if (not isinstance(evidence, dict)
                 or evidence.get("task_id") != task_id
@@ -64,7 +64,7 @@ def inspect_research_release_gate(orchestrator, task_id, *, receipt=None,
                 or evidence.get("alpha_submission_authorized") is not False
                 or not isinstance(evidence.get("evidence_sha256"), str)
                 or not _HEX64.fullmatch(evidence["evidence_sha256"])):
-            raise ResearchControlError("research P4 component evidence invalid: " + name)
+            raise ResearchControlError("research component evidence invalid: " + name)
         presence[name] = "SIGNED_AUDIT_ONLY"
         digests[name] = evidence["evidence_sha256"]
     root = Path(orchestrator.state_root)
@@ -74,7 +74,7 @@ def inspect_research_release_gate(orchestrator, task_id, *, receipt=None,
     if stopped:
         blockers.append("RESEARCH_GLOBAL_STOP_OR_MOCK_WORKSPACE")
     if (canary_approval is None) != (canary_trust is None):
-        raise ResearchControlError("research P4 Canary approval and trust must be paired")
+        raise ResearchControlError("research Canary approval and trust must be paired")
     canary = None
     if canary_approval is None:
         blockers.append("INDEPENDENT_OPERATOR_CANARY_APPROVAL_MISSING")
@@ -108,7 +108,7 @@ def inspect_research_release_gate(orchestrator, task_id, *, receipt=None,
     return {
         "schema_version": 1, "task_id": task_id,
         "workflow": task["workflow"],
-        "status": "RESEARCH_P4_CANARY_PRODUCTION_BLOCKED",
+        "status": "RESEARCH_RESEARCH_RELEASE_PRODUCTION_BLOCKED",
         "audit_mode": "READ_ONLY",
         "components": presence,
         "canary_review": canary,

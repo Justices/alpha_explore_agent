@@ -1,4 +1,4 @@
-"""P4.26: driver-side session and exact read-only Catalog evidence.
+"""driver-side session and exact read-only Catalog evidence.
 
 This only checks a signed, Task-bound session observation. The driver
 intentionally refuses live research startup until independently provisioned

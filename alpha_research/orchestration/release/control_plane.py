@@ -135,10 +135,10 @@ def inspect_research_control_plane(orchestrator, task_id, model_config,
     # one strict negative-only contract. Neither result is a live grant.
     production_status, production_blockers = _negative_release_projection(
         orchestrator, task_id, inspect_readiness_release,
-        "P6_PRODUCTION_BLOCKED", "P6_READINESS_EVIDENCE_UNAVAILABLE")
-    p7_status, p7_blockers = _negative_release_projection(
+        "READINESS_PRODUCTION_BLOCKED", "READINESS_EVIDENCE_UNAVAILABLE")
+    release_status, release_blockers = _negative_release_projection(
         orchestrator, task_id, inspect_research_release,
-        "P7_PRODUCTION_BLOCKED", "P7_READINESS_EVIDENCE_UNAVAILABLE")
+        "RELEASE_PRODUCTION_BLOCKED", "RELEASE_READINESS_EVIDENCE_UNAVAILABLE")
     if set(statuses) != set(_COMPONENTS):
         raise ResearchControlError("research status component list drift")
     uncertain = {
@@ -159,8 +159,8 @@ def inspect_research_control_plane(orchestrator, task_id, model_config,
         needs_reconciliation.add("model_attempt")
     if production_status == "RECONCILIATION_REQUIRED":
         needs_reconciliation.add("production_readiness")
-    if p7_status == "RECONCILIATION_REQUIRED":
-        needs_reconciliation.add("p7_production_readiness")
+    if release_status == "RECONCILIATION_REQUIRED":
+        needs_reconciliation.add("production_acceptance")
     needs_reconciliation = sorted(set(needs_reconciliation))
     if needs_reconciliation:
         state = "RECONCILIATION_REQUIRED"
@@ -193,10 +193,10 @@ def inspect_research_control_plane(orchestrator, task_id, model_config,
         },
         "components": statuses,
         "live_blockers": sorted(set(live_plan["blockers"])),
-        "p6_production_status": production_status,
-        "p6_production_blockers": sorted(set(production_blockers)),
-        "p7_production_status": p7_status,
-        "p7_production_blockers": sorted(set(p7_blockers)),
+        "readiness_status": production_status,
+        "readiness_blockers": sorted(set(production_blockers)),
+        "acceptance_status": release_status,
+        "acceptance_blockers": sorted(set(release_blockers)),
         "reconciliation_components": needs_reconciliation,
         "next_required": next_required,
         "manual_manifest_required": False,

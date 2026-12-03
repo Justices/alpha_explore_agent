@@ -1,4 +1,4 @@
-"""P4.5 orchestrated Simulation write admission preflight (strictly read-only).
+"""orchestrated Simulation write admission preflight (strictly read-only).
 
 This is a reasoned *negative* decision, not a live dispatch grant.
 It combines task, staged request, Intent, model budget and stop checks, and

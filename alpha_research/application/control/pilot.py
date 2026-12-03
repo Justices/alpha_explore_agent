@@ -1,6 +1,6 @@
 """Supervised LOCAL Regular end-to-end pilot through the real domain workflow.
 
-This is deliberately NOT P7 production release. It reuses the pre-existing
+This is deliberately NOT production release. It reuses the pre-existing
 live Regular Campaign CLI and its domain-owned model ledger/Simulation intent
 while binding outcomes to ControlTaskService Task/checkpoints/recovery.
 

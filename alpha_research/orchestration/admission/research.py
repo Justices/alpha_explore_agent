@@ -1,4 +1,4 @@
-"""P4.16 research-only operator grant audit and deterministic cost envelope.
+"""research-only operator grant audit and deterministic cost envelope.
 
 This is a NON-EXECUTABLE verifier for future read-only BRAIN + paid-model
 candidate preparation. It cannot connect to a provider or Gateway, reserve a

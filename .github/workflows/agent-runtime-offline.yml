@@ -54,9 +54,9 @@ jobs:
           python -m alpha_research models list
           python -m alpha_research --lead codex --executor glm models inspect
           python -m alpha_research --lead kimi --executor claude-code models inspect
-      - name: P3 offline smoke (never calls model or BRAIN)
+      - name: offline smoke (never calls model or BRAIN)
         run: python -m alpha_research --lead codex --executor glm models smoke --role research_lead
-      - name: Full offline suite (single run; includes all domain and P3 tests)
+      - name: Full offline suite (single run; includes all domain and tests)
         run: python -m unittest discover -s tests -v
       - name: Mock research CLI smoke (no network)
         run: |

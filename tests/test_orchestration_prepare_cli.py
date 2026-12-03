@@ -184,7 +184,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertIn("Dataset, Category and PPA apply only to Regular", error)
 
-    def test_p4_13_issuer_handoff_is_read_only_exact_and_redacted(self):
+    def test_issuer_handoff_is_read_only_exact_and_redacted(self):
         from alpha_research.orchestration.admission.simulation import (
             stage_simulation_attempt,
         )
@@ -264,7 +264,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertIn("ResearchControlError", err)
 
         # A second, independent scope issuer fills only the advertised
-        # fields. The existing P4.5 HMAC verifier checks the complete packet
+        # fields. The existing HMAC verifier checks the complete packet
         # before staging; unlike a mock, this proves schema compatibility.
         import hashlib
         import hmac
@@ -425,7 +425,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertFalse(verified["brain_simulation_authorized"])
         self.assertFalse(verified["alpha_submission_authorized"])
 
-    def test_p4_13_missing_manifest_gets_actionable_safe_error(self):
+    def test_missing_manifest_gets_actionable_safe_error(self):
         code, output, err = self._call(
             self.prefix
             + [
@@ -457,7 +457,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertFalse((self.root / "reviewed-simulation-manifest.json").exists())
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
-    def test_p4_13_scope_request_rejects_unpinned_manifest(self):
+    def test_scope_request_rejects_unpinned_manifest(self):
         code, output, err = self._call(
             self.prefix
             + [
@@ -527,7 +527,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
             ledger_dir.exists(), "read-only status must not create a consent journal"
         )
 
-    def test_p4_7_3_predispatch_status_read_only_no_implicit_escrow(self):
+    def test_predispatch_status_read_only_no_implicit_escrow(self):
         status, output, error = self._call(
             self.prefix
             + [
@@ -556,7 +556,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
             escrow_root.exists(), "read-only escrow status must not create lock/index"
         )
 
-    def test_p4_7_4_recovery_audit_cli_is_offline_and_no_writes(self):
+    def test_recovery_audit_cli_is_offline_and_no_writes(self):
         status, output, error = self._call(
             self.prefix
             + [
@@ -584,7 +584,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertFalse(report["automatic_retry_allowed"])
         self.assertEqual(before, sorted(str(p) for p in state_root.rglob("*")))
 
-    def test_p4_10_release_gate_binds_local_read_id_without_dispatch(self):
+    def test_release_gate_binds_local_read_id_without_dispatch(self):
         from alpha_research.orchestration.evidence.platform_read import (
             record_platform_read_evidence,
         )
@@ -641,7 +641,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         )
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
-    def test_p4_8_production_release_gate_cli_is_read_only(self):
+    def test_production_release_gate_cli_is_read_only(self):
         status, output, error = self._call(
             self.prefix
             + [
@@ -675,7 +675,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
             "release audit must not mutate state",
         )
 
-    def test_p4_8_consent_cli_routes_offline_receipts_without_braindispatch(self):
+    def test_consent_cli_routes_offline_receipts_without_braindispatch(self):
         status, output, error = self._call(
             self.prefix
             + [
@@ -741,7 +741,7 @@ class OfflineProductionPreparationCliTests(unittest.TestCase):
         self.assertFalse(json.loads(output)["permission_to_dispatch"])
         reserve.assert_called_once()
 
-    def test_p4_8_escrow_reserve_cli_refuses_missing_prerequisites(self):
+    def test_escrow_reserve_cli_refuses_missing_prerequisites(self):
         status, output, error = self._call(
             self.prefix
             + [

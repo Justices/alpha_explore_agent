@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-IMPORT_ROOT = Path(__file__).resolve().parents[3]
+IMPORT_ROOT = Path(__file__).resolve().parents[2]
 if str(IMPORT_ROOT) not in sys.path:
     sys.path.insert(0, str(IMPORT_ROOT))
 
@@ -14,22 +14,12 @@ from alpha_research.integrations.brain.guarded_protocol import (
     READONLY_PROBE_COMMANDS,
     guarded_request_allowed,
 )  # noqa: E402
-from alpha_research.integrations.brain.catalog_contract import research_catalog_request_allowed
 from alpha_research.integrations.brain.catalog_error_codes import (
     classify_catalog_failure, catalog_failure_stage, catalog_exception_kind,
     safe_catalog_error_source,
 )  # noqa: E402
 
 
-def research_catalog_frame_allowed(request, scope, *, source_alpha_id=None):
-    """Driver-side exact research read frame guard; never issues authority."""
-    if not isinstance(request, dict) or "cmd" not in request:
-        return False
-    return research_catalog_request_allowed(
-        request["cmd"],
-        {k: v for k, v in request.items() if k != "cmd"},
-        scope, source_alpha_id=source_alpha_id,
-    )
 
 
 def write(payload):
@@ -54,7 +44,7 @@ def main():
                "error": "invalid driver options"})
         return 2
     if research_catalog:
-        # P4.19: this profile is not executable until an independently
+        # This profile is not executable until an independently
         # trusted global grant consumer is provisioned. Refuse BEFORE
         # credentials are read or a platform client is constructed.
         # The pure driver-frame policy above is independently testable
@@ -86,7 +76,7 @@ def main():
             try:
                 # A read-only/guarded client cannot ask the driver to parse
                 # an unbounded JSON line and exhaust its memory before the
-                # request is examined. Legacy business frames are unaffected.
+                # request is examined. Ordinary research frames are unaffected.
                 if (read_only or guarded) and len(line) > 65_536:
                     write({"ok": False, "error": "driver request too large"})
                     continue

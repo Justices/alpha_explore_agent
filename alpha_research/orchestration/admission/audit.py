@@ -1,4 +1,4 @@
-"""Read-only P3 admission audit. Never issues authorization or a dispatch token.
+"""Read-only admission audit. Never issues authorization or a dispatch token.
 
 This is deliberately a negative readiness contract: a prepared proposal,
 signed review, and valid model policy are independently inspectable, but none

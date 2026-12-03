@@ -65,7 +65,7 @@ flowchart TD
 | 研究任务管理 | `orchestration/tasks/`、`application/service.py` | TaskSupervisor 唯一推进受管任务状态；ResearchApplication 固定请求/配置；TaskRepository 与操作回执支持部分创建恢复；CLI 与工作台受管路径共用准入和队列 |
 | BRAIN HTTP 客户端 | `integrations/brain/client.py`（`BrainHttpClient`） | 唯一 Session、账号认证、请求串行化、账号身份固定；不承担 Simulation 轮询 |
 | BRAIN Runtime | `integrations/brain/runtime/` | `BrainAccountRuntime` 唯一拥有 HTTP/worker/准入资源；TaskCapacityBinding 固定配额，CaseBinding 随操作传入；目录、审核、提交、收集、占用账本与历史缓存均为独立服务 |
-| 配额与容量 | `orchestration/tasks/capacity.py`、`orchestration/admission/service.py` | 完整槽位分配、FIFO、未决容量核算；模型构造和工作必须在全配额准入之后 |
+| 配额与容量 | `state/capacity.py`、`orchestration/admission/service.py` | 完整槽位分配、FIFO、未决容量核算；模型构造和工作必须在全配额准入之后 |
 | 领域编排 | `workflows/regular/`、`workflows/super_alpha/`、`workflows/optimization/` | 研究范围、计划、领域执行、归因 |
 | Regular 执行 | `workflows/regular/` | RegularWorkflow 协调 Campaign；CampaignRunner 通过 RegularCampaign 推进轮次/预算；RegularBatchRunner 串接准备、诊断、提案、执行与恢复服务；DatasetReviewService 管理数据集归因和优化意图 |
 | 结果处理 | `workflows/regular/batch_qualification.py`、`receipt_verifier.py`、`retained_candidates.py`、`qualification/` | RegularBatchQualification 管理审核顺序；ReceiptVerifier 核验回执并调用注入的共享资格服务；RetainedCandidateService 负责保留候选复核，三者均不持有 Agent；publication 管理评估发布 |
@@ -443,8 +443,8 @@ StreamingFieldPipeline 改为持有三个实际对象，而非继承三个 Mixin
 
 | 对象 | 唯一拥有的状态 | 依赖 |
 | --- | --- | --- |
-| FieldProposalProducer | 字段迭代位置、生成结束状态 | ProposalService、ExpressionValidator、PlanRepository |
-| DurableExpressionQueue | 已持久化分组引用、有界队列和背压 | PlanRepository、StopToken |
+| ExpressionProducer | 字段迭代位置、生成结束状态 | ProposalService、ExpressionValidator、PlanRepository |
+| 有界表达式引用队列 | 已持久化分组引用、有界队列和背压 | PlanRepository、StopToken |
 | SimulationDispatcher | 本任务在途 handles、提交停止状态 | SimulationCoordinator、TaskCapacityBinding、StopToken |
 
 Producer 不持有 Dispatcher 的 job 字典，Dispatcher 不调用模型。队列只发布完整写入并校验摘要的分组；消费失败停止新提交并排空已有操作。消费结果作为不可变 Receipt 消息返回研究线程，由研究线程审核和归因。第一版保留已有线程模型，不额外引入 asyncio、Actor 框架或分布式消息队列。
@@ -486,9 +486,9 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 
 控制面审计、独立签名授权与研究工作流保持隔离。目标对象设计不扩大生产权限，不自动提交 Alpha；允许的 Regular 溯源标签由独立 ProvenanceService 在已核实回执后执行并读回，不能混入通用属性修改接口。
 
-### 12.10 目标代码归属与迁移顺序
+### 12.10 代码归属与依赖顺序
 
-沿用现有领域目录，不为“面向对象”整体再套一层无意义目录。下列为目标归属，不是当前文件已存在的声明：
+沿用现有领域目录，不为“面向对象”整体再套一层无意义目录。下列为当前职责归属；实际代码入口与存储所有者见 12.18–12.21：
 
 | 目录 | 目标对象 |
 | --- | --- |
@@ -559,36 +559,36 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 
 以下所有接口都是同步契约；线程调度属于 Pipeline/Runtime，业务服务不擅自启动后台线程。依赖中的 Repository/Port 均为消费方声明的小型协议。Clock、IdGenerator 只注入需要生成时间/身份的对象，不作为所有构造函数的固定参数。
 
-| 类（目标归属） | 构造依赖 | 公共方法、前置条件和结果 |
+| 类（当前归属） | 构造依赖 | 公共方法、前置条件和结果 |
 | --- | --- | --- |
 | ResearchApplication (`application/service.py`) | TaskSupervisor、QueryService、RequestValidator | `start(OperationId, Request) → TaskReceipt`：纯校验后持久化请求；`resume(TaskId, RecoveryRequest) → TaskReceipt`：禁止更改锁定请求；`stop(TaskId) → StopReceipt`：只确认停止请求已写入；`query(Query) → ReadModel` |
-| ResearchCompositionRoot (`application/composition.py`) | 配置快照、资源工厂、工作区定位器 | `open_execution(AdmittedExecution) → ExecutionResources`：先验证 lease/launch 与锁，再打开本次对象图；`open_query(QueryBinding) → QueryService`：不构造模型与提交能力；Resources.close 只关闭自己拥有的资源 |
+| ResearchCompositionRoot (`application/composition.py`) | 配置快照、资源工厂、工作区定位器 | `open(...) → ExecutionResources`：先验证 lease/launch 与锁，再打开本次对象图；独立查询装配：不构造模型与提交能力；Resources.close 只关闭自己拥有的资源 |
 | TaskSupervisor (`orchestration/tasks/supervisor.py`) | TaskRepository、AdmissionService、ExecutionLauncher、RuntimeControlPort、StopSignalWriter | `enqueue`、`dispatch_ready`、`request_stop`、`resume`、`reconcile_exit`、`close`：仅本类改 Task 状态；dispatch 先 reserve 全配额，再持久化 Launch，再启动；close 停接纳并持久化队列 |
 | AdmissionService (`orchestration/admission/service.py`) | AuthorizationPolicy、CapacityPort、TaskRepository | `inspect(RequestBinding) → AdmissionReport` 不预留；`reserve(Task, LaunchId) → AdmittedExecution` 原子申请完整配额，结果带 runtime/task/launch/scope/policy 摘要；本地凭证不能替代独立授权证据 |
 | ResearchAgent (`agents/research.py`) | ResearchSession、一个 ResearchWorkflow、SessionRepository、InFlightRegistry、StopToken | `run() → WorkflowOutcome` 仅 Prepared 会话可进入；`resume(RecoveryRequest) → WorkflowOutcome` 先检查恢复证据；在 finally 排空或记录未决，再保存会话终态；不主动申请额外槽位 |
-| ResearchSession (`agents/session.py`) | ResearchIdentity、Request、PolicySnapshot、AdmittedExecution | `begin`、`request_stop`、`complete(outcome)`、`mark_unresolved(refs)` 返回新状态；仅 ResearchAgent 持有可写实例，其他对象拿只读 SessionView |
+| ResearchSession (`agents/session.py`) | ResearchIdentity、Request、PolicySnapshot、AdmittedExecution | `begin`、`request_stop`、`drain()`、`finish(outcome)` 返回新状态；仅 ResearchAgent 持有可写实例，其他对象拿只读 SessionView |
 | RegularWorkflow (`workflows/regular/workflow.py`) | CampaignRepository、CampaignRunner、ScopeResolver | `execute(SessionView)` 创建/读取 Campaign；`resume(SessionView, RecoveryRequest)` 协调原 Campaign 后继续；两者返回 WorkflowOutcome |
-| CampaignRunner (`workflows/regular/campaign/runner.py`) | RegularBatchRunner、DatasetReviewService、CampaignRepository、CampaignPolicy、StopToken | `advance(Campaign) → CampaignOutcome`：先 reconcile active，再轮询；一次只改变一个 Dataset 当前组合；不能把一个 Dataset 的失败归给其他 Dataset |
+| CampaignRunner (`workflows/regular/campaign/runner.py`) | RegularBatchRunner、DatasetReviewService、CampaignRepository、CampaignPolicy、StopToken | `execute(...)`：先 reconcile active，再轮询；一次只改变一个 Dataset 当前组合；不能把一个 Dataset 的失败归给其他 Dataset |
 | RegularBatchRunner (`workflows/regular/batch_runner.py`) | ScopeResolver、DiagnosticService、ProposalService、ExpressionValidator、SimulationCoordinator、QualificationService、AttributionService、BatchRepository | `execute(BatchSpec) → BatchOutcome`；`resume(BatchRef) → BatchOutcome`：从已确认阶段继续，不重新生成已锁定提案；方法不得重建依赖 |
-| ScopeResolver (`workflows/regular/scope.py`) | CatalogPort、ScopePolicy、CatalogSnapshotRepository | `discover(RegularRequest) → ScopePlan` 覆盖全部允许组合及缺口；`resolve(WorkItem, EvidenceRefs) → ScopeSnapshot`；`select_fields(ScopeSnapshot) → FieldPool`：最多 100、首次均匀抽取并先保存，恢复沿用 |
-| DiagnosticService (`workflows/regular/diagnostics.py`) | ResearchReasoner、DiagnosticPolicy、ExpressionValidator、SimulationCoordinator、BatchRepository | `plan(Context) → ValidatedDiagnosticPlan`；`collect(plan) → DiagnosticEvidence`；probe purpose 固定为 Diagnostic，结果不进入候选性能审核 |
+| RegularScopeResolver (`workflows/regular/scope_resolver.py`) | CatalogPort、ScopePolicy、CatalogSnapshotRepository | Campaign 范围发现覆盖全部允许组合及缺口；`resolve(objective, scope_override)` 固定范围与证据；字段选择由限定字段目录服务完成：最多 100、首次均匀抽取并先保存，恢复沿用 |
+| DiagnosticService (`workflows/regular/diagnostics.py`) | ResearchReasoner、DiagnosticPolicy、ExpressionValidator、SimulationCoordinator、BatchRepository | DiagnosticPlanPolicy 验证计划；`collect(...)` 收集诊断证据；probe purpose 固定为 Diagnostic，结果不进入候选性能审核 |
 | ProposalService (`workflows/regular/proposals.py`) | ResearchReasoner、KnowledgeService、ProposalPolicy | `construct(Context, DiagnosticEvidence) → ProposalDraft`；修订次数遵循现有明确预算/规则，不因抽成类增加隐式重试 |
-| ExpressionValidator (`expressions/validator.py`) | OperatorCatalogView、ExpressionPolicy | `validate(draft, scope, profile) → ValidationResult`；只有成功结果才能提供 ValidatedProposal，PPA 附加判定与一般语法校验分开 |
+| 表达式纯验证函数 (`expressions/validator.py`) | OperatorCatalogView、ExpressionPolicy | `validate(draft, scope, profile) → ValidationResult`；只有成功结果才能提供 ValidatedProposal，PPA 附加判定与一般语法校验分开 |
 | DatasetReviewService (`workflows/regular/dataset_review.py`) | AttributionService、SourceSelectionPolicy、OptimizationWorkflow、ReviewRepository | `review(DatasetEvidence) → DatasetReview`；先恢复现有优化意图再创建分支，未选择来源必须给出证据理由；不启动第二个 TaskSupervisor |
 | SuperWorkflow (`workflows/super_alpha/workflow.py`) | SuperScopeResolver、SuperProposalService、SuperDefinitionValidator、RunRepository、SimulationCoordinator、QualificationService、AttributionService | `execute/resume` 与统一协议一致；原生输入池/selection/combo 不可被 Regular 字段契约替代 |
 | OptimizationWorkflow (`workflows/optimization/workflow.py`) | SourceSnapshotService、OptimizationPlanner、BranchFactory、RunRepository、SimulationCoordinator、QualificationService、AttributionService | `execute/resume`；来源类型决定验证策略；允许源快照读回，禁止源属性写入；嵌入 Dataset review 时沿用父准入，另存 run/branch 身份 |
 | SourceSnapshotService / BranchFactory | 前者：AlphaReadPort、RunRepository；后者：SourcePolicy、RunRepository | `capture(SourceRequest) → SourceSnapshot` 锁定类型/范围/定义/属性摘要；`create(snapshot, BranchProposal) → CandidateBranch` 验证源摘要不变后保存独立分支 |
-| AttributionService (`workflows/attribution.py`) | ResearchReasoner、EvidenceReader、AttributionRepository | `attribute(ResultEvidence, HistoryScope) → AttributionReport`：所有结论绑定引用、失败条件和未知项；不得修改 QualificationResult |
-| ResearchReasoner (`agents/reasoner.py`) | KnowledgeService、ModelInvocationService、DecisionSchemaRegistry | `plan_diagnostics/propose/attribute` 接收具体上下文；每次知识包和响应 schema 都与任务类型绑定，输出草稿而非执行指令 |
+| AttributionService (`workflows/regular/attribution.py`) | ResearchReasoner、EvidenceReader、AttributionRepository | `attribute_saved_batch/attribute_completed_batch/attribute_groups`：所有结论绑定引用、失败条件和未知项；不得修改 QualificationResult |
+| ResearchReasoner (`agents/reasoner.py`) | KnowledgeService、ModelInvocationService、DecisionSchemaRegistry | `decide(task, context, identity=...)` 接收具体上下文；每次知识包和响应 schema 都与任务类型绑定，输出草稿而非执行指令 |
 | ModelInvocationService (`agents/invocation.py`) | RoleRouter、ProviderRegistry、DecisionJournal、ModelCallLedger、DecisionReplayReader、调用锁 | `invoke(DecisionRequest) → DecisionResult`；`reconcile(CallRef) → ReconciliationResult` 仅核对持久化响应；预算 reserve 后才能进入 provider，Unknown/Error 不自动重发 |
 | ModelProvider (`agents/ports.py`) | 具体适配器的 transport/config、凭证环境读取器 | `complete(ModelInvocation) → ProviderResponse`：返回解析结果、原始响应引用、实际模型、usage/unknown 和 provider session ref；不写研究账本、不调用 BRAIN |
-| SimulationCoordinator (`simulation/coordinator.py`) | IntentRepository、SimulationReceiptVerifier、SimulationPort、InFlightRegistry、StopToken | `prepare(ValidatedProposal, Binding) → IntentRef`；`submit(IntentRef) → SubmissionResult`；`reconcile(IntentRef) → ReceiptResult`；`drain(TaskBinding) → DrainReport`；目的类型和 prereg 摘要必须匹配 |
+| SimulationCoordinator (`simulation/coordinator.py`) | IntentRepository、SimulationReceiptVerifier、SimulationPort、InFlightRegistry、StopToken | `prepare(ValidatedProposal, Binding) → IntentRef`；`submit(IntentRef) → SubmissionResult`；`reconcile(IntentRef) → ReceiptResult`；连接排空归 ExecutionResources；目的类型和 prereg 摘要必须匹配 |
 | BrainAccountRuntime (`integrations/brain/runtime/account.py`) | BrainHttpClient、SlotAllocator、SubmissionLedger、提交/收集/目录/审核服务 | `open_task(TaskCapacityBinding, StopToken) → BrainTaskRuntime`；`retire_task` 仅在连接排空后归还预留；`close` 拒绝新连接并等待现有 worker；不接受任意 set_case |
-| SimulationSubmissionService / SimulationCollector | 前者：HTTP、SubmissionGate、SubmissionLedger、缓存、授权验证器；后者：HTTP、SubmissionLedger、ReceiptStore | `submit(request, binding)` 在锁内再核验并只 POST 一次；`collect(handle)` 只 GET/读回已有任务；handle 不合法则 Unknown，不推断未提交 |
-| QualificationService (`qualification/service.py`) | ReceiptVerifier、AlphaAuditReader、CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher | `qualify(QualificationInput) → QualificationResult`；`reevaluate(EvaluationRef, FreshEvidence) → QualificationResult`：重审不保留旧成功状态；来源不同仅改变证据适配 |
+| SimulationSubmissionService / SimulationCollector | 前者：HTTP、SubmissionGate、SubmissionLedger、缓存、授权验证器；后者：HTTP、SubmissionLedger、ReceiptStore | `regular/super_alpha` 在锁内再核验并只 POST 一次；Collector 的 `poll/finish` 只 GET/读回已有任务；handle 不合法则 Unknown，不推断未提交 |
+| QualificationService (`qualification/service.py`) | ReceiptVerifier、AlphaAuditReader、CorrelationCoordinator、CandidatePolicy、PreferredPolicy、EvaluationPublisher | `qualify(QualificationInput) → QualificationResult`；`qualify_live(...)` 获取新证据后重新评估：重审不保留旧成功状态；来源不同仅改变证据适配 |
 | CorrelationCoordinator | LocalCorrelationPort、PlatformCorrelationPort、PairwiseDecisionRepository、政策快照 | `collect(VerifiedAlphaEvidence) → CorrelationEvidence`：RA 完整通过才本地 SC，满足前置条件才平台 PC/SC；pairwise 冲突保留 WaitingUser，不自动选优 |
 | EvaluationPublisher | EvaluationRepository、PoolIndexRepository | `publish(Evaluation) → EvaluationRefs`；`reconcile(EvaluationId) → PublicationState`：只能使用相同 evidence/policy 摘要完成中断发布，不能发布旧成功到当前索引 |
-| QueryService (`application/queries/service.py`) | 各 Repository 的只读视图 | `get_task/get_campaign/list_evaluations/get_capacity` 返回快照时间、完整性与错误；不得为查询修复状态、刷新目录或启动进程 |
+| QueryService (`application/queries/service.py`) | 各 Repository 的只读视图 | `task/research/campaign_summary/capacity` 返回快照时间、完整性与错误；不得为查询修复状态、刷新目录或启动进程 |
 
 `KnowledgeService` 的公共行为固定为 `build_pack(task, context) → KnowledgePack`，其中 context 明确携带锁定 scope 与证据引用；`RuleCatalog` 仅加载当前项目规则，`EvidenceRetriever` 只按精确历史范围检索；`CatalogMaintenanceService.pull(Scope, RefreshRequest)` 是独立显式用例，在活动预留期间拒绝覆盖 canonical 快照。服务不因缓存 miss 自动调用远端目录。
 
@@ -599,20 +599,20 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 
 | 对象 | 构造依赖 / 状态 | 方法与约束 |
 | --- | --- | --- |
-| RegularCampaign | Request、ScopePlan、BudgetSnapshot；保存 active work item、完成与失败 receipts、Dataset review refs | `next_item()` 只读；`reserve_batch(item, operation_id)` 固定当前项；`record_receipt/record_failure/mark_unknown` 校验 operation 身份；`close_dataset(review_ref)` 要求无在途分组；实体不访问 Repository |
-| RegularBatch | BatchContext、阶段、prereg/intent/result/评估 refs | `fix_scope`、`accept_diagnostics`、`accept_validated_proposal`、`preregister`、`attach_receipt`、`record_evaluation`、`record_attribution`，均只接受上一阶段证据且返回新快照 |
+| RegularCampaign | Request、ScopePlan、BudgetSnapshot；保存 active work item、完成与失败 receipts、Dataset review refs | `reserve/complete/fail` 返回校验后的新聚合；Dataset 关闭由 CampaignRunner 在 review 与在途证据完成后持久化；实体不访问 Repository |
+| RegularBatch | BatchContext、阶段、prereg/intent/result/评估 refs | `plan_diagnostics`、`plan_fields`、`preregister`、`read_back`、`evaluate`、`retire`，均只接受上一阶段证据且返回新快照 |
 | SuperRun / OptimizationRun / CandidateBranch | 明确原生定义或 source snapshot，分支各自持有阶段与证据 | `lock_definition/lock_source` 仅首次；`register_branch` 验证同源与 scope；`record_branch_outcome` 不修改其他分支；源字段不可通过 setter 修改 |
-| FieldPlanService | ProposalService、ExpressionValidator、PlanRepository、PipelineFactory | `build(BatchContext, FieldPool) → FieldPlanRef`、`resume(FieldPlanRef) → FieldPlanOutcome`；构建流水线显式传递依赖，不传 Agent |
-| FieldProposalProducer | 提案/校验服务、PlanRepository、StopToken；仅拥有字段游标 | `produce(FieldPlanSpec, QueuePublisher) → GenerationOutcome`；保存 group 后才 publish；在 finally 保存结束或中断状态 |
-| DurableExpressionQueue | PlanRepository、固定 capacity=2×任务槽位、StopToken；仅拥有待处理引用 | `publish(VerifiedGroupRef)`、`take() → GroupRef/EndOfGeneration/Stopped`；读取再校验摘要，队列项不是持久化真相 |
-| SimulationDispatcher | SimulationCoordinator、TaskCapacityBinding、StopToken；仅拥有 handles | `consume(queue, receipt_sink) → DrainReport`；receipt_sink 是仅接受不可变回执的有界通道；提交前检查停止，结束后 drain |
+| FieldPlanService | ProposalService、ExpressionValidator、PlanRepository、PipelineFactory | `construct/execute`，恢复交给 FieldGroupRecovery；构建流水线显式传递依赖，不传 Agent |
+| ExpressionProducer | 提案/校验服务、PlanRepository、StopToken；仅拥有字段游标 | `publish(...)`；保存 group 后才 publish；在 finally 保存结束或中断状态 |
+| 有界表达式引用队列 | PlanRepository、固定 capacity=2×任务槽位、StopToken；仅拥有待处理引用 | 由 ExpressionProducer publish 与 SimulationDispatcher 消费；读取再校验摘要，队列项不是持久化真相 |
+| SimulationDispatcher | SimulationCoordinator、TaskCapacityBinding、StopToken；仅拥有 handles | `publish/enqueue/collect/drain`；receipt_sink 是仅接受不可变回执的有界通道；提交前检查停止，结束后 drain |
 | InFlightRegistry | 本 execution 身份及持久化 Intent/Call refs | `register(ref)`、`settle(ref, proof)`、`snapshot()`；只维护待核实清单，不计算账号容量，不删除历史意图 |
 | SimulationReceiptVerifier | EvidenceReader、定义校验器 | `verify(IntentSnapshot, RawReceipt) → VerifiedReceipt`；核对 request/settings/所有 child IDs、来源及输出摘要；不足返回 EvidenceUnavailable |
 | RetainedCandidateService | EvaluationRepository、QualificationService、EvidenceReader | `refresh(ScopeSnapshot, CandidateRefs) → RetainedAssessment`；待核实成员不能参加有效比较或保留成功资格 |
 | CandidatePolicy / PreferredPolicy / DiagnosticPolicy / CampaignPolicy | 不可变批准配置和版本 | `evaluate(evidence) → PolicyDecision`；纯判定，无 I/O、无模型、无配置热更新；保留现有数值门槛和失败语义 |
 | ProvenanceService | 受限 TagWritePort、EvidenceReader、ProvenanceRepository | `apply(VerifiedReceipt, ProvenanceSpec) → ProvenanceResult`、`reconcile(ref)`；仅授权 Regular/诊断标签集合，不接受任意属性或 submission 命令 |
 | CatalogMaintenanceService | CatalogPullPort、CatalogSnapshotRepository、CapacityPort | `pull(RefreshRequest) → CatalogPullReport`：scope/account 完整，活动预留时拒绝；失败不替换有效快照，部分成功按条目记录 |
-| RecoveryCoordinator | 各领域恢复端口、EvidenceReader、RecoveryPlanRepository、AdmissionService | `inspect` 只读；`execute` 需显式请求与有效 plan 摘要；只路由有类型的目标，不接受任意“成功结果字典” |
+| RecoveryCoordinator | 各领域恢复端口、EvidenceReader、RecoveryJournalRepository、固定领域恢复服务 | RecoveryInspector 负责只读检查；Coordinator `recover` 需显式请求与验证目标；只路由有类型的目标，不接受任意“成功结果字典” |
 | AuthorizationPolicy / ScopePolicy / SourcePolicy | 可信配置、证据验证器，必要时只读平台事实 | `evaluate(binding, evidence) → PolicyDecision`；独立签名/全局消费核验保留，不将内部 capability 对象当作密码学授权 |
 | ProviderRegistry / RoleRouter | 已固定 registry 与 role profile | Registry 仅由组合根注册实例/工厂；Router `resolve(DecisionTask) → RoleBinding` 返回副本，未知角色拒绝，不自动选默认模型 |
 
@@ -741,41 +741,29 @@ Repository 共同行为：`load(id) → Snapshot(value, revision)`；`create(val
 
 Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允许的标签集合并读回；失败保存 ProvenancePending，不扩大到其他属性写入。幂等标签重核和非幂等 Simulation 提交是两种不同恢复动作，不能共用重试策略。
 
-### 12.18 全模块替换清单与删除规则
+### 12.18 当前模块归属与删除规则
 
-每行是一次连贯的实现边界，旧实现必须在该边界迁移完成时删除；不保留别名、临时兼容包或只转发的类。保留的纯函数以其确定性职责命名。
+以下为当前实现的依赖清单。所有路径以 alpha_research 包为基准，Workbench 单独位于仓库根目录。旧模块、旧导入和阶段编号 API 已删除；原始运行证据不自动重写。
 
-| 当前来源 | 目标归属 / 具体处理 |
-| --- | --- |
-| Application 装配与执行入口 | ResearchCompositionRoot、ResearchAgentFactory、ResearchWorkflowFactory、ControlledResearchExecution、ExecutionResources；领域请求和结果有固定类型，运行资源不经字典传递 |
-| `application/dependencies.py`、CLI 注册与 guards | 入口请求解析/验证和显式工厂；dependencies 不升级成万能服务容器；`cli.py` 保留薄入口 |
-| `cli_commands/status_queries/*` | 只读业务投影迁到 `application/queries`，CLI 只渲染；Workbench 直接使用同一查询契约 |
-| `regular/agent/__init__.py`、context/batch/attribution/recovery Mixin | Agent/Session、RegularBatchRunner、Scope/Attribution/Recovery 服务；删除原七 Mixin 聚合类，不提供同名旧入口 |
-| `agent/execution/once.py`、prepare_batch、collect_diagnostics、construct_proposal | 各阶段的真实实例方法；依赖进入构造参数，原长参数函数删除 |
-| qualify_batch、diagnose_completed_batch、production、case | ReceiptVerifier、QualificationService、AttributionService、SimulationCoordinator、CaseRepository；提交写前证据仅一个实现 |
-| `regular/decisions.py`、`agents/recorder.py` | ResearchReasoner 与 ModelInvocationService；知识包、journal、预算三者分清所有权；删除 begin_session/bind_batch 的隐式当前身份接口 |
-| `regular/campaign/runner.py`、execution/state/recovery/contracts | CampaignRunner、RegularCampaign、CampaignRepository/codec、恢复服务；contracts 中实际删除/文件 I/O 移入 Repository，不再混作契约 |
-| Case 状态、Campaign 报告和 Dataset review | CaseRepository、ResearchProgressQuery、DatasetReviewService；Case 读模型不写 Campaign 调度真相，原 campaign_state 模块已删除 |
-| `regular/field_plan.py`、`field_pipeline/*` | FieldPlanService + Producer/Queue/Dispatcher 三个对象；删除整 Agent 字段和 producer/consumer Mixin |
-| `regular/result_processor.py` | ReceiptVerifier、RetainedCandidateService、QualificationService；迁完删除类，而非留下转发 facade |
-| `super_alpha/preparation.py`、workflow/contracts | SuperScopeResolver、SuperWorkflow、SuperRun codec/值对象；历史反馈查询进入限定范围的 Knowledge/EvidenceReader |
-| `optimization/source.py`、branch/workflow/contracts | SourceSnapshotService、BranchFactory、OptimizationWorkflow、类型化源与分支对象；摘要算法仍可保留纯函数 |
-| `simulation/intent.py`、cache/platform_cache、protocols | Intent/IntentRepository、SimulationCoordinator、共享 Cache 服务及端口；本地账本与平台 marker 不机械合并 |
-| `integrations/brain/runtime` 全部 Mixin | AccountRuntime 的 catalog/audit/submission/collector/history 对象组合；删除可变 set_case、_owns_client 私有跨对象赋值 |
-| brain/service、driver、gateway、scheduler | RuntimeTransportServer/Client、协议校验、SlotAllocator；同一提交服务，driver 仅传输，Gateway 不另实现资格政策 |
-| agents/router/configuration/registry、model/client/providers | RoleRouter、ProviderRegistry、ProviderResponse；具体 Provider 在组合根注册，角色路由不偷偷创建默认 provider |
-| model/journal/sessions/replay/evidence、agents/governance | InvocationService 的明确依赖；保留严格读取、锁和账本行为，删除可变 last_* 结果旁路 |
-| qualification/service/gates/preferred/publication/pool/comparators | Policy/Coordinator/Publisher/Repository；门槛单一配置；纯计算 gates 函数可由 Policy 调用，不复制一份规则 |
-| knowledge 的规则/检索/笔记/补救 Mixin | KnowledgeService 组合 RuleCatalog/EvidenceRetriever，KnowledgeAdministration 管理 Note/Remedy repositories；不把整个 config/state_root 散给各服务 |
-| state/store/records/paths/locks/launch_lifecycle | 低层文件能力保留，ResearchRecordStore 不再由领域类自行创建；各 Repository codec 验证当前 schema 与不可变字段 |
-| workbench/tasks/manager、application/launches/actions | TaskSupervisor、ResearchApplication、ExecutionLauncher；单任务/并行采用同一状态拥有者，保留显式配额与凭证策略 |
-| workbench/http/api/platform/process/persistence | 请求与视图适配、CatalogMaintenance/Query、ProcessLauncher 和 Repository 实现；HTTP 不修改 launch/task 字典 |
-| orchestration/control、execution、recovery | ControlTask / Repository / Service、受控适配与恢复服务；研究生命周期不与独立授权控制面合并 |
-| orchestration/admission/authorization/authority/evidence/release/governance | 有 I/O/状态的审核器与服务对象；纯签名/摘要/政策判定保留函数；release 只读审计不能被通用 Agent 当成执行授权 |
-| research_cycle、workflows/iteration、canary | 各自有状态的 Runner/Ledger 对象接入相同端口；受控 mock、诊断 canary 与普通研究 purpose 隔离，不自动变成实时能力 |
-| deploy、打包资源、文档和现有调用方 | 跟随实际模块路径同步替换，不执行构建/部署；不为旧命令和旧模块保留 API alias |
+| 边界 | 当前所有者与模块 | 依赖约束 |
+| --- | --- | --- |
+| Application / CLI | `application/composition.py`、`agent_composition.py`、`workflow_factory.py`、`research_execution.py`；`cli.py` 和 `cli_commands/` | 具体对象只在组合根装配；只读规划与查询不创建 Agent。驱动装配位于 application/brain_driver.py，传输协议不反向创建应用。 |
+| Agent / Model | `agents/research.py`、`session.py`、`reasoner.py`、`invocation.py`、`router.py` | Session 固定执行身份，Invocation 固定每次决策身份；Provider 只实现模型端口。 |
+| Task / Workbench | `orchestration/tasks/`、`application/service.py`、根 `workbench/application/` 和 `workbench/http/` | Supervisor 唯一改变任务状态，HTTP 只传递请求与渲染；完整配额先于模型工作。 |
+| Regular | `workflows/regular/batch_runner.py`、`batch_state.py`、`batch_repository.py`、`case_repository.py`、`campaign/` | Case、Campaign、Batch 各自拥有存储和生命周期；批次服务不获得整 Agent。 |
+| 字段研究 | `workflows/regular/field_plan.py`、`field_pipeline/` | 唯一 Producer / Repository / Dispatcher / Recovery 链；组索引是持久化真相。 |
+| Super / Optimization | `workflows/super_alpha/`、`workflows/optimization/`、`state/runs.py`、`native_codec.py` | 同一 Workflow 协议、Intent 和资格服务；原生机制及原 Alpha 来源保持独立领域语义。 |
+| Simulation / BRAIN | `simulation/`、`integrations/brain/runtime/` | AccountRuntime 拥有账号资源，TaskRuntime 固定配额；传输通过注入的 TaskConnectionAdmission 核验任务，不读取上层任务仓库；Submission、Collector、Ledger 分工明确，未知 POST 不重投。 |
+| Catalog | `integrations/brain/runtime/catalog.py`、`catalog_maintenance.py`、`catalog_snapshots.py`、`admission.py` | 读取不拉取，维护需容量租约，模拟准入验证原快照引用。 |
+| Qualification / Attribution | `qualification/`、`workflows/regular/attribution.py`、`dataset_review.py` | 政策、相关性、发布、证据读取分别拥有；归因不得提升资格或覆盖缺失证据。 |
+| Knowledge | `application/knowledge_composition.py`、`knowledge/service.py`、`administration.py`、`packs.py`、`history.py` | 研究构建、人工维护、历史读取与知识包保存分开；三条工作流共享知识包仓库。 |
+| State | `state/records.py`、`runs.py`、`sessions.py`、`workspaces.py`、各领域 Repository | 底层文件能力不被领域直接当成任意对象存储；codec 保留原不可变字段与 revision 检查。 |
+| 受控执行 | `application/controlled_execution.py`、`application/control/`、`orchestration/control/` | 同一 Agent 装配和会话；受控授权、写入上限、检查点与执行结果各自验证。 |
+| Recovery | `orchestration/recovery/`、`application/pilot_recovery.py` | Inspector 只读；Coordinator 调用注入的恢复服务；TaskRecoveryService 核验原回执后对账。 |
+| 授权和发布审计 | `orchestration/admission/`、`authorization/`、`authority/`、`evidence/`、`release/`、`governance/` | 持有状态或资源的类负责写入；签名、摘要和只读投影可保留纯函数，负向审计不形成执行许可。 |
+| 打包 | `state/project_layout.py`、仓库根 `setup.py` / `MANIFEST.in` / `pyproject.toml` | 源码检出使用根规则；构建时保留同一规则源，安装包只读规则和用户状态分离，无第二份手工维护规则。 |
 
-对象迁移顺序细化为：类型/端口/codec → 装配及资源生命周期 → 模型调用 → Regular 垂直链 → Super/Optimization → 账号 Runtime → 统一 Supervisor/Workbench → 控制面和剩余入口收口。一个边界完成的含义是所有调用方都使用新所有者，旧实现可删除；不是“新类已存在”。
+删除标准是所有调用方已迁往新所有者，不是保留旧函数转发。接口名称使用职责；报告状态、投影字段、CI 文件和现有用例文件也使用职责名称。已保存证据的原字节和摘要不因代码命名迁移而改写；不注册旧报告字段别名，不把未知旧报告解释为成功。
 
 ### 12.19 实施交付条件与人工设计核对
 
@@ -799,7 +787,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 设计完成不等于代码已完成或运行已验证。设计补齐阶段仅更新本文；后续实现进度与验证边界见 12.21。
 
 
-### 12.21 当前实现边界与剩余迁移
+### 12.21 当前实现边界与验证状态
 
 本节按职责描述当前实现，替代逐波历史进度。此前迁移过程和旧实现保留在 Git 历史，不作为当前调用契约。
 
@@ -832,9 +820,8 @@ Regular 的原 schema 1 整体字段计划在明确执行/接续时只生成独�
 
 控制检查点结果提交与审计投影分开：DONE 不因日志失败降为结果未知。事件使用稳定投影 ID，在下次接续时从保存的检查点补写且不重复执行领域操作；真正调用前的日志失败释放本次控制预算，已开始的未知执行仍保留预算与恢复要求。
 
-剩余开发与迁移按依赖继续进行：
+本节所列开发与调用迁移已收口。历史阶段编号的模块、方法、报告字段与状态统一为职责名称；现有用例只迁移调用、夹具与名称。隐藏 CI 引用、容器构建输入、包资源及入口声明同步更新。规则文档由构建步骤从唯一源复制，未执行构建；无 checkout 的安装环境将目录快照放在用户状态目录下，避免写入安装包。
 
-1. 历史 P4/P5/P7/P12 等代码命名、过时入口与包装层清理；原有签名证据的持久格式与代码命名分开处理。
-2. 全仓引用、打包、CLI、文档与现有测试引用收口，再形成集中离线验收清单。
+集中离线运行验收见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)，当前未执行。附件不可访问及真实运行验证缺口仍按下文和验收计划保留，不以静态审查替代。
 
-当前静态核对覆盖 Python 解析/编译、内部模块和导入符号、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。84 个 CLI 声明与 1252 个现有测试用例保持不变；仅迁移现有调用与夹具，没有新增或运行自动化测试。没有导入执行项目、调用真实模型/BRAIN Simulation、提交 Alpha、部署或合并。运行验收仍需在开发迁移完成后另行取得用户授权；静态通过不代表运行行为已验证。
+当前静态核对覆盖 565 个 Python 文件的解析/编译、内部模块和导入符号、分层依赖、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。84 个 CLI 声明与 1252 个现有测试用例保持不变；仅迁移现有调用与夹具，没有新增或运行自动化测试。没有导入执行项目、调用真实模型/BRAIN Simulation、提交 Alpha、部署或合并。运行验收仍需在开发迁移完成后另行取得用户授权；静态通过不代表运行行为已验证。

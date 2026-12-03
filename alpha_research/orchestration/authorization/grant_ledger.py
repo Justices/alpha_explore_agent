@@ -1,4 +1,4 @@
-"""P4.25: signed second-source global-grant ledger readback audit.
+"""signed second-source global-grant ledger readback audit.
 
 The existing consumer ACK is only an assertion by its issuer. A separately
 signed ledger readback adds a second observation, but is NOT proof of atomic

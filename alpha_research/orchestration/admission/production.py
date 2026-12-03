@@ -1,4 +1,4 @@
-"""P12 read-only production admission audit across P9-P11 evidence.
+"""read-only production admission audit across evidence.
 
 This report identifies blockers only. It cannot grant permissions, arm a live
 session, submit an Alpha, or dispatch a Simulation.
@@ -55,10 +55,10 @@ def _alpha_ids(result):
 def _inspect_iteration(state_root, task, result):
     reference = result.get("iteration_ref")
     if not isinstance(reference, str) or not reference:
-        return {"status": "MISSING", "blockers": ["P12_ITERATION_LEDGER_MISSING"]}
+        return {"status": "MISSING", "blockers": ["ADMISSION_ITERATION_LEDGER_MISSING"]}
     path = Path(reference).expanduser()
     if path.is_symlink() or path.parent.is_symlink():
-        return {"status": "INVALID", "blockers": ["P12_ITERATION_LEDGER_SYMLINK"]}
+        return {"status": "INVALID", "blockers": ["ADMISSION_ITERATION_LEDGER_SYMLINK"]}
     path = path.resolve()
     root = (
         Path(state_root).resolve() / "state" / "research_v1_1" / "iterations"
@@ -66,14 +66,14 @@ def _inspect_iteration(state_root, task, result):
     if not path.is_relative_to(root) or not path.is_file():
         return {
             "status": "INVALID",
-            "blockers": ["P12_ITERATION_LEDGER_OUTSIDE_STATE_ROOT"],
+            "blockers": ["ADMISSION_ITERATION_LEDGER_OUTSIDE_STATE_ROOT"],
         }
     try:
         record = read_json(path)
     except (OSError, ValueError, TypeError):
-        return {"status": "INVALID", "blockers": ["P12_ITERATION_LEDGER_UNREADABLE"]}
+        return {"status": "INVALID", "blockers": ["ADMISSION_ITERATION_LEDGER_UNREADABLE"]}
     if not isinstance(record, dict):
-        return {"status": "INVALID", "blockers": ["P12_ITERATION_LEDGER_UNREADABLE"]}
+        return {"status": "INVALID", "blockers": ["ADMISSION_ITERATION_LEDGER_UNREADABLE"]}
     request, rounds, budget = (
         record.get("request"),
         record.get("rounds"),
@@ -100,21 +100,21 @@ def _inspect_iteration(state_root, task, result):
         or not 1 <= budget.get("limit", 0)
         or not 0 <= budget.get("used", -1) <= budget.get("limit", 0)
     ):
-        blockers.append("P12_ITERATION_LEDGER_CONTRACT_INVALID")
+        blockers.append("ADMISSION_ITERATION_LEDGER_CONTRACT_INVALID")
     if isinstance(budget, dict) and budget.get("reserved") != 0:
-        blockers.append("P12_ITERATION_BUDGET_RESERVATION_UNSETTLED")
+        blockers.append("ADMISSION_ITERATION_BUDGET_RESERVATION_UNSETTLED")
     if not isinstance(session_id, str) or len(session_id) != 32:
-        blockers.append("P12_ITERATION_SESSION_ID_INVALID")
+        blockers.append("ADMISSION_ITERATION_SESSION_ID_INVALID")
     else:
         try:
             int(session_id, 16)
         except ValueError:
-            blockers.append("P12_ITERATION_SESSION_ID_INVALID")
+            blockers.append("ADMISSION_ITERATION_SESSION_ID_INVALID")
     if isinstance(rounds, list):
         seen = set()
         for index, row in enumerate(rounds, start=1):
             if not isinstance(row, dict):
-                blockers.append("P12_ITERATION_ROUND_MALFORMED")
+                blockers.append("ADMISSION_ITERATION_ROUND_MALFORMED")
                 break
             digest = row.get("round_sha256")
             body = {key: value for key, value in row.items() if key != "round_sha256"}
@@ -129,17 +129,17 @@ def _inspect_iteration(state_root, task, result):
                 or not _HEX64.fullmatch(digest)
                 or _hash(body) != digest
             ):
-                blockers.append("P12_ITERATION_ROUND_INTEGRITY_FAILED")
+                blockers.append("ADMISSION_ITERATION_ROUND_INTEGRITY_FAILED")
                 break
             seen.add(row["round_key"])
     reconciliations = record.get("reconciliations", [])
     if not isinstance(reconciliations, list):
-        blockers.append("P12_ITERATION_RECONCILIATIONS_MALFORMED")
+        blockers.append("ADMISSION_ITERATION_RECONCILIATIONS_MALFORMED")
         reconciliations = []
     reconciled_keys = set()
     for reconciliation in reconciliations:
         if not isinstance(reconciliation, dict):
-            blockers.append("P12_ITERATION_RECONCILIATION_MALFORMED")
+            blockers.append("ADMISSION_ITERATION_RECONCILIATION_MALFORMED")
             continue
         digest = reconciliation.get("reconciliation_sha256")
         body = {
@@ -168,7 +168,7 @@ def _inspect_iteration(state_root, task, result):
                 if isinstance(row, dict)
             )
         ):
-            blockers.append("P12_ITERATION_RECONCILIATION_INTEGRITY_FAILED")
+            blockers.append("ADMISSION_ITERATION_RECONCILIATION_INTEGRITY_FAILED")
             continue
         reconciled_keys.add(round_key)
     for row in rounds if isinstance(rounds, list) else []:
@@ -177,16 +177,16 @@ def _inspect_iteration(state_root, task, result):
             and row.get("status") == "RECOVERY_REQUIRED"
             and row.get("round_key") not in reconciled_keys
         ):
-            blockers.append("P12_ITERATION_RECOVERY_UNRECONCILED")
+            blockers.append("ADMISSION_ITERATION_RECOVERY_UNRECONCILED")
     if record.get("status") != "COMPLETED":
-        blockers.append("P12_ITERATION_NOT_COMPLETED")
+        blockers.append("ADMISSION_ITERATION_NOT_COMPLETED")
     if (
         not isinstance(record.get("stop_reason"), str)
         or not record["stop_reason"].strip()
     ):
-        blockers.append("P12_ITERATION_STOP_REASON_MISSING")
+        blockers.append("ADMISSION_ITERATION_STOP_REASON_MISSING")
     if not rounds:
-        blockers.append("P12_ITERATION_HAS_NO_ROUNDS")
+        blockers.append("ADMISSION_ITERATION_HAS_NO_ROUNDS")
     return {
         "status": record.get("status", "INVALID"),
         "iteration_ref": str(path),
@@ -242,11 +242,11 @@ def _inspect_candidate_governance(state_root, config, result):
         "POLICY_STALE",
     }
     if not alpha_ids:
-        blockers.append("P12_CANDIDATE_ALPHA_IDS_MISSING")
+        blockers.append("ADMISSION_CANDIDATE_ALPHA_IDS_MISSING")
     for alpha_id in alpha_ids:
         row = entries.get(alpha_id)
         if row is None:
-            blockers.append("P12_CANDIDATE_NOT_IN_GLOBAL_POOL:" + alpha_id)
+            blockers.append("ADMISSION_CANDIDATE_NOT_IN_GLOBAL_POOL:" + alpha_id)
             audited.append(
                 {
                     "alpha_id": alpha_id,
@@ -269,18 +269,18 @@ def _inspect_candidate_governance(state_root, config, result):
             }
         )
         if row.get("requires_reaudit"):
-            blockers.append("P12_CANDIDATE_REAUDIT_REQUIRED:" + alpha_id)
+            blockers.append("ADMISSION_CANDIDATE_REAUDIT_REQUIRED:" + alpha_id)
         if candidate_status in pending:
-            blockers.append("P12_CANDIDATE_EVIDENCE_UNRESOLVED:" + alpha_id)
+            blockers.append("ADMISSION_CANDIDATE_EVIDENCE_UNRESOLVED:" + alpha_id)
         elif candidate_status == "CANDIDATE":
             if preferred_status == "PREFERRED":
                 selected.append(alpha_id)
             elif preferred_status == "PENDING_PREFERRED":
-                blockers.append("P12_PREFERRED_EVIDENCE_UNRESOLVED:" + alpha_id)
+                blockers.append("ADMISSION_PREFERRED_EVIDENCE_UNRESOLVED:" + alpha_id)
         elif candidate_status not in rejected:
-            blockers.append("P12_CANDIDATE_STATUS_UNRECOGNIZED:" + alpha_id)
+            blockers.append("ADMISSION_CANDIDATE_STATUS_UNRECOGNIZED:" + alpha_id)
     if not selected:
-        blockers.append("P12_NO_PREFERRED_CANDIDATE")
+        blockers.append("ADMISSION_NO_PREFERRED_CANDIDATE")
     return {
         "status": "QUALIFIED" if not blockers else "BLOCKED",
         "pool_sha256": fingerprint_json(pool),
@@ -311,42 +311,42 @@ def _inspect_recovery(state_root, task):
             or last.get("ref") != current.get("ref")
             or last.get("kind") != current.get("kind")
         ):
-            blockers.append("P12_RECOVERY_CURRENT_TARGET_HISTORY_MISMATCH")
+            blockers.append("ADMISSION_RECOVERY_CURRENT_TARGET_HISTORY_MISMATCH")
     for entry in history:
         if not isinstance(entry, dict) or not isinstance(entry.get("ref"), str):
-            blockers.append("P12_RECOVERY_TARGET_HISTORY_MALFORMED")
+            blockers.append("ADMISSION_RECOVERY_TARGET_HISTORY_MALFORMED")
             continue
         reference = entry["ref"]
         if reference in seen:
-            blockers.append("P12_RECOVERY_TARGET_HISTORY_DUPLICATED")
+            blockers.append("ADMISSION_RECOVERY_TARGET_HISTORY_DUPLICATED")
             continue
         seen.add(reference)
         if entry.get("kind") not in (None, expected_kind):
-            blockers.append("P12_RECOVERY_TARGET_KIND_MISMATCH")
+            blockers.append("ADMISSION_RECOVERY_TARGET_KIND_MISMATCH")
             continue
         try:
             path = coordinator.resolve_target(reference)
             workflow, resolved, intent, target_fingerprint = coordinator.inspect(path)
         except (RecoveryError, OSError, ValueError, TypeError):
-            blockers.append("P12_RECOVERY_TARGET_UNVERIFIED")
+            blockers.append("ADMISSION_RECOVERY_TARGET_UNVERIFIED")
             inspected.append({"target_ref": reference, "status": "UNVERIFIED"})
             continue
         if workflow != task.get("workflow"):
-            blockers.append("P12_RECOVERY_TARGET_WORKFLOW_MISMATCH")
+            blockers.append("ADMISSION_RECOVERY_TARGET_WORKFLOW_MISMATCH")
         intent_status = intent.get("status") if isinstance(intent, dict) else None
         if intent_status != "READ_BACK":
-            blockers.append("P12_RECOVERY_INTENT_NOT_READ_BACK")
+            blockers.append("ADMISSION_RECOVERY_INTENT_NOT_READ_BACK")
         journal_path = coordinator.journals.path_for(workflow, resolved)
         journal = None
         if journal_path.is_symlink():
-            blockers.append("P12_RECOVERY_JOURNAL_SYMLINK")
+            blockers.append("ADMISSION_RECOVERY_JOURNAL_SYMLINK")
         elif journal_path.is_file():
             try:
                 journal = read_json(journal_path)
             except (OSError, ValueError, TypeError):
                 journal = None
             if not isinstance(journal, dict):
-                blockers.append("P12_RECOVERY_JOURNAL_UNREADABLE")
+                blockers.append("ADMISSION_RECOVERY_JOURNAL_UNREADABLE")
                 journal = None
         if isinstance(journal, dict):
             journal_refs.append(str(journal_path))
@@ -360,14 +360,14 @@ def _inspect_recovery(state_root, task):
                 or journal.get("task_id") != expected_task_id
                 or journal.get("step") != "execute"
             ):
-                blockers.append("P12_RECOVERY_JOURNAL_LINEAGE_MISMATCH")
+                blockers.append("ADMISSION_RECOVERY_JOURNAL_LINEAGE_MISMATCH")
             if journal.get("status") != "COMPLETED":
-                blockers.append("P12_RECOVERY_NOT_CLOSED")
+                blockers.append("ADMISSION_RECOVERY_NOT_CLOSED")
             saved_result = journal.get("result")
             if not isinstance(saved_result, dict) or journal.get(
                 "result_sha256"
             ) != fingerprint_json(saved_result):
-                blockers.append("P12_RECOVERY_RESULT_INTEGRITY_FAILED")
+                blockers.append("ADMISSION_RECOVERY_RESULT_INTEGRITY_FAILED")
             elif isinstance(journal.get("result_sha256"), str):
                 recovery_results.append(
                     {
@@ -382,14 +382,14 @@ def _inspect_recovery(state_root, task):
             )
             manual = None
             if manual_path.is_symlink():
-                blockers.append("P12_MANUAL_TAKEOVER_JOURNAL_UNVERIFIED")
+                blockers.append("ADMISSION_MANUAL_TAKEOVER_JOURNAL_UNVERIFIED")
             elif manual_path.is_file():
                 try:
                     manual = read_json(manual_path)
                 except (OSError, ValueError, TypeError):
                     manual = None
                 if not isinstance(manual, dict):
-                    blockers.append("P12_MANUAL_TAKEOVER_JOURNAL_UNVERIFIED")
+                    blockers.append("ADMISSION_MANUAL_TAKEOVER_JOURNAL_UNVERIFIED")
                     manual = None
             if isinstance(manual, dict):
                 try:
@@ -407,12 +407,12 @@ def _inspect_recovery(state_root, task):
                     or manual.get("recovery_journal_sha256") != actual_journal_sha
                     or not isinstance(manual.get("decisions"), list)
                 ):
-                    blockers.append("P12_MANUAL_TAKEOVER_JOURNAL_UNVERIFIED")
+                    blockers.append("ADMISSION_MANUAL_TAKEOVER_JOURNAL_UNVERIFIED")
                 else:
                     decision_ids = set()
                     for index, decision in enumerate(manual["decisions"], start=1):
                         if not isinstance(decision, dict):
-                            blockers.append("P12_MANUAL_TAKEOVER_DECISION_MALFORMED")
+                            blockers.append("ADMISSION_MANUAL_TAKEOVER_DECISION_MALFORMED")
                             continue
                         operator = decision.get("operator")
                         disposition = decision.get("decision")
@@ -430,7 +430,7 @@ def _inspect_recovery(state_root, task):
                             or decision.get("simulation_invoked") is not False
                             or decision.get("alpha_submission_invoked") is not False
                         ):
-                            blockers.append("P12_MANUAL_TAKEOVER_DECISION_MALFORMED")
+                            blockers.append("ADMISSION_MANUAL_TAKEOVER_DECISION_MALFORMED")
                             continue
                         expected_id = fingerprint_json(
                             {
@@ -447,13 +447,13 @@ def _inspect_recovery(state_root, task):
                             or expected_id in decision_ids
                         ):
                             blockers.append(
-                                "P12_MANUAL_TAKEOVER_DECISION_INTEGRITY_FAILED"
+                                "ADMISSION_MANUAL_TAKEOVER_DECISION_INTEGRITY_FAILED"
                             )
                         decision_ids.add(expected_id)
                         for evidence_row in evidence:
                             if not isinstance(evidence_row, dict):
                                 blockers.append(
-                                    "P12_MANUAL_TAKEOVER_EVIDENCE_MALFORMED"
+                                    "ADMISSION_MANUAL_TAKEOVER_EVIDENCE_MALFORMED"
                                 )
                                 continue
                             evidence_ref, evidence_sha = (
@@ -466,7 +466,7 @@ def _inspect_recovery(state_root, task):
                                 or not _HEX64.fullmatch(evidence_sha)
                             ):
                                 blockers.append(
-                                    "P12_MANUAL_TAKEOVER_EVIDENCE_MALFORMED"
+                                    "ADMISSION_MANUAL_TAKEOVER_EVIDENCE_MALFORMED"
                                 )
                                 continue
                             evidence_path = Path(evidence_ref).expanduser()
@@ -479,7 +479,7 @@ def _inspect_recovery(state_root, task):
                                 or not evidence_path.is_file()
                             ):
                                 blockers.append(
-                                    "P12_MANUAL_TAKEOVER_EVIDENCE_UNVERIFIED"
+                                    "ADMISSION_MANUAL_TAKEOVER_EVIDENCE_UNVERIFIED"
                                 )
                                 continue
                             try:
@@ -488,16 +488,16 @@ def _inspect_recovery(state_root, task):
                                 ).hexdigest()
                             except OSError:
                                 blockers.append(
-                                    "P12_MANUAL_TAKEOVER_EVIDENCE_UNVERIFIED"
+                                    "ADMISSION_MANUAL_TAKEOVER_EVIDENCE_UNVERIFIED"
                                 )
                                 continue
                             if actual_sha != evidence_sha:
                                 blockers.append(
-                                    "P12_MANUAL_TAKEOVER_EVIDENCE_HASH_MISMATCH"
+                                    "ADMISSION_MANUAL_TAKEOVER_EVIDENCE_HASH_MISMATCH"
                                 )
                     if manual["decisions"]:
                         blockers.append(
-                            "P12_MANUAL_TAKEOVER_REQUIRES_INDEPENDENT_REVIEW"
+                            "ADMISSION_MANUAL_TAKEOVER_REQUIRES_INDEPENDENT_REVIEW"
                         )
         inspected.append(
             {
@@ -544,9 +544,9 @@ def inspect_production_admission(
     )
     blockers = set(baseline.get("blockers", []))
     if task.get("status") != "COMPLETED":
-        blockers.add("P12_ORCHESTRATION_TASK_NOT_COMPLETED")
+        blockers.add("ADMISSION_ORCHESTRATION_TASK_NOT_COMPLETED")
     if any(value != "DONE" for value in (task.get("steps") or {}).values()):
-        blockers.add("P12_ORCHESTRATION_STEPS_NOT_COMPLETE")
+        blockers.add("ADMISSION_ORCHESTRATION_STEPS_NOT_COMPLETE")
     result = _execution_result(task)
     iteration = _inspect_iteration(state_root, task, result)
     candidate = _inspect_candidate_governance(state_root, model_config, result)
@@ -559,7 +559,7 @@ def inspect_production_admission(
         value not in recovery.get("recovery_journal_refs", [])
         for value in iteration.get("recovery_refs", [])
     ):
-        blockers.add("P12_ITERATION_RECOVERY_REF_MISMATCH")
+        blockers.add("ADMISSION_ITERATION_RECOVERY_REF_MISMATCH")
     recovery_result_digests = {
         row.get("ref"): row.get("result_sha256")
         for row in recovery.get("recovery_results", [])
@@ -569,23 +569,23 @@ def inspect_production_admission(
         if not isinstance(evidence, dict) or recovery_result_digests.get(
             evidence.get("ref")
         ) != evidence.get("result_sha256"):
-            blockers.add("P12_ITERATION_RECOVERY_RESULT_MISMATCH")
+            blockers.add("ADMISSION_ITERATION_RECOVERY_RESULT_MISMATCH")
     blockers.update(
         {
-            "P12_EXTERNAL_PRODUCTION_ATTESTATION_MISSING",
-            "P12_INDEPENDENT_PLATFORM_WRITE_AUTHORITY_MISSING",
-            "P12_SIMULATION_AND_ALPHA_SUBMISSION_REQUIRE_SEPARATE_APPROVAL",
-            "P12_PRODUCTION_DISPATCH_REMAINS_DISABLED",
+            "ADMISSION_EXTERNAL_PRODUCTION_ATTESTATION_MISSING",
+            "ADMISSION_INDEPENDENT_PLATFORM_WRITE_AUTHORITY_MISSING",
+            "ADMISSION_SIMULATION_AND_ALPHA_SUBMISSION_REQUIRE_SEPARATE_APPROVAL",
+            "ADMISSION_PRODUCTION_DISPATCH_REMAINS_DISABLED",
         }
     )
     reconciliation = any(
         "RECONCILIATION" in item
         or item.startswith(
             (
-                "P12_RECOVERY_",
-                "P12_MANUAL_TAKEOVER_",
-                "P12_ITERATION_RECOVERY_",
-                "P12_ITERATION_RECONCILIATION_",
+                "ADMISSION_RECOVERY_",
+                "ADMISSION_MANUAL_TAKEOVER_",
+                "ADMISSION_ITERATION_RECOVERY_",
+                "ADMISSION_ITERATION_RECONCILIATION_",
             )
         )
         for item in blockers
@@ -595,14 +595,14 @@ def inspect_production_admission(
         "task_id": task_id,
         "workflow": task.get("workflow"),
         "status": (
-            "P12_RECONCILIATION_BLOCKED" if reconciliation else "P12_PRODUCTION_BLOCKED"
+            "ADMISSION_RECONCILIATION_BLOCKED" if reconciliation else "ADMISSION_PRODUCTION_BLOCKED"
         ),
         "audit_mode": "READ_ONLY",
         "components": {
             "baseline_release_gate": baseline,
-            "p9_iteration": iteration,
-            "p10_candidate_governance": candidate,
-            "p11_recovery": recovery,
+            "iteration": iteration,
+            "candidate_governance": candidate,
+            "recovery": recovery,
         },
         "blockers": sorted(blockers),
         "production_authorized": False,

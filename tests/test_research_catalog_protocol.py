@@ -1,4 +1,4 @@
-"""P4.17 research catalog validation: no live BRAIN or model calls."""
+"""research catalog validation: no live BRAIN or model calls."""
 import unittest
 
 from alpha_research.integrations.brain.catalog_contract import RESEARCH_CATALOG_READS

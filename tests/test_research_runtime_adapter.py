@@ -1,4 +1,4 @@
-"""P4.18 offline-only research runtime ports and recovery safety.
+"""offline-only research runtime ports and recovery safety.
 
 These tests use genuine Super/Optimization preparation entrypoints with
 strictly scripted transports. They never instantiate the platform driver or
@@ -129,7 +129,7 @@ class OfflineResearchRuntimeAdapterTests(unittest.TestCase):
         with self.adapter() as runtime:
             self.assertEqual(self.gateway.calls, [])
             with patch(
-                "alpha_research.integrations.brain.driver.research_catalog_frame_allowed",
+                "alpha_research.integrations.brain.catalog_contract.research_catalog_frame_allowed",
                 return_value=False,
             ) as driver_guard:
                 with self.assertRaisesRegex(

@@ -8,8 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /opt/alpha-research
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml setup.py MANIFEST.in README.md AGENTS.md ./
+COPY design/RESEARCH_SCOPE.md ./design/RESEARCH_SCOPE.md
 COPY alpha_research ./alpha_research
+COPY workbench ./workbench
 
 RUN python -m pip install --no-compile . \
     && mkdir -p /run/alpha-research /var/lib/alpha-research \

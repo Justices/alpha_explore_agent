@@ -1,4 +1,4 @@
-"""P4.17 model request *preflight*, with no paid-provider dispatch.
+"""model request *preflight*, with no paid-provider dispatch.
 
 The signed worst-case envelope is checked AGAIN for each proposed model
 attempt using strict integer arithmetic. This cannot establish token counts

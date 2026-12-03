@@ -1,5 +1,5 @@
 from alpha_research.simulation.repository import IntentRepository
-"""P4.7 crash-conservative Simulation attempt staging (NO dispatch grant).
+"""crash-conservative Simulation attempt staging (NO dispatch grant).
 
 An externally signed scoped receipt can be verified and its identity staged
 once. A canonical one-use authorization index is written FIRST, followed by

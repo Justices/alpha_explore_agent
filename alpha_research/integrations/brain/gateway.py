@@ -112,17 +112,17 @@ class Gateway:
             raise GatewayError("Gateway execution modes require explicit booleans")
         self.environ = dict(os.environ if environ is None else environ)
         self._custom_driver = driver_path is not None
-        self.driver_path = driver_path or (Path(__file__).with_name("driver.py"))
+        self.driver_path = driver_path or (Path(__file__).resolve().parents[2] / "application" / "brain_driver.py")
         self.alpha_lookup = alpha_lookup
         self._audit_evidence = {}
         self._credentials = credentials
         self.read_only = read_only
-        # New orchestration integration MUST use this boundary. Existing
-        # legacy Gateway callers remain independent of the control plane.
+        # Controlled orchestration uses this explicit admission boundary.
+        # Ordinary research follows its own full task admission.
         # No trusted live admission consumer exists yet: guarded mutating
         # commands are always refused, even if a caller fabricates params.
         self.orchestration_guarded = orchestration_guarded
-        # Exact research-only profile is separate from legacy Gateway and
+        # Exact research-only profile is separate from ordinary research and
         # the narrow read_only probe. It is NOT a grant or live enablement.
         self.research_catalog_scope = research_catalog_scope
         self.research_catalog_source_alpha_id = research_catalog_source_alpha_id

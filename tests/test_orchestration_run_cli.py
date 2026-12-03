@@ -1,4 +1,4 @@
-"""CLI P2 prepared task: synthetic-only state machine and immutable identity."""
+"""CLI prepared task: synthetic-only state machine and immutable identity."""
 import io
 import json
 import tempfile

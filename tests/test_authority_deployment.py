@@ -1,4 +1,4 @@
-"""P7 offline-only authority deployment contract.
+"""offline-only authority deployment contract.
 
 No Docker daemon, live Provider, BRAIN login or Simulation is touched.
 """
@@ -21,7 +21,7 @@ from alpha_research.orchestration.authority.server import main
 from alpha_research.orchestration.authority.application import ResearchAuthorityApplication
 
 
-class P7AuthorityDeploymentTests(unittest.TestCase):
+class AuthorityDeploymentTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

@@ -4,7 +4,7 @@ from threading import Event
 from time import monotonic
 import json
 
-from alpha_research.orchestration.tasks.contracts import ProcessEvidence
+from alpha_research.domain.tasks import ProcessEvidence
 from alpha_research.state.launch_lifecycle import lifecycle_paths, read_receipt
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 

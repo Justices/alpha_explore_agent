@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from alpha_research.state.paths import expand_path
+from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.knowledge.rules import RuleCatalog
 from alpha_research.knowledge.retrieval import EvidenceRetriever
 from alpha_research.knowledge.notes import NoteRepository
@@ -20,7 +21,7 @@ class KnowledgeComposition:
         runs_root = Path(runs_root).resolve()
         cfg = (config or {}).get("knowledge", {})
         knowledge_root = state_root / "knowledge"
-        project_root = Path(__file__).resolve().parents[2]
+        project = ProjectLayout.discover()
 
         def configured_path(key):
             value = cfg.get(key)
@@ -31,8 +32,8 @@ class KnowledgeComposition:
 
         self.journal = KnowledgeJournal(knowledge_root)
         self.rules = RuleCatalog(
-            canonical_path=project_root / "AGENTS.md",
-            scope_path=project_root / "design" / "RESEARCH_SCOPE.md",
+            canonical_path=project.rules,
+            scope_path=project.scope,
             advisory_path=configured_path("construction_advisory_path"),
         )
         self.notes = NoteRepository(

@@ -228,7 +228,7 @@ class DomainMockRecorder:
     def invoke(self, request):
         task, context = request.task, request.context
         self._call_sequence += 1
-        # Only the explicit P4.18 isolated runtime records this scripted
+        # Only the explicit isolated runtime records this scripted
         # attempt. Its write-ahead entry is durable before the model fake
         # returns. Existing domain mocks remain independent.
         from alpha_research.orchestration.execution.context import (

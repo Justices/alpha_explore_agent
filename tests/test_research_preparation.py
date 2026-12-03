@@ -1,4 +1,4 @@
-"""P4.15: single-command offline Agent planning with a non-executable journal."""
+"""single-command offline Agent planning with a non-executable journal."""
 
 import io
 import json

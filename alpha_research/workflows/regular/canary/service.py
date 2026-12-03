@@ -1,7 +1,6 @@
 """Regular Alpha Canary execution service and immutable evidence contracts.
 
-This is an explicitly authorized legacy-domain integration test, NOT a P7
-production-orchestrator grant. No model invocation, auto retry, tag PATCH or
+This is an explicitly authorized legacy-domain integration test, NOT a production-orchestrator grant. No model invocation, auto retry, tag PATCH or
 Alpha submission. An ambiguous POST outcome is never automatically replayed.
 """
 

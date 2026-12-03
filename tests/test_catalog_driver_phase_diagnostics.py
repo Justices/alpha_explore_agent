@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from alpha_research.integrations.brain import driver
+from alpha_research.application import brain_driver as driver
 from alpha_research.integrations.brain.catalog_error_codes import (
     safe_catalog_error_source,
 )
@@ -60,7 +60,7 @@ class DriverBoundaryDiagnostics(unittest.TestCase):
         self.assertEqual(failure["error_phase"], "PLATFORM_DISPATCH")
         self.assertNotIn("error_stage", failure)
         self.assertEqual(failure["error_source"]["module"],
-                         "alpha_research.integrations.brain.driver")
+                         "alpha_research.application.brain_driver")
         self.assertEqual(failure["error_source"]["function"], "main")
 
     def test_response_serialization_failure_is_classified(self):

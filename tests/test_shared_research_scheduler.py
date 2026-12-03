@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import Mock, patch
 
-from alpha_research.orchestration.tasks.capacity import (
+from alpha_research.state.capacity import (
     SlotAllocator,
     SlotAdmissionError,
     can_allocate,

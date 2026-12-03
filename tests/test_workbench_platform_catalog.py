@@ -194,7 +194,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.snapshots.clear()
         self.service.catalog_maintenance.pull.reset_mock()
         result = self.catalog.datasets("USA", 1, "TOP3000")
-        self.assertEqual(result["cache_status"], "legacy_cache")
+        self.assertEqual(result["cache_status"], "choice_cache")
         self.assertEqual([row["id"] for row in result["datasets"]], ["a"])
         self.assertFalse(result["complete"])
         self.service.catalog_maintenance.pull.assert_not_called()

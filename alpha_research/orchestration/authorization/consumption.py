@@ -1,4 +1,4 @@
-"""P4.19 externally signed one-shot research grant consumer ACK contract.
+"""externally signed one-shot research grant consumer ACK contract.
 
 A signed acknowledgement is a *read-only* artifact and cannot prove that
 this local trust policy was provisioned independently, that the remote

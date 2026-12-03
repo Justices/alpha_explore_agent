@@ -287,7 +287,7 @@ class TestConfigurableAgents(unittest.TestCase):
         with self.assertRaises(AgentConfigError):
             build_model_runtime(cfg)
 
-    def test_reject_agy_tools_in_p0(self):
+    def test_reject_agy_tools_in_local_preflight(self):
         cfg = config()
         cfg["backends"]["agy_mock"] = {
             "provider": "antigravity_sdk",

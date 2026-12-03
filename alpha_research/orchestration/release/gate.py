@@ -1,4 +1,4 @@
-"""P4.8 integrated, READ-ONLY production release gate.
+"""integrated, READ-ONLY production release gate.
 
 A negative-only release report is useful for recognizing exactly what is
 missing; it is not consent and it never produces a live dispatch token.
@@ -32,9 +32,9 @@ _BLOCKERS = (
 def inspect_production_release_gate(orchestrator, task_id, model_config,
                                     governance_policy, *, config_source,
                                     platform_read_evidence_id=None,
-                                    p7_billing_report=None,
-                                    p7_brain_report=None,
-                                    p7_canary_report=None):
+                                    billing_report=None,
+                                    brain_report=None,
+                                    canary_report=None):
     """Assemble verified negative evidence; no write or network side effects."""
     task = orchestrator.load(task_id)
     baseline = audit_execution_admission(
@@ -56,19 +56,19 @@ def inspect_production_release_gate(orchestrator, task_id, model_config,
             orchestrator, task_id, governance_policy)
         recovery = inspect_simulation_recovery_evidence(
             orchestrator, task_id, governance_policy)
-        reports["research_p4_canary"] = inspect_research_release_gate(
+        reports["research_preparation"] = inspect_research_release_gate(
             orchestrator, task_id)
-        reports["research_p5_canary"] = inspect_canary_release_gate(
+        reports["research_canary"] = inspect_canary_release_gate(
             orchestrator, task_id)
-        reports["research_p6_readiness"] = inspect_readiness_release(
+        reports["research_readiness"] = inspect_readiness_release(
             orchestrator, task_id)
-        reports["research_p7_acceptance"] = inspect_research_release(
+        reports["research_acceptance"] = inspect_research_release(
             orchestrator, task_id,
-            billing_report=p7_billing_report,
-            brain_report=p7_brain_report,
-            canary_report=p7_canary_report)
-        blockers.extend(reports["research_p6_readiness"]["blockers"])
-        blockers.extend(reports["research_p7_acceptance"]["blockers"])
+            billing_report=billing_report,
+            brain_report=brain_report,
+            canary_report=canary_report)
+        blockers.extend(reports["research_readiness"]["blockers"])
+        blockers.extend(reports["research_acceptance"]["blockers"])
         reports["simulation_dispatch"] = dispatch
         reports["simulation_recovery"] = recovery
         blockers.extend(dispatch["blockers"])

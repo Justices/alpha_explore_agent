@@ -76,7 +76,9 @@ inject superseded constraints from them. The user's current request takes preced
 ## State, credentials, and portability
 
 - Store BRAIN Dataset, field, and operator snapshots in the checkout's shared
-  `knowledge` directory. Store other runtime state outside the source tree
+  `knowledge` directory. A packaged installation without a checkout stores these
+  snapshots in the per-user state root's `knowledge` directory and reads the
+  same project rules retained by the package build. Store other runtime state outside the source tree
   under `ALPHA_RESEARCH_HOME`, the legacy `NASTU_QUANT_HOME`, or the platform-specific
   per-user default. Keep case-scoped evidence and receipts for recovery.
 - Use the shared BRAIN Runtime for managed parallel research. Reserve the full

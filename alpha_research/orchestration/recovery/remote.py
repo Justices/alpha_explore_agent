@@ -1,4 +1,4 @@
-"""P4.28: offline verification of signed remote model-operation readback.
+"""offline verification of signed remote model-operation readback.
 
 Unknown, missing or inconsistent remote outcomes must never be retried
 automatically. No SDK, BRAIN session or recovery network call is created.

@@ -1,10 +1,10 @@
-# P7 isolated authority image: never copy local credentials, evidence or state.
+# Isolated authority image: never copy local credentials, evidence or state.
 .git/
 .github/
 tests/
 docs/
-design/
-workbench/
+design/*
+!design/RESEARCH_SCOPE.md
 knowledge/
 artifacts/
 *.log
@@ -23,8 +23,8 @@ artifacts/
 **/.env.*
 .env
 .env.*
-deploy/p7/private/
-deploy/p7/state/
+deploy/authority/private/
+deploy/authority/state/
 **/__pycache__/
 **/*.pyc
 **/*.pyo

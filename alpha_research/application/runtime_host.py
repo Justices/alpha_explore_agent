@@ -6,6 +6,8 @@ from threading import Event
 
 from alpha_research.application.task_composition import build_task_application
 from alpha_research.application.task_control import TaskControlEndpoint
+from alpha_research.application.task_admission import TaskConnectionAdmission
+from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.integrations.brain.service import running_service
 
 
@@ -37,7 +39,10 @@ class ResearchServiceHost:
             raise RuntimeError("research service host cannot be reopened")
         try:
             if self.transport is None:
-                context = running_service(self.root, credentials=self.credentials)
+                context = running_service(
+                    self.root, credentials=self.credentials,
+                    task_admission=TaskConnectionAdmission(TaskRepository(self.root)),
+                )
                 self.transport = context.__enter__()
                 self._context = context
             self.credentials = None

@@ -1,4 +1,4 @@
-"""P5.3 real OpenAI Python SDK protocol test with a forced in-process mock.
+"""real OpenAI Python SDK protocol test with a forced in-process mock.
 
 This deliberately executes the actual installed openai.ChatCompletions SDK path,
 but sdk_http.MockTransport is constructed *inside* this function, no credentials

@@ -1,4 +1,4 @@
-"""P4.7.3 durable pre-dispatch escrow. Strictly NON-EXECUTABLE.
+"""durable pre-dispatch escrow. Strictly NON-EXECUTABLE.
 
 The escrow snapshots a verified, immutable Simulation Intent, staged scope,
 operator consent AUDIT reservation, task budget and ModelCallLedger BEFORE

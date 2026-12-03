@@ -1,4 +1,4 @@
-"""P5.2 evidence-bound driver ingress contract, no live BRAIN admission.
+"""evidence-bound driver ingress contract, no live BRAIN admission.
 
 The driver must revalidate the Task-specific operator grant, independent
 ledger ACK/readback and signed driver-session observation *before* even

@@ -1,4 +1,4 @@
-"""P4.4 isolated read-only BRAIN contract: NO external connection."""
+"""isolated read-only BRAIN contract: NO external connection."""
 
 from tests.runtime_fixture import query_resources
 import io
@@ -247,7 +247,7 @@ class ReadonlyBrainProbeTests(unittest.TestCase):
                 record_platform_read_evidence(td, probe)
 
     def test_driver_read_only_rejects_raw_simulation_json(self):
-        from alpha_research.integrations.brain import driver
+        from alpha_research.application import brain_driver as driver
         stdin = io.StringIO(
             '{"cmd":"simulate_batch","variants":[{"expression":"rank(x)"}]}\n'
             '{"cmd":"shutdown"}\n')

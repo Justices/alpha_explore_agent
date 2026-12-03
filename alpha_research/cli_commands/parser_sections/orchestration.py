@@ -195,11 +195,11 @@ def register_orchestration_commands(sub, path_argument):
         "orchestration-release-gate",
         help="integrated read-only production release checklist; NEVER authorize")
     release_gate.add_argument("task_id")
-    p12_audit = sub.add_parser(
+    production_audit = sub.add_parser(
         "orchestration-production-admission-audit",
-        help="final read-only P9-P12 production admission audit; NEVER authorize or dispatch")
-    p12_audit.add_argument("task_id")
-    p12_audit.add_argument("--platform-read-evidence-id")
+        help="final read-only production admission audit; NEVER authorize or dispatch")
+    production_audit.add_argument("task_id")
+    production_audit.add_argument("--platform-read-evidence-id")
     release_gate.add_argument(
         "--platform-read-evidence-id",
         help="local BRAIN read-only observation ID; NEVER production authority")
@@ -219,7 +219,7 @@ def register_orchestration_commands(sub, path_argument):
     orchestration_status.add_argument("task_id")
     pilot = sub.add_parser(
         "orchestration-local-pilot-regular",
-        help="explicitly approved single-batch real Regular pilot; NOT P7 production release")
+        help="explicitly approved single-batch real Regular pilot; NOT production release")
     pilot.add_argument("task_id", help="existing fresh prepared Regular Task ID")
     pilot.add_argument("--allow-model-call", action="store_true",
                        help="approve real metered Lead/Executor model calls within configured policy")

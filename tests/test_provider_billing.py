@@ -1,11 +1,11 @@
-"""P7.2 billing contract tests: offline only; no provider/BRAIN calls."""
+"""billing contract tests: offline only; no provider/BRAIN calls."""
 import unittest
 
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.governance.billing import inspect_provider_invoice_batch
 
 
-class P7BillingTests(unittest.TestCase):
+class BillingTests(unittest.TestCase):
     def setUp(self):
         self.kwargs = {
             "task_id": "task-1", "provider_hostname": "api.deepseek.com",
@@ -32,7 +32,7 @@ class P7BillingTests(unittest.TestCase):
 
     def test_exact_batch_remains_untrusted(self):
         result = self.run_audit()
-        self.assertEqual(result["status"], "P7_INVOICE_MATCHED_UNTRUSTED_INPUT")
+        self.assertEqual(result["status"], "RELEASE_INVOICE_MATCHED_UNTRUSTED_INPUT")
         self.assertEqual(result["operation_count"], 2)
         self.assertEqual(result["estimated_total_usd_micros"], 400)
         self.assertFalse(result["provider_invoice_independently_verified"])
@@ -44,7 +44,7 @@ class P7BillingTests(unittest.TestCase):
         rows = [dict(x) for x in self.kwargs["invoice_rows"]]
         rows[0]["billed_usd_micros"] = 2000
         result = self.run_audit(invoice_rows=rows)
-        self.assertEqual(result["status"], "P7_RECONCILIATION_REQUIRED")
+        self.assertEqual(result["status"], "RELEASE_RECONCILIATION_REQUIRED")
         self.assertTrue(result["findings"][0]["reservation_breached"])
 
     def test_unknown_duplicate_missing_rows_fail_closed(self):

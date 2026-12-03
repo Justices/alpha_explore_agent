@@ -1,4 +1,4 @@
-"""P4.10 bind a local BRAIN read-only observation to an exact Task scope.
+"""bind a local BRAIN read-only observation to an exact Task scope.
 
 This is a negative-only proof-of-observation report. No self-provided local
 checksum can attest the BRAIN account, issuer, remote operation or authority.

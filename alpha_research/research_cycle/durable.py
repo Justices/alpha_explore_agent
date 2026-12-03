@@ -132,7 +132,7 @@ class _JournaledSimulationGateway:
 
 
 class DurableOfflineResearchRunner:
-    """Exactly-one-writer, persisted multi-round P1 mock workflow.
+    """Exactly-one-writer, persisted multi-round mock workflow.
 
     This does not prove exactly-once calls to a live BRAIN API. The only
     permitted simulator is the concrete OfflineSimulationGateway fixture.
@@ -152,7 +152,7 @@ class DurableOfflineResearchRunner:
     ):
         if type(gateway) is not OfflineSimulationGateway:
             raise ResearchContractError(
-                "durable P1 only accepts the concrete offline fixture gateway"
+                "durable only accepts the concrete offline fixture gateway"
             )
         for name, value, bound in (
             ("max_rounds", max_rounds, 10),

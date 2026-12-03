@@ -1,0 +1,4 @@
+include AGENTS.md
+include design/RESEARCH_SCOPE.md
+include setup.py
+include workbench/AlphaResearchWorkbench.html

@@ -9,6 +9,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from alpha_research.state.project_layout import ProjectLayout
 
 try:
     TZ = ZoneInfo("Asia/Shanghai")
@@ -41,7 +42,7 @@ def default_state_root() -> Path:
 
 
 STATE_ROOT = default_state_root()
-CATALOG_SNAPSHOT_ROOT = Path(__file__).resolve().parents[2] / "knowledge"
+CATALOG_SNAPSHOT_ROOT = ProjectLayout.discover().catalog_root(STATE_ROOT)
 
 PRODUCT_TYPES = {
     "probe_report", "prereg", "verdicts",

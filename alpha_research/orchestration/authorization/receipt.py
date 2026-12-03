@@ -1,4 +1,4 @@
-"""P3 execution authorization receipt contract (verification only).
+"""execution authorization receipt contract (verification only).
 
 A separate trusted issuer is NOT supplied by this application. This module
 does not sign receipts, persist grants, create sessions, or authorize calls.

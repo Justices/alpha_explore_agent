@@ -6,7 +6,7 @@ import subprocess
 
 from alpha_research.integrations.process.transport import agent_command, agent_env
 from alpha_research.integrations.process.monitor import AttachedExecutionMonitor
-from alpha_research.orchestration.tasks.contracts import ProcessEvidence
+from alpha_research.domain.tasks import ProcessEvidence
 from alpha_research.progress import PROGRESS_ENV, progress_destination
 from alpha_research.state.launch_lifecycle import (
     LAUNCH_ID_ENV,

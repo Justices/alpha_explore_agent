@@ -1,4 +1,4 @@
-"""P7.3: Task-bound, signed-session BRAIN Catalog read admission and readback.
+"""Task-bound, signed-session BRAIN Catalog read admission and readback.
 
 This is a pure offline admission audit, not BRAIN login or network dispatch.
 A signed driver observation is *not* independent platform authentication.
@@ -23,12 +23,12 @@ def inspect_brain_read_session(orchestrator, task_id, receipt, ack,
     """Verify signed session binding and every exact read-only request.
 
     Session evidence, Task, Grant ACK, selected scope and Optimization source
-    are cross-validated by the P4.26 verifier. The P5 local Stop can veto the
+    are cross-validated by the verifier. The local Stop can veto the
     request. Even a clean result remains an *offline* frame audit.
     """
     if (not isinstance(frames, list) or not 1 <= len(frames) <= _MAX_FRAMES
             or any(not isinstance(frame, dict) for frame in frames)):
-        raise ResearchControlError("P7 BRAIN requires bounded read-frame batch")
+        raise ResearchControlError("BRAIN requires bounded read-frame batch")
     session = inspect_driver_session_evidence(
         orchestrator, task_id, receipt, ack, signed_session, session_trust,
         now=now)
@@ -39,20 +39,20 @@ def inspect_brain_read_session(orchestrator, task_id, receipt, ack,
             or session.get("brain_read_authorized") is not False
             or session.get("platform_session_independently_verified") is not False
             or session.get("driver_started") is not False):
-        raise ResearchControlError("P7 BRAIN signed-session trust contract drift")
+        raise ResearchControlError("BRAIN signed-session trust contract drift")
     digests, valid = [], True
     for frame in frames:
         try:
             size = len(canonical_json_bytes(frame))
         except (ValueError, TypeError, OverflowError, RecursionError) as exc:
-            raise ResearchControlError("P7 BRAIN read frame cannot be encoded") from exc
+            raise ResearchControlError("BRAIN read frame cannot be encoded") from exc
         if size > _MAX_FRAME_BYTES:
-            raise ResearchControlError("P7 BRAIN read frame too large")
+            raise ResearchControlError("BRAIN read frame too large")
         if not driver_read_frame_allowed(frame, session):
             valid = False
         digests.append(fingerprint_json(frame))
     if len(set(digests)) != len(digests):
-        raise ResearchControlError("P7 BRAIN repeated read frame in one batch")
+        raise ResearchControlError("BRAIN repeated read frame in one batch")
     monitor_state = "NOT_SUPPLIED"
     if authority_monitor is not None:
         _check_monitor(authority_monitor)
@@ -91,7 +91,7 @@ def inspect_brain_readback_observation(session_report, *, frame_index,
     BRAIN cookies, credentials or a false live-session success claim.
     """
     if (not isinstance(session_report, dict)
-            or session_report.get("status") != "P7_BRAIN_READ_FRAME_AUDITED_NO_LIVE"
+            or session_report.get("status") != "RELEASE_BRAIN_READ_FRAME_AUDITED_NO_LIVE"
             or session_report.get("permission_to_dispatch") is not False
             or session_report.get("platform_session_independently_authenticated") is not False
             or session_report.get("read_only_frames_valid") is not True
@@ -113,11 +113,11 @@ def inspect_brain_readback_observation(session_report, *, frame_index,
                    for digest in session_report["frame_digests"])
             or type(frame_index) is not int
             or not 0 <= frame_index < len(session_report["frame_digests"])):
-        raise ResearchControlError("P7 BRAIN readback requires audited frame")
+        raise ResearchControlError("BRAIN readback requires audited frame")
     required = {"task_id", "frame_sha256", "scope", "http_status",
                 "record_count", "payload_sha256"}
     if not isinstance(observed_response, dict) or set(observed_response) != required:
-        raise ResearchControlError("P7 BRAIN response envelope invalid")
+        raise ResearchControlError("BRAIN response envelope invalid")
     digest = observed_response["payload_sha256"]
     try:
         same_scope = (isinstance(observed_response["scope"], dict)
@@ -133,11 +133,11 @@ def inspect_brain_readback_observation(session_report, *, frame_index,
             or type(observed_response["record_count"]) is not int
             or not 0 <= observed_response["record_count"] <= 10000
             or not isinstance(digest, str) or _HEX64.fullmatch(digest) is None):
-        raise ResearchControlError("P7 BRAIN response/task/scope/frame mismatch")
+        raise ResearchControlError("BRAIN response/task/scope/frame mismatch")
     return {
         "schema_version": 1,
         "task_id": session_report["task_id"],
-        "status": "P7_BRAIN_CALLER_REPORTED_READBACK_UNATTESTED",
+        "status": "RELEASE_BRAIN_CALLER_REPORTED_READBACK_UNATTESTED",
         "frame_sha256": session_report["frame_digests"][frame_index],
         "payload_sha256": digest,
         "record_count": observed_response["record_count"],

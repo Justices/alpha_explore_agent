@@ -1,7 +1,7 @@
 """Actual ControlTaskService->real domain dispatcher bridge with zero network I/O.
 
 The platform/LLM are scripted only at the boundary. No live tokens are read.
-These tests do not claim P7 production-release authorization.
+These tests do not claim production-release authorization.
 """
 import json
 import tempfile

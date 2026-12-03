@@ -1,4 +1,4 @@
-"""P3 isolation guard contracts: designed for later CI execution.
+"""isolation guard contracts: designed for later CI execution.
 
 No provider, BRAIN Gateway, Simulation or model invocation is performed.
 """

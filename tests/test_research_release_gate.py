@@ -1,4 +1,4 @@
-"""P4.8 release gate must remain negative and entirely read-only."""
+"""release gate must remain negative and entirely read-only."""
 import json
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -59,7 +59,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(x) for x in self.root.rglob("*")),
                          "release inspection must not write even a lock",)
 
-    def test_p4_12_unstaged_fresh_super_is_preparation_not_reconciliation(self):
+    def test_unstaged_fresh_super_is_preparation_not_reconciliation(self):
         before = sorted(str(x) for x in self.root.rglob("*"))
         with (patch("alpha_research.integrations.brain.gateway.Gateway",
                     side_effect=AssertionError("recovery inspection cannot contact BRAIN"),),
@@ -79,7 +79,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertFalse(recovery["automatic_retry_allowed"])
         self.assertEqual(before, sorted(str(x) for x in self.root.rglob("*")))
 
-    def test_p4_12_unexpected_intent_requires_reconciliation_not_preparation(self):
+    def test_unexpected_intent_requires_reconciliation_not_preparation(self):
         path = (self.root / "state" / "research_v1_1" /
                 "simulation_attempt_admission" / "intents" /
                 (self.super["task_id"] + ".intent.json"))
@@ -125,7 +125,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
             "alpha_submission_invoked": False,
         }
 
-    def test_p4_10_local_read_scope_is_reported_but_not_authority(self):
+    def test_local_read_scope_is_reported_but_not_authority(self):
         record = record_platform_read_evidence(
             self.root, self._local_probe())
         before = sorted(str(p) for p in self.root.rglob("*"))
@@ -153,7 +153,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")),
                          "binding audit must never mutate files or create locks",)
 
-    def test_p4_10_mismatched_or_bad_read_record_fails_closed(self):
+    def test_mismatched_or_bad_read_record_fails_closed(self):
         mismatch = record_platform_read_evidence(
             self.root, self._local_probe(region="CHN"))
         wrong_scope = inspect_platform_read_scope_binding(
@@ -176,7 +176,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
         self.assertEqual(result["status"], "TASK_SCOPE_NOT_EXACT")
         self.assertFalse(result["brain_simulation_authorized"])
 
-    def test_p4_10_expired_local_observation_is_not_live_proof(self):
+    def test_expired_local_observation_is_not_live_proof(self):
         evidence = record_platform_read_evidence(
             self.root, self._local_probe())
         # The local record can be complete but too old for a current audit.
@@ -191,7 +191,7 @@ class ReleaseGateOfflineTests(unittest.TestCase):
             now=now - timedelta(minutes=1),)
         self.assertEqual(future["status"], "LOCAL_EVIDENCE_STALE_OR_INVALID_TIME")
 
-    def test_p4_10_tamper_detected_across_scope_binding_and_release(self):
+    def test_tamper_detected_across_scope_binding_and_release(self):
         evidence = record_platform_read_evidence(
             self.root, self._local_probe())
         path = (self.root / "state" / "research_v1_1" /

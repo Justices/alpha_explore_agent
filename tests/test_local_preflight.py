@@ -1,4 +1,4 @@
-"""P0 local-only readiness and model-free platform planning contracts.
+"""local-only readiness and model-free platform planning contracts.
 
 No fixtures here open model, CLI agent, BRAIN or external HTTP connections.
 """
@@ -19,7 +19,7 @@ from alpha_research.application.task_configuration import (
 )
 
 
-class P0PreflightTests(unittest.TestCase):
+class PreflightTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

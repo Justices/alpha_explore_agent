@@ -1,4 +1,4 @@
-"""P4.17 exact research-only BRAIN Catalog read protocol.
+"""exact research-only BRAIN Catalog read protocol.
 
 This is a request validator, NOT a live Gateway. The current platform
 Gateway/driver keep their existing stricter wire admission until separately
@@ -115,3 +115,14 @@ def inspect_catalog_read_contract(orchestrator, task_id):
         "alpha_submission_authorized": False,
         "brain_invoked": False, "provider_invoked": False,
     }
+
+
+def research_catalog_frame_allowed(request, scope, *, source_alpha_id=None):
+    """Driver-side exact research read frame guard; never issues authority."""
+    if not isinstance(request, dict) or "cmd" not in request:
+        return False
+    return research_catalog_request_allowed(
+        request["cmd"],
+        {k: v for k, v in request.items() if k != "cmd"},
+        scope, source_alpha_id=source_alpha_id,
+    )

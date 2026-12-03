@@ -844,7 +844,7 @@ function catalogReady(mode,ready,message){
  if(preflight)preflight.disabled=blocked;
 }
 function catalogSourceLabel(source){
- const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"本次从 BRAIN 获取",mixed:"部分目录来自缓存",missing:"缺少有效本地目录",legacy_cache:"旧版工作台缓存 · 尚缺研究快照"};
+ const labels={file_cache:"本地文件缓存 · 7 天有效",research_snapshot:"复用已有研究目录快照",brain_api:"本次从 BRAIN 获取",mixed:"部分目录来自缓存",missing:"缺少有效本地目录",choice_cache:"工作台选项缓存 · 尚缺研究快照"};
  return labels[source]||"缓存来源待确认";
 }
 function selectedDatasets(form){

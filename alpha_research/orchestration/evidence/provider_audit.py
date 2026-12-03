@@ -44,13 +44,13 @@ def inspect_provider_plan(orchestrator, task_id, model_config,
     backend = binding.backend
     raw_url = backend.get("base_url")
     if not isinstance(raw_url, str):
-        raise ResearchControlError("P6 registered backend HTTPS URL missing")
+        raise ResearchControlError("registered backend HTTPS URL missing")
     try:
         parsed = urlsplit(raw_url)
         endpoint = _PROVIDER_ENDPOINTS.get(parsed.hostname)
         port = parsed.port
     except ValueError as exc:
-        raise ResearchControlError("P6 provider HTTPS endpoint invalid") from exc
+        raise ResearchControlError("provider HTTPS endpoint invalid") from exc
     if (parsed.scheme != "https" or endpoint is None
             or port not in (None, 443)
             or parsed.username is not None or parsed.password is not None
@@ -60,11 +60,11 @@ def inspect_provider_plan(orchestrator, task_id, model_config,
             or backend.get("kind") != "llm_api"
             or backend.get("model") != sdk["fixed_sdk_options"]["model"]
             or backend.get("api_key_env") != endpoint["key"]):
-        raise ResearchControlError("P6 provider is not a pinned registered HTTPS backend")
+        raise ResearchControlError("provider is not a pinned registered HTTPS backend")
     return {
         "schema_version": 1,
         "task_id": task_id,
-        "status": "P6_PROVIDER_REQUEST_CONTRACT_AUDITED_NO_LIVE",
+        "status": "READINESS_PROVIDER_REQUEST_CONTRACT_AUDITED_NO_LIVE",
         "task_name": task_name,
         "backend_name": binding.backend_name,
         "model": sdk["fixed_sdk_options"]["model"],
@@ -88,7 +88,7 @@ def inspect_provider_metering(provider_plan, sdk_plan, usage, receipt,
     """Integer-precise estimate; supplier-reported usage != verified invoice."""
     if (not isinstance(provider_plan, dict)
             or provider_plan.get("status")
-               != "P6_PROVIDER_REQUEST_CONTRACT_AUDITED_NO_LIVE"
+               != "READINESS_PROVIDER_REQUEST_CONTRACT_AUDITED_NO_LIVE"
             or provider_plan.get("permission_to_dispatch") is not False
             or provider_plan.get("task_id") != sdk_plan.get("task_id")
             or provider_plan.get("receipt_sha256") != fingerprint_json(receipt)
@@ -99,7 +99,7 @@ def inspect_provider_metering(provider_plan, sdk_plan, usage, receipt,
             or (billed_usd_micros is not None
                 and (type(billed_usd_micros) is not int
                      or billed_usd_micros < 0))):
-        raise ResearchControlError("P6 metering contract drift")
+        raise ResearchControlError("metering contract drift")
     audit = inspect_research_sdk_usage(sdk_plan, usage)
     upper = provider_plan["worst_case_usd_micros"]
     result = {
@@ -115,13 +115,13 @@ def inspect_provider_metering(provider_plan, sdk_plan, usage, receipt,
         "permission_to_dispatch": False,
     }
     if audit["status"] != "PROVIDER_REPORTED_USAGE_WITHIN_DECLARED_CAPS_AUDIT_ONLY":
-        return {**result, "status": "P6_RECONCILIATION_REQUIRED_TOKEN_OR_USAGE"}
+        return {**result, "status": "READINESS_RECONCILIATION_REQUIRED_TOKEN_OR_USAGE"}
     claims = receipt.get("claims")
     if (not isinstance(claims, dict)
             or any(type(claims.get(k)) is not int or claims[k] < 0
                    for k in ("input_rate_micros_per_million",
                              "output_rate_micros_per_million"))):
-        raise ResearchControlError("P6 signed price rates missing")
+        raise ResearchControlError("signed price rates missing")
     estimate = ceil_cost_usd_micros(
         input_tokens=usage["prompt_tokens"],
         output_tokens=usage["completion_tokens"],
@@ -130,12 +130,12 @@ def inspect_provider_metering(provider_plan, sdk_plan, usage, receipt,
         output_rate_micros_per_million=claims[
             "output_rate_micros_per_million"])
     variance = None if billed_usd_micros is None else billed_usd_micros - estimate
-    status = "P6_REPORTED_USAGE_ESTIMATE_ONLY"
+    status = "READINESS_REPORTED_USAGE_ESTIMATE_ONLY"
     if estimate > upper:
-        status = "P6_RECONCILIATION_REQUIRED_RESERVATION_BREACH"
+        status = "READINESS_RECONCILIATION_REQUIRED_RESERVATION_BREACH"
     elif billed_usd_micros is not None and (
             variance != 0 or billed_usd_micros > upper):
-        status = "P6_RECONCILIATION_REQUIRED_INVOICE_VARIANCE"
+        status = "READINESS_RECONCILIATION_REQUIRED_INVOICE_VARIANCE"
     return {
         **result,
         "status": status,
@@ -158,10 +158,10 @@ def inspect_signed_provider_readback(task_id, receipt, ack, attempt_id,
     if (not isinstance(expected_operation_id, str)
             or not expected_operation_id
             or expected_operation_id != claims["provider_operation_id"]):
-        raise ResearchControlError("P6 provider operation ID differs from saved attempt")
+        raise ResearchControlError("provider operation ID differs from saved attempt")
     return {
         "schema_version": 1, "task_id": task_id,
-        "status": "P6_SIGNED_READBACK_AUDITED_BILLING_UNVERIFIED",
+        "status": "READINESS_SIGNED_READBACK_AUDITED_BILLING_UNVERIFIED",
         "remote_verdict": report["status"],
         "evidence_sha256": report["evidence_sha256"],
         "attempt_id": attempt_id,

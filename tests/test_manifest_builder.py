@@ -1,4 +1,4 @@
-"""P4.14: Agent owns manifest construction, CLI does not require a JSON path."""
+"""Agent owns manifest construction, CLI does not require a JSON path."""
 import io
 import json
 import tempfile

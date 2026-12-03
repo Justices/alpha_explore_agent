@@ -1,7 +1,7 @@
-"""P4.19 strict provider request/usage boundary, without a remote SDK call.
+"""strict provider request/usage boundary, without a remote SDK call.
 
 Compiles a fixed OpenAI-compatible Chat Completion request shape for the
-registered research role and reuses the signed P4.17 cost preflight. This
+registered research role and reuses the signed cost preflight. This
 module neither creates an OpenAI client nor reads API credentials. The
 declared input token count, supplied tariff and post-call provider usage
 require independent attestation and cannot authorize a paid operation.

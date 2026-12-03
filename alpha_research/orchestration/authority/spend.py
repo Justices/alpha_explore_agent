@@ -1,4 +1,4 @@
-"""P4.27 isolated reference global model spend ledger, never an SDK dispatcher.
+"""isolated reference global model spend ledger, never an SDK dispatcher.
 
 The service must be deployed and provisioned independently; the research
 application does NOT instantiate it. Atomic reservations are held through

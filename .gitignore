@@ -231,8 +231,8 @@ pyproject.toml
 
 
 # P7 isolated authority: never commit provisioned identities or runtime data.
-/deploy/p7/private/
-/deploy/p7/state/
+/deploy/authority/private/
+/deploy/authority/state/
 *.pem
 *.key
 *.crt

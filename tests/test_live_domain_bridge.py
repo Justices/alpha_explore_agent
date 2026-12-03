@@ -1,7 +1,7 @@
 """Core production wiring test: exact Task -> real dispatcher -> model/Brain boundary.
 
 All external calls are intercepted; these tests do NOT issue BRAIN Simulation,
-model calls or genuine independent grants. The P7 production release is still
+model calls or genuine independent grants. The production release is still
 blocked until an independently trusted authority consumer is integrated.
 """
 import json

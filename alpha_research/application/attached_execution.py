@@ -5,7 +5,7 @@ from threading import Event
 
 from alpha_research.integrations.process.admission_client import TaskAdmissionClient
 from alpha_research.integrations.process.launcher import InProcessLauncher
-from alpha_research.orchestration.tasks.contracts import AdmittedExecution, LaunchSpec
+from alpha_research.domain.tasks import AdmittedExecution, LaunchSpec
 from alpha_research.orchestration.tasks.repository import TaskRepository
 
 

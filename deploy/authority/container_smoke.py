@@ -1,4 +1,4 @@
-"""End-to-end P7 container acceptance with disposable offline-only credentials.
+"""End-to-end container acceptance with disposable offline-only credentials.
 
 Linux Docker host network is required. No Provider/BRAIN credentials or API
 calls, no production deployment, no paid operations. Run only in CI/operator
@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-_IMAGE = "alpha-research-authority:p7-ci"
+_IMAGE = "alpha-research-authority:authority-ci"
 
 
 def _write(path, data):
@@ -41,7 +41,7 @@ def _fixture_pkix(private, client):
     now = datetime.now(timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([
-        x509.NameAttribute(NameOID.COMMON_NAME, "P7 disposable CI CA")
+        x509.NameAttribute(NameOID.COMMON_NAME, "disposable CI CA")
     ])
     ca = (x509.CertificateBuilder()
           .subject_name(name).issuer_name(name)
@@ -103,9 +103,9 @@ def _fixture_pkix(private, client):
         return builder.sign(ca_key, hashes.SHA256()), key
 
     server_cert, server_key = leaf(
-        "p7-server", ExtendedKeyUsageOID.SERVER_AUTH, ip_san=True)
+        "authority-server", ExtendedKeyUsageOID.SERVER_AUTH, ip_san=True)
     client_cert, client_key = leaf(
-        "p7-client", ExtendedKeyUsageOID.CLIENT_AUTH)
+        "authority-client", ExtendedKeyUsageOID.CLIENT_AUTH)
 
     _write(private / "server.crt", server_cert.public_bytes(
         serialization.Encoding.PEM))
@@ -217,7 +217,7 @@ def _check_readiness(name, expected_state):
     if (data.get("ready") is not True
             or data.get("stop_state") != expected_state
             or data.get("permission_to_dispatch") is not False):
-        raise RuntimeError("P7 readiness probe violated isolated contract")
+        raise RuntimeError("readiness probe violated isolated contract")
 
 
 def _await_monitor(client, expected, *, attempts=20):
@@ -229,31 +229,31 @@ def _await_monitor(client, expected, *, attempts=20):
         except (OSError, ssl.SSLError, RuntimeError, ValueError):
             pass  # Read-only monitor is idempotent; never retry Stop.
         time.sleep(0.5)
-    raise RuntimeError("isolated P7 authority never became read-only reachable")
+    raise RuntimeError("isolated authority never became read-only reachable")
 
 
 def main():
     if sys.platform != "linux":
-        raise RuntimeError("P7 Docker host-network smoke is Linux-only")
-    with tempfile.TemporaryDirectory(prefix="alpha-p7-container-") as base:
+        raise RuntimeError("Docker host-network smoke is Linux-only")
+    with tempfile.TemporaryDirectory(prefix="alpha-authority-container-") as base:
         root = Path(base)
         root.chmod(0o755)
         private, state, client = _provision(root)
-        name = f"alpha-research-p7-ci-{os.getpid()}"
+        name = f"alpha-research-authority-ci-{os.getpid()}"
         try:
             _start(name, private, state)
             _await_monitor(client, "ARMED")
             _check_readiness(name, "ARMED")
             stopped = _request(client, "admin-token", "/v1/canary/stop")
             if stopped.get("stop_state") != "STOPPED":
-                raise RuntimeError("P7 admin Stop was not durably latched")
+                raise RuntimeError("admin Stop was not durably latched")
             _await_monitor(client, "STOPPED")
             _check_readiness(name, "STOPPED")
             _docker(["rm", "-f", name])
             _start(name, private, state)
             _await_monitor(client, "STOPPED")
             _check_readiness(name, "STOPPED")
-            print("P7_OFFLINE_CONTAINER_MTLS_STOP_RESTART_VERIFIED")
+            print("RELEASE_OFFLINE_CONTAINER_MTLS_STOP_RESTART_VERIFIED")
         finally:
             subprocess.run(
                 ["docker", "rm", "-f", name],

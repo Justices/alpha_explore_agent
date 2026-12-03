@@ -1,4 +1,4 @@
-"""P4.15 staged research preparation in a strictly isolated offline mock root.
+"""staged research preparation in a strictly isolated offline mock root.
 
 This coordinator is a *pre-execution* state machine. It exercises the real
 Super/Optimization candidate construction and validation logic with scripted

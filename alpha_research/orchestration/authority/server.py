@@ -1,4 +1,4 @@
-"""P5.1 opt-in LOCAL PILOT launcher for the isolated research authority.
+"""opt-in LOCAL PILOT launcher for the isolated research authority.
 
 This is a standalone operator-run process. It *cannot* serve other hosts,
 does not start BRAIN/LLM, and does not return live execution grants.

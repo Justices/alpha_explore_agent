@@ -1,4 +1,4 @@
-"""P4.13 issuer handoff packets for staged single-Simulation preparation.
+"""issuer handoff packets for staged single-Simulation preparation.
 
 Both builders are read-only and produce NON-EXECUTABLE descriptions of exact
 claims an independent issuer would need to review and sign. They never sign,

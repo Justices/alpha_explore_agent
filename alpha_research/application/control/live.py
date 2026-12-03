@@ -1,7 +1,7 @@
 """Task-bound bridge from the active CLI runtime to the REAL V1.1 workflows.
 
 No new BRAIN or model client is created. The bridge is intentionally NOT
-registered as an unrestricted CLI or P7 release entrypoint: an independently
+registered as an unrestricted CLI or release entrypoint: an independently
 trusted, one-use Simulation authority consumer is required for each Task.
 Fail closed when absent. A caller-supplied bool, signed-file path or local
 audit report is never accepted in place of an external consumer.

@@ -1,4 +1,4 @@
-"""P5.4 durable, non-executable provider operation and recovery observation ledger.
+"""durable, non-executable provider operation and recovery observation ledger.
 
 All incoming provider operation IDs are **untrusted** until a separately
 signed readback matches the specific receipt, ACK, Task and attempt. Even a

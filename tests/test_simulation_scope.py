@@ -1,5 +1,5 @@
 from alpha_research.simulation.repository import IntentRepository
-"""Offline P4.5 Simulation scope and atomic intent regression tests."""
+"""Offline Simulation scope and atomic intent regression tests."""
 import hashlib
 import hmac
 import json

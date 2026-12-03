@@ -31,10 +31,8 @@ from alpha_research.integrations.brain.guarded_protocol import (
     guarded_request_allowed,
 )
 from alpha_research.state.writer_lock import SingleWriterLock
-from alpha_research.orchestration.tasks.repository import TaskRepository
-from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.state.task_workspace import task_stop_flag
-from alpha_research.orchestration.tasks.capacity import SlotAdmissionError
+from alpha_research.state.capacity import SlotAdmissionError
 
 MAX_FRAME = 16 * 1024 * 1024
 
@@ -43,8 +41,9 @@ class RuntimeTransportServer(socketserver.ThreadingTCPServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, account, token):
+    def __init__(self, account, token, *, task_admission=None):
         self.account = account
+        self.task_admission = task_admission
         self.state_root = account.state_root
         self.token = token
         self.connections = BoundedSemaphore(32)
@@ -160,19 +159,12 @@ class ResearchConnection(socketserver.StreamRequestHandler):
             task_id = hello.get("task_id")
             slots = hello.get("slots", 1)
             if task_id is not None:
-                workspace = (
-                    WorkspaceRegistry(self.server.state_root.parent).load(task_id).root
+                if self.server.task_admission is None:
+                    raise ValueError("task admission unavailable")
+                workspace = self.server.task_admission.workspace(
+                    task_id, slots=slots, launch_id=hello.get("launch_id"),
+                    runtime_id=self.server.account.runtime_id,
                 )
-                manifest = TaskRepository(self.server.state_root.parent).load(task_id)
-                if (
-                    manifest.get("task_id") != task_id
-                    or manifest.get("slots") != slots
-                    or manifest.get("runtime_id") != self.server.account.runtime_id
-                    or not isinstance(hello.get("launch_id"), str)
-                    or manifest.get("launch_id") != hello["launch_id"]
-                    or manifest.get("status") not in {"running", "recovering"}
-                ):
-                    raise ValueError("task not admitted")
                 state = workspace / "state"
             else:
                 state = self.server.state_root
@@ -255,7 +247,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
 
 
 @contextmanager
-def running_service(root, *, credentials=None):
+def running_service(root, *, credentials=None, task_admission=None):
     """Own one session and endpoint for the entire workspace lifetime."""
     state = Path(root).resolve() / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -273,7 +265,7 @@ def running_service(root, *, credentials=None):
             token = secrets.token_urlsafe(48)
             account = BrainAccountRuntime(state, client=client)
             account.identity.namespace()
-            with RuntimeTransportServer(account, token) as server:
+            with RuntimeTransportServer(account, token, task_admission=task_admission) as server:
                 temporary = state / ("brain-runtime-" + uuid4().hex + ".tmp")
                 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 try:

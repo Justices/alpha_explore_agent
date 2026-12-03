@@ -1,6 +1,6 @@
-"""P4.5 narrowly scoped, verification-only Simulation admission evidence.
+"""narrowly scoped, verification-only Simulation admission evidence.
 
-Version 2 deliberately differs from P3's general-purpose review receipt.
+Version 2 deliberately differs from 's general-purpose review receipt.
 A valid signature is NOT proof of user consent or permission to POST.
 Neither this module nor its CLI creates a provider/Brain Gateway or an intent.
 The production adapter remains disabled.
@@ -57,7 +57,7 @@ def _validate_plan(task, plan):
     workflow = task["workflow"]
     if workflow not in EXPECTED_PREFIX or workflow == "regular":
         # Regular uses a different campaign batch/Intent contract.
-        raise ResearchControlError("P4.5 Simulation scope supports Super/Optimization only")
+        raise ResearchControlError("Simulation scope supports Super/Optimization only")
     rid = plan["research_id"]
     if (not isinstance(rid, str)
             or re.fullmatch(re.escape(EXPECTED_PREFIX[workflow]) +

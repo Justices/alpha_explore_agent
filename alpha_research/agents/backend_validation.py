@@ -84,7 +84,7 @@ def validate_backend(name, spec):
             raise AgentConfigError("antigravity_sdk requires api_key_env")
         if (spec.get("tools") or spec.get("mcp_servers")
                 or spec.get("skills_paths") or spec.get("allow_write")):
-            raise AgentConfigError("unattended antigravity_sdk tools are disabled in P0")
+            raise AgentConfigError("unattended antigravity_sdk tools are disabled in ")
         allowed = {
             "provider", "kind", "model", "timeout_seconds", "api_key_env",
             "tools", "mcp_servers", "skills_paths", "allow_write",

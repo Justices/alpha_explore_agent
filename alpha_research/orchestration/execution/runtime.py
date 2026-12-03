@@ -1,8 +1,8 @@
-"""P4.18 research runtime adapter: *scripted offline transports only*.
+"""research runtime adapter: *scripted offline transports only*.
 
 A production driver or paid model cannot be supplied to this adapter. It
 runs the ACTUAL Super/Optimization preparation workflow with synthetic data,
-but passes every catalog read through the P4.17 scoped request contract and
+but passes every catalog read through the scoped request contract and
 journals the model attempt BEFORE the scripted response. On a lost outcome,
 do not replay. This is a rehearsal for a future externally admitted runtime,
 NOT its live implementation or an operator authorization.
@@ -200,7 +200,7 @@ class _ScopedScriptedCatalog:
         # Exercise the independently exposed driver-frame entrypoint, not a
         # second copy of the client predicate. A driver rejection MUST stop
         # before any scripted transport operation.
-        from alpha_research.integrations.brain.driver import (
+        from alpha_research.integrations.brain.catalog_contract import (
             research_catalog_frame_allowed,
         )
 

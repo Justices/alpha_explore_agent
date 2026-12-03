@@ -1,4 +1,4 @@
-"""P4.7.2 externally signed consent *audit* and one-shot reservation.
+"""externally signed consent *audit* and one-shot reservation.
 
 This module deliberately contains NO signing/private-key operation and NO
 production dispatch capability. An external Ed25519 signature is necessary,

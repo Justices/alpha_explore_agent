@@ -6,8 +6,8 @@ import json
 from threading import Event, RLock, Thread
 from uuid import uuid4
 
-from alpha_research.orchestration.tasks.capacity import SlotAdmissionError
-from alpha_research.orchestration.tasks.contracts import LaunchSpec
+from alpha_research.state.capacity import SlotAdmissionError
+from alpha_research.domain.tasks import LaunchSpec
 from alpha_research.state.launch_lifecycle import PROTOCOL, read_receipt
 from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.state.store import atomic_write_json, update_stop_flag

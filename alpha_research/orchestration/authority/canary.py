@@ -1,4 +1,4 @@
-"""P5.5 independent local-pilot emergency stop and passive telemetry.
+"""independent local-pilot emergency stop and passive telemetry.
 
 Stop is GLOBAL, durable, latched, and never reset by an API. Monitoring
 exposes no keys, prompts, receipts or provider content. No real dispatch.

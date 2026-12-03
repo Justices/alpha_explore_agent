@@ -1,4 +1,4 @@
-"""P4.9 optional local audit record of a REAL read-only BRAIN probe.
+"""optional local audit record of a REAL read-only BRAIN probe.
 
 The probe is performed separately through Gateway(read_only=True).
 This module receives only the safe aggregate summary after success.

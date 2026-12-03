@@ -125,9 +125,9 @@ class PlatformCatalog:
                         return canonical[0], canonical[1], "file_cache"
                     cached = canonical
                 elif cached is not None:
-                    # Legacy workbench cache can populate choices but is not
+                    # Workbench choice cache can populate choices but is not
                     # an executable research snapshot.
-                    return cached[0], cached[1], "legacy_cache"
+                    return cached[0], cached[1], "choice_cache"
             else:
                 cached = None
             if cached is None:
@@ -195,7 +195,7 @@ class PlatformCatalog:
                     {"region": region, "delay": delay, "universe": current})
             rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
             cache_sources.append(cache_status)
-            if cache_status == "legacy_cache":
+            if cache_status == "choice_cache":
                 missing.append(current)
             if rows is None:
                 missing.append(current)
@@ -228,7 +228,7 @@ class PlatformCatalog:
         return {"source": "BRAIN", "observed_at": min(times) if times else None,
                 "complete": not missing, "missing_universes": missing,
                 "cache_status": cache_status,
-                "cache_hits": sum(source in {"file_cache", "research_snapshot", "legacy_cache"} for source in cache_sources),
+                "cache_hits": sum(source in {"file_cache", "research_snapshot", "choice_cache"} for source in cache_sources),
                 "cache_misses": sum(source == "brain_api" for source in cache_sources),
                 "region": region, "delay": delay, "universe": universe,
                 "uncategorized_count": len(uncategorized),

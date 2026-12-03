@@ -16,7 +16,7 @@ def scan():
     modules = {}
     sources = {}
     errors = []
-    for folder in (*PREFIXES, "tests", "scripts"):
+    for folder in (*PREFIXES, "tests", "scripts", "deploy"):
         for path in (ROOT / folder).rglob("*.py"):
             try:
                 tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
@@ -27,6 +27,8 @@ def scan():
             if folder in PREFIXES:
                 module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
                 modules[module.removesuffix(".__init__")] = (path, tree)
+    packaging = ROOT / "setup.py"
+    sources[packaging] = ast.parse(packaging.read_text(encoding="utf-8-sig"), filename=str(packaging))
     graph = {name: set() for name in modules}
     symbols = {}
     for name, (_, tree) in modules.items():

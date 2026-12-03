@@ -1,4 +1,4 @@
-"""P0 research loop using ONLY explicit offline simulation fixtures.
+"""research loop using ONLY explicit offline simulation fixtures.
 
 Production simulation, candidate qualification, persisted recovery, and
 submissions remain the responsibility of existing project services. This
@@ -62,7 +62,7 @@ class OfflineResearchCycle:
             gateway.is_offline_mock is not True
         ):
             raise ResearchContractError(
-                "P0 requires an explicitly offline simulation gateway"
+                "requires an explicitly offline simulation gateway"
             )
         if type(max_experiments) is not int or not 1 <= max_experiments <= 8:
             raise ResearchContractError("max_experiments must be between 1 and 8")

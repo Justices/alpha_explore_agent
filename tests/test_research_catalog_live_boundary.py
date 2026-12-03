@@ -1,4 +1,5 @@
-"""P4.19 two-sided research Catalog enforcement with no live BRAIN startup."""
+from alpha_research.integrations.brain.catalog_contract import research_catalog_frame_allowed
+"""two-sided research Catalog enforcement with no live BRAIN startup."""
 
 from tests.runtime_fixture import query_resources
 import io
@@ -6,7 +7,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from alpha_research.integrations.brain import driver
+from alpha_research.application import brain_driver as driver
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 
 SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000",
@@ -15,14 +16,14 @@ SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000",
 
 class ResearchCatalogWireTests(unittest.TestCase):
     def test_driver_frame_exact_read_policy_before_dispatch(self):
-        self.assertTrue(driver.research_catalog_frame_allowed(
+        self.assertTrue(research_catalog_frame_allowed(
             {"cmd": "get_datasets", **SCOPE}, SCOPE))
-        self.assertTrue(driver.research_catalog_frame_allowed(
+        self.assertTrue(research_catalog_frame_allowed(
             {"cmd": "get_user_alphas", "stage": "OS", "limit": 100, "offset": 0},
             SCOPE))
-        self.assertFalse(driver.research_catalog_frame_allowed(
+        self.assertFalse(research_catalog_frame_allowed(
             {"cmd": "get_alpha_details", "alpha_id": "alpha1"}, SCOPE))
-        self.assertTrue(driver.research_catalog_frame_allowed(
+        self.assertTrue(research_catalog_frame_allowed(
             {"cmd": "get_alpha_details", "alpha_id": "alpha1"}, SCOPE,
             source_alpha_id="alpha1"))
         malformed = [
@@ -42,10 +43,10 @@ class ResearchCatalogWireTests(unittest.TestCase):
         ]
         for frame in malformed:
             with self.subTest(frame=frame):
-                self.assertFalse(driver.research_catalog_frame_allowed(frame, SCOPE))
+                self.assertFalse(research_catalog_frame_allowed(frame, SCOPE))
 
     def test_driver_mode_refuses_before_credentials_and_runtime(self):
-        from alpha_research.integrations.brain import driver as d
+        from alpha_research.application import brain_driver as d
         for argv in (
             ["driver.py", "--research-catalog"],
             ["driver.py", "--research-catalog", "--brain-credentials-stdin"],

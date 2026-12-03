@@ -76,7 +76,7 @@ def admitted_cli_runtime():
     """Supply only local account resources to the existing CLI execution cases."""
 
     @contextmanager
-    def service(root, *, credentials=None):
+    def service(root, *, credentials=None, task_admission=None):
         account = BrainAccountRuntime(
             Path(root) / "state",
             client=Mock(catalog_account="fixture-account"),
@@ -109,7 +109,7 @@ def workbench_runtime():
     credentials_used = []
 
     @contextmanager
-    def service(root, *, credentials=None):
+    def service(root, *, credentials=None, task_admission=None):
         client = BrainHttpClient(credentials=credentials)
         credentials_used.append(client._auth())
         account = BrainAccountRuntime(

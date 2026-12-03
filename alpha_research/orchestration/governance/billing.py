@@ -1,4 +1,4 @@
-"""P7.2 offline provider invoice reconciliation.
+"""offline provider invoice reconciliation.
 
 A caller-supplied invoice is NOT independently authenticated provider billing.
 No SDK, credentials, network, retries, ledger mutation, or release permission.
@@ -11,7 +11,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 def _nonnegative_int(value, name):
     if type(value) is not int or value < 0:
-        raise ResearchControlError("P7 billing invalid " + name)
+        raise ResearchControlError("billing invalid " + name)
     return value
 
 
@@ -26,34 +26,34 @@ def inspect_provider_invoice_batch(*, task_id, provider_hostname,
     No partial matches, duplicate IDs, unsupported currency or unknown rows.
     """
     if not isinstance(task_id, str) or not task_id.strip():
-        raise ResearchControlError("P7 billing task identity missing")
+        raise ResearchControlError("billing task identity missing")
     if not isinstance(provider_hostname, str) or provider_hostname not in PROVIDER_HOSTNAMES:
-        raise ResearchControlError("P7 billing provider identity invalid")
+        raise ResearchControlError("billing provider identity invalid")
     if currency != "USD" or not isinstance(invoice_id, str) or not invoice_id.strip():
-        raise ResearchControlError("P7 billing invoice identity invalid")
+        raise ResearchControlError("billing invoice identity invalid")
     if not isinstance(rates, dict) or set(rates) != {
             "input_rate_micros_per_million", "output_rate_micros_per_million"}:
-        raise ResearchControlError("P7 billing rate contract invalid")
+        raise ResearchControlError("billing rate contract invalid")
     for field, value in rates.items():
         _nonnegative_int(value, field)
     if (not isinstance(reservations, list) or not reservations
             or not isinstance(invoice_rows, list)
             or len(reservations) != len(invoice_rows)
             or len(reservations) > 10000):
-        raise ResearchControlError("P7 billing requires bounded complete invoice")
+        raise ResearchControlError("billing requires bounded complete invoice")
     reserved_by_key = {}
     reservation_attempts = set()
     for item in reservations:
         if not isinstance(item, dict) or set(item) != {
                 "attempt_id", "provider_operation_id", "reserved_usd_micros"}:
-            raise ResearchControlError("P7 billing reservation schema invalid")
+            raise ResearchControlError("billing reservation schema invalid")
         attempt, operation = item["attempt_id"], item["provider_operation_id"]
         if (not isinstance(attempt, str) or not attempt
                 or not isinstance(operation, str) or not operation
                 or len(attempt) > 256 or len(operation) > 256
                 or attempt in reservation_attempts
                 or operation in reserved_by_key):
-            raise ResearchControlError("P7 billing duplicate reservation identity")
+            raise ResearchControlError("billing duplicate reservation identity")
         reservation_attempts.add(attempt)
         reserved_by_key[operation] = (attempt, _nonnegative_int(
             item["reserved_usd_micros"], "reserved_usd_micros"))
@@ -64,14 +64,14 @@ def inspect_provider_invoice_batch(*, task_id, provider_hostname,
         required = {"attempt_id", "provider_operation_id", "input_tokens",
                     "output_tokens", "billed_usd_micros"}
         if not isinstance(item, dict) or set(item) != required:
-            raise ResearchControlError("P7 billing invoice row schema invalid")
+            raise ResearchControlError("billing invoice row schema invalid")
         operation, attempt = item["provider_operation_id"], item["attempt_id"]
         if (not isinstance(operation, str) or not isinstance(attempt, str)
                 or operation not in reserved_by_key or operation in seen):
-            raise ResearchControlError("P7 billing unknown or duplicate operation")
+            raise ResearchControlError("billing unknown or duplicate operation")
         expected_attempt, reserved = reserved_by_key[operation]
         if attempt != expected_attempt:
-            raise ResearchControlError("P7 billing attempt/operation mismatch")
+            raise ResearchControlError("billing attempt/operation mismatch")
         seen.add(operation)
         inp = _nonnegative_int(item["input_tokens"], "input_tokens")
         out = _nonnegative_int(item["output_tokens"], "output_tokens")
@@ -92,14 +92,14 @@ def inspect_provider_invoice_batch(*, task_id, provider_hostname,
             "reservation_breached": billed > reserved or estimate > reserved,
         })
     if seen != set(reserved_by_key):
-        raise ResearchControlError("P7 billing invoice operation set incomplete")
+        raise ResearchControlError("billing invoice operation set incomplete")
     findings.sort(key=lambda row: (row["attempt_id"], row["provider_operation_id"]))
     discrepancy = any(row["variance_usd_micros"] != 0 or
                       row["reservation_breached"] for row in findings)
     return {
         "schema_version": 1, "task_id": task_id,
-        "status": ("P7_RECONCILIATION_REQUIRED"
-                   if discrepancy else "P7_INVOICE_MATCHED_UNTRUSTED_INPUT"),
+        "status": ("RELEASE_RECONCILIATION_REQUIRED"
+                   if discrepancy else "RELEASE_INVOICE_MATCHED_UNTRUSTED_INPUT"),
         "provider_hostname": provider_hostname, "invoice_id": invoice_id,
         "currency": currency, "operation_count": len(findings),
         "reserved_total_usd_micros": reserved_total,

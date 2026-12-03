@@ -1,6 +1,6 @@
-"""P7.3-7.5 offline-only module regression and cross-contract tests.
+"""offline-only module regression and cross-contract tests.
 
-The signed session verifier itself is covered in P4.26; here its verified
+The signed session verifier itself is covered in ; here its verified
 negative outcome is injected to isolate the BRAIN frame/supervisor logic.
 No BRAIN session, Provider SDK, admin stop, or Simulation is invoked.
 """
@@ -60,13 +60,13 @@ def _monitor(*, stop=False, unknown=0, committed=0, consumed=1,
     }
 
 
-class P7IntegratedOfflineTests(unittest.TestCase):
+class IntegratedOfflineTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.orch = ControlTaskService(Path(temporary.name))
         self.task_id = self.orch.create("super", {
-            "objective": "P7 offline scoped audit",
+            "objective": "offline scoped audit",
             "region": "USA", "delay": 1, "universe": "TOP3000",
         },)["task_id"]
         self.monitor = _monitor()
@@ -119,7 +119,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
 
     def test_brain_allowlist_only_audits_no_dispatch(self):
         report = self.session()
-        self.assertEqual(report["status"], "P7_BRAIN_READ_FRAME_AUDITED_NO_LIVE")
+        self.assertEqual(report["status"], "RELEASE_BRAIN_READ_FRAME_AUDITED_NO_LIVE")
         self.assertTrue(report["local_offline_admission_passed"])
         self.assertFalse(report["brain_read_invoked"])
         self.assertFalse(report["permission_to_dispatch"])
@@ -141,14 +141,14 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         ):
             with self.subTest(frame=bad):
                 report = self.session(frames=[bad])
-                self.assertEqual(report["status"], "P7_BRAIN_READ_SCOPE_DENIED")
+                self.assertEqual(report["status"], "RELEASE_BRAIN_READ_SCOPE_DENIED")
                 self.assertFalse(report["local_offline_admission_passed"])
         with self.assertRaises(ResearchControlError):
             self.session(frames=[self.frames[0], self.frames[0]])
 
     def test_brain_stop_and_missing_monitor_veto(self):
         stopped = self.session(monitor=_monitor(stop=True))
-        self.assertEqual(stopped["status"], "P7_BRAIN_READ_STOP_LATCHED")
+        self.assertEqual(stopped["status"], "RELEASE_BRAIN_READ_STOP_LATCHED")
         self.assertFalse(stopped["local_offline_admission_passed"])
         with patch(
             "alpha_research.orchestration.evidence.read_session"
@@ -166,7 +166,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
                 self.orch, self.task_id, {}, {}, {}, {},
                 frames=self.frames, authority_monitor=None,)
         self.assertEqual(without_monitor["status"],
-                         "P7_BRAIN_READ_MONITOR_UNAVAILABLE")
+                         "RELEASE_BRAIN_READ_MONITOR_UNAVAILABLE")
 
     def test_readback_rejects_cross_task_and_frame(self):
         report = self.session()
@@ -180,19 +180,19 @@ class P7IntegratedOfflineTests(unittest.TestCase):
 
     def test_canary_healthy_is_observation_only(self):
         report = self.canary()
-        self.assertEqual(report["status"], "P7_CANARY_OFFLINE_OBSERVATION_ONLY")
+        self.assertEqual(report["status"], "RELEASE_CANARY_OFFLINE_OBSERVATION_ONLY")
         self.assertFalse(report["stop_required"])
         self.assertFalse(report["admin_stop_invoked"])
         self.assertFalse(report["live_canary_authorized"])
 
     def test_canary_alerts_stale_and_unknown_trigger_stop(self):
         report = self.canary(monitor=_monitor(unknown=1))
-        self.assertEqual(report["status"], "P7_CANARY_STOP_REQUIRED")
-        self.assertIn("P7_UNKNOWN_PROVIDER_OUTCOME", report["reasons"])
+        self.assertEqual(report["status"], "RELEASE_CANARY_STOP_REQUIRED")
+        self.assertIn("RELEASE_UNKNOWN_PROVIDER_OUTCOME", report["reasons"])
         stale = self.canary(observed_at=_NOW - timedelta(minutes=5))
-        self.assertIn("P7_MONITOR_STALE", stale["reasons"])
+        self.assertIn("RELEASE_MONITOR_STALE", stale["reasons"])
         stopped = self.canary(monitor=_monitor(stop=True))
-        self.assertEqual(stopped["status"], "P7_CANARY_STOP_ALREADY_LATCHED")
+        self.assertEqual(stopped["status"], "RELEASE_CANARY_STOP_ALREADY_LATCHED")
         self.assertFalse(stopped["operator_admin_stop_required"])
 
     def test_canary_snapshot_rollback_and_budget_pressure(self):
@@ -203,20 +203,20 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             previous_monitor=earlier,
             previous_observed_at=_NOW - timedelta(seconds=20),
             now=_NOW,)
-        self.assertIn("P7_COUNTER_REGRESSION", report["reasons"])
-        self.assertIn("P7_GLOBAL_BUDGET_PRESSURE", report["reasons"])
+        self.assertIn("RELEASE_COUNTER_REGRESSION", report["reasons"])
+        self.assertIn("RELEASE_GLOBAL_BUDGET_PRESSURE", report["reasons"])
 
-    def test_p7_release_links_all_three_evidence_digests(self):
+    def test_release_links_all_three_evidence_digests(self):
         brain = self.session()
         canary = self.canary(brain=brain, billing=self.billing)
         release = inspect_research_release(
             self.orch, self.task_id, billing_report=self.billing,
             brain_report=brain, canary_report=canary,)
-        self.assertEqual(release["status"], "P7_PRODUCTION_BLOCKED")
-        self.assertEqual(release["milestones"]["p7_3_brain_read"],
-                         "P7_BRAIN_READ_FRAME_AUDITED_NO_LIVE",)
+        self.assertEqual(release["status"], "RELEASE_PRODUCTION_BLOCKED")
+        self.assertEqual(release["milestones"]["platform_read"],
+                         "RELEASE_BRAIN_READ_FRAME_AUDITED_NO_LIVE",)
         self.assertFalse(release["production_authorized"])
-        self.assertIn("P7_REAL_PROVIDER_INVOICE_SOURCE_NOT_ATTESTED",
+        self.assertIn("RELEASE_REAL_PROVIDER_INVOICE_SOURCE_NOT_ATTESTED",
                       release["blockers"])
         forged = {**canary, "brain_report_sha256": "f" * 64}
         with self.assertRaises(ResearchControlError):
@@ -236,7 +236,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
             previous_monitor=_monitor(stop=True),
             previous_observed_at=_NOW - timedelta(seconds=20),
             now=_NOW,)
-        self.assertIn("P7_STOP_LATCH_REGRESSION", report["reasons"])
+        self.assertIn("RELEASE_STOP_LATCH_REGRESSION", report["reasons"])
         self.assertTrue(report["operator_admin_stop_required"])
         self.assertFalse(report["permission_to_dispatch"])
 
@@ -258,10 +258,10 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         result = inspect_research_release(
             self.orch, self.task_id, billing_report=mismatch,
             brain_report=brain, canary_report=canary,)
-        self.assertIn("P7_BILLING_RECONCILIATION_REQUIRED",
+        self.assertIn("RELEASE_BILLING_RECONCILIATION_REQUIRED",
                       result["blockers"])
-        self.assertEqual(result["milestones"]["p7_2_billing"],
-                         "P7_RECONCILIATION_REQUIRED")
+        self.assertEqual(result["milestones"]["billing"],
+                         "RELEASE_RECONCILIATION_REQUIRED")
         self.assertFalse(result["production_authorized"])
 
     def test_forged_positive_permission_is_rejected(self):
@@ -279,8 +279,8 @@ class P7IntegratedOfflineTests(unittest.TestCase):
     def test_brain_release_rejects_contradictory_state_and_scope(self):
         good = self.session()
         for mutation in (
-            {"status": "P7_BRAIN_READ_SCOPE_DENIED"},
-            {"status": "P7_BRAIN_READ_STOP_LATCHED"},
+            {"status": "RELEASE_BRAIN_READ_SCOPE_DENIED"},
+            {"status": "RELEASE_BRAIN_READ_STOP_LATCHED"},
             {"authority_stop_state": "STOPPED"},
             {"local_offline_admission_passed": False},
             {"read_only_frames_valid": False},
@@ -315,8 +315,8 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         for forged in (
             {**stopped, "reasons": []},
             {**clean, "monitor_age_seconds": None},
-            {**clean, "reasons": ["P7_MONITOR_MISSING"],
-             "status": "P7_CANARY_STOP_REQUIRED", "stop_required": True,
+            {**clean, "reasons": ["RELEASE_MONITOR_MISSING"],
+             "status": "RELEASE_CANARY_STOP_REQUIRED", "stop_required": True,
              "operator_admin_stop_required": True,},
         ):
             with self.subTest(forged=forged):
@@ -328,7 +328,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         mismatched["findings"][0]["variance_usd_micros"] += 10
         mismatched["variance_total_usd_micros"] += 10
         mismatched["billed_total_usd_micros"] += 10
-        mismatched["status"] = "P7_RECONCILIATION_REQUIRED"
+        mismatched["status"] = "RELEASE_RECONCILIATION_REQUIRED"
         forged = {**clean,
                   "billing_report_sha256": fingerprint_json(mismatched)}
         with self.assertRaises(ResearchControlError):
@@ -356,7 +356,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
                         {**clean, **mutation}, frame_index=0,
                         observed_response=response)
 
-    def test_p7_rejects_non_string_enum_and_unhashable_inputs(self):
+    def test_rejects_non_string_enum_and_unhashable_inputs(self):
         cases = (
             ("billing", {"status": []}),
             ("billing", {"provider_hostname": []}),
@@ -390,7 +390,7 @@ class P7IntegratedOfflineTests(unittest.TestCase):
 
     def test_canary_precise_heartbeat_expiry(self):
         report = self.canary(observed_at=_NOW - timedelta(seconds=90, milliseconds=500))
-        self.assertIn("P7_MONITOR_STALE", report["reasons"])
+        self.assertIn("RELEASE_MONITOR_STALE", report["reasons"])
         self.assertTrue(report["stop_required"])
 
     def test_integrated_release_rejects_extra_positive_authority_fields(self):
@@ -424,9 +424,9 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         report = self.canary(observed_at=_NOW - timedelta(seconds=91))
         self.assertEqual(report["heartbeat_limit_seconds"], 90)
         self.assertEqual(report["monitor_age_microseconds"], 91_000_000)
-        self.assertIn("P7_MONITOR_STALE", report["reasons"])
+        self.assertIn("RELEASE_MONITOR_STALE", report["reasons"])
         for mutation in (
-            {"reasons": [], "status": "P7_CANARY_OFFLINE_OBSERVATION_ONLY",
+            {"reasons": [], "status": "RELEASE_CANARY_OFFLINE_OBSERVATION_ONLY",
              "stop_required": False, "operator_admin_stop_required": False,},
             {"heartbeat_limit_seconds": 3600},
             {"monitor_age_microseconds": 90_000_000},
@@ -446,23 +446,23 @@ class P7IntegratedOfflineTests(unittest.TestCase):
         self.assertEqual(report["monitor_age_seconds"], 90)
         forged = {
             **report, "reasons": [],
-            "status": "P7_CANARY_OFFLINE_OBSERVATION_ONLY",
+            "status": "RELEASE_CANARY_OFFLINE_OBSERVATION_ONLY",
             "stop_required": False, "operator_admin_stop_required": False,
         }
         with self.assertRaises(ResearchControlError):
             inspect_research_release(
                 self.orch, self.task_id, canary_report=forged)
 
-    def test_top_level_release_includes_p7_and_stays_blocked(self):
+    def test_top_level_release_includes_acceptance_and_stays_blocked(self):
         result = inspect_production_release_gate(
             self.orch, self.task_id, {},
             {"max_calls": 1, "max_reported_tokens": 1000,
              "failover": "manual"},
             config_source="builtin_offline_defaults",)
-        self.assertIn("research_p7_acceptance", result["components"])
+        self.assertIn("research_acceptance", result["components"])
         self.assertEqual(
-            result["components"]["research_p7_acceptance"]["status"],
-            "P7_PRODUCTION_BLOCKED",)
+            result["components"]["research_acceptance"]["status"],
+            "RELEASE_PRODUCTION_BLOCKED",)
         self.assertFalse(result["production_authorized"])
 
 

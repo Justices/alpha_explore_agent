@@ -1,4 +1,4 @@
-"""P4.25-29 domain-separated, read-only external attestation verification.
+"""domain-separated, read-only external attestation verification.
 
 A signed statement can be inspected but NEVER becomes dispatch authority.
 Trust files supplied by this process cannot attest independent key custody,

@@ -1,4 +1,4 @@
-"""P2 CLI runtime context: one held lock, one gateway/agent identity."""
+"""CLI runtime context: one held lock, one gateway/agent identity."""
 import tempfile
 import unittest
 from pathlib import Path

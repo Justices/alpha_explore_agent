@@ -1,4 +1,4 @@
-"""P4.20 unified read-only control-plane view, no user JSON or provider."""
+"""unified read-only control-plane view, no user JSON or provider."""
 import io
 import json
 import tempfile
@@ -233,12 +233,12 @@ class ResearchControlPlaneTests(unittest.TestCase):
     def test_release_status_rejects_positive_or_malformed_child_report(self):
         task_id = self.fresh()
         real = self.summary(task_id)
-        self.assertEqual(real["p7_production_status"], "P7_PRODUCTION_BLOCKED")
+        self.assertEqual(real["acceptance_status"], "RELEASE_PRODUCTION_BLOCKED")
         with patch(
             "alpha_research.orchestration.release.control_plane.inspect_research_release",
             return_value={
                 "schema_version": 1, "task_id": task_id,
-                "status": "P7_PRODUCTION_BLOCKED", "audit_mode": "READ_ONLY",
+                "status": "RELEASE_PRODUCTION_BLOCKED", "audit_mode": "READ_ONLY",
                 "blockers": ["REAL_EXTERNAL_SOURCE_REQUIRED"],
                 "permission_to_dispatch": False,
                 "production_authorized": False,
@@ -251,15 +251,15 @@ class ResearchControlPlaneTests(unittest.TestCase):
         ):
             forged = self.summary(task_id)
         self.assertEqual(forged["status"], "RECONCILIATION_REQUIRED")
-        self.assertEqual(forged["p7_production_status"], "RECONCILIATION_REQUIRED")
-        self.assertIn("p7_production_readiness",
+        self.assertEqual(forged["acceptance_status"], "RECONCILIATION_REQUIRED")
+        self.assertIn("production_acceptance",
                       forged["reconciliation_components"])
         self.assertFalse(forged["permission_to_dispatch"])
         with patch(
             "alpha_research.orchestration.release.control_plane.inspect_readiness_release",
             return_value={
                 "schema_version": 1, "task_id": task_id,
-                "status": "P6_PRODUCTION_BLOCKED", "audit_mode": "READ_ONLY",
+                "status": "READINESS_PRODUCTION_BLOCKED", "audit_mode": "READ_ONLY",
                 "blockers": [{"untrusted": "not a blocker"}],
                 "permission_to_dispatch": False,
             },
@@ -267,7 +267,7 @@ class ResearchControlPlaneTests(unittest.TestCase):
             invalid = self.summary(task_id)
         self.assertIn("production_readiness",
                       invalid["reconciliation_components"])
-        self.assertEqual(invalid["p6_production_status"], "RECONCILIATION_REQUIRED")
+        self.assertEqual(invalid["readiness_status"], "RECONCILIATION_REQUIRED")
 
     def test_cli_one_command_never_builds_gateway_or_model(self):
         prefix = [

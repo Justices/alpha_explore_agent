@@ -1,6 +1,6 @@
-"""P4.18 composed read-only research runtime plan.
+"""composed read-only research runtime plan.
 
-Bind the P4.16 signed research grant, P4.17 local audit claim, exact
+Bind the signed research grant, local audit claim, exact
 Catalog scope, and model per-call cost envelope to the SAME Task/receipt.
 This plan never yields an execution token or a live Gateway/SDK instance.
 Even if every local check succeeds, the independent global consumer,

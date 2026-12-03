@@ -1,4 +1,4 @@
-"""P1-P4 offline orchestration contract and fault recovery tests."""
+"""offline orchestration contract and fault recovery tests."""
 import hashlib
 import json
 import sys

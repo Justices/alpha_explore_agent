@@ -1,7 +1,7 @@
 """Reserve a complete task allocation before research construction or launch."""
 
-from alpha_research.orchestration.tasks.capacity import can_allocate, effective_capacity
-from alpha_research.orchestration.tasks.contracts import AdmittedExecution
+from alpha_research.state.capacity import can_allocate, effective_capacity
+from alpha_research.domain.tasks import AdmittedExecution
 from alpha_research.state.writer_lock import SingleWriterLock
 
 

@@ -1,4 +1,4 @@
-"""P5.1 strictly loopback-only research authority client.
+"""strictly loopback-only research authority client.
 
 No auto-retry: lost responses to grant consumption and spend reservations
 must be reconciled through readback by an operator, never reposted.

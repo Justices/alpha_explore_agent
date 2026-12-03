@@ -1,4 +1,4 @@
-"""P4.17 durable *audit-only* research grant claim, never an execution token.
+"""durable *audit-only* research grant claim, never an execution token.
 
 The canonical journal is atomic and protected by an OS writer lock. It
 prevents a locally verified grant, Task, or approval ID from being reserved

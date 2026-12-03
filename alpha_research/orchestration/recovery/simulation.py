@@ -1,4 +1,4 @@
-"""P4.7.4 read-only Simulation recovery classification, never replay.
+"""read-only Simulation recovery classification, never replay.
 
 This module makes no platform session or provider call, never acquires a
 writer lock, never transitions Intent, and never grants dispatch. A local

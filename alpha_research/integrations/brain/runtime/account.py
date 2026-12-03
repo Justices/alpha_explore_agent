@@ -6,7 +6,7 @@ from threading import Event, Lock, RLock
 from uuid import uuid4
 
 from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.orchestration.tasks.capacity import SlotAllocator
+from alpha_research.state.capacity import SlotAllocator
 from alpha_research.integrations.brain.runtime.audit import AlphaAuditReader
 from alpha_research.integrations.brain.runtime.bindings import (
     TaskCapacityBinding,

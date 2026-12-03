@@ -15,7 +15,7 @@ class SuperAlphaArchitectureTests(unittest.TestCase):
 
     def test_scope_preparation_is_separate_from_model_research(self):
         for module in (
-            "contracts.py",
+            "aggregate.py",
             "preparation.py",
             "proposals.py",
             "run.py",
@@ -33,10 +33,11 @@ class SuperAlphaArchitectureTests(unittest.TestCase):
     def test_workflow_uses_feedback_contracts_without_reverse_dependency(self):
         workflow = (self.package / "proposals.py").read_text(encoding="utf-8")
         self.assertIn(
-            "from alpha_research.workflows.super_alpha.contracts import", workflow
+            "self.history.super_findings(", workflow
         )
-        for module in ("preparation.py", "contracts.py"):
-            source = (self.package / module).read_text(encoding="utf-8")
+        for path in (self.package / "preparation.py",
+                     self.package.parents[1] / "knowledge" / "history.py"):
+            source = path.read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.workflows.super_alpha.run", source)
 
 

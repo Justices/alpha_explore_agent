@@ -1,4 +1,4 @@
-"""P0.2 dual-role smoke admission is offline-tested without provider calls."""
+"""dual-role smoke admission is offline-tested without provider calls."""
 
 from alpha_research.agents.model_contracts import (
     ProviderRequest,

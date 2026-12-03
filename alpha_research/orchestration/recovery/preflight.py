@@ -1,4 +1,4 @@
-"""Read-only P2 recovery preflight: no model calls, BRAIN calls or POST replay.
+"""Read-only recovery preflight: no model calls, BRAIN calls or POST replay.
 
 The operator still must use RecoveryInspector with a separately authorized
 gateway to reconcile any uncertain platform operation. Preflight never

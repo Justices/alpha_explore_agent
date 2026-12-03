@@ -1,4 +1,4 @@
-"""P5.5 negative-only integrated Canary readiness and production-blocker audit.
+"""negative-only integrated Canary readiness and production-blocker audit.
 
 The service monitor, local signed reviews and event counters are observations,
 not independently authenticated remote transport identity or provider billing.
@@ -46,11 +46,11 @@ def _check_monitor(monitor):
             or monitor["real_canary_authorized"] is not False
             or monitor["permission_to_dispatch"] is not False
             or monitor["automatic_retry_allowed"] is not False):
-        raise ResearchControlError("research P5 canary monitoring schema invalid")
+        raise ResearchControlError("research canary monitoring schema invalid")
     for name in ("consumed_grants", "revoked_grants", "total_attempts",
                  "total_committed_usd_micros", "signed_recovery_observations"):
         if type(monitor[name]) is not int or monitor[name] < 0:
-            raise ResearchControlError("research P5 canary counters invalid")
+            raise ResearchControlError("research canary counters invalid")
     if (not isinstance(monitor["attempts_by_status"], dict)
             or not set(monitor["attempts_by_status"]).issubset(
                 {"RESERVED", "UNKNOWN", "SETTLED"})
@@ -58,37 +58,37 @@ def _check_monitor(monitor):
                    for n in monitor["attempts_by_status"].values())
             or sum(monitor["attempts_by_status"].values())
                != monitor["total_attempts"]):
-        raise ResearchControlError("research P5 canary attempt counters invalid")
+        raise ResearchControlError("research canary attempt counters invalid")
     cap = monitor["global_cap_usd_micros"]
     if cap is not None and (type(cap) is not int or cap < 1):
-        raise ResearchControlError("research P5 canary budget cap invalid")
+        raise ResearchControlError("research canary budget cap invalid")
     if (cap is not None
             and monitor["total_committed_usd_micros"] > cap):
-        raise ResearchControlError("research P5 canary global reservation drift")
+        raise ResearchControlError("research canary global reservation drift")
     alerts = monitor["alerts"]
     if (not isinstance(alerts, list)
             or len(alerts) > 256
             or any(not isinstance(s, str) or not _ALERT.fullmatch(s)
                    for s in alerts)
             or len(alerts) != len(set(alerts))):
-        raise ResearchControlError("research P5 canary alert schema invalid")
+        raise ResearchControlError("research canary alert schema invalid")
     state = monitor["stop_state"]
     if (state == "ARMED" and
             (monitor["stop_event_id"] is not None
              or monitor["stop_time"] is not None)):
-        raise ResearchControlError("research P5 stop state invalid")
+        raise ResearchControlError("research stop state invalid")
     if (state == "STOPPED"
             and (not isinstance(monitor["stop_event_id"], str)
                  or not _HEX32.fullmatch(monitor["stop_event_id"])
                  or not isinstance(monitor["stop_time"], str)
                  or not monitor["stop_time"]
                  or "GLOBAL_STOP_LATCHED" not in alerts)):
-        raise ResearchControlError("research P5 stop evidence invalid")
+        raise ResearchControlError("research stop evidence invalid")
     if (monitor["attempts_by_status"].get("UNKNOWN", 0) > 0
             and "UNRESOLVED_PROVIDER_ATTEMPTS" not in alerts):
-        raise ResearchControlError("research P5 unknown attempts suppressed")
+        raise ResearchControlError("research unknown attempts suppressed")
     if (cap is None and "GLOBAL_SPEND_POLICY_NOT_INITIALIZED" not in alerts):
-        raise ResearchControlError("research P5 spend policy missing silently")
+        raise ResearchControlError("research spend policy missing silently")
 
 
 def inspect_canary_release_gate(orchestrator, task_id, *,
@@ -127,9 +127,9 @@ def inspect_canary_release_gate(orchestrator, task_id, *,
     return {
         "schema_version": 1, "task_id": task_id,
         "workflow": baseline["workflow"],
-        "status": "RESEARCH_P5_CANARY_PRODUCTION_BLOCKED",
+        "status": "RESEARCH_CANARY_RELEASE_PRODUCTION_BLOCKED",
         "audit_mode": "READ_ONLY",
-        "p4_canary": baseline,
+        "research_preparation": baseline,
         "authority_monitor": monitor_status,
         "alerts": sorted(set(alerts)),
         "blockers": sorted(blockers),

@@ -1,4 +1,4 @@
-"""P3 contract and permission tests: no real model/BRAIN calls."""
+"""contract and permission tests: no real model/BRAIN calls."""
 import io
 import json
 import tempfile

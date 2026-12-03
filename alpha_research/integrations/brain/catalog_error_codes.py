@@ -137,7 +137,8 @@ def safe_catalog_error_source(exc):
         name = frame.f_globals.get("__name__")
         if (isinstance(name, str)
                 and (name.startswith("alpha_research.integrations.brain.")
-                     or name in {"alpha_research.state.writer_lock",
+                     or name in {"alpha_research.application.brain_driver",
+                                 "alpha_research.state.writer_lock",
                                  "alpha_research.state.store",
                                  "alpha_research.progress"})):
             # Modules and function names are from running project code, but

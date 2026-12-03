@@ -1,4 +1,4 @@
-"""P3 read-only model evidence bridge to the EXISTING BRAIN Gateway.
+"""read-only model evidence bridge to the EXISTING BRAIN Gateway.
 
 Only the orchestrator may instantiate this bridge. A model gets the returned
 evidence, never a Gateway instance or executable tool handle. The bridge

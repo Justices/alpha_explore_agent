@@ -1,4 +1,4 @@
-"""P4.5 guarded production boundary: no real BRAIN or paid model calls."""
+"""guarded production boundary: no real BRAIN or paid model calls."""
 
 from tests.runtime_fixture import query_resources
 import io
@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research.integrations.brain import driver
+from alpha_research.application import brain_driver as driver
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.admission.dispatch import (inspect_simulation_dispatch_gate,
@@ -20,7 +20,7 @@ class GuardedWireProtocolTests(unittest.TestCase):
     def test_guarded_protocol_shared_between_client_and_driver(self):
         from alpha_research.integrations.brain import guarded_protocol
         from alpha_research.integrations.brain import gateway
-        from alpha_research.integrations.brain import driver as brain_driver
+        from alpha_research.application import brain_driver as brain_driver
         self.assertIs(
             gateway.GUARDED_ORCHESTRATION_READS,
             brain_driver.GUARDED_ORCHESTRATION_READS,)
@@ -90,7 +90,7 @@ class GuardedGatewayTests(unittest.TestCase):
         self.assertFalse(responses[2]["ok"])
 
 
-    def test_p4_7_3_raw_driver_rejects_forged_predispatch_escrow(self):
+    def test_raw_driver_rejects_forged_predispatch_escrow(self):
         calls = []
 
         class FakeRuntime:
@@ -123,7 +123,7 @@ class GuardedGatewayTests(unittest.TestCase):
         self.assertIn("admission", responses[1]["error"])
         self.assertEqual(calls, [])
 
-    def test_p4_7_3_guarded_gateway_rejects_grant_fields_on_reads(self):
+    def test_guarded_gateway_rejects_grant_fields_on_reads(self):
         gateway = Gateway(orchestration_guarded=True)
         forged = (
             {"grant_id": "a" * 32},
@@ -139,7 +139,7 @@ class GuardedGatewayTests(unittest.TestCase):
                                  **params)
         self.assertIsNone(gateway.proc)
 
-    def test_p4_7_3_guarded_driver_rejects_grant_fields_on_reads(self):
+    def test_guarded_driver_rejects_grant_fields_on_reads(self):
         calls = []
 
         class FakeRuntime:
@@ -282,7 +282,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
             self.task["task_id"], research_id)
         return research_id
 
-    def test_p4_7_structured_research_binding_reads_real_model_budget(self):
+    def test_structured_research_binding_reads_real_model_budget(self):
         research_id = self._bind_domain_research_for_audit()
         with patch(
             "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
@@ -297,7 +297,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         self.assertIn("TASK_NOT_FRESH", result["blockers"])
         self.assertFalse(result["permission_to_dispatch"])
 
-    def test_p4_7_mismatched_staging_research_id_refuses_dispatch(self):
+    def test_mismatched_staging_research_id_refuses_dispatch(self):
         self._bind_domain_research_for_audit()
         with patch(
             "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
@@ -309,7 +309,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         self.assertIn("SIMULATION_RESEARCH_ID_MISMATCH", result["blockers"])
         self.assertFalse(result["permission_to_dispatch"])
 
-    def test_p4_7_unresolved_model_attempt_is_visible_and_blocks(self):
+    def test_unresolved_model_attempt_is_visible_and_blocks(self):
         from alpha_research.agents.governance import ModelCallLedger
         research_id = self._bind_domain_research_for_audit()
         ModelCallLedger(self.root / "state", self.policy).reserve(
@@ -331,7 +331,7 @@ class GuardedDispatchAuditTests(unittest.TestCase):
 
 
 
-    def test_p4_7_unknown_token_usage_is_not_treated_as_free(self):
+    def test_unknown_token_usage_is_not_treated_as_free(self):
         from alpha_research.agents.governance import ModelCallLedger
         research_id = self._bind_domain_research_for_audit()
         ledger = ModelCallLedger(self.root / "state", self.policy)

@@ -26,7 +26,7 @@ class ResearchReadinessBoundaryTests(unittest.TestCase):
             },)["task_id"]
             before = sorted(root.rglob("*"))
             report = inspect_readiness_release(orchestrator, task_id)
-            self.assertEqual(report["status"], "P6_PRODUCTION_BLOCKED")
+            self.assertEqual(report["status"], "READINESS_PRODUCTION_BLOCKED")
             self.assertEqual(report["audit_mode"], "READ_ONLY")
             for flag in ("production_authorized", "permission_to_dispatch",
                          "model_call_authorized", "brain_read_authorized",

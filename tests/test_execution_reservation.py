@@ -1,4 +1,4 @@
-"""P4 non-executable receipt ledger regression contracts, no network."""
+"""non-executable receipt ledger regression contracts, no network."""
 import json
 import tempfile
 import unittest

@@ -1,4 +1,4 @@
-"""P4.16 non-executable research grant, priced envelope and CLI audit."""
+"""non-executable research grant, priced envelope and CLI audit."""
 import base64
 import copy
 import io
@@ -107,7 +107,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             now=self.now,
         )
 
-    def test_p4_19_global_consumer_ack_signature_is_only_an_audit(self):
+    def test_global_consumer_ack_signature_is_only_an_audit(self):
         from alpha_research.orchestration.authorization.consumption import (_CONTEXT as GLOBAL_CONTEXT,
         )
         from alpha_research.orchestration.authorization.consumption import (build_global_consumption_request,
@@ -209,7 +209,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchControlError, "not configured"):
             consume_global_research_grant()
 
-    def test_p4_19_openai_sdk_plan_and_provider_usage_audit_never_dispatch(self):
+    def test_openai_sdk_plan_and_provider_usage_audit_never_dispatch(self):
         from alpha_research.orchestration.governance.provider import (build_research_sdk_request_plan,
         )
         from alpha_research.orchestration.governance.provider import (inspect_research_sdk_usage,
@@ -395,7 +395,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             self.verify()
 
 
-    def test_p4_18_composed_runtime_plan_binds_signed_claim_and_cost(self):
+    def test_composed_runtime_plan_binds_signed_claim_and_cost(self):
         from alpha_research.orchestration.execution.plan import (inspect_research_runtime_plan,
         )
         from alpha_research.orchestration.authorization.grant_audit import (reserve_research_grant_audit,
@@ -451,7 +451,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
                 receipt=self.receipt(mismatched), trust_policy=self.trust,
                 input_tokens=700, max_output_tokens=900, now=self.now,)
 
-    def test_p4_18_corrupt_audit_cannot_form_valid_runtime_plan(self):
+    def test_corrupt_audit_cannot_form_valid_runtime_plan(self):
         from alpha_research.orchestration.execution.plan import (inspect_research_runtime_plan,
         )
         from alpha_research.orchestration.authorization.grant_audit import (reserve_research_grant_audit,
@@ -472,7 +472,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
                       report["blockers"])
         self.assertFalse(report["permission_to_dispatch"])
 
-    def test_p4_17_model_cost_preflight_is_never_executable(self):
+    def test_model_cost_preflight_is_never_executable(self):
         from alpha_research.orchestration.governance.cost import (inspect_model_request_cost,
         )
         before = sorted(str(p) for p in self.root.rglob("*"))
@@ -500,7 +500,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
                         self.runner, self.id, self.model, self.policy,
                         self.receipt(), self.trust, now=self.now, **args,)
 
-    def test_p4_17_audit_claim_is_single_use_and_never_authorizes_dispatch(self):
+    def test_audit_claim_is_single_use_and_never_authorizes_dispatch(self):
         from alpha_research.orchestration.authorization.grant_audit import (reserve_research_grant_audit,
         )
         from alpha_research.orchestration.authorization.grant_audit import (inspect_research_grant_claim,
@@ -526,7 +526,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(inspect_research_grant_claim(
             self.runner, self.id), reserved)
 
-    def test_p4_17_global_audit_prevents_grant_and_approval_reuse_across_tasks(self):
+    def test_global_audit_prevents_grant_and_approval_reuse_across_tasks(self):
         from alpha_research.orchestration.authorization.grant_audit import (reserve_research_grant_audit,
         )
         from alpha_research.orchestration.authorization.grant_audit import (inspect_research_grant_claim,
@@ -566,7 +566,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(accepted["status"], "RESERVED_RESEARCH_GRANT_AUDIT_ONLY")
         self.assertEqual(accepted["grant_id"], "e" * 32)
 
-    def test_p4_17_corrupted_or_symlinked_claim_ledger_fails_closed(self):
+    def test_corrupted_or_symlinked_claim_ledger_fails_closed(self):
         from alpha_research.orchestration.authorization.grant_audit import (reserve_research_grant_audit,
         )
         from alpha_research.orchestration.authorization.grant_audit import (inspect_research_grant_claim,
@@ -603,7 +603,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertEqual(foreign.read_text(encoding="utf-8"),
                          '{"unrelated":true}')
 
-    def test_p4_17_two_concurrent_local_claims_cannot_consume_twice(self):
+    def test_two_concurrent_local_claims_cannot_consume_twice(self):
         from concurrent.futures import ThreadPoolExecutor
         from alpha_research.orchestration.authorization.grant_audit import (reserve_research_grant_audit,
         )

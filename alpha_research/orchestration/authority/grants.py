@@ -1,4 +1,4 @@
-"""P4.25 separately deployable reference backend for an atomic research Grant.
+"""separately deployable reference backend for an atomic research Grant.
 
 This is a database/service *component*, not an in-process production
 authorization bypass. No orchestrator or BRAIN/LLM client imports it.
