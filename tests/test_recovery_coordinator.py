@@ -516,13 +516,13 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             )
         self.assertEqual(agent.calls, 0)
 
-    def test_read_back_regular_requires_saved_results(self):
+    def test_read_back_regular_finishes_missing_saved_results(self):
         batch = self._regular_target(status="READ_BACK")
         (batch / "results.json").unlink()
-        with self.assertRaisesRegex(RecoveryError, "no saved results"):
-            RecoveryCoordinator(self.root).recover(
-                batch, gateway=self.gateway, agent=FakeAgent()
-            )
+        agent = FakeAgent()
+        RecoveryCoordinator(self.root).recover(batch, gateway=self.gateway, agent=agent)
+        self.assertEqual(agent.calls, 1)
+        self.assertEqual(self.gateway.calls, [])
 
     def test_super_and_optimization_use_existing_intent_handler(self):
         for workflow in ("super", "optimization"):

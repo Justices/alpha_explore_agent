@@ -191,12 +191,10 @@ class BatchRecoveryService:
             raise ResearchError(
                 "simulation intent differs from locked research evidence"
             )
+        self.gateway.call("set_case", case_key=runner["case_key"], run_id=runner["run_id"])
         if intent["status"] in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
             if self.stop_flag and self.stop_flag.exists():
                 raise ResearchError("stop flag is set; no new simulation posted")
-            self.gateway.call(
-                "set_case", case_key=runner["case_key"], run_id=runner["run_id"]
-            )
             _emit_execution_event(
                 execution_context,
                 "regular.recovery_simulation_posting",
