@@ -2,6 +2,7 @@
 
 from alpha_research.orchestration.tasks.capacity import can_allocate, effective_capacity
 from alpha_research.orchestration.tasks.contracts import AdmittedExecution
+from alpha_research.state.writer_lock import SingleWriterLock
 
 
 class AdmissionService:
@@ -12,10 +13,13 @@ class AdmissionService:
     def inspect(self, row):
         allocations = self.runtime.allocator.snapshot()["allocations"]
         platform = self.runtime.capacity_snapshot()
+        lock = self.tasks.execution_lock(row["task_id"])
+        workspace_available = not SingleWriterLock.is_held(lock) and not any(
+            self.tasks.execution_lock(task_id) == lock for task_id in allocations
+        )
         return {
-            "can_admit": can_allocate(
-                row["task_id"], row["slots"], allocations, platform
-            ),
+            "can_admit": workspace_available
+            and can_allocate(row["task_id"], row["slots"], allocations, platform),
             "available": effective_capacity(allocations, platform),
             "allocations": allocations,
             "platform": platform,

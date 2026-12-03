@@ -1,28 +1,29 @@
 """Validate a requested task recovery against its locked workflow evidence."""
 
+from pathlib import Path
+
 from alpha_research.orchestration.recovery import RecoveryCoordinator
 from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.orchestration.engine import MainOrchestrator
-from alpha_research.state.task_workspace import task_identity
+from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
 
 
 class TaskRecoveryPlanner:
-    def cli_command(self, workspace, row, args):
+    def cli_command(self, binding, row, args):
+        workspace = binding.root
+        control_target = None
         if args.command == "run-campaign" and getattr(args, "resume_campaign", None):
-            _, workflow = self.command(workspace, row, args.resume_campaign, "regular")
+            _, workflow = self.command(binding, row, args.resume_campaign, "regular")
             return list(args.command_arguments), workflow
         if args.command == "recover-task":
-            shared, _ = task_identity(workspace)
-            control = MainOrchestrator(shared)
-            task = control.load(args.task_id)
-            if control.execution_workspace(task) != workspace:
-                raise ValueError(
-                    "control-plane task belongs to another execution workspace"
-                )
-            target = (task.get("recovery_target") or {}).get("ref")
+            control = MainOrchestrator(binding.shared_root)
+            control_target = ControlRecoveryTarget.load(
+                control, args.task_id, workspace, expected_workflow=row["workflow"]
+            )
+            target = control_target.reference
         else:
             target = next(
                 (
@@ -44,27 +45,43 @@ class TaskRecoveryPlanner:
         expected = getattr(args, "workflow", row["workflow"])
         if expected != row["workflow"]:
             raise ValueError("recovery workflow conflicts with the original task")
+        if not binding.owns(target):
+            raise ValueError("recovery target belongs to another research")
         report = RecoveryCoordinator(workspace).inspect_target(
-            target, expected_workflow=expected
+            target, expected_workflow=expected, control_target=control_target
         )
-        if report["status"] != "RECOVERABLE":
+        if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
             raise ValueError("saved evidence cannot be recovered")
         return list(
             args.command_arguments
         ), expected if expected == "regular" else expected + "_recovery"
 
-    def command(self, workspace, row, target, workflow):
+    def command(self, binding, row, target, workflow):
+        workspace = binding.root
         if workflow != row["workflow"]:
             raise ValueError("recovery workflow conflicts with the original task")
         if workflow == "regular":
-            _, campaign = CampaignRepository(
+            if isinstance(target, str) and Path(target).is_absolute():
+                if not binding.owns(target):
+                    raise ValueError("Regular batch belongs to another research")
+                report = RecoveryCoordinator(workspace).inspect_target(
+                    target, expected_workflow=workflow
+                )
+                if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
+                    raise ValueError("saved Regular batch cannot be recovered")
+                return ["recover-workflow", "--workflow=regular", target], workflow
+            path, campaign = CampaignRepository(
                 workspace, ResearchRecordStore(workspace)
             ).load(target)
+            if not binding.owns(path):
+                raise ValueError("Campaign belongs to another research")
             if not campaign_can_resume(campaign):
                 raise ValueError("campaign has no recoverable batches")
             return ["run-campaign", "--resume-campaign=" + target], workflow
         if workflow in {"super", "optimization"}:
             path = recovery_intent_path(workspace, target)
+            if not binding.owns(path):
+                raise ValueError("recovery target belongs to another research")
             admission = RecoveryCoordinator(workspace).inspect_target(
                 path, expected_workflow=workflow
             )

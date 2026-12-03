@@ -12,7 +12,8 @@ from alpha_research.orchestration.tasks.capacity import (
     can_allocate,
     effective_capacity,
 )
-from alpha_research.state.task_workspace import task_identity, task_workspace
+from alpha_research.state.task_workspace import task_identity
+from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory
 from alpha_research.state.store import read_json
 
@@ -44,7 +45,9 @@ class SharedSchedulerTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             task = "a" * 32
-            self.assertEqual(task_identity(task_workspace(root, task)), (root, task))
+            self.assertEqual(
+                task_identity(WorkspaceRegistry(root).load(task).root), (root, task)
+            )
 
 
 class AsyncConsumerTests(unittest.TestCase):

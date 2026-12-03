@@ -9,6 +9,10 @@ from alpha_research.orchestration.recovery.task_resume import TaskRecoveryPlanne
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.orchestration.tasks.supervisor import TaskSupervisor
 from alpha_research.state.migrations.tasks import TaskSchemaMigration
+from alpha_research.application.research_ownership import (
+    ResearchOwnershipInspector,
+    ResearchOwnershipMigration,
+)
 
 
 def build_task_application(root, arguments, runtime, project, *, launcher=None):
@@ -26,4 +30,6 @@ def build_task_application(root, arguments, runtime, project, *, launcher=None):
         supervisor=supervisor,
         configuration=configuration,
         queries=QueryService(root=root, tasks=tasks, runtime=runtime),
+        ownership=ResearchOwnershipInspector(root),
+        ownership_migration=ResearchOwnershipMigration(tasks),
     )

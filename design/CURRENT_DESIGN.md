@@ -841,3 +841,8 @@ Agent/Session、账号 Runtime 组合、统一 Supervisor/Workbench、资格依�
 LaunchRepository 与 ProcessObserver 只投影已封存回执和 OS 租约；TaskSupervisor 是任务终态唯一写入者，进程已退出与平台未决占用独立呈现。共享页面的研究、摘要和恢复操作使用 task_id + 领域目标，避免相同范围的 Campaign ID 跨任务碰撞。页面允许多个任务排队，未知容量显示待核实；启动操作保存固定 OperationId 以支持同请求重试。全局停止下的显式 Campaign 恢复只协调已存在回执，不展开新诊断、模型规划、已发布未提交组或 Dataset 优化。
 
 本组仍只做静态检查并迁移现有用例，没有新增或运行测试，也没有调用模型或 BRAIN。原根工作区的既有证据归属迁移仍需完成：必须保留原路径和签名，以明确的研究/工作流/配置绑定接入新任务，不能用新建空工作区冒充恢复。后续还包括 ResearchAgent/Session、原生运行聚合、资格依赖、控制面与历史命名收口；当前没有宣称全部开发完成。
+
+
+第十一组落实原工作区证据接续：WorkspaceBinding 将任务元数据、固定配置与研究证据位置分开。新研究仍使用隔离 workspace；原目录按 Campaign 或原生 run 的实际 research_id、文件引用与平台 case/run 单独登记共享绑定，不把多项研究虚构为一个 Task，不移动或重签预注册、Intent、模型响应和平台回执。共享目录的任务使用独立 research-execution lease 串行执行，账号服务仍持有根 agent lease；完整槽位准入同时检查共享执行位置，未知 POST 按已验证的绑定归属计算一次。
+
+CLI 与工作台的显式接续通过 ResearchApplication.adopt，先核对研究目标、原模型选择、控制面执行绑定及原子进程租约，再固定配置并进入统一 Supervisor。缺少或冲突的证据拒绝接续，不推测空闲槽位。只读查询按绑定归属投影，原工作区只汇总一次；未绑定 Campaign 可显式恢复或在进程和回执检查后删除，删除不移除任务所有的进程回执或租约。共享绑定不会绕过 Local Pilot 的离线保存响应限制。该迁移仍只完成代码和静态核对，未运行自动测试或真实研究。

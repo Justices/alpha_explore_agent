@@ -65,10 +65,13 @@ class LaunchRepository:
         records.sort(key=lambda item: (item[0], item[1]["launch_id"]), reverse=True)
         return [row for _, row in (records if limit is None else records[:limit])]
 
-    def observe(self, item):
+    def observe(self, item, *, execution_lock=None):
         workspace = self.directory.parents[2]
         observed = ProcessObserver().inspect(
-            workspace, item["launch_id"], workflow=item.get("workflow")
+            workspace,
+            item["launch_id"],
+            workflow=item.get("workflow"),
+            execution_lock=execution_lock,
         )
         platform = inspect_local_platform_evidence(workspace)
         return {**item, **(observed.get("outcome") or {}), **observed, **platform}

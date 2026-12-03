@@ -2,6 +2,7 @@
 
 from alpha_research.state.store import read_json
 from alpha_research.state.task_workspace import platform_roots
+from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.evidence import read_platform_json
 
@@ -9,6 +10,10 @@ from alpha_research.integrations.brain.runtime.evidence import read_platform_jso
 class SubmissionLedger:
     def __init__(self, shared_state):
         self.shared_state = shared_state
+        self.workspaces = WorkspaceRegistry(shared_state.parent)
+
+    def owner(self, path, marker):
+        return self.workspaces.platform_owner(path, marker)
 
     def pending(self, account):
         for marker_path in (

@@ -1,13 +1,99 @@
 """Shared research application boundary for CLI and Workbench adapters."""
 
 from uuid import uuid4
+from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
+from alpha_research.orchestration.engine import MainOrchestrator
+from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
 
 
 class ResearchApplication:
-    def __init__(self, *, supervisor, queries, configuration):
+    def __init__(
+        self, *, supervisor, queries, configuration, ownership, ownership_migration
+    ):
         self.supervisor = supervisor
         self.queries = queries
         self.configuration = configuration
+        self.ownership = ownership
+        self.ownership_migration = ownership_migration
+
+    def adopt(
+        self,
+        target,
+        workflow,
+        selection,
+        slots,
+        *,
+        operation_id=None,
+        attached=False,
+        configuration_snapshot=None,
+        arguments=None,
+    ):
+        """Explicitly resume existing evidence through the current task boundary."""
+        with self.supervisor.lock:
+            operation_id = operation_id or uuid4().hex
+            control_target = (
+                ControlRecoveryTarget.load(
+                    MainOrchestrator(self.supervisor.tasks.root),
+                    arguments.task_id,
+                    self.supervisor.tasks.root,
+                    expected_workflow=workflow,
+                )
+                if arguments is not None and arguments.command == "recover-task"
+                else None
+            )
+            ownership = self.ownership.inspect(
+                target, workflow, operation_id, control_target=control_target
+            )
+            matching = [
+                binding
+                for binding in WorkspaceRegistry(self.supervisor.tasks.root).list()
+                if binding.research_id == ownership.binding.research_id
+            ]
+            if len(matching) > 1:
+                raise ValueError("research has conflicting task owners")
+            if matching:
+                binding = matching[0]
+                if (binding.directory / "task.json").is_file():
+                    row = self.supervisor.tasks.load(binding.task_id)
+                    if selection is not None and row.get("models") != selection:
+                        raise ValueError(
+                            "recovery model selection conflicts with the original task"
+                        )
+                    if binding.task_id == operation_id:
+                        return self.supervisor.restore_operation(
+                            binding.task_id, attached=attached
+                        )
+                    if row["status"] in {"running", "recovering"}:
+                        return row
+                    if arguments is not None:
+                        return self.supervisor.resume_cli(
+                            binding.task_id, arguments, attached=attached
+                        )
+                    return self.supervisor.resume(
+                        binding.task_id, ownership.target, workflow
+                    )
+                operation_id = binding.task_id
+                ownership = self.ownership.inspect(
+                    target, workflow, operation_id, control_target=control_target
+                )
+            self.ownership_migration.fence(ownership, selection)
+            command = (
+                self.supervisor.recovery.cli_command(
+                    ownership.binding, {"workflow": workflow}, arguments
+                )[0]
+                if arguments is not None
+                else ownership.command
+            )
+            return self.start(
+                workflow,
+                list(command),
+                selection,
+                slots,
+                operation_id=operation_id,
+                attached=attached,
+                configuration_snapshot=configuration_snapshot,
+                workspace_binding=ownership.binding,
+            )
 
     def start(
         self,
@@ -19,6 +105,7 @@ class ResearchApplication:
         operation_id=None,
         attached=False,
         configuration_snapshot=None,
+        workspace_binding=None,
     ):
         if type(slots) is not int or not 1 <= slots <= 8:
             raise ValueError("simulation slots must be an integer from 1 to 8")
@@ -58,17 +145,32 @@ class ResearchApplication:
         }
         if command[0] not in allowed.get(workflow, set()):
             raise ValueError("research command conflicts with the requested workflow")
-        task_id = operation_id or uuid4().hex
+        task_id = operation_id or (
+            workspace_binding.task_id if workspace_binding else uuid4().hex
+        )
         tasks = self.supervisor.tasks
         with self.supervisor.lock:
             if self.supervisor.closed or not self.supervisor.accepting:
                 raise RuntimeError("research application is closed")
-            workspace = tasks.workspace(task_id)
+            binding = workspace_binding or WorkspaceBinding(tasks.root, task_id)
+            if binding.task_id != task_id or binding.shared_root != tasks.root:
+                raise ValueError("operation and workspace identities differ")
+            if binding.layout == "shared" and not (
+                command[0].startswith("recover")
+                or command[0] == "run-campaign"
+                and any(item.startswith("--resume-campaign") for item in command)
+            ):
+                raise ValueError("shared evidence can only enter an explicit recovery")
             request = {
                 "workflow": workflow,
                 "args": list(command),
                 "models": selection,
                 "slots": slots,
+                **(
+                    {"workspace": binding.to_record()}
+                    if binding.layout == "shared"
+                    else {}
+                ),
             }
             operation = tasks.operation(task_id)
             if operation is None:
@@ -81,7 +183,8 @@ class ResearchApplication:
                 )
             elif operation["request"] != request:
                 raise ValueError("operation ID belongs to a different request")
-            if (workspace.parent / "task.json").exists():
+            WorkspaceRegistry(tasks.root).bind(binding)
+            if (tasks.directory(task_id) / "task.json").exists():
                 saved = tasks.load(task_id)
                 if (
                     saved["workflow"],
@@ -91,7 +194,10 @@ class ResearchApplication:
                 ) != (workflow, list(command), selection, slots):
                     raise ValueError("operation ID belongs to a different request")
                 return self.supervisor.restore_operation(task_id, attached=attached)
-            pinned = self.configuration.pin(workspace, operation["configuration"])
+            pinned = self.configuration.pin(
+                binding.configuration, operation["configuration"]
+            )
+            binding.root.mkdir(parents=True, exist_ok=True)
             row = {
                 "schema_version": 2,
                 "revision": None,
@@ -102,6 +208,7 @@ class ResearchApplication:
                 "attached": attached,
                 "args": list(command),
                 "created_at": operation["accepted_at"],
+                "recovery_requested": binding.layout == "shared",
                 **pinned,
             }
             return self.supervisor.enqueue(row, command, workflow)

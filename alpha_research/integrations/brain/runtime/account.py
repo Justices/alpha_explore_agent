@@ -129,6 +129,17 @@ class BrainAccountRuntime:
                     shared_state=self.state_root,
                     stop_signals=RuntimeStopToken(stop_signals, self.closing),
                     poll_timeout=self.poll_timeout,
+                    task_id=(
+                        binding.task_id
+                        if binding.task_id
+                        and (
+                            self.state_root
+                            / "research_tasks"
+                            / binding.task_id
+                            / "task.json"
+                        ).is_file()
+                        else None
+                    ),
                 )
                 return CaseServices(
                     workspace,
@@ -170,10 +181,9 @@ class BrainAccountRuntime:
     def capacity_snapshot(self):
         by_task = {}
         markers = list(self.ledger.pending(self.identity.namespace()))
-        for path, _ in markers:
-            relative = path.relative_to(self.state_root)
-            if relative.parts[0] == "research_tasks":
-                task_id = relative.parts[1]
+        for path, marker in markers:
+            task_id = self.ledger.owner(path, marker)
+            if task_id is not None:
                 by_task[task_id] = by_task.get(task_id, 0) + 1
         return {
             "limit": 8,

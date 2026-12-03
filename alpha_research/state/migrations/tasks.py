@@ -24,7 +24,7 @@ class TaskSchemaMigration:
             if not re.fullmatch(r"[0-9a-f]{32}", entry.name):
                 continue
             workspace = self.tasks.workspace(entry.name)
-            path = workspace.parent / "task.json"
+            path = self.tasks.directory(entry.name) / "task.json"
             if not path.exists():
                 continue
             with SingleWriterLock(path.with_suffix(".lock")):
@@ -44,7 +44,7 @@ class TaskSchemaMigration:
                     ("config", "nastu_quant.json"),
                     ("registry", "model_registry.json"),
                 ):
-                    source = workspace / "config" / name
+                    source = self.tasks.configuration(entry.name) / name
                     if source.is_symlink() or source.parent.is_symlink():
                         raise ValueError("task configuration symlink forbidden")
                     value = json.loads(source.read_text(encoding="utf-8"))

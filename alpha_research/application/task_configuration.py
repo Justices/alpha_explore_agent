@@ -144,15 +144,15 @@ class TaskConfiguration:
             ).encode("utf-8")
         ).hexdigest()
 
-    def pin(self, workspace, snapshot):
-        workspace = Path(workspace)
-        workspace.mkdir(parents=True, exist_ok=True)
+    def pin(self, directory, snapshot):
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
         hashes = {}
         for key, name in (
             ("config", "nastu_quant.json"),
             ("registry", "model_registry.json"),
         ):
-            path = workspace / "config" / name
+            path = directory / name
             value = snapshot[key]
             if path.is_symlink() or path.parent.is_symlink():
                 raise ValueError("task configuration symlink forbidden")
@@ -168,12 +168,12 @@ class TaskConfiguration:
             hashes[key + "_sha256"] = self.digest(value)
         return hashes
 
-    def verify(self, workspace, row):
+    def verify(self, directory, row):
         for key, name in (
             ("config_sha256", "nastu_quant.json"),
             ("registry_sha256", "model_registry.json"),
         ):
-            path = Path(workspace) / "config" / name
+            path = Path(directory) / name
             if (
                 path.is_symlink()
                 or self.digest(json.loads(path.read_text(encoding="utf-8"))) != row[key]

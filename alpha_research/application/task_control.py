@@ -12,6 +12,26 @@ class TaskControlEndpoint:
             raise ValueError("task control requires an object")
         operation = request.get("operation")
         app = self.application
+        if operation == "adopt" and set(request) == {
+            "operation",
+            "operation_id",
+            "workflow",
+            "target",
+            "models",
+            "slots",
+            "configuration",
+            "arguments",
+        }:
+            return app.adopt(
+                request["target"],
+                request["workflow"],
+                request["models"],
+                request["slots"],
+                operation_id=request["operation_id"],
+                attached=True,
+                configuration_snapshot=request["configuration"],
+                arguments=self._arguments(request["arguments"]),
+            )
         if operation == "enqueue" and set(request) == {
             "operation",
             "operation_id",
@@ -39,19 +59,22 @@ class TaskControlEndpoint:
             "task_id",
             "arguments",
         }:
-            args = request["arguments"]
-            if not isinstance(args, dict) or set(args) - {
-                "command",
-                "command_arguments",
-                "resume_campaign",
-                "workflow",
-                "target",
-                "batch_dir",
-                "intent_path",
-                "task_id",
-            }:
-                raise ValueError("invalid recovery arguments")
             return app.supervisor.resume_cli(
-                request["task_id"], SimpleNamespace(**args), attached=True
+                request["task_id"], self._arguments(request["arguments"]), attached=True
             )
         raise ValueError("unsupported task control operation")
+
+    @staticmethod
+    def _arguments(args):
+        if not isinstance(args, dict) or set(args) - {
+            "command",
+            "command_arguments",
+            "resume_campaign",
+            "workflow",
+            "target",
+            "batch_dir",
+            "intent_path",
+            "task_id",
+        }:
+            raise ValueError("invalid recovery arguments")
+        return SimpleNamespace(**args)

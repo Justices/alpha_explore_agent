@@ -2,6 +2,7 @@
 process. Enforces the command whitelist client-side and the RA-Gate
 precondition for correlation checks before anything reaches the driver.
 """
+
 import json
 import os
 import subprocess
@@ -11,16 +12,23 @@ from threading import RLock
 from pathlib import Path
 
 from alpha_research.qualification.gates import (
-    assert_correlation_allowed, local_self_correlation_state, ra_correlation_check_state,
+    assert_correlation_allowed,
+    local_self_correlation_state,
+    ra_correlation_check_state,
 )
 from alpha_research.integrations.brain.guarded_protocol import (
-    GUARDED_ORCHESTRATION_READS, GUARDED_FORBIDDEN_CLAIMS,
+    GUARDED_ORCHESTRATION_READS,
+    GUARDED_FORBIDDEN_CLAIMS,
     READONLY_PROBE_COMMANDS,
     guarded_request_allowed,
 )
-from alpha_research.integrations.brain.catalog_contract import research_catalog_request_allowed
+from alpha_research.integrations.brain.catalog_contract import (
+    research_catalog_request_allowed,
+)
 from alpha_research.integrations.brain.catalog_error_codes import (
-    CATALOG_FAILURE_CODES, CATALOG_FAILURE_STAGES, CATALOG_DRIVER_PHASES,
+    CATALOG_FAILURE_CODES,
+    CATALOG_FAILURE_STAGES,
+    CATALOG_DRIVER_PHASES,
 )
 
 WHITELIST = {
@@ -30,20 +38,41 @@ WHITELIST = {
     "tag_alpha",
     "get_platform_setting_options",
     "get_simulation_settings_schema",
-    "get_datasets", "get_dataset_details", "get_datafields", "get_operators",
-    "validate_simulation_settings", "simulate_batch", "simulate_canary_once", "simulate_super",
-    "resume_simulation_batch", "simulation_slots", "enqueue_regular_batch",
-    "collect_simulation_job", "audit_alphas", "check_local_self_correlation",
-    "get_alpha_details", "get_alpha_pnl", "get_alpha_yearly_stats",
-    "check_correlation", "get_user_alphas",
+    "get_datasets",
+    "get_dataset_details",
+    "get_datafields",
+    "get_operators",
+    "validate_simulation_settings",
+    "simulate_batch",
+    "simulate_canary_once",
+    "simulate_super",
+    "resume_simulation_batch",
+    "simulation_slots",
+    "enqueue_regular_batch",
+    "collect_simulation_job",
+    "audit_alphas",
+    "check_local_self_correlation",
+    "get_alpha_details",
+    "get_alpha_pnl",
+    "get_alpha_yearly_stats",
+    "check_correlation",
+    "get_user_alphas",
 }
 READ_ONLY_COMMANDS = {
     "check_simulation_cache",
-    "get_platform_setting_options", "get_simulation_settings_schema",
-    "get_datasets", "get_dataset_details", "get_datafields", "get_operators",
-    "validate_simulation_settings", "get_alpha_details", "get_alpha_pnl",
+    "get_platform_setting_options",
+    "get_simulation_settings_schema",
+    "get_datasets",
+    "get_dataset_details",
+    "get_datafields",
+    "get_operators",
+    "validate_simulation_settings",
+    "get_alpha_details",
+    "get_alpha_pnl",
     "check_local_self_correlation",
-    "get_alpha_yearly_stats", "check_correlation", "get_user_alphas",
+    "get_alpha_yearly_stats",
+    "check_correlation",
+    "get_user_alphas",
     "audit_alphas",
 }
 
@@ -53,8 +82,9 @@ READ_ONLY_COMMANDS = {
 # Orchestration production mode defaults to a minimal *positive* read
 # allowlist. Future commands cannot silently become authorized writes.
 class GatewayError(RuntimeError):
-    def __init__(self, message, *, code=None, stage=None, kind=None,
-                 phase=None, source=None):
+    def __init__(
+        self, message, *, code=None, stage=None, kind=None, phase=None, source=None
+    ):
         super().__init__(message)
         self.code = code
         self.stage = stage
@@ -64,11 +94,18 @@ class GatewayError(RuntimeError):
 
 
 class Gateway:
-    def __init__(self, driver_path: Path = None, alpha_lookup=None, *,
-                 credentials=None, read_only=False,
-                 orchestration_guarded=False,
-                 research_catalog_scope=None,
-                 research_catalog_source_alpha_id=None, environ=None):
+    def __init__(
+        self,
+        driver_path: Path = None,
+        alpha_lookup=None,
+        *,
+        credentials=None,
+        read_only=False,
+        orchestration_guarded=False,
+        research_catalog_scope=None,
+        research_catalog_source_alpha_id=None,
+        environ=None,
+    ):
         """alpha_lookup: callable(alpha_id) -> alpha state dict, used for
         the correlation precondition check (design §3.3, second layer)."""
         if type(read_only) is not bool or type(orchestration_guarded) is not bool:
@@ -91,10 +128,12 @@ class Gateway:
         self.research_catalog_source_alpha_id = research_catalog_source_alpha_id
         if research_catalog_scope is not None:
             if read_only or orchestration_guarded:
-                raise GatewayError("research catalog profile cannot combine Gateway modes")
+                raise GatewayError(
+                    "research catalog profile cannot combine Gateway modes"
+                )
             if not research_catalog_request_allowed(
-                    "get_datasets", research_catalog_scope,
-                    research_catalog_scope):
+                "get_datasets", research_catalog_scope, research_catalog_scope
+            ):
                 raise GatewayError("research catalog requires exact pinned scope")
         elif research_catalog_source_alpha_id is not None:
             raise GatewayError("research catalog source Alpha needs pinned scope")
@@ -106,8 +145,11 @@ class Gateway:
 
     @property
     def supports_deferred_simulations(self):
-        return (not self.read_only and not self.orchestration_guarded
-                and self.research_catalog_scope is None)
+        return (
+            not self.read_only
+            and not self.orchestration_guarded
+            and self.research_catalog_scope is None
+        )
 
     def start(self) -> dict:
         # A second start must never abandon a running BRAIN session/child.
@@ -117,14 +159,23 @@ class Gateway:
             # No independent remote consumption/session attestation exists.
             # A local key file or claim cannot permit subprocess startup.
             raise GatewayError(
-                "research Catalog requires independent grant consumer; live disabled")
+                "research Catalog requires independent grant consumer; live disabled"
+            )
         endpoint = self.environ.get("ALPHA_BRAIN_RUNTIME_ENDPOINT")
         if not self._custom_driver:
             from alpha_research.state.paths import default_state_root
             from alpha_research.state.task_workspace import task_identity
-            state = Path(self.environ.get("NASTU_QUANT_STATE_DIR",
-                         default_state_root() / "state")).resolve()
-            identity = task_identity(state.parent)
+
+            state = Path(
+                self.environ.get(
+                    "NASTU_QUANT_STATE_DIR", default_state_root() / "state"
+                )
+            ).resolve()
+            from alpha_research.state.workspaces import admitted_identity
+
+            identity = admitted_identity(state.parent, self.environ) or task_identity(
+                state.parent
+            )
             if identity and not endpoint:
                 raise GatewayError("managed task requires shared BRAIN runtime")
             if not endpoint:
@@ -133,7 +184,9 @@ class Gateway:
                     endpoint = str(discovered)
         if endpoint:
             if self._credentials is not None:
-                raise GatewayError("shared runtime owns credentials; per-task credentials forbidden")
+                raise GatewayError(
+                    "shared runtime owns credentials; per-task credentials forbidden"
+                )
             return self._connect_shared(endpoint)
         env = dict(self.environ)
         command = [sys.executable, str(self.driver_path)]
@@ -145,8 +198,14 @@ class Gateway:
             command.append("--brain-credentials-stdin")
         self.proc = subprocess.Popen(
             command,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", bufsize=1, env=env)
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=env,
+        )
         try:
             if self._credentials is not None:
                 # Credentials never appear in the CLI or process environment.
@@ -171,12 +230,21 @@ class Gateway:
     def _connect_shared(self, endpoint):
         try:
             from alpha_research.state.paths import default_state_root
-            from alpha_research.state.task_workspace import task_workspace
-            state = Path(self.environ.get("NASTU_QUANT_STATE_DIR",
-                         default_state_root() / "state")).resolve()
+            from alpha_research.state.workspaces import WorkspaceRegistry
+
+            state = Path(
+                self.environ.get(
+                    "NASTU_QUANT_STATE_DIR", default_state_root() / "state"
+                )
+            ).resolve()
             task_id = self.environ.get("ALPHA_RESEARCH_TASK_ID")
-            parent = Path(self.environ.get("ALPHA_BRAIN_SHARED_ROOT", str(state.parent))).resolve()
-            if task_id and task_workspace(parent, task_id) / "state" != state:
+            parent = Path(
+                self.environ.get("ALPHA_BRAIN_SHARED_ROOT", str(state.parent))
+            ).resolve()
+            if (
+                task_id
+                and WorkspaceRegistry(parent).load(task_id).root / "state" != state
+            ):
                 raise ValueError("task workspace mismatch")
             if not task_id and parent / "state" != state:
                 raise ValueError("runtime workspace mismatch")
@@ -191,22 +259,38 @@ class Gateway:
                 raise ValueError("invalid runtime port")
             if not isinstance(info.get("token"), str) or len(info["token"]) < 32:
                 raise ValueError("invalid runtime token")
-            self._socket = socket.create_connection(("127.0.0.1", info["port"]), timeout=10)
+            self._socket = socket.create_connection(
+                ("127.0.0.1", info["port"]), timeout=10
+            )
             self._stream = self._socket.makefile("rwb")
-            mode = "read_only" if self.read_only else "guarded" if self.orchestration_guarded else "regular"
+            mode = (
+                "read_only"
+                if self.read_only
+                else "guarded"
+                if self.orchestration_guarded
+                else "regular"
+            )
             slots = int(self.environ.get("ALPHA_SIMULATION_SLOTS", "1"))
             self._socket.settimeout(1230)
-            self.auth_info = self._send({"token": info["token"], "mode": mode,
-                                        "task_id": task_id, "slots": slots,
-                                        "launch_id": self.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"),
-                                        "runtime_id": info["runtime_id"]})
+            self.auth_info = self._send(
+                {
+                    "token": info["token"],
+                    "mode": mode,
+                    "task_id": task_id,
+                    "slots": slots,
+                    "launch_id": self.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"),
+                    "runtime_id": info["runtime_id"],
+                }
+            )
             if not self.auth_info.get("ok"):
                 raise ValueError("runtime admission failed")
             self._socket.settimeout(None)
             return self.auth_info
         except Exception as exc:
             self._close_shared()
-            raise GatewayError("shared BRAIN runtime unavailable; no private fallback") from exc
+            raise GatewayError(
+                "shared BRAIN runtime unavailable; no private fallback"
+            ) from exc
 
     def _close_shared(self):
         if self._stream is not None:
@@ -232,8 +316,7 @@ class Gateway:
                 proc.kill()
                 proc.wait(timeout=5)
         finally:
-            for stream in (getattr(proc, "stdin", None),
-                           getattr(proc, "stdout", None)):
+            for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None)):
                 if stream is not None:
                     try:
                         stream.close()
@@ -255,7 +338,9 @@ class Gateway:
     def _send_locked(self, payload: dict) -> dict:
         if self._stream is not None:
             try:
-                self._stream.write(json.dumps(payload, ensure_ascii=True).encode() + b"\n")
+                self._stream.write(
+                    json.dumps(payload, ensure_ascii=True).encode() + b"\n"
+                )
                 self._stream.flush()
                 line = self._stream.readline(32 * 1024 * 1024 + 1)
                 if not line or len(line) > 32 * 1024 * 1024 or not line.endswith(b"\n"):
@@ -263,18 +348,28 @@ class Gateway:
                 return json.loads(line)
             except (OSError, ValueError) as exc:
                 self._close_shared()
-                raise GatewayError("shared runtime response unavailable; never automatically replay") from exc
+                raise GatewayError(
+                    "shared runtime response unavailable; never automatically replay"
+                ) from exc
         self.proc.stdin.write(json.dumps(payload) + "\n")
         self.proc.stdin.flush()
         return self._read_response()
 
     def set_audit_evidence(self, details, self_corr_max, local_self=None):
         alpha_id = details.get("id")
-        if not isinstance(alpha_id, str) or not alpha_id or ra_correlation_check_state(details) != "pass":
+        if (
+            not isinstance(alpha_id, str)
+            or not alpha_id
+            or ra_correlation_check_state(details) != "pass"
+        ):
             raise GatewayError("terminal RA evidence is required for the audit")
         self._audit_evidence[alpha_id] = {
-            "state": "RA_PASSED", "ra_readable": True, "ra_fail_count": 0,
-            "self_corr_max": self_corr_max, "local_self": local_self}
+            "state": "RA_PASSED",
+            "ra_readable": True,
+            "ra_fail_count": 0,
+            "self_corr_max": self_corr_max,
+            "local_self": local_self,
+        }
 
     def clear_audit_evidence(self, alpha_id):
         self._audit_evidence.pop(alpha_id, None)
@@ -285,20 +380,25 @@ class Gateway:
     def call(self, cmd: str, **params) -> dict:
         if self.research_catalog_scope is not None:
             if not research_catalog_request_allowed(
-                    cmd, params, self.research_catalog_scope,
-                    source_alpha_id=self.research_catalog_source_alpha_id):
-                raise GatewayError(
-                    "research Catalog command or scope is not admitted")
+                cmd,
+                params,
+                self.research_catalog_scope,
+                source_alpha_id=self.research_catalog_source_alpha_id,
+            ):
+                raise GatewayError("research Catalog command or scope is not admitted")
             raise GatewayError(
-                "research Catalog requires independent grant consumer; live disabled")
+                "research Catalog requires independent grant consumer; live disabled"
+            )
         if self.orchestration_guarded and cmd not in GUARDED_ORCHESTRATION_READS:
             # Negative admission is independently rechecked by the driver.
             raise GatewayError(
                 "orchestrated BRAIN write requires trusted live admission "
-                "consumer; dispatch disabled")
+                "consumer; dispatch disabled"
+            )
         if self.orchestration_guarded and not guarded_request_allowed(cmd, params):
             raise GatewayError(
-                "orchestrated BRAIN read refuses untrusted execution claims")
+                "orchestrated BRAIN read refuses untrusted execution claims"
+            )
         if self.read_only and cmd not in READONLY_PROBE_COMMANDS:
             raise GatewayError("read-only BRAIN probe forbids this command")
         if cmd not in WHITELIST:
@@ -309,13 +409,18 @@ class Gateway:
             if alpha is None and self.alpha_lookup is not None and alpha_id:
                 alpha = self.alpha_lookup(alpha_id)
             if alpha is None:
-                raise GatewayError(
-                    "correlation check refused: alpha state unknown")
+                raise GatewayError("correlation check refused: alpha state unknown")
             assert_correlation_allowed(alpha)  # raises GateOrderError
-            if (cmd == "check_correlation" and
-                    local_self_correlation_state(alpha.get("local_self"),
-                                                 alpha.get("self_corr_max")) != "pass"):
-                raise GatewayError("platform correlation requires a completed local self prefilter")
+            if (
+                cmd == "check_correlation"
+                and local_self_correlation_state(
+                    alpha.get("local_self"), alpha.get("self_corr_max")
+                )
+                != "pass"
+            ):
+                raise GatewayError(
+                    "platform correlation requires a completed local self prefilter"
+                )
         if self._stream is None and (self.proc is None or self.proc.poll() is not None):
             raise GatewayError("driver is not running")
         resp = self._send({"cmd": cmd, **params})
@@ -323,32 +428,58 @@ class Gateway:
             # Never propagate untrusted provider error bodies: they may
             # contain credentials, request headers or account identifiers.
             code = resp.get("error_code")
-            if (code == "CATALOG_MANUAL_PULL_REQUIRED"
-                    and cmd in {"get_datasets", "get_datafields", "get_operators", "get_dataset_details"}):
-                raise GatewayError(f"{cmd}: 本地目录缺失或过期，请在工作台手动拉取",
-                                   code=code)
+            if code == "CATALOG_MANUAL_PULL_REQUIRED" and cmd in {
+                "get_datasets",
+                "get_datafields",
+                "get_operators",
+                "get_dataset_details",
+            }:
+                raise GatewayError(
+                    f"{cmd}: 本地目录缺失或过期，请在工作台手动拉取", code=code
+                )
             if cmd == "get_datasets" and code in CATALOG_FAILURE_CODES:
                 stage = resp.get("error_stage")
                 kind = resp.get("error_kind")
                 phase = resp.get("error_phase")
                 source = resp.get("error_source")
-                if (not isinstance(source, dict) or set(source) != {"module", "function", "line"}
-                        or not isinstance(source["module"], str)
-                        or not (source["module"].startswith("alpha_research.integrations.brain.")
-                                or source["module"] in {"alpha_research.state.writer_lock",
-                                                       "alpha_research.state.store",
-                                                       "alpha_research.progress"})
-                        or not isinstance(source["function"], str)
-                        or type(source["line"]) is not int
-                        or not 1 <= source["line"] <= 100000):
+                if (
+                    not isinstance(source, dict)
+                    or set(source) != {"module", "function", "line"}
+                    or not isinstance(source["module"], str)
+                    or not (
+                        source["module"].startswith(
+                            "alpha_research.integrations.brain."
+                        )
+                        or source["module"]
+                        in {
+                            "alpha_research.state.writer_lock",
+                            "alpha_research.state.store",
+                            "alpha_research.progress",
+                        }
+                    )
+                    or not isinstance(source["function"], str)
+                    or type(source["line"]) is not int
+                    or not 1 <= source["line"] <= 100000
+                ):
                     source = None
                 raise GatewayError(
-                    f"{cmd} failed in platform driver", code=code,
+                    f"{cmd} failed in platform driver",
+                    code=code,
                     stage=stage if stage in CATALOG_FAILURE_STAGES else None,
-                    kind=kind if kind in {"LOCK", "PERMISSION", "OS", "PLATFORM",
-                                         "DATA_SHAPE", "UNEXPECTED"} else None,
+                    kind=kind
+                    if kind
+                    in {
+                        "LOCK",
+                        "PERMISSION",
+                        "OS",
+                        "PLATFORM",
+                        "DATA_SHAPE",
+                        "UNEXPECTED",
+                    }
+                    else None,
                     phase=phase if phase in CATALOG_DRIVER_PHASES else None,
-                    source=source)
+                    source=source,
+                )
             raise GatewayError(f"{cmd} failed in platform driver")
         return resp.get("result", resp)
 

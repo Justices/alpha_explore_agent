@@ -32,7 +32,8 @@ from alpha_research.integrations.brain.guarded_protocol import (
 )
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.orchestration.tasks.repository import TaskRepository
-from alpha_research.state.task_workspace import task_workspace, task_stop_flag
+from alpha_research.state.workspaces import WorkspaceRegistry
+from alpha_research.state.task_workspace import task_stop_flag
 from alpha_research.orchestration.tasks.capacity import SlotAdmissionError
 
 MAX_FRAME = 16 * 1024 * 1024
@@ -159,7 +160,9 @@ class ResearchConnection(socketserver.StreamRequestHandler):
             task_id = hello.get("task_id")
             slots = hello.get("slots", 1)
             if task_id is not None:
-                workspace = task_workspace(self.server.state_root.parent, task_id)
+                workspace = (
+                    WorkspaceRegistry(self.server.state_root.parent).load(task_id).root
+                )
                 manifest = TaskRepository(self.server.state_root.parent).load(task_id)
                 if (
                     manifest.get("task_id") != task_id

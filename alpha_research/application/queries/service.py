@@ -17,6 +17,7 @@ from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_identity, task_stop_flag
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from alpha_research.state.workspaces import WorkspaceRegistry
 
 
 class QueryService:
@@ -25,10 +26,10 @@ class QueryService:
         self.tasks = tasks
         self.runtime = runtime
 
-    def research(self, root=None, config=None):
+    def research(self, root=None, config=None, identity=None):
         root = Path(root) if root is not None else self.root
         stop = StopSignals(root / "state")
-        identity = task_identity(root)
+        identity = identity or task_identity(root)
         if identity:
             shared, task_id = identity
             stop.global_flag = shared / "state" / "stop.flag"
@@ -45,7 +46,40 @@ class QueryService:
 
     def task(self, task_id):
         self.tasks.load(task_id)
-        return self.research(self.tasks.workspace(task_id))
+        binding = self.tasks.binding(task_id)
+        report = self.research(
+            binding.root,
+            config=binding.configuration / "nastu_quant.json",
+            identity=(self.tasks.root, task_id),
+        )
+        if binding.layout == "shared":
+            for key, values in report.items():
+                if isinstance(values, list):
+                    report[key] = (
+                        [row for row in values if binding.includes_record(row)]
+                        if key != "unfinished_batches"
+                        else [path for path in values if binding.owns(path)]
+                    )
+            pool = report["global_alpha_pool"]
+            pool["entries"] = [
+                row
+                for row in pool.get("entries", [])
+                if any(
+                    source["candidate_id"] == row["candidate_id"]
+                    and binding.includes_record(source)
+                    for source in row.get("sources", [])
+                )
+            ]
+            self._pool_counts(pool)
+            report["v11_candidates"] = [
+                row for row in pool["entries"] if row["candidate_status"] == "CANDIDATE"
+            ]
+            report["v11_preferred"] = [
+                row
+                for row in report["v11_candidates"]
+                if row["preferred_status"] == "PREFERRED"
+            ]
+        return report
 
     def owner_for(self, target, task_id):
         if not isinstance(target, str) or not target.strip() or "\x00" in target:
@@ -61,9 +95,8 @@ class QueryService:
                 and isinstance(value, str)
             )
             workspace = self.tasks.workspace(row["task_id"])
-            owns_path = Path(target).is_absolute() and Path(
-                target
-            ).resolve().is_relative_to(workspace)
+            binding = self.tasks.binding(row["task_id"])
+            owns_path = Path(target).is_absolute() and binding.owns(target)
             owns_campaign = (
                 len(target) == 32
                 and all(c in "0123456789abcdef" for c in target)
@@ -74,6 +107,9 @@ class QueryService:
                     / "campaign_runs"
                     / (target + ".json")
                 ).is_file()
+                and binding.owns(
+                    workspace / "state/research_v1_1/campaign_runs" / (target + ".json")
+                )
             )
             if target in values or owns_path or owns_campaign:
                 matches.append(row)
@@ -93,6 +129,7 @@ class QueryService:
                     self.tasks.workspace(row["task_id"]),
                     row["launch_id"],
                     workflow=row["active_workflow"],
+                    execution_lock=self.tasks.execution_lock(row["task_id"]),
                 ),
             }
         return row
@@ -100,13 +137,23 @@ class QueryService:
     def launches(self, *, active=()):
         rows = []
         for task in self.tasks.list():
+            binding = self.tasks.binding(task["task_id"])
             for launch in LaunchRepository(self.tasks.logs(task["task_id"])).history():
                 current = launch["launch_id"] == task["launch_id"]
+                if binding.layout == "shared" and not (
+                    current
+                    or launch.get("task_id") == task["task_id"]
+                    or binding.owns(
+                        self.tasks.logs(task["task_id"])
+                        / (launch["launch_id"] + ".launch.json")
+                    )
+                ):
+                    continue
                 projection = (
                     self.observed_task(task, active)
                     if current
                     else LaunchRepository(self.tasks.logs(task["task_id"])).observe(
-                        launch
+                        launch, execution_lock=binding.execution_lock
                     )
                 )
                 rows.append(
@@ -128,8 +175,10 @@ class QueryService:
         )[:50]
 
     def campaign_summary(self, campaign_id, task_id):
-        task = self.owner_for(campaign_id, task_id)
-        workspace = self.tasks.workspace(task["task_id"])
+        workspace = self.root
+        if task_id:
+            task = self.owner_for(campaign_id, task_id)
+            workspace = self.tasks.workspace(task["task_id"])
         path, _ = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(
             campaign_id
         )
@@ -141,7 +190,28 @@ class QueryService:
         report = self.research(config=config)
         if self.tasks is None:
             return report
+        shared = [
+            binding
+            for binding in WorkspaceRegistry(self.root).list()
+            if binding.layout == "shared"
+        ]
+        shared = [
+            binding for binding in shared if (binding.directory / "task.json").is_file()
+        ]
+        for key, values in report.items():
+            if isinstance(values, list):
+                for row in values:
+                    if isinstance(row, dict):
+                        owners = [
+                            binding.task_id
+                            for binding in shared
+                            if binding.includes_record(row)
+                        ]
+                        if len(owners) == 1:
+                            row["task_id"] = owners[0]
         for task in self.tasks.list():
+            if self.tasks.binding(task["task_id"]).layout == "shared":
+                continue
             snapshot = self.task(task["task_id"])
             for key, values in snapshot.items():
                 if isinstance(values, list):
@@ -165,15 +235,7 @@ class QueryService:
             max(rows, key=lambda row: (row["latest_updated_at"], row["candidate_id"]))
             for rows in grouped.values()
         ]
-        pool["alpha_count"] = len(pool["entries"])
-        pool["candidate_count"] = sum(
-            row["candidate_status"] == "CANDIDATE" for row in pool["entries"]
-        )
-        pool["preferred_count"] = sum(
-            row["candidate_status"] == "CANDIDATE"
-            and row["preferred_status"] == "PREFERRED"
-            for row in pool["entries"]
-        )
+        self._pool_counts(pool)
         report["v11_candidates"] = [
             row for row in pool["entries"] if row["candidate_status"] == "CANDIDATE"
         ]
@@ -183,6 +245,18 @@ class QueryService:
             if row["preferred_status"] == "PREFERRED"
         ]
         return report
+
+    @staticmethod
+    def _pool_counts(pool):
+        pool["alpha_count"] = len(pool["entries"])
+        pool["candidate_count"] = sum(
+            row["candidate_status"] == "CANDIDATE" for row in pool["entries"]
+        )
+        pool["preferred_count"] = sum(
+            row["candidate_status"] == "CANDIDATE"
+            and row["preferred_status"] == "PREFERRED"
+            for row in pool["entries"]
+        )
 
     def events(self, task_id):
         row = self.tasks.load(task_id)
@@ -257,11 +331,18 @@ class QueryService:
             "read_back": 0,
             "unresolved": 0,
         }
+        binding = self.tasks.binding(task_id)
         for path in runs.rglob("field_research_plan.json"):
             if path.is_symlink():
                 counts["unresolved"] += 1
                 continue
             try:
+                if binding.layout == "shared":
+                    context = json.loads(
+                        (path.parent / "batch_context.json").read_text(encoding="utf-8")
+                    )
+                    if context.get("research_id") != binding.research_id:
+                        continue
                 plan = json.loads(path.read_text(encoding="utf-8"))
                 if plan.get("schema_version") != 2:
                     raise ValueError("unreadable field plan")

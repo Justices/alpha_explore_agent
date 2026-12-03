@@ -60,7 +60,14 @@ class ResearchCompositionRoot:
             raise ResearchSetupError(
                 "research is stopped; no new platform work will start"
             )
-        resources = ExecutionResources(root, stop_signals)
+        execution_lock = (
+            TaskRepository(identity[0]).execution_lock(identity[1])
+            if identity
+            else None
+        )
+        resources = ExecutionResources(
+            root, stop_signals, identity=identity, execution_lock=execution_lock
+        )
         resources.acquire()
         try:
             if identity:
@@ -79,7 +86,9 @@ class ResearchCompositionRoot:
                     raise ResearchSetupError(
                         "execution does not have the current full task admission"
                     )
-                TaskConfiguration(root=shared, arguments=()).verify(root, admitted)
+                TaskConfiguration(root=shared, arguments=()).verify(
+                    TaskRepository(shared).configuration(task_id), admitted
+                )
             self._assemble(
                 resources, args, registry_path, registry_assignments, environment
             )

@@ -8,7 +8,8 @@ import re
 
 from alpha_research.state.launch_lifecycle import lifecycle_paths
 from alpha_research.state.store import atomic_write_json
-from alpha_research.state.task_workspace import TASKS_DIR, task_workspace
+from alpha_research.state.task_workspace import TASKS_DIR
+from alpha_research.state.workspaces import WorkspaceRegistry, task_directory
 from alpha_research.state.writer_lock import SingleWriterLock
 
 
@@ -17,10 +18,22 @@ class TaskRepository:
         self.root = Path(root).resolve()
 
     def workspace(self, task_id):
-        return task_workspace(self.root, task_id)
+        return self.binding(task_id).root
+
+    def binding(self, task_id):
+        return WorkspaceRegistry(self.root).load(task_id)
+
+    def directory(self, task_id):
+        return task_directory(self.root, task_id)
+
+    def configuration(self, task_id):
+        return self.binding(task_id).configuration
+
+    def execution_lock(self, task_id):
+        return self.binding(task_id).execution_lock
 
     def load(self, task_id):
-        path = self.workspace(task_id).parent / "task.json"
+        path = self.directory(task_id) / "task.json"
         if path.is_symlink():
             raise ValueError("task record symlink forbidden")
         row = json.loads(path.read_text(encoding="utf-8"))
@@ -35,7 +48,7 @@ class TaskRepository:
 
     def save(self, row):
         task_id = row["task_id"]
-        path = self.workspace(task_id).parent / "task.json"
+        path = self.directory(task_id) / "task.json"
         with SingleWriterLock(path.with_suffix(".lock")):
             expected = row.get("revision")
             if path.exists():
@@ -90,13 +103,14 @@ class TaskRepository:
 
     def arguments(self, task_id):
         workspace = self.workspace(task_id)
+        configuration = self.configuration(task_id)
         return [
             "--state-root",
             str(workspace),
             "--config",
-            str(workspace / "config" / "nastu_quant.json"),
+            str(configuration / "nastu_quant.json"),
             "--registry",
-            str(workspace / "config" / "model_registry.json"),
+            str(configuration / "model_registry.json"),
         ]
 
     def operation(self, operation_id):

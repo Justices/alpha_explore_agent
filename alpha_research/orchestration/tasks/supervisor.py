@@ -31,6 +31,7 @@ class TaskSupervisor:
         self.lock = RLock()
         self.threads = {}
         self.pending = deque()
+        self.explicit_pending = set()
         self.closed = False
         self.accepting = True
         self.queue_paused = False
@@ -116,6 +117,7 @@ class TaskSupervisor:
                 {
                     "schema_version": 1,
                     "launch_id": launch_id,
+                    "task_id": row["task_id"],
                     "lifecycle_protocol": PROTOCOL,
                     "status": "queued",
                     "workflow": workflow,
@@ -137,6 +139,7 @@ class TaskSupervisor:
             row.pop("runtime_id", None)
             self.tasks.save(row)
             self.pending.append(row["task_id"])
+            self.explicit_pending.add(row["task_id"])
         if self._scheduler is not None:
             self.dispatch_ready()
         return self.tasks.load(row["task_id"])
@@ -144,10 +147,8 @@ class TaskSupervisor:
     def dispatch_ready(self, *, background=True):
         with self.lock:
             runtime = self.admission.runtime
-            if self.closed or self.queue_paused or runtime.closing.is_set():
+            if self.closed or runtime.closing.is_set():
                 return
-            stop = self.tasks.root / "state" / "stop.flag"
-            stopped = stop.exists() or stop.is_symlink()
             for pending_id in tuple(self.pending):
                 task_stop = self.tasks.stop_path(pending_id)
                 if task_stop.exists() or task_stop.is_symlink():
@@ -159,32 +160,22 @@ class TaskSupervisor:
                     )
                     self.tasks.save(stopped_row)
                     self.pending.remove(pending_id)
+                    self.explicit_pending.discard(pending_id)
             while self.pending:
-                task_id = self.pending[0]
+                eligible = self._eligible_pending()
+                if not eligible:
+                    return
+                task_id = eligible[0]
                 row = self.tasks.load(task_id)
                 if row["status"] != "queued":
-                    self.pending.popleft()
+                    self.pending.remove(task_id)
+                    self.explicit_pending.discard(task_id)
                     continue
-                if stopped and row.get("recovery_requested") is not True:
-                    row = next(
-                        (
-                            saved
-                            for key in self.pending
-                            if (saved := self.tasks.load(key)).get("recovery_requested")
-                            is True
-                        ),
-                        None,
-                    )
-                    if row is None:
-                        return
-                    task_id = row["task_id"]
                 inspection = self.admission.inspect(row)
                 if not inspection["can_admit"]:
                     # Only explicit recovery may bypass FIFO to reclaim its
                     # own unresolved remote occupancy and unblock the queue.
-                    recoverable = [
-                        self.tasks.load(key) for key in list(self.pending)[1:]
-                    ]
+                    recoverable = [self.tasks.load(key) for key in eligible[1:]]
                     row = next(
                         (
                             item
@@ -202,7 +193,7 @@ class TaskSupervisor:
                         return
                     task_id = row["task_id"]
                 try:
-                    self.configuration.verify(self.tasks.workspace(task_id), row)
+                    self.configuration.verify(self.tasks.configuration(task_id), row)
                     binding = self.admission.reserve(row)
                     if binding is None:
                         return
@@ -227,6 +218,7 @@ class TaskSupervisor:
                             },
                         )
                     self.pending.remove(task_id)
+                    self.explicit_pending.discard(task_id)
                     spec = LaunchSpec(
                         binding,
                         row["active_workflow"],
@@ -250,6 +242,7 @@ class TaskSupervisor:
                     self.admission.retire(task_id)
                     if task_id in self.pending:
                         self.pending.remove(task_id)
+                    self.explicit_pending.discard(task_id)
                     latest = self.tasks.load(task_id)
                     latest["status"] = "execution_unknown"
                     self.tasks.save(latest)
@@ -279,6 +272,7 @@ class TaskSupervisor:
             row["launch_id"],
             workflow=row["active_workflow"],
             lease_held=lease_held,
+            execution_lock=self.tasks.execution_lock(task_id),
         )
         for key in ("old_process_may_be_running", "receipt_error"):
             row.pop(key, None)
@@ -304,8 +298,10 @@ class TaskSupervisor:
                 raise ValueError("task has already exited")
             update_stop_flag(self.tasks.stop_path(task_id), True)
             row["stop_requested"] = True
-            if task_id in self.pending:
-                self.pending.remove(task_id)
+            if row["status"] == "queued":
+                if task_id in self.pending:
+                    self.pending.remove(task_id)
+                self.explicit_pending.discard(task_id)
                 row.update(status="cancelled", local_exit_verified=True)
             self.tasks.save(row)
             return row
@@ -316,10 +312,12 @@ class TaskSupervisor:
             if row["status"] != "execution_unknown" or task_id in self.threads:
                 raise ValueError("task does not have an interrupted execution")
             workspace = self.tasks.workspace(task_id)
-            manifest, _, lease = self.tasks.launch_paths(task_id, row["launch_id"])
+            manifest, receipt, lease = self.tasks.launch_paths(
+                task_id, row["launch_id"]
+            )
             with (
                 SingleWriterLock(lease),
-                SingleWriterLock(workspace / "state" / "agent.lock"),
+                SingleWriterLock(self.tasks.execution_lock(task_id)),
             ):
                 saved = json.loads(manifest.read_text(encoding="utf-8"))
                 atomic_write_json(manifest, {**saved, "status": "superseded"})
@@ -335,14 +333,16 @@ class TaskSupervisor:
         return self._resume(
             task_id,
             lambda workspace, row: self.recovery.command(
-                workspace, row, target, workflow
+                self.tasks.binding(task_id), row, target, workflow
             ),
         )
 
     def resume_cli(self, task_id, args, *, attached=False):
         return self._resume(
             task_id,
-            lambda workspace, row: self.recovery.cli_command(workspace, row, args),
+            lambda workspace, row: self.recovery.cli_command(
+                self.tasks.binding(task_id), row, args
+            ),
             attached=attached,
         )
 
@@ -355,21 +355,36 @@ class TaskSupervisor:
             ):
                 raise ValueError("task is still executing")
             workspace = self.tasks.workspace(task_id)
-            manifest, _, lease = self.tasks.launch_paths(task_id, row["launch_id"])
+            manifest, receipt, lease = self.tasks.launch_paths(
+                task_id, row["launch_id"]
+            )
             with (
                 SingleWriterLock(lease),
-                SingleWriterLock(workspace / "state" / "agent.lock"),
+                SingleWriterLock(self.tasks.execution_lock(task_id)),
             ):
                 row = self.reconcile_exit(row, lease_held=True)
-                if row["status"] not in {"exited", "execution_unknown"}:
+                if row["status"] not in {
+                    "exited",
+                    "execution_unknown",
+                    "queued",
+                    "cancelled",
+                }:
                     raise ValueError("task has no recoverable execution generation")
-                command, active_workflow = plan(workspace, row)
-                self.configuration.verify(workspace, row)
                 saved = json.loads(manifest.read_text(encoding="utf-8"))
+                if row["status"] in {"queued", "cancelled"} and (
+                    saved.get("status") != "queued" or receipt.exists()
+                ):
+                    raise ValueError(
+                        "unstarted recovery generation has conflicting execution evidence"
+                    )
+                command, active_workflow = plan(workspace, row)
+                self.configuration.verify(self.tasks.configuration(task_id), row)
                 atomic_write_json(manifest, {**saved, "status": "superseded"})
                 update_stop_flag(self.tasks.stop_path(task_id), False)
             row["recovery_requested"] = True
             row["attached"] = attached
+            if task_id in self.pending:
+                self.pending.remove(task_id)
             return self.enqueue(row, command, active_workflow)
 
     def queue_snapshot(self):
@@ -380,10 +395,26 @@ class TaskSupervisor:
                 "active": tuple(self.threads),
             }
 
+    def _eligible_pending(self):
+        stop = self.tasks.root / "state" / "stop.flag"
+        stopped = stop.exists() or stop.is_symlink()
+        eligible = []
+        for task_id in self.pending:
+            task_stop = self.tasks.stop_path(task_id)
+            if task_stop.exists() or task_stop.is_symlink():
+                continue
+            row = self.tasks.load(task_id)
+            if (
+                row["status"] == "queued"
+                and (not self.queue_paused or task_id in self.explicit_pending)
+                and (not stopped or row.get("recovery_requested") is True)
+            ):
+                eligible.append(task_id)
+        return eligible
+
     def retire_if_idle(self):
         with self.lock:
-            stopped = (self.tasks.root / "state" / "stop.flag").exists()
-            if self.threads or (self.pending and not self.queue_paused and not stopped):
+            if self.threads or self._eligible_pending():
                 return False
             self.accepting = False
             return True
@@ -391,7 +422,7 @@ class TaskSupervisor:
     def restore_operation(self, task_id, *, attached):
         with self.lock:
             row = self.tasks.load(task_id)
-            if row["status"] != "queued" or task_id in self.pending:
+            if row["status"] != "queued":
                 return row
             manifest, receipt, lease = self.tasks.launch_paths(
                 task_id, row["launch_id"]
@@ -402,7 +433,9 @@ class TaskSupervisor:
                     raise ValueError("queued operation already has execution evidence")
                 row["attached"] = attached
                 self.tasks.save(row)
-                self.pending.append(task_id)
+                if task_id not in self.pending:
+                    self.pending.append(task_id)
+                self.explicit_pending.add(task_id)
             return row
 
     def close(self):

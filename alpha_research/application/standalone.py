@@ -17,6 +17,7 @@ from alpha_research.application.attached_execution import AttachedResearchExecut
 from alpha_research.integrations.process.launcher import InProcessLauncher
 from alpha_research.integrations.process.admission_client import TaskAdmissionClient
 from alpha_research.state.task_workspace import task_identity
+from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.orchestration.engine import MainOrchestrator
 
@@ -43,11 +44,20 @@ class StandaloneResearchExecution:
 
     def run(self, args, root, registry_path, assignments):
         identity = task_identity(root)
+        adoption_target = None
         if identity is None and args.command == "recover-task":
             control = MainOrchestrator(root)
-            identity = task_identity(
-                control.execution_workspace(control.load(args.task_id))
-            )
+            controlled = control.load(args.task_id)
+            identity = task_identity(control.execution_workspace(controlled))
+            if identity is None:
+                target = (controlled.get("recovery_target") or {}).get("ref")
+                if not target:
+                    raise ValueError("control-plane task has no saved recovery target")
+                owner = WorkspaceRegistry(root).owner(target)
+                if owner is not None:
+                    identity = (root, owner.task_id)
+                else:
+                    adoption_target = target
         if identity is None:
             for key in ("batch_dir", "intent_path", "target"):
                 target = getattr(args, key, None)
@@ -61,7 +71,13 @@ class StandaloneResearchExecution:
                         ),
                         None,
                     )
-                    if identity is not None:
+                    if identity is None:
+                        owner = WorkspaceRegistry(root).owner(path)
+                        if owner is not None:
+                            identity = (root, owner.task_id)
+                        elif path.is_relative_to(root):
+                            adoption_target = str(path)
+                    if identity is not None or adoption_target is not None:
                         break
         if identity is None and getattr(args, "resume_campaign", None):
             matches = [
@@ -74,10 +90,27 @@ class StandaloneResearchExecution:
                     / "campaign_runs"
                     / (args.resume_campaign + ".json")
                 ).is_file()
+                and TaskRepository(root)
+                .binding(row["task_id"])
+                .owns(
+                    TaskRepository(root).workspace(row["task_id"])
+                    / "state/research_v1_1/campaign_runs"
+                    / (args.resume_campaign + ".json")
+                )
             ]
-            if len(matches) != 1:
+            if len(matches) == 1:
+                identity = (root, matches[0]["task_id"])
+            elif (
+                not matches
+                and (
+                    root
+                    / "state/research_v1_1/campaign_runs"
+                    / (args.resume_campaign + ".json")
+                ).is_file()
+            ):
+                adoption_target = args.resume_campaign
+            else:
                 raise ValueError("Campaign does not identify one admitted task")
-            identity = (root, matches[0]["task_id"])
         shared_root = identity[0] if identity else root
         options = ["--state-root", str(root), "--registry", str(registry_path)]
         if args.config is not None:
@@ -96,6 +129,12 @@ class StandaloneResearchExecution:
             if args.command == "run-optimization"
             else getattr(args, "workflow", "regular")
         )
+        if args.command == "recover-research" and identity is None and adoption_target:
+            from alpha_research.simulation.intent import SimulationIntent
+
+            workflow = SimulationIntent.from_record(
+                json.loads(Path(adoption_target).read_text(encoding="utf-8"))
+            ).snapshot["workflow"]
         slots = getattr(args, "simulation_slots", None) or (
             8 if workflow == "regular" else 1
         )
@@ -109,8 +148,14 @@ class StandaloneResearchExecution:
             workspace = spec.binding.workspace
             admitted = copy(args)
             admitted.state_root = workspace
-            admitted.config = workspace / "config" / "nastu_quant.json"
-            admitted.registry = workspace / "config" / "model_registry.json"
+            admitted.config = (
+                TaskRepository(shared_root).configuration(spec.binding.task_id)
+                / "nastu_quant.json"
+            )
+            admitted.registry = (
+                TaskRepository(shared_root).configuration(spec.binding.task_id)
+                / "model_registry.json"
+            )
             admitted.brain_credentials_stdin = False
             admitted.simulation_slots = spec.binding.slots
             pinned_assignments = assignments
@@ -159,6 +204,7 @@ class StandaloneResearchExecution:
                     slots=slots,
                     operation_id=operation_id,
                     configuration=TaskConfiguration(root=root, arguments=options),
+                    adoption_target=adoption_target,
                 )
             except OSError:
                 # Only the account and agent writer leases below can prove
@@ -183,6 +229,15 @@ class StandaloneResearchExecution:
                             "recovery model roles differ from the original task"
                         )
                     task = supervisor.resume_cli(identity[1], args)
+                elif adoption_target is not None:
+                    task = application.adopt(
+                        adoption_target,
+                        workflow,
+                        selection,
+                        slots,
+                        operation_id=operation_id,
+                        arguments=args,
+                    )
                 else:
                     task = application.start(
                         workflow, command, selection, slots, operation_id=operation_id

@@ -1,4 +1,5 @@
 """Execution-scoped ownership of the writer lease and platform connection."""
+
 from pathlib import Path
 
 from alpha_research.state.writer_lock import SingleWriterLock
@@ -11,10 +12,13 @@ class ExecutionResources:
     owned here; a shared account Runtime remains owned by its server.
     """
 
-    def __init__(self, root, stop_signals):
+    def __init__(self, root, stop_signals, *, identity=None, execution_lock=None):
         self.root = Path(root).resolve()
         self.stop_signals = stop_signals
-        self.lock = SingleWriterLock(self.root / "state" / "agent.lock")
+        self.identity = identity
+        self.lock = SingleWriterLock(
+            execution_lock or self.root / "state" / "agent.lock"
+        )
         self.config = None
         self.model = None
         self.gateway = None

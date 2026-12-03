@@ -466,9 +466,9 @@ function runtimeTasks(){
  const rows=(agentStatus?.v11_campaigns||[]).filter(row=>row.campaign_id).map(row=>[
    esc(row.campaign_id),esc(row.status||"—"),esc(row.batches_completed??"—"),
    esc(row.batches_attempted??"—"),campaignDetails(row),
-   [row.task_id&&row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet","",row.task_id):"",
-    !launchBlocked&&row.task_id&&row.resumable?button("恢复研究","resume-research",row.campaign_id,"","",row.task_id):"",
-    !launchBlocked&&row.task_id&&row.status!=="unreadable"?button("删除研究","delete-research",row.campaign_id,"quiet","",row.task_id):""].filter(Boolean).join(" ")||"—"
+   [row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet","",row.task_id):"",
+    !launchBlocked&&row.resumable?button("恢复研究","resume-research",row.campaign_id,"","",row.task_id):"",
+    !launchBlocked&&row.status!=="unreadable"?button("删除研究","delete-research",row.campaign_id,"quiet","",row.task_id):""].filter(Boolean).join(" ")||"—"
  ]);
  const domainRecords=[
    ...(agentStatus?.v11_super_runs||[]).map(row=>({kind:"Super",workflow:"super",row})),
@@ -476,7 +476,7 @@ function runtimeTasks(){
    ...(agentStatus?.v11_candidate_branches||[]).map(row=>({kind:"优化候选分支",workflow:"optimization",row}))
  ];
  const domainRows=domainRecords.map(({kind,workflow,row})=>{
-   const canRecover=!launchBlocked&&row.task_id&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
+   const canRecover=!launchBlocked&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
    const sourceMetrics=row.source_metrics||{},candidateMetrics=row.candidate_metrics||{},delta=row.metric_deltas||{};
    const optimization=workflow==="optimization";
    const scope=optimization
@@ -648,7 +648,7 @@ async function researchAction(action,id,selection={}){
 
 async function showResearchSummary(id,taskId){
  try{
-   const response=await fetch("/api/research-summary?id="+encodeURIComponent(id)+"&task_id="+encodeURIComponent(taskId),{cache:"no-store"});
+   const response=await fetch("/api/research-summary?id="+encodeURIComponent(id)+"&task_id="+encodeURIComponent(taskId||""),{cache:"no-store"});
    const result=await readWorkbenchJson(response);
    if(!response.ok)throw Error(result.error||"无法读取研究复盘");
    const rows=result.combinations.map(row=>[
@@ -1083,8 +1083,9 @@ async function resumeForm(campaignId,taskId){
  }catch(error){notify(error.message||"注册中心不可用");return;}
  show("恢复 Campaign · "+campaignId,
   '<p>模型必须与原任务选择及配置一致。恢复不会自动重发未知结果的 Simulation。</p>'+
-  grid(field("lead","研究 Lead",launchState?.lead||"","text",true,modelOptions),
-       field("executor","研究 Executor",launchState?.executor||"","text",true,modelOptions)),
+  grid(field("lead","研究 Lead",launchState?.models?.lead||"","text",true,modelOptions),
+       field("executor","研究 Executor",launchState?.models?.executor||"","text",true,modelOptions),
+       ...(!taskId?[field("simulation_slots","回测槽位（1–8）",8,"number",true)]:[])),
   {kind:"resume",campaignId,taskId});
 }
 
@@ -1231,7 +1232,8 @@ async function resumeCampaign(form){
  try{
   const response=await fetch("/api/research",{
    method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({action:"resume",id:mode.campaignId,task_id:mode.taskId,
+   body:JSON.stringify({action:mode.taskId?"resume":"adopt",id:mode.campaignId,
+                        ...(mode.taskId?{task_id:mode.taskId}:{workflow:"regular",simulation_slots:Number(fields.simulation_slots)}),
                         lead:fields.lead,executor:fields.executor})
   });
   const result=await readWorkbenchJson(response);
@@ -1537,7 +1539,7 @@ document.addEventListener("click",e=>{
  case "acknowledge-interrupted":researchAction("acknowledge-interrupted",id,{task_id:task});return;
  case "delete-research":researchAction("delete",id,{task_id:task});return;
  case "research-summary":showResearchSummary(id,task);return;
- case "recover-workflow":researchAction("recover",id,{workflow,task_id:task});return;
+ case "recover-workflow":researchAction(task?"recover":"adopt",id,task?{workflow,task_id:task}:{workflow});return;
  case "new-case":caseForm();return;
  case "edit-case":caseForm(c);return;
  case "case":inspectCase(c);return;

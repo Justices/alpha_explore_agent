@@ -26,6 +26,7 @@ class AttachedResearchExecution:
         slots,
         configuration,
         operation_id,
+        adoption_target=None,
     ):
         task_id = None
         try:
@@ -54,6 +55,30 @@ class AttachedResearchExecution:
                         if hasattr(args, key)
                     },
                 )
+            elif adoption_target is not None:
+                task = self.client.request(
+                    "adopt",
+                    operation_id=operation_id,
+                    workflow=workflow,
+                    target=adoption_target,
+                    models=selection,
+                    slots=slots,
+                    configuration=configuration.snapshot(selection),
+                    arguments={
+                        key: getattr(args, key)
+                        for key in (
+                            "command",
+                            "command_arguments",
+                            "resume_campaign",
+                            "workflow",
+                            "target",
+                            "batch_dir",
+                            "intent_path",
+                            "task_id",
+                        )
+                        if hasattr(args, key)
+                    },
+                )
             else:
                 task_id = operation_id
                 task = self.client.request(
@@ -65,6 +90,7 @@ class AttachedResearchExecution:
                     slots=slots,
                     configuration=configuration.snapshot(selection),
                 )
+            task_id = task["task_id"]
             while task["status"] == "queued":
                 stop = self.root / "state" / "stop.flag"
                 if (stop.exists() or stop.is_symlink()) and task.get(

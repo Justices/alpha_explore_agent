@@ -10,7 +10,21 @@ class TaskSimulationCapacity:
     def snapshot(self):
         markers = list(self.ledger.pending(self.identity.namespace()))
         own_root = self.binding.state_root / "platform"
-        own = sum(path.is_relative_to(own_root) for path, _ in markers)
+        registered = bool(
+            self.binding.task_id
+            and (
+                self.binding.shared_state
+                / "research_tasks"
+                / self.binding.task_id
+                / "task.json"
+            ).is_file()
+        )
+        own = sum(
+            self.ledger.owner(path, marker) == self.binding.task_id
+            if registered
+            else path.is_relative_to(own_root)
+            for path, marker in markers
+        )
         return {
             "limit": 8,
             "pending": len(markers),

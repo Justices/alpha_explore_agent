@@ -33,6 +33,7 @@ class SimulationSubmissionService:
         shared_state,
         stop_signals,
         poll_timeout,
+        task_id=None,
     ):
         self.transport = transport
         self.workspace = workspace
@@ -46,6 +47,7 @@ class SimulationSubmissionService:
         self.shared_state = shared_state
         self.stop_signals = stop_signals
         self.poll_timeout = poll_timeout
+        self.task_id = task_id
 
     def canary(self, params):
         # Exactly one expression, and no automatic Alpha metadata writes.
@@ -317,6 +319,7 @@ class SimulationSubmissionService:
                 "receipt_sha256": progress["receipt_sha256"],
                 "account_namespace": account,
                 "submission_keys": sorted(submission_keys),
+                **({"task_id": self.task_id} if self.task_id is not None else {}),
             },
         )
         progress.pop("unsubmitted_proof", None)

@@ -7,7 +7,15 @@ from alpha_research.state.writer_lock import SingleWriterLock
 
 
 class ProcessObserver:
-    def inspect(self, workspace, launch_id, *, workflow=None, lease_held=False):
+    def inspect(
+        self,
+        workspace,
+        launch_id,
+        *,
+        workflow=None,
+        lease_held=False,
+        execution_lock=None,
+    ):
         workspace = Path(workspace)
         _, receipt, lease = lifecycle_paths(
             workspace / "state" / "logs" / "workbench", launch_id
@@ -56,7 +64,7 @@ class ProcessObserver:
                     "recovery_required": False,
                 }
             if not lease_held and SingleWriterLock.is_held(
-                workspace / "state" / "agent.lock"
+                execution_lock or workspace / "state" / "agent.lock"
             ):
                 return {
                     **unknown,
