@@ -62,6 +62,7 @@ class DatasetReviewService:
         state_root,
         decisions,
         attribution,
+        distiller,
         execute_optimization,
         recover_optimization,
     ):
@@ -69,6 +70,7 @@ class DatasetReviewService:
         self.state_root = Path(state_root).resolve()
         self.decisions = decisions
         self.attribution = attribution
+        self.distiller = distiller
         self.execute_optimization = execute_optimization
         self.recover_optimization = recover_optimization
 
@@ -266,6 +268,9 @@ class DatasetReviewService:
                 or review.get("objective") != request["objective"]
             ):
                 raise DatasetReviewError("saved Dataset review identity mismatch")
+            context_version = review.get("model_context_version", 1)
+            if type(context_version) is not int or context_version not in {1, 2}:
+                raise DatasetReviewError("saved Dataset review context version is unsupported")
             if review.get("status") in FINAL_STATUSES:
                 return copy.deepcopy(review)
             if (
@@ -340,6 +345,7 @@ class DatasetReviewService:
         else:
             review = {
                 "schema_version": 1,
+                "model_context_version": 2,
                 "dataset_id": dataset_id,
                 "objective": request["objective"],
                 "status": "attribution_pending",
@@ -372,6 +378,18 @@ class DatasetReviewService:
         identity = DecisionIdentity.for_research(
             f"regular:campaign:{campaign_id}", batch_dir=directory
         )
+        context = {
+            "objective": request["objective"],
+            "dataset_id": dataset_id,
+            "batch_attributions": batch_reports,
+            "eligible_sources": list(sources.values()),
+            "failed_attempts": review["failures"],
+            "ppa_profile": request.get("ppa_profile") is True,
+        }
+        # Saved model responses are bound to their exact original context.
+        # Existing reviews without this version retain the legacy projection.
+        if review.get("model_context_version", 1) == 2:
+            context = self.distiller.dataset_review_context(context)
         emit_execution_event(
             execution_context,
             "regular.dataset_attribution_started",
@@ -383,14 +401,7 @@ class DatasetReviewService:
         response = (
             _decision := self.decisions.decide(
                 "review_dataset_results",
-                {
-                    "objective": request["objective"],
-                    "dataset_id": dataset_id,
-                    "batch_attributions": batch_reports,
-                    "eligible_sources": list(sources.values()),
-                    "failed_attempts": review["failures"],
-                    "ppa_profile": request.get("ppa_profile") is True,
-                },
+                context,
                 identity=identity,
             )
         ).decision

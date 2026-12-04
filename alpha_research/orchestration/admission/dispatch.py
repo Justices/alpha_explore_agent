@@ -87,14 +87,15 @@ def inspect_simulation_dispatch_gate(orchestrator, task_id, policy):
                 budget["unknown"] or budget["unresolved"]
                 or budget["unknown_usage_attempts"]
                 or budget["attempts"] >= ledger.policy["max_calls"]
-                or budget["reported_tokens"]
-                   >= ledger.policy["max_reported_tokens"])
+                or ledger.policy_rules.tokens_exhausted(budget["reported_tokens"]))
             facts["model_budget"] = {
                 "history_present": history_present,
                 "attempts": budget["attempts"],
                 "unknown": budget["unknown"],
                 "unresolved": budget["unresolved"],
                 "unknown_usage_attempts": budget["unknown_usage_attempts"],
+                "reported_token_limit": ledger.policy_rules.reported_token_limit,
+                "token_usage_mode": ledger.policy_rules.token_usage_mode,
                 "blocked": budget["blocked"],
             }
             if budget["unknown"] or budget["unresolved"]:

@@ -120,6 +120,32 @@ class ModelDoctorTests(unittest.TestCase):
 
 
 class ModelLedgerTests(unittest.TestCase):
+    def test_default_token_usage_is_observational_above_old_threshold(self):
+        from alpha_research.config import default_config
+        policy = default_config()["model_governance"]
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = ModelCallLedger(folder, policy)
+            ledger.reserve("R1", "C1", task="plan_experiments")
+            ledger.settle("R1", "C1", success=True, token_in=700000, token_out=300000)
+            path, _ = ledger._paths("R1")
+            original = path.read_bytes()
+            restored = ModelCallLedger(folder, policy)
+            status = restored.status("R1")
+            self.assertEqual(status["reported_tokens"], 1000000)
+            self.assertFalse(status["blocked"])
+            self.assertIsNone(status["reported_token_limit"])
+            self.assertEqual(status["token_usage_mode"], "observe")
+            self.assertEqual(path.read_bytes(), original)
+            restored.reserve("R1", "C2", task="attribute_results")
+
+    def test_legacy_numeric_policy_does_not_opt_in_to_a_token_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = ModelCallLedger(folder, POLICY)
+            ledger.reserve("R1", "C1", task="plan_experiments")
+            ledger.settle("R1", "C1", success=True, token_in=1000, token_out=0)
+            self.assertFalse(ledger.status("R1")["blocked"])
+            ledger.reserve("R1", "C2", task="attribute_results")
+
     def test_attempt_budget_survives_process_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             ledger = ModelCallLedger(folder, POLICY)
@@ -143,7 +169,7 @@ class ModelLedgerTests(unittest.TestCase):
 
     def test_reported_token_limit_blocks_next_attempt(self):
         with tempfile.TemporaryDirectory() as folder:
-            ledger = ModelCallLedger(folder, POLICY)
+            ledger = ModelCallLedger(folder, dict(POLICY, enforce_reported_token_limit=True))
             ledger.reserve("R1", "C1", task="plan_experiments")
             ledger.settle("R1", "C1", success=True, token_in=15, token_out=6)
             self.assertEqual(ledger.status("R1")["reported_tokens"], 21)

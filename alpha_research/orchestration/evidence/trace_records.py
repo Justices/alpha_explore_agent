@@ -158,7 +158,7 @@ def _campaign_batch_intents(root, completed):
 
 
 def _model_budget_trace(root, research_id, has_calls):
-    from alpha_research.agents.governance import ModelCallLedger
+    from alpha_research.agents.governance import ModelCallLedger, ModelCallPolicy
     from alpha_research.agents.usage_accounting import ModelUsageAccounting
     budget_stem = hashlib.sha256(research_id.encode("utf-8")).hexdigest()
     budget_path = (Path(root) / "state" / "logs" / "model_budget" /
@@ -185,6 +185,9 @@ def _model_budget_trace(root, research_id, has_calls):
     result["status"] = "VERIFIED"
     try:
         result["summary"] = ModelCallLedger._summarize(state)
+        policy = ModelCallPolicy(state["policy"])
+        result["reported_token_limit"] = policy.reported_token_limit
+        result["token_usage_mode"] = policy.token_usage_mode
         effective = ModelUsageAccounting.effective_calls(state)
     except (ValueError, KeyError, TypeError):
         result["status"] = "INVALID"

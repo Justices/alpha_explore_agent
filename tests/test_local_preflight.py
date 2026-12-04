@@ -306,8 +306,8 @@ class PreflightTests(unittest.TestCase):
         report = json.loads(output.getvalue())
         self.assertEqual(report["model_budget"], "READY_LOCAL")
         self.assertEqual(report["max_model_calls"], DEFAULT_CONFIG["model_governance"]["max_calls"])
-        self.assertEqual(report["max_reported_tokens"],
-                         DEFAULT_CONFIG["model_governance"]["max_reported_tokens"])
+        self.assertIsNone(report["max_reported_tokens"])
+        self.assertEqual(report["token_usage_mode"], "observe")
         self.assertEqual(report["models"], "READY_LOCAL")
         self.assertEqual(report["brain_credentials"], "READY_LOCAL")
         self.assertFalse(report["simulation_authorized"])

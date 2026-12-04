@@ -20,7 +20,7 @@ from alpha_research.orchestration.authorization.identity import inspect_executio
 from alpha_research.orchestration.contracts.proposal import inspect_execution_proposal
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
-from alpha_research.agents.governance import validate_policy
+from alpha_research.agents.governance import validate_policy, ModelCallPolicy
 
 _VERSION = 1
 _CONTEXT = b"alpha_research/research-preparation-only-consent/v1:"
@@ -99,7 +99,7 @@ def expected_research_consent_fields(orchestrator, task_id, model_config,
             identity["model_governance_policy_sha256"],
         "scope": scope,
         "max_model_calls": policy["max_calls"],
-        "max_reported_tokens": policy["max_reported_tokens"],
+        "max_reported_tokens": ModelCallPolicy(policy).reported_token_limit,
         "allow_brain_simulation": False,
         "allow_alpha_submission": False,
     }
@@ -191,7 +191,7 @@ def _cost_envelope(claims):
     bounded_tokens = max_calls * (
         claims["max_input_tokens_per_call"] +
         claims["max_output_tokens_per_call"])
-    if bounded_tokens > claims["max_reported_tokens"]:
+    if claims["max_reported_tokens"] is not None and bounded_tokens > claims["max_reported_tokens"]:
         raise ResearchControlError("research token envelope exceeds pinned governance")
     numerator = max_calls * (
         claims["max_input_tokens_per_call"] *
@@ -226,14 +226,16 @@ def verify_research_grant(orchestrator, task_id, model_config,
     # admit that ambiguity for budgets, scope, or the prohibited operations.
     if (type(claims["schema_version"]) is not int
             or type(claims["max_model_calls"]) is not int
-            or type(claims["max_reported_tokens"]) is not int
+            or (claims["max_reported_tokens"] is not None
+                and type(claims["max_reported_tokens"]) is not int)
             or not isinstance(claims["scope"], dict)
             or set(claims["scope"]) != set(_SCOPE)
             or type(claims["scope"]["delay"]) is not int
             or claims["allow_brain_simulation"] is not False
             or claims["allow_alpha_submission"] is not False):
         raise ResearchControlError("research grant typed immutable schema invalid")
-    if any(claims.get(k) != v for k, v in fixed.items()):
+    if (any(claims.get(k) != v for k, v in fixed.items() if k != "max_reported_tokens")
+            or not ModelCallPolicy(governance_policy).accepts_recorded_token_limit(claims["max_reported_tokens"])):
         raise ResearchControlError("research grant not bound to prepared Task/role/scope")
     for field in ("grant_id", "operator_approval_id"):
         if not isinstance(claims[field], str) or not _HEX32.fullmatch(claims[field]):

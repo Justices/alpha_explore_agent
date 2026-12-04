@@ -40,7 +40,8 @@ def inspect_model_request_cost(orchestrator, task_id, model_config,
     if (input_tokens > claims["max_input_tokens_per_call"]
             or max_output_tokens > claims["max_output_tokens_per_call"]):
         raise ResearchControlError("model request exceeds signed per-call token ceiling")
-    if input_tokens + max_output_tokens > claims["max_reported_tokens"]:
+    if (claims["max_reported_tokens"] is not None
+            and input_tokens + max_output_tokens > claims["max_reported_tokens"]):
         raise ResearchControlError("model request exceeds total signed token budget")
     upper = ceil_cost_usd_micros(
         input_tokens=input_tokens, output_tokens=max_output_tokens,

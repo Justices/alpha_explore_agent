@@ -1,6 +1,8 @@
 """Finish a one-POST pilot from its saved BRAIN readback and model response."""
 
 from alpha_research.workflows.regular.dataset_review import DatasetReviewService
+from alpha_research.knowledge.distillation import ResearchLogDistiller
+from alpha_research.qualification.diagnostics import ResearchDiagnostics
 import hashlib
 from pathlib import Path
 
@@ -67,6 +69,7 @@ class SavedPilotEvidence:
             state_root=root,
             decisions=self.decisions,
             attribution=self.attribution,
+            distiller=ResearchLogDistiller(ResearchDiagnostics()),
             execute_optimization=None,
             recover_optimization=None,
         )

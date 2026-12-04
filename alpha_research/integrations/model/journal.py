@@ -266,6 +266,17 @@ class ModelCallJournal:
                     raise ModelError("model audit event writer remained busy") from exc
                 time.sleep(0.01)
 
+    def recover_unbound_audit(self, record, payload):
+        """Publish an already verified response without rewriting that response."""
+        if record["status"] != "in_flight":
+            return
+        recovered = {**record, "status": payload["status"],
+                     "response_sha256": hashlib.sha256(_json_bytes(payload)).hexdigest(),
+                     "token_in": payload["token_in"], "token_out": payload["token_out"],
+                     "codex_thread_id": payload["usage_evidence"]["thread_id"]}
+        atomic_write_json(self.call_paths(record["call_id"])[2], recovered)
+        self.append_event(recovered)
+
     @contextmanager
     def _session_index_guard(self, session_id):
         """Acquire the per-session OS lock while holding the batch lock.

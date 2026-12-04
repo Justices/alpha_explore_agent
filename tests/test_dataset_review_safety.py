@@ -8,6 +8,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.knowledge.distillation import ResearchLogDistiller
+from alpha_research.qualification.diagnostics import ResearchDiagnostics
 from alpha_research.workflows.regular.dataset_review import (
     DatasetReviewError,
     DatasetReviewService,
@@ -30,6 +33,7 @@ class Agent:
             state_root=root,
             decisions=self.decisions,
             attribution=self.attribution,
+            distiller=ResearchLogDistiller(ResearchDiagnostics()),
             execute_optimization=Mock(),
             recover_optimization=Mock(),
         )
@@ -116,6 +120,95 @@ def setup_case(root, selection=None):
 
 
 class ReviewSafetyTests(unittest.TestCase):
+    def test_new_review_compacts_audit_data_and_preserves_source_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            agent, directory, receipt, request = setup_case(Path(td))
+            result_path = Path(receipt["batch_dir"]) / "results.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+            gate = result["gate"]["A1"]
+            gate.update(pending=["prod_correlation_unavailable"],
+                        canonical_audit={"evidence_complete": False,
+                            "gate_config": {"fitness_min": 1.0},
+                            "local_gate": {"raw": "RAW_SENTINEL" * 5000}})
+            atomic_write_json(result_path, result)
+            before = result_path.read_bytes()
+            captured = []
+            original_decide = agent.decide
+
+            def decide(task, context, *, identity):
+                captured.append(context)
+                return original_decide(task, context, identity=identity)
+
+            with patch.object(agent, "decide", side_effect=decide):
+                report = agent.review_service.review(
+                    directory, request, "risk60", [receipt], [], allow_optimization=False)
+            self.assertFalse("RAW_SENTINEL" in json.dumps(captured[0]), "raw audit must not enter model context")
+            source = captured[0]["eligible_sources"][0]
+            self.assertEqual(source["expression"], "rank(signal_a)")
+            self.assertEqual(source["metrics"], {"sharpe": 1.5, "fitness": 0.9})
+            self.assertEqual(source["gate"]["failures"], ["fitness"])
+            self.assertEqual(source["gate"]["pending"], ["prod_correlation_unavailable"])
+            self.assertEqual(source["gate"]["canonical_audit"]["gate_config"], {"fitness_min": 1.0})
+            self.assertEqual(source["gate_evidence"]["source_ref"], str(result_path))
+            self.assertEqual(source["gate_evidence"]["json_pointer"], "/gate/A1")
+            self.assertEqual(source["gate_evidence"]["sha256"], fingerprint_json(gate))
+            self.assertEqual(result_path.read_bytes(), before)
+            self.assertEqual(report["model_context_version"], 2)
+            self.assertEqual(captured[0]["model_context_version"], 2)
+            agent.review_service.execute_optimization.assert_not_called()
+
+    def test_legacy_pending_review_keeps_original_model_context(self):
+        with tempfile.TemporaryDirectory() as td:
+            agent, directory, receipt, request = setup_case(Path(td))
+            result_path = Path(receipt["batch_dir"]) / "results.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+            result["gate"]["A1"]["canonical_audit"] = {"original_payload": "SAVED_CONTEXT"}
+            atomic_write_json(result_path, result)
+            atomic_write_json(directory / "review.json", {
+                "schema_version": 1, "dataset_id": "risk60", "objective": request["objective"],
+                "status": "attribution_pending", "attribution": None, "source": None,
+                "optimization": None})
+            with patch.object(agent, "decide", wraps=agent.decide) as decide:
+                report = agent.review_service.review(
+                    directory, request, "risk60", [receipt], [], allow_optimization=False)
+            context = decide.call_args.args[1]
+            self.assertNotIn("model_context_version", context)
+            self.assertNotIn("model_context_version", report)
+            self.assertEqual(context["eligible_sources"][0]["gate"], result["gate"]["A1"])
+
+    def test_interrupted_compact_review_reuses_the_same_context(self):
+        with tempfile.TemporaryDirectory() as td:
+            agent, directory, receipt, request = setup_case(Path(td))
+            first_context = []
+
+            def interrupted(task, context, *, identity):
+                first_context.append(context)
+                raise RuntimeError("interrupted before model response")
+
+            with patch.object(agent, "decide", side_effect=interrupted):
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    agent.review_service.review(
+                        directory, request, "risk60", [receipt], [], allow_optimization=False)
+            saved = json.loads((directory / "review.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["model_context_version"], 2)
+            self.assertEqual(saved["status"], "attribution_pending")
+            with patch.object(agent, "decide", wraps=agent.decide) as decide:
+                report = agent.review_service.review(
+                    directory, request, "risk60", [receipt], [], allow_optimization=False)
+            self.assertEqual(decide.call_args.args[1], first_context[0])
+            self.assertEqual(report["status"], "no_selection")
+            agent.review_service.execute_optimization.assert_not_called()
+
+    def test_unknown_review_context_version_blocks_before_model_call(self):
+        with tempfile.TemporaryDirectory() as td:
+            agent, directory, receipt, request = setup_case(Path(td))
+            atomic_write_json(directory / "review.json", {
+                "schema_version": 1, "dataset_id": "risk60", "objective": request["objective"],
+                "status": "attribution_pending", "model_context_version": 99})
+            with self.assertRaisesRegex(DatasetReviewError, "context version"):
+                agent.review_service.review(directory, request, "risk60", [receipt], [])
+            self.assertEqual(agent.calls, [])
+
     def test_saved_pilot_review_validates_selection_and_defers_optimization(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

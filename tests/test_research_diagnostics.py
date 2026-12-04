@@ -104,6 +104,26 @@ class ResearchDiagnosisTests(unittest.TestCase):
             yearly_stats=[{"year": 2025, "sharpe": 1}, {"year": 2025, "sharpe": 3}])
         self.assertEqual(row["robustness"]["time_stability"]["status"], "unresolved")
 
+    def test_platform_year_strings_are_normalized_without_changing_evidence(self):
+        payload = {"schema": {"properties": [
+            {"name": "year", "type": "year"}, {"name": "pnl"}, {"name": "sharpe"}]},
+            "records": [["2015", 30, 0.2], ["2014", -10, -0.3]]}
+        original = copy.deepcopy(payload)
+        annual = ResearchDiagnostics().annual(payload)
+        self.assertEqual(annual["status"], "observed")
+        self.assertEqual([row["year"] for row in annual["years"]], [2014, 2015])
+        self.assertEqual(annual["largest_absolute_pnl_share"], 0.75)
+        self.assertEqual(payload, original)
+
+    def test_year_normalization_does_not_accept_invalid_or_duplicate_years(self):
+        for years in (("2014", 2014), (2014.0, "2015"), (" 2014", "2015"),
+                      ("2014.0", "2015"), ("２０１４", "2015"),
+                      ("1899", "2015"), (True, "2015")):
+            with self.subTest(years=years):
+                annual = ResearchDiagnostics().annual([
+                    {"year": year, "sharpe": 0.1} for year in years])
+                self.assertEqual(annual["status"], "unresolved")
+
     def test_partial_yearly_recordset_never_claims_full_history_pnl_share(self):
         row = self.diagnose(verdict={}, details={}, yearly_stats={
             "schema": {"properties": [{"name": "year"}, {"name": "pnl"}]},

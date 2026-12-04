@@ -8,6 +8,7 @@ from alpha_research.agents.governance import ModelCallLedger
 from alpha_research.integrations.model.evidence import read_trusted_json, check_trusted_path
 from alpha_research.integrations.model.journal import ModelCallJournal
 from alpha_research.integrations.model.replay import replay_batch_call
+from alpha_research.integrations.model.sessions import index_path, merge_index
 from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
 from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.fingerprint import fingerprint_json
@@ -60,6 +61,20 @@ class ModelUsageCorrectionService:
             raise ValueError("Codex research thread binding differs from usage evidence")
         return path
 
+    def _batch_owner(self, research_id, record):
+        session_id, call_id = record["session_id"], record["call_id"]
+        index = read_trusted_json(index_path(self.journal.logs_root, session_id),
+                                  label="original model session index")
+        # Validate the complete index without changing its membership.
+        merge_index(index, session_id, research_id, record["batch_ref"], [])
+        owners = [row["batch_ref"] for row in index["batches"] if call_id in row["call_ids"]]
+        if len(owners) != 1 or record["batch_ref"] not in {owners[0], f"session:{session_id}"}:
+            raise ValueError("legacy Codex call has no unique batch owner")
+        batch = check_trusted_path(LocalFileSystem.resolve(owners[0]), label="model call owner")
+        if not batch.is_relative_to(self.root.parent) or not LocalFileSystem.path(batch).is_dir():
+            raise ValueError("legacy Codex call owner is outside the research workspace or missing")
+        return batch
+
     def reconcile(self, research_id, *, thread_id, batch_dir, rollout_path):
         """Verify original audits plus native observations, then add an overlay.
 
@@ -82,6 +97,7 @@ class ModelUsageCorrectionService:
                         "before": before, "after": self.budget.status(research_id)}
             native = self._native_usage(rollout_path, thread_id)
             items, previous, event_index = [], {"token_in": 0, "token_out": 0}, -1
+            owners = set()
             for call in state["calls"]:
                 _, _, record_path = self.journal.call_paths(call["call_id"])
                 record = read_trusted_json(record_path, label="original model audit")
@@ -93,8 +109,10 @@ class ModelUsageCorrectionService:
                         or record.get("agent_role") != call.get("role")
                         or record.get("agent_backend") != call.get("backend")):
                     raise ValueError("legacy Codex call ownership is unverified")
+                owner = self._batch_owner(research_id, record)
+                owners.add(owner)
                 captured = []
-                replay_batch_call(LocalFileSystem.resolve(batch_dir), record["task"],
+                replay_batch_call(owner, record["task"],
                     record["context_sha256"], record.get("route_sha256"),
                     calls_root=self.journal.calls_root, append_event=self.journal.append_event,
                     on_verified=lambda call_id, payload: captured.append((call_id, payload)),
@@ -114,6 +132,7 @@ class ModelUsageCorrectionService:
                     raise ValueError("original model usage has no matching native event")
                 event_index = index
                 items.append({"call_id": call["call_id"], "role": call.get("role"),
+                    "batch_ref": str(owner),
                     "backend_sha256": call.get("backend_sha256"),
                     "route_sha256": record.get("route_sha256"),
                     "record_sha256": fingerprint_json(record), "response_sha256": record["response_sha256"],
@@ -122,7 +141,8 @@ class ModelUsageCorrectionService:
                     "native_event_index": index})
                 previous = dict(reported)
             if (not items or event_index != len(native["native_usage_events"]) - 1
-                    or len({(item["role"], item["backend_sha256"]) for item in items}) != 1):
+                    or len({(item["role"], item["backend_sha256"]) for item in items}) != 1
+                    or LocalFileSystem.resolve(batch_dir) not in owners):
                 raise ValueError("native usage is not fully bound to the selected model calls")
             correction = {"kind": "codex_cumulative_v1", "research_id": research_id,
                           "thread_id": thread_id, "ledger_sha256_before": (

@@ -1,6 +1,5 @@
 """Durable per-call deltas for Codex CLI's cumulative thread counters."""
 import re
-from pathlib import Path
 from uuid import UUID
 
 from alpha_research.integrations.model.evidence import check_trusted_path, read_trusted_json
@@ -77,6 +76,9 @@ class CodexUsageJournal:
                 raise CliModelError("Codex usage chain invalid; reconciliation required")
             seen.add(row["call_id"])
             previous = current
+        pending = state.get("pending_settlement")
+        if pending is not None and (not state["calls"] or pending != state["calls"][-1]["call_id"]):
+            raise CliModelError("Codex pending usage settlement is invalid")
         return state
 
     def before_call(self, thread_id, call_id):
@@ -92,10 +94,12 @@ class CodexUsageJournal:
             raise CliModelError("Codex usage observation requires reconciliation")
         if any(row["call_id"] == call_id for row in state["calls"]):
             raise CliModelError("Codex call usage already recorded; reconcile saved response")
+        if state.get("pending_settlement") is not None:
+            raise CliModelError("Codex usage settlement is unconfirmed; reconcile saved response")
         return (state["calls"][-1]["cumulative"] if state["calls"]
                 else state.get("imported_baseline", {}))
 
-    def record(self, call_id, thread_id, previous, usage):
+    def record(self, call_id, thread_id, previous, usage, *, require_settlement=True):
         self._call_id(call_id)
         state = self._load() or {"schema_version": 1, "thread_id": thread_id, "calls": []}
         expected = self.before_call(thread_id, call_id) if LocalFileSystem.path(self.path).exists() else {}
@@ -108,17 +112,38 @@ class CodexUsageJournal:
             state["blocked_call"] = call_id
             write_sealed_json(self.path, state)
             raise
-        state["calls"].append({"call_id": call_id, "previous": previous,
-                               "cumulative": current, "delta": delta,
-                               "reported_usage": dict(usage)})
+        row = {"call_id": call_id, "previous": previous, "cumulative": current,
+               "delta": delta, "reported_usage": dict(usage)}
+        state["calls"].append(row)
+        if require_settlement:
+            state["pending_settlement"] = call_id
+        # Build the receipt before committing the counter. No second read is
+        # needed; a crash after this commit leaves the next invocation blocked.
+        result = {**delta, "codex_usage": self._evidence(state, row)}
         write_sealed_json(self.path, state)
-        return delta
+        return result
+
+    @staticmethod
+    def _evidence(state, row):
+        return {"schema_version": 1, "basis": "codex_thread_cumulative_delta",
+                "thread_id": state["thread_id"], **row}
 
     def evidence(self, call_id):
         state = self._load()
         row = next(row for row in state["calls"] if row["call_id"] == call_id)
-        return {"schema_version": 1, "basis": "codex_thread_cumulative_delta",
-                "thread_id": state["thread_id"], **row}
+        return self._evidence(state, row)
+
+    def acknowledge(self, call_id, evidence):
+        """Release the counter only after the original response is settled."""
+        with self.lease():
+            state = self._load()
+            row = next((row for row in (state or {}).get("calls", [])
+                        if row["call_id"] == call_id), None)
+            if row is None or self._evidence(state, row) != evidence:
+                raise CliModelError("Codex settled response differs from its usage observation")
+            if state.get("pending_settlement") == call_id:
+                state.pop("pending_settlement")
+                write_sealed_json(self.path, state)
 
     def import_baseline(self, thread_id, cumulative, *, correction_id):
         """Explicit verified legacy import; never infer a missing baseline."""

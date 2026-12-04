@@ -14,7 +14,7 @@ from alpha_research.orchestration.execution.context import _RUNTIME
 import re
 from pathlib import Path
 
-from alpha_research.agents.governance import validate_policy
+from alpha_research.agents.governance import validate_policy, ModelCallPolicy
 from alpha_research.orchestration.execution.mock import DomainMockGateway
 from alpha_research.orchestration.execution.mock import DomainMockModel
 from alpha_research.errors import ResearchControlError
@@ -117,8 +117,9 @@ def inspect_runtime_attempt(orchestrator, task_id):
             or raw["task_name"] != _TASK_MODEL_ACTION.get(task["workflow"])
             or type(raw["max_model_calls"]) is not int
             or not 1 <= raw["max_model_calls"] <= 10_000_000
-            or type(raw["max_reported_tokens"]) is not int
-            or not 1 <= raw["max_reported_tokens"] <= 10_000_000
+            or (raw["max_reported_tokens"] is not None and (
+                type(raw["max_reported_tokens"]) is not int
+                or not 1 <= raw["max_reported_tokens"] <= 10_000_000))
             or not isinstance(raw["policy_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", raw["policy_sha256"])
             or not (
@@ -306,7 +307,7 @@ class OfflineResearchRuntimeAdapter:
                     "call_id": uuid.uuid4().hex,
                     "task_name": task_name,
                     "max_model_calls": self.policy["max_calls"],
-                    "max_reported_tokens": self.policy["max_reported_tokens"],
+                    "max_reported_tokens": ModelCallPolicy(self.policy).reported_token_limit,
                     "policy_sha256": fingerprint_json(self.policy),
                     "response_sha256": None,
                 }

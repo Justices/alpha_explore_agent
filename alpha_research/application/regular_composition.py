@@ -212,6 +212,7 @@ def build_regular_batch_runner(
         state_root=runs_root.resolve().parent,
         decisions=decisions,
         attribution=attribution,
+        distiller=distiller,
         execute_optimization=build_optimization_run_runner(
             gateway,
             model,

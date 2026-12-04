@@ -94,7 +94,8 @@ class ReferenceExternalGrantLedger:
                 or claims["allow_brain_simulation"] is not False
                 or claims["allow_alpha_submission"] is not False
                 or type(claims["max_model_calls"]) is not int
-                or type(claims["max_reported_tokens"]) is not int):
+                or (claims["max_reported_tokens"] is not None
+                    and type(claims["max_reported_tokens"]) is not int)):
             raise ResearchControlError("external Grant operation is not read-only")
         clock = now.astimezone(timezone.utc)
         issued, expires = _utc(claims["issued_at"]), _utc(claims["expires_at"])

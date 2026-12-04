@@ -284,7 +284,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
             "instrument_type": "EQUITY",
         },)
         self.assertEqual(request["fixed_claims"]["max_model_calls"], 2)
-        self.assertEqual(request["fixed_claims"]["max_reported_tokens"], 6000)
+        self.assertIsNone(request["fixed_claims"]["max_reported_tokens"])
         self.assertFalse(request["fixed_claims"]["allow_brain_simulation"])
         self.assertFalse(request["fixed_claims"]["allow_alpha_submission"])
         self.assertFalse(request["model_call_authorized"])
@@ -306,6 +306,7 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertFalse(result["model_call_authorized"])
         self.assertFalse(result["brain_simulation_authorized"])
         self.assertFalse(result["alpha_submission_authorized"])
+
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
         readiness = inspect_research_live_readiness(
             self.runner, self.id, self.model, self.policy,
@@ -320,6 +321,18 @@ class ResearchOnlyGrantTests(unittest.TestCase):
         self.assertFalse(readiness["brain_read_authorized"])
         self.assertFalse(readiness["model_call_authorized"])
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
+
+    def test_old_signed_token_encoding_remains_verifiable_without_rewriting(self):
+        old_claims = {**self.claims, "max_reported_tokens": self.policy["max_reported_tokens"]}
+        receipt = self.receipt(old_claims)
+        original = canonical_json_bytes(receipt)
+        result = verify_research_grant(self.runner, self.id, self.model, self.policy,
+            receipt, self.trust, now=self.now)
+        self.assertTrue(result["signature_verified"])
+        self.assertFalse(result["model_call_authorized"])
+        self.assertEqual(canonical_json_bytes(receipt), original)
+        with self.assertRaises(ResearchControlError):
+            self.verify({**old_claims, "max_reported_tokens": old_claims["max_reported_tokens"] + 1})
 
     def test_missing_receipt_and_defaults_leave_live_preparation_blocked(self):
         before = sorted(str(p) for p in self.root.rglob("*"))

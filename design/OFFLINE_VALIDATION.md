@@ -69,10 +69,10 @@
 | 三类失败归因 | performance / correlation / robustness 可同时存在；保留 margin、2Y Sharpe、Fitness 等观测及未决证据 | 不能仅凭指标失败或复杂表达式证明过拟合 |
 | 日志蒸馏与模型反馈 | 每批结构化诊断与 Markdown、证据引用、输入大小限制；优化提案要求依据、预期、代价及否决条件 | 大小上限不等同于任何订阅额度保证 |
 | 反过拟合观测 | 年度指标、实测集中度和历史范围核对；缺失记录保持 unresolved | 窗口扰动只生成计划；成对执行、敏感度比较及 OOS 有效性尚未验证 |
-| Regular Campaign | 已验证字段分组、固定设置、局部失败隔离、资格判定、Dataset 归因和优化交接的离线流程 | 本次真实 POST 未收回回执，尚未验证真实后半程 |
+| Regular Campaign | 已验证字段分组、固定设置、局部失败隔离、资格判定、Dataset 归因和优化交接的离线流程；后续用户任务已有 17 条真实回读及诊断 | 原受限样例仍缺回执；后续任务未完成全部组合及 Dataset 归因收尾 |
 | Super / Optimization | 原生 selection/combo、来源身份锁定、分支验证、恢复及资格链路的离线验收 | 本次用户样例未授权实际 Super 或指定来源 Alpha 的独立真实研究 |
 | 预算与恢复 | `max_simulations` 从 Regular CLI / Workbench 进入任务账本，探针、生产和子优化共享计数；未知请求不退款、不重投 | 未知 POST 缺恢复标识时仍需可核验的平台证据 |
-| Runtime / Catalog | 真实模型连通及项目自身平台会话、实时 Dataset / field / operator 发现已执行 | 后续平台相关性、实际研究标签读回及 Candidate 未完成 |
+| Runtime / Catalog | 真实模型连通、项目自身平台会话及目录发现已执行；后续 17 条实际研究标签已核验 | 这 17 条均为 RA_FAILED，不应请求后续相关性；没有 Candidate |
 | 中文工作台与 CLI | 同一 Application 入口；已有 HTTP / 调度 / 停止 / 恢复用例，新增表达式上限输入 | 未进行人工浏览器交互体验或真实无人值守长时间验收 |
 | 安装与可移植性 | 隔离 wheel 构建、安装、CLI 与工作台帮助、包内规则及 HTML 资源检查 | macOS、Linux、容器部署未实际运行 |
 
@@ -109,3 +109,31 @@
 - 用户随后确认没有回执，并要求启动工作台。工作台已在 `http://127.0.0.1:8765/` 启动并打开，页面与配置凭证接口均返回 HTTP 200。2026-12-04 12:46 再经工作台现有共享 Runtime 的只读模式查询最近 100 条 IS Alpha，验证时间倒序且已覆盖原请求时间窗口，仍无匹配；原 Intent 摘要不变，response_ref / receipt_ref 均为空，预算仍为 8/24。证据为 `attempt2/readonly_reconciliation_shared_runtime.json`。真实验收的恢复条件仍不足，工作台服务继续保留。
 
 当前结论：工程闭环具备可核验的离线运行证据；真实端到端验收仍未完成。未执行 Alpha 提交、部署、合并或 Git commit。
+
+## 2026-12-04 工作台目录与模型用量修复
+
+后续 ASI / acquisition_model Campaign 的三个组合缺少本地字段目录，原提示仅显示 GatewayError。已加入启动前完整目录检查和明确的缺失范围提示，目录缺失时暂停第一批；显式目录准备复用有效快照，有未决平台占用时只创建不存在的文件。相关稳定源码回归 214 项全部通过。工作台重启后，经同一个共享 Runtime 显式准备 MINVOL10M、MINVOL1M、TOP500 字段目录，各 15 个字段，HTTP 返回 200。原有 43 项目录及恢复文件和 13 项执行证据摘要不变。证据位于用户状态根 `acceptance/20261204_catalog_readiness/`。
+
+另一个用户创建的 EUR Campaign 因把 Codex 线程累计用量当作每次增量相加，将 163,702 记为 349,756，触发了程序原默认暂停阈值。计数已改为按 thread/call 持久化差额，响应解析失败仍保留已知用量；计数提交后的未确认结算阻断越过水位。已保存响应可完成审计、预算和确认之间的中断恢复，包括创建 batch 前的 scope 调用。旧账按原生会话事件、原调用及所属 batch 证据核验，只追加更正记录，并归档原账字节；231 个原研究文件不变。该阶段稳定源码回归 227 项、0 失败、0 错误、2 项 Windows 上不适用的 POSIX 描述符测试跳过。证据位于 `acceptance/20261204_codex_usage/`。
+
+用户随后明确 Token 仅用于统计，未授权默认累计用量限制。已改为默认 observe，有效上限为 None；历史数值保留以维持旧冻结配置、policy SHA 和签名凭证，不再仅凭旧数值启用 Token 硬停止。新任务、旧账、状态、preflight、trace 和新授权包络采用同一策略解释对象；旧签名凭证按原编码验证，不改写其明确约束。现有四项任务的配置摘要通过核验，本次研究仍记录四次模型调用、163,702 tokens。用户指定的回测条数上限不变；本次维护未新增模型调用、回测或 Alpha 提交。
+
+统计模式最终稳定源码回归 453 项、0 失败、0 错误、2 项 POSIX 专属测试跳过，前后源码摘要一致；独立复核无残留 P1/P2。覆盖旧账超过 100 万 tokens 后仍可保留下一次调用、显式限额隔离、未决调用继续阻断、nullable 授权包络及旧签名不改写。工作台已再次重启并验证页面、状态和任务接口均为 HTTP 200；原 43/13/231 组证据摘要仍一致，唯一未决平台占用仍属于原缺回执任务。最终证据位于 `acceptance/20261204_token_observation/`，真实端到端验收的原回执缺口未因此消失。
+
+## 2026-12-04 真实回读复核与年度统计兼容
+
+后续用户创建的 EUR / acquisition_model 任务 `76bcafe82a5142f69bc6ce6b49b66912` 在 TOP1200 完成了 8+8+1 条真实回测，三个子 Intent 均为 READ_BACK。重新核对平台列表后，17 条 Alpha 的身份、表达式、设置和 `DS:acquisition_model` / `ORG_ALPHA` 标签均与已保存证据一致。三个 `batch_diagnosis.md` 分别为 1,304、1,292、495 字节。17 条均为 RA_FAILED，存在绩效和稳健性相关失败观测；缺测的相关性不解释为高相关，2Y Sharpe 失败不解释为已证明过拟合。
+
+该任务在第二个组合开始前受旧 Token 阈值影响而暂停。Campaign 按已批准范围在 Dataset 排定组合结束后统一归因，因此三个子批归因仍为 pending；TOP2500、TOP400、TOP800、TOPCS1600 没有完成回测。修复计数与默认策略不等于这些组合或归因已执行，也不把该任务的 17 条结果用于结清原缺回执任务。
+
+保存的 17 份年度统计原先均为 GatewayError / unresolved。只读复查取得真实记录后，发现 BRAIN 的 `type=year` 字段以四位字符串返回，原解析只接受整数。`ResearchDiagnostics.annual` 现在先规范化四位 ASCII 年份字符串，再核对范围和重复年份；原始 payload 不变，分页和资格规则不变。先复现新增用例失败，再完成修复；稳定源码专项回归 66 项、0 失败、0 错误、0 跳过，独立审查无残留 P1/P2。正常工作台服务经共享 Runtime 只读取得全部 17 条各 10 年的统计并成功解析，保存在验收目录；没有覆盖原研究回执。先前 HTTP 失败未在状态码观测期间复现，不能将其原因归结为年份解析；本次确认修复的是数据解析兼容。
+
+14:38 的只读 IS 查询检查 200 条记录，验证日期倒序且覆盖原请求窗口。查到的 8 条同表达式结果全部属于上述后续任务，decay=4，而原未决请求锁定 decay=0，因此排除；原 Intent 仍为 OUTCOME_UNKNOWN，缺 response_ref / receipt_ref，没有重发、退款或清除占用。证据位于用户状态根 `acceptance/20261204_e2e_completion/`，包括 `completed_batch_audit.json`、`readonly_reconciliation_063829/match_analysis.json`、`yearly_normal_service/` 及 `annual_regressions.json`。本轮未新增模型调用、回测或 Alpha 提交，真实完整 Campaign 验收仍未完成。
+
+## 2026-12-04 Dataset 复盘蒸馏补全
+
+后续核对发现，批次归因虽已使用摘要，Dataset 最终复盘仍把来源的完整 gate 对象发给模型。对上述 17 个实测来源，`eligible_sources` 部分为 71,490 UTF-8 字节，其中 gate 为 56,181 字节。现在由同一个 `ResearchLogDistiller` 投影审核状态、失败、待核验项、阈值和有限相关性，同时保留原 gate 的文件引用、JSON 指针和内容 SHA；全部来源、表达式、数值和设置保留，原文件不变。含上下文字段名的同口径测量由 71,512 字节降至 61,071 字节，减少 14.6%；该测量不包括后续知识包与模型生成的批次归因，不是 Token 或总调用费用保证。
+
+新复盘持久化输入版本 2，旧无版本记录继续使用原输入投影，拒绝未知版本。离线用例先复现原审核大对象进入模型的问题，再验证摘要、原始证据不变、旧输入兼容以及中断后同一输入恢复。独立审查无新增 P1/P2，专项 10 项通过；未调用真实模型或新增回测。测量证据为 `acceptance/20261204_e2e_completion/dataset_review_compaction.json`。
+
+最终稳定源码回归 186 项、0 失败、0 错误、0 跳过，运行前后 Python 源码和测试摘要一致；涵盖完整 Regular 研究、归因重试、Campaign、优化反馈及保存复盘边界。另有 21 项 CLI、真实领域对象的离线多 Dataset 编排、回测预算和恢复预检全部通过，平台与模型边界均为离线替身。专项与较广集合有重叠，不相加计数。证据为同目录 `dataset_review_regressions.json` / `.log`、`dataset_review_source_hashes.json`。

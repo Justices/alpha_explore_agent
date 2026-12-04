@@ -67,6 +67,8 @@ DEFAULT_CONFIG = {
     },
     "model_governance": {
         "max_calls": 80,
+        # Retained only for sealed legacy config/ledger identity compatibility.
+        # Token usage is observational: no enforcement flag is enabled here.
         "max_reported_tokens": 250000,
         "failover": "manual",
     },

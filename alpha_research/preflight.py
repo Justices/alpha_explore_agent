@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-from alpha_research.agents.governance import validate_policy
+from alpha_research.agents.governance import validate_policy, ModelCallPolicy
 from alpha_research.config import load_config
 from alpha_research.agents.readiness import inspect_live_model_roles
 from alpha_research.state.paths import expand_path
@@ -66,7 +66,9 @@ def local_preflight(config_path, registry_path, *, lead, executor, region=None,
     else:
         result["model_budget"] = "READY_LOCAL"
         result["max_model_calls"] = policy["max_calls"]
-        result["max_reported_tokens"] = policy["max_reported_tokens"]
+        rules = ModelCallPolicy(policy)
+        result["max_reported_tokens"] = rules.reported_token_limit
+        result["token_usage_mode"] = rules.token_usage_mode
     configured_scope = cfg.get("scope") or {}
     if isinstance(configured_scope, dict):
         selected_region = configured_scope.get("region")

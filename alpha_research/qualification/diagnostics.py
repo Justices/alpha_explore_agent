@@ -92,6 +92,11 @@ class ResearchDiagnostics:
             observed, years = [], set()
             for row in rows:
                 year = row["year"]
+                # BRAIN's type=year column uses four-digit JSON strings.
+                # Normalize before duplicate checks, without altering raw evidence.
+                if (isinstance(year, str) and len(year) == 4
+                        and year.isascii() and year.isdecimal()):
+                    year = int(year)
                 if type(year) is not int or not 1900 <= year <= 9999 or year in years:
                     raise ValueError("invalid or duplicate year")
                 years.add(year)

@@ -1,6 +1,10 @@
 """Deterministic research summaries; original evidence remains with its owner."""
 from collections import Counter
+from copy import deepcopy
 import json
+from pathlib import Path
+
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 
@@ -47,6 +51,37 @@ class ResearchLogDistiller:
                 result[key] = {"code": value.get("code")}
             elif isinstance(value, str):
                 result[key] = value
+        return result
+
+    def dataset_review_context(self, context):
+        """Summarize gate evidence without changing the measured source pool."""
+        result = deepcopy(context)
+        result["model_context_version"] = 2
+        for source in result["eligible_sources"]:
+            gate = source.get("gate")
+            source["gate_evidence"] = {
+                "source_ref": str(Path(source["batch_ref"]) / "results.json"),
+                "json_pointer": "/gate/" + source["alpha_id"].replace("~", "~0").replace("/", "~1"),
+                "sha256": fingerprint_json(gate),
+            }
+            if not isinstance(gate, dict):
+                source["gate"] = {"evidence_state": "unresolved", "reason": "gate_unreadable"}
+                continue
+            summary = {key: gate[key] for key in (
+                "status", "correlation_allowed", "ra_fail_count", "failures", "pending",
+                "preferred_status",
+            ) if key in gate}
+            summary["correlations"] = self.diagnostics.correlations(gate)
+            audit = gate.get("canonical_audit")
+            if isinstance(audit, dict):
+                summary["canonical_audit"] = {key: audit[key] for key in (
+                    "candidate_eligible", "evidence_complete", "candidate_status",
+                    "risk_neutralized_state", "gate_failures", "gate_pending",
+                    "gate_config", "audit_path",
+                ) if key in audit}
+            elif audit is not None:
+                summary["canonical_audit"] = {"evidence_state": "unresolved"}
+            source["gate"] = summary
         return result
 
 

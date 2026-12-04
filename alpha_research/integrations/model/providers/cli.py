@@ -152,10 +152,12 @@ class LocalCliModelTool:
             journal = CodexUsageJournal(thread_path)
             with journal.lease():
                 return self._invoke(prompt, thread_path=thread_path,
-                                    usage_journal=journal, call_id=call_id or uuid4().hex)
+                                    usage_journal=journal, call_id=call_id or uuid4().hex,
+                                    require_settlement=call_id is not None)
         return self._invoke(prompt, thread_path=thread_path)
 
-    def _invoke(self, prompt, *, thread_path=None, usage_journal=None, call_id=None):
+    def _invoke(self, prompt, *, thread_path=None, usage_journal=None, call_id=None,
+                require_settlement=False):
         provider = self.config["provider"]
         if provider not in CLI_COMMANDS:
             raise CliModelError(f"unsupported CLI runtime: {provider}")
@@ -230,8 +232,8 @@ class LocalCliModelTool:
         try:
             message, usage, reported_model = _response(provider, process.stdout)
             if usage_journal:
-                usage = usage_journal.record(call_id, thread_id, usage_baseline, usage)
-                usage["codex_usage"] = usage_journal.evidence(call_id)
+                usage = usage_journal.record(call_id, thread_id, usage_baseline, usage,
+                                             require_settlement=require_settlement)
             return message, usage, reported_model, thread_id
         except (AttributeError, KeyError, IndexError, ValueError, TypeError) as exc:
             raise CliModelError(

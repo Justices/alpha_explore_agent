@@ -2,8 +2,8 @@
 
 Limits:
   * max_calls: hard upper bound on reserved model attempts per research ID.
-  * max_reported_tokens: blocks the NEXT call once cumulative reported usage
-    reaches the limit; it is NOT a hard dollar cap nor a max-output guarantee.
+  * Reported tokens are observational unless enforce_reported_token_limit is
+    explicitly true. A legacy numeric field alone never authorizes a limit.
 
 A reservation is persisted BEFORE calling a model. A crashed / ambiguous
 in-flight reservation is never retried automatically. All actions are under
@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import time
+from dataclasses import dataclass
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -30,7 +31,8 @@ class ModelBudgetError(ValueError):
 def validate_policy(policy):
     if not isinstance(policy, dict):
         raise ModelBudgetError("model governance policy must be an object")
-    if set(policy) != {"max_calls", "max_reported_tokens", "failover"}:
+    required = {"max_calls", "max_reported_tokens", "failover"}
+    if not required <= set(policy) or set(policy) - required - {"enforce_reported_token_limit"}:
         raise ModelBudgetError(
             "model governance requires max_calls, max_reported_tokens, failover")
     for field in ("max_calls", "max_reported_tokens"):
@@ -39,7 +41,41 @@ def validate_policy(policy):
             raise ModelBudgetError(f"{field} must be a positive bounded integer")
     if policy["failover"] != "manual":
         raise ModelBudgetError("automatic model failover is not authorized")
+    if type(policy.get("enforce_reported_token_limit", False)) is not bool:
+        raise ModelBudgetError("token limit enforcement must be an explicit boolean")
     return dict(policy)
+
+
+@dataclass(frozen=True, init=False)
+class ModelCallPolicy:
+    """Separate recorded usage from an explicitly enabled token ceiling."""
+    policy_json: str
+
+    def __init__(self, policy):
+        object.__setattr__(self, "policy_json", json.dumps(validate_policy(policy), sort_keys=True))
+
+    @property
+    def values(self):
+        return json.loads(self.policy_json)
+
+    @property
+    def reported_token_limit(self):
+        return (self.values["max_reported_tokens"]
+                if self.values.get("enforce_reported_token_limit", False) else None)
+
+    @property
+    def token_usage_mode(self):
+        return "limit" if self.reported_token_limit is not None else "observe"
+
+    def tokens_exhausted(self, reported):
+        limit = self.reported_token_limit
+        return limit is not None and reported >= limit
+
+    def accepts_recorded_token_limit(self, value):
+        """Accept unchanged signed legacy encoding, never rewrite its claims."""
+        if value is None:
+            return self.reported_token_limit is None
+        return type(value) is int and value == self.values["max_reported_tokens"]
 
 
 class ModelCallLedger:
@@ -47,7 +83,8 @@ class ModelCallLedger:
 
     def __init__(self, state_root, policy):
         self.state_root = Path(state_root).expanduser().resolve()
-        self.policy = validate_policy(policy)
+        self.policy_rules = ModelCallPolicy(policy)
+        self.policy = dict(self.policy_rules.values)
         self.policy_sha256 = _sha(self.policy)
 
     def _paths(self, research_id):
@@ -203,7 +240,7 @@ class ModelCallLedger:
                         "model backend changed within research; use a new research ID")
             if usage["attempts"] >= self.policy["max_calls"]:
                 raise ModelBudgetError("model call attempt budget exhausted")
-            if usage["reported_tokens"] >= self.policy["max_reported_tokens"]:
+            if self.policy_rules.tokens_exhausted(usage["reported_tokens"]):
                 raise ModelBudgetError("reported model token budget exhausted")
             if any(c["call_id"] == call_id for c in state["calls"]):
                 raise ModelBudgetError("duplicate model call ID")
@@ -366,6 +403,8 @@ class ModelCallLedger:
         return {
             "research_id": research_id,
             "policy": dict(self.policy),
+            "reported_token_limit": self.policy_rules.reported_token_limit,
+            "token_usage_mode": self.policy_rules.token_usage_mode,
             **summary,
             # Operator acknowledgement requires the exact durable call ID.
             # Expose IDs, not input prompts, credentials or provider output.
@@ -379,7 +418,7 @@ class ModelCallLedger:
                 state.get("pending_usage_correction") is not None or
                 summary["unresolved"] or summary["unknown"] or
                 summary["attempts"] >= self.policy["max_calls"] or
-                summary["reported_tokens"] >= self.policy["max_reported_tokens"]
+                self.policy_rules.tokens_exhausted(summary["reported_tokens"])
             ),
             "usage_correction_pending": state.get("pending_usage_correction") is not None,
             "estimated_cost": None,

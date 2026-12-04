@@ -28,6 +28,8 @@ from alpha_research.integrations.model.evidence import read_trusted_json
 from alpha_research.integrations.model.sessions import index_path as _session_index_path
 from alpha_research.integrations.model.sessions import merge_index
 from alpha_research.integrations.model.replay import replay_batch_call
+from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
+from alpha_research.integrations.model.unbound import UnboundCallVerifier
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 
@@ -63,6 +65,16 @@ class ModelInvocationService:
     def _research_call_lock_path(self, research_id):
         digest = hashlib.sha256(research_id.encode("utf-8")).hexdigest()
         return self.state_root / "logs" / "model_research" / (digest + ".invoke.lock")
+
+    def _thread_path(self, research_id, role):
+        namespace = research_id if role is None else f"{research_id}:role:{role}"
+        key = hashlib.sha256(namespace.encode("utf-8")).hexdigest()
+        return self.state_root / "codex_threads" / key / "thread.json"
+
+    def _acknowledge_usage(self, research_id, role, call_id, payload):
+        evidence = payload.get("usage_evidence")
+        if evidence is not None:
+            CodexUsageJournal(self._thread_path(research_id, role)).acknowledge(call_id, evidence)
 
     @staticmethod
     def _usage(receipt):
@@ -165,7 +177,15 @@ class ModelInvocationService:
                 or not isinstance(record.get("batch_ref"), str)
             ):
                 raise ModelError("saved call audit identity mismatch")
-            batch = check_trusted_path(record["batch_ref"], label="call owner")
+            if record["batch_ref"].startswith("session:"):
+                verifier = UnboundCallVerifier(self.journal)
+                batch = verifier.batch_owner(research_id, record)
+                if batch is None:
+                    if expected is not None:
+                        raise ModelError("saved unbound call does not belong to the requested batch")
+                    return self._reconcile_unbound_call_locked(research_id, record, verifier)
+            else:
+                batch = check_trusted_path(record["batch_ref"], label="call owner")
             if not batch.is_relative_to(self.state_root.parent) or not batch.is_dir():
                 raise ModelError(
                     "saved call owner is outside the research workspace or missing"
@@ -190,6 +210,30 @@ class ModelInvocationService:
                 return self._reconcile_saved_call_locked(
                     research_id, record, batch, paths
                 )
+
+    def _reconcile_unbound_call_locked(self, research_id, record, verifier):
+        task, call_id = record["task"], record["call_id"]
+        _, role, backend, route_sha, backend_digest = self._call_route(task)
+        payload = verifier.verify(research_id, record, task=task, role=role,
+                                  backend=backend, route_sha=route_sha)
+        # Validate the counter receipt before modifying the budget. The same
+        # research lock excludes calls while the two ledgers are reconciled.
+        thread_path = self._thread_path(research_id, role)
+        binding = read_trusted_json(thread_path, label="Codex thread binding")
+        if binding != {"status": "bound", "thread_id": payload["usage_evidence"]["thread_id"]}:
+            raise ModelError("saved unbound response differs from its research thread")
+        usage = CodexUsageJournal(thread_path)
+        if usage.evidence(call_id) != payload["usage_evidence"]:
+            raise ModelError("saved unbound response differs from its usage observation")
+        self.budget.reconcile_verified_response(research_id, call_id, task=task,
+            role=role, backend=backend, backend_sha256=backend_digest, success=True,
+            token_in=payload["token_in"], token_out=payload["token_out"],
+            publish_evidence=lambda: self.journal.recover_unbound_audit(record, payload))
+        self._acknowledge_usage(research_id, role, call_id, payload)
+        return ({"call_id": call_id, "task": task, "batch_ref": record["batch_ref"],
+                 "budget": self.budget.status(research_id)},
+                DecisionResult.create(DecisionIdentity.create(record["session_id"],
+                    research_id=research_id), call_id, payload["result"], replayed=True))
 
     def _reconcile_saved_call_locked(self, research_id, record, batch, paths):
         session_id, call_id, task = (
@@ -238,6 +282,7 @@ class ModelInvocationService:
                 token_out=payload.get("token_out"),
                 publish_evidence=publish_evidence,
             )
+            self._acknowledge_usage(research_id, role, verified_call_id, payload)
 
         replay = replay_batch_call(
             batch,
@@ -298,6 +343,7 @@ class ModelInvocationService:
                     token_in=payload.get("token_in"),
                     token_out=payload.get("token_out"),
                 )
+            self._acknowledge_usage(identity.research_id, selected_role, recovered_call_id, payload)
 
         replay = replay_batch_call(
             identity.batch_dir,
@@ -378,15 +424,7 @@ class ModelInvocationService:
             ):
                 # Stable research thread namespace; routed roles use independent
                 # sessions to prevent context leakage.
-                namespace = (
-                    identity.research_id
-                    if selected_role is None
-                    else f"{identity.research_id}:role:{selected_role}"
-                )
-                thread_key = hashlib.sha256(namespace.encode("utf-8")).hexdigest()
-                thread_path = (
-                    self.state_root / "codex_threads" / thread_key / "thread.json"
-                )
+                thread_path = self._thread_path(identity.research_id, selected_role)
                 provider_response = self.model.complete(
                     ProviderRequest.create(task, context, thread_path=thread_path, call_id=call_id)
                 )
@@ -448,6 +486,7 @@ class ModelInvocationService:
                 token_in=token_in,
                 token_out=token_out,
             )
+        self._acknowledge_usage(identity.research_id, selected_role, call_id, response_payload)
         if self.in_flight is not None:
             self.in_flight.settle(global_record)
         if error is not None:

@@ -200,6 +200,12 @@ Research Lead 与 Research Executor 是业务角色；Codex、Claude、Antigravi
 
 调用前锁定 Research ID、角色、backend 配置摘要、上下文和预算。ModelInvocationService 与 ModelCallLedger 管理调用保留和 journal；顺序为预算 reserve → 全局 context/in-flight audit → batch manifest → provider → sealed response → settle → 更新索引。预算、日志和索引跨文件不可视为单次事务；断点恢复必须核对各文件。所有成功、失败尝试均计入硬调用次数；token 仅记录实际返回，未知不得填零。Provider 层 micro-USD 保留和账单审计不等于独立认证的真实扣费。
 
+Codex CLI 的持久会话返回线程累计 token。`CodexUsageJournal` 按 thread/call 保存原累计值、上一水位和本次差额；预算只扣差额，输入中的缓存 token 不额外相加。输入/输出计数不完整、计数回退或旧线程缺少基线时拒绝继续。计数写入后须等待原响应落盘及预算结算确认；中断留下 pending settlement，不能让下一次调用越过未结算用量。已验证的响应重放可幂等完成结算与确认。
+
+**Token 默认只统计。** 根据用户确认，累计用量不构成研究暂停条件。`ModelCallPolicy` 统一解释有效上限；缺省为 observe，有效上限为 None。历史 `max_reported_tokens` 字段保留原值以维持冻结配置、policy SHA 和旧凭证的可核验性，单有该数值不能启用限制。只有另行明确启用限制的新策略才执行 Token 上限；当前配置入口不提供该开关。状态、preflight、trace 及新授权包络均显示有效含义；旧签名凭证保留原编码及其明确包络校验，不改写签名内容。此变更不调整用户指定的回测条数限制。
+
+旧累计账通过 `ModelUsageCorrectionService` 显式离线更正：逐条核验原 audit、session index、所属 batch manifest、封存响应和原生 Codex 线程用量；保留原账字节与更正证据，只追加差额覆盖记录。更正期间阻断新调用，导入会话基线后再提交更正；重入不重复抵扣、不回退后续水位。更正不调用模型或 BRAIN，不提高原预算，不自动恢复研究；工作台 trace 同时保留原始数值与有效用量。
+
 未知调用不得自动重试、切换模型、退款或重放。只有与原 research、session、batch、call、route、context、响应摘要及原预算保留一致的持久化成功响应可离线复用；ERROR 或 UNKNOWN 不触发真实调用。模型 Session index 当前 v2；禁止把旧索引、缺失身份或未绑定证据自动升级成有效调用。会话、研究、批次、调用、预算和全局追加日志使用相应本地锁；角色路由返回副本，不泄漏跨调用可变用量元数据。
 
 ## 8. 状态、事务与恢复
@@ -841,9 +847,11 @@ Regular 的原 schema 1 整体字段计划在明确执行/接续时只生成独�
 
 **诊断语义。** 门槛沿用本仓库当前配置。三类标签可以共存，2Y Sharpe 失败同时属于绩效和稳健性观测。主要阻塞按 performance → correlation → robustness 展示，只是排查顺序。WARNING、未返回的相关性、技术错误和未知检查不能被解释为无信号或过拟合。读回身份/表达式错配只保留未决及原始 gate 引用，不能对该表达式生成失败签名、选补救或参与归因。Sub-universe 观测不替代年度稳定性，Truncation 设置不当作实测权重，相关性缺测不填零；未提供撞车 Alpha 表达式时不推测其代码。
 
-年度统计保留逐年数值，不平均年度 Sharpe。仅在年度记录完整且每年都有 PnL 时计算最大年度绝对 PnL 占绝对 PnL 总和的比例；分页/缺行标记 partial，不宣称全历史占比。集中度仅引用实测最大权重，前十持仓缺失保持未测。`overfitting_proven` 始终为 false：这些观测、复杂度以及窗口敏感性均不构成样本外有效性或过拟合的证明。
+年度统计保留逐年数值，不平均年度 Sharpe。接受整数年份及平台返回的四位 ASCII 年份字符串，先规范化再核验范围和重复年份，不修改原始记录。仅在年度记录完整且每年都有 PnL 时计算最大年度绝对 PnL 占绝对 PnL 总和的比例；分页/缺行标记 partial，不宣称全历史占比。集中度仅引用实测最大权重，前十持仓缺失保持未测。`overfitting_proven` 始终为 false：这些观测、复杂度以及窗口敏感性均不构成样本外有效性或过拟合的证明。
 
 **记录与模型边界。** Regular 每批保留 `batch_diagnosis.json` / `.md`；原读回与确定性诊断完整保存到 `diagnosis_evidence/<sha256>.json`。摘要带 prereg、gate、readback、diagnosis_signatures 的引用与规范 JSON 摘要。过长辅助文本带明确 excerpt 状态和来源，完整表达式、数值与门槛不静默裁剪。后续归因使用相同蒸馏逻辑，保存结果的 Alpha 顺序来自已核验回执。旧结果不自动重写。
+
+Dataset 最终复盘也经组合根注入的 `ResearchLogDistiller` 生成来源视图：保留所有来源的表达式、实测指标、固定设置、资格状态、失败及待核验项、门槛和有限相关性摘要，以原 `results.json` 的 gate 指针和规范 JSON SHA 引用完整审核对象。模型输入是深拷贝，确定性来源选择及优化交接仍使用原始来源池。新 review 在模型调用前持久化 `model_context_version=2`；无此字段的历史 review 继续使用原投影，保证保存响应恢复仍能核对原输入，未知版本拒绝调用。这一层不新增 Token 上限或来源条数限制。
 
 `DecisionRequest` 限制诊断/归因 context 为 64 KiB、优化为 128 KiB（UTF-8，包含知识包），超过上限在模型调用前拒绝。这是单次输入边界，不是 token、费用或订阅周额度保证。已有预算、模型意图与未知调用恢复继续有效。
 
