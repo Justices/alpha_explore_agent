@@ -822,6 +822,35 @@ Regular 的原 schema 1 整体字段计划在明确执行/接续时只生成独�
 
 本节所列开发与调用迁移已收口。历史阶段编号的模块、方法、报告字段与状态统一为职责名称；现有用例只迁移调用、夹具与名称。隐藏 CI 引用、容器构建输入、包资源及入口声明同步更新。规则文档由构建步骤从唯一源复制，未执行构建；无 checkout 的安装环境将目录快照放在用户状态目录下，避免写入安装包。
 
-集中离线运行验收见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)，当前未执行。附件不可访问及真实运行验证缺口仍按下文和验收计划保留，不以静态审查替代。
+架构迁移的集中离线运行验收见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。截至 2026-12-02 该计划未执行；2026-12-04 获授权的诊断增强及其专项离线验证单独记录在 §12.22，不代表完整迁移验收。附件不可访问及真实运行验证缺口仍保留，不以静态审查替代。
 
-当前静态核对覆盖 565 个 Python 文件的解析/编译、内部模块和导入符号、分层依赖、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。84 个 CLI 声明与 1252 个现有测试用例保持不变；仅迁移现有调用与夹具，没有新增或运行自动化测试。没有导入执行项目、调用真实模型/BRAIN Simulation、提交 Alpha、部署或合并。运行验收仍需在开发迁移完成后另行取得用户授权；静态通过不代表运行行为已验证。
+截至 2026-12-02 的迁移静态核对覆盖 565 个 Python 文件的解析/编译、内部模块和导入符号、分层依赖、全依赖图（含延迟导入）、直接调用签名、未定义名称及差异格式。该阶段保留 84 个 CLI 声明与 1252 个测试用例，只迁移调用与夹具，没有新增或运行自动化测试。该历史验证边界不包括 §12.22 的新用例及离线运行；静态通过不代表运行行为已验证。
+
+### 12.22 诊断蒸馏与优化反馈（2026-12-04）
+
+本轮按用户要求采用面向对象实现。职责类由 Application 的组合根创建并注入，工作流只编排；纯数值判定、文本摘录和 AST 渲染是内部辅助，不建立第二条执行链。
+
+| 对象 | 职责与边界 |
+| --- | --- |
+| `ResearchDiagnostics` | 将已测失败映射为可重叠的 performance、correlation、robustness；生成指标、相关性和年度观测。没有资格写入权或平台调用权。 |
+| `ResearchLogDistiller` | 生成模型摘要及人工 Markdown，限定探针观测、补救依据和历史文字，保留完整原文引用；不改变源表达式或审核结果。 |
+| `ResearchHistoryReader` | 按 source Alpha ID 和属性摘要筛选历史，核对 Candidate 的分支身份，保留最近结果及不同具体失败模式；返回全历史定义摘要供本地去重。 |
+| `DiagnosticEvidenceReader` | 经调用方绑定的项目平台端口读取可选年度统计；读取失败、非有限或不可序列化响应保留 unresolved，不让辅助观测污染严格 JSON 回执。 |
+| `WindowPerturbationPlanner` | 拥有有限扰动计划策略，按已核验算子签名识别整数窗口，只修改一个窗口并生成完整正负配对；不预留槽位、不执行 Simulation。 |
+| `OptimizationPlanner` | 组合来源诊断、历史反馈和扰动计划，要求模型提供有证据、期望效果、代价和否决条件的 experiment；通过 `RunRepository` 保留研究报告。 |
+
+**诊断语义。** 门槛沿用本仓库当前配置。三类标签可以共存，2Y Sharpe 失败同时属于绩效和稳健性观测。主要阻塞按 performance → correlation → robustness 展示，只是排查顺序。WARNING、未返回的相关性、技术错误和未知检查不能被解释为无信号或过拟合。读回身份/表达式错配只保留未决及原始 gate 引用，不能对该表达式生成失败签名、选补救或参与归因。Sub-universe 观测不替代年度稳定性，Truncation 设置不当作实测权重，相关性缺测不填零；未提供撞车 Alpha 表达式时不推测其代码。
+
+年度统计保留逐年数值，不平均年度 Sharpe。仅在年度记录完整且每年都有 PnL 时计算最大年度绝对 PnL 占绝对 PnL 总和的比例；分页/缺行标记 partial，不宣称全历史占比。集中度仅引用实测最大权重，前十持仓缺失保持未测。`overfitting_proven` 始终为 false：这些观测、复杂度以及窗口敏感性均不构成样本外有效性或过拟合的证明。
+
+**记录与模型边界。** Regular 每批保留 `batch_diagnosis.json` / `.md`；原读回与确定性诊断完整保存到 `diagnosis_evidence/<sha256>.json`。摘要带 prereg、gate、readback、diagnosis_signatures 的引用与规范 JSON 摘要。过长辅助文本带明确 excerpt 状态和来源，完整表达式、数值与门槛不静默裁剪。后续归因使用相同蒸馏逻辑，保存结果的 Alpha 顺序来自已核验回执。旧结果不自动重写。
+
+`DecisionRequest` 限制诊断/归因 context 为 64 KiB、优化为 128 KiB（UTF-8，包含知识包），超过上限在模型调用前拒绝。这是单次输入边界，不是 token、费用或订阅周额度保证。已有预算、模型意图与未知调用恢复继续有效。
+
+新 Candidate 记录增加纯观测字段 `observed_metrics`，补足 Margin、Returns、2Y Sharpe 等研究指标；原 `metrics`、Preferred 和资格策略保持不变。历史指标差只在同源、Candidate 身份核对通过且有效设置相同时计算，并明确时间区间尚未对齐、只作描述；不把变化当作修改的因果效果。最多选五条历史，优先最近两条，再补不同具体失败模式，报告省略数量；全历史定义摘要用于确定性去重，不发送给模型。
+
+Optimization 保存 `<run_id>_research_diagnosis.json`，年度来源证据独立保存，不改变来源快照。新模型提案必须带 `experiment.target_category/evidence_refs/expected_effect/acceptable_tradeoffs/falsification`，引用必须存在于本次上下文；已锁定旧分支的接续不重新生成提案。没有引入 signed_power 幂次、普通表达式层数或参数数量的全局硬门槛。
+
+**扰动计划边界。** 当前 Regular 来源默认最多建议一对 ±20% 的整数窗口扰动，记录未检验参数、来源摘要与固定设置。只识别 live signature 中明确的 d/window/lookback 参数，不替换幂次、rank 的 rate 或任意数字。计划的 reserved_simulations 为 0、execution_authorized 为 false，结果仍是 not_measured。额外回测及成对比较尚未自动执行，必须进入现有验证、预登记、预算与 SimulationCoordinator；本轮未把规划产物伪装成稳健性检验通过。Super 不生成 Regular 窗口计划。
+
+本轮实施验证仅使用临时目录和离线夹具，覆盖对象装配、三类诊断、错配隔离、年度缺失/异常/分页、长文本摘要、历史筛选、窗口语义和资格不变性。实际执行结果及基线已有失败记在 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。没有调用真实模型/BRAIN 回测、提交 Alpha、部署或合并。

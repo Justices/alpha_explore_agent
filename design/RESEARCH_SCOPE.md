@@ -119,6 +119,17 @@ settings, pre-simulation evidence, results and audit. The original Alpha and
 its properties remain unchanged. Each branch is evaluated on its own evidence;
 a simulated branch is not automatically a Candidate or submission.
 
+Optimization feedback distinguishes overlapping performance, correlation and
+robustness observations from unavailable evidence. Low performance is not proof
+of an inherently invalid signal; complexity or instability alone is not proof
+of overfitting. New proposals identify the observed problem, supporting
+evidence, expected effect, acceptable tradeoffs and falsification criteria.
+Compact model summaries retain references to full saved evidence. Annual
+measurements and bounded parameter-perturbation plans are explanatory research
+evidence; they neither grant qualification nor authorize extra simulations.
+This enhancement introduces no new Candidate/Preferred threshold, general
+operator-count limit or fixed signed-power exponent policy.
+
 This workflow is broader than the existing evidence-linked remedy process.
 It does not override that process's approved restrictions or authorize
 unbounded parameter sweeps, changing locked scope to improve scores, or

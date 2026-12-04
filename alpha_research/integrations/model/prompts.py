@@ -20,6 +20,14 @@ TASK_INSTRUCTIONS = {
         "{selection, combo, rationale, changes, hypothesis, "
         "failure_criterion}. Changes must be a nonempty list of descriptions. "
         "Do not invent platform results or claim candidate eligibility."
+        " Include experiment:{target_category,evidence_refs,expected_effect,acceptable_tradeoffs,falsification}. "
+        "target_category is performance, correlation, robustness, or investigate. Cite only supplied "
+        "source_alpha, source_diagnosis, optimization_feedback, prior_optimization_findings, or robustness_plan. "
+        "Separate observed failure from causal hypotheses. Explain the specific change, predicted improvement, "
+        "trade-offs and how to falsify it. No signal or overfitting is not proven by one failed metric. "
+        "Historical metric differences are descriptive, not controlled treatment effects. A robustness_plan "
+        "reserves no simulation budget; do not execute its extra variants or select its best result as validation. "
+        "Do not impose arbitrary power/depth limits or change source fields/settings to rescue performance."
     ),
     "construct_super": (
         "Design one BRAIN-native Super Alpha using a selection expression over "
@@ -171,6 +179,12 @@ TASK_INSTRUCTIONS = {
         "Return {alphas: {alpha_id: {recommendation, remedy_id, rationale, evidence_refs}}}. "
         "recommendation is no_known_remedy, abandon, mechanism_review, or use_remedy. "
         "use_remedy is allowed only when remedy_id exactly matches a verified candidate."
+        " The diagnosis is a distilled evidence report: performance, correlation and robustness are "
+        "overlapping categories; pending or unclassified evidence is not a measured signal failure. "
+        "Keep observed metrics separate from possible causes, counterevidence and missing measurements. "
+        "Low Fitness or high turnover alone does not prove costs or overfitting; sub-universe is not a "
+        "time-stability test. No top-ten concentration or long/short PnL may be inferred from counts/settings. "
+        "Use mechanism_review to request a falsifiable investigation when no verified remedy applies."
     ),
     "review_candidate": (
         "Review the verified preregistration, live checks, correlations and result for "

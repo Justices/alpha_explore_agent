@@ -4,7 +4,6 @@ from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from alpha_research.state.store import atomic_write_json
 from alpha_research.expressions.validator import validate, regular_operator_names
 from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.workflows.optimization.contracts import (
@@ -34,12 +33,17 @@ class ValidatedOptimizationProposal:
 
 
 class OptimizationPlanner:
-    def __init__(self, *, state_root, history, knowledge, packs, recorder):
+    def __init__(self, *, state_root, runs, history, knowledge, packs, recorder,
+                 diagnostics, distiller, robustness_planner):
         self.state_root = Path(state_root).resolve()
+        self.runs = runs
         self.history = history
         self.knowledge = knowledge
         self.packs = packs
         self.recorder = recorder
+        self.diagnostics = diagnostics
+        self.distiller = distiller
+        self.robustness_planner = robustness_planner
 
     def construct(
         self,
@@ -67,16 +71,42 @@ class OptimizationPlanner:
         fields, source_fields = resolved["fields"], resolved["source_fields"]
         source_expression = resolved["source_expression"]
         knowledge = self.knowledge
-        prior_optimization_findings = self.history.optimization_findings(source_info)
+        feedback = self.history.optimization_review(
+            source_info, baseline_details=details, effective_settings=settings,
+            exclude_run_id=run_id,
+        )
+        prior_optimization_findings = feedback["findings"]
+        source_diagnosis = self.diagnostics.analyze(
+            verdict={"status": "SOURCE_SNAPSHOT", "failures": [],
+                     "pending": ["full_candidate_audit_not_supplied"]}, details=details,
+            yearly_stats=resolved.get("yearly_stats"),
+        )
         context = {
             "objective": objective,
-            "source_alpha": details,
+            "source_alpha": self.distiller.source_snapshot(details),
+            "source_diagnosis": source_diagnosis,
+            "source_snapshot_ref": source_info["snapshot_ref"],
+            "yearly_stats_ref": resolved.get("yearly_stats_ref"),
             "source_type": family,
             "source_fields": source_fields,
             "verified_dataset_id": dataset_id,
             "prior_optimization_findings": prior_optimization_findings,
+            "optimization_feedback": {key: value for key, value in feedback.items()
+                                      if key not in {"definition_digests", "findings"}},
             "live_operator_catalog": operators,
         }
+        if family == "regular":
+            context["robustness_plan"] = {
+                **self.robustness_planner.plan(source_expression, operators),
+                "source_properties_sha256": source_info["source_properties_sha256"],
+                "effective_settings": settings,
+            }
+        report_path = root / "state" / "research_v1_1" / "optimization" / f"{run_id}_research_diagnosis.json"
+        self.runs.write_evidence(report_path, {"schema_version": 1, "source": source_info,
+            "source_diagnosis": source_diagnosis, "optimization_feedback": feedback,
+            "robustness_plan": context.get("robustness_plan")})
+        context["research_diagnosis_ref"] = str(report_path)
+        context["prior_optimization_findings"] = self.distiller.findings(prior_optimization_findings)
         if selection_evidence is not None:
             context["dataset_attribution_selection_reason"] = selection_evidence
         if ppa_profile:
@@ -119,6 +149,7 @@ class OptimizationPlanner:
                 raise OptimizationError(f"optimization proposal lacks {key}")
         if not isinstance(proposal.get("changes"), list) or not proposal["changes"]:
             raise OptimizationError("optimization changes are missing")
+        self._validate_experiment(proposal.get("experiment"), context)
         if family == "regular":
             expression = proposal.get("expression")
             if not isinstance(expression, str) or not expression.strip():
@@ -193,8 +224,21 @@ class OptimizationPlanner:
             pack_path,
             proposal_sha256,
             candidate_definition_sha256,
-            any(
-                row.get("candidate_definition_sha256") == candidate_definition_sha256
-                for row in prior_optimization_findings
-            ),
+            candidate_definition_sha256 in feedback["definition_digests"],
         )
+
+    @staticmethod
+    def _validate_experiment(experiment, context):
+        if not isinstance(experiment, dict):
+            raise OptimizationError("optimization experiment is required")
+        if experiment.get("target_category") not in {"performance", "correlation", "robustness", "investigate"}:
+            raise OptimizationError("optimization experiment target category is invalid")
+        for key in ("expected_effect", "acceptable_tradeoffs", "falsification"):
+            if not isinstance(experiment.get(key), str) or not experiment[key].strip():
+                raise OptimizationError(f"optimization experiment lacks {key}")
+        refs = experiment.get("evidence_refs")
+        if (not isinstance(refs, list) or not refs
+                or any(not isinstance(ref, str) or ref not in {
+                    "source_alpha", "source_diagnosis", "optimization_feedback",
+                    "prior_optimization_findings", "robustness_plan"} or not context.get(ref) for ref in refs)):
+            raise OptimizationError("optimization experiment evidence references are invalid")

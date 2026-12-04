@@ -21,10 +21,11 @@ def _stable_id(value):
 
 
 class EvaluationPublisher:
-    def __init__(self, repository, pool, *, in_flight=None):
+    def __init__(self, repository, pool, *, diagnostics, in_flight=None):
         self.repository = repository
         self.pool = pool
         self.in_flight = in_flight
+        self.diagnostics = diagnostics
 
     def publish(
         self, *, evidence, gate, correlations, preferred, policy_sha256, thresholds
@@ -99,6 +100,7 @@ class EvaluationPublisher:
             "failures": failures,
             "pending": pending,
             "metrics": metrics,
+            "observed_metrics": self.diagnostics.metrics(details),
             "gate_evidence": gate_evidence,
             "correlations": correlations or {},
             "evidence_refs": evidence_refs or {},

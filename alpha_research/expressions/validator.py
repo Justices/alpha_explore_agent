@@ -243,7 +243,7 @@ def regular_operator_names(rows):
             and isinstance(row.get("scope"), list) and "REGULAR" in row["scope"]}
 
 
-def _live_signature(name, definition):
+def operator_signature(name, definition):
     """Parse only unambiguous callable definitions; never infer missing metadata."""
     if not isinstance(definition, str):
         return None
@@ -345,7 +345,7 @@ def validate(expr, dataset, catalog, operators,
         if c.value in BANNED_OPERATORS:
             err("E_BANNED_OPERATOR", f"banned operator: {c.value}")
         if definitions is not None and (operators is None or c.value in operators):
-            signature = _live_signature(c.value, definitions.get(c.value))
+            signature = operator_signature(c.value, definitions.get(c.value))
             if signature is None:
                 warn("W_OPERATOR_SIGNATURE_UNVERIFIED", f"live signature unavailable: {c.value}")
                 continue

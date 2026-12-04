@@ -12,7 +12,7 @@ class KnowledgeService:
         """Assemble deterministic L1/L2/L3 evidence for one model decision."""
         fragments = self.rules.inject_rules(task)
         field_ids = set(
-            context.get("core_fields") or context.get("target_field_ids") or []
+            context.get("core_fields") or context.get("target_field_ids") or context.get("source_fields") or []
         )
         proposal = context.get("proposal") or {}
         for row in proposal.get("field_report") or []:
@@ -25,6 +25,9 @@ class KnowledgeService:
                 field_notes.append(note)
 
         expression_text = []
+        for row in ((context.get("diagnosis") or {}).get("alphas") or {}).values():
+            if isinstance(row.get("expression"), str):
+                expression_text.append(row["expression"])
         for row in context.get("variants") or proposal.get("variants") or []:
             if isinstance(row, dict) and isinstance(row.get("expression"), str):
                 expression_text.append(row["expression"])
@@ -129,7 +132,7 @@ class KnowledgeService:
             )
         unique = {item["id"]: item for item in evidence}
         l3_rows = list(unique.values())
-        if task in {"select_dataset", "construct_field_expressions"}:
+        if task in {"select_dataset", "construct_field_expressions", "diagnose_failures"}:
             l3_rows = [
                 {
                     key: item[key]

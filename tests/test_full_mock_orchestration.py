@@ -113,6 +113,11 @@ class ScriptedRecorder:
             proposal["settings"] = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
         elif task == "optimize_alpha":
             proposal["changes"] = ["change combo expression"]
+            proposal["experiment"] = {
+                "target_category": "investigate", "evidence_refs": ["source_diagnosis"],
+                "expected_effect": "reduce measured concentration", "acceptable_tradeoffs": "preserve signal direction",
+                "falsification": "concentration stays high or signal disappears",
+            }
         else:
             raise AssertionError(task)
         return DecisionResult.create(request.identity, uuid4().hex, proposal)

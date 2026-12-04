@@ -35,6 +35,9 @@ from alpha_research.workflows.regular.batch_catalog import BatchCatalog
 from alpha_research.workflows.regular.batch_completion import BatchCompletionService
 from alpha_research.workflows.regular.failure_diagnosis import FailureDiagnosisService
 from alpha_research.workflows.regular.attribution import AttributionService
+from alpha_research.qualification.diagnostics import ResearchDiagnostics
+from alpha_research.qualification.diagnostic_evidence import DiagnosticEvidenceReader
+from alpha_research.knowledge.distillation import ResearchLogDistiller
 
 
 from alpha_research.workflows.regular.field_plan import FieldPlanService
@@ -92,8 +95,11 @@ def build_regular_batch_runner(
         recorder,
         knowledge_graph.packs,
     )
+    research_diagnostics = ResearchDiagnostics()
+    distiller = ResearchLogDistiller(research_diagnostics)
     attribution = AttributionService(
-        runs_root=runs_root, decisions=decisions, remedies=knowledge_graph.remedies
+        runs_root=runs_root, decisions=decisions, remedies=knowledge_graph.remedies,
+        distiller=distiller,
     )
     case_evidence = CaseEvidenceStore(runs_root, knowledge_graph.remedies)
     receipts = ReceiptVerifier(
@@ -112,6 +118,7 @@ def build_regular_batch_runner(
         receipts=receipts,
     )
     batch_qualification = RegularBatchQualification(
+        diagnostic_evidence=DiagnosticEvidenceReader(),
         gateway=gateway,
         config=config,
         case_evidence=case_evidence,
@@ -123,6 +130,7 @@ def build_regular_batch_runner(
         runs_root=runs_root, case_evidence=case_evidence, cases=cases
     )
     diagnosis = FailureDiagnosisService(
+        distiller=distiller,
         config=config,
         remedies=knowledge_graph.remedies,
         decisions=decisions,

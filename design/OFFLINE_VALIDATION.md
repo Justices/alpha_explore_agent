@@ -1,6 +1,6 @@
 # 集中离线验收计划
 
-本文件列出架构迁移后的运行验收顺序，不是已执行结果。当前开发阶段按用户要求不新增测试用例、不运行自动测试、不导入执行项目或 CLI。开始本计划前须获得用户单独授权。
+本文件列出架构迁移后的运行验收顺序。截至 2026-12-02，迁移阶段按当时要求只做静态核对。2026-12-04 用户授权补全诊断与优化后，已新增并执行对应的专项离线用例，结果单独记在文末；这不代表完整迁移验收、真实平台或跨系统验证已完成。
 
 ## 执行边界
 
@@ -26,9 +26,33 @@
 
 每组记录实际提交、执行环境、所用隔离目录、执行项、结果和错误证据。修复后仅重复受影响组；最后再执行一次一致提交的集中回归。
 
-## 当前验证状态
+## 架构迁移阶段验证状态（2026-12-02）
 
 - 已执行的是静态检查：Python AST 解析与编译、内部导入和符号、包含延迟导入的依赖图、直接调用签名、已有 mock 目标引用、未定义名称、差异格式，以及 CLI/现有测试声明清单对照。另已静态核对打包声明、构建输入、CI 用例选择路径与工作台内嵌 JavaScript 语法；没有运行构建或 CI。
 - 静态编译只处理源代码，不导入或执行项目。静态调用检查无法证明动态注入、文件竞争、网络超时或恢复时序正确。
 - 自动测试、CLI 运行、工作台交互、真实模型、BRAIN Simulation、Alpha 提交和部署均不属于本轮已验证结果。
 - `/mnt/data/创建中文Alpha工作台.txt` 在当前工作区不可访问；工作台实现范围以已批准的 `RESEARCH_SCOPE.md` 和 `CURRENT_DESIGN.md` 为准，未声称对该附件完成验收。
+
+## 诊断与优化增强专项验证（2026-12-04）
+
+代码基线为 `f3154daa92767f6656834fe43b0befb0cc6b4f01`，验证对象为其后的本地未提交改动。环境为 Windows / Python 3.12，状态和研究输入均为临时目录内的合成夹具；未读取真实凭证、调用真实模型/BRAIN 回测、提交 Alpha、构建或部署。
+
+- 新功能采用失败复现后修复，覆盖三类多标签、未决隔离、读回错配、实际相关性与有限撞车对象、年度异常/分页、长探针摘录、历史失败模式多样性、提案证据契约、窗口参数语义及预算边界。
+- 独立只读审查提出的六项边界问题均已修复，并补充相关性异常容器用例。最终复核无残留 P1/P2。8 条各含 2800 字观测的输入加真实 RuleCatalog 为 32,980 UTF-8 字节，通过 64 KiB 上限；四项原证据引用的内容摘要一致。
+- 最新专项与集成回归 64 项全部通过：`test_research_diagnostics`、`test_optimization_diagnosis`、`test_optimization_feedback`、`test_robustness_plan`、`test_full_mock_orchestration`、`test_candidate_pool`、`test_regular_components`、`test_model_prompt_boundaries`。26 个改动 Python 文件通过 AST 解析。
+- 首轮较广回归实际运行 168 项，8 项失败。两项与本次改动相关（新 experiment 夹具及错配读回处理），均已修复。另 6 项在通过 `git archive HEAD` 创建的独立临时基线中原样复现（6 项全部失败），本轮未修改它们或相关既有恢复逻辑。
+- 最终较广回归 228 项通过，用时 720.589 秒；明确排除下列 6 项已复现的基线失败，不能将排除项计为通过。覆盖 Regular/模拟编排/恢复架构、资格池、模型治理与保存响应、Knowledge/Optimization 架构、表达式验证及新诊断与历史反馈。与上面的 64 项专项用例存在重叠，不相加为唯一用例总数。较广回归运行期间补充的相关性异常容器处理由最新 64 项回归再次覆盖。
+- `git diff --check` 通过；本轮未提交 Git commit、合并或部署。
+
+基线失败均在 `tests.test_research_agent.Testbuild_regular_batch_runner`：
+
+| 用例 | 基线复现原因 |
+| --- | --- |
+| `test_attribution_retries_only_the_unfinished_group` | 夹具缺少 `batch_context.json`，无法取得决策身份。 |
+| `test_completed_legacy_probes_resume_with_catalog_coverage_only` | 修改已锁定诊断计划，触发 `locked diagnostic plan changed`。 |
+| `test_existing_pairwise_conflict_is_not_erased_by_a_later_ra_failure` | 夹具引用已迁移的 `BatchCompletionService.qualification` 属性。 |
+| `test_interrupted_retained_reaudit_does_not_leave_stale_candidate` | 同上。 |
+| `test_campaign_constructs_all_fields_before_execution_and_isolates_failed_group` | 预期的 `KeyboardInterrupt` 未触发，既有恢复场景未通过。 |
+| `test_rejected_probe_expression_is_replanned_before_any_submission` | 预期的进度输出断言未通过。 |
+
+这些失败使“完整迁移回归通过”仍不能成立。窗口扰动目前只生成计划，未新增真实执行或宣称测得参数稳健性；Candidate/Preferred 门槛未调整。

@@ -315,6 +315,21 @@ class TestGlobalCandidatePool(unittest.TestCase):
             "PENDING_PREFERRED",
         )
 
+    def test_observed_research_metrics_are_saved_without_promoting_failed_candidate(self):
+        details = {"id": "A_MARGIN", "type": "REGULAR", "settings": {"region": "GLB"},
+            "is": {"margin": 0.00012, "returns": 0.07,
+                "checks": [{"name": "LOW_2Y_SHARPE", "result": "FAIL", "value": 0.4}]}}
+        gateway = DummyGateway(details)
+        service = build_qualification(gateway, self.root, copy.deepcopy(DEFAULT_CONFIG))
+        result = service.qualify_live(workflow="optimization", alpha_id="A_MARGIN",
+            candidate_ref="branch-1", source_ref="readback.json")
+        candidate = EvaluationRepository(self.store).get("candidate", result.candidate_id)
+        self.assertEqual(candidate["observed_metrics"]["margin"], 0.00012)
+        self.assertEqual(candidate["observed_metrics"]["two_year_sharpe"], 0.4)
+        self.assertEqual(candidate["status"], "RA_FAILED")
+        self.assertEqual(service.pool.list_candidates(), [])
+        self.assertEqual(gateway.commands, ["get_alpha_details"])
+
     def test_policy_change_invalidates_previously_qualified_candidate(self):
         identity = "2" * 32
         EvaluationRepository(self.store).save(

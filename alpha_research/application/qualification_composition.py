@@ -8,6 +8,7 @@ from alpha_research.qualification.publication import EvaluationPublisher
 from alpha_research.qualification.policy import CandidatePolicy, PreferredPolicy
 from alpha_research.qualification.correlation_coordinator import CorrelationCoordinator
 from alpha_research.qualification.service import QualificationService
+from alpha_research.qualification.diagnostics import ResearchDiagnostics
 
 
 def build_qualification(gateway, state_root, config, *, in_flight=None):
@@ -19,7 +20,7 @@ def build_qualification(gateway, state_root, config, *, in_flight=None):
         correlations=CorrelationCoordinator(gateway=gateway, policy=policy),
         candidate_policy=CandidatePolicy(policy),
         preferred_policy=PreferredPolicy(policy),
-        publisher=EvaluationPublisher(evaluations, pool, in_flight=in_flight),
+        publisher=EvaluationPublisher(evaluations, pool, diagnostics=ResearchDiagnostics(), in_flight=in_flight),
         evaluations=evaluations,
         pool=pool,
     )

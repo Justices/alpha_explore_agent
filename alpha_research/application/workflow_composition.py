@@ -1,4 +1,8 @@
 from alpha_research.knowledge.history import ResearchHistoryReader
+from alpha_research.qualification.diagnostics import ResearchDiagnostics
+from alpha_research.qualification.diagnostic_evidence import DiagnosticEvidenceReader
+from alpha_research.knowledge.distillation import ResearchLogDistiller
+from alpha_research.expressions.robustness import WindowPerturbationPlanner
 from alpha_research.simulation.coordinator import SimulationCoordinator
 from alpha_research.simulation.repository import IntentRepository
 
@@ -25,7 +29,8 @@ from alpha_research.workflows.super_alpha.run import SuperRunRunner
 def build_source_snapshots(gateway, state_root):
     root = Path(state_root).resolve()
     return SourceSnapshotService(
-        gateway=gateway, state_root=root, runs=RunRepository(ResearchRecordStore(root))
+        gateway=gateway, state_root=root, runs=RunRepository(ResearchRecordStore(root)),
+        diagnostic_evidence=DiagnosticEvidenceReader(),
     )
 
 
@@ -46,7 +51,7 @@ def build_super_run_runner(
     proposals = SuperProposalService(
         gateway=gateway,
         config=config,
-        history=ResearchHistoryReader(records),
+        history=ResearchHistoryReader(records, diagnostics=ResearchDiagnostics()),
         knowledge=knowledge_graph.research(),
         packs=knowledge_graph.packs,
         recorder=build_model_invocations(
@@ -84,9 +89,13 @@ def build_optimization_run_runner(
     records = ResearchRecordStore(root)
     runs = RunRepository(records)
     knowledge_graph = KnowledgeComposition(root / "state", root / "runs", config)
+    diagnostics = ResearchDiagnostics()
     planner = OptimizationPlanner(
+        runs=runs,
+        diagnostics=diagnostics, distiller=ResearchLogDistiller(diagnostics),
+        robustness_planner=WindowPerturbationPlanner(max_additional_simulations=2),
         state_root=root,
-        history=ResearchHistoryReader(records),
+        history=ResearchHistoryReader(records, diagnostics=diagnostics),
         knowledge=knowledge_graph.research(),
         packs=knowledge_graph.packs,
         recorder=build_model_invocations(
@@ -107,7 +116,8 @@ def build_optimization_run_runner(
         state_root=root,
         runs=runs,
         planner=planner,
-        sources=SourceSnapshotService(gateway=gateway, state_root=root, runs=runs),
+        sources=SourceSnapshotService(gateway=gateway, state_root=root, runs=runs,
+                                      diagnostic_evidence=DiagnosticEvidenceReader()),
         branches=BranchFactory(runs=runs),
         completion=OptimizationCompletion(
             runs=runs,

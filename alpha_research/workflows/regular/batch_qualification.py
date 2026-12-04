@@ -32,6 +32,7 @@ class RegularBatchQualification:
         decisions,
         retained_candidates,
         receipts,
+        diagnostic_evidence,
     ):
         self.gateway = gateway
         self.config = deepcopy(config)
@@ -39,6 +40,7 @@ class RegularBatchQualification:
         self.decisions = decisions
         self.retained_candidates = retained_candidates
         self.receipts = receipts
+        self.diagnostic_evidence = diagnostic_evidence
 
     def qualify(
         self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context
@@ -55,6 +57,7 @@ class RegularBatchQualification:
             is_data = details.get("is") if isinstance(details, dict) else None
             readback[alpha_id] = {
                 "details": details,
+                "yearly_stats": self.diagnostic_evidence.read_yearly(gateway, alpha_id),
                 "checks": {
                     "checks": (
                         is_data.get("checks") if isinstance(is_data, dict) else None

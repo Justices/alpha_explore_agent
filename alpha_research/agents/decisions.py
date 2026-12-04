@@ -8,6 +8,15 @@ import re
 from uuid import uuid4
 
 
+# Versioned task input limits, including the knowledge pack. These bound bytes,
+# not provider billing or subscription quota. Never silently truncate evidence.
+CONTEXT_BYTE_LIMITS = {
+    "diagnose_failures": 65536,
+    "attribute_results": 65536,
+    "optimize_alpha": 131072,
+}
+
+
 @dataclass(frozen=True)
 class DecisionIdentity:
     research_id: str
@@ -63,10 +72,14 @@ class DecisionRequest:
             raise ValueError("decision invocation requires an identity and task")
         if not isinstance(context, dict):
             raise ValueError("decision context must be an object")
+        context_json = json.dumps(context, ensure_ascii=False, allow_nan=False)
+        limit = CONTEXT_BYTE_LIMITS.get(task)
+        if limit is not None and len(context_json.encode("utf-8")) > limit:
+            raise ValueError(f"{task} context exceeds {limit}-byte limit; narrow evidence before a new decision")
         return cls(
             identity,
             task,
-            json.dumps(context, ensure_ascii=False, allow_nan=False),
+            context_json,
             knowledge_pack_ref,
         )
 

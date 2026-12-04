@@ -28,10 +28,11 @@ class ResolvedOptimizationSource:
 
 
 class SourceSnapshotService:
-    def __init__(self, *, gateway, state_root, runs):
+    def __init__(self, *, gateway, state_root, runs, diagnostic_evidence):
         self.gateway = gateway
         self.state_root = Path(state_root).resolve()
         self.runs = runs
+        self.diagnostic_evidence = diagnostic_evidence
 
     def capture(
         self,
@@ -170,6 +171,9 @@ class SourceSnapshotService:
         else:
             source_expression = None
             source_fields = []
+        yearly_stats = self.diagnostic_evidence.read_yearly(gateway, alpha_id)
+        yearly_ref = Path(source_info["snapshot_ref"]).with_name(source_info["source_id"] + "_yearly_stats.json")
+        self.runs.write_evidence(yearly_ref, {"alpha_id": alpha_id, "source": source_info, "yearly_stats": yearly_stats})
         return ResolvedOptimizationSource(
             json.dumps(
                 {
@@ -182,6 +186,8 @@ class SourceSnapshotService:
                     "fields": fields,
                     "source_fields": source_fields,
                     "source_expression": source_expression,
+                    "yearly_stats": yearly_stats,
+                    "yearly_stats_ref": str(yearly_ref),
                 },
                 ensure_ascii=False,
                 allow_nan=False,

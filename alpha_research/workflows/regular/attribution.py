@@ -13,10 +13,11 @@ from alpha_research.workflows.regular.errors import ResearchError
 
 
 class AttributionService:
-    def __init__(self, *, runs_root, decisions, remedies):
+    def __init__(self, *, runs_root, decisions, remedies, distiller):
         self.runs_root = Path(runs_root).resolve()
         self.decisions = decisions
         self.remedies = remedies
+        self.distiller = distiller
 
     def attribute_saved_batch(self, batch_dir, result):
         """Attribute one verified receipt without entering simulation recovery."""
@@ -50,47 +51,34 @@ class AttributionService:
 
     def attribute_completed_batch(self, batch_dir, prereg, result, diagnosis):
         """Record the model report separately from the durable simulation receipt."""
-        proposal = prereg["proposal"]
         try:
             evidence = []
+            # Saved JSON objects may have reordered keys; the receipt owns the
+            # Alpha-to-variant order, never the deserialized gate mapping.
+            ordered_gate = {alpha_id: result["gate"][alpha_id] for alpha_id in result["alpha_ids"]}
+            summary = self.distiller.batch(prereg, ordered_gate, result["readback"], diagnosis)
             for alpha_id, variant in zip(
                 result["alpha_ids"], prereg["variants"], strict=True
             ):
-                metrics = result["readback"][alpha_id]["details"].get("is") or {}
                 gate = result["gate"][alpha_id]
-                research = variant.get("research") or {}
-                checks = metrics.get("checks")
+                observed = summary["alphas"][alpha_id]
                 evidence.append(
                     {
                         "alpha_id": alpha_id,
                         "expression": variant["expression"],
-                        "hypothesis": research.get("idea") or proposal["hypothesis"],
-                        "failure_criterion": research.get("failure_criterion")
-                        or proposal["failure_criterion"],
-                        "metrics": {
-                            key: value
-                            for key, value in metrics.items()
-                            if type(value) in (int, float)
-                        },
-                        "checks": (
-                            [
-                                {
-                                    key: row[key]
-                                    for key in ("name", "result", "value", "limit")
-                                    if key in row
-                                }
-                                for row in checks
-                                if isinstance(row, dict)
-                            ]
-                            if isinstance(checks, list)
-                            else None
-                        ),
+                        "hypothesis": observed["hypothesis"],
+                        "failure_criterion": observed["failure_criterion"],
+                        "metrics": observed["metrics"],
+                        "checks": observed["checks"],
                         "gate_status": gate["status"],
-                        "failed_gates": gate.get("failures", []),
-                        "pending_gates": gate.get("pending", []),
-                        "failure_signatures": diagnosis["alphas"][alpha_id][
-                            "signatures"
-                        ],
+                        "failed_gates": observed["failures"],
+                        "pending_gates": observed["pending"],
+                        "evidence_state": observed["evidence_state"],
+                        "correlations": observed["correlations"],
+                        "failure_categories": observed["categories"],
+                        "primary_blocker": observed["primary_blocker"],
+                        "robustness": observed["robustness"],
+                        "failure_signatures": observed["signatures"],
                     }
                 )
         except Exception as exc:
