@@ -637,8 +637,10 @@ async function researchAction(action,id,selection={}){
  if(action==="recover"&&!window.confirm("将核对该 Simulation Intent 的平台回执。不会自动重发 Simulation。是否继续？"))return;
  if(action==="acknowledge-interrupted"&&!window.confirm("请确认旧 Agent 及 Driver 已退出，且已核对可能未完成的平台 Simulation。此操作只解除本地中断保护，不证明平台回测结束，也不会重发回测。是否已确认？"))return;
  try{
+   const request={action,id,...selection};
+   if(action==="delete")request.task_id=selection.task_id??null;
    const response=await fetch("/api/research",{method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({action,id,...selection})});
+     body:JSON.stringify(request)});
    const result=await readWorkbenchJson(response);
    if(!response.ok)throw Error(result.error||"研究操作失败");
    if(action==="delete"){

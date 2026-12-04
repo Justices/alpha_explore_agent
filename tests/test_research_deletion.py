@@ -6,11 +6,13 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from alpha_research.application.task_maintenance import TaskMaintenance
+from alpha_research.application.queries.service import QueryService
 from alpha_research.integrations.brain.runtime.ledger import SubmissionLedger
 from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
 from alpha_research.orchestration.tasks.repository import TaskRepository
@@ -84,6 +86,52 @@ class ResearchDeletionTests(unittest.TestCase):
             TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
         self.assertTrue(self.campaign.exists())
 
+    def test_status_read_finishes_before_deleting_its_task_directory(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        reading, release_reader, deleting, deleted = Event(), Event(), Event(), Event()
+        failures = []
+
+        def read_status(queue):
+            with self.campaign.open("rb") as handle:
+                reading.set()
+                if not release_reader.wait(5):
+                    raise TimeoutError("reader was not released")
+                self.assertEqual(json.load(handle)["campaign_id"], self.campaign_id)
+            return {"items": []}
+
+        def read():
+            try:
+                workspace.snapshot()
+            except Exception as exc:
+                failures.append(exc)
+
+        def delete():
+            deleting.set()
+            try:
+                workspace.delete_research(self.campaign_id, self.task_id)
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                deleted.set()
+
+        reader, writer = Thread(target=read, daemon=True), Thread(target=delete, daemon=True)
+        with patch.object(QueryService, "task_list", side_effect=read_status):
+            reader.start()
+            try:
+                self.assertTrue(reading.wait(5))
+                writer.start()
+                self.assertTrue(deleting.wait(5))
+                self.assertFalse(deleted.wait(1), "Deletion must wait for the open status reader")
+            finally:
+                release_reader.set()
+                reader.join(5)
+                if writer.ident is not None:
+                    writer.join(5)
+        self.assertFalse(reader.is_alive())
+        self.assertFalse(writer.is_alive())
+        self.assertEqual(failures, [])
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+
     def test_held_writer_prevents_deletion(self):
         with SingleWriterLock(self.tasks.execution_lock(self.task_id)):
             with self.assertRaises(WriterLockError):
@@ -111,6 +159,22 @@ class ResearchDeletionTests(unittest.TestCase):
                                                  "task_id": self.task_id}, None)
         self.assertEqual(code, 200)
         self.assertFalse(self.tasks.directory(self.task_id).exists())
+
+    def test_delete_rejects_missing_task_identity_without_mutation(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        with self.assertRaisesRegex(ValueError, "参数无效"):
+            research_action(workspace, {"action": "delete", "id": self.campaign_id}, None)
+        self.assertTrue(self.campaign.exists())
+
+    def test_explicit_null_identity_deletes_only_the_unassigned_campaign(self):
+        campaign = self.root / "state/research_v1_1/campaign_runs" / ("9" * 32 + ".json")
+        atomic_write_json(campaign, {"campaign_id": "9" * 32, "status": "running"})
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        with patch.object(workspace, "open", side_effect=AssertionError("Deletion is local")):
+            status, _ = research_action(workspace, {"action": "delete", "id": "9" * 32, "task_id": None}, None)
+        self.assertEqual(status, 200)
+        self.assertFalse(campaign.exists())
+        self.assertTrue(self.campaign.exists())
 
     def test_runtime_reservation_blocks_deleting_an_exited_task(self):
         runtime = BrainAccountRuntime(self.root / "state", client=Mock())

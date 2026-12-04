@@ -1169,6 +1169,36 @@ class WorkbenchConfiguredCredentialsTests(unittest.TestCase):
 
 class WorkbenchFrontendSyntaxTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_delete_serializes_explicit_task_identity(self):
+        html = (Path(__file__).resolve().parent.parent / "workbench/AlphaResearchWorkbench.html").read_text(encoding="utf-8")
+        source = "async function researchAction(" + html.split("async function researchAction(", 1)[1].split(
+            "async function showResearchSummary(", 1)[0]
+        script = '''
+const assert=require("node:assert/strict");
+const launchReadFailed=false, window={confirm:()=>true};
+const sent=[], notices=[];
+const notify=value=>notices.push(value);
+const refreshLaunch=async()=>{}, refreshAgent=async()=>{};
+const readWorkbenchJson=async response=>response.json();
+const fetch=async (url, options)=>{
+ sent.push(JSON.parse(options.body));
+ return {ok:true,json:async()=>({deleted:"campaign"})};
+};
+''' + source + '''
+(async()=>{
+ await researchAction("delete","campaign",{task_id:undefined});
+ assert.deepEqual(sent[0],{action:"delete",id:"campaign",task_id:null});
+ await researchAction("delete","campaign",{task_id:"owner"});
+ assert.deepEqual(sent[1],{action:"delete",id:"campaign",task_id:"owner"});
+})().catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        with TemporaryDirectory() as root:
+            path = Path(root) / "delete-request.js"
+            path.write_text(script, encoding="utf-8")
+            result = subprocess.run(["node", str(path)], capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
     def test_inline_workbench_javascript_parses(self):
         html_path = (
             Path(__file__).resolve().parent.parent

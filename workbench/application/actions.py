@@ -34,7 +34,8 @@ def research_action(workspace, request, credentials):
     if not isinstance(request, dict) or not {"action", "id", "task_id"} <= set(request):
         raise ValueError("需要研究操作和 ID")
     action, target = request["action"], request["id"]
-    task = workspace.queries().owner_for(target, request["task_id"])
+    with workspace.read_queries() as queries:
+        task = queries.owner_for(target, request["task_id"])
     task_id = task["task_id"]
     if action == "stop" and set(request) == {"action", "id", "task_id"}:
         return 202, workspace.request_stop(task_id)

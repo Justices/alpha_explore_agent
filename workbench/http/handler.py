@@ -324,20 +324,20 @@ def handler_for(
                     _, _, _, task_id, action = self.path.split("/")
                     if action not in {"status", "events"}:
                         raise ValueError("任务接口不可用")
-                    result = (
-                        workspace.queries().task(task_id)
-                        if action == "status"
-                        else {"events": workspace.queries().events(task_id)}
-                    )
+                    with workspace.read_queries() as queries:
+                        result = (
+                            queries.task(task_id)
+                            if action == "status"
+                            else {"events": queries.events(task_id)}
+                        )
                     self.respond_json(200, result)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     self.respond_json(404, {"error": "任务记录不可读取"})
                 return
             if self.path in {"/api/launch", "/api/launches"}:
                 try:
-                    history = workspace.queries().launches(
-                        active=workspace.queue()["active"]
-                    )
+                    with workspace.read_queries() as queries:
+                        history = queries.launches(active=workspace.queue()["active"])
                     self.respond_json(
                         200,
                         {"items": history}
@@ -383,7 +383,8 @@ def handler_for(
                 target = parse_qs(url.query).get("id", [""])[0]
                 try:
                     task_id = parse_qs(url.query).get("task_id", [""])[0]
-                    report = workspace.queries().campaign_summary(target, task_id)
+                    with workspace.read_queries() as queries:
+                        report = queries.campaign_summary(target, task_id)
                 except (OSError, ValueError):
                     self.respond_json(404, {"error": "没有可读取的研究复盘"})
                 else:
@@ -393,12 +394,11 @@ def handler_for(
                 self.send_error(404)
                 return
             try:
-                payload = json.dumps(
-                    workspace.queries().workspace_report(
+                with workspace.read_queries() as queries:
+                    report = queries.workspace_report(
                         config=research_config_path(agent_args, root)
-                    ),
-                    ensure_ascii=False,
-                ).encode("utf-8")
+                    )
+                payload = json.dumps(report, ensure_ascii=False).encode("utf-8")
             except (
                 OSError,
                 ValueError,

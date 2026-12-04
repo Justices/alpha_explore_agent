@@ -1,7 +1,7 @@
 """Own the Workbench connection to the shared research application."""
 
 import os
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import RLock
 
@@ -80,10 +80,17 @@ class WorkbenchWorkspace:
             root=self.root, tasks=TaskRepository(self.root), runtime=self.account
         )
 
+    @contextmanager
+    def read_queries(self):
+        """Close status-reader handles before local deletion can move their files."""
+        with self._lock:
+            yield self.queries()
+
     def snapshot(self):
-        if self.application is not None:
-            return self.application.snapshot()
-        return self.queries().task_list(self.queue())
+        with self._lock:
+            if self.application is not None:
+                return self.application.snapshot()
+            return self.queries().task_list(self.queue())
 
     def queue(self):
         if self.application is not None:

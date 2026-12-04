@@ -149,3 +149,19 @@
 验收同时发现覆盖投影把技术暂停后的组合误报为 skipped_budget。新增面向对象 `CampaignCoverageProjection`，区分未检查、待恢复、用户停止与真实预算耗尽，并复用 RegularCampaign 的调度前缀独立判断各 Dataset 已结算额度。先复现 5 个失败用例，修复后补充独立审查指出的“Dataset A 已耗尽、B 未决”边界；最终 8 个专项用例通过。稳定源码相关回归 82 项、0 失败、0 错误、0 跳过，覆盖 Campaign、恢复、多 Dataset、回测预算及工作台；独立复审无遗留 P1/P2，各集合存在重叠，不累加计数。
 
 任务确认退出后，持有各任务的 launch lease 和 execution lock，经 CampaignRepository.save 更新两份相关检查点的派生覆盖状态。只改变 subtasks 和 updated_at，请求、预算、活动项及原始模拟证据不变；16 份受保护文件摘要全部一致。15:59 工作台正常重启并经 API 验证显示新状态，预约槽位为 0，两笔未知 POST 继续占用 2 个平台槽位。证据位于用户状态根 `acceptance/20261204_existing_eur_resume/`，包括 `acceptance_result.json`、`readonly_reconciliation/`、`coverage_reprojection/`、`coverage_regressions_final.json` 和对应日志。
+
+## 2026-12-04 研究与所属文件永久删除
+
+用户明确要求研究记录和所属本地文件一起删除，移除“存在 UNKNOWN 回执就拒绝删除”的旧限制。采用面向对象的 TaskMaintenance、CampaignDeletionPlan 和 LocalDeletionTransaction：确认任务及运行时连接退出后清理隔离任务完整目录；共享目录按来源身份清理所属候选、历史评估、恢复记录、模型日志与角色线程、预算修正和 Dataset 优化分支，其他研究的引用不构成删除归属。删除不需要 BRAIN 凭证，不发起模型、回测、Alpha 删除或远端取消。
+
+专项先复现未知回执拦截、比较引用误删、混合日志残留、移动后硬退出及清理重试覆盖新日志等问题；最终 22 项删除用例通过，包含真实子进程硬退出、Windows 长路径、回滚、清理重试、共享归属隔离、运行中连接保护和无凭证操作。HTTP 验证删除后状态／事件查询为 404，重复删除及恢复已删除记录为明确失败。独立复查最初指出的两轮问题已修复并复核，无遗留 P1/P2。
+
+最终稳定源码集合 107 项通过，0 失败、0 错误、0 跳过；覆盖删除、工作台、生命周期、共享调度、恢复、长路径及 Campaign。22 项专项包含在 107 项中，不重复累加。删除成功不留研究归档；若混合文件在删除中断后出现新写入，重试会保留新内容并报告冲突，不覆盖其他研究的数据。
+
+16:56 确认 4 个真实任务全部退出、预约为 0 后重启工作台加载修复。真实记录未被用作破坏性验收样例：16 份受保护回执及任务记录保持不变，模型调用记录未新增，两笔远端未知请求仍未决。新版页面与无凭证删除入口经本地 HTTP 检查。测试及服务验收证据在用户状态根 `acceptance/20261204_research_deletion/`，主要为 `regressions_final.json`、`regressions_final.log`、`source_hashes_final.json`、`acceptance_result.json`。
+
+## 2026-12-04 未绑定研究的删除按钮修正
+
+用户指定 `8a98deb32962043f537bdbf54268f5ec` 仍不能删除。确认它位于共享根目录，未绑定 Task；按钮的 `task_id` 值为 JavaScript undefined，JSON.stringify 丢弃该键，被后端严格请求契约拒绝。此前 Python 验收提供了显式 null，未覆盖按钮的实际序列化行为。按用户“不要做兼容”的要求，仅修正前端在删除操作中明确发送 task_id（无绑定时为 null），后端继续拒绝缺字段请求，不增加旧请求兼容分支。
+
+新增 Node 行为用例先复现字段丢失；另验证缺字段拒绝、显式 null 只删除未绑定研究。最终删除与前端相关 27 项测试通过。针对用户指定记录发送完整删除请求后，客户端等待超时；随后独立查询确认后台已完成物理清理。该次操作另清除了经专属 field_pool 路径核对的残留启动日志及空平台 Case 目录；这是指定记录的一次性清理，不引入旧格式读取分支。17:07 检查列表不再包含该研究、目标路径及删除暂存目录均不存在；其他 4 个任务记录和 16 份受保护回执摘要不变。证据位于用户状态根 `acceptance/20261204_delete_8a98deb3/acceptance_result.json`。
