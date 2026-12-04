@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from alpha_research.state import paths
+from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.operation_lock import SubmissionGate
 
 
@@ -22,7 +23,7 @@ def atomic_write_json(path: Path, data) -> None:
     write transactions. Distinct temporary names prevent concurrent writers
     from truncating each other's unfinished payloads.
     """
-    path = Path(path)
+    path = LocalFileSystem.path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
     # Keep the temporary basename short even when the destination includes
@@ -50,7 +51,7 @@ def atomic_write_json(path: Path, data) -> None:
 
 def read_json(path: Path, default=None):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(LocalFileSystem.path(path).read_text(encoding="utf-8"))
     except Exception:
         return default
 
@@ -82,7 +83,7 @@ def save_research_state(state: dict) -> None:
 
 
 def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(LocalFileSystem.path(path).read_bytes()).hexdigest()
 
 
 def lock_prereg(prereg_path: Path, state: dict) -> str:
@@ -116,16 +117,18 @@ class StopSignals:
     def exists(self):
         # exists() follows symlinks, so a dangling stop link must count
         # as active rather than allowing a stopped run to continue.
+        global_flag = LocalFileSystem.path(self.global_flag)
+        launch_flag = LocalFileSystem.path(self.launch_flag) if self.launch_flag else None
         return (
             bool(self.extra_stop and self.extra_stop())
-            or self.global_flag.exists() or self.global_flag.is_symlink()
-            or bool(self.launch_flag and (
-                self.launch_flag.exists() or self.launch_flag.is_symlink()))
+            or global_flag.exists() or global_flag.is_symlink()
+            or bool(launch_flag and (
+                launch_flag.exists() or launch_flag.is_symlink()))
         )
 
 
 def update_stop_flag(path: Path, stopped: bool) -> None:
-    path = Path(path)
+    path = LocalFileSystem.path(path)
     with SubmissionGate(path.parent):
         # A resume must not silently remove an untrusted dangling stop link.
         if path.is_symlink():
@@ -145,5 +148,5 @@ def clear_stop() -> None:
 
 
 def stop_requested() -> bool:
-    path = stop_flag_path()
+    path = LocalFileSystem.path(stop_flag_path())
     return path.exists() or path.is_symlink()

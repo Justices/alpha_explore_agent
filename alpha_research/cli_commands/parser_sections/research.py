@@ -6,6 +6,7 @@ def register_research_commands(sub, path_argument):
     run = sub.add_parser("run-once", help="execute one admitted research batch")
     run.add_argument("--objective", required=True)
     run.add_argument("--dataset")
+    run.add_argument("--max-simulations", type=int, help="total expression attempts, including diagnostic probes and optimization")
     run.add_argument("--diagnosis-id")
     run.add_argument("--remedy-id")
     run.add_argument("--allow-remedy-round-overrun", action="store_true")
@@ -13,6 +14,7 @@ def register_research_commands(sub, path_argument):
     series.add_argument("--objective", required=True)
     series.add_argument("--dataset")
     series.add_argument("--max-batches", type=int, required=True)
+    series.add_argument("--max-simulations", type=int, help="total expression attempts across the entire research task")
     series.add_argument("--diagnosis-id")
     series.add_argument("--remedy-id")
     series.add_argument("--allow-remedy-round-overrun", action="store_true")
@@ -34,6 +36,7 @@ def register_research_commands(sub, path_argument):
     campaign.add_argument("--delay", type=int)
     campaign.add_argument("--universe")
     campaign.add_argument("--max-batches", type=int, help="optional legacy attempt limit per Dataset")
+    campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets, probes and optimization branches")
     campaign.add_argument("--simulation-slots", type=int, choices=range(1, 9),
                           help="Regular field pipeline slot allocation (1–8; saved on resume)")
     campaign.add_argument("--ppa", action="store_true",

@@ -68,6 +68,14 @@ class OfflineEndToEndCliTests(unittest.TestCase):
         self.assertTrue(Path(report["trace_ref"]).is_file())
         self.assertGreater(report["evidence_file_count"], 0)
         self.assertIn("get_datasets", report["scripted_gateway_commands"])
+        self.assertIn("simulate_batch", report["scripted_gateway_commands"])
+        self.assertIn("audit_alphas", report["scripted_gateway_commands"])
+        for event in ("regular.proposal_generated",
+                      "regular.readback_completed", "regular.ra_gate_completed",
+                      "regular.diagnosis_completed"):
+            self.assertIn(event, [row["event_type"] for row in trace["events"]])
+        self.assertTrue(list((self.root / "runs").rglob("model_call_manifest.json")))
+        self.assertTrue(list((self.root / "runs").rglob("batch_diagnosis.json")))
         self.assertEqual(report["steps"], {
             "validate": "DONE", "execute": "DONE",
             "qualify": "DONE", "collect": "DONE",},)

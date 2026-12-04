@@ -819,7 +819,7 @@ function field(k,label,value="",type="text",required=false,items=null,readOnly=f
 }
 const grid=(...items)=>'<div class="grid">'+items.join("")+'</div>';
 const section=(s)=>'<h3 class="section">'+s+'</h3>';
-const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>手动拉取 Dataset 目录</button><button type="button" id="field-pull" disabled>手动拉取所选 Dataset 详情及字段</button><button type="button" id="operator-pull">手动拉取算子</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
+const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>手动拉取 Dataset 目录</button><button type="button" id="field-pull" disabled>准备所选 Dataset 详情及字段</button><button type="button" id="operator-pull">准备算子目录</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
 const catalogToolbar=()=>'<div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新 Region / Universe 设置</button></div>';
 
 async function catalogFetch(url){
@@ -993,8 +993,8 @@ async function initScopeCatalog(mode,initial={}){
     if(kind==="datasets"){
      await loadDatasets(false,true);
     }else{
-     const summary=kind==="operators"?"已拉取 "+result.operator_count+" 个算子":"已拉取 "+result.items.length+" 个 Dataset / Universe 字段目录";
-     $("#catalog-state").textContent=summary+" · 已保存七天快照";
+     const summary=kind==="operators"?"已准备 "+result.operator_count+" 个算子":"已准备 "+result.items.length+" 个 Dataset / Universe 字段目录";
+     $("#catalog-state").textContent=summary+" · 有效快照保留原获取时间";
     }
    }catch(error){if(editing===mode&&dialog.open)$("#catalog-state").textContent=error.message;}
    finally{
@@ -1042,6 +1042,7 @@ async function launchForm(workflow="regular"){
      field("universe","Universe（可选）","","text",false,{}),
      field("category","Category（可选）","","text",false,{}),
           field("max_batches","每个 Dataset 的批次预算（留空使用 Agent 默认预算）","", "number"),
+     field("max_simulations","表达式回测总额（含探针及优化，可选）","", "number"),
      field("simulation_slots","申请回测槽位（1–8）",1,"text",true,Object.fromEntries(Array.from({length:8},(_,i)=>[String(i+1),String(i+1)+" 槽"]))),
      field("ppa","PPA Profile","no","text",true,{no:"普通 Regular",yes:"启用 PPA"}),
      field("objective","研究目标","","area",true),datasetPicker());
@@ -1190,6 +1191,7 @@ async function launchCampaign(form){
    for(const key of ["category","universe"])if((fields[key]||"").trim())request[key]=fields[key].trim();
    if(fields.delay!==undefined&&fields.delay!=="")request.delay=Number(fields.delay);
    if(fields.max_batches!=="")request.max_batches=Number(fields.max_batches);
+   if(fields.max_simulations!==undefined&&fields.max_simulations!=="")request.max_simulations=Number(fields.max_simulations);
    request.simulation_slots=Number(fields.simulation_slots||1);
  }else if(workflow==="super"){
    request.region=(fields.region||"").trim();

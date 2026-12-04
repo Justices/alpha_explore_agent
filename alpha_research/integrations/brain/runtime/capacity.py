@@ -1,4 +1,5 @@
 """Enforce a task's fixed quota against account-wide unresolved occupancy."""
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 class TaskSimulationCapacity:
@@ -12,7 +13,7 @@ class TaskSimulationCapacity:
         own_root = self.binding.state_root / "platform"
         registered = bool(
             self.binding.task_id
-            and (
+            and LocalFileSystem.path(
                 self.binding.shared_state
                 / "research_tasks"
                 / self.binding.task_id

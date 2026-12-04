@@ -4,6 +4,7 @@ This module has no model or SDK imports. It cannot retry remote requests.
 Any crash gap, mismatched route, corrupt manifest or unknown outcome blocks.
 """
 import hashlib
+from alpha_research.state.filesystem import LocalFileSystem
 
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.evidence import check_trusted_path
@@ -77,11 +78,11 @@ def replay_batch_call(batch_dir, task, context_sha, route_sha=None, *,
                 "replay blocked")
         response_path = (paths["global_response_ref"] if expected_call_id is not None
                          else paths["response_ref"])
-        if not response_path.exists():
+        if not LocalFileSystem.path(response_path).exists():
             response_path = paths["global_response_ref"]
         try:
             payload = read_trusted_json(response_path, label="model response")
-            if expected_call_id is not None and paths["response_ref"].exists():
+            if expected_call_id is not None and LocalFileSystem.path(paths["response_ref"]).exists():
                 copied = read_trusted_json(paths["response_ref"], label="batch response")
                 if _json_bytes(copied) != _json_bytes(payload):
                     raise ModelError("batch response differs from original response")

@@ -7,7 +7,8 @@ import math
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from uuid import UUID
+from uuid import UUID, uuid4
+from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
 
 from alpha_research.state.store import atomic_write_json
 
@@ -138,7 +139,7 @@ def _response(provider, stdout):
         if event.get("type") == "item.completed"
         and event["item"].get("type") == "agent_message"
     ]
-    return messages[-1], completed.get("usage"), completed.get("model")
+    return messages[-1] if messages else "", completed.get("usage"), completed.get("model")
 
 
 class LocalCliModelTool:
@@ -146,7 +147,15 @@ class LocalCliModelTool:
         self.config = config
         self.environ = environ
 
-    def invoke(self, prompt, *, thread_path=None):
+    def invoke(self, prompt, *, thread_path=None, call_id=None):
+        if self.config["provider"] == "codex_cli" and thread_path is not None:
+            journal = CodexUsageJournal(thread_path)
+            with journal.lease():
+                return self._invoke(prompt, thread_path=thread_path,
+                                    usage_journal=journal, call_id=call_id or uuid4().hex)
+        return self._invoke(prompt, thread_path=thread_path)
+
+    def _invoke(self, prompt, *, thread_path=None, usage_journal=None, call_id=None):
         provider = self.config["provider"]
         if provider not in CLI_COMMANDS:
             raise CliModelError(f"unsupported CLI runtime: {provider}")
@@ -170,6 +179,7 @@ class LocalCliModelTool:
         }
         executable = resolve_cli_executable(provider, name, env)
         thread_id = _bound_thread(thread_path) if thread_path else None
+        usage_baseline = usage_journal.before_call(thread_id, call_id) if usage_journal else None
         try:
             with TemporaryDirectory(
                 prefix="alpha-model-", ignore_cleanup_errors=True
@@ -219,6 +229,9 @@ class LocalCliModelTool:
             raise CliModelError(f"{provider} exited with code {process.returncode}")
         try:
             message, usage, reported_model = _response(provider, process.stdout)
+            if usage_journal:
+                usage = usage_journal.record(call_id, thread_id, usage_baseline, usage)
+                usage["codex_usage"] = usage_journal.evidence(call_id)
             return message, usage, reported_model, thread_id
         except (AttributeError, KeyError, IndexError, ValueError, TypeError) as exc:
             raise CliModelError(
@@ -244,7 +257,8 @@ class CliModelProvider:
         )
         try:
             message, usage, model, thread_id = self.tool.invoke(
-                prompt, thread_path=invocation.thread_path
+                prompt, thread_path=invocation.thread_path,
+                **({"call_id": invocation.call_id} if invocation.call_id is not None else {}),
             )
         except CliModelError as exc:
             raise ModelError(str(exc)) from exc
@@ -253,10 +267,12 @@ class CliModelProvider:
         )
         try:
             result = decode_decision(message)
-        except (TypeError, ValueError) as exc:
+            if not isinstance(result, dict):
+                raise ValueError("model decision must be a JSON object")
+            return ProviderResponse.create(result, receipt=receipt)
+        except Exception as exc:
+            # The CLI already consumed the observed usage. Parsing or contract
+            # failures must retain its receipt so the budget still charges it.
             raise ModelError(
                 "local CLI returned an invalid JSON decision", receipt=receipt
             ) from exc
-        if not isinstance(result, dict):
-            raise ModelError("model decision must be a JSON object", receipt=receipt)
-        return ProviderResponse.create(result, receipt=receipt)

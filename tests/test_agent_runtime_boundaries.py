@@ -101,7 +101,7 @@ class AgentRuntimeBoundaryTests(unittest.TestCase):
             self.assertEqual(record["agent_backend"], "offline_backend")
             self.assertTrue(record["route_sha256"])
 
-    def test_invalid_followup_route_clears_previous_backend_identity(self):
+    def test_invalid_followup_request_cannot_mutate_previous_response_receipt(self):
         router = RoleRouter(routes(), backend_factory=build_model_provider)
         (
             _provider_response := router.complete(
@@ -109,7 +109,7 @@ class AgentRuntimeBoundaryTests(unittest.TestCase):
             )
         ).decision
         self.assertEqual(_provider_response.receipt.model, "offline-mock")
-        with self.assertRaisesRegex(AgentConfigError, "model task"):
+        with self.assertRaisesRegex(ValueError, "provider invocation"):
             (
                 _provider_response := router.complete(ProviderRequest.create("", {}))
             ).decision

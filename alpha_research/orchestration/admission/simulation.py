@@ -154,7 +154,7 @@ def inspect_staged_simulation_attempt(orchestrator, task_id):
                 or record["permission_to_dispatch"] is not False
                 or record["intent_ref"] != str(intent_path.resolve())):
             raise ValueError("attempt journal malformed")
-        intent = json.loads(intent_path.read_text(encoding="utf-8"))
+        intent = IntentRepository(orchestrator.state_root).load(intent_path).snapshot
         if (not isinstance(intent, dict)
                 or type(intent.get("schema_version")) is not int
                 or intent["schema_version"] != 1
@@ -166,6 +166,13 @@ def inspect_staged_simulation_attempt(orchestrator, task_id):
                     "authorization_id": record["authorization_id"],
                     "research_id": record["research_id"],
                     "dispatch_authorized": False,
+                    "runner": {
+                        "case_key": record["run_id"],
+                        "run_id": record["run_id"],
+                        "batch_id": record["batch_id"],
+                        "label": "super" if "selection" in intent.get("request", {})
+                        else intent.get("request", {}).get("label", "production"),
+                    },
                 }
                 or not isinstance(intent.get("request"), dict)
                 or not isinstance(intent.get("settings"), dict)

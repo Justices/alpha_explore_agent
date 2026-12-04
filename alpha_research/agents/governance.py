@@ -20,6 +20,7 @@ from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _sha
 from alpha_research.state.sealed import write_sealed_json, is_sealed_state
+from alpha_research.agents.usage_accounting import ModelUsageAccounting
 
 
 class ModelBudgetError(ValueError):
@@ -134,15 +135,24 @@ class ModelCallLedger:
                     item.get("token_in") is not None
                     or item.get("token_out") is not None):
                 raise ModelBudgetError("in-flight model attempt has invalid usage")
+        try:
+            ModelUsageAccounting.effective_calls(state)
+            if state.get("pending_usage_correction") is not None:
+                ModelUsageAccounting.effective_calls({**state, "usage_corrections": [
+                    *state.get("usage_corrections", []), state["pending_usage_correction"]]})
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ModelBudgetError("model usage correction evidence is invalid") from exc
         return state
 
     @staticmethod
     def _summarize(state):
         calls = state["calls"]
-        known = sum(
+        raw_known = sum(
             value for row in calls for value in (row.get("token_in"), row.get("token_out"))
             if type(value) is int
         )
+        effective = ModelUsageAccounting.effective_calls(state)
+        known = sum(value for row in effective.values() for value in row.values() if type(value) is int)
         return {
             "attempts": len(calls),
             "successful": sum(row["status"] == "OK" for row in calls),
@@ -150,6 +160,8 @@ class ModelCallLedger:
             "unknown": sum(row["status"] == "UNKNOWN" for row in calls),
             "unresolved": sum(row["status"] == "IN_FLIGHT" for row in calls),
             "reported_tokens": known,
+            "raw_reported_tokens": raw_known,
+            "usage_adjustment_tokens": known - raw_known,
             "unknown_usage_attempts": sum(
                 row["status"] != "IN_FLIGHT" and (
                     row.get("token_in") is None or row.get("token_out") is None
@@ -175,6 +187,8 @@ class ModelCallLedger:
         with self._ledger_guard(lock):
             state = self._load(path, research_id)
             usage = self._summarize(state)
+            if state.get("pending_usage_correction") is not None:
+                raise ModelBudgetError("model usage correction pending; reconcile saved evidence")
             if usage["unresolved"]:
                 raise ModelBudgetError(
                     "unresolved model call intent; explicit reconciliation required")
@@ -306,6 +320,46 @@ class ModelCallLedger:
         with self._ledger_guard(lock):
             return self._load(path, research_id)
 
+    def apply_usage_correction(self, research_id, correction):
+        """Append verified accounting evidence without rewriting original calls."""
+        path, lock = self._paths(research_id)
+        with self._ledger_guard(lock):
+            state = self._load(path, research_id)
+            prior = state.get("usage_corrections", [])
+            if correction in prior:
+                return self._summarize(state)
+            if any(row["status"] in {"IN_FLIGHT", "UNKNOWN"} for row in state["calls"]):
+                raise ModelBudgetError("unresolved model calls block usage correction")
+            pending = state.get("pending_usage_correction")
+            if pending is not None and pending != correction:
+                raise ModelBudgetError("another model usage correction is pending")
+            if pending is None and correction.get("ledger_sha256_before") != state.get("state_sha256"):
+                raise ModelBudgetError("model ledger changed before usage correction")
+            state["usage_corrections"] = [*prior, correction]
+            state.pop("pending_usage_correction", None)
+            try:
+                ModelUsageAccounting.effective_calls(state)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise ModelBudgetError("invalid model usage correction") from exc
+            self._write(path, state)
+            return self._summarize(state)
+
+    def begin_usage_correction(self, research_id, correction):
+        """Block new calls until the validated counter import is committed."""
+        path, lock = self._paths(research_id)
+        with self._ledger_guard(lock):
+            state = self._load(path, research_id)
+            if state.get("pending_usage_correction") == correction:
+                return
+            if (state.get("pending_usage_correction") is not None
+                    or correction.get("ledger_sha256_before") != state.get("state_sha256")
+                    or any(row["status"] in {"IN_FLIGHT", "UNKNOWN"} for row in state["calls"])):
+                raise ModelBudgetError("model usage correction cannot claim this ledger")
+            ModelUsageAccounting.effective_calls({**state, "usage_corrections": [
+                *state.get("usage_corrections", []), correction]})
+            state["pending_usage_correction"] = correction
+            self._write(path, state)
+
     def status(self, research_id):
         state = self.read(research_id)
         summary = self._summarize(state)
@@ -322,10 +376,12 @@ class ModelCallLedger:
                 row["call_id"] for row in state["calls"]
                 if row["status"] == "UNKNOWN"),
             "blocked": bool(
+                state.get("pending_usage_correction") is not None or
                 summary["unresolved"] or summary["unknown"] or
                 summary["attempts"] >= self.policy["max_calls"] or
                 summary["reported_tokens"] >= self.policy["max_reported_tokens"]
             ),
+            "usage_correction_pending": state.get("pending_usage_correction") is not None,
             "estimated_cost": None,
             "currency": None,
         }

@@ -118,7 +118,7 @@ class AgentManifestBuilderTests(unittest.TestCase):
         task["status"] = "COMPLETED"
         from alpha_research.state.store import atomic_write_json
         atomic_write_json(self.runner.tasks.path_for(self.id), task)
-        with self.assertRaisesRegex(ResearchControlError, "fresh"):
+        with self.assertRaisesRegex(ResearchControlError, "completed task"):
             record_agent_generated_manifest(self.runner, self.id, self.candidate)
 
     def test_super_agent_pipeline_stops_before_post_and_generates_manifest(self):

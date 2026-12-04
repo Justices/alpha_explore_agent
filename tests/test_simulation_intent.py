@@ -233,7 +233,7 @@ class TestSimulationIntent(unittest.TestCase):
             "settings": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
             "regular": {"code": "rank(source_field)"},
         }
-        snapshot_path = branch_dir / "source_snapshot.json"
+        snapshot_path = store.root / "optimization" / "source_snapshot.json"
         atomic_write_json(snapshot_path, source_details)
         source_properties = {
             "id": source_details["id"],

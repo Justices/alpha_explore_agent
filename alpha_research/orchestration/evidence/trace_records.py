@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 from alpha_research.state.sealed import is_sealed_state
+from alpha_research.state.filesystem import LocalFileSystem
 
 def _collect_values(value, target_key):
     found = set()
@@ -34,15 +35,16 @@ def _read_object(path, *, root=None):
     try:
         path = Path(path)
         if root is not None:
-            root = Path(root).resolve()
+            root = LocalFileSystem.path(root).resolve()
             if not path.is_absolute():
                 path = root / path
+            path = LocalFileSystem.path(path)
             if path.is_symlink():
                 return None
             path = path.resolve(strict=True)
             if not path.is_relative_to(root):
                 return None
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(LocalFileSystem.path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, RuntimeError):
         return None
     return value if isinstance(value, dict) else None
@@ -50,7 +52,7 @@ def _read_object(path, *, root=None):
 
 def _evidence_manifest(root, references):
     """Hash referenced files and bounded batch artifacts without exposing contents."""
-    root = Path(root).resolve()
+    root = LocalFileSystem.path(root).resolve()
     rows = []
     missing = []
     seen = set()
@@ -64,6 +66,7 @@ def _evidence_manifest(root, references):
         candidate = Path(reference)
         if not candidate.is_absolute():
             candidate = root / candidate
+        candidate = LocalFileSystem.path(candidate)
         try:
             if candidate.is_symlink():
                 missing.append({"reference": reference, "reason": "symlink_refused"})
@@ -92,7 +95,7 @@ def _evidence_manifest(root, references):
                     truncated = True
                     break
         for target in targets:
-            key = str(target)
+            key = str(LocalFileSystem.logical(target))
             if key in seen:
                 continue
             try:
@@ -102,7 +105,7 @@ def _evidence_manifest(root, references):
                     break
                 digest = hashlib.sha256(target.read_bytes()).hexdigest()
             except OSError:
-                missing.append({"reference": str(target), "reason": "unreadable_file"})
+                missing.append({"reference": key, "reason": "unreadable_file"})
                 continue
             seen.add(key)
             total_bytes += size
@@ -155,6 +158,8 @@ def _campaign_batch_intents(root, completed):
 
 
 def _model_budget_trace(root, research_id, has_calls):
+    from alpha_research.agents.governance import ModelCallLedger
+    from alpha_research.agents.usage_accounting import ModelUsageAccounting
     budget_stem = hashlib.sha256(research_id.encode("utf-8")).hexdigest()
     budget_path = (Path(root) / "state" / "logs" / "model_budget" /
                    f"{budget_stem}.json")
@@ -178,21 +183,19 @@ def _model_budget_trace(root, research_id, has_calls):
         result["status"] = "INVALID"
         return result
     result["status"] = "VERIFIED"
-    result["summary"] = {
-        "attempts": len(rows),
-        "successful": sum(row.get("status") == "OK" for row in rows),
-        "failed": sum(row.get("status") == "ERROR" for row in rows),
-        "unknown": sum(row.get("status") == "UNKNOWN" for row in rows),
-        "unresolved": sum(row.get("status") == "IN_FLIGHT" for row in rows),
-        "reported_tokens": sum(
-            value for row in rows
-            for value in (row.get("token_in"), row.get("token_out"))
-            if type(value) is int),
-    }
+    try:
+        result["summary"] = ModelCallLedger._summarize(state)
+        effective = ModelUsageAccounting.effective_calls(state)
+    except (ValueError, KeyError, TypeError):
+        result["status"] = "INVALID"
+        return result
     result["calls"] = [{
         key: row.get(key) for key in (
             "call_id", "task", "role", "backend", "status",
             "token_in", "token_out", "backend_sha256")
         if key in row
     } for row in rows]
+    for row in result["calls"]:
+        row["raw_token_in"], row["raw_token_out"] = row.get("token_in"), row.get("token_out")
+        row.update(effective[row["call_id"]])
     return result

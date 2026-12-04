@@ -9,6 +9,7 @@ class ProviderRequest:
     task: str
     context_json: str
     thread_path: Path | None = None
+    call_id: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.task, str) or not self.task or not isinstance(self.context, dict):
@@ -18,11 +19,11 @@ class ProviderRequest:
             raise ValueError("thread binding must be a Path")
 
     @classmethod
-    def create(cls, task, context, *, thread_path=None):
+    def create(cls, task, context, *, thread_path=None, call_id=None):
         if not isinstance(task, str) or not task or not isinstance(context, dict):
             raise ValueError("provider invocation requires a task and object context")
         return cls(task, json.dumps(context, ensure_ascii=False, sort_keys=True, allow_nan=False),
-                   Path(thread_path) if thread_path is not None else None)
+                   Path(thread_path) if thread_path is not None else None, call_id)
 
     @property
     def context(self):

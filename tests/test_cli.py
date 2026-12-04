@@ -48,7 +48,7 @@ class TestCli(unittest.TestCase):
         from alpha_research import cli as entry
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / "config.json"
-            config.write_text(json.dumps({"model": {}}), encoding="utf-8")
+            config.write_text(json.dumps({"scope": {"region": "GLB"}}), encoding="utf-8")
             output = StringIO()
             with admitted_cli_runtime(), patch.object(entry, "build_model_runtime"), patch.object(entry, "Gateway"), \
                     patch("alpha_research.application.agent_composition.build_regular_batch_runner") as agent, patch.dict(os.environ), \
@@ -62,7 +62,8 @@ class TestCli(unittest.TestCase):
                                    "run-once", "--objective", "explore PPA"])
             self.assertEqual(code, 0)
             result = json.loads(output.getvalue())
-            self.assertEqual(result["ppa_eligibility"]["A1"]["status"], "PASS")
+            self.assertEqual(result["gate"]["A1"]["ppa_eligibility"]["status"], "PASS")
+            self.assertEqual(result["candidate_status"], "PENDING_FULL_GATE")
 
     def test_status_and_stop_need_no_platform_session(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -85,10 +86,17 @@ class TestCli(unittest.TestCase):
             self.assertFalse(json.loads(third.stdout)["stopped"])
 
     def test_draft_status_and_void_need_no_platform_session(self):
+        from alpha_research.workflows.regular.batch_context import BatchContext
+        from alpha_research.workflows.regular.batch_repository import BatchRepository
+        from alpha_research.simulation.ports import CaseBinding
         with tempfile.TemporaryDirectory() as temp:
-            batch = Path(temp) / "runs" / "GLB" / "draft"
+            batch = Path(temp) / "runs/GLB/D1/TOP3000/synthetic/20261028_120000_abcdef12"
             batch.mkdir(parents=True)
-            (batch / "batch_context.json").write_text("{}", encoding="utf-8")
+            BatchRepository(batch).capture_inputs(BatchContext(
+                batch, "offline draft", "regular:batch:draft", "synthetic", "REGULAR",
+                json.dumps({"region": "GLB", "delay": 1, "universe": "TOP3000"}),
+                CaseBinding("draft", "draft"), "{}", "[]", (), "[]",
+                "2026-10-28T04:00:00+00:00"))
             before = cli("--state-root", temp, "status")
             self.assertIn(str(batch), json.loads(before.stdout)["unfinished_batches"])
             voided = cli("--state-root", temp, "void", str(batch),

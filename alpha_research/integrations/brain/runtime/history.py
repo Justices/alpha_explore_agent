@@ -10,6 +10,7 @@ from alpha_research.simulation.platform_cache import (
     submission_key,
 )
 from alpha_research.state.store import atomic_write_json, file_sha256
+from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.operation_lock import SubmissionGate
 from alpha_research.integrations.brain.common import PlatformError, _component
 from alpha_research.simulation.cache import BacktestCache
@@ -60,7 +61,7 @@ class SimulationHistory:
             ):
                 request_path = marker_path.with_suffix("").with_suffix(".request.json")
                 if (
-                    not request_path.is_file()
+                    not LocalFileSystem.path(request_path).is_file()
                     or file_sha256(request_path) != request_digest
                 ):
                     raise PlatformError(

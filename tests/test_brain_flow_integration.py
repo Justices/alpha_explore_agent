@@ -20,6 +20,9 @@ from alpha_research.workflows.regular.settings_validation import _validate_test_
 from tests.runtime_fixture import RuntimeFixture
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.gates import evaluate_candidate
+from alpha_research.workflows.regular.batch_context import BatchContext
+from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.simulation.ports import CaseBinding
 
 
 class TestBrainFlowRecovery(unittest.TestCase):
@@ -35,9 +38,14 @@ class TestBrainFlowRecovery(unittest.TestCase):
                     {
                         "research_id": "regular:batch:case",
                         "objective": "fundamental forecast",
-                        "scope": {"region": "GLB"},
+                        "scope": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
                         "dataset_id": "analyst69",
+                        "research_type": "REGULAR",
+                        "dataset_selection": {},
                         "fields": [],
+                        "operators": [],
+                        "operator_catalog": [],
+                        "started_at": "2026-10-28T04:00:00+00:00",
                     }
                 ),
                 encoding="utf-8",
@@ -80,31 +88,24 @@ class TestBrainFlowRecovery(unittest.TestCase):
             agent.simulation = RegularSimulationService(
                 coordinator=coordinator, cache=None, completion=None
             )
-            variants, settings = [{"expression": "rank(field)"}], {"region": "GLB"}
+            variants = [{"expression": "rank(field)"}]
+            settings = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
+            context = BatchContext(
+                batch_dir, "offline recovery", "regular:batch:case", "analyst69", "REGULAR",
+                json.dumps(settings), CaseBinding("case", "run"), "{}", "[]", (), "[]",
+                "2026-10-28T04:00:00+00:00")
+            BatchRepository(batch_dir).capture_inputs(context)
             path = batch_dir / "simulation_intent.json"
-            coordinator.prepare(
-                path,
-                workflow="regular",
-                run_id="run",
-                batch_id=batch_dir.name,
-                request={
-                    "variants": variants,
-                    "dataset_id": "analyst69",
-                    "label": "production",
-                },
-                settings=settings,
-                metadata={"runner": runner},
-            )
+            agent.simulation.prepare(batch_dir,
+                {"scope": settings, "dataset_id": "analyst69",
+                 "simulation_settings": settings, "variants": variants},
+                variants, "case", "run")
             coordinator.intents.transition(
                 path, expected_status="PREPARED", status="POSTING"
             )
             recovered = agent._restore(
                 batch_dir,
-                {
-                    "platform_case_key": "case",
-                    "platform_run_id": "run",
-                    "dataset_id": "analyst69",
-                },
+                context,
                 "production",
                 variants,
                 settings,
@@ -132,6 +133,7 @@ class TestIndependentSettings(unittest.TestCase):
 
         class Client:
             catalog_account = "settings-fixture"
+            base_url = "https://brain.example.invalid"
 
             def request(self, method, path, *, params=None, json=None):
                 self.payload = json
@@ -376,6 +378,11 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         )
 
     def _run(self):
+        # Configuration is captured at composition time, after this test has
+        # selected its thresholds; a running service never observes mutation.
+        self.agent.receipts = ReceiptVerifier(
+            gateway=self.agent.gateway, config=self.config,
+            qualification=build_qualification(self.agent.gateway, self.batch.parent, self.config))
         verdict = evaluate_candidate(
             self.details,
             {"checks": self.details["is"]["checks"]},

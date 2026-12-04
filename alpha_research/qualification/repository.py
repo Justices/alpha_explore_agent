@@ -6,6 +6,7 @@ from alpha_research.state.writer_lock import SingleWriterLock
 
 from alpha_research.qualification.pool import _hash
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 class EvaluationRepository:
@@ -65,7 +66,7 @@ class EvaluationRepository:
                 / record["candidate_id"]
                 / (archive_hash + ".json")
             )
-            if not archive_path.exists():
+            if not LocalFileSystem.path(archive_path).exists():
                 atomic_write_json(archive_path, previous)
             last = datetime.fromisoformat(previous["updated_at"])
             if now <= last:

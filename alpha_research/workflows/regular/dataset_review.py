@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
@@ -528,6 +529,10 @@ class DatasetReviewService:
                 raise DatasetReviewError(
                     "optimization returned no verified candidate Alpha"
                 )
+        except SimulationBudgetExceeded:
+            review.update(status="optimization_deferred", reason="simulation_budget_exhausted")
+            review.pop("error", None)
+            return _save(path, review)
         except Exception as exc:
             review["error"] = f"{type(exc).__name__}: {str(exc)[:400]}"
             saved = _save(path, review)

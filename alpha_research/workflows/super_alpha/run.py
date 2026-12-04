@@ -42,6 +42,8 @@ class SuperRunRunner:
         preparation_handoff=None,
         research_id=None,
     ):
+        if preparation_handoff is None:
+            self.simulation.check_budget()
         run_id = uuid4().hex
         research_id = research_id or f"super:{run_id}"
         context = execution_context or ExecutionContext()
@@ -178,6 +180,7 @@ class SuperRunRunner:
             simulation_intent_ref=str(intent_path),
         )
         context.bind_recovery_target("simulation_intent", intent_path)
+        self.simulation.reserve_budget(intent_path)
         run = self.runs.save_super(run.with_execution(run.execution.begin_submission()))
         emit_execution_event(
             context,

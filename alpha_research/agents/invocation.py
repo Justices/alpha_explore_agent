@@ -388,7 +388,7 @@ class ModelInvocationService:
                     self.state_root / "codex_threads" / thread_key / "thread.json"
                 )
                 provider_response = self.model.complete(
-                    ProviderRequest.create(task, context, thread_path=thread_path)
+                    ProviderRequest.create(task, context, thread_path=thread_path, call_id=call_id)
                 )
             else:
                 # Explicit Codex session=ephemeral does not create a thread.
@@ -424,6 +424,10 @@ class ModelInvocationService:
             error = exc
             return_value = None
         latency_ms = round((time.perf_counter() - started) * 1000, 3)
+        if receipt is not None and isinstance(receipt.usage, dict):
+            usage_evidence = receipt.usage.get("codex_usage")
+            if isinstance(usage_evidence, dict):
+                response_payload["usage_evidence"] = usage_evidence
         self.journal.persist_outcome(
             record,
             response_payload,

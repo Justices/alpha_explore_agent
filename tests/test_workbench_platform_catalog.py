@@ -61,6 +61,18 @@ class PlatformCatalogTests(unittest.TestCase):
         self.catalog.datasets("USA", 1, refresh=True)
         with self.assertRaises(ValueError):
             self.catalog.validate_request("regular", {"region": "USA", "universe": "TOP3000", "dataset_ids": ["b"]})
+        from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+        for command, params in [
+            ("get_operators", {}),
+            ("get_dataset_details", {"dataset_id": "a"}),
+            ("get_dataset_details", {"dataset_id": "b"}),
+            ("get_datafields", {"region": "USA", "delay": 1, "universe": "TOP3000", "dataset_id": "a"}),
+            ("get_datafields", {"region": "USA", "delay": 1, "universe": "TOP1000", "dataset_id": "b"}),
+        ]:
+            query = CatalogQuery.create(command, params, self.runtime.transport.client.base_url)
+            self.snapshots[self.service.state_root / query.relative] = {
+                query.rows_key: [{"id": params.get("dataset_id", "fixture")}]
+            }
         self.catalog.validate_request("regular", {"region": "USA", "dataset_ids": ["a", "b"]})
 
     def test_settings_from_platform_only(self):

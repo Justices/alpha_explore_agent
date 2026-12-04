@@ -1,10 +1,9 @@
 """SimulationCollector owns its injected platform capabilities."""
 
-import hashlib
 import re
 import time
 from alpha_research.simulation.tags import research_tags
-from alpha_research.state.store import atomic_write_json
+from alpha_research.state.store import atomic_write_json, file_sha256
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
@@ -156,9 +155,7 @@ class SimulationCollector:
         atomic_write_json(paths["output"], rows)
         if regular:
             self.history.record_completed(request)
-        progress["output_sha256"] = hashlib.sha256(
-            paths["output"].read_bytes()
-        ).hexdigest()
+        progress["output_sha256"] = file_sha256(paths["output"])
         progress["status"] = "COMPLETE"
         atomic_write_json(paths["progress"], progress)
         if tag_enabled:

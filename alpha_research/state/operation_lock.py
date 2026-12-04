@@ -1,5 +1,6 @@
 """Serialize stop/resume with the start of a BRAIN simulation POST."""
 
+from alpha_research.state.filesystem import LocalFileSystem
 import errno
 import os
 from pathlib import Path
@@ -19,8 +20,8 @@ class SubmissionGate:
         self.handle = None
 
     def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.handle = self.path.open("a+b")
+        LocalFileSystem.path(self.path.parent).mkdir(parents=True, exist_ok=True)
+        self.handle = LocalFileSystem.path(self.path).open("a+b")
         deadline = time.monotonic() + self.timeout
         while True:
             try:

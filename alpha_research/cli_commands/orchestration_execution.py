@@ -1,5 +1,7 @@
 """Task creation, isolated mock execution and handoff command adapters."""
 
+import json
+
 from alpha_research.state.paths import default_state_root
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.errors import ResearchControlError
@@ -157,10 +159,10 @@ def run_execution_command(
             # Validate the workspace before any domain evidence can be written.
             # The marker is permanent and never grants production authority.
             inspect_mock_workspace(root)
+            claim_mock_workspace(root)
             adapter, mock_gateway, mock_agent = build_domain_mock_adapter(
                 root, task, fault=args.fault
             )
-            claim_mock_workspace(root)
             with mock_domain_boundary(task["request"]["region"]):
                 completed = runner.execute(args.task_id, adapter=adapter)
             result = {
@@ -172,7 +174,7 @@ def run_execution_command(
                 "mock_simulation_attempts": (
                     mock_gateway.calls.count("simulate_super")
                     if task["workflow"] != "regular"
-                    else mock_agent.calls
+                    else mock_gateway.calls.count("simulate_batch")
                 ),
                 "model_provider_invoked": False,
                 "brain_provider_invoked": False,
@@ -186,4 +188,5 @@ def run_execution_command(
             result = inspect_task_recovery_preflight(
                 runner, args.task_id, effective, policy
             )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

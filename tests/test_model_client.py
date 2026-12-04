@@ -101,7 +101,7 @@ class TestConfiguredModelClient(unittest.TestCase):
                     "type": "item.completed",
                     "item": {"type": "agent_message", "text": '{"ok":true}'},
                 },
-                {"type": "turn.completed", "usage": {"input_tokens": 9}},
+                {"type": "turn.completed", "usage": {"input_tokens": 9, "output_tokens": 0}},
             ]
             return CompletedProcess(command, 0, "\n".join(map(json.dumps, events)), "")
 
@@ -401,17 +401,12 @@ class TestConfiguredModelClient(unittest.TestCase):
     def test_old_raw_http_providers_are_rejected(self):
         for provider in ("openai_compatible", "anthropic_compatible", "json_http"):
             with self.subTest(provider=provider):
-                client = build_model_provider(
-                    {"provider": provider},
-                    sdk_factory=lambda **opts: self.fail("legacy route reached"),
-                    environ={"TEST_MODEL_KEY": "fixture"},
-                )
                 with self.assertRaisesRegex(ModelError, "unsupported model provider"):
-                    (
-                        _provider_response := client.complete(
-                            ProviderRequest.create("select_dataset", {})
-                        )
-                    ).decision
+                    build_model_provider(
+                        {"provider": provider},
+                        sdk_factory=lambda **opts: self.fail("legacy route reached"),
+                        environ={"TEST_MODEL_KEY": "fixture"},
+                    )
 
     def test_construction_prompt_requests_ex_ante_evidence(self):
         calls = []

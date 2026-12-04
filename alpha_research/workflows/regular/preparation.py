@@ -85,7 +85,8 @@ class BatchPreparationService:
             requested_dataset = dataset_id
             dataset_id = supplied_dataset or dataset_id
             scope = self.scope_resolver.resolve(
-                objective, fixed_scope, options=scope_options, identity=identity
+                objective, fixed_scope, options=scope_options, identity=identity,
+                dataset_id=dataset_id, dataset_scope_proof=dataset_scope_proof,
             )
             if remedy_reference is not None and any(
                 scope.get(key) != value

@@ -8,6 +8,7 @@ from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
     research_slots,
@@ -70,6 +71,8 @@ class SimulationDispatcher:
             self._producer_done.set()
 
     def _check_consumer(self):
+        if isinstance(self._consumer_error, SimulationBudgetExceeded) and not self.failed:
+            raise self._consumer_error
         if self._consumer_error is not None or self.failed:
             raise BatchRecoveryRequired(
                 "simulation consumer requires recovery"
@@ -231,6 +234,12 @@ class SimulationDispatcher:
                 or result["job_id"] in self.jobs
             ):
                 raise BatchRecoveryRequired("simulation submit receipt is unavailable")
+        except SimulationBudgetExceeded:
+            atomic_write_json(child / "execution_failure.json", {
+                "status": "UNSUBMITTED", "reason": "simulation_budget_exhausted",
+                "batch_dir": str(child),
+            })
+            raise
         except Exception as exc:
             if self._proven_rejected(child):
                 atomic_write_json(

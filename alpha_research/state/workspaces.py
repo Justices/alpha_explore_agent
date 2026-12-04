@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from contextlib import ExitStack
 from pathlib import Path
+from alpha_research.state.filesystem import LocalFileSystem
 import re
 
 from alpha_research.state.store import atomic_write_json
@@ -14,13 +15,13 @@ from alpha_research.state.writer_lock import SingleWriterLock
 def task_directory(root, task_id):
     if not isinstance(task_id, str) or re.fullmatch(r"[0-9a-f]{32}", task_id) is None:
         raise ValueError("invalid research task ID")
-    root = Path(root).resolve()
+    root = LocalFileSystem.resolve(root)
     parts = [
         root / "state",
         root / "state" / "research_tasks",
         root / "state" / "research_tasks" / task_id,
     ]
-    if any(path.is_symlink() for path in parts):
+    if any(LocalFileSystem.path(path).is_symlink() for path in parts):
         raise ValueError("research task directory symlink forbidden")
     return parts[-1]
 
@@ -36,7 +37,7 @@ class WorkspaceBinding:
     read_references: tuple[str, ...] = ()
 
     def __post_init__(self):
-        object.__setattr__(self, "shared_root", Path(self.shared_root).resolve())
+        object.__setattr__(self, "shared_root", LocalFileSystem.resolve(self.shared_root))
         task_directory(self.shared_root, self.task_id)
         if self.layout not in {"isolated", "shared"}:
             raise ValueError("unsupported workspace layout")
@@ -66,7 +67,7 @@ class WorkspaceBinding:
             current = self.shared_root
             for part in path.parts:
                 current /= part
-                if current.is_symlink():
+                if LocalFileSystem.path(current).is_symlink():
                     raise ValueError("research workspace reference is symlinked")
         for case, run in self.platform_sessions:
             if not all(
@@ -74,7 +75,7 @@ class WorkspaceBinding:
                 for value in (case, run)
             ):
                 raise ValueError("invalid platform session ownership")
-        if self.root.is_symlink() or self.configuration.is_symlink():
+        if LocalFileSystem.path(self.root).is_symlink() or LocalFileSystem.path(self.configuration).is_symlink():
             raise ValueError("research workspace symlink forbidden")
 
     @property
@@ -140,7 +141,7 @@ class WorkspaceBinding:
         )
 
     def owns(self, target):
-        candidate = Path(target).resolve()
+        candidate = LocalFileSystem.resolve(target)
         if self.layout == "isolated":
             return candidate.is_relative_to(self.root)
         if candidate.is_relative_to(self.shared_root / "runs"):
@@ -148,15 +149,50 @@ class WorkspaceBinding:
                 if not parent.is_relative_to(self.shared_root / "runs"):
                     break
                 context = parent / "batch_context.json"
-                if context.is_file() and not context.is_symlink():
+                if LocalFileSystem.path(context).is_file() and not LocalFileSystem.path(context).is_symlink():
                     row = read_strict_object(context, "batch context")
                     if row.get("research_id") == self.research_id:
                         return True
-        return any(
+        return self._owns_campaign_optimization(candidate) or any(
             candidate == self.shared_root / ref
             or candidate.is_relative_to(self.shared_root / ref)
             for ref in self.references
         )
+
+    def _owns_campaign_optimization(self, candidate):
+        """Follow a newly persisted Dataset branch without widening shared ownership."""
+        prefix = "regular:campaign:"
+        if not self.research_id.startswith(prefix):
+            return False
+        campaign_id = self.research_id.removeprefix(prefix)
+        directory = self.shared_root / "state/research_v1_1"
+        match = re.fullmatch(r"([0-9a-f]{32})_simulation_intent\.json", candidate.name)
+        if candidate.parent != directory / "optimization" or match is None:
+            return False
+        campaign = directory / "campaign_runs" / (campaign_id + ".json")
+        if campaign.relative_to(self.shared_root).as_posix() not in self.references:
+            return False
+        if any(LocalFileSystem.path(p).is_symlink() for p in (candidate, *candidate.parents)):
+            return False
+        state = read_strict_object(campaign, "Campaign ownership")
+        if state.get("campaign_id") != campaign_id or state.get("deleted_at"):
+            return False
+        run_id = match[1]
+        for item in state.get("items", []):
+            dataset_id = item.get("dataset_id")
+            if not isinstance(dataset_id, str):
+                continue
+            review = (campaign.parent / "dataset_reviews" / campaign_id
+                      / fingerprint_json({"dataset_id": dataset_id})[:32] / "review.json")
+            if not LocalFileSystem.path(review).is_file() or any(LocalFileSystem.path(p).is_symlink() for p in (review, *review.parents)):
+                continue
+            row = read_strict_object(review, "Dataset branch ownership")
+            if (row.get("schema_version") == 1 and row.get("dataset_id") == dataset_id
+                    and row.get("optimization_run_id") == run_id
+                    and row.get("optimization_intent_ref") == str(candidate)):
+                intent = read_strict_object(candidate, "Dataset branch intent")
+                return intent.get("workflow") == "optimization" and intent.get("run_id") == run_id
+        return False
 
     def includes_record(self, row):
         if self.layout == "isolated":
@@ -184,7 +220,7 @@ class WorkspaceBinding:
         ) or any(
             isinstance(row.get(key), str)
             and Path(row[key]).is_absolute()
-            and Path(row[key]).resolve()
+            and LocalFileSystem.resolve(row[key])
             in {self.shared_root / ref for ref in self.read_references}
             for key in ("path", "record_ref")
         )
@@ -192,13 +228,13 @@ class WorkspaceBinding:
 
 class WorkspaceRegistry:
     def __init__(self, root):
-        self.root = Path(root).resolve()
+        self.root = LocalFileSystem.resolve(root)
 
     def load(self, task_id):
         path = task_directory(self.root, task_id) / "workspace_binding.json"
-        if path.is_symlink():
+        if LocalFileSystem.path(path).is_symlink():
             raise ValueError("workspace binding symlink forbidden")
-        if not path.exists():
+        if not LocalFileSystem.path(path).exists():
             return WorkspaceBinding(self.root, task_id)
         record = read_strict_object(path, "workspace binding")
         if record.get("task_id") != task_id:
@@ -207,15 +243,15 @@ class WorkspaceRegistry:
 
     def list(self):
         directory = self.root / "state" / "research_tasks"
-        if directory.is_symlink():
+        if LocalFileSystem.path(directory).is_symlink():
             raise ValueError("task directory symlink forbidden")
         return (
             [
                 self.load(path.name)
-                for path in sorted(directory.iterdir())
+                for path in sorted(LocalFileSystem.iterdir(directory))
                 if re.fullmatch(r"[0-9a-f]{32}", path.name)
             ]
-            if directory.exists()
+            if LocalFileSystem.path(directory).exists()
             else []
         )
 
@@ -224,7 +260,7 @@ class WorkspaceRegistry:
             raise ValueError("workspace binding belongs to another shared root")
         path = binding.directory / "workspace_binding.json"
         with SingleWriterLock(self.root / "state" / "workspace-bindings.lock"):
-            if path.exists():
+            if LocalFileSystem.path(path).exists():
                 if self.load(binding.task_id) != binding:
                     raise ValueError("task workspace binding is immutable")
                 return
@@ -293,7 +329,7 @@ class WorkspaceRegistry:
                     "research has multiple task owners; ownership reconciliation is required"
                 )
             before, after = previous.to_record(), replacement.to_record()
-            if receipt.exists():
+            if LocalFileSystem.path(receipt).exists():
                 saved = read_strict_object(receipt, "workspace migration receipt")
                 if (
                     saved.get("schema_version") != 1
@@ -328,7 +364,7 @@ class WorkspaceRegistry:
     def verifies_admission_binding(self, binding, original):
         """Accept an original operation's binding only with its migration receipt."""
         path = binding.directory / "workspace_binding_migration.json"
-        if not path.exists():
+        if not LocalFileSystem.path(path).exists():
             return False
         receipt = read_strict_object(path, "workspace migration receipt")
         return (
@@ -344,17 +380,17 @@ class WorkspaceRegistry:
         matches = [
             binding
             for binding in self.list()
-            if binding.owns(target) and (binding.directory / "task.json").is_file()
+            if binding.owns(target) and LocalFileSystem.path(binding.directory / "task.json").is_file()
         ]
         if len(matches) > 1:
             raise ValueError("research evidence has multiple task owners")
         return matches[0] if matches else None
 
     def platform_owner(self, marker, saved):
-        candidate = Path(marker).resolve()
+        candidate = LocalFileSystem.resolve(marker)
         matches = []
         for binding in self.list():
-            if not (binding.directory / "task.json").is_file():
+            if not LocalFileSystem.path(binding.directory / "task.json").is_file():
                 continue
             if binding.layout == "isolated" and candidate.is_relative_to(binding.root):
                 matches.append(binding.task_id)
@@ -368,7 +404,7 @@ class WorkspaceRegistry:
         explicit = saved.get("task_id")
         if explicit is not None:
             binding = self.load(explicit)
-            if not (
+            if not LocalFileSystem.path(
                 binding.directory / "task.json"
             ).is_file() or not candidate.is_relative_to(
                 binding.root / "state" / "platform"
@@ -390,8 +426,8 @@ def admitted_identity(workspace, environment):
         return None
     if not task_id or not shared:
         raise ValueError("incomplete admitted workspace identity")
-    root = Path(shared).resolve()
-    if WorkspaceRegistry(root).load(task_id).root != Path(workspace).resolve():
+    root = LocalFileSystem.resolve(shared)
+    if WorkspaceRegistry(root).load(task_id).root != LocalFileSystem.resolve(workspace):
         raise ValueError("admitted workspace does not match its fixed binding")
     return root, task_id
 
@@ -400,7 +436,7 @@ class SharedWorkspaceLease:
     """Exclude original child processes while changing shared evidence ownership."""
 
     def __init__(self, root):
-        self.root = Path(root).resolve()
+        self.root = LocalFileSystem.resolve(root)
         self.stack = None
 
     def __enter__(self):
@@ -410,13 +446,13 @@ class SharedWorkspaceLease:
                 SingleWriterLock(self.root / "state/research-execution.lock")
             )
             for path in sorted(
-                (self.root / "state/logs/workbench").glob("*.launch.json")
+                LocalFileSystem.glob(self.root / "state/logs/workbench", "*.launch.json")
             ):
                 read_strict_object(path, "original launch manifest")
                 lease = path.with_name(
                     path.name.removesuffix(".launch.json") + ".child.lock"
                 )
-                if lease.is_symlink():
+                if LocalFileSystem.path(lease).is_symlink():
                     raise ValueError("original process lease is symlinked")
                 stack.enter_context(SingleWriterLock(lease))
         except BaseException:

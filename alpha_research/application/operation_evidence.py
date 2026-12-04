@@ -7,6 +7,7 @@ from alpha_research.simulation.receipts import SimulationReceiptStore
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.sealed import is_sealed_state
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 class OperationEvidenceReader:
@@ -21,10 +22,10 @@ class OperationEvidenceReader:
     def resolve(self, reference):
         path = Path(reference).absolute()
         if not path.is_relative_to(self.root) or any(
-            item.is_symlink() for item in (path, *path.parents)
+            LocalFileSystem.path(item).is_symlink() for item in (path, *path.parents)
         ):
             raise ValueError("execution evidence is outside its workspace or symlinked")
-        resolved = path.resolve()
+        resolved = LocalFileSystem.resolve(path)
         if not resolved.is_relative_to(self.root):
             raise ValueError("execution evidence escapes its workspace")
         return resolved
@@ -36,11 +37,11 @@ class OperationEvidenceReader:
                 if directory.name == "runs"
                 else "*simulation_intent.json"
             )
-            for path in directory.rglob(pattern):
+            for path in LocalFileSystem.rglob(directory, pattern):
                 if self.binding.owns(path):
                     yield path, "simulation"
         research_ids = {research_id}
-        for path in (self.root / "state/logs/model_calls").glob("*.record.json"):
+        for path in LocalFileSystem.glob(self.root / "state/logs/model_calls", "*.record.json"):
             row = read_strict_object(path, "model call")
             if row.get("research_id") == research_id or any(
                 isinstance(row.get(key), str)

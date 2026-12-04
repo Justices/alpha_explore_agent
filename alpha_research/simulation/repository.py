@@ -1,5 +1,6 @@
 """Workspace-bound intent persistence and compare-and-transition operations."""
 
+from alpha_research.state.filesystem import LocalFileSystem
 from contextlib import contextmanager
 from pathlib import Path
 import hashlib
@@ -11,12 +12,12 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 
 class IntentRepository:
     def __init__(self, root):
-        self.root = Path(root).resolve()
+        self.root = LocalFileSystem.resolve(root)
 
     def resolve(self, path):
         original = Path(path)
-        resolved = original.resolve()
-        if original.is_symlink() or not resolved.is_relative_to(self.root):
+        resolved = LocalFileSystem.resolve(original)
+        if LocalFileSystem.path(original).is_symlink() or not resolved.is_relative_to(self.root):
             raise ValueError("simulation intent outside state root or symlinked")
         return resolved
 
@@ -33,7 +34,7 @@ class IntentRepository:
     def load(self, path):
         path = self.resolve(path)
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = json.loads(LocalFileSystem.path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise ValueError("simulation intent is missing or unreadable") from exc
         return SimulationIntent.from_record(record)
@@ -42,7 +43,7 @@ class IntentRepository:
         path = self.resolve(path)
         intent = SimulationIntent.prepare(**values)
         with self._guard(path):
-            if path.exists() or path.is_symlink():
+            if LocalFileSystem.path(path).exists() or LocalFileSystem.path(path).is_symlink():
                 raise ValueError(
                     "simulation intent already exists; refusing duplicate POST"
                 )
@@ -89,10 +90,10 @@ class IntentRepository:
                 "unknown Simulation outcome requires verified response evidence"
             )
         ref = Path(response_ref)
-        if ref.is_symlink() or ref.resolve().parent != path.parent:
+        if LocalFileSystem.path(ref).is_symlink() or LocalFileSystem.resolve(ref).parent != path.parent:
             raise ValueError("unknown Simulation response must be next to Intent")
         try:
-            response = json.loads(ref.read_text(encoding="utf-8"))
+            response = json.loads(LocalFileSystem.path(ref).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise ValueError(
                 "unknown Simulation response evidence is unreadable"

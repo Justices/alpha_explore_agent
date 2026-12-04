@@ -811,7 +811,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | 恢复 | RecoveryInspector 只读核验目标与回执；RecoveryJournalRepository 管理恢复记录；RecoveryCoordinator 在独立目标锁下调用固定 Regular/原生恢复服务；IterationRecovery 对账原迭代预算；TaskRecoveryService 仅用验证过的回执对账控制任务。ManualRecoveryDisposition 只记录人工处置。移除全部 Recovery Mixin 与包根转发，Saved Pilot 装配移到 Application。 |
 | 原工作区接续 | WorkspaceBinding 分开任务元数据、固定配置和证据位置；共享目录使用独立执行租约。明确恢复依据原始研究身份、Intent 和平台会话收编；绑定迁移保存前后摘要，拒绝跨研究和多 Task 冲突，不改写原准入请求、预登记、模型响应或平台回执。状态查询不执行迁移。 |
 | Knowledge / 证据 | KnowledgeComposition 只在 Application 装配；KnowledgeService 仅组合规则与限定证据读取，KnowledgeAdministration 管理笔记/补救/有效性。KnowledgePackRepository 是三种工作流知识包的唯一保存者，已有内容摘要冲突拒绝覆盖；ResearchHistoryReader 按 Region/目标或来源摘要限定历史反馈。EvaluationEvidenceReader 通过 EvaluationRepository 核对资格发布，不跨层访问 Pool 的底层存储。 |
-| Catalog | AccountRuntime 共享 CatalogSnapshotRepository；CatalogReader 只读既有账号/范围/七天内快照并保存引用，SimulationAdmission 核对该引用后验证表达式和设置。CatalogMaintenanceService 是唯一远程拉取/快照写入者，其容量租约阻止并发准入，并拒绝活动预留或未决平台占用。Workbench 与独立 CLI 使用同一研究读取契约；不因缓存缺失自动刷新。 |
+| Catalog | AccountRuntime 共享 CatalogSnapshotRepository；CatalogReader 只读既有账号/范围/七天内快照并保存引用，SimulationAdmission 核对该引用后验证表达式和设置。CatalogMaintenanceService 是唯一远程拉取/快照写入者，其容量租约阻止并发准入并拒绝活动预留；pull 刷新在未决平台占用时拒绝。显式 prepare 复用有效快照，在未决占用时仅允许创建不存在的路径，拒绝替换过期、损坏或其他账号的已有文件，不改动原回执、引用、占用和预算。Workbench 启动前检查所有请求组合的详情、字段和算子；携带已验证 scope proof、且需模型补设置的 Campaign 批次在该模型调用前复查字段、算子；无 proof 的独立批次保持先验证设置再读取 Dataset 的顺序。缺目录立即暂停 Campaign，显示具体范围和补齐操作。研究读取不因缓存缺失自动刷新。 |
 | 在途与退出 | InFlightRegistry 登记模型、Simulation、资格发布引用并核对各自 owner 的回执，不拥有容量。Agent 排空连接后再次检查研究证据，保存明确终态，再释放工作区租约。发布完成但资格仍缺证据时保持 Unresolved。 |
 
 原生记录 codec 只映射当前有效存储格式。此前 v1 Optimization branch 未直接保存 run_id、hypothesis、dataset_id：run 由唯一原始 Intent 核验，假设与 Dataset 从摘要相符的原 prereg/report 读取，冲突阻断。首次接续可登记 OptimizationRun，但不会凭空补造来源或改写原始证据。已收编的原生 run 绑定只在证明原 Intent 和新 research_id 属于同一研究后迁移；只有已核验原准入回执的部分写入可以补齐绑定。
@@ -854,3 +854,19 @@ Optimization 保存 `<run_id>_research_diagnosis.json`，年度来源证据独�
 **扰动计划边界。** 当前 Regular 来源默认最多建议一对 ±20% 的整数窗口扰动，记录未检验参数、来源摘要与固定设置。只识别 live signature 中明确的 d/window/lookback 参数，不替换幂次、rank 的 rate 或任意数字。计划的 reserved_simulations 为 0、execution_authorized 为 false，结果仍是 not_measured。额外回测及成对比较尚未自动执行，必须进入现有验证、预登记、预算与 SimulationCoordinator；本轮未把规划产物伪装成稳健性检验通过。Super 不生成 Regular 窗口计划。
 
 本轮实施验证仅使用临时目录和离线夹具，覆盖对象装配、三类诊断、错配隔离、年度缺失/异常/分页、长文本摘要、历史筛选、窗口语义和资格不变性。实际执行结果及基线已有失败记在 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。没有调用真实模型/BRAIN 回测、提交 Alpha、部署或合并。
+
+### 12.23 功能验收与闭环修复（2026-12-04）
+
+在 §12.22 后，用户进一步授权整体功能评估、端到端修复及 EUR / acquisition_model 的受限真实验收，累计最多 24 条表达式。实现仍由领域对象持有状态与规则，Application 组合根创建并注入依赖，工作流负责顺序和恢复；纯计算与文件格式转换保持为内部辅助。
+
+**任务级表达式预算。** `SimulationBudget` 拥有按任务身份保存的不可变上限、请求摘要及逐 Intent 计数。Regular CLI 与 Workbench 支持 `max_simulations`，请求、Campaign 身份和恢复上下文保留该值；未指定时沿用原预算语义。组合根向诊断、生产分组和 Dataset 优化分支注入同一预算对象，由 `SimulationCoordinator` 在可能发出 POST 前扣记。原生 Super 请求按一条计数，Regular 按显式 variants 数量计数；恢复同一 Intent 不重复扣记。停止前未开始的请求不消耗预算；已尝试提交后发生超时、失败或未知结果均不自动退款。已有提交证据却缺失账本时拒绝重建为零。恢复不能通过修改上限或换所有者绕过约束。
+
+预算不足以容纳下一完整分组时，该组保留 PREPARED / UNSUBMITTED，已发出的并行组继续收集；任务明确返回部分结果和预算耗尽原因。Dataset 优化标记 deferred。共享 Campaign 对子优化的所有权必须经已保存的 Dataset review 和 run 身份核验，不能仅按目录前缀扩大所有权。
+
+**真实领域链路的离线演练。** `RegularRehearsalModel` 与 `RegularRehearsalGateway` 只替换外部模型和平台边界，内部仍使用生产的提案契约、表达式校验、预登记、Intent、回执核验、资格判定、诊断蒸馏及 Dataset review。离线模型和平台输出标注合成来源，工作区永久保持 mock 属性。演练产生低绩效的已测失败，并验证其不能变为 Candidate。响应丢失场景必须停止在未知状态，交接事件与落盘证据共同核对；整体 mock 成功标志不能代替领域证据。
+
+**恢复和跨平台 I/O。** `LocalFileSystem` 负责操作系统文件路径适配，Windows 使用原生扩展路径进行读写、枚举和解析，持久引用保留逻辑路径。原子写入、写锁、提交锁、预算、提交占用标记、领域记录、模型证据、未决操作发现及 trace 摘要采用一致的 I/O 方式。停止标记在每次检查时适配，支持装配层重新绑定。长路径下仍核验所有权和 symlink，不将漏读文件解释为无预算、无提交或无未决操作。
+
+非有限平台参数转换为领域错误；Regular BatchContext 对缺失身份与 runner 元数据显式拒绝。编排准入读取 `IntentRepository` 的规范快照，保留派生 runner 元数据的严格匹配。模拟 POST 异常只记录固定的错误类型与 UNKNOWN，不记录远程错误正文或认证信息，不触发自动重发。
+
+**验收边界。** 实际运行、打包及独立审查结果见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。真实模型、实时目录与提案构造已经执行；首组 8 条 POST 未取得恢复 Location，真实链路尚未进入回执、绩效归因、相关性与 Candidate 审计。未知预算及账户占用继续保留；另外四个 Universe 组合尚未回测。离线通过不能代替真实平台验收，窗口扰动仍为 §12.22 所述的未执行计划。

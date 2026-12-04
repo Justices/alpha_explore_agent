@@ -1,5 +1,5 @@
 from alpha_research.workflows.regular.batch_context import BatchSpec
-from alpha_research.agents.decisions import DecisionIdentity
+from alpha_research.agents.decisions import DecisionIdentity, DecisionResult
 from alpha_research.agents.model_contracts import (
     ProviderRequest,
     ProviderResponse,
@@ -766,14 +766,19 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 "universe": "TOP3000",
                 "max_batches": 1,
             }
+            unknown = build_campaign_execution(agent, self.gateway).execute(**request)
+            self.assertEqual(unknown["status"], "unresolved")
+            self.assertEqual(len(actual_posts), 1)
+            # The unknown POST remains unresolved until an explicit re-entry.
+            # The interruption is injected during that read-only reconciliation.
             with self.assertRaises(KeyboardInterrupt):
                 build_campaign_execution(agent, self.gateway).execute(**request)
             pending = build_campaign_execution(agent, self.gateway).execute(**request)
             self.assertEqual(pending["status"], "unresolved")
-            self.assertEqual(pending["budget"]["reserved"]["batches"], 1)
-            self.assertEqual(pending["budget"]["used"]["batches"], 0)
+            self.assertEqual(pending["budget"]["reserved"]["batches"], 0)
+            self.assertEqual(pending["budget"]["used"]["batches"], 1)
             self.assertEqual(len(actual_posts), 1)
-            result = build_campaign_execution(agent, self.gateway).execute(**request)
+            result = pending
             self.assertEqual(
                 result["status"],
                 "unresolved",
@@ -1741,7 +1746,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1
         )
 
-    def test_completed_legacy_probes_resume_with_catalog_coverage_only(self):
+    def test_completed_probes_preserve_locked_plan_and_resume_without_reposting(self):
         self.gateway.catalog_incomplete = True
         self.gateway.single_ids = ["P1", "A1"]
         self.gateway.single_probe_counts = True
@@ -1800,11 +1805,17 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
         batch = agent.batches.find_unfinished()
         plan_path = batch / "probe_plan.json"
+        original_plan = plan_path.read_bytes()
         saved_plan = json.loads(plan_path.read_text(encoding="utf-8"))
         saved_plan["required_dimensions"]["signal_a"].extend(
             ["refresh_rate", "scale_units", "typical_level", "distribution"]
         )
         plan_path.write_text(json.dumps(saved_plan), encoding="utf-8")
+        with self.assertRaisesRegex(ResearchError, "locked diagnostic plan changed"):
+            agent.resume(batch, completed_probes_only=True)
+        self.assertEqual(sum(command == "simulate_batch" for command, _ in self.gateway.calls), 1)
+        # Restore the exact fixture evidence; production never rewrites a lock.
+        plan_path.write_bytes(original_plan)
         self.assertIsNone(agent.batches.find_unfinished(objective="another research"))
         raw_path = batch / "probe_1_raw.json"
         saved_raw = raw_path.read_bytes()
@@ -1821,6 +1832,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             if command == "simulate_batch"
         ]
         self.assertEqual(simulations, ["probe_1", "production"])
+        self.assertEqual(plan_path.read_bytes(), original_plan)
 
     def test_missing_universe_is_selected_from_live_options(self):
         self.config["scope"]["universe"] = None
@@ -2024,6 +2036,8 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
     def test_attribution_retries_only_the_unfinished_group(self):
         batch = Path(self.tmp.name)
         agent = build_regular_batch_runner(self.gateway, self.model, self.config, batch)
+        identity = DecisionIdentity.for_research("regular:" + "a" * 32, batch_dir=batch)
+        atomic_write_json(batch / "batch_context.json", {"research_id": identity.research_id})
         prereg = {"objective": "lending signal", "dataset_id": "risk60", "scope": {}}
         evidence = [{"alpha_id": f"A{i}"} for i in range(1, 9)]
         result = {"alpha_ids": [row["alpha_id"] for row in evidence]}
@@ -2032,8 +2046,8 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             "decide",
             side_effect=[
                 RuntimeError("AGY timed out"),
-                {"summary": "second group"},
-                {"summary": "first group"},
+                DecisionResult.create(identity, "second", {"summary": "second group"}),
+                DecisionResult.create(identity, "first", {"summary": "first group"}),
             ],
         ) as decide:
             agent.attribution.attribute_groups(batch, prereg, result, evidence)
@@ -2171,7 +2185,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             self.gateway, self.model, self.config, Path(self.tmp.name)
         )
         with patch(
-            "alpha_research.workflows.regular.batch_runner.write_progress"
+            "alpha_research.workflows.regular.diagnostic_policy.write_progress"
         ) as progress:
             result = agent.execute(
                 BatchSpec("diagnostic expression correction", dataset_id="risk60")
@@ -2555,19 +2569,19 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.model.decisions["construct_batch"]["variants"] = [
             {"expression": "rank(signal_b)", "reason": "independent control"}
         ]
-        original = agent.simulation.completion.qualification.retained_candidates.refresh_retained
+        original = agent.simulation.completion.batch_qualification.retained_candidates.refresh_retained
 
         def interrupted(*args, **kwargs):
             raise RuntimeError("reaudit interrupted")
 
-        agent.simulation.completion.qualification.retained_candidates.refresh_retained = interrupted
+        agent.simulation.completion.batch_qualification.retained_candidates.refresh_retained = interrupted
 
         with self.assertRaisesRegex(RuntimeError, "reaudit interrupted"):
             agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
 
         case = json.loads(Path(first["case_path"]).read_text(encoding="utf-8"))
         self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
-        agent.simulation.completion.qualification.retained_candidates.refresh_retained = original
+        agent.simulation.completion.batch_qualification.retained_candidates.refresh_retained = original
         recovered = agent.resume(agent.batches.find_unfinished())
         case = json.loads(Path(recovered["case_path"]).read_text(encoding="utf-8"))
         self.assertEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
@@ -2753,7 +2767,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(case["contenders"]["A1"]["status"], "PAIRWISE_CONFLICT")
         self.gateway.ra_by_alpha["A1"] = "FAIL"
 
-        agent.simulation.completion.qualification.retained_candidates.refresh_retained(
+        agent.simulation.completion.batch_qualification.retained_candidates.refresh_retained(
             case["contenders"], [], case["scope"], 0.7, Path(result["batch_dir"])
         )
 

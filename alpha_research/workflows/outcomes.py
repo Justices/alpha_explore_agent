@@ -28,6 +28,7 @@ def campaign_outcome(result):
         "scope_complete": Disposition.COMPLETED,
         "budget_complete": Disposition.COMPLETED,
         "partial": Disposition.PARTIAL,
+        "simulation_budget_exhausted": Disposition.PARTIAL,
         "user_stopped": Disposition.STOPPED,
         "unresolved": Disposition.UNRESOLVED,
     }.get(status, Disposition.UNRESOLVED)

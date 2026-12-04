@@ -1,6 +1,6 @@
 # 集中离线验收计划
 
-本文件列出架构迁移后的运行验收顺序。截至 2026-12-02，迁移阶段按当时要求只做静态核对。2026-12-04 用户授权补全诊断与优化后，已新增并执行对应的专项离线用例，结果单独记在文末；这不代表完整迁移验收、真实平台或跨系统验证已完成。
+本文件保留架构迁移后的验收顺序与各阶段实际结果。2026-12-02 的迁移阶段只做静态核对；2026-12-04 先完成诊断专项，随后用户授权整体功能评估、闭环修复及 EUR / acquisition_model、最多 24 条表达式的真实验收。各阶段证据和限制分开记录，最新状态见文末。
 
 ## 执行边界
 
@@ -56,3 +56,56 @@
 | `test_rejected_probe_expression_is_replanned_before_any_submission` | 预期的进度输出断言未通过。 |
 
 这些失败使“完整迁移回归通过”仍不能成立。窗口扰动目前只生成计划，未新增真实执行或宣称测得参数稳健性；Candidate/Preferred 门槛未调整。
+
+## 整体功能评估与端到端修复（2026-12-04）
+
+本阶段基线为 `e365982`，评估对象为其后的工作区改动，环境为 Windows / Python 3.12。用户授权真实范围固定为 EUR / acquisition_model，累计最多 24 条表达式；Alpha 提交不在授权范围内。上节的 6 项旧夹具失败已修复，本阶段全量回归不再排除它们。
+
+### 功能与目标的对应关系
+
+| 能力 | 当前实现与已验证行为 | 尚未覆盖的目标 |
+| --- | --- | --- |
+| 面向对象职责 | 组合根装配 Agent、Workflow、平台端口、诊断与 Repository；新增预算和 I/O 对象各自持有单一职责 | 不以类的数量或静态架构替代实际运行验收 |
+| 三类失败归因 | performance / correlation / robustness 可同时存在；保留 margin、2Y Sharpe、Fitness 等观测及未决证据 | 不能仅凭指标失败或复杂表达式证明过拟合 |
+| 日志蒸馏与模型反馈 | 每批结构化诊断与 Markdown、证据引用、输入大小限制；优化提案要求依据、预期、代价及否决条件 | 大小上限不等同于任何订阅额度保证 |
+| 反过拟合观测 | 年度指标、实测集中度和历史范围核对；缺失记录保持 unresolved | 窗口扰动只生成计划；成对执行、敏感度比较及 OOS 有效性尚未验证 |
+| Regular Campaign | 已验证字段分组、固定设置、局部失败隔离、资格判定、Dataset 归因和优化交接的离线流程 | 本次真实 POST 未收回回执，尚未验证真实后半程 |
+| Super / Optimization | 原生 selection/combo、来源身份锁定、分支验证、恢复及资格链路的离线验收 | 本次用户样例未授权实际 Super 或指定来源 Alpha 的独立真实研究 |
+| 预算与恢复 | `max_simulations` 从 Regular CLI / Workbench 进入任务账本，探针、生产和子优化共享计数；未知请求不退款、不重投 | 未知 POST 缺恢复标识时仍需可核验的平台证据 |
+| Runtime / Catalog | 真实模型连通及项目自身平台会话、实时 Dataset / field / operator 发现已执行 | 后续平台相关性、实际研究标签读回及 Candidate 未完成 |
+| 中文工作台与 CLI | 同一 Application 入口；已有 HTTP / 调度 / 停止 / 恢复用例，新增表达式上限输入 | 未进行人工浏览器交互体验或真实无人值守长时间验收 |
+| 安装与可移植性 | 隔离 wheel 构建、安装、CLI 与工作台帮助、包内规则及 HTML 资源检查 | macOS、Linux、容器部署未实际运行 |
+
+### 本阶段修复
+
+- 用 `RegularRehearsalModel` / `RegularRehearsalGateway` 替换外部边界，演练走真实领域对象和状态机，并逐项核对提案、校验、预登记、回执、资格、诊断和 Dataset review。
+- 引入 `SimulationBudget`，在 POST 前按表达式计数，恢复复用同一账本；超限时排空已发分组并明确返回部分结果，未发组保持可解释状态。
+- 修复编排 CLI 未输出结果、mock 工作区标记顺序、规范 Intent 的 runner 元数据匹配、BatchContext 缺失字段错误、非有限平台参数错误映射。
+- 修复 Windows 长路径的模型证据复制、原子写入、锁、预算、提交占用扫描、领域记录列表、模型调用索引、停止标记及重启未决操作扫描；保留逻辑路径引用与原所有权检查。
+- 更新架构迁移后的测试夹具和补丁目标，继续执行严格资格、来源、预登记和恢复契约，未降低 Candidate / Preferred 门槛。
+
+### 离线与安装验证
+
+验收证据根为 `%LOCALAPPDATA%\alpha_research_acceptance`。最终稳定源码回归执行 1,367 项，0 失败、0 错误、3 跳过，用时 806.0 秒；运行前后 Python / HTML 源码及测试文件摘要一致。3 项跳过均为 POSIX 权限或文件描述符固定行为，未在 Windows 上将其记为通过。10 项长路径回归包含在全量集合内，独立复核收口无残留 P1/P2。此前运行期间修改源码的 1,357 项回归不作为最终版本证明，也不与本次结果相加。
+
+| 验证 | 最终结果 | 根目录下的证据 |
+| --- | --- | --- |
+| 全量离线回归 | 1,367 项；0 失败、0 错误、3 POSIX 跳过；源码无漂移 | `20261204_stable_suite_01a23ea9/summary.json`、`unittest.log`、`source_hashes.json` |
+| 独立 CLI 离线矩阵 | 5/5 场景符合预期，交接事件及领域证据核对通过 | `20261204_stable_matrix_01a23ea9/acceptance_matrix.json` |
+| 最终安装包 | wheel 构建、安装、CLI help/status、工作台 help 及 3 项包资源全部通过；源码无漂移 | `20261204_package_final_01a23ea9/summary.json`、`build.log`、`source_hashes.json` |
+
+安装验收在独立临时目录构建 wheel，以 `--no-deps --target` 安装并复用主机已有运行依赖；它验证包内容和入口，尚未验证全新虚拟环境的依赖安装。文档链接检查及最终差异格式检查通过。没有通过更新系统长路径注册表设置来规避代码问题。
+
+离线矩阵包含 Regular 单 Dataset、Regular 多 Dataset、原生 Super、Super 来源 Optimization 及 Regular 响应丢失五个场景。响应丢失用例的预期是保留未知并阻断后续执行，不是模拟成功。所有离线场景使用隔离工作区及合成外部响应，不调用真实模型或 BRAIN Simulation。
+
+### 真实受限样例
+
+- 使用实时目录核实 EUR / D1 / acquisition_model，发现 15 个 VECTOR 字段及 5 个有效 Universe：TOP1200、TOP2500、TOP400、TOP800、TOPCS1600。当前只尝试 TOP1200，其余四个组合保留未检查状态。
+- 实际模型为配置选定的 DeepSeek，完成范围选择、探针规划和字段表达式构造；裸 VECTOR 输出被本地规则拒绝后，模型修正提案。实际模型调用成功不代表平台回测成功。
+- 第一轮执行在目录读取处失败，没有模型调用或回测扣记。第二轮任务 `86245da827014ff7aaaebfdd3f1ebe45`、Campaign `a17cecb5fb0e2f5fa2234475b554c116` 进入首组 8 条表达式 POST，传输返回异常且未取得恢复 Location，Intent 保持 `OUTCOME_UNKNOWN`，运行返回未决。
+- 累计预算为 8/24，剩余账面额度 16；没有已核验的完成回执、Candidate 或 Alpha 提交。保留提交占用及原始证据，没有重发首组或创建替代任务消耗剩余预算。
+- 只读核对 `/users/self/alphas`：请求时间窗口内 32 条 IS Alpha 已完整分页检查，未发现这 8 个表达式。这个负结果不能证明原 POST 未提交，因此不清除未知状态或返还预算。
+- 真实证据位于 `%LOCALAPPDATA%\nastu_quant\acceptance\20261204_EUR_acquisition_model`，包括两次启动结果、运行日志、`attempt2/readonly_reconciliation_recent.json` 和 `attempt2/recovery_readiness.json`。项目只读恢复检查确认 Intent 未改写、仍为 `OUTCOME_UNKNOWN`，一条平台占用缺少恢复地址，当前不能自动恢复；Intent、模型证据和预算保留在任务原工作区。后续应取得可核验的原请求回执或恢复标识，再走项目恢复入口。
+- 用户随后确认没有回执，并要求启动工作台。工作台已在 `http://127.0.0.1:8765/` 启动并打开，页面与配置凭证接口均返回 HTTP 200。2026-12-04 12:46 再经工作台现有共享 Runtime 的只读模式查询最近 100 条 IS Alpha，验证时间倒序且已覆盖原请求时间窗口，仍无匹配；原 Intent 摘要不变，response_ref / receipt_ref 均为空，预算仍为 8/24。证据为 `attempt2/readonly_reconciliation_shared_runtime.json`。真实验收的恢复条件仍不足，工作台服务继续保留。
+
+当前结论：工程闭环具备可核验的离线运行证据；真实端到端验收仍未完成。未执行 Alpha 提交、部署、合并或 Git commit。

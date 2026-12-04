@@ -12,8 +12,11 @@ from alpha_research.state.store import (
 )
 from alpha_research.progress import write_progress
 from alpha_research.integrations.model.errors import ModelError
+from alpha_research.integrations.brain.gateway import GatewayError
+from alpha_research.integrations.brain.common import ManualCatalogRequired
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.campaign.contracts import (
     _now,
     _key,
@@ -313,6 +316,8 @@ class CampaignRunner:
                 batch_dir = (
                     result.get("batch_dir") if isinstance(result, dict) else None
                 )
+                if isinstance(result, dict) and result.get("budget_exhausted") and not result.get("alpha_ids"):
+                    raise SimulationBudgetExceeded("no remaining allowance for the next expression group")
                 if (
                     isinstance(result, dict)
                     and result.get("field_research_status") == "user_stopped"
@@ -350,6 +355,11 @@ class CampaignRunner:
                     receipt["field_research_status"] = result["field_research_status"]
                 if result.get("attribution_status"):
                     receipt["attribution_status"] = result["attribution_status"]
+            except SimulationBudgetExceeded:
+                self.campaign.fail("simulation_budget_exhausted", self.batches.active_batch_path)
+                state["status"] = "simulation_budget_exhausted"
+                self.repository.save(state, path)
+                break
             except KeyboardInterrupt:
                 # The active reservation already owns this batch. Preserve it
                 # across interruption so resume must reconcile the same plan.
@@ -389,7 +399,16 @@ class CampaignRunner:
                         raise
                     break
                 if not (execution_context.controlled and attempt_limit == 1):
-                    self.campaign.fail(str(exc), batch_ref)
+                    catalog_missing = isinstance(exc, ManualCatalogRequired) or (
+                        isinstance(exc, GatewayError)
+                        and exc.code == "CATALOG_MANUAL_PULL_REQUIRED"
+                    )
+                    failure_reason = (
+                        f"{region}/D{item['delay']}/{item['universe']} · {item['dataset_id']} · "
+                        "本地研究目录缺失或过期，请在工作台手动拉取详情、字段及算子"
+                        if catalog_missing else str(exc)
+                    )
+                    self.campaign.fail(failure_reason, batch_ref)
                     resume_batch = None
                     self.repository.save(state, path)
                     self.sync_iteration_ledger()
@@ -404,11 +423,18 @@ class CampaignRunner:
                         },
                     )
                     detail = (
-                        f" · {str(exc)[:250]}" if isinstance(exc, ResearchError) else ""
+                        f" · {failure_reason[:250]}"
+                        if catalog_missing or isinstance(exc, ResearchError) else ""
                     )
                     write_progress(
                         f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}{detail}"
                     )
+                    if catalog_missing:
+                        state["status"] = "unresolved"
+                        state["error"] = failure_reason
+                        self.repository.save(state, path)
+                        write_progress("研究目录未就绪，Campaign 已暂停；补齐目录后再继续")
+                        break
                     # Model failures are not evidence that the next Dataset is bad.
                     # Pause rather than consuming the entire remaining Campaign;
                     # the attempted batch remains charged and its evidence intact.
@@ -459,6 +485,10 @@ class CampaignRunner:
                     "budget_used": state["budget"]["used"]["batches"],
                 },
             )
+            if result.get("budget_exhausted"):
+                state["status"] = "simulation_budget_exhausted"
+                self.repository.save(state, path)
+                break
         else:
             review_ready = self.finish_ready_datasets()
             if review_ready is False:

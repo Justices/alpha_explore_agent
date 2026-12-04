@@ -1,5 +1,6 @@
 """Evidence paths bound to an immutable platform case."""
 
+from alpha_research.state.filesystem import LocalFileSystem
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -46,7 +47,7 @@ class CaseWorkspace:
 
     def require_case(self):
         root = self.run_root
-        root.mkdir(parents=True, exist_ok=True)
+        LocalFileSystem.path(root).mkdir(parents=True, exist_ok=True)
         return root
 
     def batch_paths(self, batch_id, label, case_key=None, run_id=None):

@@ -71,7 +71,10 @@ class BrainTaskRuntime:
                 self._idle.notify_all()
 
     def _dispatch(self, command, params):
-        params = json.loads(json.dumps(params, ensure_ascii=False, allow_nan=False))
+        try:
+            params = json.loads(json.dumps(params, ensure_ascii=False, allow_nan=False))
+        except (TypeError, ValueError) as exc:
+            raise PlatformError("platform parameters must be finite JSON") from exc
         services = self.case(CaseBinding.from_params(params))
         # Transport identity belongs to the binding, not the domain payload.
         payload = {

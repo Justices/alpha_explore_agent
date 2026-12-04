@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from alpha_research.integrations.model.errors import ModelError
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 _CALL_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -22,17 +23,14 @@ def check_trusted_path(path, *, label):
     """Reject symlinks in the final file or any parent, even when absent."""
     path = Path(path)
     if path.is_absolute():
+        if os.name == "nt":
+            native = LocalFileSystem.path(path)
+            if native.resolve() == native:
+                return path
+            raise ModelError(f"model {label} escapes trusted evidence path")
         resolved = path.resolve()
         if resolved == path:
             return path
-        if os.name == "nt" and not path.drive.startswith(("\\\\?\\", "\\\\.\\")):
-            # Windows can retain the extended prefix while another writer
-            # creates the leaf. Accept only an exact alias of the same path.
-            name = str(path)
-            extended = ("\\\\?\\UNC\\" + name[2:] if name.startswith("\\\\")
-                        else "\\\\?\\" + name)
-            if resolved == Path(extended):
-                return path
     raise ModelError(f"model {label} escapes trusted evidence path")
 
 
@@ -42,7 +40,7 @@ def _check_manifest_leaf(reference, expected, *, label):
         raise ModelError(f"model {label} is not the trusted evidence path")
     # Leaf symlinks are rejected even when this evidence is not opened,
     # e.g. an unrelated response in a shared batch manifest.
-    if expected.is_symlink():
+    if LocalFileSystem.path(expected).is_symlink():
         raise ModelError(f"model {label} is not the trusted evidence path")
     return expected
 
@@ -74,7 +72,7 @@ def trusted_replay_paths(batch_dir, calls_root, row):
         _check_manifest_leaf(row.get(key), expected, label=key)
     # The global context path is authoritative, reconstructed from call ID.
     context = calls / f"{call_id}.context.json"
-    if context.is_symlink():
+    if LocalFileSystem.path(context).is_symlink():
         raise ModelError("model global_context_ref is not the trusted evidence path")
     paths["global_context_ref"] = context
     return paths
@@ -144,11 +142,12 @@ def open_trusted_evidence(path, *, label="evidence"):
         # Detect reparse points swapped into any path component immediately
         # before or after opening. This is *not* equivalent to POSIX openat.
         check_trusted_path(path, label=label)
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        native = LocalFileSystem.path(path)
+        fd = os.open(native, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
             opened = os.fstat(fd)
             check_trusted_path(path, label=label)
-            linked = os.stat(path, follow_symlinks=False)
+            linked = os.stat(native, follow_symlinks=False)
             if (not stat.S_ISREG(opened.st_mode)
                     or (opened.st_dev, opened.st_ino)
                        != (linked.st_dev, linked.st_ino)):

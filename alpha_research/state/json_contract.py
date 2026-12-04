@@ -6,6 +6,7 @@ choose their domain-specific error type; this helper performs no mutations.
 """
 import json
 from pathlib import Path
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 def _no_duplicate_fields(pairs):
@@ -22,7 +23,7 @@ def _forbid_nonfinite(_value):
 
 
 def read_strict_object(path, label, *, error_type=ValueError):
-    location = Path(path)
+    location = LocalFileSystem.path(path)
     if location.is_symlink() or location.parent.is_symlink():
         raise error_type(f"{label} has an untrusted symlink path")
     try:

@@ -55,6 +55,7 @@ def command_and_args(workflow, request):
         category=request.get("category"),
         dataset=request.get("dataset_ids"),
         max_batches=max_batches,
+        max_simulations=request.get("max_simulations"),
         max_iterations=max_iterations,
         ppa=bool(request.get("ppa_profile", request.get("ppa", False))),
     )

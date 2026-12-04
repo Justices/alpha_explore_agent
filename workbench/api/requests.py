@@ -16,6 +16,7 @@ def campaign_arguments(data):
             "ppa",
             "max_batches",
             "simulation_slots",
+            "max_simulations",
         }
     ):
         raise ValueError("需要 Region 和研究目标")
@@ -35,6 +36,10 @@ def campaign_arguments(data):
         or not 1 <= data["simulation_slots"] <= 8
     ):
         raise ValueError("回测槽位必须是 1 到 8 的整数")
+    if "max_simulations" in data and (
+        type(data["max_simulations"]) is not int or data["max_simulations"] < 1
+    ):
+        raise ValueError("表达式回测总额必须是正整数")
     if "delay" in data and (type(data["delay"]) is not int or data["delay"] != 1):
         raise ValueError("Regular 研究仅支持 Delay 1")
     datasets = data.get("dataset_ids", [])
@@ -57,6 +62,7 @@ def campaign_arguments(data):
         "delay",
         "universe",
         "simulation_slots",
+        "max_simulations",
     ):
         if key in data:
             value = (

@@ -57,6 +57,8 @@ class OptimizationRunRunner:
     ):
         if not isinstance(objective, str) or not objective.strip():
             raise OptimizationError("optimization objective is required")
+        if preparation_handoff is None:
+            self.simulation.check_budget()
         run_id = run_id or uuid4().hex
         research_id = research_id or f"optimization:{run_id}"
         context = execution_context or ExecutionContext()
@@ -235,6 +237,7 @@ class OptimizationRunRunner:
             branch_id=branch.branch_id,
         )
         context.bind_recovery_target("simulation_intent", intent_path)
+        self.simulation.reserve_budget(intent_path)
         branch = self.runs.save_branch_outcome(
             branch.with_execution(branch.execution.begin_submission())
         )

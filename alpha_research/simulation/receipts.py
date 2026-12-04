@@ -1,5 +1,6 @@
 """Immutable simulation receipts and local evidence verification."""
 
+from alpha_research.state.filesystem import LocalFileSystem
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib
@@ -62,7 +63,7 @@ class SimulationReceiptStore:
             raise SimulationReadbackError(
                 "response is outside the simulation evidence directory"
             )
-        result = json.loads(response_path.read_text(encoding="utf-8"))
+        result = json.loads(LocalFileSystem.path(response_path).read_text(encoding="utf-8"))
         raw = json.dumps(
             result, ensure_ascii=False, sort_keys=True, default=str, allow_nan=False
         )
@@ -83,7 +84,7 @@ class SimulationReceiptStore:
             raise SimulationReadbackError(
                 "receipt is outside the simulation evidence directory"
             )
-        receipt = json.loads(ref.read_text(encoding="utf-8"))
+        receipt = json.loads(LocalFileSystem.path(ref).read_text(encoding="utf-8"))
         rows = [receipt] if expected_count == 1 else receipt
         if (
             not isinstance(rows, list)

@@ -9,6 +9,7 @@ ACTIVE = (
     "AGENTS.md",
     "design/CURRENT_DESIGN.md",
     "design/RESEARCH_SCOPE.md",
+    "design/OFFLINE_VALIDATION.md",
 )
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 

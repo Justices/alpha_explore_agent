@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from alpha_research.simulation.coordinator import SimulationStopped
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.simulation.receipts import SimulationReadbackError
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
@@ -215,6 +216,10 @@ class RegularSimulationService:
                 "production",
                 deferred=deferred,
             )
+        except SimulationBudgetExceeded:
+            emit_execution_event(execution_context, "regular.simulation_budget_exhausted",
+                                 batch_ref=str(batch_dir), submitted=False)
+            raise
         except Exception as exc:
             emit_execution_event(
                 execution_context,

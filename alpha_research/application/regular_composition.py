@@ -63,6 +63,7 @@ def build_regular_batch_runner(
     simulation_slots=None,
     in_flight=None,
     origin=None,
+    simulation_budget=None,
 ):
     runs_root = Path(runs_root)
     state_root = runs_root.resolve().parent / "state"
@@ -153,7 +154,8 @@ def build_regular_batch_runner(
     )
     simulation = RegularSimulationService(
         coordinator=SimulationCoordinator(
-            gateway=gateway, intents=intents, stop_token=stop_flag, in_flight=in_flight
+            gateway=gateway, intents=intents, stop_token=stop_flag,
+            in_flight=in_flight, budget=simulation_budget,
         ),
         cache=simulation_cache,
         completion=completion,
@@ -217,6 +219,7 @@ def build_regular_batch_runner(
             runs_root.resolve().parent,
             stop_flag=stop_flag,
             in_flight=in_flight,
+            simulation_budget=simulation_budget,
         ).execute,
         recover_optimization=build_workflow_recovery(
             gateway, runs_root.resolve().parent, config=config, in_flight=in_flight

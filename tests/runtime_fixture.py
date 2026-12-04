@@ -89,15 +89,19 @@ def admitted_cli_runtime():
         finally:
             account.close()
 
+    def ready(config, registry_path, *, lead, executor):
+        from alpha_research.application.model_setup import prepare_registered_model_runtime
+        from alpha_research.state.fingerprint import fingerprint_json
+        configured = prepare_registered_model_runtime(config,
+            {"research_lead": lead, "research_executor": executor}, registry_path)
+        return {"status": "READY_LOCAL", "roles": {},
+                "profile_sha256": fingerprint_json(configured["model"])}
+
     with (
         patch("alpha_research.application.runtime_host.running_service", service),
         patch(
             "alpha_research.application.task_configuration.inspect_live_model_roles",
-            return_value={
-                "status": "READY_LOCAL",
-                "profile_sha256": "fixture-profile",
-                "roles": {},
-            },
+            side_effect=ready,
         ),
     ):
         yield

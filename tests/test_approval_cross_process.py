@@ -27,7 +27,7 @@ _CHILD = r"""
 import json, os, sys, time
 from pathlib import Path
 from datetime import datetime
-from alpha_research.orchestration import approval_review as mod
+from alpha_research.orchestration.authorization import review as mod
 from alpha_research.orchestration.control.service import ControlTaskService
 
 root, payload_path, ready, start, output, mode = sys.argv[1:]

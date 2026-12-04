@@ -698,7 +698,7 @@ class TestIndependentRuntime(unittest.TestCase):
             ("GET", "/alphas/A_SUPER"): Response(alpha),
         }
         with (
-            patch.object(self.runtime.services.catalog, "validate_super"),
+            patch.object(self.runtime.services.submission.admission, "validate_super"),
             patch.object(self.runtime.account.history, "cache") as cache,
             patch.object(
                 self.runtime.account.transport,
@@ -1090,6 +1090,10 @@ class TestIndependentRuntime(unittest.TestCase):
         self.client.post_error = TimeoutError("response lost")
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.regular(self._request())
+        progress_path = next(self.runtime.services.workspace.run_root.glob("batches/*.progress.json"))
+        progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        self.assertEqual(progress["last_failure"], {
+            "operation": "POST_SIMULATIONS", "kind": "TimeoutError", "outcome": "UNKNOWN"})
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.regular(self._request())
         with self.assertRaises(PlatformError):
@@ -1106,7 +1110,8 @@ class TestIndependentRuntime(unittest.TestCase):
         )
         self.client.post_error = None
         self.runtime.bind_case("other_case", "other_run")
-        self._admit()
+        self.runtime.dispatch("get_datafields", {**self.scope, "dataset_id": "analyst69"})
+        self.runtime.dispatch("get_operators", self.scope)
         request = self._request()
         with self.assertRaisesRegex(
             PlatformError, "identical simulation request is pending"

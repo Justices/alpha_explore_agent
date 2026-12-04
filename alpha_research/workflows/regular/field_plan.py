@@ -22,6 +22,8 @@ from alpha_research.workflows.regular.field_catalog import _field_summaries
 
 
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.simulation.budget import SimulationBudgetExceeded
+from alpha_research.state.store import atomic_write_json
 
 
 class FieldPlanService:
@@ -59,6 +61,7 @@ class FieldPlanService:
         pipeline = self.pipelines.create(
             batch_dir, context, execution_context=execution_context
         )
+        budget_exhausted = False
         try:
             for start in range(0, len(core_fields), 8):
                 targets = core_fields[start : start + 8]
@@ -276,10 +279,15 @@ class FieldPlanService:
                 failures=failures,
                 final=True,
             )
+        except SimulationBudgetExceeded:
+            budget_exhausted = True
         finally:
             # Hold execution ownership until submitted work is drained. A
             # failed model round cannot start another queued group here.
-            pipeline.dispatcher.drain()
+            try:
+                pipeline.dispatcher.drain()
+            except SimulationBudgetExceeded:
+                budget_exhausted = True
         emit_execution_event(
             execution_context,
             "regular.field_plan_persisted",
@@ -294,12 +302,16 @@ class FieldPlanService:
                 (batch_dir / "field_research_plan.json").read_bytes()
             ).hexdigest(),
         )
-        return self.execute(
+        result = self.execute(
             batch_dir,
             context,
             execution_context=execution_context,
-            resume_published=not pipeline.dispatcher.deferred,
+            resume_published=not budget_exhausted and not pipeline.dispatcher.deferred,
         )
+        if budget_exhausted:
+            result.update(budget_exhausted=True, field_research_status="partial")
+            atomic_write_json(batch_dir / "results.json", result)
+        return result
 
     def execute(
         self, batch_dir, context, *, execution_context=None, resume_published=False

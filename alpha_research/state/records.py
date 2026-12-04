@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
+from alpha_research.state.filesystem import LocalFileSystem
 
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.json_contract import read_strict_object
@@ -287,7 +288,7 @@ class ResearchRecordStore:
     """Persist validated domain records with fixed identity and source lineage."""
 
     def __init__(self, state_root: Path):
-        self.root = Path(state_root).resolve() / "state" / "research_v1_1"
+        self.root = LocalFileSystem.resolve(state_root) / "state" / "research_v1_1"
 
     def path_for(self, kind: str, record_id: str) -> Path:
         if kind not in SCHEMA_VERSIONS:
@@ -295,7 +296,7 @@ class ResearchRecordStore:
         _id(record_id, "record_id")
         path = self.root / kind / f"{record_id}.json"
         if any(
-            item.is_symlink()
+            LocalFileSystem.path(item).is_symlink()
             for item in (path, path.parent, self.root, self.root.parent)
         ):
             raise ValueError("research record path is symlinked")
@@ -303,7 +304,7 @@ class ResearchRecordStore:
 
     def get(self, kind: str, record_id: str) -> dict:
         path = self.path_for(kind, record_id)
-        if not path.exists():
+        if not LocalFileSystem.path(path).exists():
             raise FileNotFoundError(path)
         record = read_strict_object(path, "research record")
         validate_record(kind, record)
@@ -316,9 +317,9 @@ class ResearchRecordStore:
         if kind not in SCHEMA_VERSIONS:
             raise ValueError(f"unknown research record kind: {kind}")
         folder = self.root / kind
-        if not folder.exists():
+        if not LocalFileSystem.path(folder).exists():
             return []
-        return [self.get(kind, path.stem) for path in sorted(folder.glob("*.json"))]
+        return [self.get(kind, path.stem) for path in sorted(LocalFileSystem.glob(folder, "*.json"))]
 
     def put(self, kind: str, record: dict, *, expected_updated_at=None) -> Path:
         """Create, or replace with an explicit last-read timestamp.
@@ -338,7 +339,7 @@ class ResearchRecordStore:
 
         state_root = self.root.parent.parent
         marker = marker_path(state_root)
-        if marker.exists() or marker.is_symlink():
+        if LocalFileSystem.path(marker).exists() or LocalFileSystem.path(marker).is_symlink():
             if not is_mock_workspace(state_root):
                 raise ValueError("invalid offline mock workspace marker")
             if record.get("evidence_origin") != "OFFLINE_DOMAIN_MOCK":

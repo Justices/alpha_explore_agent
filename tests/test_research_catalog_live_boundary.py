@@ -58,7 +58,7 @@ class ResearchCatalogWireTests(unittest.TestCase):
                       patch.object(d.sys, "stdout", output),
                       patch.object(d, "build_platform_query",
                                    side_effect=AssertionError("live runtime forbidden")),
-                      patch.object(d, "BrainHttpClient",
+                      patch("alpha_research.application.platform_query.BrainHttpClient",
                                    side_effect=AssertionError("credentials forbidden"))):
                     code = d.main()
                 self.assertEqual(code, 2)

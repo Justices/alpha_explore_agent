@@ -100,8 +100,9 @@ class PreflightTests(unittest.TestCase):
                 with patch.object(entry, "Gateway") as gateway, patch.object(
                     entry, "build_model_runtime",
                     side_effect=AssertionError("model should not be created")
-                ), patch.object(
-                    entry, "dispatch_research", return_value={"status": "planned"}
+                ), patch(
+                    "alpha_research.application.planning.ResearchPlanner.plan",
+                    return_value={"status": "planned"}
                 ) as dispatch, redirect_stdout(StringIO()):
                     code = entry.main([
                         *self.arguments, "--registry", str(self.root / "missing.json"),
@@ -110,7 +111,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 gateway.return_value.start.assert_called_once()
                 dispatch.assert_called_once()
-                self.assertIsNone(dispatch.call_args.args[-1])
+                self.assertEqual(dispatch.call_args.args[0], arguments[0])
 
     def test_combined_preflight_checks_config_models_and_brain_file_offline(self):
         config = {

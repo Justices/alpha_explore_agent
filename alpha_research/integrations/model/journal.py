@@ -13,6 +13,7 @@ from uuid import uuid4
 import hashlib
 from contextlib import contextmanager
 from pathlib import Path
+from alpha_research.state.filesystem import LocalFileSystem
 
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.evidence import check_trusted_path
@@ -30,7 +31,7 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 
 class ModelCallJournal:
     def __init__(self, state_root):
-        self.logs_root = Path(state_root).resolve() / "logs"
+        self.logs_root = LocalFileSystem.resolve(state_root) / "logs"
         self.log_path = self.logs_root / "model_log.jsonl"
         self.calls_root = self.logs_root / "model_calls"
 
@@ -60,7 +61,7 @@ class ModelCallJournal:
             }
         result = []
         paths = (
-            sorted(self.calls_root.glob("*.record.json"))
+            sorted(LocalFileSystem.glob(self.calls_root, "*.record.json"))
             if members is None
             else [self.call_paths(call_id)[2] for call_id in sorted(members)]
         )
@@ -120,7 +121,7 @@ class ModelCallJournal:
     def persist_intent(self, record, context, *, batch_dir, session_id):
         """Write the call intent and batch references before the provider runs."""
         check_trusted_path(self.calls_root, label="global calls directory")
-        self.calls_root.mkdir(parents=True, exist_ok=True)
+        LocalFileSystem.path(self.calls_root).mkdir(parents=True, exist_ok=True)
         context_path, response_path, record_path = self.call_paths(record["call_id"])
         for path in (context_path, response_path, record_path):
             check_trusted_path(path, label="global model evidence")
@@ -204,7 +205,7 @@ class ModelCallJournal:
                     source, label="global model evidence"
                 ) as src:
                     if directory_fd is None:
-                        target = temporary.open("xb")
+                        target = LocalFileSystem.path(temporary).open("xb")
                     else:
                         fd = os.open(
                             temporary.name,
@@ -220,7 +221,7 @@ class ModelCallJournal:
                         target.flush()
                         os.fsync(target.fileno())
                 if directory_fd is None:
-                    os.replace(temporary, destination)
+                    os.replace(LocalFileSystem.path(temporary), LocalFileSystem.path(destination))
                 else:
                     os.replace(
                         temporary.name,
@@ -230,7 +231,7 @@ class ModelCallJournal:
                     )
             finally:
                 if directory_fd is None:
-                    temporary.unlink(missing_ok=True)
+                    LocalFileSystem.path(temporary).unlink(missing_ok=True)
                 else:
                     try:
                         os.unlink(temporary.name, dir_fd=directory_fd)
@@ -244,7 +245,7 @@ class ModelCallJournal:
         append-only events have bounded work per model call and preserve both
         the in-flight and terminal transitions for forensics.
         """
-        self.logs_root.mkdir(parents=True, exist_ok=True)
+        LocalFileSystem.path(self.logs_root).mkdir(parents=True, exist_ok=True)
         line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
         # Different studies can reach this short append-only critical
         # section concurrently. Wait *only* for this local audit file lock;
@@ -253,7 +254,7 @@ class ModelCallJournal:
         while True:
             try:
                 with SingleWriterLock(self.logs_root / "model_log.lock"):
-                    with self.log_path.open(
+                    with LocalFileSystem.path(self.log_path).open(
                         "a", encoding="utf-8", newline="\n"
                     ) as handle:
                         handle.write(line)
@@ -275,7 +276,7 @@ class ModelCallJournal:
         target = check_trusted_path(
             index_path(self.logs_root, session_id), label="session index"
         )
-        target.parent.mkdir(parents=True, exist_ok=True)
+        LocalFileSystem.path(target.parent).mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + 2.0
         while True:
             guard = SingleWriterLock(target.with_suffix(".lock"))
@@ -333,7 +334,7 @@ class ModelCallJournal:
     ):
         """Rebinding completed calls is idempotent; never re-copy unchanged rows."""
         target = batch_dir / "model_calls"
-        target.mkdir(parents=True, exist_ok=True)
+        LocalFileSystem.path(target).mkdir(parents=True, exist_ok=True)
         manifest_path = check_trusted_path(
             batch_dir / "model_call_manifest.json", label="batch manifest"
         )
@@ -361,7 +362,7 @@ class ModelCallJournal:
         for row in rows:
             trusted_replay_paths(batch_dir, self.calls_root, row)
         entries = {row["call_id"]: row for row in rows}
-        changed = not manifest_path.exists()
+        changed = not LocalFileSystem.path(manifest_path).exists()
         for record, context_path, response_path, record_path in calls:
             # Copy only artifacts generated under this state root.
             canonical_sources = self.call_paths(record["call_id"])
@@ -396,16 +397,16 @@ class ModelCallJournal:
             old = entries.get(record["call_id"])
             valid_copy = (
                 old == entry
-                and copied_context.is_file()
-                and copied_record.is_file()
-                and (not response_path.exists() or copied_response.is_file())
+                and LocalFileSystem.path(copied_context).is_file()
+                and LocalFileSystem.path(copied_record).is_file()
+                and (not LocalFileSystem.path(response_path).exists() or LocalFileSystem.path(copied_response).is_file())
             )
             if valid_copy:
                 continue
-            if not copied_context.exists():
+            if not LocalFileSystem.path(copied_context).exists():
                 self._copy_batch_evidence(context_path, copied_context)
             self._copy_batch_evidence(record_path, copied_record)
-            if response_path.exists():
+            if LocalFileSystem.path(response_path).exists():
                 self._copy_batch_evidence(response_path, copied_response)
             entries[record["call_id"]] = entry
             changed = True

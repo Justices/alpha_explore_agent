@@ -1,7 +1,7 @@
 """End-to-end regression for the existing Regular multi-Dataset Campaign path.
 
 This exercises ControlTaskService -> MockWorkflowAdapter -> real dispatch ->
-real Campaign scheduler, with only the individual batch boundary scripted.
+real Campaign scheduler and domain services, with external transports scripted.
 No live Provider, BRAIN session, Simulation POST or Alpha submission is used.
 """
 import tempfile
@@ -49,7 +49,7 @@ class RegularMultiDatasetOrchestrationTests(unittest.TestCase):
                 {row["dataset_id"] for row in execution["completed"]},
                 {"dataset_alpha", "dataset_beta"},
             )
-            self.assertEqual(agent.calls, 2)
+            self.assertEqual(gateway.calls.count("simulate_batch"), 2)
             trace = inspect_execution_trace(root, task["task_id"])
             self.assertEqual(trace["status"], "TRACE_VERIFIED")
             event_types = [event["event_type"] for event in trace["events"]]
@@ -76,7 +76,7 @@ class RegularMultiDatasetOrchestrationTests(unittest.TestCase):
             self.assertIsNotNone(completed["research_identity"])
             self.assertIsNotNone(completed["recovery_target"])
             self.assertFalse(any(command in gateway.calls for command in (
-                "simulate_batch", "simulate_super", "submit_alpha",
+                "simulate_super", "submit_alpha",
             )))
 
             trace = inspect_execution_trace(root, task["task_id"])

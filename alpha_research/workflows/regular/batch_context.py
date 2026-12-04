@@ -207,9 +207,15 @@ class BatchContext:
     def from_record(cls, batch_dir, record, *, input_record=None):
         if not isinstance(record, dict):
             raise ResearchError("batch context is unreadable")
+        if any(not isinstance(record.get(key), str) or not record[key]
+               for key in ("platform_case_key", "platform_run_id")):
+            raise ResearchError("batch context runner reference is missing")
         inputs = record if "fields" in record else input_record
         if not isinstance(inputs, dict):
             raise ResearchError("batch input evidence is unavailable")
+        if (not {"objective", "research_id", "dataset_id", "research_type", "scope", "started_at"} <= record.keys()
+                or not {"dataset_selection", "fields", "operators", "operator_catalog"} <= inputs.keys()):
+            raise ResearchError("batch input evidence is incomplete")
         return cls(
             batch_dir=Path(batch_dir),
             objective=record["objective"],

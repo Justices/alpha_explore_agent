@@ -12,6 +12,7 @@ from alpha_research.integrations.model.prompts import FIELD_EVIDENCE_KEYS
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 
 
 class DiagnosticService:
@@ -107,6 +108,10 @@ class DiagnosticService:
                         batch_dir,
                         label,
                     )
+                except SimulationBudgetExceeded:
+                    emit_execution_event(execution_context, "regular.simulation_budget_exhausted",
+                                         batch_ref=str(batch_dir), submitted=False)
+                    raise
                 except Exception as exc:
                     emit_execution_event(
                         execution_context,

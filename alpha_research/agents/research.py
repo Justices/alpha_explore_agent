@@ -1,16 +1,21 @@
 """One admitted Agent owns one session, workflow and durable operation index."""
 
 from alpha_research.domain.outcomes import WorkflowOutcome, Disposition
+from alpha_research.simulation.budget import SimulationBudgetExceeded
+from dataclasses import replace
+import json
 
 
 class ResearchAgent:
-    def __init__(self, *, session, workflow, sessions, in_flight, stop_token, drain):
+    def __init__(self, *, session, workflow, sessions, in_flight, stop_token, drain,
+                 simulation_budget=None):
         self.session = session
         self.workflow = workflow
         self.sessions = sessions
         self.in_flight = in_flight
         self.stop_token = stop_token
         self.drain = drain
+        self.simulation_budget = simulation_budget
 
     @property
     def session_ref(self):
@@ -51,6 +56,9 @@ class ResearchAgent:
                 )
                 if not isinstance(outcome, WorkflowOutcome):
                     raise TypeError("workflow returned no typed outcome")
+        except SimulationBudgetExceeded:
+            outcome = WorkflowOutcome.create(workflow, Disposition.PARTIAL,
+                "simulation_budget_exhausted", result={"status": "SIMULATION_BUDGET_EXHAUSTED"})
         except Exception as exc:
             outcome = WorkflowOutcome.create(
                 workflow,
@@ -95,5 +103,10 @@ class ResearchAgent:
                 outcome = outcome.with_unresolved(
                     pending, "research_evidence_unresolved"
                 )
+        if self.simulation_budget is not None:
+            snapshot = self.simulation_budget.snapshot()
+            outcome = replace(outcome,
+                budget_json=json.dumps({**json.loads(outcome.budget_json), "simulations": snapshot}),
+                result_json=json.dumps({**outcome.result, "simulation_budget": snapshot}, ensure_ascii=False))
         self._save(self.session.finish(outcome))
         return outcome

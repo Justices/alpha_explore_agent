@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.workspaces import WorkspaceRegistry, task_directory
 
 TASKS_DIR = "research_tasks"
@@ -12,14 +13,14 @@ def platform_roots(state):
     seen = {state / "platform"}
     yield state / "platform"
     tasks = state / TASKS_DIR
-    if tasks.is_symlink():
+    if LocalFileSystem.path(tasks).is_symlink():
         raise ValueError("research task directory symlink forbidden")
-    if tasks.exists():
-        for entry in sorted(tasks.iterdir()):
+    if LocalFileSystem.path(tasks).exists():
+        for entry in sorted(LocalFileSystem.iterdir(tasks)):
             if re.fullmatch(r"[0-9a-f]{32}", entry.name):
                 workspace = WorkspaceRegistry(state.parent).load(entry.name).root
                 for path in (workspace / "state", workspace / "state" / "platform"):
-                    if path.is_symlink():
+                    if LocalFileSystem.path(path).is_symlink():
                         raise ValueError(
                             "research platform directory symlink forbidden"
                         )
@@ -31,7 +32,7 @@ def platform_roots(state):
 
 def task_identity(workspace):
     """Identify a managed workspace from its canonical path, not environment."""
-    workspace = Path(workspace).resolve()
+    workspace = LocalFileSystem.resolve(workspace)
     if (
         workspace.name != "workspace"
         or len(workspace.parents) < 4

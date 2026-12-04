@@ -13,6 +13,7 @@ from alpha_research.simulation.receipts import (
     valid_single_readback,
 )
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 class SimulationStopped(RuntimeError):
@@ -20,15 +21,24 @@ class SimulationStopped(RuntimeError):
 
 
 class SimulationCoordinator:
-    def __init__(self, *, gateway, intents, stop_token=None, in_flight=None):
+    def __init__(self, *, gateway, intents, stop_token=None, in_flight=None, budget=None):
         self.gateway = gateway
         self.intents = intents
         self.receipts = SimulationReceiptStore(intents)
         self.stop_token = stop_token
         self.in_flight = in_flight
+        self.budget = budget
 
     def prepare(self, path, **evidence):
         return self.intents.create(path, **evidence)
+
+    def check_budget(self, count=1):
+        if self.budget is not None:
+            self.budget.ensure_available(count)
+
+    def reserve_budget(self, path):
+        if self.budget is not None:
+            self.budget.reserve(path, self.intents.load(path))
 
     def submit(self, path, *, response_path, deferred=False):
         """A persisted request is the only source of transport arguments."""
@@ -59,6 +69,8 @@ class SimulationCoordinator:
         response_path = self.intents.resolve(response_path)
         if response_path.parent != self.intents.resolve(path).parent:
             raise ValueError("simulation response must be next to its intent")
+        if self.budget is not None:
+            self.budget.reserve(path, intent)
         if self.in_flight is not None:
             self.in_flight.register(path, "simulation")
         self.intents.transition(path, expected_status=intent.status, status="POSTING")
@@ -110,7 +122,7 @@ class SimulationCoordinator:
                 "response does not belong to the recorded simulation intent"
             )
         persisted = json.loads(
-            self.intents.resolve(response.response_ref).read_text(encoding="utf-8")
+            LocalFileSystem.path(self.intents.resolve(response.response_ref)).read_text(encoding="utf-8")
         )
         persisted_raw = json.dumps(
             persisted, ensure_ascii=False, sort_keys=True, default=str

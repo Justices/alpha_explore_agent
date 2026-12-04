@@ -1173,9 +1173,8 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
                 "build_platform_query",
                 side_effect=AssertionError("BRAIN client forbidden"),
             ),
-            patch.object(
-                driver,
-                "BrainHttpClient",
+            patch(
+                "alpha_research.application.platform_query.BrainHttpClient",
                 side_effect=AssertionError("credentials forbidden"),
             ),
         ):

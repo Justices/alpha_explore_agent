@@ -1,6 +1,7 @@
 """SubmissionLedger owns its injected platform capabilities."""
 
 from alpha_research.state.store import read_json
+from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.task_workspace import platform_roots
 from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.integrations.brain.common import PlatformError
@@ -19,8 +20,8 @@ class SubmissionLedger:
         for marker_path in (
             marker
             for root in platform_roots(self.shared_state)
-            for marker in (root / "cases").glob(
-                "*/sessions/*/batches/*.post_started.json"
+            for marker in LocalFileSystem.glob(
+                root / "cases", "*/sessions/*/batches/*.post_started.json"
             )
         ):
             marker = read_platform_json(marker_path)

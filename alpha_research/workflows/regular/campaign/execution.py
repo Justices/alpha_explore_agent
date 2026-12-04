@@ -63,6 +63,7 @@ class CampaignExecution:
         delay=None,
         universe=None,
         max_batches=None,
+        max_simulations=None,
         ppa_profile=False,
         execution_context=None,
         recovery_batch=None,
@@ -97,6 +98,10 @@ class CampaignExecution:
             "max_batches": max_batches,
             "ppa_profile": ppa_profile,
         }
+        if max_simulations is not None:
+            if type(max_simulations) is not int or max_simulations < 1:
+                raise ValueError("max_simulations must be positive")
+            request["max_simulations"] = max_simulations
         campaign_id = _key({**request, "batch_budget": "per_dataset"})
         if resume_campaign_id is not None and resume_campaign_id != campaign_id:
             raise ValueError(

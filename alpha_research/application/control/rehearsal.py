@@ -1,8 +1,8 @@
 """One-shot, fully isolated offline orchestration acceptance.
 
 This command runs the actual Task state machine and domain dispatcher with
-scripted in-process Gateway/Model boundaries. In Regular, the Campaign
-scheduler is real but its individual research batch is scripted. It never
+scripted in-process Gateway/Model boundaries. Regular includes the actual
+batch, model journal, validation, simulation and qualification services. It never
 performs a BRAIN simulation, Alpha submission or paid model call.
 
 Every invocation requires a new empty, explicitly non-default state root.
@@ -116,6 +116,14 @@ def _verify_domain_handoffs(trace, workflow, expected_attempts):
         "regular": (
             "regular.campaign_scheduled",
             "regular.batch_started",
+            "regular.proposal_generated",
+            "regular.expressions_validated",
+            "regular.preregistration_locked",
+            "regular.simulation_intent_prepared",
+            "regular.readback_completed",
+            "regular.ra_gate_completed",
+            "regular.qualification_records_persisted",
+            "regular.diagnosis_completed",
             "regular.batch_completed",
             "regular.dataset_review_started",
             "regular.dataset_attribution_started",
@@ -334,10 +342,9 @@ def run_offline_e2e(args, root, registry_assignments, registry_path):
         with mock_domain_boundary(request["region"]):
             done = runner.execute(task_id, adapter=adapter)
 
-        # The Regular fake models only the batch boundary; it never invokes
-        # simulate_batch. Super/Optimization simulate_super is also scripted.
+        # Count external-boundary attempts made by actual domain services.
         attempts = (
-            agent.calls
+            gateway.calls.count("simulate_batch")
             if args.workflow == "regular"
             else gateway.calls.count("simulate_super")
         )

@@ -12,7 +12,6 @@ from alpha_research.state.records import offline_mock_record_scope
 from alpha_research.orchestration.execution.mock import (
     DomainMockGateway,
     DomainMockModel,
-    RegularMockAgent,
     DomainMockRecorder,
     DomainMockKnowledge,
 )
@@ -64,11 +63,17 @@ def build_domain_mock_adapter(state_root, task, *, fault=None):
         category=request.get("category"),
     )
     if task["workflow"] == "regular":
-        agent = RegularMockAgent(
-            state_root, lost_response=fault == "lost-simulation-response"
+        from alpha_research.application.regular_composition import build_regular_batch_runner
+        from alpha_research.orchestration.execution.regular_rehearsal import (
+            RegularRehearsalModel, RegularRehearsalGateway,
         )
-        # MockWorkflowAdapter needs a fake model marker even for Campaign-only mode.
-        agent.model = DomainMockModel()
+        from alpha_research.simulation.budget import SimulationBudget
+        gateway = RegularRehearsalGateway(state_root, region=region,
+            dataset_ids=request.get("dataset_ids"), category=request.get("category"),
+            lost_response=fault == "lost-simulation-response")
+        agent = build_regular_batch_runner(gateway, RegularRehearsalModel(), cfg,
+            Path(state_root) / "runs", simulation_slots=1,
+            simulation_budget=SimulationBudget(state_root, owner=task["task_id"], limit=request.get("max_simulations")))
     else:
         agent = SimpleNamespace(model=DomainMockModel())
     return MockWorkflowAdapter(Path(state_root), cfg, gateway, agent), gateway, agent

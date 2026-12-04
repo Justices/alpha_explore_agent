@@ -28,6 +28,7 @@ class RegularRequest:
     diagnosis_id: str | None = None
     remedy_id: str | None = None
     allow_remedy_round_overrun: bool = False
+    max_simulations: int | None = None
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
@@ -47,6 +48,8 @@ class RegularRequest:
             raise ValueError("unsupported Regular research mode")
         if self.max_batches is not None:
             _budget(self.max_batches, "batch limit")
+        if self.max_simulations is not None:
+            _budget(self.max_simulations, "simulation expression limit")
         if self.mode == "case" and self.max_batches is None:
             raise ValueError("a bounded case requires its batch limit")
         if (
@@ -75,7 +78,9 @@ class RegularRequest:
                 "universe",
                 "max_batches",
                 "ppa_profile",
+                "max_simulations",
             }
+            and not (key == "max_simulations" and value is None)
         }
 
 

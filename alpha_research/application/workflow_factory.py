@@ -31,6 +31,7 @@ class ResearchWorkflowFactory:
         recovery=None,
         in_flight=None,
         execution_context=None,
+        simulation_budget=None,
     ):
         root, config, gateway = self.root, self.config, self.gateway
         request = research.request
@@ -67,6 +68,7 @@ class ResearchWorkflowFactory:
                     root,
                     stop_flag=self.stop_signals,
                     in_flight=in_flight,
+                    simulation_budget=simulation_budget,
                 )
                 iterations = IterationRunner(
                     root,
@@ -91,6 +93,7 @@ class ResearchWorkflowFactory:
                     root,
                     stop_flag=self.stop_signals,
                     in_flight=in_flight,
+                    simulation_budget=simulation_budget,
                 )
                 iterations = IterationRunner(
                     root,

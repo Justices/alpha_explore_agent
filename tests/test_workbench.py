@@ -1360,10 +1360,14 @@ class WorkbenchLaunchRestartGuardTests(unittest.TestCase):
             supervisor = application.supervisor
             with supervisor.lock:
                 supervisor.queue_paused = True
+                # Explicit launches can bypass a paused automatic queue. Keep
+                # this synthetic task queued by reserving all account slots.
+                resources.account.allocator.acquire("f" * 32, 8, timeout=0)
                 task = application.start(
                     "super_plan", ["plan-super", "--region=USA"], None, 1
                 )
                 supervisor.pending.clear()
+                resources.account.allocator.release("f" * 32)
                 row = supervisor.tasks.load(task["task_id"])
                 row["status"] = "execution_unknown"
                 supervisor.tasks.save(row)

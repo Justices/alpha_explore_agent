@@ -97,6 +97,7 @@ class ResearchRequestResolver:
             request = RegularRequest(
                 objective=args.objective,
                 max_batches=args.max_batches,
+                max_simulations=getattr(args, "max_simulations", None),
                 ppa_profile=args.ppa,
                 **regular_scope(args, self.config),
             )
@@ -111,6 +112,7 @@ class ResearchRequestResolver:
                 objective=args.objective,
                 mode="case" if command == "run" else "batch",
                 max_batches=getattr(args, "max_batches", 1),
+                max_simulations=getattr(args, "max_simulations", None),
                 ppa_profile=ppa_requested(args.objective),
                 diagnosis_id=args.diagnosis_id,
                 remedy_id=args.remedy_id,
@@ -175,6 +177,7 @@ class ResearchRequestResolver:
                 dataset_ids=(context["dataset_id"],),
                 mode="batch",
                 max_batches=1,
+                max_simulations=(context.get("budget_snapshot") or {}).get("max_simulations"),
                 ppa_profile=context.get("research_type") == "PPA",
             )
             research_id, kind = context["research_id"], "batch"

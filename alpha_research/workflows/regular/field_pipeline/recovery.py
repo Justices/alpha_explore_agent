@@ -4,6 +4,7 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 
 
 class FieldGroupRecovery:
@@ -45,6 +46,7 @@ class FieldGroupRecovery:
                 "streaming field plan identity or group index invalid"
             )
         completed_by_group, failures = {}, []
+        budget_exhausted = False
         planned, queued, prepared = [], [], []
         for index, entry in enumerate(groups, start=1):
             if not isinstance(entry, dict) or entry.get("group") != index:
@@ -130,19 +132,28 @@ class FieldGroupRecovery:
                 if self.dispatcher.stopped():
                     break
                 self.dispatcher.wait_slot()
-                completed_by_group[entry["group"]] = self._qualify_child(
-                    entry, self.repository.child(entry["group"])
-                )
+                try:
+                    completed_by_group[entry["group"]] = self._qualify_child(
+                        entry, self.repository.child(entry["group"])
+                    )
+                except SimulationBudgetExceeded:
+                    budget_exhausted = True
+                    break
             try:
                 for entry in queued:
-                    if self.dispatcher.stopped():
+                    if self.dispatcher.stopped() or budget_exhausted:
                         break
                     self.dispatcher.enqueue(entry)
+            except SimulationBudgetExceeded:
+                budget_exhausted = True
             finally:
                 self.dispatcher.drain()
             for entry in queued:
                 child = self.repository.child(entry["group"])
-                if (child / "simulation_intent.json").is_file():
+                intent = read_json(child / "simulation_intent.json")
+                if isinstance(intent, dict) and intent.get("status") in {
+                    "POSTING", "OUTCOME_UNKNOWN", "RESPONSE_RECEIVED", "READ_BACK"
+                }:
                     completed_by_group[entry["group"]] = self._qualify_child(
                         entry, child
                     )
@@ -195,7 +206,10 @@ class FieldGroupRecovery:
             "field_plan_ref": str(self.repository.plan_path),
             "generation_complete": plan.get("generation_complete") is True,
             "unpublished_variant_count": len(plan.get("variants", [])) - len(planned),
+            "budget_exhausted": budget_exhausted,
         }
+        if budget_exhausted:
+            result["field_research_status"] = "partial"
         atomic_write_json(self.repository.batch / "results.json", result)
         self.batches.finish_field_batch(self.repository.batch)
         return result

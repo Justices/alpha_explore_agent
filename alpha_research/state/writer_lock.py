@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 class WriterLockError(RuntimeError):
@@ -20,13 +21,14 @@ class SingleWriterLock:
 
     @staticmethod
     def _check_path(path):
+        path = LocalFileSystem.path(path)
         if any(item.is_symlink() for item in (path, *path.parents)):
             raise ValueError("writer lease cannot traverse a symlink")
 
     @staticmethod
     def is_held(path):
         """Probe an existing lease without creating or rewriting any file."""
-        path = Path(path)
+        path = LocalFileSystem.path(path)
         SingleWriterLock._check_path(path)
         try:
             handle = path.open("r+b")
@@ -52,11 +54,12 @@ class SingleWriterLock:
 
     def __enter__(self):
         self._check_path(self.path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        native = LocalFileSystem.path(self.path)
+        native.parent.mkdir(parents=True, exist_ok=True)
         # Avoid O_APPEND: writing metadata must not append to the lock byte.
         # os.open creates the file atomically without truncating another owner.
         self.handle = os.fdopen(
-            os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600), "r+b"
+            os.open(native, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600), "r+b"
         )
         try:
             # Windows byte-range locks can cover a byte beyond EOF. Do not

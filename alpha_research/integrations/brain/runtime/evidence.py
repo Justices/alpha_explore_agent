@@ -1,5 +1,6 @@
 """Strict local evidence and platform recovery reference readers."""
 
+from alpha_research.state.filesystem import LocalFileSystem
 import json
 import re
 from urllib.parse import urlsplit
@@ -8,7 +9,7 @@ from alpha_research.integrations.brain.common import PlatformError
 
 def read_platform_json(path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(LocalFileSystem.path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise PlatformError(f"local evidence is unavailable: {path.name}") from exc
 

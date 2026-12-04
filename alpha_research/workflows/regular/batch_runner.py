@@ -127,6 +127,7 @@ class RegularBatchRunner:
         )
 
     def execute(self, spec: BatchSpec, *, execution_context=None) -> dict:
+        self.simulation.coordinator.check_budget()
         if not isinstance(spec, BatchSpec):
             raise TypeError("Regular execution requires a BatchSpec")
         return self._advance(spec, execution_context=execution_context)

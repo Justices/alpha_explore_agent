@@ -42,7 +42,8 @@ def build_super_scope(gateway, state_root):
 
 
 def build_super_run_runner(
-    gateway, model, config, state_root, *, stop_flag=None, in_flight=None
+    gateway, model, config, state_root, *, stop_flag=None, in_flight=None,
+    simulation_budget=None,
 ):
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
@@ -67,6 +68,7 @@ def build_super_run_runner(
             intents=IntentRepository(root),
             stop_token=stop_flag,
             in_flight=in_flight,
+            budget=simulation_budget,
         ),
         state_root=root,
         runs=runs,
@@ -83,7 +85,8 @@ def build_super_run_runner(
 
 
 def build_optimization_run_runner(
-    gateway, model, config, state_root, *, stop_flag=None, in_flight=None
+    gateway, model, config, state_root, *, stop_flag=None, in_flight=None,
+    simulation_budget=None,
 ):
     root = Path(state_root).resolve()
     records = ResearchRecordStore(root)
@@ -111,6 +114,7 @@ def build_optimization_run_runner(
             intents=IntentRepository(root),
             stop_token=stop_flag,
             in_flight=in_flight,
+            budget=simulation_budget,
         ),
         gateway=gateway,
         state_root=root,

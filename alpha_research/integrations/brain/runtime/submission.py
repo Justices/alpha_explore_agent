@@ -1,5 +1,6 @@
 """SimulationSubmissionService owns its injected platform capabilities."""
 
+from alpha_research.state.filesystem import LocalFileSystem
 from datetime import datetime, timezone
 import hashlib
 import time
@@ -98,9 +99,9 @@ class SimulationSubmissionService:
             raise PlatformError(
                 "simulation variants must have unique names and expressions"
             )
-        if paths["progress"].exists():
+        if LocalFileSystem.path(paths["progress"]).exists():
             if (
-                paths["output"].exists()
+                LocalFileSystem.path(paths["output"]).exists()
                 and read_platform_json(paths["request"]) == request
                 and read_platform_json(paths["progress"]).get("status") == "COMPLETE"
             ):
@@ -129,7 +130,7 @@ class SimulationSubmissionService:
         }
         try:
             with SubmissionGate(self.shared_state):
-                if paths["progress"].exists() or paths["post_started"].exists():
+                if LocalFileSystem.path(paths["progress"]).exists() or LocalFileSystem.path(paths["post_started"]).exists():
                     raise PlatformError(
                         "prior simulation may have been submitted; recover without reposting"
                     )
@@ -150,10 +151,10 @@ class SimulationSubmissionService:
                     "status": "PREPARED",
                     "resume_url": None,
                     "request_sha256": hashlib.sha256(
-                        paths["request"].read_bytes()
+                        LocalFileSystem.path(paths["request"]).read_bytes()
                     ).hexdigest(),
                     "receipt_sha256": hashlib.sha256(
-                        paths["receipt"].read_bytes()
+                        LocalFileSystem.path(paths["receipt"]).read_bytes()
                     ).hexdigest(),
                 }
                 progress["unsubmitted_proof"] = "submission_gate_v1"
@@ -201,9 +202,9 @@ class SimulationSubmissionService:
             ],
             "research": research,
         }
-        if paths["progress"].exists():
+        if LocalFileSystem.path(paths["progress"]).exists():
             if (
-                paths["output"].exists()
+                LocalFileSystem.path(paths["output"]).exists()
                 and read_platform_json(paths["request"]) == request
                 and read_platform_json(paths["progress"]).get("status") == "COMPLETE"
             ):
@@ -228,7 +229,7 @@ class SimulationSubmissionService:
         }
         try:
             with SubmissionGate(self.shared_state):
-                if paths["progress"].exists() or paths["post_started"].exists():
+                if LocalFileSystem.path(paths["progress"]).exists() or LocalFileSystem.path(paths["post_started"]).exists():
                     raise PlatformError(
                         "prior Super simulation may have been submitted; recover"
                     )
@@ -249,10 +250,10 @@ class SimulationSubmissionService:
                     "status": "PREPARED",
                     "resume_url": None,
                     "request_sha256": hashlib.sha256(
-                        paths["request"].read_bytes()
+                        LocalFileSystem.path(paths["request"]).read_bytes()
                     ).hexdigest(),
                     "receipt_sha256": hashlib.sha256(
-                        paths["receipt"].read_bytes()
+                        LocalFileSystem.path(paths["receipt"]).read_bytes()
                     ).hexdigest(),
                 }
                 progress["unsubmitted_proof"] = "submission_gate_v1"
@@ -274,7 +275,7 @@ class SimulationSubmissionService:
                 latest = read_platform_json(paths["progress"])
                 if (
                     latest != progress
-                    or paths["post_started"].exists()
+                    or LocalFileSystem.path(paths["post_started"]).exists()
                     or file_sha256(paths["request"]) != progress["request_sha256"]
                     or file_sha256(paths["receipt"]) != progress["receipt_sha256"]
                 ):
@@ -295,7 +296,7 @@ class SimulationSubmissionService:
 
     def _post_prepared(self, request, paths, progress):
         """Start a proven-unsubmitted request while holding the submission gate."""
-        if paths["post_started"].exists():
+        if LocalFileSystem.path(paths["post_started"]).exists():
             raise PlatformError("simulation may have been submitted; do not repost")
         if self.stop_signals.exists():
             progress["status"] = "STOPPED_BEFORE_SUBMISSION"
@@ -325,9 +326,23 @@ class SimulationSubmissionService:
         progress.pop("unsubmitted_proof", None)
         progress["status"] = "SUBMITTING"
         atomic_write_json(paths["progress"], progress)
-        response = self.transport.request(
-            "POST", "/simulations", json=payloads[0] if len(payloads) == 1 else payloads
-        )
+        try:
+            response = self.transport.request(
+                "POST", "/simulations", json=payloads[0] if len(payloads) == 1 else payloads
+            )
+        except PlatformError as exc:
+            # Only fixed exception categories are retained, never remote error
+            # bodies, credentials, URLs or request headers. This is not proof
+            # that the server rejected the POST, so keep its occupancy intact.
+            kind = type(exc.__cause__).__name__
+            allowed = {"TimeoutError", "ConnectionError", "ConnectTimeout",
+                       "ReadTimeout", "Timeout", "SSLError", "ProxyError"}
+            progress["last_failure"] = {
+                "operation": "POST_SIMULATIONS", "kind": kind if kind in allowed else "PlatformError",
+                "outcome": "UNKNOWN",
+            }
+            atomic_write_json(paths["progress"], progress)
+            raise
         location = response.headers.get("Location") or response.headers.get("location")
         if not isinstance(location, str) or not location:
             raise PlatformError("simulation response has no recovery location")
@@ -350,19 +365,19 @@ class SimulationSubmissionService:
             request.get("case_key") != self.workspace.case_key
             or request.get("run_id") != self.workspace.run_id
             or progress.get("request_sha256")
-            != hashlib.sha256(paths["request"].read_bytes()).hexdigest()
+            != hashlib.sha256(LocalFileSystem.path(paths["request"]).read_bytes()).hexdigest()
             or progress.get("receipt_sha256")
-            != hashlib.sha256(paths["receipt"].read_bytes()).hexdigest()
+            != hashlib.sha256(LocalFileSystem.path(paths["receipt"]).read_bytes()).hexdigest()
         ):
             raise PlatformError("simulation recovery evidence changed")
         if progress.get("status") in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
             if progress.get("unsubmitted_proof") != "submission_gate_v1":
                 raise PlatformError("simulation may have been submitted; do not repost")
             self._wait_and_post(request, paths, progress)
-        if paths["output"].exists() and progress.get("status") == "COMPLETE":
+        if LocalFileSystem.path(paths["output"]).exists() and progress.get("status") == "COMPLETE":
             if (
                 progress.get("output_sha256")
-                != hashlib.sha256(paths["output"].read_bytes()).hexdigest()
+                != hashlib.sha256(LocalFileSystem.path(paths["output"]).read_bytes()).hexdigest()
             ):
                 raise PlatformError(
                     "completed simulation result changed; recovery blocked"

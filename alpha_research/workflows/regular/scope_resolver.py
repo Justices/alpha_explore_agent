@@ -3,7 +3,7 @@
 import math
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.workflows.regular.scope import (
-    regular_delay,
+    regular_delay, exact_catalog_scope,
 )
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
@@ -54,7 +54,8 @@ class RegularScopeResolver:
                 f"authorization mode {mode} is not implemented for unattended execution"
             )
 
-    def resolve(self, objective, scope_override=None, *, identity, options=None):
+    def resolve(self, objective, scope_override=None, *, identity, options=None,
+                dataset_id=None, dataset_scope_proof=None):
         scope = dict(self.config.get("scope") or {})
         for key, value in (scope_override or {}).items():
             if scope.get(key) is not None and scope[key] != value:
@@ -89,6 +90,8 @@ class RegularScopeResolver:
         }
         selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
         if any(effective.get(key) is None for key in selected_keys):
+            if dataset_scope_proof is not None:
+                self._require_catalogs(scope, dataset_id, dataset_scope_proof)
             selected = (
                 _decision := self.decisions.decide(
                     "select_scope",
@@ -179,3 +182,19 @@ class RegularScopeResolver:
             effective["test_period"], schema.get("testPeriod")
         )
         return effective
+
+    def _require_catalogs(self, scope, dataset_id, proof):
+        """Check a Campaign's already verified scope before a settings decision.
+
+        Standalone research must first resolve settings and verify its Dataset;
+        it has no scope proof yet. The preparation owner still captures the
+        catalogs with case-bound references after resolving effective settings.
+        """
+        if (not dataset_id or not isinstance(proof, dict)
+                or proof.get("dataset_id") != dataset_id
+                or not all(scope.get(key) is not None for key in ("region", "delay", "universe"))
+                or exact_catalog_scope(proof.get("detail_scope"), scope) is None):
+            raise ResearchError("Campaign Dataset evidence does not match the exact scope")
+        context = {key: scope[key] for key in ("region", "delay", "universe")}
+        self.gateway.call("get_datafields", instrument_type="EQUITY", dataset_id=dataset_id, **context)
+        self.gateway.call("get_operators", **context)

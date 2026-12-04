@@ -26,6 +26,7 @@ from alpha_research.state.sessions import SessionRepository
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.qualification.pool import CandidatePool, policy_hash
 from alpha_research.workflows.regular.batch_context import BatchOrigin
+from alpha_research.simulation.budget import SimulationBudget
 
 
 class ResearchAgentFactory:
@@ -81,6 +82,9 @@ class ResearchAgentFactory:
             ),
         )
         batches = campaigns = None
+        simulation_budget = SimulationBudget(
+            self.root, owner=admission["task_id"], owns=binding.owns,
+            limit=getattr(research.request, "max_simulations", None))
         if isinstance(research.request, RegularRequest):
             origin = BatchOrigin(
                 identity.execution_id,
@@ -90,6 +94,7 @@ class ResearchAgentFactory:
                     {
                         "simulation_slots": session.slots,
                         "max_batches_per_dataset": session.request.max_batches,
+                        "max_simulations": simulation_budget.snapshot()["limit"],
                         "model_governance": config["model_governance"],
                     },
                     allow_nan=False,
@@ -104,6 +109,7 @@ class ResearchAgentFactory:
                 stop_flag=self.stop_signals,
                 simulation_slots=session.slots,
                 in_flight=in_flight,
+                simulation_budget=simulation_budget,
             )
             if research.request.mode == "campaign" or (
                 research.recovery and research.recovery.kind == "control"
@@ -131,6 +137,7 @@ class ResearchAgentFactory:
             recovery=recovery,
             in_flight=in_flight,
             execution_context=execution_context,
+            simulation_budget=simulation_budget,
         )
         return ResearchAgent(
             session=session,
@@ -139,4 +146,5 @@ class ResearchAgentFactory:
             in_flight=in_flight,
             stop_token=self.stop_signals,
             drain=self.drain,
+            simulation_budget=simulation_budget,
         )
