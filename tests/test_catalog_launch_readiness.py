@@ -14,8 +14,9 @@ from alpha_research.integrations.brain.runtime.account import BrainAccountRuntim
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.state.capacity import SlotAdmissionError
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
-from tests.test_independent_runtime import FakeClient, settings_schema
+from tests.test_independent_runtime import FakeClient, Response, settings_schema
 from workbench.platform.catalog import PlatformCatalog
+from workbench.application.commands import WorkbenchCommands
 
 
 class CatalogLaunchReadinessTests(unittest.TestCase):
@@ -38,15 +39,76 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
         query = CatalogQuery.create(command, params, self.client.base_url)
         return self.account.snapshots.path_for(query.relative)
 
-    def test_dataset_choices_alone_do_not_authorize_launch(self):
+    def test_launch_prepares_missing_dependencies_and_reuses_them_after_restart(self):
         self.catalog.datasets(**self.scope, refresh=True)
         self.client.calls.clear()
-        with self.assertRaisesRegex(ValueError, "手动拉取") as error:
-            self.catalog.validate_request("regular", self.request)
-        self.assertIn("analyst69", str(error.exception))
-        self.assertIn("TOP3000", str(error.exception))
-        self.assertIn("算子", str(error.exception))
+        self.catalog.validate_request("regular", self.request)
+        self.assertEqual([(c[0], c[1]) for c in self.client.calls], [
+            ("GET", "/operators"), ("GET", "/data-sets/analyst69"),
+            ("GET", "/data-fields"),
+        ])
+        before = {p: p.read_bytes() for p in (self.root / "knowledge").rglob("*.json")}
+        self.client.calls.clear()
+        PlatformCatalog(self.account).validate_request("regular", self.request)
         self.assertEqual(self.client.calls, [])
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_launch_prepares_dataset_list_when_cache_is_empty(self):
+        self.catalog.validate_request("regular", self.request)
+        self.assertEqual([(c[0], c[1]) for c in self.client.calls], [
+            ("OPTIONS", "/simulations"), ("GET", "/data-sets"),
+            ("GET", "/operators"), ("GET", "/data-sets/analyst69"),
+            ("GET", "/data-fields"),
+        ])
+        self.assertTrue(self.snapshot_path("get_datafields", self.fields).is_file())
+
+    def test_only_selected_dataset_is_prepared_for_all_requested_universes(self):
+        universes = ["MINVOL10M", "MINVOL1M", "TOP500"]
+        original_request = self.client.request
+
+        def request(method, path, *, params=None, json=None):
+            if path == "/data-sets":
+                payload = {"count": 2, "results": [{"id": "fundamental17"}, {"id": "unselected"}]}
+            elif path == "/data-sets/fundamental17":
+                payload = {"id": "fundamental17", "category": {"id": "fundamental"}}
+            elif path == "/data-fields":
+                payload = {"count": 1, "results": [{"id": "f17", "dataset": {"id": "fundamental17"}}]}
+            else:
+                return original_request(method, path, params=params, json=json)
+            self.client.calls.append((method, path, params, json))
+            return Response(payload)
+
+        options = {"instrument_options": [
+            {"InstrumentType": "EQUITY", "Region": "ASI", "Delay": 1, "Universe": universes},
+        ]}
+        with patch.object(self.account.catalog, "setting_options", return_value=options), \
+                patch.object(self.client, "request", side_effect=request):
+            scope = {"region": "ASI", "delay": 1, "dataset_ids": ["fundamental17"]}
+            self.catalog.validate_request("regular", scope)
+            field_calls = [c for c in self.client.calls if c[1] == "/data-fields"]
+            self.assertEqual([c[2]["universe"] for c in field_calls], universes)
+            self.assertTrue(all(c[2]["dataset.id"] == "fundamental17" for c in field_calls))
+            self.assertNotIn("/data-sets/unselected", [c[1] for c in self.client.calls])
+            self.assertEqual(sum(c[1] == "/data-sets/fundamental17" for c in self.client.calls), 1)
+            self.client.calls.clear()
+            self.catalog.validate_request("regular", scope)
+            self.assertEqual(self.client.calls, [])
+
+    def test_auto_prepare_failure_preserves_valid_cache_and_reports_exact_scope(self):
+        self.catalog.validate_request("regular", self.request)
+        path = self.snapshot_path("get_datafields", self.fields)
+        path.unlink()
+        before = {p: p.read_bytes() for p in (self.root / "knowledge").rglob("*.json")}
+        self.client.calls.clear()
+        with patch.object(self.client, "request", side_effect=PlatformError("platform request returned HTTP 503")):
+            with self.assertRaisesRegex(ValueError, "自动.*analyst69.*GLB/D1/TOP3000.*CATALOG_UPSTREAM_ERROR"):
+                self.catalog.validate_request("regular", self.request)
+            workspace = Mock(catalog=self.catalog)
+            with self.assertRaisesRegex(ValueError, "自动准备"):
+                WorkbenchCommands(workspace).start("/api/plan", self.request, None)
+            workspace.open.return_value.start.assert_not_called()
+        self.assertFalse(path.exists())
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
 
     def test_complete_catalogs_authorize_without_refresh(self):
         self.catalog.datasets(**self.scope, refresh=True)
@@ -118,7 +180,7 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [])
         self.assertEqual(self.account.allocator.snapshot()["reserved"], 1)
 
-    def test_expired_catalog_cannot_authorize_launch(self):
+    def test_launch_refreshes_expired_catalog_before_authorizing(self):
         self.catalog.datasets(**self.scope, refresh=True)
         self.catalog.pull_fields(**self.scope, dataset_ids=["analyst69"])
         self.catalog.pull_operators()
@@ -127,9 +189,10 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
         record["metadata"]["fetched_at"] = "2000-01-01T00:00:00+00:00"
         path.write_text(json.dumps(record), encoding="utf-8")
         self.client.calls.clear()
-        with self.assertRaisesRegex(ValueError, "TOP3000.*过期"):
-            self.catalog.validate_request("regular", self.request)
-        self.assertEqual(self.client.calls, [])
+        self.catalog.validate_request("regular", self.request)
+        self.assertEqual([(c[0], c[1]) for c in self.client.calls], [("GET", "/data-fields")])
+        self.assertNotEqual(json.loads(path.read_text(encoding="utf-8"))["metadata"]["fetched_at"],
+                            "2000-01-01T00:00:00+00:00")
 
     def test_prepare_refreshes_stale_snapshot_when_no_occupancy(self):
         self.maintenance.pull("get_datafields", self.fields)

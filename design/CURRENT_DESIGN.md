@@ -178,19 +178,21 @@ Regular/PPA 表单先选 Region → Delay（固定 1）→ Universe → Category
 
 平台级联选择使用共享 Runtime；配置文件凭证和浏览器内存凭证都通过 ResearchServiceHost 装配同一个 TaskSupervisor。独立 HTML 只能离线记录。槽位预览不是预留凭证；最终分配由后端完成。状态、任务、进度、退出回执和研究摘要直接使用 QueryService，查询不启动子进程、不修改任务记录。配置模式在服务启动时打开宿主，浏览器模式在明确保存凭证时打开；GET 目录接口只消费已打开的服务。
 
-### 6.1 手动维护目录与七天文件缓存
+### 6.1 缓存优先的目录准备
 
-Region / Delay / Universe 平台设置在工作台初始化时预加载；七天内读取本地文件。其余目录采用显式拉取，而不是 read-through：GET 仅检查有效文件及研究快照，未命中或过期返回缺失范围，不自动访问平台。Category 本地筛选，切换 Region / Universe 不发起远程目录请求。Universe 留空时合并有效本地目录并标明缺失范围，完整目录未就绪不能启动研究。
+工作台目录读取优先复用账号、范围、完整性和七天有效期均匹配的本地快照；缺失、过期或损坏时，通过共享 Runtime 的 CatalogMaintenanceService.prepare 自动访问平台并保存完整快照。读取有效缓存不续期。Region / Delay / Universe 在初始化时预加载；Dataset 目录按所选 Region + Delay + Universe 获取，Universe 留空时覆盖该 Region 的全部平台有效组合。Category 本地筛选，不为装饰选项而逐个获取 Dataset 详情。
 
 | 操作 | 触发与存储 |
 | --- | --- |
-| 平台设置 | 预加载，缺失/过期可自动获取 |
-| Dataset 目录 | 手动 POST，Region + Delay + Universe |
-| Dataset 详情及字段 | 手动选择 Dataset 后 POST，按有效范围写入 |
-| 算子 | 单独手动 POST |
+| 平台设置 | 预加载，缺失/过期自动获取 |
+| Dataset 目录 | 级联选择时先读缓存，未命中自动获取；可手动刷新 |
+| Dataset 详情及字段 | 启动或范围预检前，自动补齐所选 Dataset 的全部请求组合；也可单独准备 |
+| 算子 | 启动或范围预检前自动补齐；也可单独准备 |
 | 回测状态 | 实时，不属于静态目录 |
 
-POST /api/catalog/pull 负责明确授权的目录维护。拉取写入 canonical research snapshots 与适用工作台缓存，保留账号、范围、完整性及 UTC 拉取时间；失败不替换该项有效文件。已有研究快照七天内可复用，读取不续期。研究使用 canonical 快照，工作台选项缓存只能展示，不能替代研究快照；缺少 canonical 快照必须显式拉取。运行中研究持有 canonical 快照引用，存在活动预留时拒绝手动刷新，防止覆盖研究证据。所有研究 Runtime 对 Dataset、字段、算子和 Dataset Detail 实施仅本地读取；缺失/过期提示手动拉取，不以研究启动作为隐式目录更新授权。明确的只读平台探测通过独立读接口；实际回测、Alpha 状态与资格审计仍使用对应实时接口。
+目录准备在创建研究任务、预留研究槽位、启动模型和 Simulation 之前完成。所选 Dataset/Category 须重新核对当前目录；未选择 Dataset 时准备请求范围内的全部 Dataset。拉取或持久化失败时明确显示具体范围和脱敏错误原因，不启动任务；已成功保存的缓存供下一次重试复用。工作台选项缓存不能替代研究快照，缺少 canonical 快照时自动补齐它。
+
+POST /api/catalog/pull 保留手动维护入口，Dataset 列表的显式刷新使用 pull；详情、字段、算子使用 prepare。所有写入保留账号、范围、完整性及 UTC 拉取时间，失败不替换有效文件。活动研究持有 canonical 快照引用，存在活动预留时拒绝目录更新；存在未决平台占用时，prepare 只允许补充不存在的文件，不替换过期、损坏或其他账号的已有快照。prepare 不修改任何回执、占用或预算。研究执行期间的 CatalogReader 仍只读已固定的证据；自动补齐发生在工作台目录准备阶段，不覆盖研究证据。实际回测、Alpha 状态与资格审计仍使用对应实时接口。
 
 ## 7. 模型角色和调用契约
 
@@ -596,7 +598,7 @@ AdmissionService、AuthorizationPolicy、RecoveryCoordinator 继续分工：前�
 | EvaluationPublisher | EvaluationRepository、PoolIndexRepository | `publish(Evaluation) → EvaluationRefs`；`reconcile(EvaluationId) → PublicationState`：只能使用相同 evidence/policy 摘要完成中断发布，不能发布旧成功到当前索引 |
 | QueryService (`application/queries/service.py`) | 各 Repository 的只读视图 | `task/research/campaign_summary/capacity` 返回快照时间、完整性与错误；不得为查询修复状态、刷新目录或启动进程 |
 
-`KnowledgeService` 的公共行为固定为 `build_pack(task, context) → KnowledgePack`，其中 context 明确携带锁定 scope 与证据引用；`RuleCatalog` 仅加载当前项目规则，`EvidenceRetriever` 只按精确历史范围检索；`CatalogMaintenanceService.pull(Scope, RefreshRequest)` 是独立显式用例，在活动预留期间拒绝覆盖 canonical 快照。服务不因缓存 miss 自动调用远端目录。
+`KnowledgeService` 的公共行为固定为 `build_pack(task, context) → KnowledgePack`，其中 context 明确携带锁定 scope 与证据引用；`RuleCatalog` 仅加载当前项目规则，`EvidenceRetriever` 只按精确历史范围检索；`CatalogMaintenanceService.pull(Scope, RefreshRequest)` 是独立显式用例，在活动预留期间拒绝覆盖 canonical 快照。工作台在选择范围及启动前使用 prepare 自动补齐缺失目录；研究执行中的 CatalogReader 不隐式刷新证据。
 
 `ResearchWorkflow` 只有 execute/resume，不要求三个工作流有相同内部阶段。`ExecutionLauncher` 有 `start(LaunchSpec) → LaunchHandle`、`inspect(handle) → ProcessEvidence`，实现为 SubprocessLauncher 和 InProcessLauncher：独立 CLI 使用后者，仍经同一个 Supervisor/Runtime 准入；不再创建无配额的私有 Runtime。模型只读规划仍走独立 Query/Planning 装配。
 
@@ -817,7 +819,7 @@ Regular 溯源标签经 ReceiptVerifier 确认后由 ProvenanceService 执行允
 | 恢复 | RecoveryInspector 只读核验目标与回执；RecoveryJournalRepository 管理恢复记录；RecoveryCoordinator 在独立目标锁下调用固定 Regular/原生恢复服务；IterationRecovery 对账原迭代预算；TaskRecoveryService 仅用验证过的回执对账控制任务。ManualRecoveryDisposition 只记录人工处置。移除全部 Recovery Mixin 与包根转发，Saved Pilot 装配移到 Application。 |
 | 原工作区接续 | WorkspaceBinding 分开任务元数据、固定配置和证据位置；共享目录使用独立执行租约。明确恢复依据原始研究身份、Intent 和平台会话收编；绑定迁移保存前后摘要，拒绝跨研究和多 Task 冲突，不改写原准入请求、预登记、模型响应或平台回执。状态查询不执行迁移。 |
 | Knowledge / 证据 | KnowledgeComposition 只在 Application 装配；KnowledgeService 仅组合规则与限定证据读取，KnowledgeAdministration 管理笔记/补救/有效性。KnowledgePackRepository 是三种工作流知识包的唯一保存者，已有内容摘要冲突拒绝覆盖；ResearchHistoryReader 按 Region/目标或来源摘要限定历史反馈。EvaluationEvidenceReader 通过 EvaluationRepository 核对资格发布，不跨层访问 Pool 的底层存储。 |
-| Catalog | AccountRuntime 共享 CatalogSnapshotRepository；CatalogReader 只读既有账号/范围/七天内快照并保存引用，SimulationAdmission 核对该引用后验证表达式和设置。CatalogMaintenanceService 是唯一远程拉取/快照写入者，其容量租约阻止并发准入并拒绝活动预留；pull 刷新在未决平台占用时拒绝。显式 prepare 复用有效快照，在未决占用时仅允许创建不存在的路径，拒绝替换过期、损坏或其他账号的已有文件，不改动原回执、引用、占用和预算。Workbench 启动前检查所有请求组合的详情、字段和算子；携带已验证 scope proof、且需模型补设置的 Campaign 批次在该模型调用前复查字段、算子；无 proof 的独立批次保持先验证设置再读取 Dataset 的顺序。缺目录立即暂停 Campaign，显示具体范围和补齐操作。研究读取不因缓存缺失自动刷新。 |
+| Catalog | AccountRuntime 共享 CatalogSnapshotRepository；CatalogReader 只读既有账号/范围/七天内快照并保存引用，SimulationAdmission 核对该引用后验证表达式和设置。CatalogMaintenanceService 是唯一远程拉取/快照写入者，其容量租约阻止并发准入并拒绝活动预留；pull 刷新在未决平台占用时拒绝。prepare 复用有效快照，在未决占用时仅允许创建不存在的路径，拒绝替换过期、损坏或其他账号的已有文件，不改动原回执、引用、占用和预算。Workbench 启动前检查并自动准备所有请求组合的详情、字段和算子，全部就绪后才创建 Task；携带已验证 scope proof、且需模型补设置的 Campaign 批次在该模型调用前复查字段、算子；无 proof 的独立批次保持先验证设置再读取 Dataset 的顺序。缺目录立即暂停 Campaign，显示具体范围和补齐操作。研究读取不因缓存缺失自动刷新。 |
 | 在途与退出 | InFlightRegistry 登记模型、Simulation、资格发布引用并核对各自 owner 的回执，不拥有容量。Agent 排空连接后再次检查研究证据，保存明确终态，再释放工作区租约。发布完成但资格仍缺证据时保持 Unresolved。 |
 
 原生记录 codec 只映射当前有效存储格式。此前 v1 Optimization branch 未直接保存 run_id、hypothesis、dataset_id：run 由唯一原始 Intent 核验，假设与 Dataset 从摘要相符的原 prereg/report 读取，冲突阻断。首次接续可登记 OptimizationRun，但不会凭空补造来源或改写原始证据。已收编的原生 run 绑定只在证明原 Intent 和新 research_id 属于同一研究后迁移；只有已核验原准入回执的部分写入可以补齐绑定。

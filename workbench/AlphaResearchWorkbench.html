@@ -829,7 +829,7 @@ function field(k,label,value="",type="text",required=false,items=null,readOnly=f
 }
 const grid=(...items)=>'<div class="grid">'+items.join("")+'</div>';
 const section=(s)=>'<h3 class="section">'+s+'</h3>';
-const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>手动拉取 Dataset 目录</button><button type="button" id="field-pull" disabled>准备所选 Dataset 详情及字段</button><button type="button" id="operator-pull">准备算子目录</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
+const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>刷新 Dataset 目录</button><button type="button" id="field-pull" disabled>准备所选 Dataset 详情及字段</button><button type="button" id="operator-pull">准备算子目录</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
 const catalogToolbar=()=>'<div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新 Region / Universe 设置</button></div>';
 
 async function catalogFetch(url){
@@ -914,7 +914,7 @@ async function initScopeCatalog(mode,initial={}){
   $("#dataset-clear").disabled=true;
   $("#dataset-options").replaceChildren();
   $("#dataset-selection").textContent="正在读取本地数据集…";
-  catalogReady(mode,false,"正在读取本地目录缓存（不会自动访问 BRAIN）…");
+  catalogReady(mode,false,"正在读取目录缓存，缺失或过期时自动从 BRAIN 补齐…");
   $("#dataset-pull").disabled=!region.value;
   $("#field-pull").disabled=true;
   if(!region.value){
@@ -938,7 +938,7 @@ async function initScopeCatalog(mode,initial={}){
    els.category.disabled=false;
    renderDatasetOptions(data.datasets,selected);
    if(prev&&!els.category.value)notify("原 Category 已不在平台目录中，请重新确认范围");
-   catalogReady(mode,data.complete&&data.datasets.length>0,catalogSourceLabel(data.cache_status)+(data.observed_at?" · "+new Date(data.observed_at).toLocaleString("zh-CN"):"")+(data.missing_universes?.length?" · 缺少或过期："+data.missing_universes.join(", ")+"；请手动拉取 Dataset 目录":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":""));
+   catalogReady(mode,data.complete&&data.datasets.length>0,catalogSourceLabel(data.cache_status)+(data.observed_at?" · "+new Date(data.observed_at).toLocaleString("zh-CN"):"")+(data.missing_universes?.length?" · 缺少或过期："+data.missing_universes.join(", ")+"；自动准备未完成，请重试":"")+(data.uncategorized_count?" · "+data.uncategorized_count+" 个 Dataset 分类未核实":""));
    $("#field-pull").disabled=!mode.catalogReady||selectedDatasets(form).size===0;
   }catch(error){if(still(n))catalogReady(mode,false,error.message);}
  }
@@ -1042,7 +1042,7 @@ async function launchForm(workflow="regular"){
    field("executor","研究 Executor / 归因模型",launchState?.executor||"","text",true,modelOptions)
  ];
  let title,description,fields;
- const liveWarning='<p class="toolbar">注意：启动实际研究会调用 BRAIN 平台，可能发起真实 Simulation；系统不会自动提交 Alpha。建议先执行范围预检。预检会读取平台目录并保存本次研究的范围证据，不会发起 Simulation。</p>';
+ const liveWarning='<p class="toolbar">目录优先使用有效缓存，缺失或过期时自动拉取并保存；准备完成后才会启动研究。注意：启动实际研究会调用 BRAIN 平台，可能发起真实 Simulation；系统不会自动提交 Alpha。建议先执行范围预检。预检会读取平台目录并保存本次研究的范围证据，不会发起 Simulation。</p>';
  if(workflow==="regular"){
    title="启动 Regular Campaign";
    description='<p>Regular 支持多 Dataset Campaign；当前 Regular 执行器固定使用 Delay 1。Dataset、Category、Universe 可选，已填写项作为硬约束，留空项由 Agent 探索。PPA 是可选 Profile。</p>';
@@ -1161,7 +1161,7 @@ async function planResearch(form,button){
  const save=form.querySelector('button[type="submit"]');
  button.disabled=true;
  save.disabled=true;
- $("#form-error").textContent="";
+ $("#form-error").textContent="正在检查目录缓存并自动补齐，请稍候…";
  try{
    const response=await fetch("/api/plan",{method:"POST",
      headers:{"Content-Type":"application/json"},body:JSON.stringify(operationRequest(mode,request,"plan"))});
@@ -1215,7 +1215,7 @@ async function launchCampaign(form){
  launchSubmitting=true;
  const save=form.querySelector('button[type="submit"]');
  save.disabled=true;
- $("#form-error").textContent="";
+ $("#form-error").textContent="正在检查目录缓存并自动补齐，请稍候…";
  try{
    const response=await fetch("/api/launch",{method:"POST",
      headers:{"Content-Type":"application/json"},body:JSON.stringify(operationRequest(mode,request,"research"))});

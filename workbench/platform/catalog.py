@@ -6,6 +6,8 @@ from pathlib import Path
 from threading import RLock
 from alpha_research.state.store import atomic_write_json
 from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
+from alpha_research.state.capacity import SlotAdmissionError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.workflows.regular.scope import dataset_category, category_matches
@@ -125,19 +127,17 @@ class PlatformCatalog:
                     if cached == canonical:
                         return canonical[0], canonical[1], "file_cache"
                     cached = canonical
-                elif cached is not None:
-                    # Workbench choice cache can populate choices but is not
-                    # an executable research snapshot.
-                    return cached[0], cached[1], "choice_cache"
+                elif key[0] == "datasets":
+                    # Choice-cache bytes cannot substitute for the canonical
+                    # research snapshot. Prepare that snapshot on a cache miss.
+                    cached = None
             else:
                 cached = None
             if cached is None:
-                if key[0] != "settings" and not refresh:
-                    return None, None, "missing"
                 value = load(runtime)
                 canonical = self._existing_dataset_snapshot(runtime, key)
                 if key[0] == "datasets" and (canonical is None or canonical[0] != value):
-                    raise PlatformError("manual pull did not publish canonical dataset snapshot")
+                    raise PlatformError("catalog preparation did not publish canonical dataset snapshot")
                 observed = canonical[1] if canonical is not None else datetime.now(timezone.utc).isoformat()
                 source = "brain_api"
             else:
@@ -179,6 +179,21 @@ class PlatformCatalog:
         return {"source": "BRAIN", "observed_at": observed,
                 "cache_status": cache_status, "scopes": rows}
 
+    def _prepare(self, command, params, label):
+        """Fill a missing/invalid snapshot without leaking upstream error text."""
+        try:
+            return self.service.catalog_maintenance.prepare(command, params)
+        except (OSError, RuntimeError, ValueError) as exc:
+            if isinstance(exc, SlotAdmissionError):
+                reason = "存在运行中研究，目录暂不能更新"
+            elif isinstance(exc, PlatformError) and str(exc) == (
+                "unresolved platform occupancy blocks catalog replacement"
+            ):
+                reason = "存在未决平台回执，已有无效快照暂不能替换"
+            else:
+                reason = classify_catalog_failure(exc)
+            raise ValueError(f"自动准备{label}失败（{reason}），请稍后重试") from exc
+
     def datasets(self, region, delay=1, universe=None, category=None, refresh=False):
         if not isinstance(region, str) or not region or type(delay) is not int or delay != 1:
             raise ValueError("Regular 数据目录需要有效 Region 与 Delay 1")
@@ -192,8 +207,11 @@ class PlatformCatalog:
         missing = []
         for current in requested:
             def load(runtime, current=current):
-                return self.service.catalog_maintenance.pull("get_datasets",
-                    {"region": region, "delay": delay, "universe": current})
+                params = {"region": region, "delay": delay, "universe": current}
+                if refresh:
+                    return self.service.catalog_maintenance.pull("get_datasets", params)
+                return self._prepare("get_datasets", params,
+                                     f"{region}/D{delay}/{current} 数据集目录")
             rows, observed, cache_status = self._read(("datasets", region, delay, current), load, refresh)
             cache_sources.append(cache_status)
             if cache_status == "choice_cache":
@@ -244,7 +262,7 @@ class PlatformCatalog:
             raise ValueError("请选择至少一个 Dataset")
         result = self.datasets(region, delay, universe)
         if not result["complete"]:
-            raise ValueError("请先手动拉取完整 Dataset 目录")
+            raise ValueError("Dataset 目录自动准备未完成，请重试")
         rows = {row["id"]: row for row in result["datasets"]}
         if any(dataset not in rows for dataset in dataset_ids):
             raise ValueError("Dataset 不属于当前范围")
@@ -280,14 +298,14 @@ class PlatformCatalog:
         category, selected = request.get("category"), request.get("dataset_ids", [])
         result = self.datasets(region, delay, universe, category)
         if not result["complete"]:
-            raise ValueError("数据集目录缺失或过期，请先手动拉取：" + ", ".join(result["missing_universes"]))
+            raise ValueError("数据集目录自动准备未完成：" + ", ".join(result["missing_universes"]))
         ids = {row["id"] for row in result["datasets"]}
         if not ids or any(value not in ids for value in selected):
             raise ValueError("当前平台范围无可用数据集，或所选 Dataset / Category 已失效")
         self._validate_research_catalogs(region, delay, result["datasets"], selected)
 
     def _validate_research_catalogs(self, region, delay, datasets, selected):
-        """Check every requested combination locally before creating a task."""
+        """Reuse or prepare every requested combination before creating a task."""
         runtime = self.service.catalog
         requests = [("get_operators", {}, "算子目录")]
         for row in datasets:
@@ -303,16 +321,21 @@ class PlatformCatalog:
         missing = []
         for command, params, label in requests:
             query = CatalogQuery.create(command, params, runtime.transport.client.base_url)
-            snapshot, _, reason = runtime.snapshots.cached(
-                runtime.snapshots.path_for(query.relative), query.expected, query.rows_key)
-            if snapshot is not None and command == "get_dataset_details":
-                rows = snapshot[query.rows_key]
-                if len(rows) != 1 or rows[0]["id"] != params["dataset_id"]:
-                    snapshot, reason = None, "详情与 Dataset 不符"
+            for attempt in range(2):
+                snapshot, _, reason = runtime.snapshots.cached(
+                    runtime.snapshots.path_for(query.relative), query.expected, query.rows_key)
+                if snapshot is not None and command == "get_dataset_details":
+                    rows = snapshot[query.rows_key]
+                    if len(rows) != 1 or rows[0]["id"] != params["dataset_id"]:
+                        snapshot, reason = None, "详情与 Dataset 不符"
+                if snapshot is not None:
+                    break
+                if attempt == 0:
+                    self._prepare(command, params, label)
             if snapshot is None:
                 missing.append(f"{label}（{reason}）")
         if missing:
             detail = "；".join(missing[:12])
             if len(missing) > 12:
                 detail += f"；另有 {len(missing) - 12} 项目录未就绪"
-            raise ValueError("研究目录未就绪，请先手动拉取所选 Dataset 详情及字段、算子：" + detail)
+            raise ValueError("研究目录自动准备后仍未就绪：" + detail)

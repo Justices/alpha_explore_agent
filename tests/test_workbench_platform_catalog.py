@@ -39,6 +39,7 @@ class PlatformCatalogTests(unittest.TestCase):
             self._publish_fixture(scope, rows)
             return rows
         self.service.catalog_maintenance.pull.side_effect = pull
+        self.service.catalog_maintenance.prepare.side_effect = pull
         service.catalog = self.runtime
 
     def _publish_fixture(self, scope, rows):
@@ -176,18 +177,20 @@ class PlatformCatalogTests(unittest.TestCase):
         # Only the settings read is dispatched; no detail call per Dataset.
         self.assertEqual(self.runtime.setting_options.call_count, 1)
 
-    def test_missing_catalog_is_local_only(self):
+    def test_missing_catalog_is_fetched_and_cached(self):
         self.catalog.settings()
         result = self.catalog.datasets("USA", 1)
-        self.assertFalse(result["complete"])
-        self.assertEqual(result["missing_universes"], ["TOP1000", "TOP3000"])
-        self.assertEqual(result["datasets"], [])
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["missing_universes"], [])
+        self.assertEqual([row["id"] for row in result["datasets"]], ["a", "b"])
+        self.assertEqual(self.service.catalog_maintenance.prepare.call_count, 2)
         self.service.catalog_maintenance.pull.assert_not_called()
-        with self.assertRaisesRegex(ValueError, "手动拉取"):
-            self.catalog.validate_request("regular", {"region": "USA"})
-        self.service.catalog_maintenance.pull.assert_not_called()
+        self.service.catalog_maintenance.prepare.reset_mock()
+        cached = self.catalog.datasets("USA", 1)
+        self.assertEqual(cached["datasets"], result["datasets"])
+        self.service.catalog_maintenance.prepare.assert_not_called()
 
-    def test_expired_dataset_cache_requires_manual_pull(self):
+    def test_expired_dataset_cache_is_prepared_automatically(self):
         self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         path = next(self.catalog.root.rglob("datasets-*.json"))
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -198,15 +201,19 @@ class PlatformCatalogTests(unittest.TestCase):
         self.snapshots.clear()
         self.service.catalog_maintenance.pull.reset_mock()
         result = self.catalog.datasets("USA", 1, "TOP3000")
-        self.assertFalse(result["complete"])
+        self.assertTrue(result["complete"])
+        self.service.catalog_maintenance.prepare.assert_called_once_with(
+            "get_datasets", {"region": "USA", "delay": 1, "universe": "TOP3000"})
         self.service.catalog_maintenance.pull.assert_not_called()
 
-    def test_legacy_workbench_cache_does_not_authorize_research(self):
+    def test_choice_cache_without_research_snapshot_prepares_canonical_copy(self):
         self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
         self.snapshots.clear()
         self.service.catalog_maintenance.pull.reset_mock()
         result = self.catalog.datasets("USA", 1, "TOP3000")
-        self.assertEqual(result["cache_status"], "choice_cache")
+        self.assertEqual(result["cache_status"], "brain_api")
         self.assertEqual([row["id"] for row in result["datasets"]], ["a"])
-        self.assertFalse(result["complete"])
+        self.assertTrue(result["complete"])
+        self.service.catalog_maintenance.prepare.assert_called_once_with(
+            "get_datasets", {"region": "USA", "delay": 1, "universe": "TOP3000"})
         self.service.catalog_maintenance.pull.assert_not_called()

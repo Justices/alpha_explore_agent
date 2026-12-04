@@ -1,4 +1,4 @@
-"""Explicit catalog maintenance while no research owns account capacity."""
+"""Catalog preparation and refresh while no research owns account capacity."""
 
 from alpha_research.progress import write_progress
 from alpha_research.integrations.brain.common import PlatformError
@@ -18,11 +18,12 @@ class CatalogMaintenanceService:
         return self._maintain(command, params, refresh=True)
 
     def prepare(self, command, params):
-        """Reuse valid snapshots, or explicitly prepare an absent catalog.
+        """Reuse valid snapshots, or prepare missing/invalid catalogs before launch.
 
         Under unresolved occupancy no existing path may be replaced, including
         corrupt, stale or other-account snapshots. Admission stays excluded.
-        Research reads never call this method automatically.
+        Workbench preparation may call this automatically before task creation;
+        active research reads remain local to their pinned snapshot evidence.
         """
         return self._maintain(command, params, refresh=False)
 
