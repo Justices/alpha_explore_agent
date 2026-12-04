@@ -1,21 +1,13 @@
 """Translate Workbench research actions to the shared application boundary."""
 
-from alpha_research.application.task_maintenance import TaskMaintenance
 from alpha_research.application.task_configuration import checked_selection
 
 
 def research_action(workspace, request, credentials):
-    if (
-        isinstance(request, dict)
-        and set(request) == {"action", "id", "task_id"}
-        and request["action"] == "delete"
-        and not request["task_id"]
-    ):
-        application = workspace.open(credentials)
-        with application.supervisor.lock:
-            return 200, TaskMaintenance(
-                application.supervisor.tasks
-            ).delete_unassigned_campaign(request["id"])
+    if isinstance(request, dict) and request.get("action") == "delete":
+        if set(request) != {"action", "id", "task_id"}:
+            raise ValueError("删除研究参数无效")
+        return 200, workspace.delete_research(request["id"], request["task_id"])
     if isinstance(request, dict) and request.get("action") == "adopt":
         workflow = request.get("workflow")
         expected = {"action", "id", "workflow"}
@@ -53,11 +45,6 @@ def research_action(workspace, request, credentials):
         "task_id",
     }:
         return 200, application.supervisor.acknowledge_exit(task_id)
-    if action == "delete" and set(request) == {"action", "id", "task_id"}:
-        with application.supervisor.lock:
-            return 200, TaskMaintenance(application.supervisor.tasks).delete_campaign(
-                task_id, target
-            )
     if action == "resume" and set(request) == {
         "action",
         "id",

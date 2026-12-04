@@ -1,6 +1,7 @@
 """The sole owner of task queue, launch generations and terminal task state."""
 
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 from threading import Event, RLock, Thread
@@ -259,6 +260,15 @@ class TaskSupervisor:
                     self.reconcile_exit(self.tasks.load(task_id))
                 finally:
                     self.admission.retire(task_id)
+
+    @contextmanager
+    def maintenance(self, task_id):
+        """Keep a terminal task out of scheduling throughout local maintenance."""
+        with self.lock:
+            if task_id in self.threads or task_id in self.pending:
+                raise ValueError("研究仍在运行或排队，请先停止并等待退出")
+            with self.admission.runtime.task_maintenance(task_id):
+                yield
 
     def reconcile_exit(self, row, *, lease_held=False):
         task_id = row["task_id"]

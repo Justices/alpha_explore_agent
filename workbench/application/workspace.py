@@ -1,14 +1,20 @@
 """Own the Workbench connection to the shared research application."""
 
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from threading import RLock
 
 from alpha_research.application.queries.service import QueryService
+from alpha_research.application.task_maintenance import TaskMaintenance
 from alpha_research.application.runtime_host import ResearchServiceHost
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import update_stop_flag
+from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.state.deletion import LocalDeletionTransaction
+from alpha_research.state.workspaces import SharedWorkspaceLease
+from alpha_research.state.operation_lock import SubmissionGate
 from workbench.platform.catalog import PlatformCatalog
 
 
@@ -98,6 +104,33 @@ class WorkbenchWorkspace:
             raise ValueError("任务已退出")
         update_stop_flag(tasks.stop_path(task_id), True)
         return {"task_id": task_id, "stop_requested": True, "status": row["status"]}
+
+    def delete_research(self, campaign_id, task_id=None):
+        """Delete local evidence without authenticating or starting a Runtime."""
+        with self._lock, ExitStack() as stack:
+            if self._closed:
+                raise RuntimeError("workbench workspace is closed")
+            if self.application is not None:
+                stack.enter_context(self.application.supervisor.maintenance(task_id))
+            else:
+                stack.enter_context(SingleWriterLock(self.root / "state/task-supervisor.lock"))
+                if self.account is not None:
+                    stack.enter_context(self.account.task_maintenance(task_id))
+                else:
+                    # An independently running Runtime may still be draining
+                    # collectors after its research process has exited.
+                    stack.enter_context(SingleWriterLock(self.root / "state/brain-runtime.lock"))
+            maintenance = TaskMaintenance(TaskRepository(self.root))
+            with (SharedWorkspaceLease(self.root), SubmissionGate(self.root / "state"),
+                  SingleWriterLock(self.root / "state/logs/model_log.lock")):
+                if LocalDeletionTransaction.finish_pending(
+                        self.root, maintenance.deletion_key(task_id, campaign_id)):
+                    return {"deleted": campaign_id, "task_id": task_id}
+            try:
+                return (maintenance.delete_campaign(task_id, campaign_id) if task_id
+                        else maintenance.delete_unassigned_campaign(campaign_id))
+            except FileNotFoundError as exc:
+                raise ValueError("研究记录不存在或已删除") from exc
 
     def close(self):
         with self._lock:

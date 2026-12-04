@@ -1,6 +1,7 @@
 """Own the account HTTP session, workers, capacity and admitted task bindings."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Lock, RLock
 from uuid import uuid4
@@ -182,6 +183,16 @@ class BrainAccountRuntime:
                 self._retired_tasks.add(task_id)
             else:
                 self.allocator.release(task_id)
+
+    @contextmanager
+    def task_maintenance(self, task_id):
+        """Exclude new connections while an idle task's local files are removed."""
+        with self._lock:
+            if (task_id in self._task_connections
+                    or any(session.binding.task_id == task_id for session in self._sessions.values())
+                    or self.allocator.snapshot()["allocations"].get(task_id, 0)):
+                raise ValueError("研究的回测连接或槽位仍在运行，请等待退出后删除")
+            yield
 
     def capacity_snapshot(self):
         by_task = {}

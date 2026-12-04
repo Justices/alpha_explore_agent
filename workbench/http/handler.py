@@ -184,7 +184,7 @@ def handler_for(
                     None if credentials_from_config else self.browser_credentials()
                 )
                 local_control = isinstance(request, dict) and (
-                    (self.path == "/api/research" and request.get("action") == "stop")
+                    (self.path == "/api/research" and request.get("action") in ("stop", "delete"))
                     or (self.path == "/api/tasks" and request.get("action") == "stop")
                 )
                 if (
@@ -216,7 +216,10 @@ def handler_for(
                 self.respond_json(400, {"error": str(exc)})
             except (OSError, RuntimeError, KeyError, TypeError):
                 self.respond_json(
-                    503, {"error": "无法完成研究操作，请核对任务记录和平台连接"}
+                    503, {"error": ("本地文件尚未清理完成，请关闭占用文件后重试删除"
+                                   if self.path == "/api/research" and isinstance(request, dict)
+                                   and request.get("action") == "delete"
+                                   else "无法完成研究操作，请核对任务记录和平台连接")}
                 )
 
         def do_GET(self):

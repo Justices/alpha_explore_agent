@@ -877,4 +877,10 @@ Optimization 保存 `<run_id>_research_diagnosis.json`，年度来源证据独�
 
 非有限平台参数转换为领域错误；Regular BatchContext 对缺失身份与 runner 元数据显式拒绝。编排准入读取 `IntentRepository` 的规范快照，保留派生 runner 元数据的严格匹配。模拟 POST 异常只记录固定的错误类型与 UNKNOWN，不记录远程错误正文或认证信息，不触发自动重发。
 
-**验收边界。** 实际运行、打包及独立审查结果见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。真实模型、实时目录与提案构造已经执行；首组 8 条 POST 未取得恢复 Location，真实链路尚未进入回执、绩效归因、相关性与 Candidate 审计。未知预算及账户占用继续保留；另外四个 Universe 组合尚未回测。离线通过不能代替真实平台验收，窗口扰动仍为 §12.22 所述的未执行计划。
+**覆盖状态。** `CampaignCoverageProjection` 负责 Dataset 和组合的派生状态。技术故障、待恢复和用户停止后的未执行组合标记 `unexamined`，不能仅凭 Campaign 的 `unresolved` 或 `partial` 状态推断预算耗尽。显式回测预算耗尽及已结算的批次额度才产生 `skipped_budget`；按 Dataset 分配的额度复用 `RegularCampaign.schedule` 的已结算前缀计算，不把 reserved 当成已用额度。历史派生状态只在持有任务写锁后由 `CampaignRepository.save` 重投影，不能通过恢复执行刷新显示，也不改写请求、预算、活动项或模拟证据。
+
+**用户主动永久删除。** 根据用户“要一起删除”的明确要求，“删除研究”物理删除所选研究的记录及所属本地文件，包括未决回执和恢复证据。此操作是常规研究证据保留规则的显式例外。`TaskMaintenance` 核对进程退出、写锁、Supervisor 队列和 Runtime 活动连接／采集器；独占的隔离任务删除整个任务目录及外部操作记录，共享工作区由 `CampaignDeletionPlan` 按原始研究身份、批次路径边界、候选不可变来源及 Dataset 子优化关系精确清理，保留其他研究。历史评估、模型账本与修正、所属日志和 Case 派生数据随之清理；混合日志仅删除目标行。模型调用和 BRAIN 登录均非删除的前置条件。
+
+`LocalDeletionTransaction` 在首次移动前持久化删除计划，并区分移动、混合文件替换、物理清理及回滚阶段；相同删除请求可在部分移动或物理清理失败后继续完成。成功后删除临时计划及暂存文件，不保留隐藏的研究归档。Windows 在移动整个任务目录前关闭内部租约句柄，长路径统一使用 `LocalFileSystem`，拒绝越界及重定向路径。删除本地回执不代表远端请求已取消，不调用 BRAIN 撤销、Alpha 删除或模拟重投，也不清空账号共享缓存及其他研究的文件。
+
+**验收边界。** 实际运行、打包及独立审查结果见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。原限额 24 条的样例首组 8 条 POST 未取得恢复 Location，仍未决。后续独立工作台任务已核验 17 条 TOP1200 回测和 RA 失败结果；恢复该任务后，TOP400 首组 8 条又在 POST 时遇到连接异常，缺恢复地址。两个请求的未知占用均保留，不重投；Dataset 最终归因及优化收尾尚未完成，不能宣布真实端到端验收通过。离线通过不能代替真实平台验收，窗口扰动仍为 §12.22 所述的未执行计划。

@@ -1,15 +1,15 @@
 """Campaign files and their derived records share one durable owner."""
 
-import hashlib
-import json
 import re
-import shutil
-from tempfile import mkdtemp
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.state.filesystem import LocalFileSystem
+from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.workflows.regular.campaign.deletion import CampaignDeletionPlan
 from alpha_research.progress import write_progress
-from alpha_research.workflows.regular.campaign.contracts import _key, _subtask_summary
+from alpha_research.workflows.regular.campaign.contracts import _key
+from alpha_research.workflows.regular.campaign.coverage import CampaignCoverageProjection
 
 
 class CampaignRepository:
@@ -32,127 +32,14 @@ class CampaignRepository:
             raise ValueError("Campaign 不存在或已删除")
         return path, state
 
-    def delete(self, campaign_id):
-        """Remove the files owned by this Campaign while the caller holds the writer lock."""
-        root = self.root
+    def deletion_plan(self, campaign_id):
         path, state = self.load(campaign_id)
-        store = self.records
-        research_id = f"regular:campaign:{campaign_id}"
-        owned = {
-            path,
-            path.with_name(f"{campaign_id}_scope_plan.json"),
-            path.with_name(f"{campaign_id}_summary.json"),
-            root / "state" / "research_v1_1" / "iterations" / f"{campaign_id}.json",
-            path.parent / "field_pools" / campaign_id,
-            path.parent / "dataset_reviews" / campaign_id,
-            root
-            / "state/codex_threads"
-            / hashlib.sha256(research_id.encode()).hexdigest(),
-            store.path_for("campaign", campaign_id),
-        }
-        for item in state.get("items", []):
-            subtask_id = _key(
-                {"campaign_id": campaign_id, "dataset_id": item["dataset_id"]}
-            )
-            combination_id = _key(
-                {
-                    "subtask_id": subtask_id,
-                    **{key: item[key] for key in ("region", "delay", "universe")},
-                }
-            )
-            owned.update(
-                (
-                    store.path_for("dataset_subtask", subtask_id),
-                    store.path_for("combination", combination_id),
-                )
-            )
-        batches = []
-        for context_path in (root / "runs").glob("*/*/*/*/*/batch_context.json"):
-            context = read_json(context_path, default={})
-            if (
-                not isinstance(context, dict)
-                or context.get("research_id") != research_id
-            ):
-                continue
-            batch = context_path.parent
-            batches.append(batch)
-            owned.add(batch)
-            for intent_path in batch.rglob("*_intent.json"):
-                intent = read_json(intent_path, default={})
-                if not isinstance(intent, dict) or intent.get("status") not in {
-                    "READ_BACK",
-                    "PREPARED",
-                    "STOPPED_BEFORE_SUBMISSION",
-                }:
-                    raise ValueError(f"回测提交状态待确认，请先恢复 {batch.name}")
-            case_key, run_id = (
-                context.get("platform_case_key"),
-                context.get("platform_run_id"),
-            )
-            if all(
-                isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]+", key)
-                for key in (case_key, run_id)
-            ):
-                session = root / "state/platform/cases" / case_key / "sessions" / run_id
-                for marker_path in (session / "batches").glob("*.post_started.json"):
-                    marker = read_json(marker_path, default={})
-                    progress = read_json(
-                        marker_path.with_suffix("").with_suffix(".progress.json"),
-                        default={},
-                    )
-                    if (
-                        not isinstance(marker, dict)
-                        or not isinstance(progress, dict)
-                        or progress.get("status") != "COMPLETE"
-                        or not marker.get("request_sha256")
-                        or progress.get("request_sha256") != marker["request_sha256"]
-                    ):
-                        raise ValueError(f"BRAIN 回执待确认，请先恢复 {batch.name}")
-                owned.add(session)
-        for kind in ("candidate", "preferred"):
-            for record_path in (store.root / kind).glob("*.json"):
-                body = record_path.read_text(encoding="utf-8").casefold()
-                if any(
-                    json.dumps(str(batch), ensure_ascii=False)[1:-1].casefold() in body
-                    for batch in batches
-                ):
-                    raise ValueError("此 Campaign 的文件仍被候选或优选记录引用")
-        for ref in (root / "state/logs/workbench").glob("*.campaign.json"):
-            if read_json(ref) == {"campaign_id": campaign_id}:
-                # Process receipts and leases belong to TaskSupervisor and
-                # remain available after domain evidence is deleted.
-                owned.add(ref)
-        for ref in (root / "state/logs/model_calls").glob("*.record.json"):
-            record = read_json(ref, default={})
-            if isinstance(record, dict) and record.get("research_id") == research_id:
-                call_id = ref.name.removesuffix(".record.json")
-                owned.update(
-                    ref.with_name(f"{call_id}.{kind}.json")
-                    for kind in ("record", "context", "response")
-                )
-                session_id = record.get("session_id")
-                if isinstance(session_id, str) and re.fullmatch(
-                    r"[0-9a-f]{32}", session_id
-                ):
-                    owned.add(root / "state/logs/model_sessions" / f"{session_id}.json")
-        for target in owned:
-            if not target.is_relative_to(root) or target.resolve() != target:
-                raise ValueError("研究文件路径超出所属目录")
-        staging = Path(mkdtemp(prefix=".delete-campaign-", dir=root))
-        moved = []
-        try:
-            for target in [*sorted(owned - {path}), path]:
-                if target.exists():
-                    destination = staging / target.relative_to(root)
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    target.rename(destination)
-                    moved.append((target, destination))
-        except OSError:
-            for target, destination in reversed(moved):
-                destination.rename(target)
-            shutil.rmtree(staging)
-            raise
-        shutil.rmtree(staging)
+        return CampaignDeletionPlan(self.root, self.records, path, state)
+
+    def delete(self, campaign_id, *, deletion_root=None, deletion_key=None):
+        """Remove owned local evidence while the caller holds its writer lock."""
+        with SingleWriterLock(self.root / "state/logs/model_log.lock"):
+            self.deletion_plan(campaign_id).execute(root=deletion_root, key=deletion_key)
 
     def publish_record(self, kind, record):
         store = self.records
@@ -209,7 +96,7 @@ class CampaignRepository:
                 "updated_at"
             ):
                 raise ValueError("Campaign checkpoint changed; reload before saving")
-        summaries = _subtask_summary(state)
+        summaries = CampaignCoverageProjection(state).summarize()
         completed = {entry["item_index"] for entry in state["completed"]}
         subtask_ids = []
         records = []

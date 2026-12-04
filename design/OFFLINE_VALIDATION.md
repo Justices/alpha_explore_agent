@@ -137,3 +137,15 @@
 新复盘持久化输入版本 2，旧无版本记录继续使用原输入投影，拒绝未知版本。离线用例先复现原审核大对象进入模型的问题，再验证摘要、原始证据不变、旧输入兼容以及中断后同一输入恢复。独立审查无新增 P1/P2，专项 10 项通过；未调用真实模型或新增回测。测量证据为 `acceptance/20261204_e2e_completion/dataset_review_compaction.json`。
 
 最终稳定源码回归 186 项、0 失败、0 错误、0 跳过，运行前后 Python 源码和测试摘要一致；涵盖完整 Regular 研究、归因重试、Campaign、优化反馈及保存复盘边界。另有 21 项 CLI、真实领域对象的离线多 Dataset 编排、回测预算和恢复预检全部通过，平台与模型边界均为离线替身。专项与较广集合有重叠，不相加计数。证据为同目录 `dataset_review_regressions.json` / `.log`、`dataset_review_source_hashes.json`。
+
+## 2026-12-04 恢复现有 EUR 任务后的真实验收
+
+按用户“好继续验收”恢复现有工作台任务 `76bcafe82a5142f69bc6ce6b49b66912`，复用 TOP1200 的 17 条已核验结果；没有另建任务，也没有重投原限额 24 条样例的未知请求。新 launch 为 `e38d4a593ff34672a650a5b2b46596de`。原任务未指定 max_simulations；此次恢复后账本为 17 条 READ_BACK 加 8 条 OUTCOME_UNKNOWN，不能把未知请求算作完成。
+
+北京时间 15:40:30，TOP400 首组 8 条进入 POST；15:41:03 共享 Runtime 持久化 `POST_SIMULATIONS / ConnectionError / UNKNOWN`，没有恢复 Location，15:41:41 Campaign 停在原活动项。底层代理、网络或远端服务的具体成因尚无充分证据。15:44 与 15:53 两次只读查询各检查最新 100 条 IS 记录，后一次验证日期倒序及窗口覆盖；8 条同表达式结果全部属于旧 TOP1200，设置不符，不能用于结清 TOP400。未找到匹配结果不证明未提交，因此不退款、不清占用、不重发。
+
+模型侧累计 8 次调用均成功，校正后 reported_tokens=516836，reported_token_limit=null、token_usage_mode=observe、blocked=false。这次暂停来自回测请求未决，不是 Token 用量阻断。TOP2500 仍保留此前旧 Token 阈值导致的技术失败；TOP800、TOPCS1600 未检查，Dataset 最终归因和优化收尾未执行，Candidate 为 0。真实端到端验收仍未通过。
+
+验收同时发现覆盖投影把技术暂停后的组合误报为 skipped_budget。新增面向对象 `CampaignCoverageProjection`，区分未检查、待恢复、用户停止与真实预算耗尽，并复用 RegularCampaign 的调度前缀独立判断各 Dataset 已结算额度。先复现 5 个失败用例，修复后补充独立审查指出的“Dataset A 已耗尽、B 未决”边界；最终 8 个专项用例通过。稳定源码相关回归 82 项、0 失败、0 错误、0 跳过，覆盖 Campaign、恢复、多 Dataset、回测预算及工作台；独立复审无遗留 P1/P2，各集合存在重叠，不累加计数。
+
+任务确认退出后，持有各任务的 launch lease 和 execution lock，经 CampaignRepository.save 更新两份相关检查点的派生覆盖状态。只改变 subtasks 和 updated_at，请求、预算、活动项及原始模拟证据不变；16 份受保护文件摘要全部一致。15:59 工作台正常重启并经 API 验证显示新状态，预约槽位为 0，两笔未知 POST 继续占用 2 个平台槽位。证据位于用户状态根 `acceptance/20261204_existing_eur_resume/`，包括 `acceptance_result.json`、`readonly_reconciliation/`、`coverage_reprojection/`、`coverage_regressions_final.json` 和对应日志。

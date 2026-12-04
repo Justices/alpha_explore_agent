@@ -1,0 +1,346 @@
+"""Permanent local deletion uses owned paths and never starts external work."""
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from alpha_research.application.task_maintenance import TaskMaintenance
+from alpha_research.integrations.brain.runtime.ledger import SubmissionLedger
+from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
+from alpha_research.orchestration.tasks.repository import TaskRepository
+from alpha_research.orchestration.recovery.repository import RecoveryJournalRepository
+from alpha_research.state.filesystem import LocalFileSystem
+from alpha_research.state.deletion import LocalDeletionTransaction
+from alpha_research.state.records import ResearchRecordStore
+from alpha_research.state.store import atomic_write_json
+from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
+from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
+from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+from workbench.application.actions import research_action
+from workbench.application.workspace import WorkbenchWorkspace
+
+
+class ResearchDeletionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.tasks = TaskRepository(self.root)
+        self.task_id, self.campaign_id = "a" * 32, "c" * 32
+        self.tasks.save({"task_id": self.task_id, "launch_id": "b" * 32, "status": "exited"})
+        self.workspace = self.tasks.workspace(self.task_id)
+        self.campaign = self.workspace / "state/research_v1_1/campaign_runs" / (self.campaign_id + ".json")
+        atomic_write_json(self.campaign, {"campaign_id": self.campaign_id, "status": "unresolved"})
+        self.batch = self.workspace / "runs/EUR/D1/TOP400/acquisition_model/20261204_153853_91e78582"
+        atomic_write_json(self.batch / "batch_context.json", {
+            "research_id": "regular:campaign:" + self.campaign_id,
+            "platform_case_key": "case1", "platform_run_id": "run1",
+        })
+        atomic_write_json(self.batch / "execution/group/simulation_intent.json", {"status": "OUTCOME_UNKNOWN"})
+        self.marker = self.workspace / "state/platform/cases/case1/sessions/run1/batches/one.post_started.json"
+        atomic_write_json(self.marker, {"task_id": self.task_id, "account_namespace": "fixture",
+                                       "request_sha256": "1" * 64, "submission_keys": ["2" * 64]})
+        atomic_write_json(self.marker.with_name("one.progress.json"), {"status": "SUBMITTING"})
+        for relative in (
+            "state/logs/model_budget/usage.json", "state/logs/model_calls/call.record.json",
+            "state/research_v1_1/candidate/evaluation.json", "state/campaigns/case1.json",
+            "state/simulation_budgets/usage.json", "state/platform/tag_plans/tag.json",
+        ):
+            atomic_write_json(self.workspace / relative, {"research_id": "regular:campaign:" + self.campaign_id})
+        atomic_write_json(self.root / "state/research_operations" / (self.task_id + ".json"), {"task_id": self.task_id})
+        atomic_write_json(self.tasks.stop_path(self.task_id), {"stop": True})
+
+    def test_unknown_receipts_and_all_isolated_task_files_are_deleted(self):
+        other = "d" * 32
+        self.tasks.save({"task_id": other, "launch_id": "e" * 32, "status": "exited"})
+        keep = self.tasks.workspace(other) / "runs/keep.json"
+        atomic_write_json(keep, {"keep": True})
+        before = hashlib.sha256(keep.read_bytes()).hexdigest()
+        self.assertEqual(len(list(SubmissionLedger(self.root / "state").pending("fixture"))), 1)
+        try:
+            result = TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        except ValueError as exc:
+            self.fail(f"Explicit permanent deletion must accept an unknown receipt: {exc}")
+        self.assertEqual(result["deleted"], self.campaign_id)
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+        self.assertFalse((self.root / "state/research_operations" / (self.task_id + ".json")).exists())
+        self.assertFalse((self.root / "state" / ("task-" + self.task_id + ".stop")).exists())
+        self.assertEqual(len(list(SubmissionLedger(self.root / "state").pending("fixture"))), 0)
+        self.assertEqual([row["task_id"] for row in self.tasks.list()], [other])
+        self.assertEqual(hashlib.sha256(keep.read_bytes()).hexdigest(), before)
+        self.assertFalse(list(self.root.glob(".delete-*")))
+
+    def test_running_task_is_not_deleted(self):
+        row = self.tasks.load(self.task_id)
+        row["status"] = "running"
+        self.tasks.save(row)
+        with self.assertRaisesRegex(ValueError, "退出"):
+            TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertTrue(self.campaign.exists())
+
+    def test_held_writer_prevents_deletion(self):
+        with SingleWriterLock(self.tasks.execution_lock(self.task_id)):
+            with self.assertRaises(WriterLockError):
+                TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertTrue(self.campaign.exists())
+
+    def test_different_campaign_is_not_deleted(self):
+        with self.assertRaises(ValueError):
+            TaskMaintenance(self.tasks).delete_campaign(self.task_id, "f" * 32)
+        self.assertTrue(self.campaign.exists())
+
+    def test_unknown_unassigned_campaign_can_be_physically_deleted(self):
+        try:
+            CampaignRepository(self.workspace, ResearchRecordStore(self.workspace)).delete(self.campaign_id)
+        except ValueError as exc:
+            self.fail(f"Unassigned Campaign deletion must accept an unknown receipt: {exc}")
+        self.assertFalse(self.campaign.exists())
+        self.assertFalse(self.batch.exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_cold_workbench_deletes_without_opening_platform_or_credentials(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        with patch.object(workspace, "open", side_effect=AssertionError("No platform startup for deletion")):
+            code, _ = research_action(workspace, {"action": "delete", "id": self.campaign_id,
+                                                 "task_id": self.task_id}, None)
+        self.assertEqual(code, 200)
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+
+    def test_runtime_reservation_blocks_deleting_an_exited_task(self):
+        runtime = BrainAccountRuntime(self.root / "state", client=Mock())
+        self.addCleanup(runtime.close)
+        runtime.allocator.acquire(self.task_id, 1, timeout=0)
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root,
+                                       transport=SimpleNamespace(account=runtime))
+        with patch.object(workspace, "open", side_effect=AssertionError("No platform startup for deletion")):
+            with self.assertRaisesRegex(ValueError, "运行|连接|槽位"):
+                research_action(workspace, {"action": "delete", "id": self.campaign_id,
+                                           "task_id": self.task_id}, None)
+        self.assertTrue(self.campaign.exists())
+
+    def test_draining_runtime_session_blocks_deletion_after_process_exit(self):
+        runtime = BrainAccountRuntime(self.root / "state", client=Mock())
+        self.addCleanup(runtime.close)
+        runtime._sessions["draining"] = SimpleNamespace(binding=SimpleNamespace(task_id=self.task_id))
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root,
+                                       transport=SimpleNamespace(account=runtime))
+        try:
+            with self.assertRaisesRegex(ValueError, "连接"):
+                workspace.delete_research(self.campaign_id, self.task_id)
+        finally:
+            runtime._sessions.clear()
+        self.assertTrue(self.campaign.exists())
+
+    def test_second_campaign_prevents_whole_task_removal(self):
+        other = self.campaign.with_name("d" * 32 + ".json")
+        atomic_write_json(other, {"campaign_id": "d" * 32})
+        TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertTrue(self.tasks.directory(self.task_id).is_dir())
+        self.assertTrue(other.is_file())
+        self.assertFalse(self.campaign.exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_long_paths_are_physically_removed(self):
+        deep = self.batch / ("nested_" + "x" * 65) / ("nested_" + "y" * 65) / "evidence.json"
+        atomic_write_json(deep, {"status": "OUTCOME_UNKNOWN"})
+        self.assertGreater(len(str(deep)), 260)
+        TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertFalse(LocalFileSystem.path(deep).exists())
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+
+    def test_failed_physical_cleanup_can_be_retried_without_task_metadata(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        request = {"action": "delete", "id": self.campaign_id, "task_id": self.task_id}
+        with patch("alpha_research.state.deletion.shutil.rmtree", side_effect=PermissionError("busy file")):
+            with self.assertRaises(PermissionError):
+                research_action(workspace, request, None)
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+        code, _ = research_action(workspace, request, None)
+        self.assertEqual(code, 200)
+        self.assertFalse(list(self.root.glob(".delete-*")))
+
+    def test_deletion_rejects_paths_outside_its_root(self):
+        with self.assertRaises(ValueError):
+            LocalDeletionTransaction(self.workspace, [self.root / "outside"])
+        with self.assertRaises(ValueError):
+            LocalDeletionTransaction(self.root, [self.root])
+
+    def test_interrupted_move_resumes_from_durable_plan(self):
+        first, second = self.root / "first.json", self.root / "second.json"
+        atomic_write_json(first, {"first": True})
+        atomic_write_json(second, {"second": True})
+        code = '''
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from alpha_research.state.deletion import LocalDeletionTransaction
+root = Path(sys.argv[1])
+rename = Path.rename
+def interrupted(path, target):
+    result = rename(path, target)
+    os._exit(73)
+with patch.object(Path, "rename", interrupted):
+    LocalDeletionTransaction(root, [root / "first.json", root / "second.json"], key="crash").execute()
+'''
+        child = subprocess.run([sys.executable, "-c", code, str(self.root)], capture_output=True)
+        self.assertEqual(child.returncode, 73, child.stderr.decode())
+        self.assertTrue(LocalDeletionTransaction.finish_pending(self.root, "crash"))
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertFalse(list(self.root.glob(".delete-*")))
+
+    def test_shared_cleanup_uses_origin_not_comparison_references(self):
+        records = self.workspace / "state/research_v1_1"
+        own, other = "1" * 32, "2" * 32
+        own_row = {"candidate_id": own, "workflow": "regular", "candidate_ref": str(self.batch),
+                   "source_ref": str(self.batch / "audit.json")}
+        other_row = {"candidate_id": other, "workflow": "regular", "candidate_ref": str(self.batch) + "_other",
+                     "source_ref": str(self.batch) + "_other/audit.json",
+                     "evidence_refs": {"comparison": str(self.batch)}}
+        for kind in ("candidate", "preferred"):
+            atomic_write_json(records / kind / (own + ".json"), own_row)
+            atomic_write_json(records / kind / (other + ".json"), other_row)
+            atomic_write_json(records / "evaluation_history" / kind / own / "old.json", own_row)
+            atomic_write_json(records / "evaluation_history" / kind / other / "old.json", other_row)
+        CampaignRepository(self.workspace, ResearchRecordStore(self.workspace)).delete(self.campaign_id)
+        for kind in ("candidate", "preferred"):
+            self.assertTrue((records / kind / (other + ".json")).exists())
+            self.assertTrue((records / "evaluation_history" / kind / other / "old.json").exists())
+            self.assertFalse((records / kind / (own + ".json")).exists())
+            self.assertFalse((records / "evaluation_history" / kind / own).exists())
+
+    def test_shared_model_logs_and_corrections_remove_only_owned_rows(self):
+        research = "regular:campaign:" + self.campaign_id
+        log = self.workspace / "state/logs/model_log.jsonl"
+        keep = b'{"research_id":"other","message":"keep exact bytes"}\r\n'
+        log.write_bytes((json.dumps({"research_id": research}) + "\n").encode() + keep)
+        correction = log.parent / "model_usage_corrections" / ("1" * 64 + ".json")
+        backup = correction.with_name(correction.stem + ".original_ledger.json")
+        atomic_write_json(correction, {"research_id": research})
+        atomic_write_json(backup, {"research_id": research})
+        CampaignRepository(self.workspace, ResearchRecordStore(self.workspace)).delete(self.campaign_id)
+        self.assertEqual(log.read_bytes(), keep)
+        self.assertFalse(correction.exists())
+        self.assertFalse(backup.exists())
+
+    def test_move_failure_rolls_back_all_previously_moved_files(self):
+        first, second = self.root / "first.json", self.root / "second.json"
+        atomic_write_json(first, {"first": True})
+        atomic_write_json(second, {"second": True})
+        saved = {p: p.read_bytes() for p in (first, second)}
+        rename = Path.rename
+        def fail_second(path, target):
+            if LocalFileSystem.logical(path) == second:
+                raise OSError("move failed")
+            return rename(path, target)
+        with patch.object(Path, "rename", autospec=True, side_effect=fail_second):
+            with self.assertRaises(OSError):
+                LocalDeletionTransaction(self.root, [first, second]).execute()
+        self.assertEqual({p: p.read_bytes() for p in (first, second)}, saved)
+        self.assertFalse(list(self.root.glob(".delete-*")))
+
+    def test_shared_case_ledger_keeps_other_batches_and_alpha_states(self):
+        case = self.workspace / "runs/cases/case.json"
+        other = str(self.batch) + "_other"
+        atomic_write_json(case, {"batches": [
+            {"batch": str(self.batch), "alpha_ids": ["A"]},
+            {"batch": other, "alpha_ids": ["B"]}],
+            "contenders": {"A": {"batch": str(self.batch)}, "B": {"batch": other}}})
+        alpha_states = self.workspace / "runs/alpha_states.json"
+        atomic_write_json(alpha_states, {"A": {"status": "pending"}, "B": {"status": "pass"}})
+        CampaignRepository(self.workspace, ResearchRecordStore(self.workspace)).delete(self.campaign_id)
+        row = json.loads(case.read_text())
+        self.assertEqual([x["batch"] for x in row["batches"]], [other])
+        self.assertEqual(set(row["contenders"]), {"B"})
+        self.assertEqual(set(json.loads(alpha_states.read_text())), {"B"})
+
+    def test_dataset_optimization_files_are_deleted_but_independent_run_survives(self):
+        run, branch, source, other = "3" * 32, "4" * 32, "5" * 32, "6" * 32
+        records = self.workspace / "state/research_v1_1"
+        atomic_write_json(self.campaign.parent / "dataset_reviews" / self.campaign_id / "dataset/review.json",
+                          {"optimization_run_id": run})
+        for kind, identity in (("optimization_run", run), ("candidate_branch", branch)):
+            atomic_write_json(records / kind / (identity + ".json"), {
+                "run_id": run, "branch_id": branch, "source_id": source, "research_id": "optimization:" + run})
+        atomic_write_json(records / "optimization_source" / (source + ".json"), {"source_id": source})
+        snapshot = records / "optimization/snapshots" / (source + ".json")
+        atomic_write_json(snapshot, {"alpha_id": "A"})
+        intent = records / "optimization" / (run + "_simulation_intent.json")
+        atomic_write_json(intent, {"status": "OUTCOME_UNKNOWN"})
+        independent = records / "optimization_run" / (other + ".json")
+        atomic_write_json(independent, {"run_id": other, "research_id": "optimization:" + other})
+        TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertTrue(independent.exists())
+        self.assertFalse(snapshot.exists())
+        self.assertFalse(intent.exists())
+        self.assertFalse((records / "candidate_branch" / (branch + ".json")).exists())
+
+    def test_shared_binding_removes_task_metadata_and_preserves_other_research(self):
+        root = self.root / "shared"
+        campaign = root / "state/research_v1_1/campaign_runs" / (self.campaign_id + ".json")
+        atomic_write_json(campaign, {"campaign_id": self.campaign_id})
+        other = campaign.with_name("d" * 32 + ".json")
+        atomic_write_json(other, {"campaign_id": "d" * 32})
+        binding = WorkspaceBinding(root, self.task_id, "shared", "regular:campaign:" + self.campaign_id,
+                                   (campaign.relative_to(root).as_posix(),))
+        WorkspaceRegistry(root).bind(binding)
+        tasks = TaskRepository(root)
+        tasks.save({"task_id": self.task_id, "launch_id": "b" * 32, "status": "exited"})
+        TaskMaintenance(tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertFalse(tasks.directory(self.task_id).exists())
+        self.assertFalse(campaign.exists())
+        self.assertTrue(other.exists())
+
+    def test_cleanup_retry_preserves_new_writes_from_another_research(self):
+        log = self.root / "model_log.jsonl"
+        log.write_bytes(b'{"research_id":"removed"}\n{"research_id":"kept"}\n')
+        kept = b'{"research_id":"kept"}\n'
+        transaction = LocalDeletionTransaction(self.root, [], key="mixed", replacements={log: kept})
+        with patch.object(LocalDeletionTransaction, "_publish", side_effect=PermissionError("busy")):
+            with self.assertRaises(PermissionError):
+                transaction.execute()
+        new = b'{"research_id":"new"}\n'
+        log.write_bytes(new)
+        with self.assertRaisesRegex(ValueError, "变化|写入"):
+            LocalDeletionTransaction.finish_pending(self.root, "mixed")
+        self.assertEqual(log.read_bytes(), new)
+
+    def test_role_scoped_codex_threads_are_removed(self):
+        research = "regular:campaign:" + self.campaign_id
+        role = "research_lead"
+        digest = hashlib.sha256((research + ":role:" + role).encode()).hexdigest()
+        thread = self.workspace / "state/codex_threads" / digest
+        atomic_write_json(thread / "thread.json", {"status": "bound", "thread_id": "fixture"})
+        atomic_write_json(thread / "usage/ledger.json", {"count": 12})
+        atomic_write_json(self.workspace / "state/logs/model_calls/1.record.json",
+                          {"research_id": research, "agent_role": role})
+        CampaignRepository(self.workspace, ResearchRecordStore(self.workspace)).delete(self.campaign_id)
+        self.assertFalse(thread.exists())
+
+    def test_owned_recovery_journals_are_removed_without_following_comparisons(self):
+        journals = RecoveryJournalRepository(self.workspace)
+        own = journals.path_for("regular", self.batch)
+        other = journals.path_for("regular", str(self.batch) + "_other")
+        journals.save(own, {"workflow": "regular", "target_ref": str(self.batch), "status": "BLOCKED"})
+        journals.save(other, {"workflow": "regular", "target_ref": str(self.batch) + "_other",
+                              "status": "BLOCKED", "comparison_ref": str(self.batch)})
+        receipt = journals.root / "tasks" / (self.task_id + ".json")
+        manual = journals.root / "manual" / own.name
+        for path in (receipt, manual):
+            atomic_write_json(path, {"workflow": "regular", "target_ref": str(self.batch),
+                                    "task_id": self.task_id, "recovery_journal_ref": str(own)})
+        CampaignRepository(self.workspace, ResearchRecordStore(self.workspace)).delete(self.campaign_id)
+        self.assertFalse(own.exists())
+        self.assertFalse(receipt.exists())
+        self.assertFalse(manual.exists())
+        self.assertTrue(other.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

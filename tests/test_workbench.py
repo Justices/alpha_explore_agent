@@ -31,6 +31,8 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
@@ -1638,13 +1640,24 @@ class WorkbenchLaunchTests(unittest.TestCase):
                     and time.monotonic() < deadline
                 ):
                     time.sleep(0.01)
-                self.assertEqual(action("delete", saved_id), 400)
                 self.assertTrue(batch.exists())
-                atomic_write_json(intent, {"status": "READ_BACK"})
-                self.assertEqual(action("delete", saved_id), 200)
+                # An exit receipt can precede the supervisor's final retirement.
+                deadline = time.monotonic() + 3
+                while task["task_id"] in resources.application.supervisor.threads and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                deleted_code, _, deleted_body = post(
+                    {"action": "delete", "id": saved_id, "task_id": task["task_id"]},
+                    "/api/research", "")
+                self.assertEqual(deleted_code, 200, deleted_body)
                 self.assertFalse(saved_path.exists())
                 self.assertFalse(summary.exists())
                 self.assertFalse(batch.exists())
+                self.assertFalse(TaskRepository(root).directory(task["task_id"]).exists())
+                self.assertEqual(action("delete", saved_id, session=""), 400)
+                for suffix in ("status", "events"):
+                    with self.assertRaises(urllib.error.HTTPError) as missing:
+                        urllib.request.urlopen(origin + "/api/tasks/" + task["task_id"] + "/" + suffix)
+                    self.assertEqual(missing.exception.code, 404)
                 self.assertEqual(action("resume", saved_id), 400)
                 clock.return_value = 86500
                 self.assertEqual(post(request, cookie=cookie)[0], 401)

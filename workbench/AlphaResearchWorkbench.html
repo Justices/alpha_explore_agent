@@ -1,6 +1,14 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="WorldQuant BRAIN Alpha 研究与审计"><title>Alpha 研究工作台</title><style>:root{color-scheme:dark;--bg:#0c111b;--panel:#121a28;--line:#263447;--muted:#96a7bd;--text:#edf3fb;--teal:#59e3cc;--amber:#f4ca79;--red:#ff9caa;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}button,input,select,textarea{font:inherit}button{cursor:pointer;color:inherit;border:1px solid var(--line);background:#172335;border-radius:8px;padding:8px 13px;white-space:nowrap}button:hover{border-color:var(--teal)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--teal);outline-offset:2px}.primary{background:var(--teal);color:#08231e;font-weight:750;border-color:transparent}.quiet{background:transparent}.sidebar{width:224px;position:fixed;inset:0 auto 0 0;background:#101725;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:26px 16px;z-index:2}.brand{display:flex;align-items:center;gap:11px;font-weight:800;letter-spacing:.12em;padding:0 8px 32px}.brand small,.sidebarfoot small{display:block;font-size:11px;color:var(--muted);letter-spacing:.05em;font-weight:500}.logo{display:grid;place-items:center;background:#183f42;color:var(--teal);border:1px solid #2a6a67;border-radius:11px;width:39px;height:39px;font-size:27px;line-height:1}.navlabel{color:var(--muted);font-size:11px;padding:0 10px 9px;letter-spacing:.16em}nav{display:grid;gap:5px}nav button{text-align:left;background:none;border-color:transparent;color:#aebdd0;padding:9px 12px}nav button span{display:inline-block;width:20px}nav button.active{background:#163234;border-color:#23534f;color:var(--teal)}.sidebarfoot{margin-top:auto;padding:12px 8px;color:#bdc9d8}.dot{display:inline-block;width:7px;height:7px;background:var(--teal);border-radius:50%;margin-right:6px}.main{margin-left:224px}header{min-height:66px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 30px;color:var(--muted)}header strong{color:var(--text)}.sep{padding:0 8px}.header-actions,.actions,.toolbar,.dialog-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}main{padding:28px 30px;max-width:1580px;margin:auto}.hero{border:1px solid #25434c;background:radial-gradient(ellipse at 88% 10%,#164043 0%,transparent 55%),#121e2c;padding:25px 30px;border-radius:14px;margin-bottom:20px}.eyebrow{font:700 11px ui-monospace,Consolas,monospace;letter-spacing:.15em;color:var(--teal)}h1{font-size:clamp(27px,4vw,39px);margin:8px 0 2px;letter-spacing:-.035em}h2{font-size:18px;margin:0}h3{margin:0 0 7px;font-size:15px}p{margin:5px 0;color:var(--muted)}.stats,.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.stat,.panel,.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px}.stat strong{display:block;font:700 29px ui-monospace,Consolas,monospace;color:var(--teal);margin-top:4px}.stat span,.muted{color:var(--muted)}.panel{padding:0;margin-bottom:16px;overflow:hidden}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 17px;flex-wrap:wrap}.toolbar{padding:0 17px 14px}input,select,textarea{min-width:0;border:1px solid var(--line);border-radius:7px;background:#0e1725;color:var(--text);padding:8px 10px}.toolbar input{width:138px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:11px 14px;border-top:1px solid var(--line);white-space:nowrap}th{font-size:12px;color:var(--muted);font-weight:600;background:#101826}td{font-variant-numeric:tabular-nums}td:first-child,th:first-child{padding-left:17px}.tag{display:inline-block;padding:2px 8px;border-radius:999px;background:#20304a;color:#bed4f3;font-size:11px}.good{background:#153c38;color:var(--teal)}.warn{background:#3a3023;color:var(--amber)}.bad{background:#422735;color:var(--red)}.empty{text-align:center;padding:27px 16px;border-top:1px solid var(--line)}.empty p{margin:7px auto 13px;max-width:500px}.steps{display:flex;flex-wrap:wrap;gap:8px;padding:0 17px 15px}.steps span{border:1px solid var(--line);border-radius:7px;padding:6px 10px;color:#b9c9d8}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.card p{overflow-wrap:anywhere;white-space:pre-wrap}.card .actions{margin-top:12px}.card .tag{margin-right:4px}.details{display:grid;gap:12px;padding:0 17px 16px}.detail{background:#0e1725;border:1px solid var(--line);border-radius:8px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}.metric{color:var(--teal);font-weight:700}footer{font-size:12px;color:var(--muted);padding:7px 0}footer span{padding:0 6px}dialog{background:#121a28;color:var(--text);border:1px solid #36546b;border-radius:14px;width:min(760px,94vw);max-height:88vh;padding:0}dialog::backdrop{background:#050a12bc}form{padding:18px}.dialog-head,.dialog-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.dialog-head{margin-bottom:13px}.dialog-actions{justify-content:flex-end;margin-top:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field{display:grid;gap:4px;align-content:start;color:#c5d1df;font-size:13px}.wide{grid-column:1/-1}textarea{resize:vertical;min-height:60px}.section{margin:14px 0 8px;border-bottom:1px solid var(--line);padding-bottom:5px}#form-error{color:var(--red)}#toast{position:fixed;right:18px;bottom:16px;z-index:4;background:#1e333e;color:var(--text);border-radius:8px;padding:0;max-width:min(440px,90vw)}#toast:not(:empty){padding:10px 14px}@media(max-width:800px){.sidebar{position:static;width:auto;padding:10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 6px 9px}.navlabel,.sidebarfoot{display:none}nav{display:flex;flex-wrap:wrap}.main{margin:0}header,main{padding-left:12px;padding-right:12px}.hero{padding:18px}.stats{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}}@media(max-width:430px){header{flex-wrap:wrap}.grid{grid-template-columns:1fr}.toolbar>*{max-width:100%}}
 [hidden]{display:none!important}.dialog-actions{margin-top:16px}.detail+.actions,.grid+.actions{margin-top:12px}
+#research-tasks{position:fixed;right:12px;bottom:12px;z-index:20;width:min(520px,94vw);max-height:48vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px #0002}
+#research-tasks>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;padding:10px 12px;background:var(--panel);cursor:pointer;list-style:none}
+#research-tasks>summary::-webkit-details-marker{display:none}
+#research-tasks>summary::after{content:"展开 ▾";flex-shrink:0;color:var(--teal);font-size:12px}
+#research-tasks[open]>summary::after{content:"收起 ▴"}
+#research-tasks>summary:hover{background:#172335}
+#research-tasks>summary:focus-visible{outline:2px solid var(--teal);outline-offset:-3px;border-radius:7px}
+#research-tasks-content{padding:0 12px 12px}
 </style></head>
 <body><aside class="sidebar"><div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div><div class="navlabel">研究空间</div><nav aria-label="工作台导航"><button data-view="board" class="active"><span>▦</span> 研究总览</button><button data-view="cases"><span>◈</span> 研究任务</button><button data-view="compare"><span>▥</span> 指标对比</button><button data-view="audit"><span>◎</span> 审核与优选</button></nav><div class="sidebarfoot"><span class="dot"></span> 证据记录模式<small>WorldQuant BRAIN · Research</small></div></aside>
 <div class="main"><header><div>研究空间 <span class="sep">/</span> <strong id="crumb">研究总览</strong></div><div class="header-actions"><span id="credential-status" role="status"></span><span id="launch-status" role="status"></span><button id="import" class="quiet">导入</button><button id="export" class="quiet">导出</button><button id="new-case">＋ 新建研究记录</button><button id="brain-credentials" hidden>BRAIN 凭证</button><button class="primary" id="launch-campaign" hidden>启动 Regular</button><button id="launch-super" hidden>启动 Super</button><button id="launch-optimization" hidden>启动 Alpha 优化</button></div></header>
@@ -625,7 +633,7 @@ function runtimeTasks(){
 
 async function researchAction(action,id,selection={}){
  if(launchReadFailed){notify("启动状态暂不可读，请等待状态刷新");return;}
- if(action==="delete"&&!window.confirm("删除这项研究及其本地文件？此操作无法撤销。"))return;
+ if(action==="delete"&&!window.confirm("彻底删除这项研究及其本地日志、回测结果和恢复文件？未确认的回执也会删除，无法撤销。这不会取消已发送到 BRAIN 的任务。"))return;
  if(action==="recover"&&!window.confirm("将核对该 Simulation Intent 的平台回执。不会自动重发 Simulation。是否继续？"))return;
  if(action==="acknowledge-interrupted"&&!window.confirm("请确认旧 Agent 及 Driver 已退出，且已核对可能未完成的平台 Simulation。此操作只解除本地中断保护，不证明平台回测结束，也不会重发回测。是否已确认？"))return;
  try{
@@ -634,7 +642,7 @@ async function researchAction(action,id,selection={}){
    const result=await readWorkbenchJson(response);
    if(!response.ok)throw Error(result.error||"研究操作失败");
    if(action==="delete"){
-     notify("研究已删除");
+     notify("研究及其本地文件已彻底删除");
      await refreshLaunch();
      await refreshAgent();
    }else{
@@ -1618,18 +1626,29 @@ async function refreshTasks(){
   if(!response.ok||!data.enabled)return;
   let panel=document.getElementById("research-tasks");
   if(!panel){
-   panel=document.createElement("section");
+   panel=document.createElement("details");
    panel.id="research-tasks";
-   panel.style.cssText="position:fixed;right:12px;bottom:12px;z-index:20;width:min(520px,94vw);max-height:48vh;overflow:auto;padding:12px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px #0002";
+   panel.open=true;
+   try{panel.open=localStorage.getItem("alpha-research-tasks-collapsed")!=="true";}catch{}
+   panel.addEventListener("toggle",()=>{
+    try{localStorage.setItem("alpha-research-tasks-collapsed",String(!panel.open));}catch{}
+   });
+   const summary=document.createElement("summary");
+   const title=document.createElement("strong");
+   title.id="research-tasks-title";
+   summary.append(title);
+   const content=document.createElement("div");
+   content.id="research-tasks-content";
+   panel.append(summary,content);
    document.body.append(panel);
   }
-  panel.replaceChildren();
-  const title=document.createElement("strong");
+  const title=document.getElementById("research-tasks-title");
   title.textContent="研究任务 · 分配 "+(data.scheduler.reserved??"待连接")+"/8 · 平台在途 "+(data.platform.pending??"待核实")+"/8 · 可分配 "+(data.scheduler.effective_available??"待核实");
-  panel.append(title);
-  if(data.queue_paused){const resume=document.createElement("button");resume.textContent="恢复未启动任务队列";resume.onclick=()=>taskAction({action:"resume-queue"});panel.append(resume);}
+  const content=document.getElementById("research-tasks-content");
+  content.replaceChildren();
+  if(data.queue_paused){const resume=document.createElement("button");resume.textContent="恢复未启动任务队列";resume.onclick=()=>taskAction({action:"resume-queue"});content.append(resume);}
   const list=document.createElement("div");
-  panel.append(list);
+  content.append(list);
   for(const row of data.items){
    const card=document.createElement("div");
    card.style.cssText="border-top:1px solid #aaa5;padding:8px 0";

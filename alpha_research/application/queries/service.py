@@ -85,7 +85,11 @@ class QueryService:
         if not isinstance(target, str) or not target.strip() or "\x00" in target:
             raise ValueError("研究目标无效")
         matches = []
-        for row in [self.tasks.load(task_id)]:
+        try:
+            task = self.tasks.load(task_id)
+        except FileNotFoundError as exc:
+            raise ValueError("研究记录不存在或已删除") from exc
+        for row in [task]:
             values = {row["task_id"], row["launch_id"]}
             values.update(
                 value
