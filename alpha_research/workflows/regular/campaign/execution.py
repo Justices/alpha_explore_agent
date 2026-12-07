@@ -138,6 +138,17 @@ class CampaignExecution:
                 raise ValueError("saved Campaign scope evidence reference is missing")
             if state.get("request") != request:
                 raise ValueError("saved Campaign request does not match")
+            # A bound pending batch keeps its original attempt and reservation.
+            # Unbound continuation lets the runner reconcile every queued batch
+            # once before starting more work.
+            if recovery_batch is not None and state.get("active_item") is None:
+                entry = next((row for row in state.get("pending_batches", [])
+                              if Path(row["batch_dir"]).resolve() == recovery_batch), None)
+                if entry is not None:
+                    restored = RegularCampaign(state)
+                    restored.activate_pending(entry["attempt"])
+                    state = restored.record
+                    self.repository.save(state, path)
             active_before = state.get("active_item")
             if saved_pilot and (
                 active_before is not None
@@ -413,6 +424,7 @@ class CampaignExecution:
             emit_event=emit_event,
             iteration_ledger=iteration_ledger,
             resume_campaign_id=resume_campaign_id,
+            recovery=self.recovery,
         )
         execution.execute(
             resume_batch=resume_batch,
@@ -464,6 +476,7 @@ class CampaignExecution:
             "budget": state["budget"],
             "completed": state["completed"],
             "failures": state.get("failures", []),
+            "pending_batches": state.get("pending_batches", []),
             "error": state.get("error"),
             "remaining_items": state["remaining_items"],
             "subtasks": state["subtasks"],

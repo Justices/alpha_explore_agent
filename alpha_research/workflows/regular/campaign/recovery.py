@@ -102,7 +102,8 @@ class CampaignRecoveryService:
             # No batch was started, or the matched draft never reached submission.
             state["active_item"] = None
             state.pop("active_started_at", None)
-            state["budget"]["reserved"]["batches"] = 0
+            state.pop("active_attempt", None)
+            state["budget"]["reserved"]["batches"] -= 1
             state["status"] = "planned"
             state.pop("error", None)
             return
@@ -125,11 +126,13 @@ class CampaignRecoveryService:
                 "candidate_status": result.get("candidate_status") or "pending_reaudit",
                 "completed_at": _now(),
                 "reconciled": True,
+                "attempt": state.get("active_attempt", state["budget"]["used"]["batches"] + state["budget"]["reserved"]["batches"]),
             }
         )
         state["active_item"] = None
+        state.pop("active_attempt", None)
         state.pop("active_started_at", None)
-        state["budget"]["reserved"]["batches"] = 0
+        state["budget"]["reserved"]["batches"] -= 1
         state["budget"]["used"]["batches"] += 1
         state["status"] = "active"
         state.pop("error", None)

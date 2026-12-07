@@ -7,3 +7,20 @@ class ResearchError(RuntimeError):
 
 class BatchRecoveryRequired(ResearchError):
     """A batch has persisted execution evidence and must not be skipped."""
+
+    def __init__(self, message, *, code=None):
+        super().__init__(message)
+        self.code = code
+
+
+def network_recovery_code(exc):
+    """Read only fixed driver codes, never infer recovery safety from text."""
+    from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        code = getattr(exc, "code", None)
+        if isinstance(code, str) and code in NETWORK_FAILURE_MESSAGES:
+            return code
+        exc = exc.__cause__
+    return None

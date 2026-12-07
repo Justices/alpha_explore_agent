@@ -12,10 +12,9 @@ class CampaignCoverageProjection:
         self.dataset_used = Counter()
         if type(self.dataset_limit) is int and self.dataset_limit > 0:
             campaign = RegularCampaign(state)
-            used = state["budget"]["used"]["batches"]
             self.dataset_used.update(
-                state["items"][index]["dataset_id"]
-                for index in campaign.schedule[:used]
+                state["items"][campaign.schedule[attempt - 1]]["dataset_id"]
+                for attempt in campaign.settled_attempts()
             )
 
     def _remaining_status(self, dataset_id):
@@ -49,12 +48,18 @@ class CampaignCoverageProjection:
         failures = {}
         for failure in state.get("failures", []):
             failures.setdefault(failure["item_index"], []).append(failure)
+        pending = {row["item_index"] for row in state.get("pending_batches", [])}
+        for entry in state.get("pending_batches", []):
+            failures.setdefault(entry["item_index"], []).append(entry)
         for index, item in enumerate(state["items"]):
             group = groups.setdefault(item["dataset_id"], {
                 "dataset_id": item["dataset_id"], "combinations": [],
                 "completed_batches": 0, "status": "eligible",
             })
-            if index == state.get("active_item"):
+            if index in pending:
+                status = "unresolved"
+                group["status"] = "unresolved"
+            elif index == state.get("active_item"):
                 status = state["status"]
                 group["status"] = status
             elif index in completed:

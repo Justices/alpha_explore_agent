@@ -16,7 +16,10 @@ class RegularCampaign:
         reserved = self.record["budget"]["reserved"]["batches"]
         if type(used) is not int or not 0 <= used <= self.attempt_limit:
             raise ValueError("Campaign consumed budget is invalid")
-        if type(reserved) is not int or reserved not in (0, 1) or used + reserved > self.attempt_limit:
+        pending = self.record.get("pending_batches", [])
+        if (not isinstance(pending, list) or type(reserved) is not int or reserved < 0
+                or reserved != len(pending) + int(self.record.get("active_item") is not None)
+                or used + reserved > self.attempt_limit):
             raise ValueError("Campaign reservation is invalid")
         by_dataset = {}
         for index, item in enumerate(self.items):
@@ -30,6 +33,66 @@ class RegularCampaign:
             raise ValueError("Campaign schedule does not cover its budget")
         self.last_attempt = {self.items[index]["dataset_id"]: attempt
                              for attempt, index in enumerate(self.schedule, start=1)}
+        attempts = set()
+        for entry in pending:
+            attempt = entry.get("attempt") if isinstance(entry, dict) else None
+            if (type(attempt) is not int or not 1 <= attempt <= used + reserved
+                    or attempt in attempts or entry.get("item_index") != self.schedule[attempt - 1]
+                    or not isinstance(entry.get("batch_dir"), str) or not entry["batch_dir"]
+                    or not isinstance(entry.get("started_at"), str)
+                    or entry.get("recovery_code") not in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}):
+                raise ValueError("Campaign pending batch identity is invalid")
+            attempts.add(attempt)
+        if self.record.get("active_item") is not None:
+            attempt = self.active_attempt
+            if (type(attempt) is not int or not 1 <= attempt <= used + reserved
+                    or attempt in attempts or self.record["active_item"] != self.schedule[attempt - 1]):
+                raise ValueError("Campaign active attempt is invalid")
+
+    @property
+    def started_count(self):
+        budget = self.record["budget"]
+        return budget["used"]["batches"] + budget["reserved"]["batches"]
+
+    @property
+    def active_attempt(self):
+        return self.record.get("active_attempt", self.started_count)
+
+    def settled_attempts(self):
+        pending = {row["attempt"] for row in self.record.get("pending_batches", [])}
+        if self.record.get("active_item") is not None:
+            pending.add(self.active_attempt)
+        return set(range(1, self.started_count + 1)) - pending
+
+    def dataset_ready(self, dataset_id):
+        settled = self.settled_attempts()
+        return all(attempt in settled for attempt, index in enumerate(self.schedule, 1)
+                   if self.items[index]["dataset_id"] == dataset_id)
+
+    def defer(self, *, batch_dir, reason, recovery_code):
+        state = self.record
+        if state.get("active_item") is None:
+            raise ValueError("only an active Campaign batch may await recovery")
+        state.setdefault("pending_batches", []).append({
+            "attempt": self.active_attempt, "item_index": state["active_item"],
+            "batch_dir": str(batch_dir), "started_at": state["active_started_at"],
+            "reason": reason, "recovery_code": recovery_code, "recorded_at": _now(),
+        })
+        state["active_item"] = None
+        state.pop("active_attempt", None)
+        state.pop("active_started_at", None)
+        state["status"] = "running"
+        state["error"] = reason
+
+    def activate_pending(self, attempt):
+        state = self.record
+        if state.get("active_item") is not None:
+            raise ValueError("another Campaign batch is active")
+        entry = next(row for row in state.get("pending_batches", []) if row["attempt"] == attempt)
+        state["pending_batches"].remove(entry)
+        state.update(active_item=entry["item_index"], active_attempt=entry["attempt"],
+                     active_started_at=entry["started_at"], status="running")
+        return entry
 
     def reserve(self, index, *, resuming):
         state = self.record
@@ -39,26 +102,32 @@ class RegularCampaign:
             raise ValueError("Campaign batch budget is exhausted")
         if state.get("active_item") is not None and state["active_item"] != index:
             raise ValueError("another Campaign item still owns the reservation")
+        if not resuming:
+            if state.get("active_item") is not None or self.started_count >= self.attempt_limit:
+                raise ValueError("Campaign has no unreserved attempt")
+            if self.schedule[self.started_count] != index:
+                raise ValueError("Campaign scheduling order changed")
+            state["active_attempt"] = self.started_count + 1
+            state["budget"]["reserved"]["batches"] += 1
         state["active_item"] = index
         if not resuming:
             state["active_started_at"] = _now()
-        state["budget"]["reserved"]["batches"] = 1
         state["status"] = "running"
 
     def complete(self, receipt):
         state = self.record
-        if state["active_item"] != receipt["item_index"] or state["budget"]["reserved"]["batches"] != 1:
+        if state["active_item"] != receipt["item_index"] or state["budget"]["reserved"]["batches"] < 1:
             raise ValueError("Campaign receipt does not own an active reservation")
-        state["completed"].append(deepcopy(receipt))
+        state["completed"].append({**deepcopy(receipt), "attempt": self.active_attempt})
         self._settle()
 
     def fail(self, reason, batch_ref=None):
         state = self.record
-        if state["active_item"] is None or state["budget"]["reserved"]["batches"] != 1:
+        if state["active_item"] is None or state["budget"]["reserved"]["batches"] < 1:
             raise ValueError("Campaign failure has no reserved attempt")
         failure = {
             "item_index": state["active_item"],
-            "attempt": state["budget"]["used"]["batches"] + 1,
+            "attempt": self.active_attempt,
             "started_at": state.get("active_started_at"),
             "reason": reason, "recorded_at": _now(),
         }
@@ -70,8 +139,9 @@ class RegularCampaign:
     def _settle(self):
         state = self.record
         state["active_item"] = None
+        state.pop("active_attempt", None)
         state.pop("active_started_at", None)
-        state["budget"]["reserved"]["batches"] = 0
+        state["budget"]["reserved"]["batches"] -= 1
         state["budget"]["used"]["batches"] += 1
         state.pop("error", None)
         state["status"] = "active"

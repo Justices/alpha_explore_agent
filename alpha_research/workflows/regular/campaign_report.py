@@ -9,12 +9,13 @@ from alpha_research.state.store import atomic_write_json, read_json
 def write_campaign_summary(state, path):
     completed = {row["item_index"]: row for row in state["completed"]}
     failures = {row["item_index"]: row for row in state.get("failures", [])}
+    pending = {entry["item_index"]: entry for entry in state.get("pending_batches", [])}
     rows = []
     for index, item in enumerate(state["items"]):
-        receipt = completed.get(index) or failures.get(index)
+        receipt = pending.get(index) or completed.get(index) or failures.get(index)
         if receipt is None:
             continue
-        row = {**item, "status": "completed" if index in completed else "unresolved"}
+        row = {**item, "status": "completed" if index in completed and index not in pending else "unresolved"}
         batch_dir = receipt.get("batch_dir") or receipt.get("batch_ref")
         result = read_json(Path(batch_dir) / "results.json", default={}) if batch_dir else {}
         children = result.get("child_batches") or ([{"batch_dir": batch_dir}] if result else [])
