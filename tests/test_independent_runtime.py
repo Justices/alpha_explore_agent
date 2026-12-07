@@ -1100,6 +1100,35 @@ class TestIndependentRuntime(unittest.TestCase):
             self.runtime.services.submission.resume(self.runner)
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
 
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_connection_exhaustion_preserves_unsubmitted_request_for_resume(self, sleep):
+        from requests import ConnectTimeout
+        self._admit()
+        self.client.post_error = ConnectTimeout("private")
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.regular(self._request())
+        root = self.runtime.services.workspace.run_root / "batches"
+        progress_path = next(root.glob("*.progress.json"))
+        progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        self.assertEqual(progress["status"], "STOPPED_BEFORE_SUBMISSION")
+        self.assertEqual(progress["last_failure"]["outcome"], "NOT_SUBMITTED")
+        self.assertFalse(list(root.glob("*.post_started.json")))
+        self.assertEqual(len(list(root.glob("*.unsubmitted.json"))), 1)
+        self.client.post_error = None
+        result = self.runtime.services.submission.resume(self.runner)
+        self.assertEqual(result["results"][0]["alpha_id"], "A1")
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 5)
+
+    def test_missing_location_has_actionable_code_without_retry(self):
+        self._admit()
+        self.client.post_error = TimeoutError("lost response")
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.regular(self._request())
+        with self.assertRaises(PlatformError) as caught:
+            self.runtime.services.submission.resume(self.runner)
+        self.assertEqual(getattr(caught.exception, "code", None), "SIMULATION_OUTCOME_UNKNOWN")
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
+
     def test_pending_post_blocks_same_expression_across_cases_only(self):
         self._admit()
         self.client.post_error = TimeoutError("response lost")

@@ -2,23 +2,29 @@
 
 import time
 from threading import Condition
-from alpha_research.integrations.brain.common import PlatformError
+import requests
+from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
+from alpha_research.progress import write_progress
 
 
 class BrainTransport:
-    def __init__(self, client):
+    def __init__(self, client, *, retry_delays=(2, 5, 15)):
         self.client = client
+        self.retry_delays = tuple(retry_delays)
+        if any(type(delay) not in (int, float) or not 0 <= delay <= 30
+               for delay in self.retry_delays) or len(self.retry_delays) > 3:
+            raise ValueError("network retries require at most three bounded delays")
         self._idle = Condition()
         self._active_calls = 0
         self._closing = False
 
-    def request(self, method, path, **kwargs):
+    def request(self, method, path, *, retry_stop=None, **kwargs):
         with self._idle:
             if self._closing:
                 raise PlatformError("account transport is closed")
             self._active_calls += 1
         try:
-            return self._request(method, path, **kwargs)
+            return self._request(method, path, retry_stop=retry_stop, **kwargs)
         finally:
             with self._idle:
                 self._active_calls -= 1
@@ -30,29 +36,49 @@ class BrainTransport:
             while self._active_calls:
                 self._idle.wait()
 
-    def _request(self, method, path, **kwargs):
-        for attempt in range(3):
+    def _request(self, method, path, *, retry_stop=None, **kwargs):
+        read_only = method in {"GET", "OPTIONS"}
+        for attempt in range(len(self.retry_delays) + 1):
             try:
                 response = self.client.request(method, path, **kwargs)
-            except PlatformError:
-                raise
             except Exception as exc:
+                cause = exc.__cause__ if isinstance(exc, PlatformError) else exc
+                # Only the typed requests connect failure proves a write did
+                # not reach HTTP submission. A generic Timeout/ConnectionError
+                # never authorizes another POST.
+                unconnected = isinstance(cause, requests.ConnectTimeout)
+                transient_read = read_only and isinstance(
+                    cause, (requests.Timeout, requests.ConnectionError)
+                )
+                if unconnected or transient_read:
+                    code = "CONNECTION_UNAVAILABLE" if unconnected else "NETWORK_READ_UNAVAILABLE"
+                    if attempt == len(self.retry_delays) or (retry_stop and retry_stop()):
+                        raise PlatformNetworkError(code) from cause
+                    delay = self.retry_delays[attempt]
+                    write_progress(f"{'连接超时' if unconnected else '平台查询超时或断线'}，{delay} 秒后重试 · {attempt + 1}/{len(self.retry_delays)}")
+                    time.sleep(delay)
+                    if retry_stop and retry_stop():
+                        raise PlatformNetworkError(code) from cause
+                    continue
+                if isinstance(exc, PlatformError):
+                    raise
                 raise PlatformError(
                     f"platform request failed: {type(exc).__name__}"
                 ) from exc
             if not isinstance(getattr(response, "status_code", None), int):
                 raise PlatformError("platform returned an unreadable HTTP response")
             if (
-                response.status_code == 429
-                and method in {"GET", "OPTIONS"}
-                and attempt < 2
+                response.status_code in {429, 502, 503, 504}
+                and read_only
             ):
+                if attempt == len(self.retry_delays):
+                    raise PlatformNetworkError("NETWORK_READ_UNAVAILABLE")
                 try:
                     delay = max(
-                        0.1, min(30.0, float(response.headers.get("Retry-After", 3)))
+                        0.1, min(30.0, float(response.headers.get("Retry-After", self.retry_delays[attempt])))
                     )
                 except (TypeError, ValueError):
-                    delay = 3.0
+                    delay = self.retry_delays[attempt]
                 time.sleep(delay)
                 continue
             if not 200 <= response.status_code < 300:
