@@ -4,10 +4,15 @@ import unittest
 from unittest.mock import patch
 
 import requests
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.transport import BrainTransport
+from alpha_research.integrations.brain.common import PlatformNetworkError
+from alpha_research.integrations.brain.runtime.collector import SimulationCollector
+from alpha_research.integrations.brain.runtime.jobs import SimulationJobs
 
 
 class Session:
@@ -89,6 +94,35 @@ class NetworkRecoveryTests(unittest.TestCase):
             transport.request("POST", "/simulations")
         self.assertEqual(len(session.calls), 1)
         sleep.assert_not_called()
+
+    def test_poll_failure_keeps_readback_classification(self):
+        transport = Mock()
+        transport.request.side_effect = PlatformNetworkError("CONNECTION_UNAVAILABLE")
+        collector = SimulationCollector(transport=transport, workspace=Mock(), tags=Mock(),
+                                        history=Mock(), poll_timeout=10)
+        with self.assertRaises(PlatformError) as caught:
+            collector.poll("/simulations/original")
+        self.assertEqual(getattr(caught.exception, "code", None), "SIMULATION_READBACK_PENDING")
+        transport.request.assert_called_once_with("GET", "/simulations/original")
+
+    def test_collector_failure_code_survives_job_boundary(self):
+        collector = Mock()
+        collector.finish.side_effect = PlatformNetworkError("SIMULATION_READBACK_PENDING")
+        collector.workspace.metadata.return_value = {}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            jobs = SimulationJobs(executor, 1)
+            job = jobs.enqueue(collector, {"case_key": "case", "run_id": "run", "batch_id": "batch", "label": "production"}, {}, {})
+            receipt = jobs.collect({"job_ids": [job["job_id"]], "wait_seconds": 1})
+        self.assertEqual(receipt.get("error_code"), "SIMULATION_READBACK_PENDING")
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_stop_during_connection_backoff_prevents_another_post(self, sleep):
+        transport, session = self.transport([requests.ConnectTimeout(), response()])
+        stopped = [False]
+        sleep.side_effect = lambda _: stopped.__setitem__(0, True)
+        with self.assertRaises(PlatformNetworkError):
+            transport.request("POST", "/simulations", retry_stop=lambda: stopped[0])
+        self.assertEqual(len(session.calls), 1)
 
 
 if __name__ == "__main__":

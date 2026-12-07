@@ -3,7 +3,7 @@
 from concurrent.futures import Future, FIRST_COMPLETED, wait
 from threading import RLock
 
-from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 
 
 class SimulationJobs:
@@ -85,6 +85,7 @@ class SimulationJobs:
                 "status": "UNRESOLVED",
                 "job_id": job_id,
                 "error_type": type(exc).__name__,
+                **({"error_code": exc.code} if isinstance(exc, PlatformNetworkError) else {}),
             }
         return {"status": "COMPLETE", "job_id": job_id, "result": result}
 

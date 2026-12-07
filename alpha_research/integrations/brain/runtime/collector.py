@@ -4,7 +4,7 @@ import re
 import time
 from alpha_research.simulation.tags import research_tags
 from alpha_research.state.store import atomic_write_json, file_sha256
-from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
 
@@ -21,7 +21,7 @@ class SimulationCollector:
         path = simulation_path(location)
         deadline = time.monotonic() + self.poll_timeout
         while time.monotonic() < deadline:
-            response = self.transport.request("GET", path)
+            response = self._readback_request(path)
             try:
                 data = self.transport.json(response)
             except PlatformError:
@@ -57,7 +57,14 @@ class SimulationCollector:
             except (TypeError, ValueError):
                 wait = 2.0
             time.sleep(wait)
-        raise PlatformError("simulation polling timed out; recover the saved location")
+        raise PlatformNetworkError("SIMULATION_READBACK_PENDING")
+
+    def _readback_request(self, path):
+        try:
+            return self.transport.request("GET", path)
+        except PlatformNetworkError as exc:
+            # A failed GET does not change the already submitted POST outcome.
+            raise PlatformNetworkError("SIMULATION_READBACK_PENDING") from exc
 
     def finish(self, request, paths, progress):
         data = self.poll(progress["resume_url"])
@@ -92,7 +99,7 @@ class SimulationCollector:
         rows = []
         for variant, alpha_id in zip(variants, ids):
             details = self.transport.json(
-                self.transport.request("GET", "/alphas/" + alpha_id)
+                self._readback_request("/alphas/" + alpha_id)
             )
             if not isinstance(details, dict) or details.get("id") != alpha_id:
                 raise PlatformError("simulation Alpha readback is unavailable")

@@ -8,7 +8,7 @@ from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.workflows.regular.campaign.deletion import CampaignDeletionPlan
 from alpha_research.progress import write_progress
-from alpha_research.workflows.regular.campaign.contracts import _key
+from alpha_research.workflows.regular.campaign.contracts import _key, completed_item_indexes
 from alpha_research.workflows.regular.campaign.coverage import CampaignCoverageProjection
 
 
@@ -97,7 +97,7 @@ class CampaignRepository:
             ):
                 raise ValueError("Campaign checkpoint changed; reload before saving")
         summaries = CampaignCoverageProjection(state).summarize()
-        completed = {entry["item_index"] for entry in state["completed"]}
+        completed = completed_item_indexes(state)
         subtask_ids = []
         records = []
         for summary in summaries:

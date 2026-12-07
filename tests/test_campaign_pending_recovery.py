@@ -15,6 +15,8 @@ from alpha_research.workflows.regular.campaign.contracts import _now
 from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
 from alpha_research.workflows.outcomes import campaign_outcome
 from alpha_research.domain.outcomes import Disposition
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.application.queries.research.progress import ResearchProgressQuery
 
 
 class Gateway:
@@ -159,6 +161,20 @@ class CampaignPendingRecoveryTests(unittest.TestCase):
         self.assertEqual(result["budget"]["used"]["batches"], 0)
         self.assertEqual(result["budget"]["reserved"]["batches"], 1)
 
+    def test_legacy_paused_campaign_retains_original_attempt_and_continues(self):
+        self.batches.failure_code = None
+        first = self.run_campaign()
+        path, state = self.repository.load(first["campaign_id"])
+        state.pop("active_attempt", None)
+        self.repository.save(state, path)
+        self.batches.failure_code = "SIMULATION_OUTCOME_UNKNOWN"
+        result = self.run_campaign(resume_campaign_id=first["campaign_id"])
+        self.assertEqual(self.batches.calls, ["U1", "U2", "U3"])
+        self.assertEqual(len(self.batches.resumes), 1)
+        self.assertEqual(result["pending_batches"][0]["attempt"], 1)
+        self.assertEqual(result["budget"]["used"]["batches"], 2)
+        self.assertEqual(result["budget"]["reserved"]["batches"], 1)
+
     def test_crash_after_pending_activation_keeps_exact_batch_binding(self):
         first = self.run_campaign()
         path, state = self.repository.load(first["campaign_id"])
@@ -181,6 +197,65 @@ class CampaignPendingRecoveryTests(unittest.TestCase):
         outcome = campaign_outcome(first)
         self.assertEqual(outcome.disposition, Disposition.UNRESOLVED)
         self.assertIn(first["pending_batches"][0]["batch_dir"], outcome.unresolved_refs)
+
+    def test_bound_probe_only_batch_resumes_original_diagnostic_intent(self):
+        execute = self.batches.execute
+
+        def probe_only(spec, **kwargs):
+            try:
+                return execute(spec, **kwargs)
+            except GatewayError:
+                batch = self.batches.active_batch_path
+                (batch / "field_research_plan.json").unlink()
+                (batch / "simulation_intent.json").unlink()
+                atomic_write_json(batch / "probe_plan.json", {
+                    "probes": [{"expression": "rank(field_a)"}],
+                })
+                target = batch / "probe_1_intent.json"
+                intents = IntentRepository(batch)
+                intents.create(target, workflow="diagnostic", run_id="run", batch_id=batch.name,
+                               request={"variants": [{"name": "probe_1", "expression": "rank(field_a)"}],
+                                        "label": "probe_1"}, settings={})
+                intents.transition(target, expected_status="PREPARED", status="POSTING")
+                intents.transition(target, expected_status="POSTING", status="OUTCOME_UNKNOWN")
+                raise
+
+        with patch.object(self.batches, "execute", side_effect=probe_only):
+            first = self.run_campaign(ppa_profile=True)
+        original = first["pending_batches"][0]["batch_dir"]
+        self.batches.recovered = True
+        result = self.run_campaign(ppa_profile=True, resume_campaign_id=first["campaign_id"])
+        self.assertEqual(self.batches.resumes, [original])
+        self.assertFalse((Path(original) / "simulation_intent.json").exists())
+        self.assertEqual(self.batches.calls, ["U1", "U2", "U3"])
+        self.assertEqual(result["budget"]["used"]["batches"], 3)
+        self.assertEqual(result["budget"]["reserved"]["batches"], 0)
+
+    def test_completed_round_does_not_hide_pending_round_in_same_scope(self):
+        self.plan["datasets"][0]["combinations"] = self.plan["datasets"][0]["combinations"][:1]
+        execute = self.batches.execute
+
+        def fail_first(spec, **kwargs):
+            try:
+                return execute(spec, **kwargs)
+            finally:
+                self.batches.failures.clear()
+
+        with patch.object(self.batches, "execute", side_effect=fail_first):
+            result = self.run_campaign(max_batches=2)
+        self.assertEqual(len(result["completed"]), 1)
+        self.assertEqual(len(result["pending_batches"]), 1)
+        self.assertEqual(len(result["remaining_items"]), 1)
+        self.assertEqual(result["subtasks"][0]["combinations"][0]["status"], "unresolved")
+        record = self.repository.records.get("campaign", result["campaign_id"])
+        self.assertEqual(record["coverage"]["completed_combinations"], 0)
+        _, _, campaigns = ResearchProgressQuery(self.root).collect()
+        self.assertEqual(campaigns[0]["coverage"]["completed_combinations"], 0)
+        self.batches.recovered = True
+        settled = self.run_campaign(max_batches=2, resume_campaign_id=result["campaign_id"])
+        self.assertEqual(settled["remaining_items"], [])
+        _, _, campaigns = ResearchProgressQuery(self.root).collect()
+        self.assertEqual(campaigns[0]["coverage"]["completed_combinations"], 1)
 
 
 if __name__ == "__main__":

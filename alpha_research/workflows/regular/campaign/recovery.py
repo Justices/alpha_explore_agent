@@ -17,6 +17,12 @@ class CampaignRecoveryService:
         self.batches = batches
 
     def reconcile(self, state, recovery_batch=None):
+        bound = state.get("active_batch_ref")
+        if bound is not None:
+            original = Path(bound).resolve()
+            if recovery_batch is not None and recovery_batch.resolve() != original:
+                raise ValueError("recovery batch differs from the reserved Campaign batch")
+            recovery_batch = original
         index = state["active_item"]
         item = state["items"][index]
         directory = (
@@ -59,11 +65,11 @@ class CampaignRecoveryService:
             if (saved_batch / "field_research_plan.json").exists():
                 return saved_batch
             if (
-                recovery_batch is None
+                (recovery_batch is None or bound is not None)
                 and (saved_batch / "simulation_intent.json").exists()
             ):
                 return saved_batch
-        if matches and recovery_batch is None:
+        if matches and (recovery_batch is None or bound is not None):
             batch_dir, context = matches[0]
             if (
                 context.get("research_id") == research_id
@@ -103,6 +109,7 @@ class CampaignRecoveryService:
             state["active_item"] = None
             state.pop("active_started_at", None)
             state.pop("active_attempt", None)
+            state.pop("active_batch_ref", None)
             state["budget"]["reserved"]["batches"] -= 1
             state["status"] = "planned"
             state.pop("error", None)
@@ -131,6 +138,7 @@ class CampaignRecoveryService:
         )
         state["active_item"] = None
         state.pop("active_attempt", None)
+        state.pop("active_batch_ref", None)
         state.pop("active_started_at", None)
         state["budget"]["reserved"]["batches"] -= 1
         state["budget"]["used"]["batches"] += 1

@@ -7,7 +7,8 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired, network_recovery_code
+from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
@@ -47,10 +48,24 @@ class SimulationDispatcher:
         self._abort = Event()
         self._consumer = None
         self._consumer_error = None
+        self._recovery_error = None
         self.generation_complete = False
 
     def stopped(self):
         return bool(self.stop_flag and self.stop_flag.exists())
+
+    @staticmethod
+    def _blocking_error(*errors):
+        """Integrity failures and outages must dominate isolated network jobs."""
+        def priority(error):
+            code = network_recovery_code(error)
+            if code is None:
+                return 0
+            if code in {"CONNECTION_UNAVAILABLE", "NETWORK_READ_UNAVAILABLE"}:
+                return 1
+            return 2
+        return min((error for error in errors if error is not None),
+                   key=priority, default=None)
 
     def publish(self, entries, *, final=False):
         if entries:
@@ -76,7 +91,7 @@ class SimulationDispatcher:
         if self._consumer_error is not None or self.failed:
             raise BatchRecoveryRequired(
                 "simulation consumer requires recovery"
-            ) from self._consumer_error
+            ) from self._blocking_error(self._consumer_error, self._recovery_error)
 
     def _start_consumer(self):
         if self._consumer is None:
@@ -94,7 +109,7 @@ class SimulationDispatcher:
                     "stop requested while waiting for a simulation slot"
                 )
             if self.failed:
-                raise BatchRecoveryRequired("a simulation job requires recovery")
+                raise BatchRecoveryRequired("a simulation job requires recovery") from self._recovery_error
             if len(self.jobs) >= self.slots:
                 if not waiting:
                     write_progress("研究槽位已满，等待任一回测完成")
@@ -253,6 +268,7 @@ class SimulationDispatcher:
             # A missing receipt is not proof that no POST occurred. Preserve
             # the child identity and stop dispatch until explicit recovery.
             self.failed.append(child)
+            self._recovery_error = self._blocking_error(self._recovery_error, exc)
             atomic_write_json(
                 child / "execution_failure.json",
                 {
@@ -260,6 +276,7 @@ class SimulationDispatcher:
                     "batch_dir": str(child),
                     "reason": "deferred submission outcome unresolved",
                     "exception_type": type(exc).__name__,
+                    "recovery_code": network_recovery_code(exc),
                 },
             )
             raise BatchRecoveryRequired(
@@ -323,8 +340,7 @@ class SimulationDispatcher:
             try:
                 self._drain_jobs()
             except Exception as exc:
-                if self._consumer_error is None:
-                    self._consumer_error = exc
+                self._consumer_error = self._blocking_error(self._consumer_error, exc)
 
     def collect(self, *, wait_seconds):
         if not self.jobs:
@@ -344,12 +360,18 @@ class SimulationDispatcher:
         child = self.jobs[job_id]
         try:
             if response.get("status") != "COMPLETE":
-                raise BatchRecoveryRequired("deferred simulation result unresolved")
+                code = response.get("error_code")
+                if not isinstance(code, str) or code not in NETWORK_FAILURE_MESSAGES:
+                    code = None
+                raise BatchRecoveryRequired(
+                    NETWORK_FAILURE_MESSAGES.get(code, "deferred simulation result unresolved"), code=code
+                )
             raw = self.simulation.collect(child, response.get("result"))
             if not isinstance(raw, dict) or raw.get("error"):
                 raise BatchRecoveryRequired("deferred simulation result is unreadable")
         except Exception as exc:
             self.failed.append(child)
+            self._recovery_error = self._blocking_error(self._recovery_error, exc)
             atomic_write_json(
                 child / "execution_failure.json",
                 {
@@ -357,6 +379,7 @@ class SimulationDispatcher:
                     "batch_dir": str(child),
                     "reason": "deferred simulation result unresolved",
                     "exception_type": type(exc).__name__,
+                    "recovery_code": network_recovery_code(exc),
                 },
             )
         else:
@@ -377,7 +400,7 @@ class SimulationDispatcher:
         if self.failed:
             raise BatchRecoveryRequired(
                 "one or more deferred simulations require recovery"
-            )
+            ) from self._blocking_error(self._consumer_error, self._recovery_error)
 
     def drain(self):
         if self._consumer is None:

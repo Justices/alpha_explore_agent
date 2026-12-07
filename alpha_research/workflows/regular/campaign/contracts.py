@@ -24,6 +24,24 @@ def campaign_can_resume(state):
             or any(_needs_dataset_review(receipt, reviews) for receipt in state.get("completed", [])))
 
 
+def completed_item_indexes(state):
+    """A settled round cannot hide another reserved round in the same scope."""
+    items = state.get("items")
+    if not isinstance(items, list):
+        return set()
+    unsettled = {
+        entry["item_index"] for entry in state.get("pending_batches", [])
+        if isinstance(entry, dict) and type(entry.get("item_index")) is int
+    }
+    if type(state.get("active_item")) is int:
+        unsettled.add(state["active_item"])
+    return {
+        entry["item_index"] for entry in state.get("completed", [])
+        if isinstance(entry, dict) and type(entry.get("item_index")) is int
+        and 0 <= entry["item_index"] < len(items)
+    } - unsettled
+
+
 def _needs_dataset_review(receipt, reviews):
     return (bool(receipt.get("attribution_status") or receipt.get("reconciled"))
             and reviews.get(receipt["dataset_id"], {}).get("status")

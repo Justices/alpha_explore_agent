@@ -8,6 +8,26 @@ from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 
 
 class TestGateway(unittest.TestCase):
+    def test_network_code_is_safe_and_actionable(self):
+        gateway = Gateway()
+        gateway.proc = type("Process", (), {"poll": lambda self: None})()
+        gateway._send = lambda payload: {
+            "ok": False, "error": "private-provider-payload",
+            "error_code": "SIMULATION_OUTCOME_UNKNOWN",
+        }
+        with self.assertRaises(GatewayError) as caught:
+            gateway.call("resume_simulation_batch", batch_id="batch")
+        self.assertEqual(caught.exception.code, "SIMULATION_OUTCOME_UNKNOWN")
+        self.assertIn("恢复地址", str(caught.exception))
+        self.assertNotIn("private-provider-payload", str(caught.exception))
+
+    def test_unreadable_error_code_does_not_escape_as_type_error(self):
+        gateway = Gateway()
+        gateway.proc = type("Process", (), {"poll": lambda self: None})()
+        gateway._send = lambda payload: {"ok": False, "error_code": []}
+        with self.assertRaises(GatewayError):
+            gateway.call("resume_simulation_batch", batch_id="batch")
+
     def test_read_only_session_failure_is_returned_without_gateway_retry(self):
         gateway = Gateway()
         gateway.proc = type("Process", (), {"poll": lambda self: None})()

@@ -33,6 +33,8 @@ def campaign_outcome(result):
         "unresolved": Disposition.UNRESOLVED,
     }.get(status, Disposition.UNRESOLVED)
     missing = list(result.get("unresolved") or [])
+    pending_batches = result.get("pending_batches") or []
+    missing.extend(pending_batches)
     for dataset, review in (result.get("dataset_reviews") or {}).items():
         if review.get("status") not in {
             "complete",
@@ -49,6 +51,7 @@ def campaign_outcome(result):
     references = (
         [checkpoint] if disposition == Disposition.UNRESOLVED and checkpoint else []
     )
+    references.extend(row["batch_dir"] for row in pending_batches if isinstance(row.get("batch_dir"), str))
     return WorkflowOutcome.create(
         "regular",
         disposition,

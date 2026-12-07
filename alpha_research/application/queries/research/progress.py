@@ -4,6 +4,7 @@ import json
 import re
 
 from alpha_research.workflows.regular.campaign import campaign_can_resume
+from alpha_research.workflows.regular.campaign.contracts import completed_item_indexes
 from alpha_research.workflows.regular.batch_catalog import BatchCatalog
 from alpha_research.workflows.regular.case_repository import CaseRepository
 
@@ -43,14 +44,7 @@ class ResearchProgressQuery:
                     active_index = saved.get("active_item")
                     if not isinstance(completed, list):
                         raise ValueError("invalid completed batches")
-                    completed_indexes = {
-                        entry["item_index"]
-                        for entry in completed
-                        if isinstance(entry, dict)
-                        and type(entry.get("item_index")) is int
-                        and isinstance(items, list)
-                        and 0 <= entry["item_index"] < len(items)
-                    }
+                    completed_indexes = completed_item_indexes(saved)
                     scope = (
                         {
                             key: request.get(key)

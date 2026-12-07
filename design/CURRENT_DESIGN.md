@@ -1,6 +1,6 @@
 # Alpha Research 应用架构设计
 
-本文以 `refactor/configurable-codex-agy-runtime` 的代码基线 `2a08cfd` 为准。系统在单机上为同一 BRAIN 账号运行多个研究任务。一次请求最终产生可追溯的实验结果、资格评估以及尚待核实的事项。业务范围见[研究范围](RESEARCH_SCOPE.md)，账号操作和证据保留规则见[项目契约](../AGENTS.md)，实际运行记录见[验收记录](OFFLINE_VALIDATION.md)。
+本文描述 `refactor/configurable-codex-agy-runtime` 的当前实现，包含 2026-12-07 的网络重试与 Campaign 未决批次隔离。系统在单机上为同一 BRAIN 账号运行多个研究任务。一次请求最终产生可追溯的实验结果、资格评估以及尚待核实的事项。业务范围见[研究范围](RESEARCH_SCOPE.md)，账号操作和证据保留规则见[项目契约](../AGENTS.md)，实际运行记录见[验收记录](OFFLINE_VALIDATION.md)。
 
 ## 1. 沿一条研究请求看全局
 
@@ -69,17 +69,21 @@ ResearchAgent 拥有一次研究会话。Lead 和 Executor 是会话中按任务
 
 账号共用最多 8 个 Simulation 槽位。受管 Regular 任务申请 1–8 个槽位，Super 和 Optimization 当前各申请 1 个。调度器按 FIFO 等待完整配额。任务内某组完成可以立刻补入下一组，任务配额则要等任务退出、连接排空并核对未决占用后才能归还。
 
-例如，Regular 已获得 2 个槽位并产生 A、B、C 三组。A、B 可以先在途，B 先完成时即可消费 C，无须等待 A。若 B 的 POST 响应丢失，该位置仍有远端占用的可能，调度器不能据此补发 C。三种计量单位需分别核对。
+例如，Regular 已获得 2 个槽位并产生 A、B、C 三组。A、B 可以先在途，B 先完成时即可消费 C，无须等待 A。若 B 的 POST 响应丢失，该位置仍有远端占用的可能，不能作为空闲槽位。受管 Regular Campaign 可以将受影响批次加入待恢复队列；只有账号账本确认任务仍有容量时，才启动原计划内的后续独立批次。三种计量单位需分别核对。
 
 | 计量单位 | 权威记录 | 扣记或释放时机 |
 | --- | --- | --- |
 | 并发槽位，按组 | 任务容量预留与账号提交占用账本 | 有效占用 = 无法归属的未决占用 + 各任务 max(预留数，未决数) 之和。账号可用容量最低为零 |
-| Campaign 批次，按 Dataset | Campaign 活动项与批次账本 | 调度时预留，已结算的尝试才影响已用额度。技术故障或用户停止后的未访问组合记为 unexamined |
+| Campaign 批次，按 Dataset | Campaign 活动项、待恢复队列与批次账本 | 调度时预留，待恢复批次继续占用原预留。已结算的尝试才影响已用额度，恢复不新增尝试。技术故障或用户停止后的未访问组合记为 unexamined |
 | 回测预算，按表达式 | 可选任务上限 max_simulations 与 SimulationBudget 的 Intent 记录 | 可能 POST 前扣记，同一 Intent 恢复不重复计数。下一完整组超预算时保留未提交组并收集在途结果 |
 
 Regular 的 ExpressionProducer 先校验、去重、将最多 8 条表达式固化成一组，再把引用放入有界队列。SimulationDispatcher 消费引用，每组独立预登记。SimulationCoordinator 负责本地 Intent 和预算；账号 Runtime 负责平台准入、提交占用、HTTP 会话与异步收集。一个槽位对应一个在途组，组内表达式仍要逐条核对。读回后的 Regular 溯源标签是单独的受限写操作，诊断探针使用独立标签。
 
 关键实现见[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/)、[任务准入](../alpha_research/orchestration/admission/)、[回测协调器](../alpha_research/simulation/coordinator.py)、[表达式预算](../alpha_research/simulation/budget.py)及[账号 Runtime](../alpha_research/integrations/brain/runtime/)。
+
+HTTP 传输仅对类型明确的 `requests.ConnectTimeout` 自动重试写请求，默认额外重试三次，间隔 2、5、15 秒。重试复用同一请求、Intent 和预算；若中途发生响应超时或其他可能已提交的异常，立即停止重发。每次进入提交阶段生成独立尝试标识；连接重试全部失败时，Runtime 在提交锁内按该标识归档未提交证明及原占用标记，写入进度和证明摘要后再释放标记。恢复必须核验原请求、准入记录、尝试标识及证明；证明已落盘但进度尚未写入的崩溃窗口也须匹配当前占用标记，不能借用上一尝试的证明。旧的 `UNKNOWN` 记录不会仅凭历史异常名称改成未提交。只读查询可对连接/响应超时及 429、502、503、504 做有限重试；已提交回测始终沿原地址读取。
+
+Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、开始时间和固定恢复原因。新批次与待恢复批次共用原总预算，Dataset 的全部计划尝试结算前不进入最终复盘或优化。每次续跑只协调每个未决批次一次，无法恢复的批次继续保留证据和占槽；容量耗尽、持续连接故障或证据校验失败时暂停新增工作。多个在途组同时失败时，完整性错误优先于网络故障，持续连接故障优先于单组结果待读，不得用先发生的网络错误掩盖后续校验失败。同一组合有已完成轮次和未决轮次时仍列为未完成；恢复绑定原批次，也包括仅有诊断探针的批次。此隔离适用于普通受管 Campaign，受控执行仍保留原检查点边界。界面日志使用固定错误码对应的提示，不传递远端错误正文。
 
 ## 5. 回执、资格和反馈如何闭环
 

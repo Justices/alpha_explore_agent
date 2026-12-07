@@ -22,6 +22,7 @@ from alpha_research.workflows.regular.campaign.contracts import (
     _now,
     _key,
     campaign_can_resume,
+    completed_item_indexes,
     _work_items,
 )
 from alpha_research.workflows.regular.campaign.iteration_projection import (
@@ -218,11 +219,11 @@ class CampaignExecution:
                     state["status"] = (
                         "scope_complete" if max_batches is None else "budget_complete"
                     )
+                completed_indexes = completed_item_indexes(state)
                 state["remaining_items"] = [
                     item
                     for index, item in enumerate(state["items"])
-                    if index
-                    not in {entry["item_index"] for entry in state["completed"]}
+                    if index not in completed_indexes
                 ]
                 self.repository.save(state, path)
                 if saved_pilot:
@@ -271,6 +272,7 @@ class CampaignExecution:
                     "batches_completed": len(state["completed"]),
                     "budget": state["budget"],
                     "completed": state["completed"],
+                    "pending_batches": state.get("pending_batches", []),
                     "remaining_items": state["remaining_items"],
                     "subtasks": state["subtasks"],
                     "dataset_reviews": state.get("dataset_reviews", {}),
@@ -431,10 +433,11 @@ class CampaignExecution:
             scope_options=scope_options,
             fresh_dataset_proofs=fresh_dataset_proofs,
         )
+        completed_indexes = completed_item_indexes(state)
         state["remaining_items"] = [
             item
             for index, item in enumerate(items)
-            if index not in {entry["item_index"] for entry in state["completed"]}
+            if index not in completed_indexes
         ]
         self.repository.save(state, path)
         sync_iteration_ledger()

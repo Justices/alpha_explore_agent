@@ -80,6 +80,7 @@ class RegularCampaign:
         })
         state["active_item"] = None
         state.pop("active_attempt", None)
+        state.pop("active_batch_ref", None)
         state.pop("active_started_at", None)
         state["status"] = "running"
         state["error"] = reason
@@ -91,7 +92,7 @@ class RegularCampaign:
         entry = next(row for row in state.get("pending_batches", []) if row["attempt"] == attempt)
         state["pending_batches"].remove(entry)
         state.update(active_item=entry["item_index"], active_attempt=entry["attempt"],
-                     active_started_at=entry["started_at"], status="running")
+                     active_started_at=entry["started_at"], active_batch_ref=entry["batch_dir"], status="running")
         return entry
 
     def reserve(self, index, *, resuming):
@@ -140,6 +141,7 @@ class RegularCampaign:
         state = self.record
         state["active_item"] = None
         state.pop("active_attempt", None)
+        state.pop("active_batch_ref", None)
         state.pop("active_started_at", None)
         state["budget"]["reserved"]["batches"] -= 1
         state["budget"]["used"]["batches"] += 1

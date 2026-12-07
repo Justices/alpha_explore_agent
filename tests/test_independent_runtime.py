@@ -1119,6 +1119,66 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(result["results"][0]["alpha_id"], "A1")
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 5)
 
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_connect_proof_survives_crash_before_progress_checkpoint(self, sleep):
+        from requests import ConnectTimeout
+        from alpha_research.state.store import atomic_write_json
+        self._admit()
+        self.client.post_error = ConnectTimeout("private")
+
+        def checkpoint(path, value):
+            if (str(path).endswith(".progress.json")
+                    and value.get("unsubmitted_proof") == "connect_timeout_v1"):
+                raise KeyboardInterrupt("crash after proof, before progress")
+            return atomic_write_json(path, value)
+
+        with patch("alpha_research.integrations.brain.runtime.submission.atomic_write_json",
+                   side_effect=checkpoint), self.assertRaises(KeyboardInterrupt):
+            self.runtime.services.submission.regular(self._request())
+        root = self.runtime.services.workspace.run_root / "batches"
+        progress = json.loads(next(root.glob("*.progress.json")).read_text())
+        self.assertEqual(progress["status"], "SUBMITTING")
+        self.assertEqual(len(list(root.glob("*.post_started.json"))), 1)
+        self.client.post_error = None
+        result = self.runtime.services.submission.resume(self.runner)
+        self.assertEqual(result["results"][0]["alpha_id"], "A1")
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 5)
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_connect_resume_requires_archived_proof_after_marker_cleanup(self, sleep):
+        from requests import ConnectTimeout
+        self._admit()
+        self.client.post_error = ConnectTimeout("private")
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.regular(self._request())
+        root = self.runtime.services.workspace.run_root / "batches"
+        next(root.glob("*.unsubmitted.json")).unlink()
+        self.client.post_error = None
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.resume(self.runner)
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 4)
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_old_connect_proof_cannot_release_a_later_unknown_post(self, sleep):
+        from requests import ConnectTimeout, ReadTimeout
+        self._admit()
+        self.client.post_error = ConnectTimeout("private")
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.regular(self._request())
+        root = self.runtime.services.workspace.run_root / "batches"
+        proof_path = next(root.glob("*.unsubmitted.json"))
+        proof_bytes = proof_path.read_bytes()
+        proof = json.loads(proof_bytes)
+        self.client.post_error = ReadTimeout("response lost")
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.resume(self.runner)
+        marker = json.loads(next(root.glob("*.post_started.json")).read_text())
+        self.assertNotEqual(marker, proof["marker"])
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.resume(self.runner)
+        self.assertEqual(proof_path.read_bytes(), proof_bytes)
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 5)
+
     def test_missing_location_has_actionable_code_without_retry(self):
         self._admit()
         self.client.post_error = TimeoutError("lost response")
@@ -1437,12 +1497,13 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertIn("B1", parsed["pairwise"])
         self.assertFalse(any("/correlations/" in call[1] for call in self.client.calls))
 
-    def test_pending_platform_check_value_is_not_used_as_correlation(self):
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_pending_platform_check_value_is_not_used_as_correlation(self, sleep):
         self.client.correlation_checks = [
             {"name": "PROD_CORRELATION", "result": "PENDING", "value": 0.1}
         ]
         self.client.correlation_responses["/alphas/A1/correlations/prod"] = [
-            Response(status=503)
+            Response(status=503) for _ in range(4)
         ]
         self.runtime.dispatch(
             "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
@@ -1475,12 +1536,13 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(sum(call[1] == path for call in self.client.calls), 5)
         self.assertEqual(sleep.call_count, 4)
 
-    def test_unavailable_platform_correlation_preserves_other_evidence(self):
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_unavailable_platform_correlation_preserves_other_evidence(self, sleep):
         self.runtime.dispatch(
             "check_local_self_correlation", {"alpha_id": "A1", "self_corr_max": 0.7}
         )
         self.client.correlation_responses["/alphas/A1/correlations/prod"] = [
-            Response(status=503)
+            Response(status=503) for _ in range(4)
         ]
 
         raw = self.runtime.dispatch(

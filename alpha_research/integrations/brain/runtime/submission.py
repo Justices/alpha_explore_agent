@@ -3,7 +3,9 @@
 from alpha_research.state.filesystem import LocalFileSystem
 from datetime import datetime, timezone
 import hashlib
+import re
 import time
+from uuid import uuid4
 from alpha_research.simulation.platform_cache import submission_key
 from alpha_research.state.store import atomic_write_json, file_sha256
 from alpha_research.state.operation_lock import SubmissionGate
@@ -315,9 +317,11 @@ class SimulationSubmissionService:
             raise PlatformError(
                 "all eight simulation slots are occupied; reconcile or wait for a slot"
             )
+        attempt_id = uuid4().hex
         atomic_write_json(
             paths["post_started"],
             {
+                "submission_attempt_id": attempt_id,
                 "request_sha256": progress["request_sha256"],
                 "receipt_sha256": progress["receipt_sha256"],
                 "account_namespace": account,
@@ -326,6 +330,8 @@ class SimulationSubmissionService:
             },
         )
         progress.pop("unsubmitted_proof", None)
+        progress.pop("unsubmitted_proof_sha256", None)
+        progress["submission_attempt_id"] = attempt_id
         progress["status"] = "SUBMITTING"
         atomic_write_json(paths["progress"], progress)
         try:
@@ -337,18 +343,13 @@ class SimulationSubmissionService:
             if isinstance(exc, PlatformNetworkError) and exc.code == "CONNECTION_UNAVAILABLE":
                 # Record the typed transport proof before releasing occupancy.
                 # A crash between these writes remains recoverable under the gate.
-                proof_path = LocalFileSystem.path(paths["progress"]).with_suffix(".unsubmitted.json")
+                proof_path = self._connect_proof_path(paths, progress)
                 atomic_write_json(proof_path, {
                     "proof": "connect_timeout_v1",
                     "marker": read_platform_json(paths["post_started"]),
                     "observed_at": datetime.now(timezone.utc).isoformat(),
                 })
-                progress.update(status="STOPPED_BEFORE_SUBMISSION", unsubmitted_proof="connect_timeout_v1")
-                progress["last_failure"] = {
-                    "operation": "POST_SIMULATIONS", "kind": "ConnectTimeout", "outcome": "NOT_SUBMITTED",
-                }
-                atomic_write_json(paths["progress"], progress)
-                self._clear_unsubmitted_marker(paths, progress)
+                self._checkpoint_unsubmitted(paths, progress, proof_path)
                 raise
             # Only fixed exception categories are retained, never remote error
             # bodies, credentials, URLs or request headers. This is not proof
@@ -372,21 +373,62 @@ class SimulationSubmissionService:
         atomic_write_json(paths["progress"], progress)
 
     @staticmethod
-    def _clear_unsubmitted_marker(paths, progress):
+    def _connect_proof_path(paths, progress):
+        attempt_id = progress.get("submission_attempt_id")
+        if not isinstance(attempt_id, str) or not re.fullmatch(r"[0-9a-f]{32}", attempt_id):
+            return None
+        return LocalFileSystem.path(paths["progress"]).with_suffix(f".{attempt_id}.unsubmitted.json")
+
+    def _validate_connect_proof(self, paths, progress, *, checkpointed):
         marker = LocalFileSystem.path(paths["post_started"])
-        if not marker.exists() or progress.get("unsubmitted_proof") != "connect_timeout_v1":
-            return
-        proof_path = LocalFileSystem.path(paths["progress"]).with_suffix(".unsubmitted.json")
+        proof_path = self._connect_proof_path(paths, progress)
+        if proof_path is None or not proof_path.is_file() or proof_path.is_symlink():
+            raise PlatformError("unsubmitted connection proof is missing; recovery blocked")
         proof = read_platform_json(proof_path)
-        saved = read_platform_json(marker)
-        if (progress.get("status") != "STOPPED_BEFORE_SUBMISSION"
+        if not isinstance(proof, dict):
+            raise PlatformError("unsubmitted connection proof is unreadable; recovery blocked")
+        saved = proof.get("marker")
+        if (progress.get("status") != ("STOPPED_BEFORE_SUBMISSION" if checkpointed else "SUBMITTING")
                 or proof.get("proof") != "connect_timeout_v1"
-                or proof.get("marker") != saved
-                or any(saved.get(key) != progress.get(key) for key in ("request_sha256", "receipt_sha256"))
+                or not isinstance(saved, dict)
+                or any(saved.get(key) != progress.get(key) for key in (
+                    "submission_attempt_id", "request_sha256", "receipt_sha256"))
+                or (checkpointed and file_sha256(proof_path) != progress.get("unsubmitted_proof_sha256"))
+                or (not checkpointed and not marker.exists())
+                or (marker.exists() and read_platform_json(marker) != saved)
                 or file_sha256(paths["request"]) != progress["request_sha256"]
                 or file_sha256(paths["receipt"]) != progress["receipt_sha256"]):
             raise PlatformError("unsubmitted connection proof changed; recovery blocked")
-        marker.unlink()
+
+    def _checkpoint_unsubmitted(self, paths, progress, proof_path):
+        progress.update(status="STOPPED_BEFORE_SUBMISSION", unsubmitted_proof="connect_timeout_v1",
+                        unsubmitted_proof_sha256=file_sha256(proof_path))
+        progress["last_failure"] = {
+            "operation": "POST_SIMULATIONS", "kind": "ConnectTimeout", "outcome": "NOT_SUBMITTED",
+        }
+        atomic_write_json(paths["progress"], progress)
+        self._clear_unsubmitted_marker(paths, progress)
+
+    def _clear_unsubmitted_marker(self, paths, progress):
+        if progress.get("unsubmitted_proof") != "connect_timeout_v1":
+            return
+        # Validate the archived evidence even after occupancy was released.
+        self._validate_connect_proof(paths, progress, checkpointed=True)
+        marker = LocalFileSystem.path(paths["post_started"])
+        if marker.exists():
+            marker.unlink()
+
+    def _reconcile_connect_proof(self, paths, progress):
+        proof_path = self._connect_proof_path(paths, progress)
+        if progress.get("status") != "SUBMITTING" or proof_path is None or not proof_path.exists():
+            return
+        with SubmissionGate(self.shared_state):
+            if read_platform_json(paths["progress"]) != progress:
+                raise PlatformError("simulation preparation changed; recover without reposting")
+            # A crash after writing proof but before its progress checkpoint is
+            # safe only when proof and the current POST marker share an attempt.
+            self._validate_connect_proof(paths, progress, checkpointed=False)
+            self._checkpoint_unsubmitted(paths, progress, proof_path)
 
     def resume(self, params):
         paths = self.workspace.batch_paths(
@@ -408,6 +450,7 @@ class SimulationSubmissionService:
             != hashlib.sha256(LocalFileSystem.path(paths["receipt"]).read_bytes()).hexdigest()
         ):
             raise PlatformError("simulation recovery evidence changed")
+        self._reconcile_connect_proof(paths, progress)
         if progress.get("status") in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
             if progress.get("unsubmitted_proof") not in {"submission_gate_v1", "connect_timeout_v1"}:
                 raise PlatformError("simulation may have been submitted; do not repost")

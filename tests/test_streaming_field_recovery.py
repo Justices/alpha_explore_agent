@@ -8,7 +8,10 @@ from unittest.mock import Mock, patch
 from alpha_research.workflows.regular.batch_context import BatchContext
 from alpha_research.state.store import read_json, atomic_write_json
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import network_recovery_code
 from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory
+from alpha_research.integrations.brain.gateway import GatewayError
+from alpha_research.simulation.receipts import SimulationReadbackError
 
 
 class TestStreamingFieldRecovery(unittest.TestCase):
@@ -122,6 +125,58 @@ class TestStreamingFieldRecovery(unittest.TestCase):
         )
         with self.assertRaises(BatchRecoveryRequired):
             self.pipeline.dispatcher.drain()
+
+    def test_readback_failure_code_reaches_campaign_through_dispatcher(self):
+        child = self.pipeline.producer.repository.child(1)
+        self.pipeline.dispatcher.jobs["job"] = child
+        self.agent.gateway.call.return_value = {
+            "status": "UNRESOLVED", "job_id": "job", "error_code": "SIMULATION_READBACK_PENDING",
+        }
+        self.pipeline.dispatcher.collect(wait_seconds=0)
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            self.pipeline.dispatcher.wait_slot()
+        self.assertEqual(network_recovery_code(caught.exception), "SIMULATION_READBACK_PENDING")
+
+    def test_integrity_failure_dominates_mixed_collection_errors(self):
+        dispatcher = self.pipeline.dispatcher
+        for number in (1, 2):
+            dispatcher.jobs[f"job{number}"] = self.pipeline.producer.repository.child(number)
+        self.agent.gateway.call.side_effect = [
+            {"status": "UNRESOLVED", "job_id": "job1", "error_code": "SIMULATION_READBACK_PENDING"},
+            {"status": "COMPLETE", "job_id": "job2", "result": {}},
+        ]
+        self.agent.simulation.collect.side_effect = SimulationReadbackError("identity mismatch")
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            dispatcher.drain()
+        self.assertEqual(len(dispatcher.failed), 2)
+        self.assertIsNone(network_recovery_code(caught.exception))
+
+    def test_submit_network_error_does_not_hide_integrity_error_during_drain(self):
+        dispatcher = self.pipeline.dispatcher
+        dispatcher.jobs["job"] = self.pipeline.producer.repository.child(1)
+        self.agent.gateway.call.return_value = {"status": "COMPLETE", "job_id": "job", "result": {}}
+        self.agent.simulation.collect.side_effect = SimulationReadbackError("identity mismatch")
+        dispatcher._queue.put({"group": 2})
+        with patch.object(dispatcher, "enqueue", side_effect=GatewayError(
+                "fixture", code="SIMULATION_OUTCOME_UNKNOWN")):
+            dispatcher._consume()
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            dispatcher._check_consumer()
+        self.assertIsNone(network_recovery_code(caught.exception))
+
+    def test_connection_outage_dominates_deferable_readback_failure(self):
+        dispatcher = self.pipeline.dispatcher
+        dispatcher.jobs["job"] = self.pipeline.producer.repository.child(1)
+        self.agent.gateway.call.return_value = {
+            "status": "UNRESOLVED", "job_id": "job", "error_code": "SIMULATION_READBACK_PENDING",
+        }
+        dispatcher._queue.put({"group": 2})
+        with patch.object(dispatcher, "enqueue", side_effect=GatewayError(
+                "fixture", code="CONNECTION_UNAVAILABLE")):
+            dispatcher._consume()
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            dispatcher._check_consumer()
+        self.assertEqual(network_recovery_code(caught.exception), "CONNECTION_UNAVAILABLE")
 
     def test_recovery_rejects_changed_parent_validation(self):
         plan = self.publish_plan()
