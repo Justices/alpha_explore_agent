@@ -21,6 +21,7 @@ from alpha_research.integrations.brain.runtime.bindings import TaskCapacityBindi
 from alpha_research.integrations.brain.common import (
     ManualCatalogRequired,
     PlatformError,
+    PlatformNetworkError,
 )
 from alpha_research.state.store import StopSignals
 from alpha_research.integrations.brain.client import BrainHttpClient
@@ -236,6 +237,8 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                         "error": "manual catalog pull required",
                         "error_code": "CATALOG_MANUAL_PULL_REQUIRED",
                     }
+                except PlatformNetworkError as exc:
+                    response = {"ok": False, "error": "platform network operation pending", "error_code": exc.code}
                 except Exception:
                     response = {"ok": False, "error": "shared runtime operation failed"}
                 self.send_frame(response)

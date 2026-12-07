@@ -428,6 +428,9 @@ class Gateway:
             # Never propagate untrusted provider error bodies: they may
             # contain credentials, request headers or account identifiers.
             code = resp.get("error_code")
+            from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES
+            if code in NETWORK_FAILURE_MESSAGES:
+                raise GatewayError(NETWORK_FAILURE_MESSAGES[code], code=code)
             if code == "CATALOG_MANUAL_PULL_REQUIRED" and cmd in {
                 "get_datasets",
                 "get_datafields",

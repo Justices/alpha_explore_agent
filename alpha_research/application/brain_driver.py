@@ -132,6 +132,9 @@ def main():
                     stage = catalog_failure_stage(exc)
                     if stage is not None:
                         failure["error_stage"] = stage
+                from alpha_research.integrations.brain.common import PlatformNetworkError
+                if isinstance(exc, PlatformNetworkError):
+                    failure = {"ok": False, "error": "platform network operation pending", "error_code": exc.code}
                 write(failure)
     finally:
         resources.close()
