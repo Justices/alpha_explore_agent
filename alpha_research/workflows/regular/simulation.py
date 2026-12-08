@@ -104,7 +104,7 @@ class RegularSimulationService:
         BatchRepository(batch_dir).record_readback()
         return raw
 
-    def reconcile(self, batch_dir, label="production"):
+    def reconcile(self, batch_dir, label="production", *, deferred=False, allow_submit=False):
         path = self.intent_path(batch_dir, label)
         record = self.coordinator.intents.load(path).snapshot
         prefix = "simulation" if label == "production" else label
@@ -113,7 +113,12 @@ class RegularSimulationService:
             response_path=Path(batch_dir) / f"{prefix}_response.json",
             receipt_path=Path(batch_dir) / f"{prefix}_readback.json",
             expected_count=len(record["request"]["variants"]),
+            deferred=deferred,
+            handle_path=Path(batch_dir) / f"{prefix}_handle.json",
+            allow_submit=allow_submit,
         )
+        if deferred and response.result.get("status") in {"SUBMITTED", "UNSUBMITTED"}:
+            return response.result
         raw = normalize_runner_result(response.result)
         atomic_write_json(Path(batch_dir) / f"{prefix}_raw.json", raw)
         if label == "production":

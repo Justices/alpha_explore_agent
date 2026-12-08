@@ -79,6 +79,10 @@ ResearchAgent 拥有一次研究会话。Lead 和 Executor 是会话中按任务
 
 Regular 的 ExpressionProducer 先校验、去重、将最多 8 条表达式固化成一组，再把引用放入有界队列。SimulationDispatcher 消费引用，每组独立预登记。SimulationCoordinator 负责本地 Intent 和预算；账号 Runtime 负责平台准入、提交占用、HTTP 会话与异步收集。一个槽位对应一个在途组，组内表达式仍要逐条核对。读回后的 Regular 溯源标签是单独的受限写操作，诊断探针使用独立标签。
 
+普通受管 Regular 在提交组层隔离 `SIMULATION_OUTCOME_UNKNOWN` 和 `SIMULATION_READBACK_PENDING`。恢复先校验全部已保存组、child context、预登记与 Intent，再启动原地址的异步 reader；这些 reader 已有平台占用，不要求新增空闲槽位。`enqueue_simulation_resume` 默认只恢复读取，核验为未提交时返回 `UNSUBMITTED`；原 reader 启动后，调度器才按实际剩余容量恢复原未提交请求或提交已发布的新组。异步恢复沿用原 Intent 和表达式预算，handle 不充当最终响应，未知状态不能回退成 PREPARED。重复 job 在 POST 和 reader 创建前拒绝，同步恢复的互斥保护保留。
+
+回测派发与结果收集不调用诊断模型。全部可执行组读回或隔离后，再处理已读回组的审核、诊断与归因。同轮已尝试的失败组不立即重试；无活跃 reader、槽位全部被未决请求占用时保存待恢复状态，不持续空等或无限生成。父批次结果同时保存已完成 child 和 `pending_groups`，只要存在未决组，就保留 Campaign 原预约而不进入最终 Dataset 复盘。持续连接/查询故障、认证失败、未知错误和证据不一致仍停止新增提交；收集器包装“待读”状态时保留固定根因码，不能把全局网络故障降格成单组故障。
+
 关键实现见[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/)、[任务准入](../alpha_research/orchestration/admission/)、[回测协调器](../alpha_research/simulation/coordinator.py)、[表达式预算](../alpha_research/simulation/budget.py)及[账号 Runtime](../alpha_research/integrations/brain/runtime/)。
 
 HTTP 传输仅对类型明确的 `requests.ConnectTimeout` 自动重试写请求，默认额外重试三次，间隔 2、5、15 秒。重试复用同一请求、Intent 和预算；若中途发生响应超时或其他可能已提交的异常，立即停止重发。每次进入提交阶段生成独立尝试标识；连接重试全部失败时，Runtime 在提交锁内按该标识归档未提交证明及原占用标记，写入进度和证明摘要后再释放标记。恢复必须核验原请求、准入记录、尝试标识及证明；证明已落盘但进度尚未写入的崩溃窗口也须匹配当前占用标记，不能借用上一尝试的证明。旧的 `UNKNOWN` 记录不会仅凭历史异常名称改成未提交。只读查询可对连接/响应超时及 429、502、503、504 做有限重试；已提交回测始终沿原地址读取。

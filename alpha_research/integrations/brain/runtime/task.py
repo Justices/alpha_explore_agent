@@ -114,6 +114,7 @@ class BrainTaskRuntime:
         if command in {
             "simulate_batch",
             "enqueue_regular_batch",
+            "enqueue_simulation_resume",
             "simulate_canary_once",
             "simulate_super",
             "resume_simulation_batch",
@@ -128,6 +129,8 @@ class BrainTaskRuntime:
                         "collect an active simulation job before enqueueing more"
                     )
                 return services.submission.regular(payload, canary=False, deferred=True)
+            if command == "enqueue_simulation_resume":
+                return services.submission.resume(payload, deferred=True)
             if self.jobs.active_count:
                 raise PlatformError(
                     "collect outstanding jobs before synchronous simulation"

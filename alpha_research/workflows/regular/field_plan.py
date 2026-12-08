@@ -15,7 +15,7 @@ import json
 
 from alpha_research.expressions.validator import validate
 from alpha_research.progress import write_progress
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries
@@ -281,6 +281,9 @@ class FieldPlanService:
             )
         except SimulationBudgetExceeded:
             budget_exhausted = True
+        except BatchRecoveryRequired as exc:
+            if not pipeline.dispatcher.is_isolated(exc):
+                raise
         finally:
             # Hold execution ownership until submitted work is drained. A
             # failed model round cannot start another queued group here.
@@ -288,6 +291,9 @@ class FieldPlanService:
                 pipeline.dispatcher.drain()
             except SimulationBudgetExceeded:
                 budget_exhausted = True
+            except BatchRecoveryRequired as exc:
+                if not pipeline.dispatcher.is_isolated(exc):
+                    raise
         emit_execution_event(
             execution_context,
             "regular.field_plan_persisted",
@@ -307,6 +313,7 @@ class FieldPlanService:
             context,
             execution_context=execution_context,
             resume_published=not budget_exhausted and not pipeline.dispatcher.deferred,
+            _pipeline=pipeline,
         )
         if budget_exhausted:
             result.update(budget_exhausted=True, field_research_status="partial")
@@ -314,9 +321,10 @@ class FieldPlanService:
         return result
 
     def execute(
-        self, batch_dir, context, *, execution_context=None, resume_published=False
+        self, batch_dir, context, *, execution_context=None, resume_published=False,
+        _pipeline=None,
     ):
-        pipeline = self.pipelines.create(
+        pipeline = _pipeline or self.pipelines.create(
             batch_dir, context, execution_context=execution_context
         )
         repository = pipeline.producer.repository

@@ -33,13 +33,14 @@ class SimulationJobs:
             self._futures[job_id] = create()
         return job_id
 
-    def enqueue(self, collector, request, paths, progress):
-        job_id = self._register(
-            request,
-            lambda: self.executor.submit(
-                collector.finish, request, paths, dict(progress)
-            ),
-        )
+    def enqueue(self, collector, request, paths, progress, *, before_start=None):
+        def create():
+            # Registration validates duplicates and capacity before any POST.
+            if before_start is not None:
+                before_start()
+            return self.executor.submit(collector.finish, request, paths, dict(progress))
+
+        job_id = self._register(request, create)
         return {
             "status": "SUBMITTED",
             "job_id": job_id,
@@ -85,7 +86,7 @@ class SimulationJobs:
                 "status": "UNRESOLVED",
                 "job_id": job_id,
                 "error_type": type(exc).__name__,
-                **({"error_code": exc.code} if isinstance(exc, PlatformNetworkError) else {}),
+                **({"error_code": exc.recovery_code} if isinstance(exc, PlatformNetworkError) else {}),
             }
         return {"status": "COMPLETE", "job_id": job_id, "result": result}
 

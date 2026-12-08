@@ -50,8 +50,8 @@ class BatchRecoveryService:
         self.completion = completion
         self.attribution = attribution
 
-    def recover(self, batch_dir: Path, *, execution_context=None) -> dict:
-        identity = BatchRepository(batch_dir).decision_identity()
+    def validate_readback(self, batch_dir):
+        """Validate all locked production evidence before scheduling any group."""
         batch_dir = Path(batch_dir).resolve()
         if not batch_dir.is_relative_to(self.runs_root):
             raise ResearchError("batch path outside research runs")
@@ -77,6 +77,21 @@ class BatchRecoveryService:
             )
             for index, variant in enumerate(prereg["variants"])
         ]
+        self._validate_intent(batch_dir, context, "production", variants, prereg["simulation_settings"])
+        return batch_dir, context, intent, prereg, digest, variants
+
+    def restore_readback(self, batch_dir, *, execution_context=None, deferred=False, allow_submit=True):
+        batch_dir, context, _, prereg, _, variants = self.validate_readback(batch_dir)
+        return self._restore(
+            batch_dir, context, "production", variants, prereg["simulation_settings"],
+            execution_context=execution_context, deferred=deferred, allow_submit=allow_submit,
+        )
+
+    def recover(self, batch_dir: Path, *, execution_context=None) -> dict:
+        identity = BatchRepository(batch_dir).decision_identity()
+        batch_dir, context, intent, prereg, digest, variants = self.validate_readback(batch_dir)
+        prereg_path = batch_dir / "prereg.json"
+        production_intent = batch_dir / "simulation_intent.json"
         raw = self._restore(
             batch_dir,
             context,
@@ -146,9 +161,7 @@ class BatchRecoveryService:
             execution_context=execution_context,
         )
 
-    def _restore(
-        self, batch_dir, context, label, variants, settings, *, execution_context=None
-    ):
+    def _validate_intent(self, batch_dir, context, label, variants, settings):
         intent = self.simulation.intent(batch_dir, label)
         runner = {
             "case_key": context.platform_binding.case_key,
@@ -173,7 +186,16 @@ class BatchRecoveryService:
             raise ResearchError(
                 "simulation intent differs from locked research evidence"
             )
+        return intent, runner
+
+    def _restore(
+        self, batch_dir, context, label, variants, settings, *, execution_context=None,
+        deferred=False, allow_submit=True,
+    ):
+        intent, runner = self._validate_intent(batch_dir, context, label, variants, settings)
         if intent["status"] in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
+            if not allow_submit:
+                return {"status": "UNSUBMITTED"}
             if self.stop_flag and self.stop_flag.exists():
                 raise ResearchError("stop flag is set; no new simulation posted")
             emit_execution_event(
@@ -183,7 +205,7 @@ class BatchRecoveryService:
                 probe_batch=label,
             )
             return self.simulation.submit(
-                variants, settings, context.dataset_id, batch_dir, label
+                variants, settings, context.dataset_id, batch_dir, label, deferred=deferred
             )
         emit_execution_event(
             execution_context,
@@ -197,7 +219,7 @@ class BatchRecoveryService:
             "recovered_at": datetime.now().astimezone().isoformat(),
         }
         try:
-            raw = self.simulation.reconcile(batch_dir, label)
+            raw = self.simulation.reconcile(batch_dir, label, deferred=deferred, allow_submit=allow_submit)
         except Exception as exc:
             atomic_write_json(
                 batch_dir / f"{label}_runner_recovery.json",
@@ -219,7 +241,7 @@ class BatchRecoveryService:
             ) from exc
         atomic_write_json(
             batch_dir / f"{label}_runner_recovery.json",
-            {**report, "status": "RESUMED", "result_rows": len(raw["alpha_results"])},
+            {**report, "status": raw.get("status", "RESUMED"), "result_rows": len(raw.get("alpha_results", []))},
         )
         emit_execution_event(
             execution_context,

@@ -202,6 +202,9 @@ class SimulationCoordinator:
         receipt_path,
         expected_count=1,
         source_alpha_id=None,
+        deferred=False,
+        handle_path=None,
+        allow_submit=False,
     ):
         if self.in_flight is not None:
             self.in_flight.register(path, "simulation")
@@ -229,6 +232,8 @@ class SimulationCoordinator:
             raise ValueError(
                 "simulation intent is not recoverable without a new authorized submission"
             )
+        if deferred:
+            return self.enqueue_recovery(path, handle_path=handle_path, allow_submit=allow_submit), None
         runner = record["metadata"].get("runner")
         if not isinstance(runner, dict) or set(runner) != {
             "case_key",
@@ -250,3 +255,27 @@ class SimulationCoordinator:
             source_alpha_id=source_alpha_id,
         )
         return response, receipt
+
+    def enqueue_recovery(self, path, *, handle_path, allow_submit=False):
+        """Restore the original reader or proven-unsubmitted request, without reserving again."""
+        record = self.intents.load(path).snapshot
+        if record["status"] not in {"POSTING", "OUTCOME_UNKNOWN"} or "selection" in record["request"]:
+            raise ValueError("asynchronous recovery requires an unsettled Regular intent")
+        if type(allow_submit) is not bool:
+            raise ValueError("allow_submit must be a boolean")
+        if allow_submit and self.stop_token is not None and self.stop_token.exists():
+            raise SimulationStopped("stop flag is set; no new simulation posted")
+        runner = record["metadata"].get("runner")
+        if not isinstance(runner, dict) or set(runner) != {"case_key", "run_id", "batch_id", "label"}:
+            raise SimulationReadbackError("simulation intent lacks its original runner identity")
+        handle_path = self.intents.resolve(handle_path)
+        if handle_path.parent != self.intents.resolve(path).parent:
+            raise ValueError("simulation handle must be next to its intent")
+        gateway = PlatformCasePort(self.gateway, CaseBinding(runner["case_key"], runner["run_id"]))
+        result = gateway.call("enqueue_simulation_resume", **runner, allow_submit=allow_submit)
+        if not isinstance(result, dict) or result.get("status") not in {"SUBMITTED", "UNSUBMITTED"}:
+            raise SimulationReadbackError("simulation recovery handle is unavailable")
+        raw = json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        atomic_write_json(handle_path, result)
+        # The handle is not a simulation result. Keep the existing intent status.
+        return SimulationResponse(raw, handle_path, hashlib.sha256(raw.encode("utf-8")).hexdigest())

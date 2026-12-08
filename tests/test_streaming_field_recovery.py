@@ -133,6 +133,7 @@ class TestStreamingFieldRecovery(unittest.TestCase):
             "status": "UNRESOLVED", "job_id": "job", "error_code": "SIMULATION_READBACK_PENDING",
         }
         self.pipeline.dispatcher.collect(wait_seconds=0)
+        self.agent.gateway.call.return_value = {"limit": 8, "available": 0}
         with self.assertRaises(BatchRecoveryRequired) as caught:
             self.pipeline.dispatcher.wait_slot()
         self.assertEqual(network_recovery_code(caught.exception), "SIMULATION_READBACK_PENDING")

@@ -430,7 +430,10 @@ class SimulationSubmissionService:
             self._validate_connect_proof(paths, progress, checkpointed=False)
             self._checkpoint_unsubmitted(paths, progress, proof_path)
 
-    def resume(self, params):
+    def resume(self, params, *, deferred=False):
+        allow_submit = params.get("allow_submit", False) if deferred else True
+        if type(allow_submit) is not bool:
+            raise PlatformError("allow_submit must be a boolean")
         paths = self.workspace.batch_paths(
             params.get("batch_id"),
             params.get("label"),
@@ -450,10 +453,25 @@ class SimulationSubmissionService:
             != hashlib.sha256(LocalFileSystem.path(paths["receipt"]).read_bytes()).hexdigest()
         ):
             raise PlatformError("simulation recovery evidence changed")
+        if deferred and request.get("type") == "SUPER":
+            raise PlatformError("native Super recovery does not use the Regular queue")
         self._reconcile_connect_proof(paths, progress)
         if progress.get("status") in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
             if progress.get("unsubmitted_proof") not in {"submission_gate_v1", "connect_timeout_v1"}:
                 raise PlatformError("simulation may have been submitted; do not repost")
+            if deferred:
+                with SubmissionGate(self.shared_state):
+                    if read_platform_json(paths["progress"]) != progress:
+                        raise PlatformError("simulation preparation changed; recover without reposting")
+                    self._clear_unsubmitted_marker(paths, progress)
+                    if LocalFileSystem.path(paths["post_started"]).exists():
+                        raise PlatformError("simulation may have been submitted; do not repost")
+                if not allow_submit:
+                    return {"status": "UNSUBMITTED", "runner": self.workspace.metadata(paths)}
+                return self.jobs.enqueue(
+                    self.collector, request, paths, progress,
+                    before_start=lambda: self._wait_and_post(request, paths, progress),
+                )
             self._wait_and_post(request, paths, progress)
         if LocalFileSystem.path(paths["output"]).exists() and progress.get("status") == "COMPLETE":
             if (
@@ -469,7 +487,10 @@ class SimulationSubmissionService:
                 and request.get("canary_no_tags") is not True
             ):
                 self.tags.apply_completed(rows, progress["request_sha256"])
-            return {"results": rows, "runner": self.workspace.metadata(paths)}
+            result = {"results": rows, "runner": self.workspace.metadata(paths)}
+            return self.jobs.completed(request, result) if deferred else result
         if not progress.get("resume_url"):
             raise PlatformNetworkError("SIMULATION_OUTCOME_UNKNOWN")
+        if deferred:
+            return self.jobs.enqueue(self.collector, request, paths, progress)
         return self.collector.finish(request, paths, progress)

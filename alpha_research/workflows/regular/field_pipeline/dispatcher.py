@@ -43,6 +43,8 @@ class SimulationDispatcher:
         self.drain_timeout = drain_timeout
         self.jobs = {}
         self.failed = []
+        self.attempted = set()
+        self.failure_codes = {}
         self._queue = Queue(maxsize=2 * self.slots)
         self._producer_done = Event()
         self._abort = Event()
@@ -88,10 +90,67 @@ class SimulationDispatcher:
     def _check_consumer(self):
         if isinstance(self._consumer_error, SimulationBudgetExceeded) and not self.failed:
             raise self._consumer_error
-        if self._consumer_error is not None or self.failed:
+        if self._consumer_error is not None or (self.failed and not self.is_isolated(self._recovery_error)):
             raise BatchRecoveryRequired(
                 "simulation consumer requires recovery"
             ) from self._blocking_error(self._consumer_error, self._recovery_error)
+
+    def is_isolated(self, error):
+        return self.deferred and network_recovery_code(error) in {
+            "SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING",
+        }
+
+    def record_failure(self, child, exc, reason):
+        if child not in self.failed:
+            self.failed.append(child)
+        self._recovery_error = self._blocking_error(self._recovery_error, exc)
+        self.failure_codes[child] = network_recovery_code(exc)
+        atomic_write_json(child / "execution_failure.json", {
+            "status": "RECOVERY_REQUIRED", "batch_dir": str(child), "reason": reason,
+            "exception_type": type(exc).__name__, "recovery_code": network_recovery_code(exc),
+        })
+        if self.is_isolated(exc):
+            write_progress("回测组待恢复，保留原占用；其他组按剩余槽位继续")
+
+    def restore(self, entry, recovery, *, allow_submit=False):
+        """Read original submissions before permitting any new POST or diagnosis."""
+        child = self.groups.child(entry["group"])
+        if allow_submit:
+            self.wait_slot()
+        elif self.deferred:
+            # Original readers own their platform slots already.
+            deadline = time.monotonic() + self.drain_timeout
+            while len(self.jobs) >= self.slots:
+                if time.monotonic() >= deadline:
+                    raise BatchRecoveryRequired("original reader capacity wait timed out")
+                self.collect(wait_seconds=2)
+                self._check_consumer()
+        self.attempted.add(child)
+        try:
+            result = recovery.restore_readback(
+                child, execution_context=self.execution_context,
+                deferred=self.deferred, allow_submit=allow_submit,
+            )
+            if not isinstance(result, dict):
+                raise BatchRecoveryRequired("simulation recovery result unavailable")
+            if result.get("status") == "SUBMITTED":
+                self._register_handle(result, child)
+            elif result.get("status") != "UNSUBMITTED" and not isinstance(result.get("alpha_results"), list):
+                raise BatchRecoveryRequired("simulation recovery readback unavailable")
+            return result
+        except SimulationBudgetExceeded:
+            raise
+        except Exception as exc:
+            self.record_failure(child, exc, "original simulation recovery unresolved")
+            if not self.is_isolated(exc):
+                raise
+            return None
+
+    def _register_handle(self, result, child):
+        if (result.get("status") != "SUBMITTED" or not isinstance(result.get("job_id"), str)
+                or not result["job_id"] or result["job_id"] in self.jobs):
+            raise BatchRecoveryRequired("simulation submit receipt is unavailable")
+        self.jobs[result["job_id"]] = child
 
     def _start_consumer(self):
         if self._consumer is None:
@@ -108,7 +167,7 @@ class SimulationDispatcher:
                 raise ResearchError(
                     "stop requested while waiting for a simulation slot"
                 )
-            if self.failed:
+            if self.failed and not self.is_isolated(self._recovery_error):
                 raise BatchRecoveryRequired("a simulation job requires recovery") from self._recovery_error
             if len(self.jobs) >= self.slots:
                 if not waiting:
@@ -125,8 +184,21 @@ class SimulationDispatcher:
                     raise ResearchError("simulation slot state unavailable")
                 if slots["available"] > 0:
                     return
+                if not self.jobs and self.failed:
+                    raise BatchRecoveryRequired(
+                        "remaining capacity belongs to unresolved groups"
+                    ) from self._recovery_error
                 if not waiting:
-                    write_progress("账户回测槽位已满，等待可用槽位")
+                    pending = slots.get("pending")
+                    if type(pending) is int and 0 <= pending < MAX_SLOTS:
+                        write_progress(
+                            f"本任务 {self.slots} 个回测槽位已用满（包含此前未完成的回测占用）；"
+                            f"账户共占用 {pending}/{MAX_SLOTS}，等待回测完成或恢复"
+                        )
+                    elif type(pending) is int and pending >= MAX_SLOTS:
+                        write_progress(f"账户回测槽位已满 · 占用 {pending}/{MAX_SLOTS}，等待可用槽位")
+                    else:
+                        write_progress("当前任务暂无可用回测槽位，等待回测完成或恢复")
                     waiting = True
                 if self.jobs:
                     self.collect(wait_seconds=2)
@@ -147,6 +219,7 @@ class SimulationDispatcher:
                 "field child has execution evidence; explicit recovery required"
             )
         self.wait_slot()
+        self.attempted.add(child)
         if self._abort.is_set() or self.stopped():
             raise ResearchError("stopped before preparing simulation group")
         BatchRepository(child).capture_inputs(child_context)
@@ -241,14 +314,9 @@ class SimulationDispatcher:
             )
             if not self.deferred:
                 return True
-            if (
-                not isinstance(result, dict)
-                or result.get("status") != "SUBMITTED"
-                or not isinstance(result.get("job_id"), str)
-                or not result["job_id"]
-                or result["job_id"] in self.jobs
-            ):
+            if not isinstance(result, dict):
                 raise BatchRecoveryRequired("simulation submit receipt is unavailable")
+            self._register_handle(result, child)
         except SimulationBudgetExceeded:
             atomic_write_json(child / "execution_failure.json", {
                 "status": "UNSUBMITTED", "reason": "simulation_budget_exhausted",
@@ -265,24 +333,12 @@ class SimulationDispatcher:
                     },
                 )
                 return False
-            # A missing receipt is not proof that no POST occurred. Preserve
-            # the child identity and stop dispatch until explicit recovery.
-            self.failed.append(child)
-            self._recovery_error = self._blocking_error(self._recovery_error, exc)
-            atomic_write_json(
-                child / "execution_failure.json",
-                {
-                    "status": "RECOVERY_REQUIRED",
-                    "batch_dir": str(child),
-                    "reason": "deferred submission outcome unresolved",
-                    "exception_type": type(exc).__name__,
-                    "recovery_code": network_recovery_code(exc),
-                },
-            )
+            self.record_failure(child, exc, "deferred submission outcome unresolved")
+            if self.is_isolated(exc):
+                return False
             raise BatchRecoveryRequired(
                 "deferred submission requires recovery"
             ) from exc
-        self.jobs[result["job_id"]] = child
         write_progress(
             f"在途回测组 {len(self.jobs)}/{self.slots} · 已提交第 {entry['group']} 组 · {len(variants)} 条表达式"
         )
@@ -316,7 +372,8 @@ class SimulationDispatcher:
         """
         try:
             while True:
-                if self._abort.is_set() or self.stopped() or self.failed:
+                self._check_consumer()
+                if self._abort.is_set() or self.stopped():
                     break
                 try:
                     entry = self._queue.get(timeout=0.2)
@@ -370,18 +427,7 @@ class SimulationDispatcher:
             if not isinstance(raw, dict) or raw.get("error"):
                 raise BatchRecoveryRequired("deferred simulation result is unreadable")
         except Exception as exc:
-            self.failed.append(child)
-            self._recovery_error = self._blocking_error(self._recovery_error, exc)
-            atomic_write_json(
-                child / "execution_failure.json",
-                {
-                    "status": "RECOVERY_REQUIRED",
-                    "batch_dir": str(child),
-                    "reason": "deferred simulation result unresolved",
-                    "exception_type": type(exc).__name__,
-                    "recovery_code": network_recovery_code(exc),
-                },
-            )
+            self.record_failure(child, exc, "deferred simulation result unresolved")
         else:
             write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
         finally:

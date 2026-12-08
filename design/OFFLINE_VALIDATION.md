@@ -191,3 +191,17 @@
 先以失败用例复现证明落盘后的崩溃窗口、证明缺失、旧尝试证明误用风险、绑定探针恢复、覆盖投影漏报和混合错误分类，再实施修复。独立只读复查发现的问题均已修复并复核，无遗留 P1/P2。最终 Windows / Python 3.12 隔离回归执行 456 项，0 失败、0 错误、0 跳过，用时 368.284 秒；测试运行前后所有应用与测试 Python 文件摘要一致。集合覆盖网络传输、Runtime、Campaign、回测预算、研究流程、恢复、删除和 Workbench。静态架构检查解析 591 个文件、439 个模块，未发现依赖环或错误；差异格式检查通过。
 
 最终日志、结果和源码摘要保存在 `%LOCALAPPDATA%/alpha_research_acceptance/20261207_timeout_recovery_dmomze6t/` 的 `unittest.log`、`summary.json`、`source_hashes.json`。本阶段仅使用合成传输和临时状态，没有读取真实 BRAIN 凭证、调用真实模型或回测，也没有修改用户原研究目录。旧 UNKNOWN 记录不会仅凭历史异常名称被清空或重投。未重启工作台及共享 Runtime，未执行原任务的真实接续；已有后台进程需要重新启动以加载新逻辑。
+
+## 2026-12-07 提交组隔离与恢复调度
+
+以 `0cd9d041108537b655d6fe7da585d55086ee9f45` 为比较基线，将普通受管 Regular 的隔离单位细化为最多八条表达式的提交组。恢复先核验全部组与原 Intent，再启动已有 reader、按真实剩余容量提交已验证的未提交组，收集完成后才调用诊断。未知组保留原占用与预算；同轮不立即重复恢复；父批次保存成功 children 和 `pending_groups` 后继续保留 Campaign 原预约。受控和同步执行仍使用原保护边界。
+
+先复现单组未知阻塞兄弟组、诊断先于补位、原占用填满配额后 reader 无法恢复、全局读故障被 pending 掩盖等失败，再实施修复。完整离线集成链覆盖 FieldPipeline、恢复服务、Coordinator 与真实 Runtime 类：首组八条模拟响应丢失，显式续跑只提交第九条，原未知 Intent 字节不变，预算由八增至九，父批次不结算。审查补充了缺失 Intent 但残留 handle、response 或 readback 时拒绝执行及结算的场景；停止标记出现后不再 POST，已有 reader 仍可完成。
+
+最终隔离回归执行 504 项，0 失败、0 错误、0 跳过；unittest 用时 561.347 秒，完整运行用时 565.015 秒，前后应用与测试 Python 摘要一致。验收进程使用独立临时状态目录、移除真实运行时和凭证环境绑定，并阻止非 loopback socket 连接。最初未隔离的集合曾自动发现运行中工作台，导致一个旧 Gateway 测试走错驱动路径；该次日志保留，未作为通过证据。隔离后完整集合通过，用户原研究的十九份关键文件及任务、占用状态复核未变。静态检查解析 593 个文件、439 个模块，无依赖环或错误，独立只读复查无遗留 P1/P2。
+
+证据位于 `%LOCALAPPDATA%/alpha_research_acceptance/20261207_group_isolation/`，包括 `summary.json`、`unittest.log`、`source_hashes.json`、`review.json`、`architecture.json` 和原研究文件摘要 `before.json`。真实研究接续结果与离线验证分别记录。
+
+确认全部研究已退出后，让原工作台正常关闭，并在受管命令会话中启动新服务。原任务 `591146fe3aca40c6b24a8f26e35a4252` 以 launch `c1841da3648c4950b208f7e266418a47` 接续，ASI / D1 / fundamental17 / MINVOL1M 的原范围、设置和两个槽位配额保持不变。北京时间 18:15:51 隔离原八条未知组，18:15:57 提交原计划第二组的一条表达式，18:19:21 完成读回并释放槽位，18:19:25 才请求失败诊断。新 Alpha 为 `783gpQn2`，表达式 `rank(fnd17_ebitda2ev_a)`，来源标签已读回；绩效及稳健性审核有失败，不构成 Candidate。
+
+18:19:46 模型返回后任务结束；模型诊断记录为 `unavailable / ResearchError`，年度统计和最终归因仍有未完成项。父批次保存新 Alpha 和旧组 `pending_groups`，Campaign 保持 unresolved，批次预算仍为 used=2 / reserved=1 / limit=3；表达式账本由 26 增至 27，Intent 数由 4 增至 5。最终队列 waiting=0、submitted=0、read_back=4、unresolved=1，账号只保留旧未知组一个占用，预约释放为零。十九份受保护文件通过 Python 与 PowerShell 两次摘要核对，均未变化；旧未知八条没有重投或被结清。本次确认提交组隔离、剩余组执行和预算保护生效，未宣称整个 Campaign 或诊断归因完成。真实证据保存在同目录 `live_result.json`、`resume_request.json`、`resume_response.json`、`after_restart.json` 和 `workbench_process.json`。

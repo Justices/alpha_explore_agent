@@ -103,7 +103,20 @@ class NetworkRecoveryTests(unittest.TestCase):
         with self.assertRaises(PlatformError) as caught:
             collector.poll("/simulations/original")
         self.assertEqual(getattr(caught.exception, "code", None), "SIMULATION_READBACK_PENDING")
+        self.assertEqual(getattr(caught.exception, "recovery_code", None), "CONNECTION_UNAVAILABLE")
         transport.request.assert_called_once_with("GET", "/simulations/original")
+
+    def test_sustained_read_outage_survives_job_boundary(self):
+        transport = Mock()
+        transport.request.side_effect = PlatformNetworkError("NETWORK_READ_UNAVAILABLE")
+        collector = SimulationCollector(transport=transport, workspace=Mock(), tags=Mock(),
+                                        history=Mock(), poll_timeout=10)
+        request = {"case_key": "case", "run_id": "run", "batch_id": "batch", "label": "production"}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            jobs = SimulationJobs(executor, 1)
+            job = jobs.enqueue(collector, request, {}, {"resume_url": "/simulations/original"})
+            receipt = jobs.collect({"job_ids": [job["job_id"]], "wait_seconds": 1})
+        self.assertEqual(receipt.get("error_code"), "NETWORK_READ_UNAVAILABLE")
 
     def test_collector_failure_code_survives_job_boundary(self):
         collector = Mock()

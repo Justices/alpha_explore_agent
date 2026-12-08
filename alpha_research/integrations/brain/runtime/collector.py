@@ -64,7 +64,9 @@ class SimulationCollector:
             return self.transport.request("GET", path)
         except PlatformNetworkError as exc:
             # A failed GET does not change the already submitted POST outcome.
-            raise PlatformNetworkError("SIMULATION_READBACK_PENDING") from exc
+            raise PlatformNetworkError(
+                "SIMULATION_READBACK_PENDING", recovery_code=exc.recovery_code
+            ) from exc
 
     def finish(self, request, paths, progress):
         data = self.poll(progress["resume_url"])

@@ -134,7 +134,7 @@ def main():
                         failure["error_stage"] = stage
                 from alpha_research.integrations.brain.common import PlatformNetworkError
                 if isinstance(exc, PlatformNetworkError):
-                    failure = {"ok": False, "error": "platform network operation pending", "error_code": exc.code}
+                    failure = {"ok": False, "error": "platform network operation pending", "error_code": exc.recovery_code}
                 write(failure)
     finally:
         resources.close()

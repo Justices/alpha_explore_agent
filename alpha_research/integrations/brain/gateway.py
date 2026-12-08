@@ -49,6 +49,7 @@ WHITELIST = {
     "resume_simulation_batch",
     "simulation_slots",
     "enqueue_regular_batch",
+    "enqueue_simulation_resume",
     "collect_simulation_job",
     "audit_alphas",
     "check_local_self_correlation",

@@ -19,7 +19,7 @@ def network_recovery_code(exc):
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
-        code = getattr(exc, "code", None)
+        code = getattr(exc, "recovery_code", None) or getattr(exc, "code", None)
         if isinstance(code, str) and code in NETWORK_FAILURE_MESSAGES:
             return code
         exc = exc.__cause__

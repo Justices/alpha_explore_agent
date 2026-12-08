@@ -30,7 +30,7 @@ class FieldGroupRecovery:
         }
 
     def recover_and_qualify(self, plan, *, resume_published=False):
-        """Audit submitted groups first. Only explicit Campaign resume may start queued work."""
+        """Validate, dispatch/read back, then qualify. Unknown groups retain their reservation."""
         groups = plan.get("groups")
         variants, validation = plan.get("variants"), plan.get("validation")
         if (
@@ -47,7 +47,7 @@ class FieldGroupRecovery:
             )
         completed_by_group, failures = {}, []
         budget_exhausted = False
-        planned, queued, prepared = [], [], []
+        planned, queued, prepared, submitted = [], [], [], []
         for index, entry in enumerate(groups, start=1):
             if not isinstance(entry, dict) or entry.get("group") != index:
                 raise BatchRecoveryRequired("field groups are not contiguous")
@@ -85,9 +85,12 @@ class FieldGroupRecovery:
                     failure_path.is_symlink()
                     or (failure_path.exists() and not isinstance(evidence, dict))
                     or any(
-                        (child / name).exists()
+                        (child / name).exists() or (child / name).is_symlink()
                         for name in (
                             "simulation_raw.json",
+                            "simulation_handle.json",
+                            "simulation_response.json",
+                            "simulation_readback.json",
                             "results.json",
                             "prereg.json",
                             "state.json",
@@ -110,6 +113,9 @@ class FieldGroupRecovery:
                 continue
             if not isinstance(intent, dict):
                 raise BatchRecoveryRequired("child intent is invalid")
+            if BatchRepository(child).load_context() != self.repository.child_context(entry):
+                raise BatchRecoveryRequired("child group lineage changed")
+            self.recovery.validate_readback(child)
             if intent.get("status") in {"PREPARED", "STOPPED_BEFORE_SUBMISSION"}:
                 if resume_published:
                     prepared.append(entry)
@@ -125,48 +131,68 @@ class FieldGroupRecovery:
                 "READ_BACK",
             }:
                 raise BatchRecoveryRequired("unrecognized field group intent")
-            completed_by_group[entry["group"]] = self._qualify_child(entry, child)
-        # A possibly submitted group must settle before a new POST.
-        if resume_published and not self.dispatcher.stopped():
-            for entry in prepared:
-                if self.dispatcher.stopped():
-                    break
-                self.dispatcher.wait_slot()
-                try:
-                    completed_by_group[entry["group"]] = self._qualify_child(
-                        entry, self.repository.child(entry["group"])
-                    )
-                except SimulationBudgetExceeded:
-                    budget_exhausted = True
-                    break
-            try:
+            submitted.append(entry)
+        dispatch_error = None
+        try:
+            # Start original readers even when original occupancy fills the task.
+            # Inspection of a proven-unsubmitted request cannot issue a POST.
+            for entry in submitted:
+                child = self.repository.child(entry["group"])
+                if child in self.dispatcher.attempted:
+                    continue
+                restored = self.dispatcher.restore(entry, self.recovery)
+                if restored and restored.get("status") == "UNSUBMITTED":
+                    prepared.append(entry)
+            if resume_published and not self.dispatcher.stopped():
+                for entry in prepared:
+                    if self.dispatcher.stopped():
+                        break
+                    self.dispatcher.restore(entry, self.recovery, allow_submit=True)
                 for entry in queued:
-                    if self.dispatcher.stopped() or budget_exhausted:
+                    if self.dispatcher.stopped():
                         break
                     self.dispatcher.enqueue(entry)
+        except SimulationBudgetExceeded:
+            budget_exhausted = True
+        except Exception as exc:
+            dispatch_error = exc
+        finally:
+            try:
+                self.dispatcher.drain()
             except SimulationBudgetExceeded:
                 budget_exhausted = True
-            finally:
-                self.dispatcher.drain()
-            for entry in queued:
-                child = self.repository.child(entry["group"])
-                intent = read_json(child / "simulation_intent.json")
-                if isinstance(intent, dict) and intent.get("status") in {
-                    "POSTING", "OUTCOME_UNKNOWN", "RESPONSE_RECEIVED", "READ_BACK"
-                }:
-                    completed_by_group[entry["group"]] = self._qualify_child(
-                        entry, child
-                    )
+            except Exception as exc:
+                dispatch_error = self.dispatcher._blocking_error(dispatch_error, exc)
+        if dispatch_error is not None and not self.dispatcher.is_isolated(dispatch_error):
+            raise BatchRecoveryRequired("group dispatch requires recovery") from dispatch_error
+        # No model call can delay submission or receipt collection above.
+        for entry in groups:
+            child = self.repository.child(entry["group"])
+            intent = read_json(child / "simulation_intent.json")
+            if child not in self.dispatcher.failed and isinstance(intent, dict) and intent.get("status") in {
+                "RESPONSE_RECEIVED", "READ_BACK"
+            }:
+                completed_by_group[entry["group"]] = self._qualify_child(entry, child)
         failed_paths = {row["batch_dir"] for row in failures}
         for entry in prepared + queued:
-            child = str(self.repository.child(entry["group"]))
-            if entry["group"] not in completed_by_group and child not in failed_paths:
-                failures.append({"batch_dir": child, "reason": "group not submitted"})
+            child = self.repository.child(entry["group"])
+            if entry["group"] not in completed_by_group and str(child) not in failed_paths:
+                failures.append({"batch_dir": str(child), "reason": "group requires recovery"
+                                 if child in self.dispatcher.failed else "group not submitted"})
         completed = [completed_by_group[key] for key in sorted(completed_by_group)]
         alpha_ids = list(
             dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"])
         )
         scope = self.repository.context.scope
+        pending = []
+        for entry in groups:
+            child = self.repository.child(entry["group"])
+            intent = read_json(child / "simulation_intent.json")
+            if child in self.dispatcher.failed or (
+                isinstance(intent, dict) and intent.get("status") in {"POSTING", "OUTCOME_UNKNOWN"}
+            ):
+                pending.append({"group": entry["group"], "batch_dir": str(child),
+                                "recovery_code": self.dispatcher.failure_codes.get(child)})
         contenders = self.case_evidence.read_case(
             self.repository.context.objective, scope
         ).get("contenders", {})
@@ -174,7 +200,7 @@ class FieldGroupRecovery:
             "user_stopped"
             if self.dispatcher.stopped()
             else "unresolved"
-            if not alpha_ids
+            if pending or not alpha_ids
             else "partial"
             if (
                 plan.get("generation_complete") is not True
@@ -202,14 +228,19 @@ class FieldGroupRecovery:
             if completed
             else "pending",
             "execution_failures": failures,
+            "pending_groups": pending,
             "child_batches": completed,
             "field_plan_ref": str(self.repository.plan_path),
             "generation_complete": plan.get("generation_complete") is True,
             "unpublished_variant_count": len(plan.get("variants", [])) - len(planned),
             "budget_exhausted": budget_exhausted,
         }
-        if budget_exhausted:
+        if budget_exhausted and not pending:
             result["field_research_status"] = "partial"
         atomic_write_json(self.repository.batch / "results.json", result)
+        if pending:
+            raise BatchRecoveryRequired(
+                "saved completed groups; pending groups retain the original batch reservation"
+            ) from self.dispatcher._blocking_error(dispatch_error, self.dispatcher._recovery_error)
         self.batches.finish_field_batch(self.repository.batch)
         return result

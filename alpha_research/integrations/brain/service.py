@@ -238,7 +238,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                         "error_code": "CATALOG_MANUAL_PULL_REQUIRED",
                     }
                 except PlatformNetworkError as exc:
-                    response = {"ok": False, "error": "platform network operation pending", "error_code": exc.code}
+                    response = {"ok": False, "error": "platform network operation pending", "error_code": exc.recovery_code}
                 except Exception:
                     response = {"ok": False, "error": "shared runtime operation failed"}
                 self.send_frame(response)
