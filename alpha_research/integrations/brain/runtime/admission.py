@@ -3,7 +3,6 @@
 import math
 from pathlib import Path
 from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.integrations.brain.runtime.evidence import read_platform_json
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.expressions.validator import regular_operator_names, validate
 
@@ -17,20 +16,16 @@ class SimulationAdmission:
 
     def admission_catalog(self, relative, expected, rows_key, label):
         root = self.workspace.require_case()
-        ref_path = root / relative.with_suffix(".ref.json")
-        reference = read_platform_json(ref_path)
-        path = self.snapshots.path_for(relative)
-        snapshot, digest, _ = self.snapshots.cached(path, expected, rows_key)
-        if (
-            not isinstance(reference, dict)
-            or snapshot is None
-            or reference.get("snapshot_ref") != str(path)
-            or reference.get("sha256") != digest
-        ):
+        try:
+            with self.snapshots.lease():
+                pinned = self.snapshots.referenced(root, relative, expected, rows_key)
+        except (OSError, ValueError, PlatformError) as exc:
             raise PlatformError(
                 f"{label} snapshot changed or expired after research admission"
-            )
-        return snapshot
+            ) from exc
+        if pinned is None:
+            raise PlatformError(f"{label} snapshot changed or expired after research admission")
+        return pinned[0]
 
     def admit(self, request):
         settings = request["settings"]

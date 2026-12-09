@@ -4,6 +4,7 @@ from alpha_research.progress import write_progress
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+from alpha_research.integrations.brain.runtime.catalog_fetch import fetch_catalog
 
 
 class CatalogMaintenanceService:
@@ -18,12 +19,12 @@ class CatalogMaintenanceService:
         return self._maintain(command, params, refresh=True)
 
     def prepare(self, command, params):
-        """Reuse valid snapshots, or prepare missing/invalid catalogs before launch.
+        """Explicitly prepare shared catalogs while no research owns capacity.
 
         Under unresolved occupancy no existing path may be replaced, including
         corrupt, stale or other-account snapshots. Admission stays excluded.
-        Workbench preparation may call this automatically before task creation;
-        active research reads remain local to their pinned snapshot evidence.
+        Workbench choices may prepare Dataset lists before task creation.
+        Research reads prepare their own missing catalogs and pin immutable versions.
         """
         return self._maintain(command, params, refresh=False)
 
@@ -61,58 +62,10 @@ class CatalogMaintenanceService:
                         raise PlatformError(
                             "unresolved platform occupancy blocks catalog replacement"
                         )
-            if command == "get_operators":
-                with catalog_stage("CATALOG_REMOTE_OPERATORS"):
-                    rows = self._operator_rows(
-                        self.transport.json(
-                            self.transport.request("GET", query.endpoint)
-                        )
-                    )
-            elif command == "get_dataset_details":
-                row = self.transport.json(self.transport.request("GET", query.endpoint))
-                if not isinstance(row, dict) or row.get("id") != params["dataset_id"]:
-                    raise PlatformError("dataset detail is unavailable")
-                rows = [row]
-            else:
-                with catalog_stage("CATALOG_REMOTE_PAGINATION"):
-                    rows = self.transport.paginate(query.endpoint, query.parameters)
+            rows = fetch_catalog(self.transport, query)
             with catalog_stage("CATALOG_SNAPSHOT_WRITE"):
                 self.snapshots.save(query, rows)
             write_progress(
                 f"{query.label} · 快照已写入 · {len(rows)} 条 · {self.snapshots.path_for(query.relative)}"
             )
             return rows[0] if command == "get_dataset_details" else rows
-
-    @staticmethod
-    def _operator_rows(payload):
-        rows = payload
-        if isinstance(payload, dict):
-            rows = (
-                None
-                if payload.get("error")
-                else next(
-                    (
-                        payload[key]
-                        for key in ("operators", "results", "data", "items")
-                        if isinstance(payload.get(key), list)
-                    ),
-                    None,
-                )
-            )
-        if (
-            not isinstance(rows, list)
-            or not rows
-            or any(
-                not isinstance(row, dict)
-                or not isinstance(row.get("name"), str)
-                or not row["name"].strip()
-                for row in rows
-            )
-        ):
-            raise PlatformError("platform operator catalog is unavailable")
-        return [
-            {**row, "scope": [row["scope"]]}
-            if isinstance(row.get("scope"), str)
-            else row
-            for row in rows
-        ]

@@ -1,12 +1,24 @@
 """Account-bound canonical catalog snapshots with verified scope and age."""
 
 from datetime import datetime, timedelta, timezone
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
+import tempfile
+from threading import Lock, RLock
+from weakref import WeakValueDictionary
+from alpha_research.progress import write_progress
 from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock
+
+
+_THREAD_LOCKS = WeakValueDictionary()
+_THREAD_LOCKS_GUARD = Lock()
 
 
 class CatalogSnapshotRepository:
@@ -15,9 +27,15 @@ class CatalogSnapshotRepository:
     def __init__(self, root, identity):
         self.root = Path(root).resolve()
         self.identity = identity
+        with _THREAD_LOCKS_GUARD:
+            self._thread_lock = _THREAD_LOCKS.setdefault(str(self.root), RLock())
 
+    @contextmanager
     def lease(self):
-        return SingleWriterLock(self.root / ".catalog.lock")
+        # The OS lease excludes other processes; serialize account worker
+        # threads first, including separate runtimes sharing this checkout.
+        with self._thread_lock, SingleWriterLock(self.root / ".catalog.lock"):
+            yield
 
     def account_namespace(self):
         return self.identity.namespace(self.root / ".catalog-snapshot-key")
@@ -107,5 +125,112 @@ class CatalogSnapshotRepository:
         }
         if query.scope is not None and query.rows_key == "rows":
             snapshot["scope"] = query.scope
-        atomic_write_json(self.path_for(query.relative), snapshot)
+        path = self.path_for(query.relative)
+        # Preserve the exact prior bytes for legacy references before moving
+        # the shared latest snapshot. Unknown simulation receipts are untouched.
+        if path.is_file():
+            self.archive(path)
+        atomic_write_json(path, snapshot)
         return snapshot
+
+    def version_path(self, digest):
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise PlatformError("invalid catalog snapshot digest")
+        return self.path_for(Path("catalog_versions", digest[:2], digest + ".json"))
+
+    def archive(self, source):
+        """Publish exact bytes once. Caller owns the catalog lease."""
+        payload = LocalFileSystem.path(source).read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        target = self.version_path(digest)
+        native = LocalFileSystem.path(target)
+        if native.exists():
+            if native.read_bytes() != payload:
+                raise PlatformError("immutable catalog snapshot checksum mismatch")
+            return target, digest
+        native.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".catalog-", dir=native.parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, native)
+            if os.name == "posix":
+                directory = os.open(native.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return target, digest
+
+    def _pins(self, root):
+        path = Path(root) / "catalog-pins.json"
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            raise PlatformError("pinned catalog evidence is unavailable")
+        try:
+            pins = json.loads(LocalFileSystem.path(path).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            raise PlatformError("pinned catalog evidence is unavailable") from exc
+        if not isinstance(pins, dict):
+            raise PlatformError("pinned catalog evidence is unavailable")
+        return pins
+
+    def _remember(self, root, relative, reference):
+        pins = self._pins(root)
+        key = relative.as_posix()
+        if key in pins and pins[key] != reference:
+            raise PlatformError("pinned catalog evidence is unavailable")
+        if key not in pins:
+            pins[key] = reference
+            atomic_write_json(Path(root) / "catalog-pins.json", pins)
+
+    def pin(self, root, relative, reference):
+        # Journal first: interruption before publishing the ref cannot turn an
+        # admitted catalog into a fresh lookup on the next execution.
+        self._remember(root, relative, reference)
+        atomic_write_json(Path(root) / relative.with_suffix(".ref.json"), reference)
+
+    def referenced(self, root, relative, expected, rows_key, *, remember=False):
+        """Read a pinned version; a broken/expired reference never becomes a miss."""
+        pins = self._pins(root)
+        key = relative.as_posix()
+        reference_path = Path(root) / relative.with_suffix(".ref.json")
+        if any(path.is_symlink() for path in (reference_path, *reference_path.parents)):
+            raise PlatformError("catalog reference path is symlinked")
+        try:
+            reference = json.loads(LocalFileSystem.path(reference_path).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            if key in pins or (rows_key in {"fields", "operators"}
+                    and any((Path(root) / "batches").glob("*.request.json"))):
+                raise PlatformError("pinned catalog evidence is unavailable")
+            return None
+        except (OSError, ValueError) as exc:
+            raise PlatformError("pinned catalog evidence is unavailable") from exc
+        if not isinstance(reference, dict):
+            raise PlatformError("pinned catalog evidence is unavailable")
+        if key in pins and pins[key] != reference:
+            raise PlatformError("pinned catalog evidence is unavailable")
+        digest = reference.get("sha256")
+        version = self.version_path(digest)
+        canonical = self.path_for(relative)
+        if reference.get("snapshot_ref") not in {str(version), str(canonical)}:
+            raise PlatformError("pinned catalog evidence is unavailable")
+        if reference["snapshot_ref"] == str(version) and pins.get(key) != reference:
+            raise PlatformError("pinned catalog evidence is unavailable")
+        # Only legacy canonical references may fall back to the exact archived
+        # hash. A missing version reference must not silently bind another file.
+        path = (version if reference["snapshot_ref"] == str(version) or version.exists()
+                else canonical)
+        snapshot, measured, reason = self.cached(path, expected, rows_key)
+        if (snapshot is None or measured != digest
+                or reference.get("fetched_at") != snapshot["metadata"]["fetched_at"]):
+            write_progress(f"原研究目录证据不可用 · {reason or '摘要或获取时间不匹配'}")
+            raise PlatformError("pinned catalog evidence is unavailable")
+        if remember:
+            self._remember(root, relative, reference)
+        return snapshot, path, digest

@@ -154,6 +154,15 @@ class CampaignPendingRecoveryTests(unittest.TestCase):
         self.assertEqual(result["status"], "unresolved")
         self.assertFalse(result.get("pending_batches"))
 
+    def test_platform_execution_failure_has_actionable_safe_reason(self):
+        self.batches.failure_code = "SIMULATION_RESOURCE_LIMIT"
+        result = self.run_campaign()
+        self.assertEqual(self.batches.calls, ["U1"])
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("资源", result["error"])
+        self.assertNotIn("fixture failure", result["error"])
+        self.assertFalse(result.get("pending_batches"))
+
     def test_persistent_connection_failure_does_not_burn_other_batches(self):
         self.batches.failure_code = "CONNECTION_UNAVAILABLE"
         result = self.run_campaign()

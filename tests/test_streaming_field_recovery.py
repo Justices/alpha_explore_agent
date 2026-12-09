@@ -138,6 +138,21 @@ class TestStreamingFieldRecovery(unittest.TestCase):
             self.pipeline.dispatcher.wait_slot()
         self.assertEqual(network_recovery_code(caught.exception), "SIMULATION_READBACK_PENDING")
 
+    def test_platform_execution_failure_is_saved_and_blocks_further_dispatch(self):
+        child = self.pipeline.producer.repository.child(1)
+        self.pipeline.dispatcher.jobs["job"] = child
+        self.agent.gateway.call.return_value = {
+            "status": "UNRESOLVED", "job_id": "job", "error_code": "SIMULATION_RESOURCE_LIMIT",
+        }
+        self.pipeline.dispatcher.collect(wait_seconds=0)
+        failure = read_json(child / "execution_failure.json")
+        self.assertEqual(failure["recovery_code"], "SIMULATION_RESOURCE_LIMIT")
+        self.assertIn("资源", failure["reason"])
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            self.pipeline.dispatcher.wait_slot()
+        self.assertIsNone(network_recovery_code(caught.exception))
+        self.agent.simulation.execute.assert_not_called()
+
     def test_integrity_failure_dominates_mixed_collection_errors(self):
         dispatcher = self.pipeline.dispatcher
         for number in (1, 2):

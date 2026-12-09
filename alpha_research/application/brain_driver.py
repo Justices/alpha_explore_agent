@@ -15,7 +15,7 @@ from alpha_research.integrations.brain.guarded_protocol import (
     guarded_request_allowed,
 )  # noqa: E402
 from alpha_research.integrations.brain.catalog_error_codes import (
-    classify_catalog_failure, catalog_failure_stage, catalog_exception_kind,
+    CATALOG_COMMANDS, classify_catalog_failure, catalog_failure_stage, catalog_exception_kind,
     safe_catalog_error_source,
 )  # noqa: E402
 
@@ -119,9 +119,9 @@ def main():
                          if guarded or read_only
                          else f"{type(exc).__name__}: {str(exc)[:4000]}")
                 failure = {"ok": False, "error": error}
-                if command == "get_datasets":
+                if command in CATALOG_COMMANDS:
                     failure = {
-                        "ok": False, "error": "dataset catalog operation failed",
+                        "ok": False, "error": "catalog operation failed",
                         "error_code": classify_catalog_failure(exc),
                         "error_kind": catalog_exception_kind(exc),
                         "error_phase": phase,
@@ -132,9 +132,11 @@ def main():
                     stage = catalog_failure_stage(exc)
                     if stage is not None:
                         failure["error_stage"] = stage
-                from alpha_research.integrations.brain.common import PlatformNetworkError
+                from alpha_research.integrations.brain.common import PlatformNetworkError, PlatformSimulationError
                 if isinstance(exc, PlatformNetworkError):
                     failure = {"ok": False, "error": "platform network operation pending", "error_code": exc.recovery_code}
+                elif isinstance(exc, PlatformSimulationError):
+                    failure = {"ok": False, "error": "platform simulation failed", "error_code": exc.code}
                 write(failure)
     finally:
         resources.close()

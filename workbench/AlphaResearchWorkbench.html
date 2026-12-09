@@ -829,7 +829,7 @@ function field(k,label,value="",type="text",required=false,items=null,readOnly=f
 }
 const grid=(...items)=>'<div class="grid">'+items.join("")+'</div>';
 const section=(s)=>'<h3 class="section">'+s+'</h3>';
-const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>刷新 Dataset 目录</button><button type="button" id="field-pull" disabled>准备所选 Dataset 详情及字段</button><button type="button" id="operator-pull">准备算子目录</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
+const datasetPicker=()=>'<div class="field wide"><label for="dataset-search">Dataset（可多选；不选则自动探索）</label><input id="dataset-search" type="search" placeholder="搜索 Dataset ID 或名称" disabled><div class="toolbar"><button type="button" id="dataset-pull" disabled>刷新 Dataset 目录</button><button type="button" id="field-pull" disabled>预先准备所选 Dataset 详情及字段（可选）</button><button type="button" id="operator-pull">预先准备算子目录（可选）</button><button type="button" id="dataset-select-all" disabled>全选当前搜索结果</button><button type="button" id="dataset-clear" disabled>清空选择</button></div><div id="dataset-selection" style="color:var(--muted)">请先选择 Region</div><div id="dataset-options" style="max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px"></div></div>';
 const catalogToolbar=()=>'<div class="toolbar"><span id="catalog-state" role="status">正在读取平台目录…</span><button type="button" class="quiet" id="catalog-refresh">刷新 Region / Universe 设置</button></div>';
 
 async function catalogFetch(url){
@@ -1161,7 +1161,7 @@ async function planResearch(form,button){
  const save=form.querySelector('button[type="submit"]');
  button.disabled=true;
  save.disabled=true;
- $("#form-error").textContent="正在检查目录缓存并自动补齐，请稍候…";
+ $("#form-error").textContent="正在核对研究范围并创建预检任务，请稍候…";
  try{
    const response=await fetch("/api/plan",{method:"POST",
      headers:{"Content-Type":"application/json"},body:JSON.stringify(operationRequest(mode,request,"plan"))});
@@ -1215,7 +1215,7 @@ async function launchCampaign(form){
  launchSubmitting=true;
  const save=form.querySelector('button[type="submit"]');
  save.disabled=true;
- $("#form-error").textContent="正在检查目录缓存并自动补齐，请稍候…";
+ $("#form-error").textContent="正在核对研究范围并创建任务；字段和算子将在任务执行时自动准备…";
  try{
    const response=await fetch("/api/launch",{method:"POST",
      headers:{"Content-Type":"application/json"},body:JSON.stringify(operationRequest(mode,request,"research"))});

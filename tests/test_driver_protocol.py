@@ -46,7 +46,8 @@ class TestDriver(unittest.TestCase):
             {"cmd": "shutdown"}])
         self.assertEqual(proc.returncode, 0)
         self.assertFalse(responses[1]["ok"])
-        self.assertIn("BRAIN_CREDENTIALS_FILE", responses[1]["error"])
+        self.assertEqual(responses[1]["error_code"], "CATALOG_CREDENTIALS_UNAVAILABLE")
+        self.assertEqual(responses[1]["error_stage"], "CATALOG_ACCOUNT_IDENTITY")
         self.assertEqual(responses[2]["stage"], "shutdown")
 
 

@@ -6,6 +6,7 @@ No Gateway, model calls, Simulation POST, correlation checks or Alpha submission
 """
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
 
 from alpha_research.workflows.regular.canary.service import CanaryError, DATASET, FIELD, SCOPE, _canary_path, _read
 from alpha_research.workflows.regular.canary.canary_diagnosis import diagnose_canary
@@ -54,7 +55,7 @@ PROPOSALS = (
 def _load_snapshot(root, relative, snapshot_root, required_meta, rows_key):
     """Require exact pinned-case reference and SHA-256 of local snapshot bytes."""
     reference = root / relative.with_suffix(".ref.json")
-    if reference.is_symlink() or not reference.is_file():
+    if any(item.is_symlink() for item in (reference, *reference.parents)) or not reference.is_file():
         raise CanaryError("catalog reference is unavailable in original Canary case")
     ref = _read(reference)
     dest = ref.get("snapshot_ref")
@@ -66,11 +67,29 @@ def _load_snapshot(root, relative, snapshot_root, required_meta, rows_key):
     # Ref paths may be absolute on the originating Windows host; no arbitrary
     # external path or symlink escapes may be followed by the offline process.
     resolved_root = Path(snapshot_root).resolve()
-    if (path.is_symlink() or path.resolve() != (resolved_root /
-            ("data_fields/USA/1/TOP3000/analyst10.json" if rows_key == "fields"
-             else "operator/operators.json")).resolve()
+    canonical = resolved_root / (
+        "data_fields/USA/1/TOP3000/analyst10.json" if rows_key == "fields"
+        else "operator/operators.json")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise CanaryError("catalog reference has no verifiable SHA-256")
+    version = resolved_root / "catalog_versions" / sha[:2] / (sha + ".json")
+    pins_path = root / "catalog-pins.json"
+    if any(item.is_symlink() for item in (pins_path, *pins_path.parents)):
+        raise CanaryError("catalog pin record is unavailable")
+    pins = _read(pins_path) if pins_path.exists() else {}
+    key = relative.as_posix()
+    if (not isinstance(pins, dict)
+            or key in pins and pins[key] != ref
+            or path == version and pins.get(key) != ref):
+        raise CanaryError("catalog reference differs from original pin record")
+    if (path not in {canonical, version}
+            or any(item.is_symlink() for item in (path, *path.parents))
             or not path.resolve().is_relative_to(resolved_root)):
         raise CanaryError("catalog reference points outside the expected snapshot location")
+    if path == canonical and version.is_file():
+        if any(item.is_symlink() for item in (version, *version.parents)):
+            raise CanaryError("catalog reference points outside the expected snapshot location")
+        path = version
     if not path.is_file() or file_sha256(path) != sha:
         raise CanaryError("catalog snapshot differs from original Canary reference")
     snapshot = _read(path)

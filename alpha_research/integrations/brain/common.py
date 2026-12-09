@@ -25,6 +25,31 @@ class PlatformNetworkError(PlatformError):
         super().__init__(NETWORK_FAILURE_MESSAGES[code])
 
 
+SIMULATION_FAILURE_MESSAGES = {
+    "SIMULATION_RESOURCE_LIMIT": "平台回测返回资源消耗过高错误；原回执已保存，需核对失败组后恢复",
+    "SIMULATION_PLATFORM_FAILED": "平台回测已返回失败状态；原回执已保存，需核对失败组后恢复",
+}
+
+SIMULATION_TERMINAL_FAILURES = frozenset({
+    "ERROR", "FAIL", "FAILED", "CANCELLED", "CANCELED", "REJECTED", "KILLED",
+})
+
+
+class PlatformSimulationError(PlatformError):
+    """A platform terminal response; distinct from an unknown POST or failed GET."""
+
+    def __init__(self, location, response, *, code=None):
+        self.location = location
+        self.response = response
+        message = response.get("message") if isinstance(response, dict) else None
+        resource = (isinstance(message, str) and message.strip().casefold()
+                    == "your simulation probably took too much resource.")
+        self.code = code or ("SIMULATION_RESOURCE_LIMIT" if resource else "SIMULATION_PLATFORM_FAILED")
+        if self.code not in SIMULATION_FAILURE_MESSAGES:
+            raise ValueError("unknown simulation failure code")
+        super().__init__(SIMULATION_FAILURE_MESSAGES[self.code])
+
+
 class ManualCatalogRequired(PlatformError):
     """No valid local metadata snapshot; remote pull requires explicit action."""
 

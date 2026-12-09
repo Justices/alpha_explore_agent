@@ -4,9 +4,12 @@ import re
 import time
 from alpha_research.simulation.tags import research_tags
 from alpha_research.state.store import atomic_write_json, file_sha256
-from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
+from alpha_research.integrations.brain.common import (
+    PlatformError, PlatformNetworkError, PlatformSimulationError, SIMULATION_TERMINAL_FAILURES,
+)
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
+from alpha_research.integrations.brain.runtime.simulation_failures import save_simulation_failure
 
 
 class SimulationCollector:
@@ -38,16 +41,8 @@ class SimulationCollector:
             if not isinstance(data, dict):
                 raise PlatformError("simulation status is unreadable")
             status = str(data.get("status") or "").upper()
-            if status in {
-                "ERROR",
-                "FAIL",
-                "FAILED",
-                "CANCELLED",
-                "CANCELED",
-                "REJECTED",
-                "KILLED",
-            }:
-                raise PlatformError(f"simulation terminated with status {status}")
+            if status in SIMULATION_TERMINAL_FAILURES:
+                raise PlatformSimulationError(path, data)
             if data.get("alpha") or data.get("children"):
                 return data
             try:
@@ -69,6 +64,12 @@ class SimulationCollector:
             ) from exc
 
     def finish(self, request, paths, progress):
+        try:
+            return self._finish(request, paths, progress)
+        except PlatformSimulationError as exc:
+            raise save_simulation_failure(self, request, paths, progress, exc) from exc
+
+    def _finish(self, request, paths, progress):
         data = self.poll(progress["resume_url"])
         variants = request["variants"]
         if len(variants) == 1:

@@ -13,9 +13,10 @@ from alpha_research.state.store import (
 from alpha_research.progress import write_progress
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.brain.gateway import GatewayError
-from alpha_research.integrations.brain.common import ManualCatalogRequired, NETWORK_FAILURE_MESSAGES
+from alpha_research.integrations.brain.common import ManualCatalogRequired, NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
+from alpha_research.integrations.brain.catalog_error_codes import CATALOG_FAILURE_CODES
 from alpha_research.agents.governance import ModelBudgetError
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError, network_recovery_code
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError, network_recovery_code, recovery_failure_code
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.campaign.contracts import (
     _now,
@@ -422,7 +423,10 @@ class CampaignRunner:
                     or resume_batch is not None
                     or code is not None
                 ):
-                    reason = NETWORK_FAILURE_MESSAGES.get(code, "active batch requires recovery: " + type(exc).__name__)
+                    reason = (NETWORK_FAILURE_MESSAGES | SIMULATION_FAILURE_MESSAGES).get(
+                        recovery_failure_code(exc),
+                        "回测批次存在未核实的执行记录；请核对原始回执后恢复",
+                    )
                     if (code in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
                             and evidence_present and not execution_context.controlled
                             and getattr(gateway, "supports_deferred_simulations", False) is True):
@@ -445,11 +449,13 @@ class CampaignRunner:
                 if not (execution_context.controlled and attempt_limit == 1):
                     catalog_missing = isinstance(exc, ManualCatalogRequired) or (
                         isinstance(exc, GatewayError)
-                        and exc.code == "CATALOG_MANUAL_PULL_REQUIRED"
+                        and exc.code in CATALOG_FAILURE_CODES
                     )
                     failure_reason = (
                         f"{region}/D{item['delay']}/{item['universe']} · {item['dataset_id']} · "
-                        "本地研究目录缺失或过期，请在工作台手动拉取详情、字段及算子"
+                        "研究目录准备或证据核验未完成（"
+                        f"{getattr(exc, 'code', None) or 'CATALOG_MANUAL_PULL_REQUIRED'}），"
+                        "请核对任务日志及原研究证据后恢复"
                         if catalog_missing else str(exc)
                     )
                     self.campaign.fail(failure_reason, batch_ref)
@@ -477,7 +483,7 @@ class CampaignRunner:
                         state["status"] = "unresolved"
                         state["error"] = failure_reason
                         self.repository.save(state, path)
-                        write_progress("研究目录未就绪，Campaign 已暂停；补齐目录后再继续")
+                        write_progress("研究目录未就绪，Campaign 已暂停；请核对获取失败或原证据失效的原因后恢复")
                         break
                     # Model failures are not evidence that the next Dataset is bad.
                     # Pause rather than consuming the entire remaining Campaign;

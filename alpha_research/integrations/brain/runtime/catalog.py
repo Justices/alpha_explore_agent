@@ -1,8 +1,8 @@
-"""Read admitted catalogs and live settings without refreshing research snapshots."""
+"""Prepare catalogs on demand and retain each case's exact evidence version."""
 from alpha_research.progress import write_progress
-from alpha_research.state.store import atomic_write_json
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
-from alpha_research.integrations.brain.common import PlatformError, ManualCatalogRequired
+from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.runtime.catalog_fetch import fetch_catalog
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 
@@ -75,21 +75,42 @@ class CatalogReader:
             if self.snapshots.account_namespace() is None:
                 raise PlatformError("BRAIN account identity is required for catalog snapshots")
         with catalog_stage("CATALOG_SNAPSHOT_READ"):
+            pinned = (self.snapshots.referenced(root, query.relative, query.expected, query.rows_key, remember=True)
+                      if root is not None else None)
+            if pinned is not None:
+                snapshot, path, _ = pinned
+                write_progress(f"{query.label} · 命中缓存（本研究固定版本） · {snapshot['metadata']['count']} 条 · {path}")
+                return self._rows(query, snapshot)
             path = self.snapshots.path_for(query.relative)
             snapshot, digest, reason = self.snapshots.cached(path, query.expected, query.rows_key)
         if snapshot is None:
-            write_progress(f"{query.label} · {reason} · 请在工作台手动拉取")
-            raise ManualCatalogRequired("manual catalog pull required")
-        write_progress(f"{query.label} · 命中缓存 · {snapshot['metadata']['count']} 条 · {path}")
+            scope = "/".join(str(query.expected[key]) for key in ("region", "delay", "universe")
+                             if key in query.expected)
+            write_progress(f"{query.label} {scope} · {reason} · agent 正在从 BRAIN 获取")
+            rows = fetch_catalog(self.transport, query)
+            with catalog_stage("CATALOG_SNAPSHOT_WRITE"):
+                self.snapshots.save(query, rows)
+                snapshot, digest, _ = self.snapshots.cached(path, query.expected, query.rows_key)
+                if snapshot is None:
+                    raise PlatformError("prepared catalog snapshot is invalid")
+            write_progress(f"{query.label} · 快照已写入 · {len(rows)} 条 · {path}")
+        else:
+            write_progress(f"{query.label} · 命中缓存 · {snapshot['metadata']['count']} 条 · {path}")
+        rows = self._rows(query, snapshot)
         if root is not None:
             with catalog_stage("CATALOG_REFERENCE_WRITE"):
-                atomic_write_json(root / query.relative.with_suffix(".ref.json"),
+                path, digest = self.snapshots.archive(path)
+                self.snapshots.pin(root, query.relative,
                     {"snapshot_ref": str(path), "sha256": digest,
                      "fetched_at": snapshot["metadata"]["fetched_at"]})
+        return rows
+
+    @staticmethod
+    def _rows(query, snapshot):
         rows = snapshot[query.rows_key]
-        if command == "get_dataset_details":
-            if len(rows) != 1 or rows[0]["id"] != params["dataset_id"]:
-                raise ManualCatalogRequired("manual dataset detail pull required")
+        if query.rows_key == "rows" and "dataset" in query.expected:
+            if len(rows) != 1 or rows[0]["id"] != query.expected["dataset"]:
+                raise PlatformError("dataset detail is unavailable")
             return rows[0]
         return rows
 

@@ -9,7 +9,6 @@ from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
 from alpha_research.state.capacity import SlotAdmissionError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
-from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.workflows.regular.scope import dataset_category, category_matches
 
 
@@ -302,40 +301,5 @@ class PlatformCatalog:
         ids = {row["id"] for row in result["datasets"]}
         if not ids or any(value not in ids for value in selected):
             raise ValueError("当前平台范围无可用数据集，或所选 Dataset / Category 已失效")
-        self._validate_research_catalogs(region, delay, result["datasets"], selected)
-
-    def _validate_research_catalogs(self, region, delay, datasets, selected):
-        """Reuse or prepare every requested combination before creating a task."""
-        runtime = self.service.catalog
-        requests = [("get_operators", {}, "算子目录")]
-        for row in datasets:
-            dataset = row["id"]
-            if selected and dataset not in selected:
-                continue
-            requests.append(("get_dataset_details", {"dataset_id": dataset},
-                             f"{dataset} 数据集详情"))
-            for universe in row["universes"]:
-                requests.append(("get_datafields", {"region": region, "delay": delay,
-                    "universe": universe, "dataset_id": dataset},
-                    f"{dataset} {region}/D{delay}/{universe} 字段目录"))
-        missing = []
-        for command, params, label in requests:
-            query = CatalogQuery.create(command, params, runtime.transport.client.base_url)
-            for attempt in range(2):
-                snapshot, _, reason = runtime.snapshots.cached(
-                    runtime.snapshots.path_for(query.relative), query.expected, query.rows_key)
-                if snapshot is not None and command == "get_dataset_details":
-                    rows = snapshot[query.rows_key]
-                    if len(rows) != 1 or rows[0]["id"] != params["dataset_id"]:
-                        snapshot, reason = None, "详情与 Dataset 不符"
-                if snapshot is not None:
-                    break
-                if attempt == 0:
-                    self._prepare(command, params, label)
-            if snapshot is None:
-                missing.append(f"{label}（{reason}）")
-        if missing:
-            detail = "；".join(missing[:12])
-            if len(missing) > 12:
-                detail += f"；另有 {len(missing) - 12} 项目录未就绪"
-            raise ValueError("研究目录自动准备后仍未就绪：" + detail)
+        # Field/operator evidence is prepared for each effective scope by the
+        # admitted agent. Launch never downloads all research dependencies.

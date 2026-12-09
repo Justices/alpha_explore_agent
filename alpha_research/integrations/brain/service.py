@@ -22,10 +22,15 @@ from alpha_research.integrations.brain.common import (
     ManualCatalogRequired,
     PlatformError,
     PlatformNetworkError,
+    PlatformSimulationError,
 )
 from alpha_research.state.store import StopSignals
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.gateway import WHITELIST
+from alpha_research.integrations.brain.catalog_error_codes import (
+    CATALOG_COMMANDS, classify_catalog_failure, catalog_failure_stage,
+    catalog_exception_kind, safe_catalog_error_source,
+)
 from alpha_research.integrations.brain.guarded_protocol import (
     GUARDED_ORCHESTRATION_READS,
     READONLY_PROBE_COMMANDS,
@@ -239,8 +244,19 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     }
                 except PlatformNetworkError as exc:
                     response = {"ok": False, "error": "platform network operation pending", "error_code": exc.recovery_code}
-                except Exception:
+                except PlatformSimulationError as exc:
+                    response = {"ok": False, "error": "platform simulation failed", "error_code": exc.code}
+                except Exception as exc:
                     response = {"ok": False, "error": "shared runtime operation failed"}
+                    if command in CATALOG_COMMANDS:
+                        response.update(
+                            error="catalog preparation failed",
+                            error_code=classify_catalog_failure(exc),
+                            error_stage=catalog_failure_stage(exc),
+                            error_kind=catalog_exception_kind(exc),
+                            error_phase="PLATFORM_DISPATCH",
+                            error_source=safe_catalog_error_source(exc),
+                        )
                 self.send_frame(response)
         except (OSError, ValueError, SlotAdmissionError, PlatformError):
             pass

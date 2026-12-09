@@ -7,8 +7,10 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired, network_recovery_code
-from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES
+from alpha_research.workflows.regular.errors import (
+    ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
+)
+from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
@@ -104,11 +106,15 @@ class SimulationDispatcher:
         if child not in self.failed:
             self.failed.append(child)
         self._recovery_error = self._blocking_error(self._recovery_error, exc)
-        self.failure_codes[child] = network_recovery_code(exc)
+        code = recovery_failure_code(exc)
+        self.failure_codes[child] = code
         atomic_write_json(child / "execution_failure.json", {
-            "status": "RECOVERY_REQUIRED", "batch_dir": str(child), "reason": reason,
-            "exception_type": type(exc).__name__, "recovery_code": network_recovery_code(exc),
+            "status": "RECOVERY_REQUIRED", "batch_dir": str(child),
+            "reason": SIMULATION_FAILURE_MESSAGES.get(code, reason),
+            "exception_type": type(exc).__name__, "recovery_code": code,
         })
+        if code in SIMULATION_FAILURE_MESSAGES:
+            write_progress(f"回测组执行失败 · {SIMULATION_FAILURE_MESSAGES[code]}")
         if self.is_isolated(exc):
             write_progress("回测组待恢复，保留原占用；其他组按剩余槽位继续")
 
@@ -418,10 +424,11 @@ class SimulationDispatcher:
         try:
             if response.get("status") != "COMPLETE":
                 code = response.get("error_code")
-                if not isinstance(code, str) or code not in NETWORK_FAILURE_MESSAGES:
+                messages = NETWORK_FAILURE_MESSAGES | SIMULATION_FAILURE_MESSAGES
+                if not isinstance(code, str) or code not in messages:
                     code = None
                 raise BatchRecoveryRequired(
-                    NETWORK_FAILURE_MESSAGES.get(code, "deferred simulation result unresolved"), code=code
+                    messages.get(code, "deferred simulation result unresolved"), code=code
                 )
             raw = self.simulation.collect(child, response.get("result"))
             if not isinstance(raw, dict) or raw.get("error"):

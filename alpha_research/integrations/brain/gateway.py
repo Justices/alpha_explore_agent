@@ -10,6 +10,7 @@ import socket
 import sys
 from threading import RLock
 from pathlib import Path
+from alpha_research.progress import write_progress
 
 from alpha_research.qualification.gates import (
     assert_correlation_allowed,
@@ -26,6 +27,7 @@ from alpha_research.integrations.brain.catalog_contract import (
     research_catalog_request_allowed,
 )
 from alpha_research.integrations.brain.catalog_error_codes import (
+    CATALOG_COMMANDS,
     CATALOG_FAILURE_CODES,
     CATALOG_FAILURE_STAGES,
     CATALOG_DRIVER_PHASES,
@@ -424,14 +426,26 @@ class Gateway:
                 )
         if self._stream is None and (self.proc is None or self.proc.poll() is not None):
             raise GatewayError("driver is not running")
+        catalog_label = {
+            "get_datasets": "Dataset 目录", "get_datafields": "字段目录",
+            "get_dataset_details": "Dataset 详情", "get_operators": "算子目录",
+        }.get(cmd)
+        if catalog_label:
+            context = " / ".join(str(params[key]) for key in (
+                "dataset_id", "region", "delay", "universe",
+            ) if isinstance(params.get(key), (str, int)) and len(str(params[key])) <= 128
+                and all(c.isalnum() or c in "_-" for c in str(params[key])))
+            write_progress(f"正在准备{catalog_label} · {context} · 自动复用或获取")
         resp = self._send({"cmd": cmd, **params})
         if not resp.get("ok"):
             # Never propagate untrusted provider error bodies: they may
             # contain credentials, request headers or account identifiers.
             code = resp.get("error_code")
-            from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES
+            from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
             if isinstance(code, str) and code in NETWORK_FAILURE_MESSAGES:
                 raise GatewayError(NETWORK_FAILURE_MESSAGES[code], code=code)
+            if isinstance(code, str) and code in SIMULATION_FAILURE_MESSAGES:
+                raise GatewayError(SIMULATION_FAILURE_MESSAGES[code], code=code)
             if code == "CATALOG_MANUAL_PULL_REQUIRED" and cmd in {
                 "get_datasets",
                 "get_datafields",
@@ -441,7 +455,8 @@ class Gateway:
                 raise GatewayError(
                     f"{cmd}: 本地目录缺失或过期，请在工作台手动拉取", code=code
                 )
-            if cmd == "get_datasets" and code in CATALOG_FAILURE_CODES:
+            if cmd in CATALOG_COMMANDS and code in CATALOG_FAILURE_CODES:
+                write_progress(f"{catalog_label}准备未完成 · {code}")
                 stage = resp.get("error_stage")
                 kind = resp.get("error_kind")
                 phase = resp.get("error_phase")
@@ -485,7 +500,11 @@ class Gateway:
                     source=source,
                 )
             raise GatewayError(f"{cmd} failed in platform driver")
-        return resp.get("result", resp)
+        result = resp.get("result", resp)
+        if catalog_label:
+            write_progress(f"{catalog_label}已就绪" +
+                           (f" · {len(result)} 条" if isinstance(result, list) else ""))
+        return result
 
     def shutdown(self) -> None:
         """Bound shutdown even when a child never acknowledges its exit.

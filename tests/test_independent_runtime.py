@@ -1,6 +1,5 @@
 from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
-from alpha_research.integrations.brain.common import ManualCatalogRequired
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 
 """Offline checks for the agent's own BRAIN runtime."""
@@ -425,7 +424,7 @@ class TestIndependentRuntime(unittest.TestCase):
         restarted.prepare_catalog("get_datafields", {**request, "universe": "TOP1000"})
         self.assertEqual([call[1] for call in client.calls], ["/data-fields"] * 2)
         with patch.object(restarted.services.catalog.snapshots, "CATALOG_MAX_AGE", timedelta(0)):
-            with self.assertRaises(ManualCatalogRequired):
+            with self.assertRaisesRegex(PlatformError, "pinned catalog evidence"):
                 restarted.dispatch("get_datasets", self.scope)
         restarted.prepare_catalog("get_datasets", self.scope)
         self.assertEqual([call[1] for call in client.calls][-1], "/data-sets")
@@ -477,14 +476,12 @@ class TestIndependentRuntime(unittest.TestCase):
         progress = Path(self.tmp.name) / "progress.jsonl"
         request = {**self.scope, "dataset_id": "analyst69"}
         with patch.dict(os.environ, {"ALPHA_RESEARCH_PROGRESS_FILE": str(progress)}):
-            with self.assertRaises(ManualCatalogRequired):
-                self.runtime.dispatch("get_datafields", request)
-            self.runtime.prepare_catalog("get_datafields", request)
+            self.runtime.dispatch("get_datafields", request)
             self.runtime.dispatch("get_datafields", request)
             with patch.object(
                 self.runtime.services.catalog.snapshots, "CATALOG_MAX_AGE", timedelta(0)
             ):
-                with self.assertRaises(ManualCatalogRequired):
+                with self.assertRaisesRegex(PlatformError, "pinned catalog evidence"):
                     self.runtime.dispatch("get_datafields", request)
             self.runtime.prepare_catalog("get_datafields", request)
         messages = [
@@ -515,10 +512,11 @@ class TestIndependentRuntime(unittest.TestCase):
         with self.assertRaises(PlatformError):
             self.runtime.prepare_catalog("get_datasets", self.scope)
 
-    def test_changed_canonical_field_snapshot_blocks_old_admission(self):
+    def test_changed_pinned_field_snapshot_blocks_old_admission(self):
         self._admit()
         relative = Path("fields", "GLB", "1", "TOP3000", "analyst69.json")
-        path = self.runtime.services.catalog.snapshots.path_for(relative)
+        reference = self.runtime.services.workspace.run_root / relative.with_suffix(".ref.json")
+        path = Path(json.loads(reference.read_text(encoding="utf-8"))["snapshot_ref"])
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["fields"][0]["description"] = "changed field semantics"
         path.write_text(json.dumps(payload), encoding="utf-8")
@@ -528,11 +526,10 @@ class TestIndependentRuntime(unittest.TestCase):
             any(call[:2] == ("POST", "/simulations") for call in self.client.calls)
         )
 
-    def test_changed_canonical_operator_snapshot_blocks_old_admission(self):
+    def test_changed_pinned_operator_snapshot_blocks_old_admission(self):
         self._admit()
-        path = self.runtime.services.catalog.snapshots.path_for(
-            Path("catalogs", "operators.json")
-        )
+        reference = self.runtime.services.workspace.run_root / "catalogs/operators.ref.json"
+        path = Path(json.loads(reference.read_text(encoding="utf-8"))["snapshot_ref"])
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["operators"][0]["description"] = "changed operator definition"
         path.write_text(json.dumps(payload), encoding="utf-8")

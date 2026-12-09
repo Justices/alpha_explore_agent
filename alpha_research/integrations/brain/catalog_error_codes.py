@@ -7,6 +7,10 @@ cross the driver/Gateway boundary.
 
 from contextlib import contextmanager
 
+CATALOG_COMMANDS = frozenset({
+    "get_datasets", "get_datafields", "get_dataset_details", "get_operators",
+})
+
 CATALOG_FAILURE_CODES = frozenset({
     "CATALOG_PAGE_COUNT_CHANGED", "CATALOG_DUPLICATE_IDS",
     "CATALOG_PAGE_INCOMPLETE", "CATALOG_INVALID_RECORDS",
@@ -17,9 +21,14 @@ CATALOG_FAILURE_CODES = frozenset({
     "CATALOG_UPSTREAM_ERROR", "CATALOG_HTTP_ERROR",
     "CATALOG_NETWORK_ERROR", "CATALOG_LOCAL_IO_ERROR",
     "CATALOG_UNKNOWN", "CATALOG_LOCK_UNAVAILABLE", "CATALOG_MANUAL_PULL_REQUIRED",
+    "CATALOG_PINNED_EVIDENCE_INVALID", "CATALOG_CREDENTIALS_UNAVAILABLE",
 })
 
 _MESSAGES = {
+    "BRAIN_CREDENTIALS_FILE is not configured": "CATALOG_CREDENTIALS_UNAVAILABLE",
+    "pinned catalog evidence is unavailable": "CATALOG_PINNED_EVIDENCE_INVALID",
+    "immutable catalog snapshot checksum mismatch": "CATALOG_PINNED_EVIDENCE_INVALID",
+    "invalid catalog snapshot digest": "CATALOG_PINNED_EVIDENCE_INVALID",
     "manual catalog pull required": "CATALOG_MANUAL_PULL_REQUIRED",
     "platform catalog changed during pagination": "CATALOG_PAGE_COUNT_CHANGED",
     "platform catalog contains duplicate records": "CATALOG_DUPLICATE_IDS",

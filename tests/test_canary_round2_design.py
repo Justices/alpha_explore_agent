@@ -15,6 +15,8 @@ from alpha_research.workflows.regular.canary.canary_diagnosis import diagnose_ca
 from alpha_research.workflows.regular.canary.design import design_canary
 from alpha_research.workflows.regular.canary.review import review_canary
 from alpha_research.state.store import atomic_write_json, file_sha256
+from alpha_research.integrations.brain.runtime.catalog_snapshots import CatalogSnapshotRepository
+from alpha_research.workflows.regular.canary.service import CanaryError
 from tests.test_canary_review import CanaryReviewTests
 
 
@@ -119,6 +121,44 @@ class CanaryRoundTwoDesignTests(unittest.TestCase):
         self.assertEqual(blocked[0]["static_validation"]["warnings"][0]["code"],
                          "W_OPERATOR_SIGNATURE_UNVERIFIED")
         self.assertEqual(out["counts"]["static_pass"], 2)
+
+    def pin_versions(self):
+        session = (self.root / "state/platform/cases" / ("canary_" + self.plan_id)
+                   / "sessions" / ("single_" + self.plan_id))
+        repository = CatalogSnapshotRepository(self.snapshots, None)
+        for relative in (Path("fields/USA/1/TOP3000/analyst10.json"), Path("catalogs/operators.json")):
+            ref_path = session / relative.with_suffix(".ref.json")
+            reference = json.loads(ref_path.read_text(encoding="utf-8"))
+            version, digest = repository.archive(Path(reference["snapshot_ref"]))
+            reference.update(snapshot_ref=str(version), sha256=digest)
+            repository.pin(session, relative, reference)
+        return repository, session
+
+    def test_offline_design_accepts_pinned_versions(self):
+        self.pin_versions()
+        out = design_canary(self.root, self.plan_id, snapshot_root=self.snapshots)
+        self.assertEqual(out["status"], "DESIGNED_OFFLINE")
+        self.assertEqual(out["original_field_facts"]["zeroFraction"], 0.2)
+
+    def test_offline_design_rejects_reference_changed_after_pinning(self):
+        repository, session = self.pin_versions()
+        path = self.snapshots / "data_fields/USA/1/TOP3000/analyst10.json"
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        snapshot["fields"][0]["zeroFraction"] = 0.9
+        atomic_write_json(path, snapshot)
+        version, digest = repository.archive(path)
+        ref_path = session / "fields/USA/1/TOP3000/analyst10.ref.json"
+        reference = json.loads(ref_path.read_text(encoding="utf-8"))
+        reference.update(snapshot_ref=str(version), sha256=digest)
+        atomic_write_json(ref_path, reference)
+        with self.assertRaises(CanaryError):
+            design_canary(self.root, self.plan_id, snapshot_root=self.snapshots)
+
+    def test_offline_version_reference_requires_its_pin_record(self):
+        _, session = self.pin_versions()
+        (session / "catalog-pins.json").unlink()
+        with self.assertRaises(CanaryError):
+            design_canary(self.root, self.plan_id, snapshot_root=self.snapshots)
 
     def test_unknown_operator_does_not_admit_expression(self):
         self.ops = [x for x in self.ops if x["name"] != "ts_delta"]
