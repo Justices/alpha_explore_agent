@@ -343,11 +343,20 @@ class BatchPreparationService:
                 probe_context["screening_only"] = True
             if prior_research:
                 probe_context["prior_campaign_findings"] = prior_research
-            probe_plan = (
-                _decision := self.decisions.decide(
+            if field_research:
+                # Sampling/admission has already fixed the pool. Per-field
+                # construction supplies the economic reasoning; another model
+                # selection here could silently discard sampled fields.
+                probe_plan = {
+                    "core_fields": [row["id"] for row in fields],
+                    "probes": [],
+                    "reason": "Construct expressions for the entire admitted field pool",
+                    "selection_source": "admitted_field_pool",
+                }
+            else:
+                probe_plan = self.decisions.decide(
                     "plan_probes", probe_context, identity=identity
-                )
-            ).decision
+                ).decision
             if not isinstance(probe_plan, dict):
                 raise ResearchError("model probe plan must be a JSON object")
             if type(allow_diagnostic_simulations) is not bool:

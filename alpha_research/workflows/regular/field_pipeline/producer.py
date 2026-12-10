@@ -4,6 +4,7 @@ from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline.common import _sha, GROUP_SIZE
+from alpha_research.progress import write_progress
 
 
 class ExpressionProducer:
@@ -11,6 +12,7 @@ class ExpressionProducer:
         self.repository = repository
         self.dispatcher = dispatcher
         self.groups = []
+        self.generation_progress = None
 
     def publish(self, *, target_fields, variants, validation, failures, final=False):
         """Publish complete groups before dispatch, leaving fewer than 8 queued."""
@@ -65,9 +67,17 @@ class ExpressionProducer:
                 "groups": self.groups,
                 "generation_complete": final,
                 "simulation_slots": self.dispatcher.slots,
+                **({"generation_progress": self.generation_progress}
+                   if self.generation_progress is not None else {}),
             },
         )
         if self.dispatcher.deferred:
             self.dispatcher.publish(new_groups, final=final)
+            if new_groups or final:
+                write_progress(
+                    f"{self.repository.context.dataset_id} · 已生成 {len(variants)} 条表达式 · "
+                    f"待回测 {self.dispatcher.queued_count} 组 · "
+                    + ("本数据集生成完成，等待剩余回测" if final else "持续补充回测队列")
+                )
         elif final:
             self.dispatcher.generation_complete = True

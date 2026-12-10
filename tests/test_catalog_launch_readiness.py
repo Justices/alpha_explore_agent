@@ -246,27 +246,27 @@ class CatalogCampaignFailureTests(unittest.TestCase):
 
 
 class ScopeModelPrerequisiteTests(unittest.TestCase):
-    def test_missing_catalog_stops_before_scope_model(self):
+    def test_scope_model_does_not_preload_unused_field_or_operator_catalogs(self):
         for missing in ("get_datafields", "get_operators"):
             with self.subTest(missing=missing):
                 config = deepcopy(DEFAULT_CONFIG)
                 config["scope"] = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
                 gateway, decisions = Mock(), Mock()
+                decisions.decide.side_effect = RuntimeError("settings selection reached")
                 def call(command, **kwargs):
                     if command == missing:
                         raise GatewayError("opaque", code="CATALOG_MANUAL_PULL_REQUIRED")
                     return []
                 gateway.call.side_effect = call
                 resolver = RegularScopeResolver(gateway=gateway, config=config, decisions=decisions)
-                with self.assertRaises(GatewayError):
+                with self.assertRaisesRegex(RuntimeError, "settings selection reached"):
                     resolver.resolve("research", identity=Mock(), dataset_id="analyst69",
                         dataset_scope_proof={"dataset_id": "analyst69", "detail_scope": config["scope"]}, options={
                         "instrument_options": [{"InstrumentType": "EQUITY", "Region": "GLB",
                                                 "Delay": 1, "Universe": ["TOP3000"]}],
                         "simulation_settings_schema": settings_schema()})
-                decisions.decide.assert_not_called()
-                self.assertTrue(all(c.args[0] in {"get_datafields", "get_operators"}
-                                    for c in gateway.call.call_args_list))
+                decisions.decide.assert_called_once()
+                gateway.call.assert_not_called()
 
     def test_mismatched_campaign_proof_stops_before_fields_and_settings_model(self):
         from tests.test_research_agent import FakeGateway

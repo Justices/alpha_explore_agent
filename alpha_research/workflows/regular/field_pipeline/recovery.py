@@ -29,8 +29,8 @@ class FieldGroupRecovery:
             "attribution_status": result.get("attribution_status", "complete"),
         }
 
-    def recover_and_qualify(self, plan, *, resume_published=False):
-        """Validate, dispatch/read back, then qualify. Unknown groups retain their reservation."""
+    def inspect_plan(self, plan, *, resume_published=False):
+        """Validate the whole saved queue before any reader or POST starts."""
         groups = plan.get("groups")
         variants, validation = plan.get("variants"), plan.get("validation")
         if (
@@ -45,8 +45,7 @@ class FieldGroupRecovery:
             raise BatchRecoveryRequired(
                 "streaming field plan identity or group index invalid"
             )
-        completed_by_group, failures = {}, []
-        budget_exhausted = False
+        failures = []
         planned, queued, prepared, submitted = [], [], [], []
         for index, entry in enumerate(groups, start=1):
             if not isinstance(entry, dict) or entry.get("group") != index:
@@ -132,6 +131,28 @@ class FieldGroupRecovery:
             }:
                 raise BatchRecoveryRequired("unrecognized field group intent")
             submitted.append(entry)
+        return groups, planned, failures, queued, prepared, submitted
+
+    def resume_production(self, plan):
+        """Restore original readers and queue proven-unsubmitted saved work."""
+        _, _, _, queued, prepared, submitted = self.inspect_plan(plan, resume_published=True)
+        for entry in submitted:
+            restored = self.dispatcher.restore(entry, self.recovery)
+            if restored and restored.get("status") == "UNSUBMITTED":
+                prepared.append(entry)
+        for entry in prepared:
+            if self.dispatcher.stopped():
+                return
+            self.dispatcher.restore(entry, self.recovery, allow_submit=True)
+        self.dispatcher.publish(queued)
+
+    def recover_and_qualify(self, plan, *, resume_published=False):
+        """Validate, dispatch/read back, then qualify. Unknown groups retain their reservation."""
+        groups, planned, failures, queued, prepared, submitted = self.inspect_plan(
+            plan, resume_published=resume_published,
+        )
+        completed_by_group = {}
+        budget_exhausted = False
         dispatch_error = None
         try:
             # Start original readers even when original occupancy fills the task.

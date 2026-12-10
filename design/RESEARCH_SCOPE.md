@@ -76,6 +76,16 @@ For each Campaign Dataset and effective scope, use all admissible fields up to
 100. If more are available, sample 100 distinct fields uniformly. Persist the
 pool before research and reuse it for later batches and recovery.
 
+Within the selected Dataset and effective scope, expression production and
+simulation consumption run independently. Process the entire fixed field pool,
+prefill a bounded queue, and replenish it ahead of available simulation slots.
+Completing a simulation group consumes the next queued group; it does not
+reselect the Dataset, settings or fields. Move to the next eligible Dataset
+after the current queue has finished and its receipts have been reconciled.
+Interrupted generation resumes from its saved cursor and captured catalogs.
+Unknown submissions remain unresolved and keep their original occupancy;
+they do not count as a completed Dataset queue.
+
 ### Optional PPA Profile
 
 PPA is an explicitly requested Profile inside Regular Research, not a separate

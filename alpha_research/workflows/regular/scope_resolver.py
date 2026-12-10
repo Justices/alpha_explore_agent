@@ -91,7 +91,7 @@ class RegularScopeResolver:
         selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
         if any(effective.get(key) is None for key in selected_keys):
             if dataset_scope_proof is not None:
-                self._require_catalogs(scope, dataset_id, dataset_scope_proof)
+                self._validate_dataset_proof(scope, dataset_id, dataset_scope_proof)
             selected = (
                 _decision := self.decisions.decide(
                     "select_scope",
@@ -183,18 +183,14 @@ class RegularScopeResolver:
         )
         return effective
 
-    def _require_catalogs(self, scope, dataset_id, proof):
-        """Check a Campaign's already verified scope before a settings decision.
+    def _validate_dataset_proof(self, scope, dataset_id, proof):
+        """Validate scope without fetching catalogs unused by setting selection.
 
-        Standalone research must first resolve settings and verify its Dataset;
-        it has no scope proof yet. The preparation owner still captures the
-        catalogs with case-bound references after resolving effective settings.
+        Preparation captures the field/operator evidence once, bound to the
+        selected Dataset and effective settings, before expression construction.
         """
         if (not dataset_id or not isinstance(proof, dict)
                 or proof.get("dataset_id") != dataset_id
                 or not all(scope.get(key) is not None for key in ("region", "delay", "universe"))
                 or exact_catalog_scope(proof.get("detail_scope"), scope) is None):
             raise ResearchError("Campaign Dataset evidence does not match the exact scope")
-        context = {key: scope[key] for key in ("region", "delay", "universe")}
-        self.gateway.call("get_datafields", instrument_type="EQUITY", dataset_id=dataset_id, **context)
-        self.gateway.call("get_operators", **context)

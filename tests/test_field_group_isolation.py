@@ -180,6 +180,69 @@ class FieldGroupIsolationTests(unittest.TestCase):
         self.assertIn("diagnose:2", self.trace)
         self.assertEqual(read_json(self.batch / "results.json")["pending_groups"][0]["group"], 1)
 
+    def test_all_unknown_slots_block_replenishment_before_another_model_packet(self):
+        self.lost = {1, 2}
+        plan = self.plan(16)
+        for number in (1, 2):
+            self.seed(plan, number, "OUTCOME_UNKNOWN")
+            self.occupied.add(number)
+        self.pipeline.recovery.resume_production(plan)
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            self.pipeline.dispatcher.wait_for_refill()
+        self.assertEqual(network_recovery_code(caught.exception), "SIMULATION_OUTCOME_UNKNOWN")
+        self.assertEqual(self.trace, ["restore:1", "restore:2"])
+        self.assertEqual(self.occupied, {1, 2})
+
+    def test_producer_does_not_collect_when_a_dispatcher_owns_the_readers(self):
+        self.assert_capacity_confirmation(available=0)
+
+    def test_consumer_confirms_remaining_capacity_before_producer_resumes(self):
+        self.assert_capacity_confirmation(available=1)
+
+    def assert_capacity_confirmation(self, *, available):
+        from threading import Event, Thread, current_thread
+        checking, release, admitted = Event(), Event(), Event()
+        dispatcher = self.pipeline.dispatcher
+        dispatcher.failed = [self.pipeline.producer.repository.child(n) for n in range(1, 3 - available)]
+        dispatcher._recovery_error = GatewayError("unknown", code="SIMULATION_OUTCOME_UNKNOWN")
+        errors = []
+
+        def capacity(command, **kwargs):
+            self.assertEqual(command, "simulation_slots")
+            self.assertEqual(current_thread().name, "regular-group-dispatch")
+            checking.set()
+            if not release.wait(5):
+                raise RuntimeError("test capacity query release timed out")
+            return {"limit": 8, "available": available}
+
+        def produce():
+            try:
+                dispatcher.wait_for_refill()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                admitted.set()
+
+        self.agent.gateway.call.side_effect = capacity
+        dispatcher._start_consumer()
+        producer = Thread(target=produce, name="expression-producer")
+        try:
+            self.assertTrue(checking.wait(5))
+            producer.start()
+            self.assertFalse(admitted.wait(0.2), "producer must wait for the consumer's capacity verdict")
+        finally:
+            release.set()
+            if producer.ident is not None:
+                producer.join(5)
+            with self.assertRaises(BatchRecoveryRequired):
+                dispatcher.drain()
+        self.assertFalse(producer.is_alive())
+        if available:
+            self.assertEqual(errors, [])
+        else:
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(network_recovery_code(errors[0]), "SIMULATION_OUTCOME_UNKNOWN")
+
     def test_all_saved_children_validate_before_any_recovery_or_new_post(self):
         self.lost.clear()
         plan = self.plan(17)

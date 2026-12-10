@@ -77,7 +77,13 @@ ResearchAgent 拥有一次研究会话。Lead 和 Executor 是会话中按任务
 | Campaign 批次，按 Dataset | Campaign 活动项、待恢复队列与批次账本 | 调度时预留，待恢复批次继续占用原预留。已结算的尝试才影响已用额度，恢复不新增尝试。技术故障或用户停止后的未访问组合记为 unexamined |
 | 回测预算，按表达式 | 可选任务上限 max_simulations 与 SimulationBudget 的 Intent 记录 | 可能 POST 前扣记，同一 Intent 恢复不重复计数。下一完整组超预算时保留未提交组并收集在途结果 |
 
-Regular 的 ExpressionProducer 先校验、去重、将最多 8 条表达式固化成一组，再把引用放入有界队列。SimulationDispatcher 消费引用，每组独立预登记。SimulationCoordinator 负责本地 Intent 和预算；账号 Runtime 负责平台准入、提交占用、HTTP 会话与异步收集。一个槽位对应一个在途组，组内表达式仍要逐条核对。读回后的 Regular 溯源标签是单独的受限写操作，诊断探针使用独立标签。
+Regular 每次进入一个 Dataset 的有效范围后固定字段池、目录证据和回测设置；字段不超过 100 个时全部使用，超过时随机抽取 100 个并保存。逐字段研究直接遍历整个已获准字段池，不再让 `plan_probes` 二次缩减字段。选择设置只读取平台设置证据，字段和算子由准备阶段读取一次，生产期间复用捕获的输入。
+
+ExpressionProducer 与 SimulationDispatcher 并行运行。模型每次处理最多 16 个字段，独立于平台每组最多 8 条表达式的限制；每组先校验、去重、持久化，再放入回测队列。首次派发前预填充两轮槽位所需的组数，Dataset 的表达式不足时在生成结束后派发全部已备组。队列最多容纳槽位数的两倍，库存降到槽位数时生产器继续补货，队列充足时暂停新增模型调用。槽位完成就直接领取已发布组；模型调用不以单个槽位完成为前提。当前 Dataset 的字段处理完、队列回测完成并核验后才切换下一个 Dataset。未生成、未通过校验和未决组分别保存，不当作成功回测。
+
+生产游标和字段池在首次模型调用前落盘，每次发布更新游标。恢复先核验所有已发布组和原 Intent，启动原 reader，接着从原字段池的未处理位置继续生产；不重新选择 Dataset、字段或设置，不改写已发布组。尚未完成生产的模型中断也保留 Campaign 原预约。新生产队列遇到未决组时，在同一 Dataset 的剩余可用槽位继续工作；无法完成当前队列时保留原 Dataset 与预约等待恢复，不提前切换范围。已有旧 Campaign 的待恢复批次仍按原记录协调。
+
+SimulationCoordinator 负责本地 Intent 和预算；账号 Runtime 负责平台准入、提交占用、HTTP 会话与异步收集。一个槽位对应一个在途组，组内表达式仍要逐条核对。读回后的 Regular 溯源标签是单独的受限写操作，诊断探针使用独立标签。
 
 普通受管 Regular 在提交组层隔离 `SIMULATION_OUTCOME_UNKNOWN` 和 `SIMULATION_READBACK_PENDING`。恢复先校验全部已保存组、child context、预登记与 Intent，再启动原地址的异步 reader；这些 reader 已有平台占用，不要求新增空闲槽位。`enqueue_simulation_resume` 默认只恢复读取，核验为未提交时返回 `UNSUBMITTED`；原 reader 启动后，调度器才按实际剩余容量恢复原未提交请求或提交已发布的新组。异步恢复沿用原 Intent 和表达式预算，handle 不充当最终响应，未知状态不能回退成 PREPARED。重复 job 在 POST 和 reader 创建前拒绝，同步恢复的互斥保护保留。
 

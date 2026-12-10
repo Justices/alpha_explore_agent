@@ -408,8 +408,19 @@ class CampaignRunner:
                 # Preserve the active item and its reservation if any execution
                 # evidence exists. Never spend another batch to hide an unknown POST.
                 evidence_present = False
+                generation_pending = False
+                dataset_queue = False
                 if isinstance(batch_ref, (str, Path)) and Path(batch_ref).is_dir():
                     batch_path = Path(batch_ref)
+                    saved_plan = read_json(batch_path / "field_research_plan.json")
+                    dataset_queue = (
+                        isinstance(saved_plan, dict)
+                        and isinstance(saved_plan.get("generation_progress"), dict)
+                    )
+                    generation_pending = (
+                        dataset_queue
+                        and saved_plan.get("generation_complete") is False
+                    )
                     # A field plan with no submitted groups is not an unknown POST.
                     # Any actual submission or result artifact retains ownership.
                     evidence_present = any(
@@ -420,6 +431,7 @@ class CampaignRunner:
                 if (
                     isinstance(exc, BatchRecoveryRequired)
                     or evidence_present
+                    or generation_pending
                     or resume_batch is not None
                     or code is not None
                 ):
@@ -428,6 +440,7 @@ class CampaignRunner:
                         "回测批次存在未核实的执行记录；请核对原始回执后恢复",
                     )
                     if (code in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
+                            and not dataset_queue
                             and evidence_present and not execution_context.controlled
                             and getattr(gateway, "supports_deferred_simulations", False) is True):
                         self.campaign.defer(batch_dir=batch_ref, reason=reason, recovery_code=code)
@@ -441,6 +454,8 @@ class CampaignRunner:
                         continue
                     state["status"] = "unresolved"
                     state["error"] = reason
+                    if dataset_queue:
+                        state["active_batch_ref"] = str(batch_ref)
                     self.repository.save(state, path)
                     write_progress(f"Campaign 暂停 · {reason}")
                     if execution_context.controlled and attempt_limit == 1:

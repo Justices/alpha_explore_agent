@@ -2,7 +2,7 @@
 
 import time
 from queue import Queue, Empty, Full
-from threading import Event, Thread
+from threading import Condition, Event, Thread
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.progress import write_progress
 from alpha_research.state.store import atomic_write_json, read_json
@@ -32,6 +32,7 @@ class SimulationDispatcher:
         deferred,
         execution_context=None,
         drain_timeout=1200,
+        prefill_groups=1,
     ):
         self.deferred = deferred
         self.execution_context = execution_context
@@ -48,6 +49,11 @@ class SimulationDispatcher:
         self.attempted = set()
         self.failure_codes = {}
         self._queue = Queue(maxsize=2 * self.slots)
+        self.prefill_groups = max(1, min(prefill_groups, self._queue.maxsize))
+        self._inventory_changed = Event()
+        self._capacity_condition = Condition()
+        self._capacity_requested = 0
+        self._capacity_confirmed = 0
         self._producer_done = Event()
         self._abort = Event()
         self._consumer = None
@@ -57,6 +63,10 @@ class SimulationDispatcher:
 
     def stopped(self):
         return bool(self.stop_flag and self.stop_flag.exists())
+
+    @property
+    def queued_count(self):
+        return self._queue.qsize()
 
     @staticmethod
     def _blocking_error(*errors):
@@ -72,8 +82,6 @@ class SimulationDispatcher:
                    key=priority, default=None)
 
     def publish(self, entries, *, final=False):
-        if entries:
-            self._start_consumer()
         for entry in entries:
             while True:
                 self._check_consumer()
@@ -81,6 +89,8 @@ class SimulationDispatcher:
                     raise ResearchError("stopped while publishing simulation groups")
                 try:
                     self._queue.put(dict(entry), timeout=0.2)
+                    if self._queue.qsize() >= self.prefill_groups:
+                        self._start_consumer()
                     break
                 except Full:
                     continue
@@ -88,6 +98,53 @@ class SimulationDispatcher:
         if final:
             self.generation_complete = True
             self._producer_done.set()
+            if not self._queue.empty():
+                self._start_consumer()
+
+    def wait_for_refill(self):
+        """Produce at the low watermark, independently of any particular job."""
+        while True:
+            self._check_consumer()
+            if self.stopped() or self._abort.is_set():
+                raise ResearchError("stopped before replenishing expression inventory")
+            if self._consumer is None or self._queue.qsize() <= self.slots:
+                if self.failed and not self.jobs:
+                    # Known unknown POSTs still own slots. Do not spend model
+                    # calls preloading a queue that cannot legally dispatch.
+                    if self._consumer is None:
+                        self.wait_slot()
+                    else:
+                        self._await_capacity_confirmation()
+                return
+            self._inventory_changed.wait(0.2)
+            self._inventory_changed.clear()
+
+    def _await_capacity_confirmation(self):
+        with self._capacity_condition:
+            self._capacity_requested += 1
+            request = self._capacity_requested
+        while True:
+            self._check_consumer()
+            if self.stopped() or self._abort.is_set():
+                raise ResearchError("stopped while checking replenishment capacity")
+            with self._capacity_condition:
+                if self._capacity_confirmed >= request:
+                    return
+                if not self._consumer.is_alive():
+                    raise BatchRecoveryRequired("simulation consumer exited before capacity confirmation")
+                self._capacity_condition.wait(0.2)
+
+    def _confirm_capacity(self):
+        """Only the consumer may touch slots/readers after dispatch starts."""
+        with self._capacity_condition:
+            request = self._capacity_requested
+            if request <= self._capacity_confirmed:
+                return
+        if self.failed and not self.jobs:
+            self.wait_slot()
+        with self._capacity_condition:
+            self._capacity_confirmed = request
+            self._capacity_condition.notify_all()
 
     def _check_consumer(self):
         if isinstance(self._consumer_error, SimulationBudgetExceeded) and not self.failed:
@@ -381,12 +438,19 @@ class SimulationDispatcher:
                 self._check_consumer()
                 if self._abort.is_set() or self.stopped():
                     break
+                self._confirm_capacity()
                 try:
                     entry = self._queue.get(timeout=0.2)
+                    self._inventory_changed.set()
                 except Empty:
                     if self._producer_done.is_set():
                         break
                     self.collect(wait_seconds=0)
+                    if self.failed and not self.jobs:
+                        # Only this thread may collect once the consumer owns
+                        # the readers. Detect exhausted unknown slots even when
+                        # the producer has no next group ready yet.
+                        self.wait_slot()
                     continue
                 try:
                     if self._abort.is_set() or self.stopped():
@@ -404,6 +468,9 @@ class SimulationDispatcher:
                 self._drain_jobs()
             except Exception as exc:
                 self._consumer_error = self._blocking_error(self._consumer_error, exc)
+            finally:
+                with self._capacity_condition:
+                    self._capacity_condition.notify_all()
 
     def collect(self, *, wait_seconds):
         if not self.jobs:

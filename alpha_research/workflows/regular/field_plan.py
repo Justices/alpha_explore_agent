@@ -18,7 +18,7 @@ from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
-from alpha_research.workflows.regular.field_catalog import _field_summaries
+from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog
 
 
 from alpha_research.domain.events import emit_execution_event
@@ -44,27 +44,51 @@ class FieldPlanService:
         prior_case,
         *,
         execution_context=None,
+        _pipeline=None,
+        _saved_plan=None,
     ):
-        identity = BatchRepository(batch_dir).decision_identity()
-        dataset_id = context.dataset_id
-        description = context.dataset_selection.get("description")
-        settings = platform_settings(context.scope)
-        seen = {
-            expression
-            for batch in prior_case.get("batches", [])
-            if batch.get("dataset_id") == dataset_id
-            for expression in batch.get("expressions", [])
-        }
-        screened = set(core_fields)
-        vector_adapters = sorted(name for name in operators if name.startswith("vec_"))
-        variants, validation, failures = [], {}, []
-        pipeline = self.pipelines.create(
+        pipeline = _pipeline or self.pipelines.create(
             batch_dir, context, execution_context=execution_context
         )
         budget_exhausted = False
         try:
-            for start in range(0, len(core_fields), 8):
-                targets = core_fields[start : start + 8]
+            # A resumed pipeline may already own readers. Initialization also
+            # belongs inside the drain guard, including evidence/identity reads.
+            identity = BatchRepository(batch_dir).decision_identity()
+            dataset_id = context.dataset_id
+            description = context.dataset_selection.get("description")
+            settings = platform_settings(context.scope)
+            seen = {
+                expression
+                for batch in prior_case.get("batches", [])
+                if batch.get("dataset_id") == dataset_id
+                for expression in batch.get("expressions", [])
+            }
+            screened = set(core_fields)
+            vector_adapters = sorted(name for name in operators if name.startswith("vec_"))
+            saved = _saved_plan or {}
+            variants = list(saved.get("variants", []))
+            validation = dict(saved.get("validation", {}))
+            failures = list(saved.get("field_failures", []))
+            seen.update(item["expression"] for item in variants)
+            pipeline.producer.groups = list(saved.get("groups", []))
+            generation = dict(saved.get("generation_progress", {
+                "next_field_offset": 0,
+                "packet_size": 16 if pipeline.dispatcher.deferred else 8,
+            }))
+            packet_size = generation["packet_size"]
+            pipeline.producer.generation_progress = generation
+            if not saved:
+                # Save the pool and cursor before the first model call. Resume
+                # can finish generation using the captured input evidence.
+                pipeline.producer.publish(target_fields=core_fields, variants=variants,
+                                          validation=validation, failures=failures)
+            # Model packets and platform groups have different purposes. Build
+            # inventory ahead of the readers; only the dispatcher groups by 8.
+            for start in range(generation["next_field_offset"], len(core_fields), packet_size):
+                if pipeline.dispatcher.deferred:
+                    pipeline.dispatcher.wait_for_refill()
+                targets = core_fields[start : start + packet_size]
                 feedback = {}
                 for attempt in range(2):
                     if self.stop_flag and self.stop_flag.exists():
@@ -266,6 +290,7 @@ class FieldPlanService:
                         )
                     else:
                         break
+                generation["next_field_offset"] = min(start + packet_size, len(core_fields))
                 pipeline.producer.publish(
                     target_fields=core_fields,
                     variants=variants,
@@ -329,6 +354,39 @@ class FieldPlanService:
         )
         repository = pipeline.producer.repository
         plan = repository.load_plan()
+        if (_pipeline is None and resume_published
+                and plan.get("generation_complete") is False
+                and "generation_progress" in plan):
+            targets = plan.get("target_field_ids")
+            progress = plan["generation_progress"]
+            rows = {row["id"]: row for row in context.fields}
+            if (not isinstance(targets, list) or not targets
+                    or targets != list(rows)
+                    or not isinstance(progress, dict)
+                    or type(progress.get("next_field_offset")) is not int
+                    or not 0 <= progress["next_field_offset"] <= len(targets)
+                    or progress.get("packet_size") not in {8, 16}):
+                raise BatchRecoveryRequired("saved field generation cursor is invalid")
+            cursor = progress["next_field_offset"]
+            evidence = plan.get("variants", []) + plan.get("field_failures", [])
+            if (not all(isinstance(row, dict) and isinstance(row.get("field_id"), str)
+                        for row in evidence)
+                    or {row["field_id"] for row in evidence} != set(targets[:cursor])
+                    or (cursor != len(targets) and cursor % progress["packet_size"])):
+                raise BatchRecoveryRequired("saved field generation cursor has incomplete field evidence")
+            # Resolve all arguments before acquiring dispatch ownership.
+            catalog = _catalog(context.fields, context.dataset_id)
+            operators, operator_catalog = set(context.operators), context.operator_catalog
+            prior_case = self.pipelines.case_evidence.read_case(context.objective, context.scope)
+            try:
+                pipeline.recovery.resume_production(plan)
+            except BaseException:
+                pipeline.dispatcher.drain()
+                raise
+            return self.construct(
+                batch_dir, context, targets, rows, catalog, operators, operator_catalog, prior_case,
+                execution_context=execution_context, _pipeline=pipeline, _saved_plan=plan,
+            )
         BatchRepository(batch_dir).record_field_plan()
         emit_execution_event(
             execution_context,

@@ -62,7 +62,10 @@ class RegularSimulationService:
                 "canonical simulation requires complete per-variant research evidence"
             )
         stage = "Alpha 回测" if label == "production" else "字段诊断回测"
-        write_progress(f"正在提交并等待{stage}结果，共 {len(variants)} 个表达式")
+        write_progress(
+            f"正在派发{stage}，共 {len(variants)} 个表达式"
+            if deferred else f"正在提交并等待{stage}结果，共 {len(variants)} 个表达式"
+        )
         prefix = "simulation" if label == "production" else label
         try:
             response = self.coordinator.submit(

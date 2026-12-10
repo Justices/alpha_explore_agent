@@ -57,6 +57,7 @@ class FieldPipelineFactory:
                 is True
             ),
             execution_context=execution_context,
+            prefill_groups=2 * self.slots,
         )
         producer = ExpressionProducer(repository=groups, dispatcher=dispatcher)
         recovery = FieldGroupRecovery(
