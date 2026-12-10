@@ -58,6 +58,7 @@ def current_campaign_findings(state, item, limit=3):
     """Summarize recent completed rounds from this Campaign and exact scope."""
     if type(limit) is not int or limit < 1:
         raise ValueError("current Campaign feedback limit must be positive")
+    from alpha_research.workflows.regular.structure_comparison import comparison_feedback
     keys = ("dataset_id", "region", "delay", "universe")
     target = tuple(item.get(key) for key in keys)
     rows = []
@@ -115,6 +116,9 @@ def current_campaign_findings(state, item, limit=3):
             "gate_counts": dict(gate_counts),
             "common_failures": dict(failures.most_common(5)),
             "best_metrics": max(measured, key=lambda row: row["sharpe"], default=None),
+            **({"structure_comparisons": comparison_feedback(result["structure_comparisons"]),
+                "structure_unresolved": result.get("structure_unresolved", [])}
+               if "structure_comparisons" in result else {}),
             "attribution_status": result.get("attribution_status"),
             "attribution": summary[:350] if isinstance(summary, str) else None,
             "evidence_ref": batch_ref,

@@ -68,6 +68,7 @@ class AttributionService:
                         "expression": variant["expression"],
                         "hypothesis": observed["hypothesis"],
                         "failure_criterion": observed["failure_criterion"],
+                        **({"comparison_design": variant["comparison"]} if "comparison" in variant else {}),
                         "metrics": observed["metrics"],
                         "checks": observed["checks"],
                         "gate_status": gate["status"],
@@ -114,6 +115,14 @@ class AttributionService:
             report = completed.get(alpha_ids)
             if report is None:
                 try:
+                    comparison_context = {}
+                    if any(row.get("comparison_design") for row in group):
+                        from alpha_research.workflows.regular.structure_comparison import compare_structures
+                        observed = {row["expression"]: row for row in evidence
+                                    if row.get("evidence_state") != "unresolved"}
+                        designs = [{"expression": row["expression"], "comparison": row.get("comparison_design")}
+                                   for row in group]
+                        comparison_context["component_comparisons"] = compare_structures(designs, observed)
                     report = (
                         _decision := self.decisions.decide(
                             "attribute_results",
@@ -122,6 +131,7 @@ class AttributionService:
                                 "dataset_id": prereg["dataset_id"],
                                 "scope": prereg["scope"],
                                 "results": group,
+                                **comparison_context,
                             },
                             identity=identity,
                         )

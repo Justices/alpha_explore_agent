@@ -79,6 +79,26 @@ class OptimizationDiagnosisTests(unittest.TestCase):
                 with self.assertRaisesRegex(OptimizationError, "experiment"):
                     self.construct()
 
+    def test_relationship_candidate_preserves_source_fields_and_rebinds_evidence(self):
+        from tests.test_dataset_structure_research import relationship
+        source = self.source.materialize()
+        source["source_fields"] = ["x", "y"]
+        source["fields"] = [{"id": f, "type": "MATRIX", "dataset": "d",
+                             "description": "Comparable contemporaneous observations"} for f in ("x", "y")]
+        source["source_expression"] = "rank(x)-rank(y)"
+        source["details"]["regular"]["code"] = source["source_expression"]
+        self.source = ResolvedOptimizationSource(json.dumps(source))
+        expression = "rank(ts_mean(rank(x)-rank(y),5))"
+        self.proposal["expression"] = expression
+        self.proposal["research"]["relationship_evidence"] = {
+            **relationship(), "expression": expression, "dataset_id": "d", "field_ids": ["x", "y"]}
+        result = self.construct()
+        self.assertEqual(result.research["relationship_evidence"]["expression"], expression)
+        self.assertEqual(len(self.requests[-1].context["source_field_evidence"]), 2)
+        self.proposal["research"]["relationship_evidence"]["expression"] = source["source_expression"]
+        with self.assertRaises(OptimizationError):
+            self.construct()
+
 
 if __name__ == "__main__":
     unittest.main()

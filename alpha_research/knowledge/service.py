@@ -124,6 +124,7 @@ class KnowledgeService:
             "plan_probes",
             "construct_batch",
             "construct_field_expressions",
+            "plan_dataset_structures",
             "diagnose_failures",
             "decide_next",
         }:
@@ -132,7 +133,7 @@ class KnowledgeService:
             )
         unique = {item["id"]: item for item in evidence}
         l3_rows = list(unique.values())
-        if task in {"select_dataset", "construct_field_expressions", "diagnose_failures"}:
+        if task in {"select_dataset", "construct_field_expressions", "plan_dataset_structures", "diagnose_failures"}:
             l3_rows = [
                 {
                     key: item[key]

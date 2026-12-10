@@ -127,6 +127,7 @@ class BatchContext:
     started_at: str
     field_research: bool = False
     field_pool_ref: str | None = None
+    field_research_version: int = 1
     prior_research_json: str = "[]"
     execution_group: int | None = None
     field_plan_ref: str | None = None
@@ -146,6 +147,8 @@ class BatchContext:
         if (
             self.research_type not in {"REGULAR", "PPA"}
             or type(self.field_research) is not bool
+            or type(self.field_research_version) is not int
+            or self.field_research_version not in {1, 2}
         ):
             raise ResearchError("batch research profile is invalid")
         scope = self.scope
@@ -232,6 +235,7 @@ class BatchContext:
             operator_catalog_json=_json(inputs["operator_catalog"]),
             started_at=record["started_at"],
             field_research=record.get("field_research", False),
+            field_research_version=inputs.get("field_research_version", 1),
             field_pool_ref=inputs.get("field_pool_ref"),
             prior_research_json=_json(inputs.get("prior_research", [])),
             execution_group=record.get("execution_group"),
@@ -273,6 +277,8 @@ class BatchContext:
                 record[name] = getattr(self, name)
         if self.budget_snapshot is not None:
             record["budget_snapshot"] = self.budget_snapshot
+        if self.field_research_version != 1:
+            record["field_research_version"] = self.field_research_version
         return record
 
     def child(self, batch_dir, *, group, plan_ref, plan_sha256):

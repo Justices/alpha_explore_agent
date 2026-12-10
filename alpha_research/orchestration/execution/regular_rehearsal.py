@@ -40,6 +40,8 @@ class RegularRehearsalModel:
         elif task == "plan_probes":
             answer = {"core_fields": self.field_ids, "probes": [],
                       "reason": "Synthetic catalog supplies nominal coverage."}
+        elif task == "plan_dataset_structures":
+            answer = {"relationships": [], "unresolved": ["Synthetic level-only fixture has no cross-field evidence"]}
         elif task == "construct_field_expressions":
             answer = {"fields": [{"field_id": field, "variants": [{
                 "expression": f"rank({field})", "reason": "Synthetic level baseline",

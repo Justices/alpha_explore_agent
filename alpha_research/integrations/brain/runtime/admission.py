@@ -97,6 +97,8 @@ class SimulationAdmission:
                 catalog,
                 names,
                 operator_definitions=operators,
+                relationship_evidence=(variant.get("research") or {}).get("relationship_evidence")
+                if isinstance(variant.get("research"), dict) else None,
             )
             if verdict.get("verdict") != "PASS" or not verdict.get("fields"):
                 raise PlatformError(

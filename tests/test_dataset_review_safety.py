@@ -120,6 +120,49 @@ def setup_case(root, selection=None):
 
 
 class ReviewSafetyTests(unittest.TestCase):
+    def test_comparison_context_compacts_nested_audit_and_keeps_evidence_reference(self):
+        distiller = ResearchLogDistiller(ResearchDiagnostics())
+        raw = "RAW_SENTINEL" * 5000
+        observation = {"alpha_id": "A1", "evidence_ref": "saved/results.json",
+                       "metrics": {"sharpe": 1.5}, "gate": {"status": "FAIL", "failures": ["fitness"],
+                           "canonical_audit": {"local_gate": {"raw": raw}}},
+                       "yearly_stats": [{"year": 2020, "sharpe": 1.0, "raw": raw}],
+                       "correlations": {"raw": raw}}
+        context = {"eligible_sources": [], "batch_attributions": [{
+            "batch_ref": "saved/parent", "structure_comparisons": {"comparisons": [
+                {"status": "measured", "reference": observation, "observed": observation,
+                 "metric_deltas": {"sharpe": .2}}], "effectiveness_proven": False}}]}
+        result = distiller.dataset_review_context(context)
+        self.assertFalse("RAW_SENTINEL" in json.dumps(result), "comparison context must exclude raw audit payloads")
+        observed = result["batch_attributions"][0]["structure_comparisons"]["comparisons"][0]["observed"]
+        self.assertEqual(observed["evidence_ref"], "saved/results.json")
+        self.assertEqual(observed["metrics"]["sharpe"], 1.5)
+        self.assertTrue(observed["evidence_sha256"])
+        self.assertTrue("RAW_SENTINEL" in json.dumps(context), "original evidence must remain unchanged")
+
+    def test_dataset_review_keeps_component_comparison_lineage(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            agent, directory, receipt, request = setup_case(root)
+            original = Path(receipt["batch_dir"])
+            parent = agent.runs_root / "structured_parent"
+            child = parent / "execution" / "group1"
+            shutil.copytree(original, child)
+            prereg_path = child / "prereg.json"
+            prereg = json.loads(prereg_path.read_text(encoding="utf-8"))
+            design = {"relationship_id": "r", "stage": "mechanism", "parent_expression": "rank(reference)"}
+            prereg["variants"][0]["comparison"] = design
+            atomic_write_json(prereg_path, prereg)
+            comparisons = {"effectiveness_proven": False, "comparisons": [{"status": "pending", "relationship_id": "r"}]}
+            atomic_write_json(parent / "results.json", {"alpha_ids": ["A1"],
+                "child_batches": [{"batch_dir": str(child), "alpha_ids": ["A1"]}],
+                "structure_comparisons": comparisons, "structure_unresolved": ["control not yet measured"]})
+            report, measured, pending = agent.review_service._batch_evidence("risk60", {**receipt, "batch_dir": str(parent)})
+            self.assertIsNone(pending)
+            self.assertEqual(report["structure_comparisons"], comparisons)
+            self.assertEqual(measured["A1"]["comparison_design"], design)
+
     def test_new_review_compacts_audit_data_and_preserves_source_evidence(self):
         with tempfile.TemporaryDirectory() as td:
             agent, directory, receipt, request = setup_case(Path(td))

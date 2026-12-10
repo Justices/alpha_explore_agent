@@ -298,6 +298,7 @@ class BatchPreparationService:
                 "objective": objective,
                 "research_type": research_type,
                 "field_research": field_research,
+                "field_research_version": 2 if field_research else 1,
                 "scope": scope,
                 "dataset_id": dataset_id,
                 "research_id": identity.research_id,

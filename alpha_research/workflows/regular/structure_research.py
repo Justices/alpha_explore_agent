@@ -1,0 +1,164 @@
+"""Capture a Dataset relationship plan and admit baseline/mechanism/control families."""
+import copy
+import hashlib
+import json
+
+from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
+from alpha_research.expressions.structure import structure_fingerprint
+from alpha_research.expressions.validator import validate
+from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.workflows.regular.contracts import has_complete_runner_research
+from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.field_catalog import _field_summaries
+
+
+def validate_plan(plan, fields):
+    if not isinstance(plan, dict) or not isinstance(plan.get("relationships"), list):
+        raise ResearchError("Dataset structure plan requires relationships")
+    unresolved = plan.get("unresolved")
+    if (not isinstance(unresolved, list)
+            or any(not isinstance(row, str) or not row.strip() for row in unresolved)
+            or (not plan["relationships"] and not unresolved)):
+        raise ResearchError("unexplored Dataset relationships require a reason")
+    ids, anchors = set(), set()
+    for row in plan["relationships"]:
+        if not isinstance(row, dict):
+            raise ResearchError("invalid Dataset relationship")
+        names, anchor, name = row.get("field_ids"), row.get("anchor_field"), row.get("id")
+        if (not isinstance(names, list) or len(names) < 2
+                or any(not isinstance(f, str) or f not in fields for f in names)
+                or len(names) != len(set(names)) or anchor not in names
+                or not isinstance(name, str) or not name.strip() or name in ids
+                or anchor in anchors
+                or any(not isinstance(row.get(k), str) or not row[k].strip()
+                       for k in RELATIONSHIP_TEXT)):
+            raise ResearchError("relationship needs unique identity, screened fields and complete alignment evidence")
+        ids.add(name)
+        anchors.add(anchor)
+    return plan
+
+
+def load_plan(context, reference):
+    path = context.batch_dir / "dataset_structure_plan.json"
+    if (not isinstance(reference, dict) or reference.get("ref") != path.name
+            or path.is_symlink() or not path.is_file()
+            or hashlib.sha256(path.read_bytes()).hexdigest() != reference.get("sha256")):
+        raise BatchRecoveryRequired("Dataset structure plan fingerprint changed")
+    record = read_json(path)
+    if (not isinstance(record, dict) or record.get("dataset_id") != context.dataset_id
+            or record.get("research_id") != context.research_id
+            or record.get("scope") != context.scope
+            or record.get("fields") != context.fields
+            or record.get("operator_catalog") != context.operator_catalog):
+        raise BatchRecoveryRequired("Dataset structure plan input evidence changed")
+    try:
+        return validate_plan(record.get("plan"), {r["id"] for r in context.fields})
+    except ResearchError as exc:
+        raise BatchRecoveryRequired("saved Dataset structure plan is invalid") from exc
+
+
+def prepare_plan(context, decisions, identity, reference=None):
+    path = context.batch_dir / "dataset_structure_plan.json"
+    if path.is_symlink():
+        raise BatchRecoveryRequired("Dataset structure plan path is symlinked")
+    if reference is not None:
+        return load_plan(context, reference), reference
+    # A crash after capturing the decision but before publishing the empty
+    # queue must reuse it, with the same input binding and no new model call.
+    if path.exists():
+        reference = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        return load_plan(context, reference), reference
+    decision = decisions.decide("plan_dataset_structures", {
+        "objective": context.objective, "dataset_id": context.dataset_id,
+        "dataset_description": context.dataset_selection.get("description"),
+        "scope": context.scope, "fields": _field_summaries(context.fields),
+        "operator_catalog": context.operator_catalog,
+        "prior_campaign_findings": context.prior_research,
+    }, identity=identity)
+    plan = validate_plan(decision.decision, {r["id"] for r in context.fields})
+    atomic_write_json(path, {
+        "schema_version": 1, "dataset_id": context.dataset_id,
+        "research_id": context.research_id, "scope": context.scope,
+        "fields": context.fields, "operator_catalog": context.operator_catalog,
+        "model_call_id": decision.call_id, "model_session_id": decision.identity.session_id,
+        "plan": plan,
+    })
+    return plan, {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def prepare_variants(proposed, field_id, plan, context, catalog, operators, seen, *, baseline_only=False):
+    """An incomplete comparison family is rejected before any member is published."""
+    relationship = next((r for r in plan["relationships"] if r["anchor_field"] == field_id), None)
+    if baseline_only and len(proposed) != 1:
+        raise ResearchError("baseline fallback must contain one reference expression")
+    if relationship and not baseline_only and len(proposed) != 3:
+        raise ResearchError("planned relationship requires baseline, mechanism and control, in that order")
+    accepted, local_seen, shapes = [], set(seen), set()
+    for index, item in enumerate(proposed):
+        if not isinstance(item, dict) or not has_complete_runner_research(item.get("research")):
+            raise ResearchError("structure variant requires complete pre-backtest research")
+        item = copy.deepcopy(item)
+        expression = item.get("expression")
+        if (not isinstance(expression, str) or not expression.strip() or expression in local_seen
+                or not isinstance(item.get("reason"), str) or not item["reason"].strip()):
+            raise ResearchError("structure expression is missing or repeated")
+        stage = ("baseline", "mechanism", "control")[index] if relationship else "baseline"
+        expected = set(relationship["field_ids"]) if stage != "baseline" else {field_id}
+        item["research"].pop("relationship_evidence", None)
+        if stage != "baseline":
+            item["research"]["relationship_evidence"] = {
+                **{k: relationship[k] for k in RELATIONSHIP_TEXT},
+                "expression": expression, "dataset_id": context.dataset_id,
+                "field_ids": sorted(expected),
+            }
+        verdict = validate(expression, context.dataset_id, catalog, operators,
+            operator_definitions=context.operator_catalog, ppa=context.research_type == "PPA",
+            relationship_evidence=item["research"].get("relationship_evidence"))
+        if verdict["verdict"] != "PASS" or set(verdict["fields"]) != expected:
+            raise ResearchError("structure fields or operators rejected: " + json.dumps(verdict["errors"]))
+        fingerprint = structure_fingerprint(expression, expected)
+        if relationship and fingerprint in shapes:
+            raise ResearchError("comparison must change structure, not only windows or constants")
+        shapes.add(fingerprint)
+        local_seen.add(expression)
+        item["comparison"] = {
+            "relationship_id": relationship["id"] if relationship else None,
+            "stage": stage, "parent_expression": accepted[-1]["expression"] if stage != "baseline" else None,
+            "added_component": item["reason"], "structure_fingerprint": fingerprint,
+        }
+        if baseline_only and relationship:
+            item["comparison"]["unresolved_stages"] = ["mechanism", "control"]
+        accepted.append(item)
+    return accepted
+
+
+def inspect_structure_plan(context, saved):
+    """Recheck complete families against the frozen plan before restoring any reader."""
+    if context.field_research_version != 2:
+        return None
+    reference = saved.get("structure_plan")
+    if reference is None:
+        if saved.get("variants") or saved.get("groups") or saved.get("generation_complete"):
+            raise BatchRecoveryRequired("relationship generation is missing its frozen plan")
+        return None
+    plan = load_plan(context, reference)
+    from alpha_research.workflows.regular.field_catalog import _catalog
+    catalog = _catalog(context.fields, context.dataset_id)
+    grouped, seen = {}, set()
+    for item in saved.get("variants", []):
+        if not isinstance(item, dict) or item.get("field_id") not in catalog:
+            raise BatchRecoveryRequired("structure variant is not bound to a screened field")
+        grouped.setdefault(item["field_id"], []).append(item)
+    for field, variants in grouped.items():
+        baseline_only = bool(variants[0].get("comparison", {}).get("unresolved_stages"))
+        if baseline_only and not any(row.get("field_id") == field for row in saved.get("field_failures", [])):
+            raise BatchRecoveryRequired("incomplete structure family lacks its failure evidence")
+        try:
+            expected = prepare_variants(variants, field, plan, context, catalog,
+                                        set(context.operators), seen, baseline_only=baseline_only)
+        except (ResearchError, ValueError, TypeError) as exc:
+            raise BatchRecoveryRequired("saved structure family is invalid") from exc
+        if expected != variants:
+            raise BatchRecoveryRequired("saved structure contract or comparison lineage changed")
+        seen.update(item["expression"] for item in variants)
+    return plan

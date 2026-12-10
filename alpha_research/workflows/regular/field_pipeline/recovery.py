@@ -5,6 +5,8 @@ from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.simulation.budget import SimulationBudgetExceeded
+from alpha_research.workflows.regular.structure_comparison import collect_structure_comparisons
+from alpha_research.workflows.regular.structure_research import inspect_structure_plan
 
 
 class FieldGroupRecovery:
@@ -31,6 +33,7 @@ class FieldGroupRecovery:
 
     def inspect_plan(self, plan, *, resume_published=False):
         """Validate the whole saved queue before any reader or POST starts."""
+        inspect_structure_plan(self.repository.context, plan)
         groups = plan.get("groups")
         variants, validation = plan.get("variants"), plan.get("validation")
         if (
@@ -258,6 +261,10 @@ class FieldGroupRecovery:
         }
         if budget_exhausted and not pending:
             result["field_research_status"] = "partial"
+        if plan.get("structure_plan") is not None:
+            result["structure_comparisons"] = collect_structure_comparisons(plan, completed)
+            result["structure_unresolved"] = inspect_structure_plan(self.repository.context, plan)["unresolved"]
+            atomic_write_json(self.repository.batch / "structure_comparisons.json", result["structure_comparisons"])
         atomic_write_json(self.repository.batch / "results.json", result)
         if pending:
             raise BatchRecoveryRequired(

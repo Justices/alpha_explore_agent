@@ -57,6 +57,7 @@ class ResearchLogDistiller:
         """Summarize gate evidence without changing the measured source pool."""
         result = deepcopy(context)
         result["model_context_version"] = 2
+        self._compact_component_evidence(result.get("batch_attributions", []))
         for source in result["eligible_sources"]:
             gate = source.get("gate")
             source["gate_evidence"] = {
@@ -83,6 +84,33 @@ class ResearchLogDistiller:
                 summary["canonical_audit"] = {"evidence_state": "unresolved"}
             source["gate"] = summary
         return result
+
+    def _compact_component_evidence(self, batches):
+        for batch in batches:
+            report = batch.get("structure_comparisons")
+            if isinstance(report, dict):
+                for index, comparison in enumerate(report.get("comparisons", [])):
+                    for side in ("reference", "observed"):
+                        observation = comparison.get(side)
+                        if not isinstance(observation, dict):
+                            continue
+                        gate = observation.get("gate") or {}
+                        gate = gate if isinstance(gate, dict) else {}
+                        details = {"is": {**(observation.get("metrics") or {}),
+                                          "checks": observation.get("checks")}}
+                        comparison[side] = {
+                            "alpha_id": observation.get("alpha_id"),
+                            "evidence_ref": observation.get("evidence_ref"),
+                            "evidence_sha256": fingerprint_json(observation),
+                            "source_ref": str(Path(batch["batch_ref"]) / "results.json"),
+                            "json_pointer": f"/structure_comparisons/comparisons/{index}/{side}",
+                            "metrics": self.diagnostics.metrics(details),
+                            "checks": self.diagnostics.checks(details),
+                            "gate": {key: gate[key] for key in ("status", "failures", "pending", "ra_fail_count") if key in gate},
+                            "annual": self.diagnostics.annual(observation.get("yearly_stats")),
+                            "correlations": self.diagnostics.correlations(gate, observation.get("correlations")),
+                        }
+            self._compact_component_evidence(batch.get("child_batches", []))
 
 
     def batch(self, prereg, gate, readback, diagnosis):

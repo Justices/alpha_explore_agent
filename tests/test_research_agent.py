@@ -33,7 +33,9 @@ class ScriptedModel:
     config = {}
 
     def __init__(self, decisions):
-        self.decisions = decisions
+        self.decisions = {"plan_dataset_structures": {
+            "relationships": [], "unresolved": ["Synthetic fixture has no admitted cross-field relationship"]
+        }, **decisions}
         self.tasks = []
         self.contexts = {}
         self.fail_task_once = None
@@ -838,7 +840,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(
             context["dataset_description"], "Dataset documents the lender signals"
         )
-        self.assertEqual([row["id"] for row in context["fields"]], field_ids[8:])
+        self.assertEqual([row["id"] for row in context["fields"]], field_ids)
         self.assertTrue(
             any(row["name"] == "rank" for row in context["operator_catalog"])
         )

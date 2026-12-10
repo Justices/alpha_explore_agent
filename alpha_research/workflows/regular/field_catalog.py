@@ -20,7 +20,8 @@ def _rows(payload):
 def _field_summaries(fields):
     """Keep field discovery contexts focused while preserving the full saved catalog."""
     keys = ("id", "type", "description", "coverage", "dateCoverage",
-            "userCount", "alphaCount", "fieldCount", "valueScore")
+            "userCount", "alphaCount", "fieldCount", "valueScore", "units",
+            "updateFrequency", "publicationLag")
     return [{key: row[key] for key in keys if key in row}
             for row in fields if isinstance(row, dict)]
 

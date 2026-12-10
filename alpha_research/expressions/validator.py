@@ -7,8 +7,8 @@ reach the platform:
   - PPA only: operator_count <= 8 and at most 3 distinct fields
   - banned operators: trade_when / add / multiply
   - no '+' or '*' splicing of branches (strictest interpretation)
-  - field-field '-' or '/' (difference / ratio) only with a recorded
-    pre-registration justification (--allow-field-diff-ratio --reason)
+  - raw field '-' or '/' with a recorded pre-registration justification;
+    transformed differences/ratios need an exact expression-bound relationship
   - VECTOR fields must be adapted by a vec_* operator first
   - ending-operator rules: no vec_* ending, no pure ts_* ending
     (ts_zscore / ts_rank are allowed endings), binary endings warn
@@ -29,6 +29,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from alpha_research.qualification.ppa import PPA_MAX_FIELDS, PPA_MAX_OPERATORS
+from alpha_research.expressions.relationships import valid_relationship
 
 # ---------------------------------------------------------------- tokenizer
 TOKEN_RE = re.compile(r"""
@@ -305,7 +306,7 @@ def operator_signature(name, definition):
 
 def validate(expr, dataset, catalog, operators,
              allow_field_diff_ratio=False, diff_ratio_reason="", operator_definitions=None,
-             ppa=False):
+             ppa=False, relationship_evidence=None):
     """Return dict: verdict, fields, operator_count, errors, warnings."""
     errors, warnings = [], []
 
@@ -380,6 +381,9 @@ def validate(expr, dataset, catalog, operators,
 
     # splicing / diff-ratio arithmetic
     field_set = set(field_names)
+    relationship_allowed = valid_relationship(relationship_evidence, expr, dataset, field_names)
+    if relationship_evidence is not None and not relationship_allowed:
+        err("E_RELATIONSHIP_EVIDENCE", "relationship evidence is incomplete or bound to another expression")
     for n, _ in nodes:
         if n.kind == "binary":
             op, left, right = n.value, *n.children
@@ -397,7 +401,9 @@ def validate(expr, dataset, catalog, operators,
                 err("E_CONSTANT_ARITHMETIC",
                     f"signal-constant '{op}' is prohibited")
             elif left_field and right_field:
-                if op == "-" and not (raw_field(left, field_set) and
+                if relationship_allowed:
+                    warn("W_RELATIONSHIP_HYPOTHESIS", "arithmetic admitted with an expression-bound research hypothesis")
+                elif op == "-" and not (raw_field(left, field_set) and
                                        raw_field(right, field_set)):
                     err("E_PROCESSED_SUBTRACTION",
                         "subtraction of processed signal branches is prohibited")

@@ -7,6 +7,7 @@
     "plan_probes": "research_lead",
     "construct_batch": "research_lead",
     "construct_field_expressions": "research_lead",
+    "plan_dataset_structures": "research_lead",
     "construct_super": "research_lead",
     "optimize_alpha": "research_lead",
     "decide_next": "research_lead",

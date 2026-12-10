@@ -24,6 +24,7 @@ from alpha_research.workflows.regular.field_catalog import _field_summaries, _ca
 from alpha_research.domain.events import emit_execution_event
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.state.store import atomic_write_json
+from alpha_research.workflows.regular.structure_research import prepare_plan, prepare_variants, inspect_structure_plan
 
 
 class FieldPlanService:
@@ -83,6 +84,12 @@ class FieldPlanService:
                 # can finish generation using the captured input evidence.
                 pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                           validation=validation, failures=failures)
+            structure_plan = None
+            if context.field_research_version == 2:
+                structure_plan, pipeline.producer.structure_plan = prepare_plan(
+                    context, self.decisions, identity, saved.get("structure_plan"))
+                pipeline.producer.publish(target_fields=core_fields, variants=variants,
+                                          validation=validation, failures=failures)
             # Model packets and platform groups have different purposes. Build
             # inventory ahead of the readers; only the dispatcher groups by 8.
             for start in range(generation["next_field_offset"], len(core_fields), packet_size):
@@ -90,6 +97,7 @@ class FieldPlanService:
                     pipeline.dispatcher.wait_for_refill()
                 targets = core_fields[start : start + packet_size]
                 feedback = {}
+                baseline_fallbacks = {}
                 for attempt in range(2):
                     if self.stop_flag and self.stop_flag.exists():
                         raise ResearchError(
@@ -103,7 +111,7 @@ class FieldPlanService:
                         "dataset_description": description,
                         "target_field_ids": targets,
                         "fields": _field_summaries(
-                            [field_rows[field_id] for field_id in targets]
+                            [field_rows[field_id] for field_id in (core_fields if structure_plan else targets)]
                         ),
                         "vector_field_ids": [
                             field_id
@@ -114,6 +122,9 @@ class FieldPlanService:
                         "operator_catalog": operator_catalog,
                         "prior_expressions": sorted(seen),
                     }
+                    if structure_plan is not None:
+                        request["dataset_structure_plan"] = structure_plan
+                        request["research_type"] = context.research_type
                     if feedback:
                         request["validation_feedback"] = [
                             error for errors in feedback.values() for error in errors
@@ -190,7 +201,16 @@ class FieldPlanService:
                             continue
                         proposed = proposals[0].get("variants")
                         originals = feedback.get(field_id, [])
-                        limit = len(originals) if attempt else 3
+                        planned_anchor = structure_plan is not None and any(
+                            row["anchor_field"] == field_id for row in structure_plan["relationships"])
+                        limit = 3 if planned_anchor else len(originals) if attempt else 3
+                        if planned_anchor and isinstance(proposed, list) and proposed:
+                            try:
+                                baseline_fallbacks[field_id] = prepare_variants(
+                                    proposed[:1], field_id, structure_plan, context, catalog,
+                                    operators, seen, baseline_only=True)[0]
+                            except ResearchError:
+                                pass
                         if (
                             not isinstance(proposed, list)
                             or not 1 <= len(proposed) <= limit
@@ -223,6 +243,16 @@ class FieldPlanService:
                                     or [{"field_id": field_id, "reason": reason}]
                                 )
                             continue
+                        if structure_plan is not None and planned_anchor:
+                            try:
+                                proposed = prepare_variants(proposed, field_id, structure_plan,
+                                                            context, catalog, operators, seen)
+                            except ResearchError as exc:
+                                rejected[field_id] = [
+                                    {"field_id": field_id, "expression": item.get("expression") if isinstance(item, dict) else None,
+                                     "reason": str(exc), "variant_reason": item.get("reason") if isinstance(item, dict) else None}
+                                    for item in proposed]
+                                continue
                         for variant in proposed:
                             if not isinstance(variant, dict):
                                 variant = {}
@@ -241,12 +271,18 @@ class FieldPlanService:
                             elif expression in seen:
                                 failure = "duplicate or previously tested expression"
                             else:
+                                if structure_plan is not None and not planned_anchor:
+                                    research = dict(research)
+                                    research.pop("relationship_evidence", None)
+                                    variant = {**variant, "research": research}
                                 verdict = validate(
                                     expression,
                                     dataset_id,
                                     catalog,
                                     operators,
                                     operator_definitions=operator_catalog,
+                                    ppa=context.research_type == "PPA",
+                                    relationship_evidence=research.get("relationship_evidence"),
                                 )
                                 if verdict["verdict"] != "PASS":
                                     failure = verdict["errors"]
@@ -255,6 +291,13 @@ class FieldPlanService:
                                     or set(verdict["fields"]) - screened
                                 ):
                                     failure = "expression must reference its target and only screened fields"
+                                elif structure_plan is not None and not planned_anchor:
+                                    try:
+                                        variant = prepare_variants([variant], field_id, structure_plan,
+                                            context, catalog, operators, seen)[0]
+                                        research = variant["research"]
+                                    except ResearchError as exc:
+                                        failure = str(exc)
                             if failure:
                                 rejection = {
                                     "field_id": field_id,
@@ -275,6 +318,7 @@ class FieldPlanService:
                                     "expression": expression,
                                     "reason": reason,
                                     "research": research,
+                                    **({"comparison": variant["comparison"]} if "comparison" in variant else {}),
                                 }
                             )
                         failures.extend(originals[len(proposed) :])
@@ -290,6 +334,19 @@ class FieldPlanService:
                         )
                     else:
                         break
+                accepted_fields = {row["field_id"] for row in variants}
+                for field_id, baseline in baseline_fallbacks.items():
+                    if field_id in accepted_fields or baseline["expression"] in seen:
+                        continue
+                    expression = baseline["expression"]
+                    verdict = validate(expression, dataset_id, catalog, operators,
+                                       operator_definitions=operator_catalog,
+                                       ppa=context.research_type == "PPA")
+                    if verdict["verdict"] == "PASS":
+                        variants.append({"field_id": field_id, **{key: baseline[key] for key in
+                            ("expression", "reason", "research", "comparison")}})
+                        validation[expression] = verdict
+                        seen.add(expression)
                 generation["next_field_offset"] = min(start + packet_size, len(core_fields))
                 pipeline.producer.publish(
                     target_fields=core_fields,
@@ -354,6 +411,7 @@ class FieldPlanService:
         )
         repository = pipeline.producer.repository
         plan = repository.load_plan()
+        inspect_structure_plan(context, plan)
         if (_pipeline is None and resume_published
                 and plan.get("generation_complete") is False
                 and "generation_progress" in plan):

@@ -28,6 +28,12 @@ TASK_INSTRUCTIONS = {
         "Historical metric differences are descriptive, not controlled treatment effects. A robustness_plan "
         "reserves no simulation budget; do not execute its extra variants or select its best result as validation. "
         "Do not impose arbitrary power/depth limits or change source fields/settings to rescue performance."
+        " For justified field differences/ratios, research may contain relationship_evidence with "
+        "expression (the exact new candidate), dataset_id, field_ids (exact candidate fields), mechanism, "
+        "unit_alignment, time_alignment, normalization, denominator_risk, expected_behavior, "
+        "failure_criterion and control_question. Use supplied source_field_evidence, state uncertainties, "
+        "and never reuse a declaration bound to a different expression. This permits normalized-leg "
+        "differences with a testable relationship, not +/* splicing or constant arithmetic."
     ),
     "construct_super": (
         "Design one BRAIN-native Super Alpha using a selection expression over "
@@ -109,6 +115,28 @@ TASK_INSTRUCTIONS = {
         "its structural action, avoid parameter grids, and cite both diagnosis_id and remedy_id "
         "in every variant reason."
     ),
+    "plan_dataset_structures": (
+        "Analyze the ENTIRE supplied fixed Dataset field pool before proposing expressions. "
+        "Map economically meaningful relationships: comparable differences/ratios, term structures, "
+        "relative surprises, and residual information. Use only supplied field/operator evidence; "
+        "do not infer units, timing, element alignment, or a return direction from field names alone. "
+        "Return {relationships:[{id,anchor_field,field_ids,mechanism,unit_alignment,time_alignment,"
+        "normalization,denominator_risk,expected_behavior,failure_criterion,control_question}],unresolved:[reason]}. "
+        "All text values must be substantive strings. Each relationship uses at least two distinct "
+        "screened fields from this Dataset, with a unique id and a unique anchor_field drawn from "
+        "its field_ids. Choose representative mechanisms rather than enumerating all pairs or windows. "
+        "The anchor will receive a single-field baseline, the proposed relationship, and a structural "
+        "control that tests control_question. Record uncertainties and every material relationship "
+        "family you cannot justify in unresolved; if relationships is empty, explain why there. "
+        "Raw or transformed field differences and ratios require comparable units/timing or an explicit "
+        "normalization, denominator risks, a falsifiable mechanism and an ex-ante failure criterion. "
+        "Do not use +/* signal splicing, add, multiply or trade_when. Ordinary Regular has no "
+        "operator-count target; meaningful relationships matter more than length. "
+        "This is a research plan, not evidence of performance or Candidate qualification."
+        " Use prior component comparisons to retain or remove components based on measured gains, "
+        "failed gates, turnover, period stability and correlation evidence. Do not chase the largest "
+        "in-sample Sharpe or treat missing controls or unverified out-of-sample performance as success."
+    ),
     "construct_field_expressions": (
         "Design Regular Alpha expressions separately for every field in target_field_ids. "
         "Read each target field's description, the Dataset description, and the supplied "
@@ -146,6 +174,19 @@ TASK_INSTRUCTIONS = {
         "A feedback entry with a null expression means the field was skipped. Give that field "
         "one executable baseline under the supplied constraints, stating its uncertainty. "
         "If a repair cannot preserve the hypothesis using the supplied catalog, explain why."
+        " When dataset_structure_plan is supplied, it is the frozen Dataset-wide research plan. "
+        "Read the complete fields pool and its relationship map, but return only target_field_ids. "
+        "For a planned anchor return EXACTLY THREE variants IN ORDER: (1) a baseline using only "
+        "the anchor field; (2) a mechanism expression using exactly that relationship's field_ids; "
+        "(3) a control using those same fields that adds/removes one justified structural component "
+        "to test control_question. The control's operator structure must differ, not merely its "
+        "window, constant or sign. Each reason explains the incremental component. For other fields "
+        "return single-field baselines. Preserve baseline coverage even when a relationship is unavailable. "
+        "A validated plan allows field differences/ratios, including differences of normalized legs; "
+        "the program binds their research declarations to the exact expression before admission. "
+        "Never invent extra fields or change settings; adapt every VECTOR leg directly. "
+        "For an anchor repair return the entire three-variant family in the same order. "
+        "Apply 8-operator/3-field limits only to an explicit PPA research_type."
     ),
     "attribute_results": (
         "Return exactly one JSON object with a nonempty summary string and findings, "
@@ -155,6 +196,9 @@ TASK_INSTRUCTIONS = {
         "Report failed checks first, then measured metrics. Compare each result with the "
         "pre-registered failure criterion for its variant when supplied, and classify support, refutation, or insufficient "
         "evidence. Platform ERROR is technical, not hypothesis failure. Do not declare Candidate."
+        " When component_comparisons is supplied, discuss the incremental mechanism/control "
+        "against its measured parent. A pending or missing parent prevents a claim of incremental "
+        "improvement; a better in-sample metric alone is not effectiveness or robustness proof."
     ),
     "model_probe": (
         "Connectivity contract only: return exactly one JSON object with keys "

@@ -86,6 +86,15 @@ Interrupted generation resumes from its saved cursor and captured catalogs.
 Unknown submissions remain unresolved and keep their original occupancy;
 they do not count as a completed Dataset queue.
 
+Within that fixed pool, research covers single-field baselines and explicitly
+planned Dataset relationships with structural controls. Differences and ratios,
+including normalized-leg differences, require expression-bound declarations of
+field alignment, economic mechanism and failure conditions. Compare incremental
+components using verified readback; report missing controls and unexamined
+relationships. Expression length and an in-sample improvement do not establish
+effectiveness or replace qualification. Previously frozen batches retain their
+original plan and recovery identity.
+
 ### Optional PPA Profile
 
 PPA is an explicitly requested Profile inside Regular Research, not a separate

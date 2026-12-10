@@ -136,6 +136,7 @@ class DatasetReviewService:
                 "alpha_id": alpha_id,
                 "batch_ref": str(path),
                 "expression": variant["expression"],
+                **({"comparison_design": copy.deepcopy(variant["comparison"])} if "comparison" in variant else {}),
                 "dataset_id": dataset_id,
                 "settings": copy.deepcopy(settings),
                 "metrics": {
@@ -224,6 +225,9 @@ class DatasetReviewService:
                 "summary": parent["attribution"]["summary"],
                 "attribution": parent["attribution"],
                 "child_batches": collected,
+                **({"structure_comparisons": copy.deepcopy(parent["structure_comparisons"]),
+                    "structure_unresolved": copy.deepcopy(parent.get("structure_unresolved", []))}
+                   if "structure_comparisons" in parent else {}),
             },
             measured,
             None,

@@ -96,6 +96,9 @@ class OptimizationPlanner:
             "live_operator_catalog": operators,
         }
         if family == "regular":
+            context["source_field_evidence"] = [
+                {key: row[key] for key in ("id", "type", "description", "dataset", "coverage", "units", "updateFrequency")
+                 if key in row} for row in fields if isinstance(row, dict) and row.get("id") in source_fields]
             context["robustness_plan"] = {
                 **self.robustness_planner.plan(source_expression, operators),
                 "source_properties_sha256": source_info["source_properties_sha256"],
@@ -174,6 +177,8 @@ class OptimizationPlanner:
                 catalog,
                 regular_operator_names(operators),
                 operator_definitions=operators,
+                relationship_evidence=(proposal.get("research") or {}).get("relationship_evidence")
+                if isinstance(proposal.get("research"), dict) else None,
             )
             if verdict["verdict"] != "PASS" or not verdict["fields"]:
                 raise OptimizationError("Regular candidate failed local validation")
