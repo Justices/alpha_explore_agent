@@ -46,7 +46,7 @@ def research_action(workspace, request, credentials):
         "task_id",
     }:
         return 200, application.supervisor.acknowledge_exit(task_id)
-    if action == "resume" and set(request) == {
+    if action == "resume" and set(request) - {"continuous"} == {
         "action",
         "id",
         "task_id",
@@ -58,7 +58,10 @@ def research_action(workspace, request, credentials):
             for key in ("lead", "executor")
         ):
             raise ValueError("恢复时必须沿用原任务模型选择")
-        return 202, application.resume(task_id, target, "regular")
+        if type(request.get("continuous", False)) is not bool:
+            raise ValueError("持续研究必须是布尔值")
+        return 202, application.resume(task_id, target, "regular", **(
+            {"continuous": True} if request.get("continuous") else {}))
     if action == "recover" and set(request) == {"action", "id", "task_id", "workflow"}:
         return 202, application.resume(task_id, target, request["workflow"])
     raise ValueError("研究操作参数无效")

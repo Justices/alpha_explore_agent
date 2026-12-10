@@ -181,6 +181,7 @@ class CampaignRepository:
                     "schema_version": 2,
                     "campaign_id": state["campaign_id"],
                     "workflow": "regular",
+                    "continuous": state.get("continuous", False),
                     "request": {
                         "objective": request["objective"],
                         "region": request["region"],

@@ -219,6 +219,28 @@ class IterationLedger:
         self.record["updated_at"] = _now(self.record.get("updated_at"))
         atomic_write_json(self.path, self.record)
 
+    def enable_continuation(self):
+        """Honor an explicit persisted Regular continuation without rewriting old rounds."""
+        request = self.record["request"]
+        source = request.get("source_ref")
+        if request["workflow"] != "regular" or not source:
+            raise IterationError("only a bound Regular Campaign can continue")
+        path = Path(source).resolve()
+        if not path.is_relative_to(self.root):
+            raise IterationError("continuation source is outside this research")
+        state = read_json(path)
+        if (state.get("campaign_id") != self.record["session_id"]
+                or state.get("continuous") is not True
+                or state.get("request", {}).get("max_batches") is not None
+                or state.get("budget", {}).get("limits", {}).get("batches") is not None
+                or state.get("continuation", {}).get("initial_batch_limit") != request["max_iterations"]):
+            raise IterationError("Campaign continuation is not authorized")
+        self.record["continuation"] = {"source_ref": str(path), "enabled_at": state["continuation"]["enabled_at"]}
+        self.record["budget"]["limit"] = None
+        self.record["status"] = "RUNNING"
+        self.record["stop_reason"] = None
+        self._save()
+
     def record_round(
         self,
         *,
@@ -300,7 +322,8 @@ class IterationLedger:
             raise IterationError(
                 "terminal iteration session cannot accept another round"
             )
-        if self.record["budget"]["used"] >= self.record["budget"]["limit"]:
+        if (self.record["budget"]["limit"] is not None
+                and self.record["budget"]["used"] >= self.record["budget"]["limit"]):
             raise IterationError("iteration budget is exhausted")
         self.record["rounds"].append(row)
         self.record["budget"]["used"] = len(self.record["rounds"])

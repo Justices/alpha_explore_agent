@@ -70,6 +70,7 @@ class TaskControlEndpoint:
             "command",
             "command_arguments",
             "resume_campaign",
+            "continuous",
             "workflow",
             "target",
             "batch_dir",

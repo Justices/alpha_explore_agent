@@ -26,6 +26,7 @@ from alpha_research.workflows.regular.campaign.contracts import (
 from alpha_research.workflows.regular.campaign.iteration_projection import (
     sync_campaign_iterations,
 )
+from alpha_research.workflows.regular.campaign.continuation import advance_round
 
 
 class CampaignRunner:
@@ -70,6 +71,10 @@ class CampaignRunner:
         sync_campaign_iterations(self.campaign.record, self.iteration_ledger)
 
     def finish_ready_datasets(self):
+        if self.campaign.continuous:
+            # Batch diagnoses feed the next model decision. A live Campaign has
+            # no final Dataset receipt, especially while a sibling is unresolved.
+            return True
         state = self.campaign.record
         request = self.campaign.request
         items = self.campaign.items
@@ -195,7 +200,7 @@ class CampaignRunner:
         history = self.history
         gateway = self.gateway
         attempted = set()
-        while state["budget"]["used"]["batches"] < attempt_limit:
+        while self.campaign.continuous or state["budget"]["used"]["batches"] < attempt_limit:
             if resume_batch is None and self.finish_ready_datasets() is False:
                 break
             if self.stop_flag and self.stop_flag.exists() and resume_batch is None:
@@ -212,7 +217,7 @@ class CampaignRunner:
                     resume_batch = self.recovery.reconcile(state, Path(entry["batch_dir"]).resolve())
                     if resume_batch is None:
                         raise ValueError("pending Campaign batch lost its execution identity")
-                elif self.campaign.started_count >= attempt_limit:
+                elif self.campaign.started_count >= attempt_limit and not self.campaign.continuous:
                     state["status"] = "unresolved"
                     state["error"] = f"尚有 {len(state.get('pending_batches', []))} 批回测待恢复，预算预留已保留"
                     break
@@ -227,6 +232,18 @@ class CampaignRunner:
                         state["error"] = "未决回测已占满可用槽位；保留原计划，恢复后继续"
                         write_progress(state["error"])
                         break
+                if resume_batch is None and self.campaign.started_count >= attempt_limit:
+                    if not advance_round(self.campaign):
+                        self.repository.save(state, path)
+                        write_progress(state["error"])
+                        break
+                    attempt_limit = self.campaign.attempt_limit
+                    self.repository.save(state, path)
+                    emit_event("regular.campaign_round_scheduled", {
+                        "campaign_id": campaign_id,
+                        **state["continuation"]["rounds"][-1],
+                    })
+                    write_progress("持续研究 · 根据已有结果安排下一轮，未决回测继续独立保留")
             used = (self.campaign.active_attempt - 1 if resume_batch is not None
                     else self.campaign.started_count)
             if resume_batch is not None:
@@ -234,9 +251,8 @@ class CampaignRunner:
             else:
                 index = schedule[used]
             item = items[index]
-            write_progress(
-                f"开始执行第 {used + 1}/{attempt_limit} 批 · {item['dataset_id']}"
-            )
+            batch_label = str(used + 1) if self.campaign.continuous else f"{used + 1}/{attempt_limit}"
+            write_progress(f"开始执行第 {batch_label} 批 · {item['dataset_id']}" + (" · 持续研究" if self.campaign.continuous else ""))
             self.campaign.reserve(index, resuming=resume_batch is not None)
             attempted.add(self.campaign.active_attempt)
             self.repository.save(state, path)
@@ -247,7 +263,7 @@ class CampaignRunner:
                     "item_index": index,
                     "dataset_id": item["dataset_id"],
                     "batch_number": used + 1,
-                    "batch_limit": attempt_limit,
+                    "batch_limit": state["budget"]["limits"]["batches"],
                     "resume": resume_batch is not None,
                 },
             )
@@ -534,7 +550,8 @@ class CampaignRunner:
                 )
                 raise
             self.campaign.complete(receipt)
-            write_progress(f"已完成 {len(state['completed'])}/{attempt_limit} 批")
+            completed_label = str(len(state['completed'])) if self.campaign.continuous else f"{len(state['completed'])}/{attempt_limit}"
+            write_progress(f"已完成 {completed_label} 批")
             self.repository.save(state, path)
             self.sync_iteration_ledger()
             emit_event(

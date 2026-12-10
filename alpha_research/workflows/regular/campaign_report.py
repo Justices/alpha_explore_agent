@@ -62,7 +62,11 @@ def current_campaign_findings(state, item, limit=3):
     target = tuple(item.get(key) for key in keys)
     rows = []
     items = state.get("items", [])
-    for receipt in state.get("completed", []):
+    receipts = list(state.get("completed", [])) + [
+        {**row, "partial_readback": True} for row in state.get("pending_batches", [])
+    ]
+    receipts.sort(key=lambda row: row.get("completed_at") or row.get("recorded_at") or "", reverse=True)
+    for receipt in receipts:
         index = receipt.get("item_index")
         if type(index) is not int or not 0 <= index < len(items):
             continue
@@ -75,25 +79,39 @@ def current_campaign_findings(state, item, limit=3):
         batch = Path(batch_ref)
         result = read_json(batch / "results.json", default={})
         gate_counts, failures, measured = Counter(), Counter(), []
-        for alpha_id, verdict in (result.get("gate") or {}).items():
-            if not isinstance(verdict, dict):
-                continue
-            gate_counts[verdict.get("status", "UNKNOWN")] += 1
-            failures.update(item for item in verdict.get("failures", [])
-                            if isinstance(item, str))
-            metrics = (((result.get("readback") or {}).get(alpha_id) or {})
-                       .get("details", {}).get("is") or {})
-            sharpe = metrics.get("sharpe")
-            if type(sharpe) in (int, float):
-                measured.append({"sharpe": sharpe, "fitness": metrics.get("fitness")})
+        child_results = []
+        for child in result.get("child_batches", []):
+            child_path = Path(child["batch_dir"]).resolve()
+            if not child_path.is_relative_to(batch.resolve()):
+                raise ValueError("Campaign feedback child is outside its batch")
+            child_results.append(read_json(child_path / "results.json", default={}))
+        seen = set()
+        for source in child_results or [result]:
+            for alpha_id, verdict in (source.get("gate") or {}).items():
+                if not isinstance(verdict, dict) or alpha_id in seen:
+                    continue
+                readback = (source.get("readback") or {}).get(alpha_id)
+                if not isinstance(readback, dict):
+                    continue
+                seen.add(alpha_id)
+                gate_counts[verdict.get("status", "UNKNOWN")] += 1
+                failures.update(value for value in verdict.get("failures", []) if isinstance(value, str))
+                metrics = readback.get("details", {}).get("is") or {}
+                sharpe = metrics.get("sharpe")
+                if type(sharpe) in (int, float):
+                    measured.append({"sharpe": sharpe, "fitness": metrics.get("fitness")})
+        if receipt.get("partial_readback") and not seen:
+            continue
         attribution = result.get("attribution")
         summary = attribution.get("summary") if isinstance(attribution, dict) else None
         rows.append({
             "campaign_id": state.get("campaign_id"),
-            "iteration": receipt.get("completed_at"),
+            "iteration": receipt.get("completed_at") or receipt.get("recorded_at"),
+            "status": "partial_readback" if receipt.get("partial_readback") else "completed",
+            "pending_group_count": len(result.get("pending_groups", [])),
             "objective": state.get("request", {}).get("objective"),
             "dataset_id": saved_item.get("dataset_id"),
-            "alpha_count": len(receipt.get("alpha_ids", [])),
+            "alpha_count": len(seen) or len(receipt.get("alpha_ids", [])),
             "gate_counts": dict(gate_counts),
             "common_failures": dict(failures.most_common(5)),
             "best_metrics": max(measured, key=lambda row: row["sharpe"], default=None),
@@ -101,6 +119,8 @@ def current_campaign_findings(state, item, limit=3):
             "attribution": summary[:350] if isinstance(summary, str) else None,
             "evidence_ref": batch_ref,
         })
+        if len(rows) >= limit:
+            break
     rows.sort(key=lambda row: row.get("iteration") or "", reverse=True)
     return rows[:limit]
 

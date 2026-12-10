@@ -83,6 +83,7 @@ class ResearchProgressQuery:
                         {
                             "campaign_id": saved.get("campaign_id"),
                             "status": saved.get("status"),
+                            "continuous": saved.get("continuous", False),
                             "batches_completed": len(saved.get("completed", [])),
                             "batches_attempted": saved.get("budget", {})
                             .get("used", {})
@@ -103,6 +104,11 @@ class ResearchProgressQuery:
                             "active_item": active_index,
                             "active_scope": active_scope,
                             "resumable": self.campaign_can_resume(saved),
+                            "can_enable_continuation": (
+                                isinstance(request, dict) and request.get("max_batches") is None
+                                and saved.get("continuous") is not True
+                                and saved.get("status") in {"scope_complete", "partial", "user_stopped", "unresolved"}
+                            ),
                             "has_summary": path.with_name(
                                 f"{path.stem}_summary.json"
                             ).is_file(),

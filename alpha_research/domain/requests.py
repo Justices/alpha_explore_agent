@@ -29,6 +29,7 @@ class RegularRequest:
     remedy_id: str | None = None
     allow_remedy_round_overrun: bool = False
     max_simulations: int | None = None
+    continuous: bool = False
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
@@ -60,9 +61,11 @@ class RegularRequest:
             raise ValueError("a Regular batch or case has one optional Dataset")
         if any(
             type(value) is not bool
-            for value in (self.ppa_profile, self.allow_remedy_round_overrun)
+            for value in (self.ppa_profile, self.allow_remedy_round_overrun, self.continuous)
         ):
             raise ValueError("research profile flags must be boolean")
+        if self.continuous and self.mode != "campaign":
+            raise ValueError("continuous research requires a Campaign")
 
     def campaign_arguments(self):
         return {
@@ -79,8 +82,10 @@ class RegularRequest:
                 "max_batches",
                 "ppa_profile",
                 "max_simulations",
+                "continuous",
             }
             and not (key == "max_simulations" and value is None)
+            and not (key == "continuous" and value is False)
         }
 
 

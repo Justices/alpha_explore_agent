@@ -88,7 +88,8 @@ class ResearchRequestResolver:
             resume_id = getattr(args, "resume_campaign", None)
             if resume_id:
                 _, saved = CampaignRepository(self.root, self.records).load(resume_id)
-                request = RegularRequest(**saved["request"])
+                request = RegularRequest(**saved["request"], continuous=(
+                    getattr(args, "continuous", False) or saved.get("continuous", False)))
                 return ResolvedResearch(
                     request,
                     "regular:campaign:" + resume_id,
@@ -98,11 +99,13 @@ class ResearchRequestResolver:
                 objective=args.objective,
                 max_batches=args.max_batches,
                 max_simulations=getattr(args, "max_simulations", None),
+                continuous=getattr(args, "continuous", False),
                 ppa_profile=args.ppa,
                 **regular_scope(args, self.config),
             )
             campaign_id = _key(
-                {**request.campaign_arguments(), "batch_budget": "per_dataset"}
+                {**{key: value for key, value in request.campaign_arguments().items()
+                    if key != "continuous"}, "batch_budget": "per_dataset"}
             )
             return ResolvedResearch(request, "regular:campaign:" + campaign_id)
         if command in {"run", "run-once"}:

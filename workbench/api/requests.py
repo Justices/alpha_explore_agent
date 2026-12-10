@@ -17,6 +17,7 @@ def campaign_arguments(data):
             "max_batches",
             "simulation_slots",
             "max_simulations",
+            "continuous",
         }
     ):
         raise ValueError("需要 Region 和研究目标")
@@ -52,6 +53,8 @@ def campaign_arguments(data):
     if len(set(datasets)) != len(datasets):
         raise ValueError("Dataset ID 必须是互不重复的非空文本")
     ppa = data.get("ppa", False)
+    if type(data.get("continuous", False)) is not bool:
+        raise ValueError("持续研究必须是布尔值")
     if type(ppa) is not bool:
         raise ValueError("PPA Profile 必须显式启用")
     args = ["run-campaign"]
@@ -72,6 +75,8 @@ def campaign_arguments(data):
     args.extend(f"--dataset={dataset}" for dataset in datasets)
     if ppa:
         args.append("--ppa")
+    if data.get("continuous"):
+        args.append("--continuous")
     return args
 
 

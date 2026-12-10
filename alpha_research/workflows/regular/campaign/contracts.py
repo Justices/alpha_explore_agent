@@ -19,7 +19,8 @@ def _key(request):
 def campaign_can_resume(state):
     budget = state.get("budget", {})
     reviews = state.get("dataset_reviews", {})
-    return (state.get("active_item") is not None
+    return ((state.get("continuous") is True and state.get("request", {}).get("max_batches") is None)
+            or state.get("active_item") is not None
             or budget.get("used", {}).get("batches", 0) < budget.get("limits", {}).get("batches", 0)
             or any(_needs_dataset_review(receipt, reviews) for receipt in state.get("completed", [])))
 

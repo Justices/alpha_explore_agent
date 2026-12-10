@@ -207,6 +207,13 @@ a required rule or evidence blocks safe progress, or the configured goal is
 met. Handle in-flight operations and recovery according to the existing
 contract; a stop does not imply cancellation of a platform operation.
 
+An explicitly requested continuous Regular Campaign may omit a total batch or
+simulation cap while retaining its bounded task slot allocation and expression
+queue. In that mode, completing current scope coverage schedules another
+Dataset round informed by verified results. Existing explicit budgets remain
+binding, and unresolved submissions retain their occupancy and recovery identity.
+User stop and evidence or infrastructure blockers still take precedence.
+
 Distinguish completed coverage, budget-limited partial coverage, user-stopped,
 blocked, pending and evidence-backed research exhaustion. Poor results,
 technical failures, inaccessible platform information or a budget stop do not

@@ -16,7 +16,8 @@ class TaskRecoveryPlanner:
         workspace = binding.root
         control_target = None
         if args.command == "run-campaign" and getattr(args, "resume_campaign", None):
-            _, workflow = self.command(binding, row, args.resume_campaign, "regular")
+            _, workflow = self.command(binding, row, args.resume_campaign, "regular",
+                                       continuous=getattr(args, "continuous", False))
             return list(args.command_arguments), workflow
         if args.command == "recover-task":
             control = ControlTaskService(binding.shared_root)
@@ -56,8 +57,10 @@ class TaskRecoveryPlanner:
             args.command_arguments
         ), expected if expected == "regular" else expected + "_recovery"
 
-    def command(self, binding, row, target, workflow):
+    def command(self, binding, row, target, workflow, *, continuous=False):
         workspace = binding.root
+        if type(continuous) is not bool or (continuous and (workflow != "regular" or Path(target).is_absolute())):
+            raise ValueError("continuous recovery requires a Regular Campaign")
         if workflow != row["workflow"]:
             raise ValueError("recovery workflow conflicts with the original task")
         if workflow == "regular":
@@ -75,9 +78,9 @@ class TaskRecoveryPlanner:
             ).load(target)
             if not binding.owns(path):
                 raise ValueError("Campaign belongs to another research")
-            if not campaign_can_resume(campaign):
+            if not campaign_can_resume(campaign) and not continuous:
                 raise ValueError("campaign has no recoverable batches")
-            return ["run-campaign", "--resume-campaign=" + target], workflow
+            return ["run-campaign", "--resume-campaign=" + target] + (["--continuous"] if continuous else []), workflow
         if workflow in {"super", "optimization"}:
             path = recovery_intent_path(workspace, target)
             if not binding.owns(path):

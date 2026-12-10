@@ -143,7 +143,7 @@ def _timestamp(value, field):
         raise ValueError(f"{field} must have a timezone")
 
 
-def _validate_budget(value):
+def _validate_budget(value, *, unbounded=()):
     if not isinstance(value, dict):
         raise ValueError("budget must be an object")
     for key in ("limits", "reserved", "used"):
@@ -158,6 +158,10 @@ def _validate_budget(value):
         if not isinstance(key, str) or not key:
             raise ValueError("budget dimension must be named")
         reserved, used = value["reserved"][key], value["used"][key]
+        if limit is None and key in unbounded:
+            if any(type(n) is not int or n < 0 for n in (reserved, used)):
+                raise ValueError(f"budget.{key} counters must be nonnegative integers")
+            continue
         if any(
             isinstance(n, bool) or not isinstance(n, int)
             for n in (limit, reserved, used)
@@ -204,7 +208,10 @@ def validate_record(kind: str, record: dict) -> None:
         revision = record.get("scope_revision")
         if type(revision) is not int or revision < 1:
             raise ValueError("scope_revision must be positive")
-        _validate_budget(record.get("budget"))
+        continuous = record.get("continuous", False)
+        if type(continuous) is not bool:
+            raise ValueError("campaign continuous flag must be boolean")
+        _validate_budget(record.get("budget"), unbounded=("batches",) if continuous else ())
         _list(record.get("dataset_subtask_ids"), "dataset_subtask_ids")
         for item in record["dataset_subtask_ids"]:
             _id(item, "dataset_subtask_id")

@@ -339,11 +339,12 @@ class TaskSupervisor:
             self.admission.retire(task_id)
             return row
 
-    def resume(self, task_id, target, workflow):
+    def resume(self, task_id, target, workflow, *, continuous=False):
         return self._resume(
             task_id,
             lambda workspace, row: self.recovery.command(
-                self.tasks.binding(task_id), row, target, workflow
+                self.tasks.binding(task_id), row, target, workflow,
+                **({"continuous": True} if continuous else {}),
             ),
         )
 

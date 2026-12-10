@@ -451,11 +451,12 @@ function campaignDetails(row){
    line("Dataset 硬约束",displayConstraint(request.dataset_ids)),line("Category 硬约束",displayConstraint(request.category)),
    line("Delay",displayConstraint(request.delay)),line("Universe 硬约束",displayConstraint(request.universe)),
    line("Profile",request.ppa_profile===true?"PPA":request.ppa_profile===false?"Regular":"未记录"),
+   line("研究模式",row.continuous?"自动持续研究":"按既定计划执行"),
    line("每 Dataset 批次预算",request.max_batches==null?"未指定":request.max_batches),
    line("回测槽位配置",row.simulation_slots==null?"未记录":row.simulation_slots)):"<p>研究请求尚不可读。</p>";
  const details=grid(line("计划组合数",coverage?.eligible_combinations),line("已有批次记录的组合数",coverage?.completed_combinations),
    line("无完成批次记录的组合数",coverage?.unexamined_combinations),
-   line("总预算 / 已用 / 保留",[budget?.limits?.batches,budget?.used?.batches,budget?.reserved?.batches].map(v=>v??"—").join(" / ")),
+   line("总预算 / 已用 / 保留",[budget?.limits?.batches??(row.continuous?"无批次数上限":"—"),budget?.used?.batches,budget?.reserved?.batches].map(v=>v??"—").join(" / ")),
    line("当前组合",row.active_scope?JSON.stringify(row.active_scope):"—"),line("错误 / 停止原因",row.error),
    line("范围证据",row.plan_evidence_ref));
  const combinations=summaries.flatMap(task=>(Array.isArray(task.combinations)?task.combinations:[]).map(c=>[
@@ -478,6 +479,7 @@ function runtimeTasks(){
    esc(row.batches_attempted??"—"),campaignDetails(row),
    [row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet","",row.task_id):"",
     !launchBlocked&&row.resumable?button("恢复研究","resume-research",row.campaign_id,"","",row.task_id):"",
+    !launchBlocked&&!row.resumable&&row.can_enable_continuation&&row.task_id?button("持续研究","continue-research",row.campaign_id,"","",row.task_id):"",
     !launchBlocked&&row.status!=="unreadable"?button("删除研究","delete-research",row.campaign_id,"quiet","",row.task_id):""].filter(Boolean).join(" ")||"—"
  ]);
  const domainRecords=[
@@ -1147,7 +1149,8 @@ async function launchForm(workflow="regular"){
      field("delay","Delay（Regular 固定为 1）",1,"number",true,null,true),
      field("universe","Universe（可选）","","text",false,{}),
      field("category","Category（可选）","","text",false,{}),
-          field("max_batches","每个 Dataset 的批次预算（留空使用 Agent 默认预算）","", "number"),
+     field("continuous","研究模式","yes","text",true,{yes:"自动持续研究，直到停止或触及预算",no:"执行一次范围计划"}),
+     field("max_batches","每个 Dataset 的批次预算（可选，持续模式下仍生效）","", "number"),
      field("max_simulations","表达式回测总额（含探针及优化，可选）","", "number"),
      field("simulation_slots","申请回测槽位（1–8）",1,"text",true,Object.fromEntries(Array.from({length:8},(_,i)=>[String(i+1),String(i+1)+" 槽"]))),
      field("ppa","PPA Profile","no","text",true,{no:"普通 Regular",yes:"启用 PPA"}),
@@ -1184,7 +1187,7 @@ async function launchForm(workflow="regular"){
  await initScopeCatalog(editing);
 }
 
-async function resumeForm(campaignId,taskId){
+async function resumeForm(campaignId,taskId,enableContinuous=false){
  try{
   await refreshModels();
  }catch(error){notify(error.message||"注册中心不可用");return;}
@@ -1192,6 +1195,7 @@ async function resumeForm(campaignId,taskId){
   '<p>模型必须与原任务选择及配置一致。恢复不会自动重发未知结果的 Simulation。</p>'+
   grid(field("lead","研究 Lead",launchState?.models?.lead||"","text",true,modelOptions),
        field("executor","研究 Executor",launchState?.models?.executor||"","text",true,modelOptions),
+       ...(taskId?[field("continuous","研究模式",enableContinuous?"yes":"no","text",true,{no:"沿用原来的研究模式",yes:"启用自动持续研究，保留原预算"})]:[]),
        ...(!taskId?[field("simulation_slots","回测槽位（1–8）",8,"number",true)]:[])),
   {kind:"resume",campaignId,taskId});
 }
@@ -1292,6 +1296,7 @@ async function launchCampaign(form){
  if(workflow==="regular"){
    request.region=(fields.region||"").trim();
    request.ppa=fields.ppa==="yes";
+   request.continuous=fields.continuous==="yes";
    const datasetIds=new FormData(form).getAll("dataset_ids").map(String);
    if(datasetIds.length)request.dataset_ids=datasetIds;
    for(const key of ["category","universe"])if((fields[key]||"").trim())request[key]=fields[key].trim();
@@ -1342,6 +1347,7 @@ async function resumeCampaign(form){
    method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({action:mode.taskId?"resume":"adopt",id:mode.campaignId,
                         ...(mode.taskId?{task_id:mode.taskId}:{workflow:"regular",simulation_slots:Number(fields.simulation_slots)}),
+                        ...(mode.taskId&&fields.continuous==="yes"?{continuous:true}:{}),
                         lead:fields.lead,executor:fields.executor})
   });
   const result=await readWorkbenchJson(response);
@@ -1644,6 +1650,7 @@ document.addEventListener("click",e=>{
  case "add-agent-comparison":addAgentComparison($("#agent-comparison-options").value);break;
  case "remove-agent-comparison":agentSelected.delete(id);break;
  case "resume-research":resumeForm(id,task);return;
+ case "continue-research":resumeForm(id,task,true);return;
  case "stop-research":researchAction("stop",id,{task_id:task});return;
  case "acknowledge-interrupted":researchAction("acknowledge-interrupted",id,{task_id:task});return;
  case "delete-research":researchAction("delete",id,{task_id:task});return;

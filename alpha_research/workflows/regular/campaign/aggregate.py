@@ -1,5 +1,6 @@
 """Campaign scheduling and batch budget transitions, without file or platform I/O."""
 from copy import deepcopy
+from collections import Counter
 
 from alpha_research.workflows.regular.campaign.contracts import _now
 
@@ -10,6 +11,12 @@ class RegularCampaign:
         self.items = self.record["items"]
         self.request = self.record["request"]
         self.attempt_limit = self.record["budget"]["limits"]["batches"]
+        self.continuous = self.record.get("continuous") is True and self.request["max_batches"] is None
+        continuation = self.record.get("continuation", {})
+        if self.continuous:
+            if self.attempt_limit is not None or not isinstance(continuation.get("schedule"), list):
+                raise ValueError("continuous Campaign schedule is missing")
+            self.attempt_limit = len(continuation["schedule"])
         if type(self.attempt_limit) is not int or self.attempt_limit < 1:
             raise ValueError("Campaign batch limit must be positive")
         used = self.record["budget"]["used"]["batches"]
@@ -29,6 +36,18 @@ class RegularCampaign:
             indices[round_number % len(indices)]
             for round_number in range(limit) for indices in by_dataset.values()
         ])[:self.attempt_limit]
+        if self.continuous:
+            initial = continuation.get("initial_batch_limit")
+            if initial != len(self.items):
+                raise ValueError("continuous Campaign initial coverage changed")
+            self.schedule = list(range(initial))
+            counts = {dataset: len(indices) for dataset, indices in by_dataset.items()}
+            while len(self.schedule) < self.attempt_limit:
+                for dataset, indices in by_dataset.items():
+                    self.schedule.append(indices[counts[dataset] % len(indices)])
+                    counts[dataset] += 1
+            if self.schedule != continuation["schedule"]:
+                raise ValueError("continuous Campaign scheduling order changed")
         if len(self.schedule) != self.attempt_limit:
             raise ValueError("Campaign schedule does not cover its budget")
         self.last_attempt = {self.items[index]["dataset_id"]: attempt
@@ -48,6 +67,20 @@ class RegularCampaign:
             if (type(attempt) is not int or not 1 <= attempt <= used + reserved
                     or attempt in attempts or self.record["active_item"] != self.schedule[attempt - 1]):
                 raise ValueError("Campaign active attempt is invalid")
+
+    def extend_schedule(self):
+        """Append one Dataset round; never reinterpret an already reserved attempt."""
+        if not self.continuous or self.started_count != self.attempt_limit:
+            raise ValueError("only a fully started continuous schedule can advance")
+        by_dataset = {}
+        for index, item in enumerate(self.items):
+            by_dataset.setdefault(item["dataset_id"], []).append(index)
+        counts = Counter(self.items[index]["dataset_id"] for index in self.schedule)
+        self.schedule.extend(indices[counts[dataset] % len(indices)] for dataset, indices in by_dataset.items())
+        self.attempt_limit = len(self.schedule)
+        self.record["continuation"]["schedule"] = list(self.schedule)
+        self.last_attempt = {self.items[index]["dataset_id"]: attempt
+                             for attempt, index in enumerate(self.schedule, 1)}
 
     @property
     def started_count(self):

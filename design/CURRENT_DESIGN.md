@@ -91,7 +91,11 @@ SimulationCoordinator 负责本地 Intent 和预算；账号 Runtime 负责平�
 
 回测派发与结果收集不调用诊断模型。全部可执行组读回或隔离后，再处理已读回组的审核、诊断与归因。同轮已尝试的失败组不立即重试；无活跃 reader、槽位全部被未决请求占用时保存待恢复状态，不持续空等或无限生成。父批次结果同时保存已完成 child 和 `pending_groups`，只要存在未决组，就保留 Campaign 原预约而不进入最终 Dataset 复盘。持续连接/查询故障、认证失败、未知错误和证据不一致仍停止新增提交；收集器包装“待读”状态时保留固定根因码，不能把全局网络故障降格成单组故障。
 
-关键实现见[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/)、[任务准入](../alpha_research/orchestration/admission/)、[回测协调器](../alpha_research/simulation/coordinator.py)、[表达式预算](../alpha_research/simulation/budget.py)及[账号 Runtime](../alpha_research/integrations/brain/runtime/)。
+Regular Campaign 可显式开启 `continuous`（CLI `--continuous`，工作台启动或恢复时选择持续研究）。它属于可持久恢复的执行策略，不改变 Campaign 身份、原范围、字段池、模型选择、表达式预算或槽位配额。既有 Campaign 可原地启用，之前计划的尝试序号、预约、未决组和读回凭据全部保留。未指定 `max_batches` 时总批次上限为 null；已经排好的 schedule 是生产窗口，不是总预算。当前窗口全部开始后按 Dataset 补排下一轮，每个 Dataset 轮转到下一个有效组合；只预排一轮，表达式组仍受原有有界队列与账号容量约束。显式批次或表达式预算继续生效。未开启持续模式的旧任务保留一次范围计划语义。
+
+下一轮模型输入带入同一有效范围最近三个批次的读回指标、失败检查和归因状态；父批次未决时只纳入已读回 child 的证据，并明确标记 partial_readback 和未决组数量。新一轮保留增量证据 checkpoint，不把它宣称为最终 Dataset 复盘；持续运行期间最终 Dataset 复盘与其优化不抢占主循环。原有表达式校验、去重和未知 POST 禁止重发规则仍然适用。用户停止、显式预算耗尽、全局平台/模型故障或安全证据阻塞会保存状态；完整范围轮次没有新增已核验结果时记为 no_verified_progress，避免失败空转，不宣称研究耗尽。
+
+关键实现见[持续轮次策略](../alpha_research/workflows/regular/campaign/continuation.py)、[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/)、[任务准入](../alpha_research/orchestration/admission/)、[回测协调器](../alpha_research/simulation/coordinator.py)、[表达式预算](../alpha_research/simulation/budget.py)及[账号 Runtime](../alpha_research/integrations/brain/runtime/)。
 
 HTTP 传输仅对类型明确的 `requests.ConnectTimeout` 自动重试写请求，默认额外重试三次，间隔 2、5、15 秒。重试复用同一请求、Intent 和预算；若中途发生响应超时或其他可能已提交的异常，立即停止重发。每次进入提交阶段生成独立尝试标识；连接重试全部失败时，Runtime 在提交锁内按该标识归档未提交证明及原占用标记，写入进度和证明摘要后再释放标记。恢复必须核验原请求、准入记录、尝试标识及证明；证明已落盘但进度尚未写入的崩溃窗口也须匹配当前占用标记，不能借用上一尝试的证明。旧的 `UNKNOWN` 记录不会仅凭历史异常名称改成未提交。只读查询可对连接/响应超时及 429、502、503、504 做有限重试；已提交回测始终沿原地址读取。
 

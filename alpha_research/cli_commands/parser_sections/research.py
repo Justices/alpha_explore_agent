@@ -36,6 +36,8 @@ def register_research_commands(sub, path_argument):
     campaign.add_argument("--delay", type=int)
     campaign.add_argument("--universe")
     campaign.add_argument("--max-batches", type=int, help="optional legacy attempt limit per Dataset")
+    campaign.add_argument("--continuous", action="store_true",
+                          help="continue generating Dataset rounds until stopped or an explicit budget/blocker is reached")
     campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets, probes and optimization branches")
     campaign.add_argument("--simulation-slots", type=int, choices=range(1, 9),
                           help="Regular field pipeline slot allocation (1–8; saved on resume)")

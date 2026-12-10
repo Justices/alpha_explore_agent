@@ -258,13 +258,14 @@ class ResearchApplication:
     def stop(self, task_id):
         return self.supervisor.request_stop(task_id)
 
-    def resume(self, task_id, target, workflow):
+    def resume(self, task_id, target, workflow, *, continuous=False):
         with self.supervisor.lock:
             binding = self.supervisor.tasks.binding(task_id)
             if binding.layout == "shared":
                 ownership = self.ownership.inspect(target, workflow, task_id)
                 self.ownership_migration.refresh_binding(binding, ownership)
-            return self.supervisor.resume(task_id, target, workflow)
+            return self.supervisor.resume(task_id, target, workflow, **(
+                {"continuous": True} if continuous else {}))
 
     def snapshot(self):
         return self.queries.task_list(self.supervisor.queue_snapshot())

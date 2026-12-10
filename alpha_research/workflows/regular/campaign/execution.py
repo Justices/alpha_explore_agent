@@ -6,6 +6,7 @@ from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 
 from alpha_research.workflows.regular.campaign.runner import CampaignRunner
 from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
+from alpha_research.workflows.regular.campaign.continuation import enable_continuation
 from pathlib import Path
 from alpha_research.workflows.regular.scope import discover_regular_scope, regular_delay
 from alpha_research.workflows.regular.campaign_report import (
@@ -65,6 +66,7 @@ class CampaignExecution:
         universe=None,
         max_batches=None,
         max_simulations=None,
+        continuous=False,
         ppa_profile=False,
         execution_context=None,
         recovery_batch=None,
@@ -110,6 +112,10 @@ class CampaignExecution:
             )
         research_id = f"regular:campaign:{campaign_id}"
         execution_context = execution_context or ExecutionContext()
+        if type(continuous) is not bool:
+            raise ValueError("continuous must be boolean")
+        if continuous and (saved_pilot or execution_context.controlled):
+            raise ValueError("controlled execution cannot enable continuous research")
         emit_event = execution_context.emit
         execution_context.bind_research_identity(research_id)
         state_root = self.state_root
@@ -139,6 +145,11 @@ class CampaignExecution:
                 raise ValueError("saved Campaign scope evidence reference is missing")
             if state.get("request") != request:
                 raise ValueError("saved Campaign request does not match")
+            if continuous:
+                enable_continuation(state)
+                self.repository.save(state, path)
+            if state.get("continuous") and (saved_pilot or execution_context.controlled):
+                raise ValueError("controlled execution cannot resume continuous research")
             # A bound pending batch keeps its original attempt and reservation.
             # Unbound continuation lets the runner reconcile every queued batch
             # once before starting more work.
@@ -215,7 +226,8 @@ class CampaignExecution:
                         raise ValueError("saved Pilot Dataset review is unfinished")
                     state.setdefault("dataset_reviews", {})[dataset_id] = review
                 state.pop("error", None)
-                if len(state["completed"]) >= state["budget"]["limits"]["batches"]:
+                if (state["budget"]["limits"]["batches"] is not None
+                        and len(state["completed"]) >= state["budget"]["limits"]["batches"]):
                     state["status"] = (
                         "scope_complete" if max_batches is None else "budget_complete"
                     )
@@ -230,7 +242,8 @@ class CampaignExecution:
                     write_campaign_summary(
                         state, path.with_name(f"{campaign_id}_summary.json")
                     )
-                attempt_limit = state["budget"]["limits"]["batches"]
+                attempt_limit = state.get("continuation", {}).get(
+                    "initial_batch_limit", state["budget"]["limits"]["batches"])
                 iteration_ledger = IterationLedger(
                     state_root,
                     session_id=campaign_id,
@@ -247,6 +260,8 @@ class CampaignExecution:
                     source_ref=str(path),
                     max_iterations=attempt_limit,
                 )
+                if state.get("continuation"):
+                    iteration_ledger.enable_continuation()
                 sync_campaign_iterations(state, iteration_ledger)
                 if not campaign_can_resume(state):
                     terminal_status = (
@@ -263,6 +278,7 @@ class CampaignExecution:
                     )
                 return {
                     "campaign_id": campaign_id,
+                    "continuous": state.get("continuous", False),
                     "status": state["status"],
                     **(
                         {"saved_review_call_id": self.saved_review_call_id}
@@ -356,6 +372,8 @@ class CampaignExecution:
                 "created_at": _now(),
                 "updated_at": _now(),
             }
+            if continuous:
+                enable_continuation(state)
             self.repository.save(state, path)
         if (
             not execution_context.controlled
@@ -374,7 +392,8 @@ class CampaignExecution:
         items_by_dataset = {}
         for index, item in enumerate(items):
             items_by_dataset.setdefault(item["dataset_id"], []).append(index)
-        attempt_limit = state["budget"]["limits"]["batches"]
+        attempt_limit = state.get("continuation", {}).get(
+            "initial_batch_limit", state["budget"]["limits"]["batches"])
         iteration_ledger = IterationLedger(
             state_root,
             session_id=campaign_id,
@@ -391,6 +410,8 @@ class CampaignExecution:
             source_ref=str(path),
             max_iterations=attempt_limit,
         )
+        if state.get("continuation"):
+            iteration_ledger.enable_continuation()
 
         def sync_iteration_ledger():
             sync_campaign_iterations(state, iteration_ledger)
@@ -474,6 +495,7 @@ class CampaignExecution:
         )
         return {
             "campaign_id": campaign_id,
+            "continuous": state.get("continuous", False),
             "status": state["status"],
             "batches_completed": len(state["completed"]),
             "budget": state["budget"],
