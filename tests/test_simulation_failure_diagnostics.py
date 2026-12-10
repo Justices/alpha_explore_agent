@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock, patch
 
-from alpha_research.integrations.brain.common import PlatformNetworkError, PlatformSimulationError
+from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError, PlatformSimulationError
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
 from alpha_research.integrations.brain.runtime.collector import SimulationCollector
@@ -101,6 +101,16 @@ class SimulationFailureDiagnosticsTests(unittest.TestCase):
         self.assertEqual(failure["children"][0]["read_error"], "NETWORK_READ_UNAVAILABLE")
         self.assertEqual(failure["children"][1]["response"]["status"], "RUNNING")
 
+    def test_child_failure_collects_siblings_when_parent_has_completed(self):
+        self.responses["/simulations/P"]["status"] = "COMPLETE"
+        self.responses["/simulations/C2"] = {"id": "C2", "status": "CANCELLED"}
+        receipt = self.collect()
+        self.assertEqual(receipt["status"], "UNRESOLVED")
+        failure = self.failure()
+        self.assertEqual(failure["failed_location"], "/simulations/C1")
+        self.assertEqual(failure["parent_response"], self.responses["/simulations/P"])
+        self.assertEqual([row["response"]["status"] for row in failure["children"]], ["ERROR", "CANCELLED"])
+
     def test_interrupted_child_diagnostic_publish_preserves_prior_referenced_evidence(self):
         writes = 0
         def save(path, value):
@@ -188,7 +198,7 @@ class SimulationFailureResumeTests(unittest.TestCase):
         fixtures.TestIndependentRuntime.setUp(self)
         self._admit()
 
-    def test_terminal_failure_resume_reads_original_without_post_or_slot_release(self):
+    def test_terminal_failure_resume_releases_capacity_without_success_or_repost(self):
         original = self.client.request
         def request(method, path, **kwargs):
             if method == "GET" and path == "/simulations/S1":
@@ -204,11 +214,17 @@ class SimulationFailureResumeTests(unittest.TestCase):
         self.assertEqual(receipt["error_code"], "SIMULATION_RESOURCE_LIMIT")
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
         self.assertEqual(len(list(self.runtime.account.ledger.pending(
-            self.runtime.account.identity.namespace()))), 1)
+            self.runtime.account.identity.namespace()))), 0)
         paths = self.runtime.services.workspace.batch_paths(self.runner["batch_id"], "production")
         self.assertEqual(read_json(paths["progress"])["status"], "SUBMITTED")
         self.assertEqual(len(list(paths["output"].parent.glob("*.failure.*.json"))), 2)
         self.assertFalse(paths["output"].exists())
+        marker = read_json(paths["post_started"])
+        with self.assertRaisesRegex(PlatformError, "pending recovery"):
+            self.runtime.services.submission.history.assert_no_pending(
+                set(marker["submission_keys"]), self.runtime.account.identity.namespace())
+        self.assertEqual(self.runtime.services.submission.history.assert_no_pending(
+            {"b" * 64}, self.runtime.account.identity.namespace()), 0)
 
 
 if __name__ == "__main__":

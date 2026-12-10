@@ -6,6 +6,7 @@ from alpha_research.state.task_workspace import platform_roots
 from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.evidence import read_platform_json
+from alpha_research.integrations.brain.runtime.terminal_capacity import terminal_failure_settled
 
 
 class SubmissionLedger:
@@ -17,6 +18,12 @@ class SubmissionLedger:
         return self.workspaces.platform_owner(path, marker)
 
     def pending(self, account):
+        for path, marker, settled in self.submissions(account):
+            if not settled:
+                yield path, marker
+
+    def submissions(self, account):
+        """Keep failed submissions for replay protection after freeing capacity."""
         for marker_path in (
             marker
             for root in platform_roots(self.shared_state)
@@ -39,4 +46,4 @@ class SubmissionLedger:
                 and marker.get("request_sha256")
             ):
                 continue
-            yield marker_path, marker
+            yield marker_path, marker, terminal_failure_settled(marker_path, marker, progress)

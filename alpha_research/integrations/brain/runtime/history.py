@@ -47,8 +47,8 @@ class SimulationHistory:
     def assert_no_pending(self, submission_keys, account):
         """Check durable POST markers under the submission gate before starting new work."""
         pending = 0
-        for marker_path, marker in self.ledger.pending(account):
-            pending += 1
+        for marker_path, marker, settled in self.ledger.submissions(account):
+            pending += not settled
             request_digest = marker.get("request_sha256")
             keys = marker.get("submission_keys")
             if (

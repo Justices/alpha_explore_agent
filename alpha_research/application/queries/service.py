@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report
+from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.state.capacity import effective_capacity
 from alpha_research.application.queries.progress import recent_progress
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
@@ -189,6 +190,9 @@ class QueryService:
         return json.loads(
             path.with_name(f"{campaign_id}_summary.json").read_text(encoding="utf-8")
         )
+
+    def evaluation_history(self, **params):
+        return evaluation_history(self.root, self.tasks, **params)
 
     def workspace_report(self, config=None):
         report = self.research(config=config)

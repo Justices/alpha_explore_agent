@@ -1,4 +1,4 @@
-"""Preserve terminal platform diagnostics without settling submission occupancy."""
+"""Preserve platform diagnostics for research recovery and capacity reconciliation."""
 
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -7,7 +7,8 @@ from alpha_research.integrations.brain.common import (
     PlatformError, PlatformNetworkError, PlatformSimulationError,
     SIMULATION_TERMINAL_FAILURES,
 )
-from alpha_research.integrations.brain.runtime.evidence import simulation_path
+from alpha_research.integrations.brain.runtime.evidence import simulation_path, read_platform_json
+from alpha_research.integrations.brain.runtime.terminal_capacity import terminal_failure_evidence
 from alpha_research.state.store import atomic_write_json, file_sha256
 
 
@@ -25,24 +26,53 @@ def save_simulation_failure(collector, request, paths, progress, failure):
     output = paths["output"]
     code = failure.code
 
+    def remember_terminal():
+        marker = paths.get("post_started")
+        if marker is not None:
+            try:
+                proof = terminal_failure_evidence(marker, read_platform_json(marker), progress)
+                if proof is not None:
+                    progress["terminal_failure"] = proof
+            except PlatformError:
+                pass  # Missing evidence must retain occupancy.
+
+    # Preserve an already verified historical observation before replacing
+    # last_failure with an incomplete observation from another recovery read.
+    remember_terminal()
+
     def persist():
         # Publish a new immutable observation before moving the progress pointer.
         # Interrupted pointer writes must leave its previous digest valid.
         target = output.with_name(f"{output.stem}.failure.{uuid4().hex}.json")
         evidence["error_code"] = code
         atomic_write_json(target, evidence)
-        # A failure is diagnostic evidence, never a COMPLETE receipt or proof
-        # that every child has stopped. Keep the original submission and slot.
+        # A failure is diagnostic evidence, never a COMPLETE receipt. The
+        # ledger frees capacity only after every original child is terminal.
         progress["last_failure"] = {
             "operation": "READ_SIMULATION", "error_code": code,
             "evidence_ref": str(target), "evidence_sha256": file_sha256(target),
         }
+        remember_terminal()
         atomic_write_json(paths["progress"], progress)
 
     persist()  # Preserve the parent even if a subsequent child read is interrupted.
-    children = failure.response.get("children")
-    if (failure.location == simulation_path(progress["resume_url"])
-            and isinstance(children, list)
+    parent_location = simulation_path(progress["resume_url"])
+    parent = failure.response
+    if simulation_path(failure.location) != parent_location:
+        try:
+            parent = collector.transport.json(collector._readback_request(parent_location))
+            if not isinstance(parent, dict):
+                raise PlatformError("unreadable simulation parent diagnostic")
+            evidence["parent_response"] = parent
+        except PlatformNetworkError as exc:
+            evidence["parent_read_error"] = exc.recovery_code
+            parent = {}
+        except PlatformError:
+            evidence["parent_read_error"] = "SIMULATION_DIAGNOSTIC_UNAVAILABLE"
+            parent = {}
+        persist()
+    children = parent.get("children")
+    if (isinstance(children, list)
             and 1 < len(children) <= 8
             and len(children) == len(request["variants"])):
         for child in children:

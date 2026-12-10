@@ -9,6 +9,7 @@
 #research-tasks>summary:hover{background:#172335}
 #research-tasks>summary:focus-visible{outline:2px solid var(--teal);outline-offset:-3px;border-radius:7px}
 #research-tasks-content{padding:0 12px 12px}
+.evaluation-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 17px;border-top:1px solid var(--line);scroll-margin-bottom:50vh}.evaluation-controls label{display:flex;align-items:center;gap:7px;color:var(--muted)}.evaluation-controls input{width:76px}.evaluation-controls .page-count{color:var(--muted)}.audit-view{padding-bottom:50vh}button:disabled{cursor:default;opacity:.45}button:disabled:hover{border-color:var(--line)}
 </style></head>
 <body><aside class="sidebar"><div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div><div class="navlabel">研究空间</div><nav aria-label="工作台导航"><button data-view="board" class="active"><span>▦</span> 研究总览</button><button data-view="cases"><span>◈</span> 研究任务</button><button data-view="compare"><span>▥</span> 指标对比</button><button data-view="audit"><span>◎</span> 审核与优选</button></nav><div class="sidebarfoot"><span class="dot"></span> 证据记录模式<small>WorldQuant BRAIN · Research</small></div></aside>
 <div class="main"><header><div>研究空间 <span class="sep">/</span> <strong id="crumb">研究总览</strong></div><div class="header-actions"><span id="credential-status" role="status"></span><span id="launch-status" role="status"></span><button id="import" class="quiet">导入</button><button id="export" class="quiet">导出</button><button id="new-case">＋ 新建研究记录</button><button id="brain-credentials" hidden>BRAIN 凭证</button><button class="primary" id="launch-campaign" hidden>启动 Regular</button><button id="launch-super" hidden>启动 Super</button><button id="launch-optimization" hidden>启动 Alpha 优化</button></div></header>
@@ -245,6 +246,7 @@ async function refreshAgent(){
  }finally{
    agentLoading=false;
    render();
+   if(view==="audit"&&!agentError)refreshEvaluationLists(true);
  }
 }
 const empty = () => ({version:1,cases:[],alphas:[]});
@@ -724,6 +726,108 @@ function compare(){
 function evidenceOrigin(row){
  return row.evidence_origin==="OFFLINE_DOMAIN_MOCK"?"离线模拟 · 非真实证据":row.evidence_origin||"来源未标注";
 }
+const evaluationSorts={
+ candidate:{updated_at:"更新时间",alpha_id:"Alpha ID",workflow:"流程",status:"Candidate 状态",ra_fail_count:"RA fail count",sharpe:"Sharpe",fitness:"Fitness",turnover:"Turnover",drawdown:"Drawdown",prod:"PC",self:"SC",pairwise:"最大组内相关性"},
+ preferred:{updated_at:"更新时间",alpha_id:"Alpha ID",workflow:"流程",status:"Preferred 状态",sharpe:"Sharpe",fitness:"Fitness",turnover:"Turnover",weight:"Weight"}
+};
+const evaluationLists=Object.fromEntries(Object.keys(evaluationSorts).map(kind=>[kind,{
+ page:1,pageSize:20,sort:"updated_at",direction:"desc",result:null,loading:false,error:null,request:0
+}]));
+async function refreshEvaluationList(kind){
+ const state=evaluationLists[kind];
+ if(!localAgent||!state)return;
+ const request=++state.request;
+ const params={kind,page:state.page,page_size:state.pageSize,sort:state.sort,direction:state.direction};
+ const previous=state.result;
+ const unchanged=previous&&previous.page===params.page&&previous.page_size===params.page_size&&
+   previous.sort===params.sort&&previous.direction===params.direction;
+ state.loading=true;state.error=null;if(!unchanged)state.result=null;
+ if(view==="audit")render();
+ try{
+  const response=await fetch("/api/evaluations?"+new URLSearchParams(params),{cache:"no-store"});
+  if(!response.ok)throw Error("审核记录暂不可读取，请重试。");
+  const result=await readWorkbenchJson(response);
+  if(!result||result.kind!==kind||!Array.isArray(result.rows)||
+     !Number.isInteger(result.total)||result.total<0||!Number.isInteger(result.page)||
+     result.page<1||!Number.isInteger(result.total_pages)||result.page>result.total_pages||
+     result.page_size!==params.page_size||result.sort!==params.sort||result.direction!==params.direction)
+    throw Error("审核记录返回格式无效，请重试。");
+  if(request!==state.request)return;
+  state.result=result;state.page=result.page;
+ }catch(error){
+  if(request===state.request){state.error=error.message;state.result=null;}
+ }finally{
+  if(request===state.request){state.loading=false;if(view==="audit")render();}
+ }
+}
+function refreshEvaluationLists(background=false){
+ return Promise.all(Object.keys(evaluationLists).filter(kind=>!background||!evaluationLists[kind].loading).map(refreshEvaluationList));
+}
+function evaluationAction(action,kind){
+ const state=evaluationLists[kind];
+ if(!state)return;
+ if(action==="evaluation-refresh"){refreshEvaluationList(kind);return;}
+ if(action==="evaluation-direction"){
+  state.direction=state.direction==="desc"?"asc":"desc";state.page=1;
+ }else{
+  if(state.loading||!state.result)return;
+  const pages=state.result.total_pages;
+  const target={"evaluation-first":1,"evaluation-prev":state.page-1,
+   "evaluation-next":state.page+1,"evaluation-last":pages}[action];
+  if(target==null)return;
+  const next=Math.max(1,Math.min(pages,target));
+  if(next===state.page)return;
+  state.page=next;
+ }
+ refreshEvaluationList(kind);
+}
+function changeEvaluationList(kind,field,value){
+ const state=evaluationLists[kind];
+ if(!state)return;
+ if(field==="sort"){
+  if(!Object.hasOwn(evaluationSorts[kind],value))return;
+  state.sort=value;state.page=1;
+ }else if(field==="pageSize"){
+  if(![10,20,50,100].includes(Number(value)))return;
+  state.pageSize=Number(value);state.page=1;
+ }else if(field==="page"){
+  if(state.loading||!state.result)return;
+  const parsed=Number(value);
+  if(!Number.isInteger(parsed)||parsed<1){render();return;}
+  const next=Math.min(state.result.total_pages,parsed);
+  if(next===state.page){render();return;}
+  state.page=next;
+ }else return;
+ refreshEvaluationList(kind);
+}
+function evaluationTime(row){
+ const raw=row.updated_at||row.created_at;
+ if(!raw)return "—";
+ const stamp=new Date(raw);
+ return Number.isNaN(stamp.getTime())?esc(raw):esc(stamp.toLocaleString("zh-CN",{hour12:false}));
+}
+function evaluationPanel(kind,headers,rows,emptyTitle,emptyDescription){
+ const state=evaluationLists[kind],result=state.result;
+ const title=kind==="candidate"?"Agent Candidate 审核历史 · 只读":"Agent Preferred 复核历史 · 只读";
+ if(!localAgent)return panel(title,blank(emptyTitle,"连接本地工作台服务后可读取 Agent 审核记录。"));
+ const name=kind==="candidate"?"Candidate 审核":"Preferred 优选";
+ const controls='<div class="evaluation-controls"><label>排序 <select aria-label="'+name+'排序" data-evaluation-sort="'+kind+'">'+opts(evaluationSorts[kind],state.sort)+'</select></label>'+
+  button(state.direction==="desc"?"降序 ↓":"升序 ↑","evaluation-direction",kind)+
+  '<label>每页 <select aria-label="'+name+'每页条数" data-evaluation-size="'+kind+'">'+opts({10:"10 条",20:"20 条",50:"50 条",100:"100 条"},state.pageSize)+'</select></label><span class="muted">'+(state.loading?"正在刷新…":"缺失值置后")+'</span></div>';
+ const content=state.loading&&!result?blank("正在加载审核记录…","请稍候。"):
+  state.error?blank("审核记录暂不可读取",state.error):
+  rows.length?table(headers,rows):blank(emptyTitle,emptyDescription);
+ let pager="";
+ if(result){
+  const total=result.total,pages=result.total_pages,start=total?(state.page-1)*state.pageSize+1:0,end=Math.min(total,state.page*state.pageSize);
+  const pageButton=(label,action,disabled)=>'<button type="button" data-act="'+action+'" data-id="'+kind+'"'+(disabled||state.loading?' disabled':"")+' aria-label="'+name+label+'">'+label+'</button>';
+  pager='<div class="evaluation-controls" aria-label="'+name+'分页"><span class="page-count" role="status">共 '+total+' 条 · '+start+'–'+end+' 条</span>'+
+   pageButton("首页","evaluation-first",state.page<=1)+pageButton("上一页","evaluation-prev",state.page<=1)+
+   '<label>第 <input aria-label="'+name+'页码" data-evaluation-page="'+kind+'" type="number" min="1" max="'+pages+'" step="1" value="'+state.page+'"'+(state.loading?' disabled':"")+'> / '+pages+' 页</label>'+
+   pageButton("下一页","evaluation-next",state.page>=pages)+pageButton("末页","evaluation-last",state.page>=pages)+'</div>';
+ }
+ return panel(title,controls+content+pager,button("刷新","evaluation-refresh",kind));
+}
 function audit(){
  const policy=qualificationPolicy(),gate=policy.candidate,preferred=policy.preferred;
  const policySummary='<div class="details"><div><h3>'+esc(policy.available?"Agent 当前生效策略":"本地参考策略（不可用于资格判定）")+' · '+esc(policy.version||"preferred-v1")+'</h3><div class="detail">'+
@@ -734,7 +838,7 @@ function audit(){
   '\nSHA-256：'+esc(policy.policy_sha256)+'</div></div></div>';
  const steps='<div class="steps"><span>01 · 终态 RA / fail count = 0</span><span>02 · 本地自相关预检</span><span>03 · 平台 PC / SC + 组内相关性</span><span>04 · Candidate 审计</span><span>05 · Preferred 复核</span></div>';
  const rows=data.alphas.map(a=>[button(a.name,"alpha",a.id,"quiet"),num(a.raCount),num(a.metrics.local),num(a.metrics.prod)+" / "+num(a.metrics.self),num(a.metrics.pairwise),badge(a),esc(review(a,findCase(a.caseId))[1]),button("录入审计","edit-alpha",a.id)]);
- const evaluations=(agentStatus?.candidate_evaluations||[]).map(row=>{
+ const evaluations=(evaluationLists.candidate.result?.rows||[]).map(row=>{
    const metrics=row.metrics||{},corr=row.correlations||{};
    const pairwise=corr.pairwise&&typeof corr.pairwise==="object"
      ?Object.values(corr.pairwise).filter(value=>typeof value==="number"&&Number.isFinite(value))
@@ -750,8 +854,8 @@ function audit(){
      ...Object.values(row.evidence_refs||{}).filter(value=>typeof value==="string")
    ].filter(Boolean).join("\n");
    return [
-     esc(row.alpha_id||"—"),esc(row.workflow||"—"),esc(evidenceOrigin(row)),esc(ra),esc(row.candidate_status||row.status||"—"),
-     esc(metrics.sharpe??"—"),esc(metrics.turnover??"—"),esc(metrics.drawdown??"—"),
+     esc(row.alpha_id||"—"),evaluationTime(row),esc(row.workflow||"—"),esc(evidenceOrigin(row)),esc(ra),esc(row.candidate_status||row.status||"—"),
+     esc(metrics.sharpe??"—"),esc(metrics.fitness??"—"),esc(metrics.turnover??"—"),esc(metrics.drawdown??"—"),
      esc(corr.prod??"—")+" / "+esc(corr.self??"—"),
      esc(maxPairwise??"—"),
      esc(row.policy_sha256?row.policy_sha256.slice(0,12):"未绑定"),esc((row.failures||[]).join(", ")||"—"),
@@ -759,7 +863,7 @@ function audit(){
      '<details><summary>证据引用</summary><pre class="detail" style="white-space:pre-wrap">'+esc(evidence||"无引用")+'</pre></details>'
    ];
  });
- const preferredEvaluations=(agentStatus?.preferred_evaluations||[]).map(row=>{
+ const preferredEvaluations=(evaluationLists.preferred.result?.rows||[]).map(row=>{
    const metrics=row.metrics||{},thresholds=row.thresholds||{};
    const evidence=[
      row.policy_sha256?"policy_sha256: "+row.policy_sha256:"",
@@ -770,7 +874,7 @@ function audit(){
      ...Object.values(row.evidence_refs||{}).filter(value=>typeof value==="string")
    ].filter(Boolean).join("\n");
    return [
-     esc(row.alpha_id||"—"),esc(row.workflow||"—"),esc(evidenceOrigin(row)),esc(row.preferred_status||row.status||"—"),
+     esc(row.alpha_id||"—"),evaluationTime(row),esc(row.workflow||"—"),esc(evidenceOrigin(row)),esc(row.preferred_status||row.status||"—"),
      esc(row.evidence_origin==="OFFLINE_DOMAIN_MOCK"?"仅模拟结论":row.policy_current===false?"策略过期":row.policy_current!==true?"策略未核验":row.qualified===true?"符合":row.qualified===false?"不符合":"未判定"),
      esc(metrics.sharpe??"—")+" / "+esc(thresholds.sharpe_min??"—"),
      esc(metrics.fitness??"—")+" / "+esc(thresholds.fitness_min??"—"),
@@ -782,27 +886,19 @@ function audit(){
      '<details><summary>证据引用</summary><pre class="detail" style="white-space:pre-wrap">'+esc(evidence||"无引用")+'</pre></details>'
    ];
  });
- const auditRefresh=localAgent?button("刷新 Agent 审核记录","agent-refresh"):"";
- const liveAudit=evaluations.length
-   ?panel("Agent Candidate 审核历史 · 只读",table(
-      ["Alpha","流程","证据来源","RA fail count","历史 Candidate 状态","Sharpe","Turnover","Drawdown","PC / SC","最大组内相关性","策略 SHA","失败项","待补证据","引用"],
-      evaluations),auditRefresh)
-   :panel("Agent Candidate 审核历史 · 只读",blank(
-      "当前没有 Agent Candidate 审核记录",
-      localAgent?"刷新 Agent 状态后，这里会显示实际 RA、相关性及 Candidate 证据。":"连接本地工作台服务后可读取 Agent 审核记录。"),auditRefresh);
- const livePreferred=preferredEvaluations.length
-   ?panel("Agent Preferred 复核历史 · 只读",table(
-      ["Alpha","流程","证据来源","历史 Preferred 状态","资格结论","Sharpe / 阈值","Fitness / 阈值","Turnover / 区间","Weight / 阈值","策略版本","策略 SHA","失败项","待补证据","引用"],
-      preferredEvaluations),auditRefresh)
-   :panel("Agent Preferred 复核历史 · 只读",blank(
-      "当前没有 Preferred 复核记录",
-      "只有完成 Candidate 审核后才会出现 Preferred 复核记录；未通过和待补证据的记录同样保留。"),auditRefresh);
+ const liveAudit=evaluationPanel("candidate",
+   ["Alpha","更新时间","流程","证据来源","RA fail count","历史 Candidate 状态","Sharpe","Fitness","Turnover","Drawdown","PC / SC","最大组内相关性","策略 SHA","失败项","待补证据","引用"],evaluations,
+   "当前没有 Agent Candidate 审核记录","这里显示实际 RA、相关性及 Candidate 证据，包含未通过与待补记录。");
+ const livePreferred=evaluationPanel("preferred",
+   ["Alpha","更新时间","流程","证据来源","历史 Preferred 状态","资格结论","Sharpe / 阈值","Fitness / 阈值","Turnover / 区间","Weight / 阈值","策略版本","策略 SHA","失败项","待补证据","引用"],preferredEvaluations,
+   "当前没有 Preferred 复核记录","只有完成 Candidate 审核后才会出现 Preferred 复核记录；未通过和待补证据的记录同样保留。");
  return panel("共享审核队列",policySummary+steps+(rows.length
    ?table(["手工 Alpha","RA fail count","本地 SC","PC / SC","组内相关性","结论","下一步","操作"],rows)
    :blank("等待手工 Alpha 审计记录","Agent 实际审核结果在下方只读展示；缺失或未终结的证据保持待补。")))+liveAudit+livePreferred;
 }
 function render(){
  const [crumb,title,desc]=pages[view];
+ $("#content").classList.toggle("audit-view",view==="audit");
  $("#crumb").textContent=crumb;$("#heading").textContent=title;$("#description").textContent=desc;
  document.querySelectorAll("nav button").forEach(b=>{b.classList.toggle("active",b.dataset.view===view);if(b.dataset.view===view)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
  $("#content").innerHTML={board,cases,compare,audit}[view]()+ (view==="board"?agentPanel():"");
@@ -1537,9 +1633,10 @@ function addComparison(id){if(!id||!data.alphas.some(a=>a.id===id))return;if(sel
 function addAgentComparison(id){if(!id||!agentAlphaRows().some(a=>a.id===id))return;if(selected.size+agentSelected.size>=4&&!agentSelected.has(id)){notify("最多对比四条 Alpha");return;}agentSelected.add(id);}
 document.addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b)return;
- if(b.dataset.view){view=b.dataset.view;render();return;}
+ if(b.dataset.view){view=b.dataset.view;render();if(view==="audit")refreshEvaluationLists();return;}
  const {act,id,workflow,task}=b.dataset;
  if(!act)return;
+ if(act.startsWith("evaluation-")){evaluationAction(act,id);return;}
  const a=data.alphas.find(x=>x.id===id),c=findCase(id);
  switch(act){
  case "agent-refresh":refreshAgent();return;
@@ -1567,6 +1664,9 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("change",e=>{
  const t=e.target;
+ if(t.dataset.evaluationSort){changeEvaluationList(t.dataset.evaluationSort,"sort",t.value);return;}
+ if(t.dataset.evaluationSize){changeEvaluationList(t.dataset.evaluationSize,"pageSize",t.value);return;}
+ if(t.dataset.evaluationPage){changeEvaluationList(t.dataset.evaluationPage,"page",t.value);return;}
  if(t.dataset.filter){filters[t.dataset.filter]=t.value;render();}
  if(t.dataset.agentFilter){agentFilters[t.dataset.agentFilter]=t.value;render();}
  if(t.dataset.agentCompare){if(t.checked)addAgentComparison(t.dataset.agentCompare);else agentSelected.delete(t.dataset.agentCompare);t.checked=agentSelected.has(t.dataset.agentCompare);}

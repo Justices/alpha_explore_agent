@@ -234,6 +234,27 @@ def handler_for(
                 )
                 return
             url = urlsplit(self.path)
+            if url.path == "/api/evaluations":
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    allowed = {"kind", "page", "page_size", "sort", "direction"}
+                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("审核查询参数无效")
+                    params = {key: values[0] for key, values in query.items()}
+                    if "kind" not in params:
+                        raise ValueError("缺少审核列表类型")
+                    for key in ("page", "page_size"):
+                        if key in params:
+                            params[key] = int(params[key])
+                    with workspace.read_queries() as queries:
+                        report = queries.evaluation_history(**params)
+                except ValueError:
+                    self.respond_json(400, {"error": "审核查询参数无效"})
+                except (OSError, TypeError, KeyError):
+                    self.respond_json(503, {"error": "审核记录暂不可读取"})
+                else:
+                    self.respond_json(200, report)
+                return
             if url.path in {
                 "/api/catalog/settings",
                 "/api/catalog/datasets",
