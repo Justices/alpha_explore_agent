@@ -1,4 +1,5 @@
-"""Scope admission defers research catalogs; explicit maintenance stays guarded."""
+"""Scope admission and versioned maintenance work during parallel research."""
+import hashlib
 import json
 import tempfile
 import unittest
@@ -12,7 +13,6 @@ from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
-from alpha_research.state.capacity import SlotAdmissionError
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from tests.test_independent_runtime import FakeClient, Response, settings_schema
 from workbench.platform.catalog import PlatformCatalog
@@ -38,6 +38,14 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
     def snapshot_path(self, command, params):
         query = CatalogQuery.create(command, params, self.client.base_url)
         return self.account.snapshots.path_for(query.relative)
+
+    def pending_marker(self):
+        path = self.account.state_root / "platform/cases/pending/sessions/run/batches/attempt.post_started.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"account_namespace": self.account.identity.namespace(),
+                                    "request_sha256": "a" * 64}), encoding="utf-8")
+        self.assertEqual(self.account.capacity_snapshot()["pending"], 1)
+        return path
 
     def test_launch_reuses_scope_cache_without_preparing_research_dependencies(self):
         self.catalog.datasets(**self.scope, refresh=True)
@@ -115,34 +123,32 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [])
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
-    def test_pending_post_allows_only_missing_field_preparation(self):
+    def test_pending_post_does_not_prevent_reusing_or_preparing_fields(self):
         self.catalog.datasets(**self.scope, refresh=True)
         self.maintenance.pull("get_dataset_details", {"dataset_id": "analyst69"})
         detail = self.snapshot_path("get_dataset_details", {"dataset_id": "analyst69"})
         original = detail.read_bytes()
-        marker = self.root / "unknown-progress.json"
-        marker.write_text('{"status":"SUBMITTING","resume_url":null}', encoding="utf-8")
+        marker = self.pending_marker()
         marker_bytes = marker.read_bytes()
-        self.maintenance.occupancy = lambda: {"pending": 1}
         self.client.calls.clear()
         result = self.catalog.pull_fields(**self.scope, dataset_ids=["analyst69"])
         self.assertEqual(result["items"][0]["field_count"], 1)
         self.assertEqual(detail.read_bytes(), original)
         self.assertEqual(marker.read_bytes(), marker_bytes)
         self.assertEqual([(c[0], c[1]) for c in self.client.calls], [("GET", "/data-fields")])
-        self.assertEqual(self.maintenance.occupancy()["pending"], 1)
+        self.assertEqual(self.account.capacity_snapshot()["pending"], 1)
 
     def test_prepare_reuses_valid_snapshot_without_changing_bytes(self):
         self.maintenance.pull("get_datafields", self.fields)
         path = self.snapshot_path("get_datafields", self.fields)
         original = path.read_bytes()
-        self.maintenance.occupancy = lambda: {"pending": 1}
+        self.pending_marker()
         self.client.calls.clear()
         self.assertEqual(len(self.maintenance.prepare("get_datafields", self.fields)), 1)
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(self.client.calls, [])
 
-    def test_pending_post_blocks_stale_corrupt_or_wrong_account_overwrite(self):
+    def test_refresh_archives_invalid_prior_bytes_without_releasing_pending_post(self):
         self.maintenance.pull("get_datafields", self.fields)
         path = self.snapshot_path("get_datafields", self.fields)
         good = json.loads(path.read_text(encoding="utf-8"))
@@ -150,28 +156,32 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
         stale["metadata"]["fetched_at"] = "2000-01-01T00:00:00+00:00"
         other = deepcopy(good)
         other["metadata"]["account_namespace"] = "other-account"
-        self.maintenance.occupancy = lambda: {"pending": 1}
+        marker = self.pending_marker()
+        marker_bytes = marker.read_bytes()
         for payload in ("{broken", json.dumps(stale), json.dumps(other)):
             with self.subTest(payload=payload[:20]):
                 path.write_text(payload, encoding="utf-8")
                 self.client.calls.clear()
-                with self.assertRaisesRegex(PlatformError, "unresolved"):
-                    self.maintenance.prepare("get_datafields", self.fields)
-                self.assertEqual(path.read_text(encoding="utf-8"), payload)
-                self.assertEqual(self.client.calls, [])
+                prior_bytes = path.read_bytes()
+                digest = hashlib.sha256(prior_bytes).hexdigest()
+                self.assertEqual(len(self.maintenance.prepare("get_datafields", self.fields)), 1)
+                self.assertEqual(self.account.snapshots.version_path(digest).read_bytes(), prior_bytes)
+                self.assertTrue(json.loads(path.read_text(encoding="utf-8"))["metadata"]["complete"])
+                self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/data-fields")])
+                self.assertEqual(marker.read_bytes(), marker_bytes)
+                self.assertEqual(self.account.capacity_snapshot()["pending"], 1)
 
-    def test_refresh_remains_blocked_even_for_missing_path(self):
-        self.maintenance.occupancy = lambda: {"pending": 1}
-        with self.assertRaisesRegex(PlatformError, "unresolved"):
-            self.maintenance.pull("get_datafields", self.fields)
-        self.assertEqual(self.client.calls, [])
-        self.assertFalse(self.snapshot_path("get_datafields", self.fields).exists())
+    def test_explicit_refresh_can_fill_missing_path_with_pending_post(self):
+        self.pending_marker()
+        self.assertEqual(len(self.maintenance.pull("get_datafields", self.fields)), 1)
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/data-fields")])
+        self.assertTrue(self.snapshot_path("get_datafields", self.fields).exists())
+        self.assertEqual(self.account.capacity_snapshot()["pending"], 1)
 
-    def test_active_reservation_blocks_additive_preparation(self):
+    def test_active_reservation_allows_additive_preparation(self):
         self.account.allocator.acquire("active-task", 1, timeout=0)
-        with self.assertRaises(SlotAdmissionError):
-            self.maintenance.prepare("get_datafields", self.fields)
-        self.assertEqual(self.client.calls, [])
+        self.assertEqual(len(self.maintenance.prepare("get_datafields", self.fields)), 1)
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/data-fields")])
         self.assertEqual(self.account.allocator.snapshot()["reserved"], 1)
 
     def test_launch_leaves_expired_fields_for_execution_time_preparation(self):
@@ -198,7 +208,7 @@ class CatalogLaunchReadinessTests(unittest.TestCase):
         self.assertEqual([c[0] for c in self.client.calls], ["GET"])
 
     def test_missing_operators_can_be_prepared_with_pending_post(self):
-        self.maintenance.occupancy = lambda: {"pending": 1}
+        self.pending_marker()
         self.assertGreater(self.catalog.pull_operators()["operator_count"], 0)
         self.assertEqual([(c[0], c[1]) for c in self.client.calls], [("GET", "/operators")])
 

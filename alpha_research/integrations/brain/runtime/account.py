@@ -59,14 +59,14 @@ class BrainAccountRuntime:
             workspace=CaseWorkspace(self.state_root, self.snapshot_root, None),
         )
         self.allocator = SlotAllocator(8)
+        self.closing = Event()
         self.catalog_maintenance = CatalogMaintenanceService(
             transport=self.transport, snapshots=self.snapshots,
-            allocator=self.allocator, occupancy=self.capacity_snapshot)
+            closing=self.closing)
         self.executor = ThreadPoolExecutor(
             max_workers=8, thread_name_prefix="brain-account"
         )
         self.poll_timeout = poll_timeout
-        self.closing = Event()
         self._lock = RLock()
         self._close_lock = Lock()
         self._sessions = {}

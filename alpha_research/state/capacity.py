@@ -1,6 +1,5 @@
 """FIFO research slot reservations; remote capacity is governed by POST evidence."""
 
-from contextlib import contextmanager
 from collections import deque
 from threading import Condition
 from time import monotonic
@@ -66,14 +65,6 @@ class SlotAllocator:
                     {"task_id": task, "slots": slots} for task, slots in self._waiting
                 ],
             }
-
-    @contextmanager
-    def maintenance_lease(self):
-        """Exclude admission for the entire canonical catalog publication."""
-        with self._condition:
-            if self._closed or self._active:
-                raise SlotAdmissionError("active research blocks catalog refresh")
-            yield
 
     def close(self):
         with self._condition:

@@ -21,7 +21,7 @@ from alpha_research.state.store import StopSignals, file_sha256
 from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 from alpha_research.integrations.brain.service import RuntimeTransportServer
 from alpha_research.progress import progress_destination
-from tests.test_independent_runtime import FakeClient
+from tests.test_independent_runtime import FakeClient, Response
 from workbench.platform.catalog import PlatformCatalog
 
 
@@ -127,8 +127,8 @@ class CatalogOnDemandTests(unittest.TestCase):
         before = reference.read_bytes()
         updated = deepcopy(original["fields"])
         updated[0]["description"] = "new platform description"
-        with self.account.snapshots.lease():
-            self.account.snapshots.save(self.query, updated)
+        with patch.object(self.client, "request", return_value=Response({"count": 1, "results": updated})):
+            self.account.catalog_maintenance.pull("get_datafields", self.fields)
         self.assertEqual(self.read(task), original["fields"])
         self.assertEqual(reference.read_bytes(), before)
 
@@ -152,10 +152,10 @@ class CatalogOnDemandTests(unittest.TestCase):
 
         def update():
             writing.set()
-            with self.account.snapshots.lease():
-                changed = deepcopy(original["fields"])
-                changed[0]["description"] = "updated"
-                self.account.snapshots.save(self.query, changed)
+            changed = deepcopy(original["fields"])
+            changed[0]["description"] = "updated"
+            with patch.object(self.client, "request", return_value=Response({"count": 1, "results": changed})):
+                self.account.catalog_maintenance.pull("get_datafields", self.fields)
             written.set()
 
         admission = task.case(CaseBinding("case_1", "run_1")).submission.admission

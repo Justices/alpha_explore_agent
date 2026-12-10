@@ -7,7 +7,6 @@ from threading import RLock
 from alpha_research.state.store import atomic_write_json
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
-from alpha_research.state.capacity import SlotAdmissionError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.workflows.regular.scope import dataset_category, category_matches
 
@@ -23,8 +22,8 @@ def _digest(value):
 class PlatformCatalog:
     """Account-scoped, durable read-through cache, independent of case receipts.
 
-    The workbench may reuse a valid research snapshot, but never rewrites it:
-    an active research case can depend on its exact checksum.
+    The workbench may refresh the latest shared catalog. Active research keeps
+    its pinned version; prior bytes survive publication for legacy references.
     """
     def __init__(self, service):
         self.service = service
@@ -183,14 +182,7 @@ class PlatformCatalog:
         try:
             return self.service.catalog_maintenance.prepare(command, params)
         except (OSError, RuntimeError, ValueError) as exc:
-            if isinstance(exc, SlotAdmissionError):
-                reason = "存在运行中研究，目录暂不能更新"
-            elif isinstance(exc, PlatformError) and str(exc) == (
-                "unresolved platform occupancy blocks catalog replacement"
-            ):
-                reason = "存在未决平台回执，已有无效快照暂不能替换"
-            else:
-                reason = classify_catalog_failure(exc)
+            reason = classify_catalog_failure(exc)
             raise ValueError(f"自动准备{label}失败（{reason}），请稍后重试") from exc
 
     def datasets(self, region, delay=1, universe=None, category=None, refresh=False):

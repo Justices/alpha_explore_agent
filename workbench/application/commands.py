@@ -22,7 +22,7 @@ class WorkbenchCommands:
             return self.start(path, request, credentials)
         application = self.workspace.open(credentials)
         if path == "/api/catalog/pull":
-            return self.pull_catalog(application, request)
+            return self.pull_catalog(request)
         if path == "/api/tasks":
             action = request.get("action")
             if action == "resume-queue" and set(request) == {"action"}:
@@ -75,7 +75,7 @@ class WorkbenchCommands:
         )
         return 202, row
 
-    def pull_catalog(self, application, request):
+    def pull_catalog(self, request):
         kind = request.get("kind")
         expected = (
             {"kind"} if kind == "operators" else {"kind", "region", "delay", "universe"}
@@ -84,24 +84,23 @@ class WorkbenchCommands:
             expected.add("dataset_ids")
         if kind not in {"datasets", "fields", "operators"} or set(request) != expected:
             raise ValueError("目录拉取参数无效")
-        with application.supervisor.lock:
-            if self.workspace.account.allocator.snapshot()["reserved"]:
-                return 409, {"error": "存在运行中研究，暂不能刷新研究快照"}
-            catalog = self.workspace.catalog
-            if kind == "operators":
-                result = catalog.pull_operators()
-            elif kind == "fields":
-                result = catalog.pull_fields(
-                    request["region"],
-                    request["delay"],
-                    request["universe"],
-                    request["dataset_ids"],
-                )
-            else:
-                result = catalog.datasets(
-                    request["region"],
-                    request["delay"],
-                    request["universe"],
-                    refresh=True,
-                )
+        # Catalog publication has its own lease and immutable history. Network
+        # reads must not hold the task supervisor or exclude other admissions.
+        catalog = self.workspace.catalog
+        if kind == "operators":
+            result = catalog.pull_operators()
+        elif kind == "fields":
+            result = catalog.pull_fields(
+                request["region"],
+                request["delay"],
+                request["universe"],
+                request["dataset_ids"],
+            )
+        else:
+            result = catalog.datasets(
+                request["region"],
+                request["delay"],
+                request["universe"],
+                refresh=True,
+            )
         return 200, result

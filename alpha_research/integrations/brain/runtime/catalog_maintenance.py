@@ -1,4 +1,4 @@
-"""Catalog preparation and refresh while no research owns account capacity."""
+"""Versioned catalog preparation and refresh independent of research capacity."""
 
 from alpha_research.progress import write_progress
 from alpha_research.integrations.brain.common import PlatformError
@@ -8,33 +8,26 @@ from alpha_research.integrations.brain.runtime.catalog_fetch import fetch_catalo
 
 
 class CatalogMaintenanceService:
-    def __init__(self, *, transport, snapshots, allocator, occupancy):
+    def __init__(self, *, transport, snapshots, closing):
         self.transport = transport
         self.snapshots = snapshots
-        self.allocator = allocator
-        self.occupancy = occupancy
+        self.closing = closing
 
     def pull(self, command, params):
-        """Explicit refresh; unresolved submissions prohibit every replacement."""
+        """Refresh latest metadata while preserving pinned and legacy versions."""
         return self._maintain(command, params, refresh=True)
 
     def prepare(self, command, params):
-        """Explicitly prepare shared catalogs while no research owns capacity.
-
-        Under unresolved occupancy no existing path may be replaced, including
-        corrupt, stale or other-account snapshots. Admission stays excluded.
-        Workbench choices may prepare Dataset lists before task creation.
-        Research reads prepare their own missing catalogs and pin immutable versions.
-        """
+        """Reuse valid metadata or prepare it without reserving simulation slots."""
         return self._maintain(command, params, refresh=False)
 
     def _maintain(self, command, params, *, refresh):
-        with self.allocator.maintenance_lease(), self.snapshots.lease():
-            pending = self.occupancy()["pending"]
-            if pending and refresh:
-                raise PlatformError(
-                    "unresolved platform occupancy blocks catalog refresh"
-                )
+        # This same lease protects case reads and simulation admission. Publishing
+        # archives the prior bytes; it never rewrites pinned research references
+        # or changes a possibly submitted simulation's occupancy.
+        with self.snapshots.lease():
+            if self.closing.is_set():
+                raise PlatformError("shared runtime closing")
             with catalog_stage("CATALOG_ACCOUNT_IDENTITY"):
                 if self.snapshots.account_namespace() is None:
                     raise PlatformError(
@@ -51,17 +44,6 @@ class CatalogMaintenanceService:
                     ):
                         write_progress(f"{query.label} · 复用已有有效快照 · {len(rows)} 条")
                         return rows[0] if command == "get_dataset_details" else rows
-                if pending:
-                    # stat(), rather than exists(), keeps unreadable paths from
-                    # being mistaken for absent files on supported platforms.
-                    try:
-                        path.stat()
-                    except FileNotFoundError:
-                        pass
-                    else:
-                        raise PlatformError(
-                            "unresolved platform occupancy blocks catalog replacement"
-                        )
             rows = fetch_catalog(self.transport, query)
             with catalog_stage("CATALOG_SNAPSHOT_WRITE"):
                 self.snapshots.save(query, rows)
