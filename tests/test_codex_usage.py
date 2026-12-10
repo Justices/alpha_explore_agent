@@ -67,7 +67,6 @@ class CodexUsageTests(unittest.TestCase):
     def test_invalid_decision_still_charges_observed_tokens(self):
         from alpha_research.application.model_factory import build_model_provider, build_model_invocations
         from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
-        from alpha_research.agents.governance import ModelBudgetError
         from alpha_research.integrations.model.errors import ModelError
         calls = []
         def run(command, **kwargs):
@@ -90,9 +89,10 @@ class CodexUsageTests(unittest.TestCase):
             self.assertEqual(recorder.budget.status("R1")["reported_tokens"], 1050)
             recorder.invoke(DecisionRequest.create("plan_probes", {"step": 2}, identity=identity))
             self.assertEqual(recorder.budget.status("R1")["reported_tokens"], 2100)
-            with self.assertRaises(ModelBudgetError):
-                recorder.invoke(DecisionRequest.create("plan_probes", {"step": 3}, identity=identity))
-            self.assertEqual(len(calls), 2)
+            recorder.invoke(DecisionRequest.create("plan_probes", {"step": 3}, identity=identity))
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(recorder.budget.status("R1")["reported_tokens"], 3150)
+            self.assertFalse(recorder.budget.status("R1")["blocked"])
 
     def test_receipt_failure_after_usage_write_blocks_another_provider_call(self):
         from alpha_research.application.model_factory import build_model_provider, build_model_invocations

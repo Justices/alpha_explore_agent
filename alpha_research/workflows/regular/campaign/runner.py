@@ -508,7 +508,7 @@ class CampaignRunner:
                         state["error"] = str(exc)
                         self.repository.save(state, path)
                         write_progress(
-                            "模型调用或预算异常，Campaign 已暂停；请核对模型记录后再继续"
+                            "模型调用或记录核验异常，Campaign 已暂停；请核对模型记录后再继续"
                         )
                         break
                     continue

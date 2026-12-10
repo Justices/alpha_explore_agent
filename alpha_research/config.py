@@ -66,9 +66,10 @@ DEFAULT_CONFIG = {
         "field_root": None,
     },
     "model_governance": {
+        # These values retain the identity of existing sealed configurations
+        # and call ledgers. They are historical metadata, not execution caps;
+        # effective call/token limits are always None (statistics only).
         "max_calls": 80,
-        # Retained only for sealed legacy config/ledger identity compatibility.
-        # Token usage is observational: no enforcement flag is enabled here.
         "max_reported_tokens": 250000,
         "failover": "manual",
     },

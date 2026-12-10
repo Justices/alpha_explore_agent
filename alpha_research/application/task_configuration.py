@@ -83,8 +83,8 @@ def checked_selection(payload, agent_args, root):
     ):
         raise ValueError("研究启动必须明确选择 Lead 与 Executor 模型")
     config = initialize_research_config(agent_args, root)
-    # Do not let a browser launch a paid research campaign without a
-    # configured per-research attempt/token budget.
+    # Validate the accounting contract and fixed model routing before launch.
+    # Accumulated calls and tokens are statistics, not execution quotas.
     validate_policy(config.get("model_governance"))
     ready = inspect_live_model_roles(
         config,

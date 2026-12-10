@@ -146,7 +146,7 @@ class ModelLedgerTests(unittest.TestCase):
             self.assertFalse(ledger.status("R1")["blocked"])
             ledger.reserve("R1", "C2", task="attribute_results")
 
-    def test_attempt_budget_survives_process_restart(self):
+    def test_attempt_statistics_survive_restart_without_limiting_new_calls(self):
         with tempfile.TemporaryDirectory() as folder:
             ledger = ModelCallLedger(folder, POLICY)
             ledger.reserve("R1", "C1", task="plan_experiments", role="research_lead")
@@ -162,19 +162,25 @@ class ModelLedgerTests(unittest.TestCase):
             self.assertEqual(status["failed"], 1)
             self.assertEqual(status["reported_tokens"], 12)
             self.assertEqual(status["unknown_usage_attempts"], 1)
-            self.assertTrue(status["blocked"])
+            self.assertFalse(status["blocked"])
             self.assertIsNone(status["estimated_cost"])
-            with self.assertRaisesRegex(ModelBudgetError, "attempt budget exhausted"):
-                ledger.reserve("R1", "C3", task="research_decide")
+            ledger.reserve("R1", "C3", task="research_decide")
+            ledger.settle("R1", "C3", success=True, token_in=10, token_out=2)
+            self.assertEqual(ledger.status("R1")["attempts"], 3)
+            self.assertEqual(ledger.status("R1")["reported_tokens"], 24)
+            self.assertFalse(ledger.status("R1")["blocked"])
 
-    def test_reported_token_limit_blocks_next_attempt(self):
+    def test_legacy_token_enforcement_flag_does_not_block_next_attempt(self):
         with tempfile.TemporaryDirectory() as folder:
             ledger = ModelCallLedger(folder, dict(POLICY, enforce_reported_token_limit=True))
             ledger.reserve("R1", "C1", task="plan_experiments")
             ledger.settle("R1", "C1", success=True, token_in=15, token_out=6)
             self.assertEqual(ledger.status("R1")["reported_tokens"], 21)
-            with self.assertRaisesRegex(ModelBudgetError, "token budget exhausted"):
-                ledger.reserve("R1", "C2", task="plan_experiments")
+            self.assertFalse(ledger.status("R1")["blocked"])
+            self.assertIsNone(ledger.status("R1")["reported_token_limit"])
+            ledger.reserve("R1", "C2", task="plan_experiments")
+            ledger.settle("R1", "C2", success=True, token_in=15, token_out=6)
+            self.assertEqual(ledger.status("R1")["reported_tokens"], 42)
 
     def test_crash_intent_requires_explicit_reconciliation(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -287,16 +293,16 @@ class ModelLedgerTests(unittest.TestCase):
             status = recorder.budget.status("R1")
             self.assertEqual(status["attempts"], 2)
             self.assertEqual(status["successful"], 2)
-            with self.assertRaisesRegex(ModelBudgetError, "attempt budget exhausted"):
-                (
-                    _decision_result := recorder.invoke(
-                        DecisionRequest.create(
-                            "plan_experiments",
-                            {"iteration": 3},
-                            identity=recorder_identity,
-                        )
-                    )
-                ).decision
+            # Reopen the recorder against the same history and continue past
+            # the old count, including the persisted provider/audit path.
+            restarted = build_model_invocations(
+                build_model_runtime(_model_config()), Path(folder), governance=POLICY)
+            restarted.invoke(DecisionRequest.create(
+                "plan_experiments", {"iteration": 3}, identity=recorder_identity))
+            status = restarted.budget.status("R1")
+            self.assertEqual(status["attempts"], 3)
+            self.assertEqual(status["successful"], 3)
+            self.assertFalse(status["blocked"])
 
     def test_recorder_counts_error_as_attempt_not_retry(self):
         with tempfile.TemporaryDirectory() as folder:

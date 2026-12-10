@@ -65,8 +65,9 @@ def local_preflight(config_path, registry_path, *, lead, executor, region=None,
         pass
     else:
         result["model_budget"] = "READY_LOCAL"
-        result["max_model_calls"] = policy["max_calls"]
         rules = ModelCallPolicy(policy)
+        result["max_model_calls"] = rules.model_call_limit
+        result["call_usage_mode"] = rules.call_usage_mode
         result["max_reported_tokens"] = rules.reported_token_limit
         result["token_usage_mode"] = rules.token_usage_mode
     configured_scope = cfg.get("scope") or {}

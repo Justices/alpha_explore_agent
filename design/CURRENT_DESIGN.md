@@ -63,6 +63,8 @@ ResearchAgent 拥有一次研究会话。Lead 和 Executor 是会话中按任务
 | expressions 与工作流提案服务 | 模型定义、已锁定设置、字段或原生 schema | 确定性校验，并由工作流保存预登记。诊断缺口、定义不合法或证据对不上时，批次保留原因 |
 | 诊断与归因 | 已核验读回、门槛、失败项、观测值与来源引用 | 给模型提供可复查的研究摘要。缺失的相关性或持仓观测保留缺失，年度表现和扰动建议均不能证明过拟合 |
 
+模型调用次数和累计 token 仅作统计，不设执行上限；普通研究不会因达到 80 次或历史 token 阈值暂停。`ModelCallPolicy` 的有效次数与 token 上限均为 null，模式为 observe。旧配置与账本中的 `max_calls`、`max_reported_tokens` 和可选 enforcement 标记只保留原证据身份，不再执行额度拦截；恢复原任务沿用原调用记录，继续累计。调用结果未明、记录摘要不符或用量修正未完成仍先对账，不重复发起未知调用。单次请求输出长度和独立受控执行的签名授权仍按各自契约校验。
+
 模型输入和决策可沿[角色路由配置](../alpha_research/agents/role_profile.json)、[调用服务](../alpha_research/agents/invocation.py)、[知识域](../alpha_research/knowledge/)和[优化规划器](../alpha_research/workflows/optimization/planner.py)追踪。
 
 ## 4. 一组回测如何占用和释放容量

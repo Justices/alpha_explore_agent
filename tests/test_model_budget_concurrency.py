@@ -45,7 +45,7 @@ class BudgetConcurrencyTests(unittest.TestCase):
             future.result(timeout=6)
         self.assertEqual(ledger.status("R1")["unresolved"], 1)
 
-    def test_two_contenders_never_reserve_beyond_single_attempt_limit(self):
+    def test_two_contenders_cannot_overlap_an_unresolved_attempt(self):
         ledger = self.ledger({**POLICY, "max_calls": 1})
         ready = threading.Barrier(2, timeout=6)
 
@@ -63,6 +63,10 @@ class BudgetConcurrencyTests(unittest.TestCase):
                              ["rejected", "reserved"])
         state = ledger.status("R1")
         self.assertEqual((state["attempts"], state["unresolved"]), (1, 1))
+        original = ledger.read("R1")["calls"][0]["call_id"]
+        ledger.settle("R1", original, success=True, token_in=1, token_out=2)
+        ledger.reserve("R1", "after-settlement", task="task")
+        self.assertEqual(ledger.status("R1")["attempts"], 2)
 
     def test_settlement_and_status_wait_for_shared_ledger_file(self):
         ledger = self.ledger()

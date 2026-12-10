@@ -77,13 +77,15 @@ class UsageCorrectionTests(unittest.TestCase):
         self.assertEqual(CodexUsageJournal(self.model.thread_path).before_call(self.model.thread_id, "f" * 32),
                          {"input_tokens": 156200, "output_tokens": 7502})
 
-    def test_true_limit_still_blocks_after_correction(self):
+    def test_corrected_usage_can_exceed_legacy_threshold_without_blocking(self):
         self.reconcile()
         self.recorder.budget.reserve("R1", "e" * 32, task="fixture")
         self.recorder.budget.settle("R1", "e" * 32, success=True, token_in=86298, token_out=0)
         self.assertEqual(self.recorder.budget.status("R1")["reported_tokens"], 250000)
-        with self.assertRaisesRegex(ModelBudgetError, "token budget exhausted"):
-            self.recorder.budget.reserve("R1", "f" * 32, task="fixture")
+        self.assertFalse(self.recorder.budget.status("R1")["blocked"])
+        self.recorder.budget.reserve("R1", "f" * 32, task="fixture")
+        self.recorder.budget.settle("R1", "f" * 32, success=True, token_in=1, token_out=2)
+        self.assertEqual(self.recorder.budget.status("R1")["reported_tokens"], 250003)
 
     def test_unmatched_native_usage_does_not_change_ledger_or_seed_thread(self):
         path, _ = self.recorder.budget._paths("R1")

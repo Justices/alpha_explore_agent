@@ -309,6 +309,33 @@ class GuardedDispatchAuditTests(unittest.TestCase):
         self.assertIn("SIMULATION_RESEARCH_ID_MISMATCH", result["blockers"])
         self.assertFalse(result["permission_to_dispatch"])
 
+    def test_completed_usage_above_old_thresholds_is_observational(self):
+        from alpha_research.agents.governance import ModelCallLedger
+        research_id = self._bind_domain_research_for_audit()
+        ledger = ModelCallLedger(self.root / "state", self.policy)
+        for call_id in ("first-completed", "second-completed"):
+            ledger.reserve(research_id, call_id, task="offline-audit")
+            ledger.settle(research_id, call_id, success=True, token_in=2000, token_out=100)
+        record_path, _ = ledger._paths(research_id)
+        original = record_path.read_bytes()
+        with patch(
+            "alpha_research.orchestration.admission.dispatch.inspect_staged_simulation_attempt",
+            return_value={"status": "STAGED_NO_DISPATCH", "research_id": research_id},
+        ):
+            result = inspect_simulation_dispatch_gate(
+                self.orchestrator, self.task["task_id"], self.policy)
+        self.assertNotIn("MODEL_BUDGET_BLOCKED", result["blockers"])
+        usage = result["facts"]["model_budget"]
+        self.assertEqual(usage["attempts"], 2)
+        self.assertFalse(usage["blocked"])
+        self.assertEqual(usage["call_usage_mode"], "observe")
+        self.assertEqual(usage["token_usage_mode"], "observe")
+        self.assertIsNone(usage["model_call_limit"])
+        self.assertIsNone(usage["reported_token_limit"])
+        self.assertEqual(record_path.read_bytes(), original)
+        # Usage accounting does not grant authority to dispatch simulations.
+        self.assertFalse(result["permission_to_dispatch"])
+
     def test_unresolved_model_attempt_is_visible_and_blocks(self):
         from alpha_research.agents.governance import ModelCallLedger
         research_id = self._bind_domain_research_for_audit()

@@ -276,7 +276,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(resumed["batches_completed"], 1)
         self.assertEqual(agent.execute.call_count, 2)
 
-    def test_campaign_pauses_on_model_or_budget_failure_without_draining_schedule(self):
+    def test_campaign_pauses_on_model_or_ledger_failure_without_draining_schedule(self):
         from alpha_research.integrations.model.errors import ModelError
         from alpha_research.agents.governance import ModelBudgetError
 
@@ -290,7 +290,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         }
         for error in (
             ModelError("provider request failed"),
-            ModelBudgetError("model call attempt budget exhausted"),
+            ModelBudgetError("model budget ledger is invalid or policy changed"),
         ):
             with self.subTest(error=type(error).__name__):
                 agent = Mock(

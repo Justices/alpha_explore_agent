@@ -286,7 +286,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(json.loads(self.cfg.read_text(encoding="utf-8"))["model_governance"],
                          DEFAULT_CONFIG["model_governance"])
 
-    def test_local_preflight_completes_fixed_budget_from_system_defaults(self):
+    def test_local_preflight_reports_unlimited_model_usage(self):
         self.cfg.write_text(json.dumps({"scope": {"region": "CHN"}}),
                             encoding="utf-8")
         credential = self.root / "credentials.json"
@@ -305,7 +305,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(code, 0)
         report = json.loads(output.getvalue())
         self.assertEqual(report["model_budget"], "READY_LOCAL")
-        self.assertEqual(report["max_model_calls"], DEFAULT_CONFIG["model_governance"]["max_calls"])
+        self.assertIsNone(report["max_model_calls"])
+        self.assertEqual(report["call_usage_mode"], "observe")
         self.assertIsNone(report["max_reported_tokens"])
         self.assertEqual(report["token_usage_mode"], "observe")
         self.assertEqual(report["models"], "READY_LOCAL")

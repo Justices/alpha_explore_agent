@@ -85,9 +85,7 @@ def inspect_simulation_dispatch_gate(orchestrator, task_id, policy):
             # with unknown usage must not be silently counted as free.
             budget["blocked"] = bool(
                 budget["unknown"] or budget["unresolved"]
-                or budget["unknown_usage_attempts"]
-                or budget["attempts"] >= ledger.policy["max_calls"]
-                or ledger.policy_rules.tokens_exhausted(budget["reported_tokens"]))
+                or budget["unknown_usage_attempts"])
             facts["model_budget"] = {
                 "history_present": history_present,
                 "attempts": budget["attempts"],
@@ -95,6 +93,8 @@ def inspect_simulation_dispatch_gate(orchestrator, task_id, policy):
                 "unresolved": budget["unresolved"],
                 "unknown_usage_attempts": budget["unknown_usage_attempts"],
                 "reported_token_limit": ledger.policy_rules.reported_token_limit,
+                "model_call_limit": ledger.policy_rules.model_call_limit,
+                "call_usage_mode": ledger.policy_rules.call_usage_mode,
                 "token_usage_mode": ledger.policy_rules.token_usage_mode,
                 "blocked": budget["blocked"],
             }
