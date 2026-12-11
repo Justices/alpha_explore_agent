@@ -19,6 +19,9 @@ from alpha_research.integrations.model.providers.executable import (
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompts import instruction_for
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 
 CLI_COMMANDS = {
@@ -48,6 +51,34 @@ _CLI_ENVIRONMENT = {
     "LANG",
     "LC_ALL",
 }
+
+
+def _cli_failure_kind(stderr, stdout):
+    """Classify provider failures locally; never emit raw provider output."""
+    # Bound the text considered by the classifier. Neither stream is logged.
+    def tail(value):
+        if isinstance(value, bytes):
+            return value[-65536:].decode("utf-8", errors="replace")
+        return value[-65536:] if isinstance(value, str) else ""
+
+    message = (tail(stderr) + "\n" + tail(stdout)).casefold()
+    for markers, kind in (
+        (("claude_code_git_bash_path", "requires git-bash", "requires git bash",
+          "git bash not found", "git-bash not found"), "GIT_BASH_UNAVAILABLE"),
+        (("not logged in", "please run /login", "please run claude auth login",
+          "authentication failed", "invalid api key", "invalid_api_key",
+          "authentication_error"), "AUTHENTICATION_REQUIRED_OR_FAILED"),
+        (("unknown option", "unknown argument", "unrecognized option",
+          "unrecognized arguments"), "CLI_ARGUMENT_UNSUPPORTED"),
+        (("rate_limit_error", "rate limit exceeded", "hit your limit",
+          "overloaded_error"), "PROVIDER_LIMIT_OR_OVERLOAD"),
+        (("certificate verify failed", "self signed certificate", "econnrefused",
+          "econnreset", "enotfound", "unable to connect", "network error"),
+         "NETWORK_OR_TLS_FAILURE"),
+    ):
+        if any(marker in message for marker in markers):
+            return kind
+    return "CLI_EXIT_UNCLASSIFIED"
 
 
 def _command(
@@ -179,7 +210,18 @@ class LocalCliModelTool:
             for key, value in self.environ.items()
             if key.upper() in _CLI_ENVIRONMENT
         }
-        executable = resolve_cli_executable(provider, name, env)
+        # Older Windows Claude installations may require this explicit path.
+        # Preserve only this non-credential setting, not arbitrary provider env.
+        if provider == "claude_cli":
+            bash_path = next((v for k, v in self.environ.items()
+                              if k.upper() == "CLAUDE_CODE_GIT_BASH_PATH"), None)
+            if bash_path:
+                env["CLAUDE_CODE_GIT_BASH_PATH"] = bash_path
+        try:
+            executable = resolve_cli_executable(provider, name, env)
+        except CliModelError:
+            logger.error("CLI runtime unavailable provider=%s reason=EXECUTABLE_UNAVAILABLE", provider)
+            raise
         thread_id = _bound_thread(thread_path) if thread_path else None
         usage_baseline = usage_journal.before_call(thread_id, call_id) if usage_journal else None
         try:
@@ -214,21 +256,27 @@ class LocalCliModelTool:
                     env=env,
                     encoding="utf-8",
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     timeout=timeout,
                 )
         except subprocess.TimeoutExpired as exc:
             if thread_path and _thread_from_output(exc.stdout):
                 _verify_thread(thread_path, thread_id, exc.stdout)
+            logger.error("CLI runtime failed provider=%s reason=TIMEOUT timeout_s=%s", provider, timeout)
             raise CliModelError(f"{provider} timed out") from exc
         except (OSError, UnicodeError) as exc:
+            logger.error("CLI runtime failed provider=%s reason=EXECUTION_ERROR error=%s",
+                         provider, failure_detail(exc))
             raise CliModelError(f"{provider} could not execute") from exc
         if thread_path and (
             not process.returncode or _thread_from_output(process.stdout)
         ):
             thread_id = _verify_thread(thread_path, thread_id, process.stdout)
         if process.returncode:
-            raise CliModelError(f"{provider} exited with code {process.returncode}")
+            reason = _cli_failure_kind(getattr(process, "stderr", None), process.stdout)
+            logger.error("CLI runtime failed provider=%s exit_code=%s reason=%s",
+                         provider, process.returncode, reason)
+            raise CliModelError(f"{provider} exited with code {process.returncode} ({reason})")
         try:
             message, usage, reported_model = _response(provider, process.stdout)
             if usage_journal:
@@ -236,6 +284,8 @@ class LocalCliModelTool:
                                              require_settlement=require_settlement)
             return message, usage, reported_model, thread_id
         except (AttributeError, KeyError, IndexError, ValueError, TypeError) as exc:
+            logger.error("CLI runtime failed provider=%s reason=INVALID_DECISION_ENVELOPE error=%s",
+                         provider, failure_detail(exc))
             raise CliModelError(
                 f"{provider} returned an invalid decision envelope"
             ) from exc

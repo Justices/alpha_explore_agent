@@ -227,3 +227,9 @@
 首轮 CI [Ubuntu job 150029345593](https://github.com/Justices/alpha_explore_agent/actions/runs/48798324128/job/150029345593) 已执行 1611 项：15 failure、1 error、1 skipped。统一日志的 5 项专项均通过；全量未通过，不能宣布完成。失败明细为 CLI 超过 40 行（1）、正式设计目录链接不符合文件链接契约（13）、异步消费者测试期待单组启动与真实双组预填水位不一致（1）、Codex 双角色隔离测试的累计用量 fixture 缺 output_tokens（1 error）。本轮保持生产预填水位和严格用量校验，修正两个过期 fixture；CLI 将入口日志和参数整理委托应用适配器；设计链接落到实际源码文件。新增双管道并发隔离、文件轮转/重复配置/不可写路径和畸形帧后继续收集测试。上述修复须由新提交的回归证据确认，不以修改测试替代实际通过。
 
 当前状态：L1 IN_REVIEW；L2 FAILED_BASELINE / RETEST_REQUIRED；L3 NOT_RUN；总验收 NOT_ACCEPTED。未连接本地 Windows、未调用真实 BRAIN 或模型、未重投未知 Simulation、未提交 Alpha、未合并 main。后续须以实际结果更新本节，禁止用历史测试通过代替当前提交验收。
+
+### Claude CLI 诊断补充
+
+用户报告选用 Claude 执行时发生错误，尚未提供原始错误或本地版本，因此不能确认根因。源码确认 CLI Provider 仍将 stderr 重定向至 DEVNULL，且 Windows 的 Claude Git Bash 路径未在环境白名单中。本次保留受控内存中的 stderr/stdout，仅在失败时输出固定分类（可执行文件、认证、参数、网络/TLS、限额、超时、未分类等）和退出码，不输出原始内容、不扩大凭证继承、不启用工具或 MCP。仅 Claude CLI 继承 `CLAUDE_CODE_GIT_BASH_PATH`，保留其他环境隔离。新增 `tests/test_cli_provider_diagnostics.py` 离线测试；尚未执行用户本机的 Claude，也未调用真实模型。
+
+Windows 验证：同一启动终端执行 `where claude`、`claude --version`、`claude auth status --text`，再执行 `python -m alpha_research --state-root .alpha-runtime --lead claude-code --executor claude-code models doctor`。READY_LOCAL 仅证明本地可执行文件可定位。真实模型 smoke 须显式授权，不调用 BRAIN。原生 exe 安装、认证状态与用户实际环境仍需核对；当前 Claude 兼容性状态为 NOT_VERIFIED。
