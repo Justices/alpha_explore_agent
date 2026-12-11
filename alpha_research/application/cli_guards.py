@@ -1,7 +1,9 @@
 """Entry-point safety checks for managed and offline research tasks."""
 
 import os
-import sys
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.state.mock_workspace import marker_path
@@ -52,25 +54,19 @@ def validate_entry_guards(args, root, identity):
         if any(
             os.environ.get(key) != value for key, value in expected.items()
         ) or not os.environ.get("ALPHA_RESEARCH_TASK_LAUNCH_ID"):
-            print(
-                "managed research task has a conflicting admission binding",
-                file=sys.stderr,
-            )
+            logger.error("managed research task has a conflicting admission binding")
             return 2
     if args.command in LIVE_COMMANDS and (
         marker_path(root).exists() or marker_path(root).is_symlink()
     ):
-        print(
-            "live workflow refused: offline mock workspace cannot be used for real research",
-            file=sys.stderr,
-        )
+        logger.error("live workflow refused: offline mock workspace cannot be used for real research")
         return 2
     if (
         args.command == "models"
         and getattr(args, "allow_model_call", False)
         and (marker_path(root).exists() or marker_path(root).is_symlink())
     ):
-        print("live model probe refused: offline mock workspace", file=sys.stderr)
+        logger.error("live model probe refused: offline mock workspace")
         return 2
 
     if args.command == "orchestration-local-pilot-regular":
@@ -82,10 +78,9 @@ def validate_entry_guards(args, root, identity):
             or not args.lead
             or not args.executor
         ):
-            print(
+            logger.error(
                 "local pilot requires both registered roles and explicit "
-                "--allow-model-call --allow-brain-simulation",
-                file=sys.stderr,
+                "--allow-model-call --allow-brain-simulation"
             )
             return 2
         try:
@@ -97,6 +92,6 @@ def validate_entry_guards(args, root, identity):
                 ControlTaskService(identity[0] if identity else root).load(args.task_id)
             )
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            print(f"local pilot preflight blocked: {exc}", file=sys.stderr)
+            logger.error("local pilot preflight blocked error=%s", failure_detail(exc))
             return 2
     return None

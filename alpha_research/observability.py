@@ -81,6 +81,17 @@ def log_context(**values):
         _context.reset(token)
 
 
+def bind_log_context(callback):
+    """Carry only diagnostic context into a new worker, not business contextvars."""
+    captured = dict(_context.get())
+
+    def invoke(*args, **kwargs):
+        with log_context(**captured):
+            return callback(*args, **kwargs)
+
+    return invoke
+
+
 class _SafeContext(logging.Filter):
     def filter(self, record):
         try:

@@ -8,6 +8,9 @@ from alpha_research.qualification.gates import (
 )
 from alpha_research.qualification.comparators import discover_pairwise_contenders
 from alpha_research.qualification.contracts import QualificationEvidence
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 
 class CorrelationCoordinator:
@@ -61,7 +64,8 @@ class CorrelationCoordinator:
         )
         try:
             details = gateway.call("get_alpha_details", alpha_id=alpha_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Alpha RA 详情读取失败 alpha_id=%s error=%s", alpha_id, failure_detail(exc))
             details = None
         if not isinstance(details, dict) or details.get("id") != alpha_id:
             if (
@@ -79,7 +83,10 @@ class CorrelationCoordinator:
                     external_pending=["live_alpha_readback_unavailable"],
                 )
             raise ValueError("Alpha details are unavailable")
-        if ra_correlation_check_state(details) != "pass":
+        ra_state = ra_correlation_check_state(details)
+        logger.info("RA 前置审核 alpha_id=%s state=%s", alpha_id, ra_state)
+        if ra_state != "pass":
+            logger.info("RA 未通过，不请求相关性 alpha_id=%s", alpha_id)
             return QualificationEvidence.collect(
                 workflow=workflow,
                 alpha_id=alpha_id,
@@ -143,6 +150,7 @@ class CorrelationCoordinator:
         local_state = local_self_correlation_state(
             local, self.policy.configuration["gate"]["self_corr_max"]
         )
+        logger.info("本地 SC 预检 alpha_id=%s state=%s", alpha_id, local_state)
         if local_state == "fail":
             return QualificationEvidence.collect(
                 workflow=workflow,
@@ -189,6 +197,7 @@ class CorrelationCoordinator:
                     external_pending=["pairwise_comparator_pool_unavailable"],
                 )
         contender_ids = contender_ids or []
+        logger.info("开始平台 PC/SC 核验 alpha_id=%s contenders=%s", alpha_id, len(contender_ids))
         # The gateway re-reads Alpha details and independently enforces
         # terminal RA PASS before making either PC or SC request.
         try:
@@ -244,6 +253,8 @@ class CorrelationCoordinator:
         parsed = parse_correlations(raw, contender_ids or [])
         if ra_correlation_check_state(latest) != "pass":
             parsed = None
+        logger.info("平台相关性核验结束 alpha_id=%s evidence_parsed=%s",
+                    alpha_id, parsed is not None)
         return QualificationEvidence.collect(
             workflow=workflow,
             alpha_id=alpha_id,

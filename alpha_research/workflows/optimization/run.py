@@ -14,6 +14,9 @@ from alpha_research.workflows.iteration import is_stop_requested
 from alpha_research.workflows.optimization.aggregate import OptimizationRun
 from alpha_research.workflows.optimization.contracts import OptimizationError
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 
 class OptimizationRunRunner:
@@ -63,6 +66,7 @@ class OptimizationRunRunner:
         research_id = research_id or f"optimization:{run_id}"
         context = execution_context or ExecutionContext()
         context.bind_research_identity(research_id)
+        logger.info("Optimization 研究开始 run_id=%s", run_id)
         emit_execution_event(
             context,
             "optimization.research_started",
@@ -182,6 +186,7 @@ class OptimizationRunRunner:
                 "combo": proposal["combo"],
                 "research": proposed.research,
             }
+        logger.info("Optimization 定义已锁定并预登记 run_id=%s batch_id=%s", run_id, batch_id)
         if preparation_handoff is not None:
             if not callable(preparation_handoff):
                 raise OptimizationError("preparation handoff must be callable")
@@ -253,7 +258,9 @@ class OptimizationRunRunner:
             response = self.simulation.submit(
                 intent_path, response_path=work_dir / f"{run_id}_response.json"
             )
-        except Exception:
+        except Exception as exc:
+            logger.error("Optimization Simulation 结果未决 run_id=%s batch_id=%s error=%s",
+                         run_id, batch_id, failure_detail(exc))
             self.runs.save_branch_outcome(
                 branch.with_execution(
                     branch.execution.unknown(
@@ -298,6 +305,7 @@ class OptimizationRunRunner:
             raise OptimizationError(
                 "candidate simulation readback is incomplete"
             ) from exc
+        logger.info("Optimization 进入结果审核 run_id=%s batch_id=%s", run_id, batch_id)
         return self.completion.complete(
             branch,
             intent_path=intent_path,

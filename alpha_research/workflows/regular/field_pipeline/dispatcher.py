@@ -5,6 +5,7 @@ from queue import Queue, Empty, Full
 from threading import Condition, Event, Thread
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.progress import write_progress
+from alpha_research.observability import bind_log_context
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.errors import (
@@ -217,7 +218,7 @@ class SimulationDispatcher:
 
     def _start_consumer(self):
         if self._consumer is None:
-            self._consumer = Thread(target=self._consume, name="regular-group-dispatch")
+            self._consumer = Thread(target=bind_log_context(self._consume), name="regular-group-dispatch")
             self._consumer.start()
 
     def wait_slot(self):

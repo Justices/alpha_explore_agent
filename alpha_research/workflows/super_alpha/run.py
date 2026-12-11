@@ -10,6 +10,9 @@ from alpha_research.expressions.super_alpha import SuperScopeError
 from alpha_research.simulation.receipts import SimulationReadbackError
 from alpha_research.workflows.iteration import is_stop_requested
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 
 class SuperRunRunner:
@@ -48,6 +51,7 @@ class SuperRunRunner:
         research_id = research_id or f"super:{run_id}"
         context = execution_context or ExecutionContext()
         context.bind_research_identity(research_id)
+        logger.info("Super 研究开始 run_id=%s", run_id)
         emit_execution_event(
             context,
             "super.research_started",
@@ -135,6 +139,7 @@ class SuperRunRunner:
                 for key in ("hypothesis", "rationale", "failure_criterion")
             },
         }
+        logger.info("Super 定义已锁定并预登记 run_id=%s batch_id=%s", run_id, batch_id)
         if preparation_handoff is not None:
             if not callable(preparation_handoff):
                 raise SuperScopeError("preparation handoff must be callable")
@@ -193,7 +198,9 @@ class SuperRunRunner:
         response_path = run_path.with_name(f"{run_id}_{batch_id}_response.json")
         try:
             response = self.simulation.submit(intent_path, response_path=response_path)
-        except Exception:
+        except Exception as exc:
+            logger.error("Super Simulation 结果未决 run_id=%s batch_id=%s error=%s",
+                         run_id, batch_id, failure_detail(exc))
             self.runs.save_super(
                 run.with_execution(
                     run.execution.unknown(
@@ -231,6 +238,7 @@ class SuperRunRunner:
                 )
             )
             raise SuperScopeError("Super simulation readback is incomplete") from exc
+        logger.info("Super 进入结果审核 run_id=%s batch_id=%s", run_id, batch_id)
         return self.completion.complete(
             run,
             intent_path=intent_path,

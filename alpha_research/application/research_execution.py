@@ -5,6 +5,9 @@ import json
 from alpha_research.application.controlled_execution import ControlledResearchExecution
 from alpha_research.domain.outcomes import Disposition
 from alpha_research.application.planning import ResearchPlanner
+from alpha_research.observability import get_logger
+
+logger = get_logger(__name__)
 
 
 _EXIT_CODES = {
@@ -40,6 +43,7 @@ class ResearchCommandExecutor:
                     ensure_ascii=False,
                 )
             )
+            logger.info("工作流结果已生成 disposition=%s", outcome.disposition.value)
             return _EXIT_CODES[outcome.disposition]
         if args.command == "sync-backtest-cache":
             result = resources.gateway.call("sync_backtest_cache")

@@ -9,12 +9,12 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
 from alpha_research.observability import (
-    configure_logging, forward_child_record, get_logger, log_context, WIRE_PREFIX,
+    configure_logging, forward_child_record, get_logger, log_context, WIRE_PREFIX, bind_log_context,
 )
 from alpha_research.integrations.process.log_stream import child_log_stream
 from alpha_research.progress import write_progress
@@ -38,8 +38,8 @@ class RuntimeLoggingTests(unittest.TestCase):
 
     def test_context_progress_file_and_stdout_protocol(self):
         with TemporaryDirectory() as directory:
-            progress = Path(directory) / "progress.jsonl"
-            logfile = Path(directory) / "runtime" / "workbench.log"
+            progress = Path(directory).resolve() / "progress.jsonl"
+            logfile = Path(directory).resolve() / "runtime" / "workbench.log"
             configure_logging(stream=self.console, log_path=logfile, level="INFO")
             output = io.StringIO()
             with redirect_stdout(output), log_context(task_id="a"*32, launch_id="b"*32, workflow="regular"):
@@ -52,6 +52,26 @@ class RuntimeLoggingTests(unittest.TestCase):
             self.assertEqual(set(json.loads(progress.read_text(encoding="utf-8"))), {"time", "message"})
             # Close the rotating file before TemporaryDirectory removes it on Windows.
             configure_logging(stream=self.console, level="INFO")
+
+    def test_worker_inherits_only_logging_context(self):
+        from contextvars import ContextVar
+        other = ContextVar("unrelated_research_context", default="worker-default")
+        token = other.set("caller-value")
+        seen = []
+        try:
+            with log_context(task_id="c"*32, workflow="regular"):
+                def worker():
+                    seen.append(other.get())
+                    get_logger("alpha_research.test").info("worker-log")
+                thread = Thread(target=bind_log_context(worker))
+                thread.start()
+                thread.join(timeout=3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(seen, ["worker-default"])
+            self.assertIn("task=" + "c"*32, self.console.getvalue())
+            self.assertIn("worker-log", self.console.getvalue())
+        finally:
+            other.reset(token)
 
     def test_redaction_and_safe_exception(self):
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-secret-fixture"}):

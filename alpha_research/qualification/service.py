@@ -1,6 +1,9 @@
 """Coordinate evidence, deterministic policies and recoverable publication."""
 
 from alpha_research.qualification.gates import ra_correlation_check_state
+from alpha_research.observability import get_logger
+
+logger = get_logger(__name__)
 
 
 class QualificationService:
@@ -38,7 +41,7 @@ class QualificationService:
             "expected_pairwise_ids": expected_ids,
         }
         preferred = self.preferred_policy.evaluate(details, gate["status"])
-        return self.publisher.publish(
+        published = self.publisher.publish(
             evidence=evidence,
             gate=gate,
             correlations=correlation_evidence,
@@ -46,6 +49,10 @@ class QualificationService:
             policy_sha256=self.candidate_policy.sha256,
             thresholds=self.candidate_policy.snapshot.configuration.get("gate") or {},
         )
+        logger.info("资格审核结果已发布 alpha_id=%s candidate=%s preferred=%s",
+                    details.get("id"), gate["status"],
+                    preferred.get("status") if isinstance(preferred, dict) else "-")
+        return published
 
     def qualify_live(
         self,
@@ -58,6 +65,7 @@ class QualificationService:
         evidence_refs=None,
         fallback_details=None,
     ):
+        logger.info("开始 Alpha 资格审核 alpha_id=%s workflow=%s", alpha_id, workflow)
         evidence = self.correlations.collect(
             workflow=workflow,
             alpha_id=alpha_id,

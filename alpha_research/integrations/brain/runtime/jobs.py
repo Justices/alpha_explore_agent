@@ -1,11 +1,10 @@
 """One task's asynchronous jobs; executor and HTTP ownership stay with the account."""
 
 from concurrent.futures import Future, FIRST_COMPLETED, wait
-from contextvars import copy_context
 from threading import RLock
 
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError, PlatformSimulationError
-from alpha_research.observability import get_logger, failure_detail
+from alpha_research.observability import get_logger, failure_detail, bind_log_context
 
 logger = get_logger(__name__)
 
@@ -44,8 +43,7 @@ class SimulationJobs:
                 before_start()
             # Each asynchronous collector inherits only the current logging
             # context; its task admission and capacity remain unchanged.
-            context = copy_context()
-            return self.executor.submit(context.run, collector.finish, request, paths, dict(progress))
+            return self.executor.submit(bind_log_context(collector.finish), request, paths, dict(progress))
 
         job_id = self._register(request, create)
         logger.info("Simulation 异步收集任务已登记 batch_id=%s", request["batch_id"])
