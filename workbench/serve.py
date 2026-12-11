@@ -18,7 +18,7 @@ from alpha_research.application.task_configuration import (
 from workbench.http.handler import handler_for
 from alpha_research.observability import configure_logging, get_logger, failure_detail
 
-logger = get_logger(__name__ if __package__ else "workbench.serve")
+logger = get_logger("workbench.serve")
 
 
 class WorkbenchServer(ThreadingHTTPServer):

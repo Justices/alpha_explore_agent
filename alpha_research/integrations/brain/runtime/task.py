@@ -8,6 +8,9 @@ from alpha_research.integrations.brain.common import PlatformError, _component
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
+from alpha_research.observability import get_logger, log_context, failure_detail
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,15 @@ class BrainTaskRuntime:
                 raise PlatformError("task runtime is closed")
             self._active_calls += 1
         try:
-            return self._dispatch(command, params)
+            # Bind the account worker to its admitted identity, including when
+            # the RPC dispatch runs on the shared executor.
+            with log_context(task_id=getattr(self.binding, "task_id", None),
+                             launch_id=getattr(self.binding, "launch_id", None)):
+                try:
+                    return self._dispatch(command, params)
+                except Exception as exc:
+                    logger.warning("BRAIN 任务操作未完成 error=%s", failure_detail(exc))
+                    raise
         finally:
             with self._idle:
                 self._active_calls -= 1

@@ -14,7 +14,7 @@ from alpha_research.application.cli import run_application
 from alpha_research.application.cli_guards import LIVE_COMMANDS
 from alpha_research.observability import configure_logging, get_logger, WIRE_ENV
 
-logger = get_logger(__name__ if __package__ else "alpha_research.cli")
+logger = get_logger("alpha_research.cli")
 
 
 def main(argv=None):

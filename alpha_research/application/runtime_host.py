@@ -12,7 +12,7 @@ from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.integrations.brain.service import running_service
 from alpha_research.observability import configure_logging, get_logger, failure_detail
 
-logger = get_logger(__name__ if __package__ else "alpha_research.application.runtime_host")
+logger = get_logger("alpha_research.application.runtime_host")
 
 
 class ResearchServiceHost:

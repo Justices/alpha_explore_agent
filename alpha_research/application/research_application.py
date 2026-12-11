@@ -17,7 +17,7 @@ class ResearchCommandApplication:
     def run(self, args, root, identity, registry_path, registry_assignments, *, environment=None):
         resources = None
         exit_code = 2
-        logger.info("研究执行开始 command=%s", args.command)
+        logger.info("研究执行开始 command=%s", getattr(args, "command", "-"))
         try:
             resources = self.composition.open(
                 args, root, identity, registry_path, registry_assignments, environment=environment)
@@ -27,7 +27,7 @@ class ResearchCommandApplication:
             exit_code = self.executor.execute(args, resources)
         except Exception as exc:
             if isinstance(exc, ScopeDiscoveryError):
-                write_progress(f"研究范围核验失败 · {type(exc).__name__}")
+                write_progress(f"研究范围核验失败 · {exc}")
             else:
                 write_progress(f"研究已暂停，异常类型：{type(exc).__name__}")
             logger.error("research paused error=%s", failure_detail(exc))

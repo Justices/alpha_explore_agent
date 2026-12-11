@@ -27,7 +27,7 @@ class BrainTransport:
                 raise PlatformError("account transport is closed")
             self._active_calls += 1
         started = time.monotonic()
-        safe_method = method if method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "OTHER"
+        safe_method = method if isinstance(method, str) and method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "OTHER"
         try:
             response = self._request(method, path, retry_stop=retry_stop, **kwargs)
             logger.debug("BRAIN HTTP %s status=%s elapsed_ms=%.1f", safe_method,

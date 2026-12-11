@@ -50,6 +50,8 @@ class RuntimeLoggingTests(unittest.TestCase):
             self.assertIn("task=" + "a"*32, logfile.read_text(encoding="utf-8"))
             self.assertIn("workflow=regular", self.console.getvalue())
             self.assertEqual(set(json.loads(progress.read_text(encoding="utf-8"))), {"time", "message"})
+            # Close the rotating file before TemporaryDirectory removes it on Windows.
+            configure_logging(stream=self.console, level="INFO")
 
     def test_redaction_and_safe_exception(self):
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-secret-fixture"}):
@@ -95,7 +97,7 @@ class RuntimeLoggingTests(unittest.TestCase):
 
     def test_real_child_uses_stderr_and_keeps_json_stdout(self):
         script = ("import json,os; from alpha_research.observability import configure_logging,get_logger; "
-                  "configure_logging(wire=True); get_logger('alpha_research.test').info('real-child-log'); "
+                  "configure_logging(wire=True,level='INFO'); get_logger('alpha_research.test').info('real-child-log'); "
                   "os.write(2,b'raw-child-secret\\n'); print(json.dumps({'status':'ok'}))")
         with child_log_stream(task_id="a"*32, launch_id="b"*32, workflow="regular") as writer:
             result = subprocess.run([sys.executable, "-X", "utf8", "-c", script],

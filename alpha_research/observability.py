@@ -45,7 +45,7 @@ def redact_text(value):
     """
     if not isinstance(value, str):
         value = str(value)
-    for name, secret in os.environ.items():
+    for name, secret in os.environ.copy().items():
         if _SECRET_NAME.search(name) and len(secret) >= 4:
             value = value.replace(secret, "[REDACTED]")
     value = _HEADERS.sub("[REDACTED HEADER]", value)
@@ -162,7 +162,7 @@ def configure_logging(*, log_path=None, wire=False, stream=None, level=None):
     if log_path is not None:
         path = Path(log_path)
         try:
-            if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
+            if any(p.is_symlink() for p in (path, *path.parents)):
                 raise ValueError("unsafe log path")
             path.parent.mkdir(parents=True, exist_ok=True)
             _attach(_FileHandler(path, maxBytes=5 * 1024 * 1024, backupCount=5,
