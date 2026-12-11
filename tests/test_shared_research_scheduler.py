@@ -100,7 +100,9 @@ class AsyncConsumerTests(unittest.TestCase):
                 if not release.wait(5):
                     raise AssertionError("producer did not advance")
 
-            variants = [{"expression": f"rank(x{i})"} for i in range(9)]
+            # The factory deliberately prefills two groups per slot. Exercise
+            # the real watermark instead of expecting dispatch after one group.
+            variants = [{"expression": f"rank(x{i})"} for i in range(17)]
             validation = {x["expression"]: {"verdict": "PASS"} for x in variants}
             with (
                 patch.object(
@@ -111,7 +113,7 @@ class AsyncConsumerTests(unittest.TestCase):
                 try:
                     pipeline.producer.publish(
                         target_fields=["x"],
-                        variants=variants[:8],
+                        variants=variants[:16],
                         validation=validation,
                         failures=[],
                     )
@@ -131,7 +133,7 @@ class AsyncConsumerTests(unittest.TestCase):
                 finally:
                     release.set()
                     pipeline.dispatcher.drain()
-                self.assertEqual(mocked.call_count, 2)
+                self.assertEqual(mocked.call_count, 3)
 
 
 if __name__ == "__main__":

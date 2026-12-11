@@ -201,7 +201,7 @@ def forward_child_record(raw, *, task_id, launch_id, workflow):
                 or not isinstance(row["message"], str)
                 or len(row["message"]) > 1800):
             return False
-    except (ValueError, TypeError, UnicodeError):
+    except (ValueError, TypeError, UnicodeError, RecursionError):
         return False
     get_logger(row["module"]).log(
         getattr(logging, row["level"]), "%s", redact_text(row["message"]),

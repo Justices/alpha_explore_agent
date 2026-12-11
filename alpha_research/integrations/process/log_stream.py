@@ -32,7 +32,7 @@ def _drain(fd, context):
         if oversized or pending:
             if oversized or not forward_child_record(pending.rstrip(b"\r"), **context):
                 rejected += 1
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("子进程日志读取中断 error=%s", failure_detail(exc), extra=context)
     finally:
         os.close(fd)

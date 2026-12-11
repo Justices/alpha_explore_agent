@@ -429,7 +429,7 @@ class TestConfigurableAgents(unittest.TestCase):
                     "type": "item.completed",
                     "item": {"type": "agent_message", "text": '{"ok":true}'},
                 },
-                {"type": "turn.completed", "usage": {"input_tokens": 1}},
+                {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
             ]
             return CompletedProcess(command, 0, "\n".join(map(json.dumps, events)), "")
 

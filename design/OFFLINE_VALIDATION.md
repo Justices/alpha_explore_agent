@@ -213,3 +213,17 @@
 确认全部研究已退出后，让原工作台正常关闭，并在受管命令会话中启动新服务。原任务 `591146fe3aca40c6b24a8f26e35a4252` 以 launch `c1841da3648c4950b208f7e266418a47` 接续，ASI / D1 / fundamental17 / MINVOL1M 的原范围、设置和两个槽位配额保持不变。北京时间 18:15:51 隔离原八条未知组，18:15:57 提交原计划第二组的一条表达式，18:19:21 完成读回并释放槽位，18:19:25 才请求失败诊断。新 Alpha 为 `783gpQn2`，表达式 `rank(fnd17_ebitda2ev_a)`，来源标签已读回；绩效及稳健性审核有失败，不构成 Candidate。
 
 18:19:46 模型返回后任务结束；模型诊断记录为 `unavailable / ResearchError`，年度统计和最终归因仍有未完成项。父批次保存新 Alpha 和旧组 `pending_groups`，Campaign 保持 unresolved，批次预算仍为 used=2 / reserved=1 / limit=3；表达式账本由 26 增至 27，Intent 数由 4 增至 5。最终队列 waiting=0、submitted=0、read_back=4、unresolved=1，账号只保留旧未知组一个占用，预约释放为零。十九份受保护文件通过 Python 与 PowerShell 两次摘要核对，均未变化；旧未知八条没有重投或被结清。本次确认提交组隔离、剩余组执行和预算保护生效，未宣称整个 Campaign 或诊断归因完成。真实证据保存在同目录 `live_result.json`、`resume_request.json`、`resume_response.json`、`after_restart.json` 和 `workbench_process.json`。
+
+## 2026-12-11 统一运行日志验收（L1 → L2 → L3）
+
+验收基线为功能分支 `07f0690219bca72cbf3921e6efc54c040f0abf8a`，后续修复以最新提交和对应 CI 为准。不另开 P 阶段，不修改既有 Research Scope、Simulation 准入、RA 前置门槛或恢复证据。
+
+| 层级 | 必须通过的条件 | 证据 |
+| --- | --- | --- |
+| L1 架构与静态审计 | 统一 Logger/Handler；入口薄适配；业务进度、JSON stdout、封存回执独立；明确区分协议输出和诊断输出；不吞核心边界错误；敏感输入不进入日志；日志故障不改变业务结论 | 源码审查、架构及文档链接测试、修复提交 |
+| L2 离线验证 | Windows/Linux/macOS 全量回归；模拟三类工作流；子进程运行中输出；并发任务/线程隔离；槽位等待、网络与模型失败、未知退出仍保留回执语义；轮转、不可写路径、畸形帧、非 UTF-8、敏感信息、JSON stdout 验证 | 对应提交的 CI、专项与集成测试日志 |
+| L3 Windows 本地运行 | 同一 Workbench 控制台从启动、Runtime 就绪、任务入队、容量、角色决策、预登记、回测/读回、RA（通过才相关性）、归因到退出/未决均可追踪；按 task_id/launch_id 对照 workbench.log 和原始证据；实际多任务不串线 | 用户本地隔离验收记录；真实模型/Simulation 须另行明确授权，不自动提交 Alpha |
+
+首轮 CI [Ubuntu job 150029345593](https://github.com/Justices/alpha_explore_agent/actions/runs/48798324128/job/150029345593) 已执行 1611 项：15 failure、1 error、1 skipped。统一日志的 5 项专项均通过；全量未通过，不能宣布完成。失败明细为 CLI 超过 40 行（1）、正式设计目录链接不符合文件链接契约（13）、异步消费者测试期待单组启动与真实双组预填水位不一致（1）、Codex 双角色隔离测试的累计用量 fixture 缺 output_tokens（1 error）。本轮保持生产预填水位和严格用量校验，修正两个过期 fixture；CLI 将入口日志和参数整理委托应用适配器；设计链接落到实际源码文件。新增双管道并发隔离、文件轮转/重复配置/不可写路径和畸形帧后继续收集测试。上述修复须由新提交的回归证据确认，不以修改测试替代实际通过。
+
+当前状态：L1 IN_REVIEW；L2 FAILED_BASELINE / RETEST_REQUIRED；L3 NOT_RUN；总验收 NOT_ACCEPTED。未连接本地 Windows、未调用真实 BRAIN 或模型、未重投未知 Simulation、未提交 Alpha、未合并 main。后续须以实际结果更新本节，禁止用历史测试通过代替当前提交验收。

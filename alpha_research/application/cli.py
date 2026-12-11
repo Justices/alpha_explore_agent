@@ -1,9 +1,7 @@
 """CLI application composition root."""
 
-from alpha_research.observability import get_logger, failure_detail
-
-logger = get_logger(__name__)
 import os
+from alpha_research.observability import get_logger, failure_detail, configure_logging
 from alpha_research.state.task_workspace import task_identity
 from alpha_research.state.workspaces import admitted_identity
 
@@ -18,6 +16,8 @@ from alpha_research.application.standalone import (
     StandaloneResearchExecution,
 )
 
+logger = get_logger(__name__)
+
 
 def run_application(args, dependencies):
     root = args.state_root.resolve()
@@ -27,6 +27,9 @@ def run_application(args, dependencies):
     blocked = validate_entry_guards(args, root, identity)
     if blocked is not None:
         return blocked
+    if log_path := getattr(args, "runtime_log_path", None):
+        configure_logging(log_path=log_path)
+        logger.info("CLI 准入检查通过 command=%s", args.command)
 
     registry_path, registry_assignments = resolve_registry(args, root)
     result = dependencies.control_command_dispatcher(

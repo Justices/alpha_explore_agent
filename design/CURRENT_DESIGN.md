@@ -49,7 +49,7 @@ flowchart TD
 
 普通 Regular 的诊断探针回答预先声明的字段问题，生产表达式另行预登记。显式 PPA Profile 才启用最多 8 个算子、3 个不同数据字段以及 Sharpe 至少 1.0 的局部判定。平台 PPA 分类、Candidate 和 Preferred 各自有独立证据。优化流程可以提出成对的窗口扰动计划，计划本身的已执行回测数为零。
 
-源码见 [Regular](../alpha_research/workflows/regular/workflow.py)、[Campaign](../alpha_research/workflows/regular/campaign/)、[Super](../alpha_research/workflows/super_alpha/) 和 [Optimization](../alpha_research/workflows/optimization/)。
+源码见 [Regular](../alpha_research/workflows/regular/workflow.py)、[Campaign](../alpha_research/workflows/regular/campaign/runner.py)、[Super](../alpha_research/workflows/super_alpha/workflow.py) 和 [Optimization](../alpha_research/workflows/optimization/workflow.py)。
 
 ## 3. 模型决策、研究知识与确定性执行
 
@@ -65,7 +65,7 @@ ResearchAgent 拥有一次研究会话。Lead 和 Executor 是会话中按任务
 
 模型调用次数和累计 token 仅作统计，不设执行上限；普通研究不会因达到 80 次或历史 token 阈值暂停。`ModelCallPolicy` 的有效次数与 token 上限均为 null，模式为 observe。旧配置与账本中的 `max_calls`、`max_reported_tokens` 和可选 enforcement 标记只保留原证据身份，不再执行额度拦截；恢复原任务沿用原调用记录，继续累计。调用结果未明、记录摘要不符或用量修正未完成仍先对账，不重复发起未知调用。单次请求输出长度和独立受控执行的签名授权仍按各自契约校验。
 
-模型输入和决策可沿[角色路由配置](../alpha_research/agents/role_profile.json)、[调用服务](../alpha_research/agents/invocation.py)、[知识域](../alpha_research/knowledge/)和[优化规划器](../alpha_research/workflows/optimization/planner.py)追踪。
+模型输入和决策可沿[角色路由配置](../alpha_research/agents/role_profile.json)、[调用服务](../alpha_research/agents/invocation.py)、[知识域](../alpha_research/knowledge/service.py)和[优化规划器](../alpha_research/workflows/optimization/planner.py)追踪。
 
 ## 4. 一组回测如何占用和释放容量
 
@@ -101,7 +101,7 @@ Regular Campaign 可显式开启 `continuous`（CLI `--continuous`，工作台�
 
 下一轮模型输入带入同一有效范围最近三个批次的读回指标、失败检查和归因状态；父批次未决时只纳入已读回 child 的证据，并明确标记 partial_readback 和未决组数量。新一轮保留增量证据 checkpoint，不把它宣称为最终 Dataset 复盘；持续运行期间最终 Dataset 复盘与其优化不抢占主循环。原有表达式校验、去重和未知 POST 禁止重发规则仍然适用。用户停止、显式预算耗尽、全局平台/模型故障或安全证据阻塞会保存状态；完整范围轮次没有新增已核验结果时记为 no_verified_progress，避免失败空转，不宣称研究耗尽。
 
-关键实现见[持续轮次策略](../alpha_research/workflows/regular/campaign/continuation.py)、[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/)、[任务准入](../alpha_research/orchestration/admission/)、[回测协调器](../alpha_research/simulation/coordinator.py)、[表达式预算](../alpha_research/simulation/budget.py)及[账号 Runtime](../alpha_research/integrations/brain/runtime/)。
+关键实现见[持续轮次策略](../alpha_research/workflows/regular/campaign/continuation.py)、[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/__init__.py)、[任务准入](../alpha_research/orchestration/admission/service.py)、[回测协调器](../alpha_research/simulation/coordinator.py)、[表达式预算](../alpha_research/simulation/budget.py)及[账号 Runtime](../alpha_research/integrations/brain/runtime/account.py)。
 
 HTTP 传输仅对类型明确的 `requests.ConnectTimeout` 自动重试写请求，默认额外重试三次，间隔 2、5、15 秒。重试复用同一请求、Intent 和预算；若中途发生响应超时或其他可能已提交的异常，立即停止重发。每次进入提交阶段生成独立尝试标识；连接重试全部失败时，Runtime 在提交锁内按该标识归档未提交证明及原占用标记，写入进度和证明摘要后再释放标记。恢复必须核验原请求、准入记录、尝试标识及证明；证明已落盘但进度尚未写入的崩溃窗口也须匹配当前占用标记，不能借用上一尝试的证明。旧的 `UNKNOWN` 记录不会仅凭历史异常名称改成未提交。只读查询可对连接/响应超时及 429、502、503、504 做有限重试；已提交回测始终沿原地址读取。
 
@@ -139,7 +139,7 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 
 工作台的 Candidate 审核和 Preferred 复核历史各自分页、排序，默认按更新时间倒序、每页 20 条。只读查询先合并共享目录和隔离任务的完整历史，再按原始数值或时间排序后分页；共享绑定不重复计数，缺失指标在两个排序方向都置后。页码、每页条数和排序在后台刷新时保留，记录减少时收缩到有效末页；不以状态概览最近 200 条的截断列表代替完整历史，也不改变资格结论。
 
-源码见[任务监督](../alpha_research/orchestration/tasks/supervisor.py)、[恢复协调](../alpha_research/orchestration/recovery/)、[状态存储](../alpha_research/state/)、[状态查询](../alpha_research/application/queries/)和[任务维护](../alpha_research/application/task_maintenance.py)。
+源码见[任务监督](../alpha_research/orchestration/tasks/supervisor.py)、[恢复协调](../alpha_research/orchestration/recovery/workflow.py)、[状态存储](../alpha_research/state/store.py)、[状态查询](../alpha_research/application/queries/service.py)和[任务维护](../alpha_research/application/task_maintenance.py)。
 
 ## 7. 入口、控制面和验证范围
 
@@ -150,7 +150,7 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 | 离线演练 | 合成模型与平台适配器可驱动领域工作流；research_cycle 另提供独立离线实验循环 | 可检验预登记、拒绝、归因和恢复分支。离线记录保留 synthetic 身份 |
 | 平台与供应商集成 | BRAIN 凭证归账号客户端，角色模型凭证归各自 provider；deploy 提供独立服务部署材料 | 授权、费用、真实回测与发布准入各有证据。系统没有自动提交 Alpha 的业务路径 |
 
-核对本分支时采用源码静态追踪。已有验收记录载明，一个独立工作台任务取得 17 条 TOP1200 回测及 RA 失败结果；接续至 TOP400 时首组 8 条遇到 POST 连接异常，缺少恢复地址。另一次限额 24 条的样例也留有未知提交。真实环境下从 Dataset 最终归因到优化收尾仍缺闭环证据。定位实现可从[工作台](../workbench/)、[受控执行](../alpha_research/application/controlled_execution.py)、[控制任务](../alpha_research/orchestration/control/)、[离线循环](../alpha_research/research_cycle/)及[验收记录](OFFLINE_VALIDATION.md)进入。
+核对本分支时采用源码静态追踪。已有验收记录载明，一个独立工作台任务取得 17 条 TOP1200 回测及 RA 失败结果；接续至 TOP400 时首组 8 条遇到 POST 连接异常，缺少恢复地址。另一次限额 24 条的样例也留有未知提交。真实环境下从 Dataset 最终归因到优化收尾仍缺闭环证据。定位实现可从[工作台](../workbench/serve.py)、[受控执行](../alpha_research/application/controlled_execution.py)、[控制任务](../alpha_research/orchestration/control/service.py)、[离线循环](../alpha_research/research_cycle/engine.py)及[验收记录](OFFLINE_VALIDATION.md)进入。
 
 ## 8. 运行日志与进度观测
 

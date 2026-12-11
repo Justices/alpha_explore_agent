@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -72,6 +72,65 @@ class RuntimeLoggingTests(unittest.TestCase):
             self.assertIn("worker-log", self.console.getvalue())
         finally:
             other.reset(token)
+
+    def test_concurrent_child_streams_never_mix_task_context(self):
+        barrier = Barrier(2)
+        errors = []
+        def run(task_id, launch_id, marker):
+            try:
+                with child_log_stream(task_id=task_id, launch_id=launch_id, workflow="regular") as writer:
+                    barrier.wait(timeout=3)
+                    row = {"level": "INFO", "module": "alpha_research.test",
+                           "message": marker, "pid": 123, "thread": "worker"}
+                    for _ in range(20):
+                        writer.write((WIRE_PREFIX + json.dumps(row) + "\n").encode("ascii"))
+            except Exception as exc:
+                errors.append(exc)
+        threads = [Thread(target=run, args=(task * 32, launch * 32, marker))
+                   for task, launch, marker in (("a", "b", "task-one"), ("c", "d", "task-two"))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        for task, launch, marker in (("a", "b", "task-one"), ("c", "d", "task-two")):
+            lines = [line for line in self.console.getvalue().splitlines() if marker in line]
+            self.assertEqual(len(lines), 20)
+            self.assertTrue(all("task=" + task * 32 in line and
+                                "launch=" + launch * 32 in line for line in lines))
+
+    def test_rotation_reconfiguration_and_file_failure(self):
+        from logging.handlers import RotatingFileHandler
+        with TemporaryDirectory() as directory:
+            path = Path(directory).resolve() / "runtime.log"
+            try:
+                configure_logging(stream=self.console, log_path=path, level="INFO")
+                configure_logging(stream=self.console, log_path=path, level="INFO")
+                handlers = [h for h in self.root_logger.handlers if isinstance(h, RotatingFileHandler)]
+                self.assertEqual(len(handlers), 1)
+                handlers[0].maxBytes = 600
+                handlers[0].backupCount = 2
+                logger = get_logger("alpha_research.test")
+                for index in range(12):
+                    logger.info("rotation-marker-%s %s", index, "x" * 300)
+                self.assertEqual(len(list(path.parent.glob("runtime.log.*"))), 2)
+                self.assertIn("rotation-marker-11", path.read_text(encoding="utf-8"))
+                self.assertEqual(self.console.getvalue().count("rotation-marker-11"), 1)
+                # A directory cannot be opened as a log file.
+                configure_logging(stream=self.console, log_path=path.parent, level="INFO")
+                logger.info("console-still-works")
+                self.assertIn("console-still-works", self.console.getvalue())
+            finally:
+                configure_logging(stream=self.console, level="INFO")
+
+    def test_malformed_frame_cannot_stop_reader(self):
+        with child_log_stream(task_id="a"*32, launch_id="b"*32, workflow="regular") as writer:
+            writer.write((WIRE_PREFIX + "[" * 2000 + "]" * 2000 + "\n").encode("ascii"))
+            row = {"level": "INFO", "module": "alpha_research.test",
+                   "message": "after-invalid-frame", "pid": 123, "thread": "worker"}
+            writer.write((WIRE_PREFIX + json.dumps(row) + "\n").encode("ascii"))
+        self.assertIn("after-invalid-frame", self.console.getvalue())
 
     def test_redaction_and_safe_exception(self):
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-secret-fixture"}):
