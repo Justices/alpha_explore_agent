@@ -8,6 +8,9 @@ from threading import Event, RLock, Thread
 from uuid import uuid4
 
 from alpha_research.state.capacity import SlotAdmissionError
+from alpha_research.observability import get_logger, log_context, failure_detail
+
+logger = get_logger(__name__)
 from alpha_research.domain.tasks import LaunchSpec
 from alpha_research.state.launch_lifecycle import PROTOCOL, read_receipt
 from alpha_research.integrations.process.observation import ProcessObserver
@@ -102,7 +105,8 @@ class TaskSupervisor:
         while not self._wake.wait(0.5):
             try:
                 self.dispatch_ready()
-            except (OSError, ValueError, RuntimeError):
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.error("任务调度暂停 error=%s", failure_detail(exc))
                 with self.lock:
                     self.queue_paused = True
 
@@ -141,6 +145,8 @@ class TaskSupervisor:
             self.tasks.save(row)
             self.pending.append(row["task_id"])
             self.explicit_pending.add(row["task_id"])
+            logger.info("任务已入队", extra={"task_id": row["task_id"], "launch_id": launch_id,
+                                            "workflow": workflow})
         if self._scheduler is not None:
             self.dispatch_ready()
         return self.tasks.load(row["task_id"])
@@ -191,6 +197,7 @@ class TaskSupervisor:
                         None,
                     )
                     if row is None:
+                        logger.debug("等待任务容量准入", extra={"task_id": task_id})
                         return
                     task_id = row["task_id"]
                 try:
@@ -199,6 +206,7 @@ class TaskSupervisor:
                     if binding is None:
                         return
                 except SlotAdmissionError:
+                    logger.debug("等待可用 Simulation Slot", extra={"task_id": task_id})
                     return
                 try:
                     manifest, _, lease = self.tasks.launch_paths(
@@ -227,6 +235,9 @@ class TaskSupervisor:
                         json.dumps(row.get("models")),
                         row.get("attached") is True,
                     )
+                    logger.info("任务容量已预留 slots=%s", binding.slots,
+                                extra={"task_id": task_id, "launch_id": row["launch_id"],
+                                       "workflow": row["active_workflow"]})
                     if background:
                         thread = Thread(
                             target=self._run,
@@ -238,7 +249,8 @@ class TaskSupervisor:
                         thread.start()
                     else:
                         self._run(spec)
-                except BaseException:
+                except BaseException as exc:
+                    logger.error("任务分派异常 error=%s", failure_detail(exc), extra={"task_id": task_id})
                     self.threads.pop(task_id, None)
                     self.admission.retire(task_id)
                     if task_id in self.pending:
@@ -251,15 +263,22 @@ class TaskSupervisor:
 
     def _run(self, spec):
         task_id = spec.binding.task_id
-        try:
-            self.launcher.run(spec)
-        finally:
-            with self.lock:
-                try:
-                    self.threads.pop(task_id, None)
-                    self.reconcile_exit(self.tasks.load(task_id))
-                finally:
-                    self.admission.retire(task_id)
+        with log_context(task_id=task_id, launch_id=spec.binding.launch_id, workflow=spec.workflow):
+            logger.info("任务开始执行 attached=%s", spec.attached)
+            try:
+                self.launcher.run(spec)
+            except Exception as exc:
+                logger.error("任务执行边界异常 error=%s", failure_detail(exc))
+                raise
+            finally:
+                with self.lock:
+                    try:
+                        self.threads.pop(task_id, None)
+                        row = self.reconcile_exit(self.tasks.load(task_id))
+                        logger.info("任务退出核对 status=%s local_exit_verified=%s",
+                                    row.get("status"), row.get("local_exit_verified", False))
+                    finally:
+                        self.admission.retire(task_id)
 
     @contextmanager
     def maintenance(self, task_id):
@@ -314,6 +333,9 @@ class TaskSupervisor:
                 self.explicit_pending.discard(task_id)
                 row.update(status="cancelled", local_exit_verified=True)
             self.tasks.save(row)
+            logger.info("收到任务停止请求 status=%s", row["status"],
+                        extra={"task_id": task_id, "launch_id": row.get("launch_id"),
+                               "workflow": row.get("active_workflow")})
             return row
 
     def acknowledge_exit(self, task_id):

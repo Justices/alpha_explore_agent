@@ -14,6 +14,9 @@ from alpha_research.simulation.receipts import (
 )
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.filesystem import LocalFileSystem
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 
 class SimulationStopped(RuntimeError):
@@ -74,6 +77,8 @@ class SimulationCoordinator:
         if self.in_flight is not None:
             self.in_flight.register(path, "simulation")
         self.intents.transition(path, expected_status=intent.status, status="POSTING")
+        logger.info("Simulation 已预登记并进入 POSTING batch_id=%s operation=%s",
+                    record["batch_id"], command)
         try:
             gateway = PlatformCasePort(self.gateway, CaseBinding(
                 record["metadata"]["runner"]["case_key"], record["metadata"]["runner"]["run_id"]))
@@ -94,8 +99,12 @@ class SimulationCoordinator:
                     response_ref=str(response_path),
                     response_sha256=digest,
                 )
+            logger.info("Simulation 响应已保存 batch_id=%s deferred=%s",
+                        record["batch_id"], deferred)
             return SimulationResponse(raw, response_path, digest)
         except BaseException as exc:
+            logger.error("Simulation 响应未确认 batch_id=%s error=%s",
+                         record["batch_id"], failure_detail(exc))
             try:
                 current = self.intents.load(path)
                 if current.status == "POSTING":
@@ -153,6 +162,8 @@ class SimulationCoordinator:
             self.intents.transition(
                 path, expected_status="RESPONSE_RECEIVED", status="OUTCOME_UNKNOWN"
             )
+            logger.warning("Simulation 读回不完整 batch_id=%s expected_count=%s",
+                           record["batch_id"], expected_count)
             raise SimulationReadbackError("simulation readback is incomplete")
         receipt_path = self.intents.resolve(receipt_path)
         if receipt_path.parent != self.intents.resolve(path).parent:
@@ -167,6 +178,7 @@ class SimulationCoordinator:
         )
         if self.in_flight is not None:
             self.in_flight.settle(path)
+        logger.info("Simulation 读回已核验 batch_id=%s count=%s", record["batch_id"], expected_count)
         return SimulationReadback(
             json.dumps(rows, ensure_ascii=False, allow_nan=False), receipt_path
         )
@@ -192,6 +204,7 @@ class SimulationCoordinator:
             response_ref=str(response_path),
             response_sha256=digest,
         )
+        logger.info("Simulation 已保存收集响应 batch_id=%s", record["batch_id"])
         return SimulationResponse(raw, response_path, digest)
 
     def reconcile(

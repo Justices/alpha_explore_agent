@@ -24,3 +24,7 @@
 工作台加载 Region、Universe 和 Dataset 目录供选择范围，提交时核对范围并创建任务。Agent 在执行到具体 Dataset / Universe 时按需获取详情、字段和算子，优先复用七天内的有效缓存；手动准备字段和算子为可选操作。每次研究固定引用共享 knowledge 中按内容摘要保存的快照版本，后续缓存更新不改变已引用的证据。原研究引用缺失、损坏或过期时保留未决状态，不自动换用新证据；未知回测仍按原回执恢复。显式刷新目录继续要求运行任务退出。
 
 模型 Token 用量默认只统计，不因累计数值自动暂停研究。Codex 持久会话按本次新增用量计数，避免重复累加线程总量；原始报告和更正证据均保留。
+
+## 本地工作台与运行日志
+
+从 checkout 根目录执行 `python -m workbench.serve --port 8765 --state-root .alpha-runtime --credentials-from-config`，访问 `http://127.0.0.1:8765/`。配置凭证模式仍须预设 `BRAIN_CREDENTIALS_FILE`。默认 INFO 日志实时输出至启动控制台（stderr）和 `.alpha-runtime/state/logs/runtime/workbench.log`，包括受管研究子进程。Windows CMD 可先执行 `set ALPHA_LOG_LEVEL=DEBUG`，macOS/Linux 可先执行 `export ALPHA_LOG_LEVEL=DEBUG`，查看轮询和容量等待。业务进度 JSONL 和封存退出回执保持原契约；原始未结构化子进程诊断不输出敏感文本，CLI stdout 仍为机器可读结果。日志配置、轮转与安全边界详见[系统设计](design/CURRENT_DESIGN.md)。

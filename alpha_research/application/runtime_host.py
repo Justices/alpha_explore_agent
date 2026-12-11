@@ -1,6 +1,7 @@
 """Own the shared account transport and its single research task supervisor."""
 
 import argparse
+import os
 from pathlib import Path
 from threading import Event
 
@@ -9,6 +10,9 @@ from alpha_research.application.task_control import TaskControlEndpoint
 from alpha_research.application.task_admission import TaskConnectionAdmission
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.integrations.brain.service import running_service
+from alpha_research.observability import configure_logging, get_logger, failure_detail
+
+logger = get_logger(__name__ if __package__ else "alpha_research.application.runtime_host")
 
 
 class ResearchServiceHost:
@@ -38,6 +42,7 @@ class ResearchServiceHost:
         if self.application is not None or self._closed:
             raise RuntimeError("research service host cannot be reopened")
         try:
+            logger.info("共享 Research Runtime 初始化")
             if self.transport is None:
                 context = running_service(
                     self.root, credentials=self.credentials,
@@ -55,8 +60,10 @@ class ResearchServiceHost:
             )
             self.application.supervisor.open(restore_waiting=self.restore_waiting)
             self.transport.attach_task_control(TaskControlEndpoint(self.application))
+            logger.info("共享 Research Runtime 已就绪")
             return self
         except BaseException as exc:
+            logger.error("Research Runtime 初始化失败 error=%s", failure_detail(exc))
             try:
                 self.close()
             except Exception as cleanup:
@@ -80,7 +87,9 @@ class ResearchServiceHost:
                 failures.append(exc)
         self.credentials = None
         if failures:
+            logger.error("Research Runtime 关闭失败 count=%s", len(failures))
             raise ExceptionGroup("research service resources could not close", failures)
+        logger.info("共享 Research Runtime 已关闭")
 
     def __exit__(self, exc_type, exc, traceback):
         self.close()
@@ -92,6 +101,7 @@ def main():
     parser.add_argument("--config", type=Path)
     parser.add_argument("--registry", type=Path)
     args = parser.parse_args()
+    configure_logging(log_path=args.state_root.resolve() / "state" / "logs" / "runtime" / f"runtime-{os.getpid()}.log")
     options = ["--state-root", str(args.state_root.resolve())]
     for name in ("config", "registry"):
         if value := getattr(args, name):

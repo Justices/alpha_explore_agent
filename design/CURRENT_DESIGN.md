@@ -151,3 +151,11 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 | 平台与供应商集成 | BRAIN 凭证归账号客户端，角色模型凭证归各自 provider；deploy 提供独立服务部署材料 | 授权、费用、真实回测与发布准入各有证据。系统没有自动提交 Alpha 的业务路径 |
 
 核对本分支时采用源码静态追踪。已有验收记录载明，一个独立工作台任务取得 17 条 TOP1200 回测及 RA 失败结果；接续至 TOP400 时首组 8 条遇到 POST 连接异常，缺少恢复地址。另一次限额 24 条的样例也留有未知提交。真实环境下从 Dataset 最终归因到优化收尾仍缺闭环证据。定位实现可从[工作台](../workbench/)、[受控执行](../alpha_research/application/controlled_execution.py)、[控制任务](../alpha_research/orchestration/control/)、[离线循环](../alpha_research/research_cycle/)及[验收记录](OFFLINE_VALIDATION.md)进入。
+
+## 8. 运行日志与进度观测
+
+统一运行日志由 `alpha_research/observability.py` 持有，使用 Python 标准 logging。业务模块只获取命名 Logger，不自行注册 Handler；工作台、独立 Runtime 与真实 CLI 入口负责配置。默认 INFO，`ALPHA_LOG_LEVEL=DEBUG` 可显示轮询、容量等待和平台 HTTP 成功请求；状态查询轮询默认 DEBUG，防止工作台刷屏。所有运行日志走 stderr（不是 JSON stdout），附模块、进程、线程、Task、Launch、Workflow；模型边界另记角色、后端、调用 ID、耗时及用量，Simulation 记录 Intent 状态和 Batch。无可用上下文时显示 `-`，不虚构关联。
+
+工作台进程在状态根 `state/logs/runtime/workbench.log` 持有轮转日志（5 MiB，5 个备份），独立 Runtime 和运行类独立 CLI 使用按 PID 隔离的日志文件，避免多个进程写同一轮转文件。只读 CLI 不额外创建日志文件。子进程继承专用 stderr 管道，父进程持续排空并转发受控 JSON 日志帧至同一控制台与服务日志；不等待研究结束才显示。任意原始 stderr（含非 UTF-8、供应商输出、未格式化异常）不直接打印或持久化，只记录抑制行数与退出边界。stdout 保留既有结果协议，由 LaunchExecution 解析、封存退出回执，不转作日志。单个日志不可用不能改变研究结果或成为重试、恢复、释放占用的授权。
+
+业务进度 `write_progress` 仍写原有 `{time,message}` JSONL，且将安全文本同步到统一运行日志。进度、运行日志、模型审计、Intent 与封存回执职责分离；运行日志不能证明任务已退出或平台回测已完成。日志不得传入完整模型 Prompt/响应、HTTP body、查询参数、Cookie、Authorization、原始供应商错误及凭证；异常记录类型与源码位置，集中脱敏作为第二道防线。源码见 [统一日志](../alpha_research/observability.py)、[子进程日志流](../alpha_research/integrations/process/log_stream.py)。

@@ -13,6 +13,20 @@ from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.state.paths import default_state_root, expand_path
 from alpha_research.state.writer_lock import WriterLockError
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
+_POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/evaluations", "/api/models", "/api/research-summary"}
+
+
+def _log_route(path):
+    route = str(path).split("?", 1)[0]
+    if route in _KNOWN_ROUTES:
+        return route
+    if re.fullmatch(r"/api/tasks/[0-9a-f]{32}/(?:status|events)", route):
+        return route
+    return "<unknown>"
 
 from alpha_research.application.task_configuration import (
     listed_models,
@@ -60,6 +74,30 @@ def handler_for(
     commands = WorkbenchCommands(workspace)
 
     class Handler(BaseHTTPRequestHandler):
+        def handle_one_request(self):
+            self._request_started = monotonic()
+            return super().handle_one_request()
+
+        def log_request(self, code="-", size="-"):
+            # No request body, query string, cookie, or authorization header.
+            status = int(code) if str(code).isdigit() else 0
+            route = _log_route(getattr(self, "path", ""))
+            method = getattr(self, "command", "")
+            method = method if method in {"GET", "POST", "HEAD", "OPTIONS"} else "OTHER"
+            elapsed = (monotonic() - getattr(self, "_request_started", monotonic())) * 1000
+            log = (logger.error if status >= 500 else logger.warning if status >= 400
+                   else logger.debug if method == "GET" and (route in _POLL_ROUTES or route.startswith("/api/tasks/"))
+                   else logger.info)
+            log("HTTP %s %s status=%s elapsed_ms=%.1f", method, route, status, elapsed)
+
+        def log_message(self, format, *args):
+            # BaseHTTPRequestHandler formats untrusted request lines here.
+            # The structured log_request above is the only access-log owner.
+            pass
+
+        def log_error(self, format, *args):
+            logger.debug("HTTP 协议错误 route=%s", _log_route(getattr(self, "path", "")))
+
         def respond(self, code, content_type, body, cookie=None, etag=None):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
@@ -142,6 +180,7 @@ def handler_for(
             if self.headers.get_content_type() != "application/json":
                 self.respond_json(415, {"error": "请求必须使用 JSON"})
                 return
+            request = None
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 maximum = (
@@ -214,7 +253,8 @@ def handler_for(
                 self.respond_json(400, {"error": "无法读取请求"})
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})
-            except (OSError, RuntimeError, KeyError, TypeError):
+            except (OSError, RuntimeError, KeyError, TypeError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                 self.respond_json(
                     503, {"error": ("本地文件尚未清理完成，请关闭占用文件后重试删除"
                                    if self.path == "/api/research" and isinstance(request, dict)
@@ -250,7 +290,8 @@ def handler_for(
                         report = queries.evaluation_history(**params)
                 except ValueError:
                     self.respond_json(400, {"error": "审核查询参数无效"})
-                except (OSError, TypeError, KeyError):
+                except (OSError, TypeError, KeyError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "审核记录暂不可读取"})
                 else:
                     self.respond_json(200, report)
@@ -329,7 +370,8 @@ def handler_for(
                     self.respond_json(200, result)
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})
-                except (OSError, RuntimeError, KeyError, TypeError):
+                except (OSError, RuntimeError, KeyError, TypeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(
                         503, {"error": "BRAIN 平台目录或槽位状态暂不可读取，请重试"}
                     )
@@ -337,7 +379,8 @@ def handler_for(
             if self.path == "/api/tasks":
                 try:
                     self.respond_json(200, workspace.snapshot())
-                except (OSError, ValueError, RuntimeError):
+                except (OSError, ValueError, RuntimeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "任务状态不可读取"})
                 return
             if self.path.startswith("/api/tasks/"):
@@ -352,7 +395,8 @@ def handler_for(
                             else {"events": queries.events(task_id)}
                         )
                     self.respond_json(200, result)
-                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(404, {"error": "任务记录不可读取"})
                 return
             if self.path in {"/api/launch", "/api/launches"}:
@@ -367,7 +411,8 @@ def handler_for(
                         if history
                         else {"status": "idle"},
                     )
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "任务启动记录不可读取"})
                 return
             if self.path == "/api/credentials":
@@ -389,14 +434,16 @@ def handler_for(
             if self.path == "/api/models":
                 try:
                     self.respond_json(200, listed_models(agent_args, root))
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "模型注册中心不可用"})
                 return
             if self.path == "/api/workbench-records":
                 try:
                     payload = load_workbench_records(root)
                     self.respond_json(200, payload, etag=workbench_revision(payload))
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "项目工作台记录不可读取"})
                 return
             url = urlsplit(self.path)
@@ -406,7 +453,8 @@ def handler_for(
                     task_id = parse_qs(url.query).get("task_id", [""])[0]
                     with workspace.read_queries() as queries:
                         report = queries.campaign_summary(target, task_id)
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(404, {"error": "没有可读取的研究复盘"})
                 else:
                     self.respond_json(200, report)
@@ -426,7 +474,8 @@ def handler_for(
                 TypeError,
                 KeyError,
                 subprocess.SubprocessError,
-            ):
+            ) as exc:
+                logger.error("HTTP 状态查询失败 error=%s", failure_detail(exc))
                 self.respond_json(503, {"error": "Agent status unavailable"})
                 return
             self.respond(200, "application/json; charset=utf-8", payload)

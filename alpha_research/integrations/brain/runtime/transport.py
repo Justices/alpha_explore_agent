@@ -5,6 +5,9 @@ from threading import Condition
 import requests
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 from alpha_research.progress import write_progress
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 
 class BrainTransport:
@@ -23,8 +26,17 @@ class BrainTransport:
             if self._closing:
                 raise PlatformError("account transport is closed")
             self._active_calls += 1
+        started = time.monotonic()
+        safe_method = method if method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "OTHER"
         try:
-            return self._request(method, path, retry_stop=retry_stop, **kwargs)
+            response = self._request(method, path, retry_stop=retry_stop, **kwargs)
+            logger.debug("BRAIN HTTP %s status=%s elapsed_ms=%.1f", safe_method,
+                         response.status_code, (time.monotonic() - started) * 1000)
+            return response
+        except Exception as exc:
+            logger.warning("BRAIN HTTP %s failed elapsed_ms=%.1f error=%s", safe_method,
+                           (time.monotonic() - started) * 1000, failure_detail(exc))
+            raise
         finally:
             with self._idle:
                 self._active_calls -= 1
@@ -55,6 +67,7 @@ class BrainTransport:
                     if attempt == len(self.retry_delays) or (retry_stop and retry_stop()):
                         raise PlatformNetworkError(code) from cause
                     delay = self.retry_delays[attempt]
+                    logger.warning("BRAIN 网络重试 reason=%s attempt=%s delay_s=%s", code, attempt + 1, delay)
                     write_progress(f"{'连接超时' if unconnected else '平台查询超时或断线'}，{delay} 秒后重试 · {attempt + 1}/{len(self.retry_delays)}")
                     time.sleep(delay)
                     if retry_stop and retry_stop():
@@ -79,6 +92,8 @@ class BrainTransport:
                     )
                 except (TypeError, ValueError):
                     delay = self.retry_delays[attempt]
+                logger.warning("BRAIN HTTP 重试 status=%s attempt=%s delay_s=%s",
+                               response.status_code, attempt + 1, delay)
                 time.sleep(delay)
                 continue
             if not 200 <= response.status_code < 300:

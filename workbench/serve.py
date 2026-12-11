@@ -16,6 +16,14 @@ from alpha_research.application.task_configuration import (
     initialize_research_config,
 )
 from workbench.http.handler import handler_for
+from alpha_research.observability import configure_logging, get_logger, failure_detail
+
+logger = get_logger(__name__ if __package__ else "workbench.serve")
+
+
+class WorkbenchServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        logger.error("HTTP 请求处理异常 error=%s", failure_detail(sys.exc_info()[1]))
 
 
 if __name__ == "__main__":
@@ -32,6 +40,7 @@ if __name__ == "__main__":
         help="Use BRAIN_CREDENTIALS_FILE instead of browser credentials",
     )
     args = parser.parse_args()
+    configure_logging()
     state_root = (
         expand_path(args.state_root).resolve()
         if args.state_root
@@ -50,8 +59,11 @@ if __name__ == "__main__":
         if service_lock.parent.is_symlink() or service_lock.is_symlink():
             raise ValueError("工作台服务锁路径不能是符号链接")
         with SingleWriterLock(service_lock):
+            configure_logging(log_path=state_root / "state" / "logs" / "runtime" / "workbench.log")
+            logger.info("工作台初始化 port=%s state_root=%s credentials_source=%s", args.port, state_root,
+                        "config_file" if args.credentials_from_config else "browser_session")
             initialize_research_config(agent_args, state_root)
-            with ThreadingHTTPServer(
+            with WorkbenchServer(
                 ("127.0.0.1", args.port),
                 handler_for(
                     agent_args,
@@ -62,16 +74,14 @@ if __name__ == "__main__":
                 try:
                     if args.credentials_from_config:
                         server.RequestHandlerClass.workspace_resources.open()
-                    print(f"Open http://127.0.0.1:{args.port}/", flush=True)
+                    logger.info("工作台已启动 http://127.0.0.1:%s/", args.port)
                     server.serve_forever()
                 except KeyboardInterrupt:
-                    pass
+                    logger.info("收到工作台停止请求")
                 finally:
                     server.RequestHandlerClass.workspace_resources.close()
+                    logger.info("工作台已关闭")
     except (WriterLockError, OSError, ValueError) as exc:
-        detail = str(exc) if type(exc) is ValueError else type(exc).__name__
-        print(
-            f"工作台无法启动：{detail}；请检查端口、状态目录、研究配置及已有服务进程",
-            file=sys.stderr,
-        )
+        logger.error("工作台无法启动；请检查端口、状态目录、研究配置及已有服务进程 error=%s",
+                     failure_detail(exc))
         sys.exit(1)

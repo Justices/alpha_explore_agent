@@ -1,6 +1,8 @@
 """CLI application composition root."""
 
-import sys
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 import os
 from alpha_research.state.task_workspace import task_identity
 from alpha_research.state.workspaces import admitted_identity
@@ -41,7 +43,7 @@ def run_application(args, dependencies):
                 args, root, registry_path, registry_assignments
             )
         except (OSError, ValueError, RuntimeError) as exc:
-            print(f"research admission unavailable: {exc}", file=sys.stderr)
+            logger.error("research admission unavailable error=%s", failure_detail(exc))
             return 2
 
     return ResearchCommandApplication(dependencies).run(

@@ -1,5 +1,7 @@
 """Application boundary for one admitted CLI research execution."""
-import sys
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 
 from alpha_research.application.composition import ResearchCompositionRoot
 from alpha_research.application.research_execution import ResearchCommandExecutor
@@ -15,6 +17,7 @@ class ResearchCommandApplication:
     def run(self, args, root, identity, registry_path, registry_assignments, *, environment=None):
         resources = None
         exit_code = 2
+        logger.info("研究执行开始 command=%s", args.command)
         try:
             resources = self.composition.open(
                 args, root, identity, registry_path, registry_assignments, environment=environment)
@@ -24,15 +27,16 @@ class ResearchCommandApplication:
             exit_code = self.executor.execute(args, resources)
         except Exception as exc:
             if isinstance(exc, ScopeDiscoveryError):
-                write_progress(f"研究范围核验失败 · {exc}")
+                write_progress(f"研究范围核验失败 · {type(exc).__name__}")
             else:
                 write_progress(f"研究已暂停，异常类型：{type(exc).__name__}")
-            print(f"research paused: {exc}", file=sys.stderr)
+            logger.error("research paused error=%s", failure_detail(exc))
         finally:
             if resources is not None:
                 try:
                     resources.close()
                 except Exception as exc:
-                    print(f"research cleanup unresolved: {type(exc).__name__}", file=sys.stderr)
+                    logger.error("research cleanup unresolved error=%s", failure_detail(exc))
                     exit_code = exit_code or 1
+        logger.info("研究执行结束 exit_code=%s", exit_code)
         return exit_code

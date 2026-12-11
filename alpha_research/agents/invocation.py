@@ -20,6 +20,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from alpha_research.progress import write_progress
+from alpha_research.observability import get_logger, failure_detail
+
+logger = get_logger(__name__)
 from alpha_research.state.fingerprint import canonical_json_bytes as _json_bytes
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
@@ -356,6 +359,7 @@ class ModelInvocationService:
             expected_research_id=identity.research_id,
         )
         if replay is not None:
+            logger.info("复用已验证模型决策 role=%s backend=%s", selected_role, selected_backend)
             audit = read_trusted_json(
                 self.journal.call_paths(replayed_call[0])[2], label="global audit"
             )
@@ -416,6 +420,8 @@ class ModelInvocationService:
         error = None
         receipt = None
         task_label = task if task in TASK_INSTRUCTIONS else "research"
+        logger.info("模型调用开始 role=%s backend=%s model=%s call_id=%s task=%s",
+                    selected_role, selected_backend, config.get("model"), call_id, task_label)
         write_progress(f"正在请求模型决策 · {task_label}")
         try:
             if (
@@ -490,7 +496,11 @@ class ModelInvocationService:
         if self.in_flight is not None:
             self.in_flight.settle(global_record)
         if error is not None:
+            logger.error("模型调用失败 role=%s backend=%s call_id=%s elapsed_ms=%s error=%s",
+                         selected_role, selected_backend, call_id, latency_ms, failure_detail(error))
             write_progress(f"模型调用失败 · {task_label}")
             raise error
+        logger.info("模型调用完成 role=%s backend=%s call_id=%s elapsed_ms=%s token_in=%s token_out=%s",
+                    selected_role, selected_backend, call_id, latency_ms, token_in, token_out)
         write_progress(f"模型已返回 · {task_label}")
         return DecisionResult.create(identity, call_id, return_value)
