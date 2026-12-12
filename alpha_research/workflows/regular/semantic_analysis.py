@@ -4,11 +4,17 @@ import copy
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import (
+    ResearchError, BatchRecoveryRequired, SemanticDecisionRejected,
+)
+from alpha_research.observability import get_logger
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_ROLES, require_source_descriptions, _check_semantic_row, _text,
 )
+
+logger = get_logger(__name__)
+
 
 PROFILE_CONTRACT = "dataset_semantics_v2"
 PACKET_SIZE = 8
@@ -41,18 +47,18 @@ def _attributes(row, keys, source):
         if value is None:
             continue
         if not isinstance(value, dict) or "value" not in value:
-            raise ResearchError("semantic attribute lacks source evidence")
+            raise ResearchError(f"semantic attribute {key} lacks source evidence")
         if set(value) == {"value", "source_excerpt"}:
             excerpt = value["source_excerpt"]
             if not _text(value["value"]) or not _text(excerpt) or excerpt not in source["description"]:
-                raise ResearchError("semantic attribute excerpt is not in the source")
+                raise ResearchError(f"semantic attribute {key} excerpt is not in the source")
         elif set(value) == {"value", "source_key"}:
             source_key = METADATA_KEYS.get(key)
             if (source_key is None or value["source_key"] != source_key
                     or source.get(source_key) is None or source[source_key] != value["value"]):
-                raise ResearchError("semantic attribute metadata is not source-bound")
+                raise ResearchError(f"semantic attribute {key} metadata is not source-bound")
         else:
-            raise ResearchError("semantic attribute evidence format is invalid")
+            raise ResearchError(f"semantic attribute {key} evidence format is invalid")
 
 
 def _dataset(row, inputs):
@@ -63,13 +69,40 @@ def _dataset(row, inputs):
 def _fields(rows, sources):
     if not isinstance(rows, list) or len(rows) != len(sources):
         raise ResearchError("semantic analysis must cover the exact field packet")
-    for row, source in zip(rows, sources):
-        _check_semantic_row(row, source["description"])
-        if (row.get("field_id") != source["id"]
-                or row.get("semantic_role") not in tuple(SEMANTIC_ROLES)
-                or row.get("signal_use") not in USES):
-            raise ResearchError("semantic field identity or classification is invalid")
-        _attributes(row, FIELD_ATTRIBUTES, source)
+    for index, (row, source) in enumerate(zip(rows, sources), start=1):
+        try:
+            _check_semantic_row(row, source["description"])
+            if row.get("field_id") != source["id"]:
+                raise ResearchError("semantic field identity is invalid")
+            if row.get("semantic_role") not in tuple(SEMANTIC_ROLES):
+                raise ResearchError("semantic_role is invalid")
+            if row.get("signal_use") not in USES:
+                raise ResearchError("signal_use is invalid")
+            _attributes(row, FIELD_ATTRIBUTES, source)
+        except ResearchError as exc:
+            # All messages above are application-authored, not model text.
+            raise ResearchError(f"field row {index}: {exc}") from exc
+
+
+def _ordered_fields(answer, sources):
+    """Canonicalize order only after checking the exact set of identities."""
+    rows = answer.get("fields") if isinstance(answer, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(sources):
+        raise ResearchError("semantic analysis must cover the exact field packet")
+    by_id = {}
+    for row in rows:
+        if not isinstance(row, dict) or not _text(row.get("field_id")):
+            raise ResearchError("semantic field identity is missing")
+        field = row["field_id"]
+        if field in by_id:
+            raise ResearchError("semantic field identity is duplicated")
+        by_id[field] = row
+    ids = [source["id"] for source in sources]
+    if set(by_id) != set(ids):
+        raise ResearchError("semantic field identities differ from the captured packet")
+    ordered = [by_id[field] for field in ids]
+    _fields(ordered, sources)
+    return ordered
 
 
 def validate_record(record, inputs, *, complete=False):
@@ -100,7 +133,10 @@ def validate_record(record, inputs, *, complete=False):
         for call, (task, ids) in zip(calls, expected):
             if (not isinstance(call, dict) or call.get("task") != task
                     or call.get("field_ids") != ids or not _text(call.get("call_id"))
-                    or not _text(call.get("session_id"))):
+                    or not _text(call.get("session_id"))
+                    or ("repair_of_call_id" in call and (
+                        not _text(call["repair_of_call_id"])
+                        or call["repair_of_call_id"] == call["call_id"]))):
                 raise ResearchError("semantic checkpoint call lineage is invalid")
     finished = dataset is not None and len(rows) == len(inputs["fields"])
     if record["complete"] != finished or (complete and not finished):
@@ -163,21 +199,58 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     if record["complete"]:
         return copy.deepcopy(record["profile"]), fingerprint_json(record)
 
-    def decide(task, request, ids):
-        if stopped():
-            raise ResearchError("stopped before semantic analysis")
-        result = decisions.decide(task, request, identity=identity)
-        lineage = {"task": task, "field_ids": ids, "call_id": result.call_id,
-                   "session_id": result.identity.session_id}
-        return result.decision, lineage
+    def decide(task, request, ids, validate):
+        # Reuse the original request identity. A validated model response is
+        # replayable even if its business payload is rejected. The repair
+        # context is distinct and deterministic, so resume cannot keep paying
+        # for the same rejected decision or bypass the model journal.
+        previous = None
+        current = request
+        for attempt in range(2):
+            if stopped():
+                raise ResearchError("stopped before semantic analysis")
+            result = decisions.decide(task, current, identity=identity)
+            lineage = {"task": task, "field_ids": ids, "call_id": result.call_id,
+                       "session_id": result.identity.session_id}
+            try:
+                accepted = validate(result.decision)
+            except ResearchError as exc:
+                logger.warning(
+                    "Semantic decision rejected stage=%s packet=%s fields=%s attempt=%s "
+                    "call_id=%s reason=%s",
+                    task, request.get("round_index", -1), len(ids), attempt + 1,
+                    result.call_id, str(exc),
+                )
+                if attempt:
+                    raise SemanticDecisionRejected(task, str(exc)) from exc
+                previous = result.call_id
+                current = {
+                    **request,
+                    "validation_feedback": {
+                        "rejected_call_id": previous,
+                        "reason": str(exc),
+                        "instruction": (
+                            "Return the entire original packet with the exact source-bound "
+                            "schema. Correct the reported validation error; use explicit null "
+                            "for unsupported attributes. Do not invent or paraphrase source excerpts."
+                        ),
+                    },
+                }
+                continue
+            if previous is not None:
+                lineage["repair_of_call_id"] = previous
+            return accepted, lineage
 
     base = {key: inputs[key] for key in ("dataset_id", "scope", "dataset_description")}
     if record["profile"]["dataset"] is None:
-        answer, call = decide("analyze_dataset_semantics",
-                              {**base, "fields": inputs["fields"],
-                               "attribute_keys": list(DATASET_ATTRIBUTES)}, [])
-        row = answer.get("dataset") if isinstance(answer, dict) else None
-        _dataset(row, inputs)
+        def validate_dataset(answer):
+            row = answer.get("dataset") if isinstance(answer, dict) else None
+            _dataset(row, inputs)
+            return row
+
+        row, call = decide("analyze_dataset_semantics",
+                           {**base, "fields": inputs["fields"],
+                            "attribute_keys": list(DATASET_ATTRIBUTES)}, [], validate_dataset)
         record["profile"]["dataset"] = row
         record["analysis_calls"].append(call)
         validate_record(record, inputs)
@@ -185,13 +258,11 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     for offset in range(len(record["profile"]["fields"]), len(inputs["fields"]), PACKET_SIZE):
         packet = inputs["fields"][offset:offset + PACKET_SIZE]
         ids = [item["id"] for item in packet]
-        answer, call = decide("analyze_field_semantics", {
+        rows, call = decide("analyze_field_semantics", {
             **base, "dataset_semantics": record["profile"]["dataset"],
             "fields": packet, "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
             "round_index": offset // PACKET_SIZE,
-        }, ids)
-        rows = answer.get("fields") if isinstance(answer, dict) else None
-        _fields(rows, packet)
+        }, ids, lambda answer: _ordered_fields(answer, packet))
         record["profile"]["fields"].extend(rows)
         record["analysis_calls"].append(call)
         record["complete"] = len(record["profile"]["fields"]) == len(inputs["fields"])

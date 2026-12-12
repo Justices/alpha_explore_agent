@@ -125,7 +125,9 @@ TASK_INSTRUCTIONS = {
         "when unsupported, or {value:string,source_excerpt:string} where the excerpt is a "
         "verbatim substring of the Dataset description. Never infer data vendor, publication "
         "lag or information source from identifier conventions. uncertainties is a list "
-        "of nonempty specific questions. Keep the result compact."
+        "of nonempty specific questions. If validation_feedback is supplied, correct the "
+        "rejected decision using the same captured sources and full requested schema. "
+        "Keep the result compact."
     ),
     "analyze_field_semantics": (
         "Analyze only the supplied field packet using the prior Dataset analysis. "
@@ -140,7 +142,9 @@ TASK_INSTRUCTIONS = {
         "For unit, update_frequency and publication_lag you may instead copy the exact "
         "supplied units, updateFrequency or publicationLag as {value,source_key}. "
         "Do not infer units, forecast horizon or timing from identifiers alone. "
-        "Return a list of specific uncertainties. No expressions or return forecasts."
+        "Return a list of specific uncertainties. If validation_feedback is supplied, "
+        "return the entire corrected original field packet; never fill unsupported "
+        "attributes with guesses. Copy source substrings exactly. No expressions or return forecasts."
     ),
     "build_field_relationship_graph": (
         "Build a sparse economic relationship graph from the supplied frozen semantic profile "

@@ -5,6 +5,14 @@ class ResearchError(RuntimeError):
     pass
 
 
+class SemanticDecisionRejected(ResearchError):
+    """A returned semantic decision failed source validation after bounded repair."""
+
+    def __init__(self, task, reason):
+        super().__init__(f"{task}: {reason}")
+        self.task = task
+
+
 class BatchRecoveryRequired(ResearchError):
     """A batch has persisted execution evidence and must not be skipped."""
 

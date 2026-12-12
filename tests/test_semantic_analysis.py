@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from alpha_research.state.store import read_json, atomic_write_json
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import (
+    ResearchError, BatchRecoveryRequired, SemanticDecisionRejected,
+)
 from alpha_research.workflows.regular.semantic_analysis import (
     DATASET_ATTRIBUTES, FIELD_ATTRIBUTES, prepare_semantics, load_semantics, semantic_inputs,
     validate_record,
@@ -87,6 +89,74 @@ class SemanticAnalysisTests(unittest.TestCase):
             atomic_write_json(path, record)
             with self.assertRaises(BatchRecoveryRequired):
                 load_semantics(first, sha)
+
+    def test_exact_identity_reordering_needs_no_extra_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            model = Mock()
+
+            def reversed_packet(task, request, **kwargs):
+                result = decision(task, request, **kwargs)
+                if task == "analyze_field_semantics":
+                    result.decision["fields"].reverse()
+                return result
+
+            model.decide.side_effect = reversed_packet
+            profile, sha = prepare_semantics(first, model, None)
+            self.assertEqual([row["field_id"] for row in profile["fields"]],
+                             [row["id"] for row in first.fields])
+            self.assertEqual(model.decide.call_count, 3)
+            self.assertEqual(load_semantics(first, sha), profile)
+
+    def test_invalid_field_evidence_repairs_only_original_packet(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            model = Mock()
+
+            def bad_then_repaired(task, request, **kwargs):
+                result = decision(task, request, **kwargs)
+                if task == "analyze_field_semantics" and request["round_index"] == 1:
+                    if "validation_feedback" in request:
+                        result.call_id += "-repair"
+                    else:
+                        result.decision["fields"][0]["attributes"]["unit"]["value"] = "fabricated-unit"
+                return result
+
+            model.decide.side_effect = bad_then_repaired
+            with self.assertLogs("alpha_runtime.alpha_research.workflows.regular.semantic_analysis",
+                                 level="WARNING") as captured:
+                profile, sha = prepare_semantics(first, model, None)
+            self.assertEqual(model.decide.call_count, 4)
+            original, repair = [call.args[1] for call in model.decide.call_args_list[-2:]]
+            self.assertEqual(repair["target_field_ids"], ["f8", "f9"])
+            self.assertEqual({k: v for k, v in repair.items() if k != "validation_feedback"}, original)
+            self.assertIn("field row 1", repair["validation_feedback"]["reason"])
+            self.assertIn("unit metadata is not source-bound", captured.output[0])
+            self.assertNotIn("fabricated-unit", captured.output[0])
+            saved = read_json(first.batch_dir / "dataset_semantic_profile.json")
+            self.assertEqual(saved["analysis_calls"][-1]["repair_of_call_id"],
+                             "analyze_field_semantics1")
+            self.assertEqual(load_semantics(first, sha), profile)
+
+    def test_exhausted_repair_preserves_accepted_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            model = Mock()
+
+            def invalid(task, request, **kwargs):
+                result = decision(task, request, **kwargs)
+                if task == "analyze_field_semantics" and request["round_index"] == 1:
+                    result.decision["fields"][0]["field_id"] = "outside"
+                return result
+
+            model.decide.side_effect = invalid
+            with self.assertRaisesRegex(SemanticDecisionRejected, "captured packet"):
+                prepare_semantics(first, model, None)
+            saved = read_json(first.batch_dir / "dataset_semantic_profile.json")
+            self.assertEqual(len(saved["profile"]["fields"]), 8)
+            self.assertEqual(len(saved["analysis_calls"]), 2)
+            self.assertFalse(saved["complete"])
+            self.assertEqual(model.decide.call_count, 4)
 
     def test_missing_source_stops_before_model(self):
         with tempfile.TemporaryDirectory() as directory:

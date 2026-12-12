@@ -11,12 +11,16 @@ from alpha_research.state.store import (
     read_json,
 )
 from alpha_research.progress import write_progress
+from alpha_research.observability import get_logger, failure_detail
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.integrations.brain.common import ManualCatalogRequired, NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
 from alpha_research.integrations.brain.catalog_error_codes import CATALOG_FAILURE_CODES
 from alpha_research.agents.governance import ModelBudgetError
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError, network_recovery_code, recovery_failure_code
+from alpha_research.workflows.regular.errors import (
+    BatchRecoveryRequired, ResearchError, SemanticDecisionRejected,
+    network_recovery_code, recovery_failure_code,
+)
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.campaign.contracts import (
     _now,
@@ -27,6 +31,9 @@ from alpha_research.workflows.regular.campaign.iteration_projection import (
     sync_campaign_iterations,
 )
 from alpha_research.workflows.regular.campaign.continuation import advance_round
+
+
+logger = get_logger(__name__)
 
 
 class CampaignRunner:
@@ -434,6 +441,8 @@ class CampaignRunner:
                     break
                 batch_ref = resume_batch or self.batches.active_batch_path
                 code = network_recovery_code(exc)
+                logger.warning("Campaign batch interrupted error=%s recovery_code=%s",
+                               failure_detail(exc), recovery_failure_code(exc))
                 # Preserve the active item and its reservation if any execution
                 # evidence exists. Never spend another batch to hide an unknown POST.
                 evidence_present = False
@@ -476,6 +485,10 @@ class CampaignRunner:
                             if generation_pending else
                             "模型调用或记录核验异常；恢复前核对原批次模型记录"
                         )
+                        if evidence_present:
+                            reason += "；存在回测执行证据，须按原意图核验"
+                    elif isinstance(exc, SemanticDecisionRejected):
+                        reason = f"字段语义证据校验失败（{exc}）；已保留原字段包和原批次"
                         if evidence_present:
                             reason += "；存在回测执行证据，须按原意图核验"
                     elif generation_pending and not evidence_present and not isinstance(exc, BatchRecoveryRequired) and code is None:
