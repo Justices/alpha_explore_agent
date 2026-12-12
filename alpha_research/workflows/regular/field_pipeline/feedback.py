@@ -1,7 +1,7 @@
 """Compact, read-only feedback from settled platform observations.
 
-This is deliberately not qualification, causal attribution or an OS claim.
-The dispatcher calls it only after the original receipt has been accepted.
+Observations are not causal attribution or an OS claim. A later qualification
+snapshot may be attached only after its exact saved gate has been checked.
 """
 import math
 
@@ -60,3 +60,29 @@ def observed_signal_rows(intent, raw, receipt_ref):
             "qualification": "not_evaluated", "causal_effect_proven": False,
         })
     return observations
+
+
+def qualified_feedback_rows(rows, gate, gate_ref, gate_sha256):
+    """Attach historical, evidence-bound gate observations to matched rows."""
+    output = []
+    for row in rows:
+        verdict = gate.get(row.get("alpha_id")) if isinstance(gate, dict) else None
+        if not isinstance(verdict, dict) or not isinstance(verdict.get("status"), str):
+            output.append(dict(row))
+            continue
+        def codes(key):
+            values = verdict.get(key)
+            return [value[:128] for value in values if isinstance(value, str)][:12] if isinstance(values, list) else []
+        output.append({
+            **row, "source": "verified_readback_with_qualification_snapshot",
+            "qualification": "evaluated_snapshot",
+            "qualification_status_at_record": verdict["status"],
+            "qualification_evidence_ref": gate_ref,
+            "qualification_evidence_sha256": gate_sha256,
+            "qualification_failures": codes("failures"),
+            "qualification_pending": codes("pending"),
+            **({"ra_fail_count": verdict["ra_fail_count"]}
+               if type(verdict.get("ra_fail_count")) is int else {}),
+            "causal_effect_proven": False,
+        })
+    return output

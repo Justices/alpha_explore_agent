@@ -1,3 +1,4 @@
+from contextvars import copy_context
 """Bounded submission and receipt collection; never invokes a model."""
 
 import time
@@ -5,11 +6,11 @@ from queue import Queue, Empty, Full
 from threading import Condition, Event, Thread, Lock
 from copy import deepcopy
 from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.progress import write_progress
+from alpha_research.progress import write_progress, write_pipeline_progress
 from alpha_research.observability import bind_log_context, get_logger
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
-from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows
+from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows, qualified_feedback_rows
 from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
 )
@@ -17,7 +18,7 @@ from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, S
 from alpha_research.simulation.budget import SimulationBudget, SimulationBudgetExceeded
 from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
-    research_slots,
+    research_slots, _sha,
 )
 
 
@@ -103,17 +104,39 @@ class SimulationDispatcher:
         self.budget_limited = True
 
     def _remember_readback(self, child, raw):
-        # Called only after the collector/recovery has fully persisted READ_BACK.
+        # Publish observations and readiness atomically so an early qualified
+        # projection cannot be overwritten by a late raw projection.
+        rows = []
+        if self.groups.context.field_research_version == 3:
+            try:
+                intent = self.simulation.intent(child)
+                rows = observed_signal_rows(intent, raw, str(child / "simulation_readback.json"))
+            except (OSError, ValueError, TypeError, KeyError, ResearchError):
+                # Qualification independently verifies the persisted receipt.
+                pass
         with self._feedback_lock:
+            if rows:
+                self._observations[str(child)] = rows
+                while len(self._observations) > 4:
+                    self._observations.pop(next(iter(self._observations)))
             self._readback_ready.add(child)
+
+    def remember_qualification(self, child, result):
+        """Project saved qualification evidence, never promote the current gate."""
         if self.groups.context.field_research_version != 3:
             return
+        path = child / "gate.json"
         try:
+            gate = result.get("gate")
+            if (not isinstance(gate, dict) or path.is_symlink()
+                    or read_json(path) != gate):
+                return
+            digest = _sha(path)
             intent = self.simulation.intent(child)
-            rows = observed_signal_rows(intent, raw, str(child / "simulation_readback.json"))
+            rows = observed_signal_rows(intent, read_json(child / "simulation_raw.json"),
+                                        str(child / "simulation_readback.json"))
+            rows = qualified_feedback_rows(rows, gate, str(path), digest)
         except (OSError, ValueError, TypeError, KeyError, ResearchError):
-            # Feedback is advisory. Settlement and qualification independently
-            # verify the original receipt; never synthesize absent observations.
             return
         if rows:
             with self._feedback_lock:
@@ -279,7 +302,8 @@ class SimulationDispatcher:
 
     def _start_consumer(self):
         if self._consumer is None:
-            self._consumer = Thread(target=bind_log_context(self._consume), name="regular-group-dispatch")
+            self._consumer = Thread(target=copy_context().run, args=(bind_log_context(self._consume),),
+                                    name="regular-group-dispatch")
             self._consumer.start()
 
     def wait_slot(self):
@@ -363,9 +387,10 @@ class SimulationDispatcher:
             return False
         slot_started = time.monotonic()
         self.wait_slot()
-        logger.info("field_pipeline phase=slot_ready group=%s wait_ms=%.1f queued=%s in_flight=%s",
-                    entry["group"], (time.monotonic() - slot_started) * 1000,
-                    self.queued_count, len(self.jobs))
+        write_pipeline_progress("回测槽位已就绪", phase="slot_ready", workflow="regular",
+                                metrics={"wait_ms": round((time.monotonic() - slot_started) * 1000, 3),
+                                         "queued": self.queued_count, "in_flight": len(self.jobs),
+                                         "task_reserved": self.slots})
         self.attempted.add(child)
         if self._abort.is_set() or self.stopped():
             raise ResearchError("stopped before preparing simulation group")
@@ -452,8 +477,9 @@ class SimulationDispatcher:
                 return False
             if not self._first_dispatch:
                 self._first_dispatch = True
-                logger.info("field_pipeline phase=first_dispatch elapsed_ms=%.1f expressions=%s",
-                            (time.monotonic() - self._started_at) * 1000, len(variants))
+                write_pipeline_progress("首个表达式组进入回测执行", phase="first_dispatch", workflow="regular",
+                                        metrics={"elapsed_ms": round((time.monotonic() - self._started_at) * 1000, 3),
+                                                 "expressions": len(variants)})
             result = self.simulation.execute(
                 child,
                 prereg,
@@ -593,9 +619,10 @@ class SimulationDispatcher:
             self.record_failure(child, exc, "deferred simulation result unresolved")
         else:
             self._remember_readback(child, raw)
-            logger.info("field_pipeline phase=readback_ready queued=%s in_flight_before_release=%s",
-                        self.queued_count, len(self.jobs))
-            write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
+            write_pipeline_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}",
+                                    phase="readback_ready", workflow="regular",
+                                    metrics={"queued": self.queued_count, "in_flight": max(0, len(self.jobs) - 1),
+                                             "task_reserved": self.slots})
         finally:
             # The gateway has consumed the terminal receipt; retry recovery
             # from durable intent, never collect the same job twice.

@@ -8,6 +8,8 @@ import os
 import subprocess
 import socket
 import sys
+import time
+from alpha_research.observability import get_logger
 from threading import RLock
 from pathlib import Path
 from alpha_research.progress import write_progress
@@ -336,8 +338,17 @@ class Gateway:
         return json.loads(line)
 
     def _send(self, payload: dict) -> dict:
+        waiting = time.monotonic()
         with self._transport_lock:
-            return self._send_locked(payload)
+            entered = time.monotonic()
+            try:
+                return self._send_locked(payload)
+            finally:
+                command = payload.get("cmd")
+                get_logger(__name__).debug(
+                    "gateway_rpc command=%s lock_wait_ms=%.3f rpc_ms=%.3f",
+                    command if isinstance(command, str) and command in WHITELIST else "OTHER",
+                    (entered - waiting) * 1000, (time.monotonic() - entered) * 1000)
 
     def _send_locked(self, payload: dict) -> dict:
         if self._stream is not None:

@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from alpha_research.progress import write_progress
+from alpha_research.progress import write_progress, write_pipeline_progress
 from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
@@ -99,6 +99,7 @@ class ModelInvocationService:
         if not isinstance(request, DecisionRequest):
             raise ModelError("recorded invocation requires an explicit DecisionRequest")
         identity = request.identity
+        waiting_since = time.monotonic()
         try:
             with self._call_lock, ExitStack() as locks:
                 locks.enter_context(
@@ -110,6 +111,8 @@ class ModelInvocationService:
                     locks.enter_context(
                         SingleWriterLock(self._batch_call_lock_path(identity.batch_dir))
                     )
+                logger.debug("model_queue wait_ms=%.3f",
+                             (time.monotonic() - waiting_since) * 1000)
                 return self._execute_model_call(request)
         except WriterLockError as exc:
             raise ModelError(
@@ -498,9 +501,11 @@ class ModelInvocationService:
         if error is not None:
             logger.error("模型调用失败 role=%s backend=%s call_id=%s elapsed_ms=%s error=%s",
                          selected_role, selected_backend, call_id, latency_ms, failure_detail(error))
-            write_progress(f"模型调用失败 · {task_label}")
+            write_pipeline_progress(f"模型调用失败 · {task_label}", phase="model_failed",
+                                    metrics={"elapsed_ms": latency_ms, "token_in": token_in, "token_out": token_out})
             raise error
         logger.info("模型调用完成 role=%s backend=%s call_id=%s elapsed_ms=%s token_in=%s token_out=%s",
                     selected_role, selected_backend, call_id, latency_ms, token_in, token_out)
-        write_progress(f"模型已返回 · {task_label}")
+        write_pipeline_progress(f"模型已返回 · {task_label}", phase="model_completed",
+                                metrics={"elapsed_ms": latency_ms, "token_in": token_in, "token_out": token_out})
         return DecisionResult.create(identity, call_id, return_value)

@@ -32,6 +32,7 @@ class FieldGroupRecovery:
             # Campaign review already reuses a complete saved attribution.
             # Keep the original receipt and use its existing attribution owner.
             result = self.recovery.attribution.attribute_saved_batch(child, result)
+        self.dispatcher.remember_qualification(child, result)
         return {
             "batch_dir": str(child),
             "alpha_ids": result["alpha_ids"],

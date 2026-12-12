@@ -6,6 +6,8 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from pathlib import Path
 from copy import deepcopy
 import hashlib
+import time
+from alpha_research.progress import write_pipeline_progress
 from alpha_research.state.store import (
     atomic_write_json,
 )
@@ -45,6 +47,7 @@ class RegularBatchQualification:
     def qualify(
         self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context
     ):
+        started = time.monotonic()
         gateway = PlatformCasePort(
             self.gateway, BatchRepository(batch_dir).platform_binding()
         )
@@ -433,4 +436,12 @@ class RegularBatchQualification:
             },
             gate_ref=str(batch_dir / "gate.json"),
         )
+        write_pipeline_progress("Regular 资格审核记录已保存", phase="qualification_completed",
+                                workflow="regular", metrics={
+                                    "elapsed_ms": round((time.monotonic() - started) * 1000, 3),
+                                    "expressions": len(alpha_ids),
+                                    "candidate_count": sum(row.get("status") == "CANDIDATE" for row in gate.values()),
+                                    "preferred_count": sum(row.get("preferred_status") == "PREFERRED" for row in gate.values()),
+                                    "pending_count": sum(bool(row.get("pending")) for row in gate.values()),
+                                })
         return readback, scope, simulation_settings, case_path, case, gate

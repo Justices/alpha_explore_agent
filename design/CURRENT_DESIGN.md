@@ -341,3 +341,10 @@ New managed Regular/PPA field research captures an opaque account namespace from
 新完整 family 计划生成期间使用 variant_storage=groups_v1：父 manifest 只保存组引用、表达式数量、字段游标、失败与跳过记录，不重复写入累计 variants/validation；读取时核对不可变组摘要、顺序、表达式及校验映射后物化，最终封存完整兼容计划。显式恢复重放原模型输入时，仅允许重新登记逐字节内容等价、无执行 child 的未发布组；任何不一致或可能提交的组失败关闭。旧无 storage 标记的计划保留原格式，不重组已发布证据。
 
 新语义请求使用 stable_definitions_v1，排除 coverage/dateCoverage/userCount/alphaCount/valueScore 等易变筛选统计，仍保留当前完整源输入的精确摘要、原始来源输入和模型调用身份；同一 Dataset 目录、scope、完整字段定义与描述一致时可复用稳定画像，即使筛选统计变化。字段准入和机制记忆的精确源摘要不因此改变。旧开放语义检查点维持原模型请求，旧缓存仅精确匹配可复用。关系图谱仍按完整语义快照复用，不跨不同 profile 摘要。新增专项测试，运行验收待定。
+
+
+### 流水线第五批：共享阶段观测与资格反馈
+
+共享 SimulationCoordinator、模型 invocation、资格服务统一输出受限数值阶段事件，沿用原 progress 文件和日志；Gateway 记录 RPC/锁等待、Runtime 记录已占/待确认/预留/可用容量。正常 Regular 派发线程继承进度上下文。读回观测与就绪标记原子更新，完成资格后将已保存 gate 的状态、失败项、RA 计数及证据摘要投影至下一未发起模型包的冻结反馈；未证实结果不补造，资格反馈不改变门禁。零剩余表达式预算不阻止原冻结模型包的精确重放。保持单模型所有者、全池前置计划、原生 Super/Optimization 及 Controlled 授权边界。
+
+未决：M3 独立资格调度与增量机制实验反馈、M4 变化字段池的细粒度语义复用、M5 UI 指标完整展示及 M1/M6 性能基线、全量故障演练和最终 CI。当前提交不是全部验收通过。

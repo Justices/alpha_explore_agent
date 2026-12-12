@@ -3,6 +3,8 @@
 from datetime import datetime
 import json
 import os
+import math
+from threading import Lock
 from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -14,6 +16,19 @@ logger = get_logger(__name__)
 
 PROGRESS_ENV = "ALPHA_RESEARCH_PROGRESS_FILE"
 _progress_path = ContextVar("research_progress_path", default=None)
+_progress_write_lock = Lock()
+_PIPELINE_PHASES = frozenset({
+    "structure_ready", "packet_reviewed", "slot_ready", "first_dispatch",
+    "readback_ready", "simulation_posting", "simulation_dispatch_ack",
+    "simulation_response_received", "simulation_readback_verified",
+    "qualification_completed", "model_completed", "model_failed",
+})
+_PIPELINE_METRICS = frozenset({
+    "elapsed_ms", "wait_ms", "fields", "accepted", "rejected",
+    "expressions", "groups", "queued", "in_flight", "task_reserved",
+    "account_pending", "task_pending", "available", "token_in", "token_out",
+    "candidate_count", "preferred_count", "pending_count",
+})
 
 
 @contextmanager
@@ -25,16 +40,35 @@ def progress_destination(path):
         _progress_path.reset(token)
 
 
+def write_pipeline_progress(message, *, phase, metrics=None, workflow=None):
+    """Advisory shared stage projection; never supplies admission evidence."""
+    safe = {}
+    for name, value in (metrics if isinstance(metrics, dict) else {}).items():
+        if name in _PIPELINE_METRICS and (type(value) is int and abs(value) < 10**18 or type(value) is float and math.isfinite(value)):
+            safe[name] = value
+    stage = {"phase": phase, "metrics": safe} if isinstance(phase, str) and phase in _PIPELINE_PHASES else {}
+    if isinstance(workflow, str) and workflow in {"regular", "diagnostic", "super", "optimization", "optimization_regular", "optimization_super", "ppa"}:
+        stage["workflow"] = workflow
+    _write_progress(message, stage=stage)
+
+
 def write_progress(message, path=None):
+    _write_progress(message, path=path)
+
+
+def _write_progress(message, path=None, *, stage=None):
     message = redact_text(message)
-    logger.info("%s", message)
+    if stage:
+        logger.info("%s pipeline=%s", message, json.dumps(stage, ensure_ascii=True, sort_keys=True))
+    else:
+        logger.info("%s", message)
     path = path or _progress_path.get() or os.environ.get(PROGRESS_ENV)
     if not path:
         return
     event = {"time": datetime.now().astimezone().isoformat(timespec="seconds"),
-             "message": message}
+             "message": message, **(stage or {})}
     try:
-        with Path(path).open("a", encoding="utf-8") as stream:
+        with _progress_write_lock, Path(path).open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(event, ensure_ascii=False) + "\n")
     except OSError as exc:
         # An unavailable log must never change a platform operation's outcome.

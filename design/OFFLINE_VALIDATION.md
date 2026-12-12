@@ -350,3 +350,8 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 ## 流水线第四批施工（待验收）
 
 增量 manifest、原输入重放时的孤立组校验、稳定语义请求及兼容精确来源缓存；新增专项测试定义。当前容器 git ls-remote 失败（无法解析 github.com），GitHub 连接器可读取及提交；此前推送自动触发离线 CI，不能以取消或运行中的 workflow 作为通过证据。未调用真实 BRAIN/模型。
+
+
+## 流水线第五批施工（待验收）
+
+新增统一模型、回测及资格阶段数值观测，Gateway RPC/锁等待和 Runtime 槽位诊断；读回就绪与反馈原子发布，资格反馈绑定已保存 gate 指纹，预算耗尽时仍可恢复原冻结模型包。新增反馈及进度测试。b65b6de 的自动 CI 48987961461 / 48987961439 已观测到编译、若干 smoke/prepared/readiness 子步骤通过；最终全量结果与本提交的验证尚无证据。没有真实模型/BRAIN 调用或 Alpha 提交。

@@ -1,5 +1,7 @@
 """Coordinate evidence, deterministic policies and recoverable publication."""
 
+import time
+from alpha_research.progress import write_pipeline_progress
 from alpha_research.qualification.gates import ra_correlation_check_state
 from alpha_research.observability import get_logger
 
@@ -25,6 +27,7 @@ class QualificationService:
         self.pool = pool
 
     def qualify(self, evidence):
+        started = time.monotonic()
         values = evidence.values
         details = values["details"]
         gate = self.candidate_policy.evaluate(evidence)
@@ -52,6 +55,12 @@ class QualificationService:
         logger.info("资格审核结果已发布 alpha_id=%s candidate=%s preferred=%s",
                     details.get("id"), gate["status"],
                     preferred.get("status") if isinstance(preferred, dict) else "-")
+        write_pipeline_progress("资格审核记录已保存", phase="qualification_completed",
+                                workflow=values.get("workflow"),
+                                metrics={"elapsed_ms": round((time.monotonic() - started) * 1000, 3),
+                                         "candidate_count": int(gate["status"] == "CANDIDATE"),
+                                         "preferred_count": int(isinstance(preferred, dict) and preferred.get("status") == "PREFERRED"),
+                                         "pending_count": int(bool(gate.get("pending")))})
         return published
 
     def qualify_live(

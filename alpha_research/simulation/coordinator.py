@@ -4,6 +4,8 @@ from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 
 import hashlib
 import json
+import time
+from alpha_research.progress import write_pipeline_progress
 
 from alpha_research.simulation.receipts import (
     SimulationReadbackError,
@@ -79,6 +81,10 @@ class SimulationCoordinator:
         self.intents.transition(path, expected_status=intent.status, status="POSTING")
         logger.info("Simulation 已预登记并进入 POSTING batch_id=%s operation=%s",
                     record["batch_id"], command)
+        started = time.monotonic()
+        expression_count = 1 if native else len(request.get("variants", []))
+        write_pipeline_progress("回测已预登记，进入提交阶段", phase="simulation_posting",
+                                workflow=record["workflow"], metrics={"expressions": expression_count})
         try:
             gateway = PlatformCasePort(self.gateway, CaseBinding(
                 record["metadata"]["runner"]["case_key"], record["metadata"]["runner"]["run_id"]))
@@ -101,6 +107,11 @@ class SimulationCoordinator:
                 )
             logger.info("Simulation 响应已保存 batch_id=%s deferred=%s",
                         record["batch_id"], deferred)
+            write_pipeline_progress(
+                "回测派发响应已保存" if deferred else "回测响应已保存",
+                phase="simulation_dispatch_ack" if deferred else "simulation_response_received",
+                workflow=record["workflow"], metrics={"expressions": expression_count,
+                    "elapsed_ms": round((time.monotonic() - started) * 1000, 3)})
             return SimulationResponse(raw, response_path, digest)
         except BaseException as exc:
             logger.error("Simulation 响应未确认 batch_id=%s error=%s",
@@ -179,6 +190,8 @@ class SimulationCoordinator:
         if self.in_flight is not None:
             self.in_flight.settle(path)
         logger.info("Simulation 读回已核验 batch_id=%s count=%s", record["batch_id"], expected_count)
+        write_pipeline_progress("回测读回证据已核验", phase="simulation_readback_verified",
+                                workflow=record["workflow"], metrics={"expressions": expected_count})
         return SimulationReadback(
             json.dumps(rows, ensure_ascii=False, allow_nan=False), receipt_path
         )

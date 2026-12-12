@@ -9,7 +9,7 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 import hashlib
 import time
-from alpha_research.observability import get_logger
+from alpha_research.progress import write_pipeline_progress
 
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog
@@ -24,9 +24,6 @@ from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.structure_research import prepare_plan, inspect_structure_plan
 from alpha_research.workflows.regular.signal_research import construct_signal_packet, skipped_field
-
-
-logger = get_logger(__name__)
 
 
 class FieldPlanService:
@@ -98,8 +95,9 @@ class FieldPlanService:
             structure_plan, pipeline.producer.structure_plan = prepare_plan(
                 context, self.decisions, identity, saved.get("structure_plan"),
                 stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()))
-            logger.info("field_pipeline phase=structure_ready elapsed_ms=%.1f fields=%s",
-                        (time.monotonic() - preparation_started) * 1000, len(core_fields))
+            write_pipeline_progress("字段语义与假设计划已就绪", phase="structure_ready", workflow="regular",
+                                    metrics={"elapsed_ms": round((time.monotonic() - preparation_started) * 1000, 3),
+                                             "fields": len(core_fields)})
             pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                       validation=validation, failures=failures)
             # Model packets and platform groups have different purposes. Build
@@ -118,7 +116,8 @@ class FieldPlanService:
                         if (pipeline.producer.group_policy is not None
                                 and generation.get("feedback_snapshot") is None):
                             pipeline.recovery.qualify_ready_prefix(pipeline.producer.groups)
-                    if pipeline.dispatcher.remaining_budget() == 0:
+                    if (pipeline.dispatcher.remaining_budget() == 0
+                            and generation.get("feedback_snapshot") is None):
                         raise SimulationBudgetExceeded("no expression budget remains")
                     if self.stop_flag and self.stop_flag.exists():
                         raise ResearchError("stopped before signal generation")
@@ -166,8 +165,10 @@ class FieldPlanService:
                         operators, seen, execution_context=execution_context,
                         stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
                     )
-                    logger.info("field_pipeline phase=packet_reviewed elapsed_ms=%.1f fields=%s accepted=%s rejected=%s",
-                                (time.monotonic() - packet_started) * 1000, len(active), len(accepted), len(rejected))
+                    write_pipeline_progress("表达式生成包审核完成", phase="packet_reviewed", workflow="regular",
+                                            metrics={"elapsed_ms": round((time.monotonic() - packet_started) * 1000, 3),
+                                                     "fields": len(active), "accepted": len(accepted),
+                                                     "rejected": len(rejected)})
                     for item, verdict in accepted:
                         variants.append(item)
                         validation[item["expression"]] = verdict

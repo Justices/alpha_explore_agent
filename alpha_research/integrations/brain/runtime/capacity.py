@@ -1,5 +1,8 @@
 """Enforce a task's fixed quota against account-wide unresolved occupancy."""
 from alpha_research.state.filesystem import LocalFileSystem
+from alpha_research.observability import get_logger
+
+logger = get_logger(__name__)
 
 
 class TaskSimulationCapacity:
@@ -26,8 +29,7 @@ class TaskSimulationCapacity:
             else path.is_relative_to(own_root)
             for path, marker in markers
         )
-        return {
-            "limit": 8,
-            "pending": len(markers),
-            "available": max(0, min(8 - len(markers), self.binding.slots - own)),
-        }
+        available = max(0, min(8 - len(markers), self.binding.slots - own))
+        logger.debug("simulation_capacity account_pending=%s task_pending=%s task_reserved=%s available=%s",
+                     len(markers), own, self.binding.slots, available)
+        return {"limit": 8, "pending": len(markers), "available": available}
