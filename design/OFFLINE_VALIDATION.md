@@ -345,3 +345,8 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 ## 流水线第三批施工（待验收）
 
 新增排空期间的有序资格/归因及预算跳过前缀处理；新增关系图谱复用来源绑定和 AST 有界缓存。专项测试代码新增，未运行项目回归；未使用真实 BRAIN 或模型。
+
+
+## 流水线第四批施工（待验收）
+
+增量 manifest、原输入重放时的孤立组校验、稳定语义请求及兼容精确来源缓存；新增专项测试定义。当前容器 git ls-remote 失败（无法解析 github.com），GitHub 连接器可读取及提交；此前推送自动触发离线 CI，不能以取消或运行中的 workflow 作为通过证据。未调用真实 BRAIN/模型。

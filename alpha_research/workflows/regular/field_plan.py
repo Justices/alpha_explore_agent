@@ -77,6 +77,7 @@ class FieldPlanService:
             saved = _saved_plan or {}
             if _saved_plan is not None:
                 pipeline.producer.group_policy = saved.get("group_policy")
+                pipeline.producer.replay_unpublished = True
             variants = list(saved.get("variants", []))
             validation = dict(saved.get("validation", {}))
             failures = list(saved.get("field_failures", []))

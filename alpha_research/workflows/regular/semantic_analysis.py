@@ -18,6 +18,8 @@ logger = get_logger(__name__)
 
 PROFILE_CONTRACT = "dataset_semantics_v2"
 PACKET_SIZE = 8
+STABLE_REQUEST_POLICY = "stable_definitions_v1"
+_DYNAMIC_STATISTICS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
 DATASET_ATTRIBUTES = (
     "data_source", "economic_activity", "generation_mechanism", "information_channel",
     "indicator_system", "research_boundary",
@@ -37,6 +39,14 @@ def semantic_inputs(context):
     return {"contract": PROFILE_CONTRACT, "dataset_id": context.dataset_id,
             "scope": context.scope, "dataset_description": description,
             "fields": _field_summaries(context.fields)}
+
+
+def stable_semantic_inputs(inputs):
+    """Statistics affect field admission, not the captured economic definitions."""
+    return {**inputs, "fields": [
+        {key: value for key, value in row.items() if key not in _DYNAMIC_STATISTICS}
+        for row in inputs["fields"]
+    ]}
 
 
 def _attributes(row, keys, source):
@@ -111,6 +121,15 @@ def validate_record(record, inputs, *, complete=False):
             or not _text(record.get("origin_research_id"))
             or type(record.get("complete")) is not bool):
         raise ResearchError("semantic checkpoint does not match captured sources")
+    policy = record.get("request_policy")
+    if policy is not None:
+        origin = record.get("origin_inputs")
+        if (policy != STABLE_REQUEST_POLICY or not isinstance(origin, dict)
+                or not isinstance(origin.get("fields"), list)
+                or any(not isinstance(row, dict) for row in origin["fields"])
+                or record.get("origin_source_sha256") != fingerprint_json(origin)
+                or stable_semantic_inputs(origin) != stable_semantic_inputs(inputs)):
+            raise ResearchError("semantic request source provenance changed")
     profile = record.get("profile")
     calls = record.get("analysis_calls")
     if not isinstance(profile, dict) or not isinstance(calls, list):
@@ -157,14 +176,17 @@ def _checked_read(path, inputs, *, complete=False):
     return record
 
 
-def _cache_path(context, inputs):
-    # Same captured Dataset directory, content-addressed by exact semantic inputs.
-    # No global registry, mutable index or cross-scope fallback.
-    return context.batch_dir.parent / ".semantic_profiles" / (fingerprint_json(inputs) + ".json")
+def _cache_path(context, inputs, *, stable=False):
+    # Same Dataset directory only; scope and all stable definitions remain bound.
+    key = (fingerprint_json([STABLE_REQUEST_POLICY, stable_semantic_inputs(inputs)])
+           if stable else fingerprint_json(inputs))
+    return context.batch_dir.parent / ".semantic_profiles" / (key + ".json")
 
 
 def _publish_cache(path, record, inputs):
     try:
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            return
         with SingleWriterLock(path.with_suffix(".lock")):
             if path.exists() or path.is_symlink():
                 return
@@ -178,21 +200,41 @@ def _publish_cache(path, record, inputs):
 def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     inputs = semantic_inputs(context)
     path = context.batch_dir / "dataset_semantic_profile.json"
-    cache = _cache_path(context, inputs)
+    cache = _cache_path(context, inputs, stable=True)
     if path.exists() or path.is_symlink():
         record = _checked_read(path, inputs)
-    elif not cache.parent.is_symlink() and cache.exists() and not cache.is_symlink():
-        # A shared cache is an advisory reuse source. Validate before local copy.
-        try:
-            record = _checked_read(cache, inputs, complete=True)
-        except BatchRecoveryRequired:
-            record = None
-        if record is not None:
-            atomic_write_json(path, record)
     else:
         record = None
+        # Stable request profiles may be reused when only volatile screening
+        # statistics changed. Preserve the original input and model call IDs.
+        if not any(item.is_symlink() for item in (cache, *cache.parents)) and cache.is_file():
+            try:
+                original = read_json(cache)
+                if not isinstance(original, dict) or original.get("request_policy") != STABLE_REQUEST_POLICY:
+                    raise ResearchError("stable semantic cache policy is missing")
+                origin = original.get("origin_inputs")
+                if not isinstance(origin, dict):
+                    raise ResearchError("stable semantic cache origin is missing")
+                validate_record(original, origin, complete=True)
+                candidate = {**original, "source_sha256": fingerprint_json(inputs)}
+                validate_record(candidate, inputs, complete=True)
+                record = candidate
+            except (OSError, ValueError, TypeError, KeyError, ResearchError):
+                record = None
+        if record is None:
+            legacy = _cache_path(context, inputs)
+            if not any(item.is_symlink() for item in (legacy, *legacy.parents)) and legacy.is_file():
+                try:
+                    record = _checked_read(legacy, inputs, complete=True)
+                except BatchRecoveryRequired:
+                    record = None
+        if record is not None:
+            atomic_write_json(path, record)
     if record is None:
-        record = {"contract": PROFILE_CONTRACT, "source_sha256": fingerprint_json(inputs),
+        source_sha = fingerprint_json(inputs)
+        record = {"contract": PROFILE_CONTRACT, "source_sha256": source_sha,
+                  "request_policy": STABLE_REQUEST_POLICY, "origin_inputs": copy.deepcopy(inputs),
+                  "origin_source_sha256": source_sha,
                   "origin_research_id": context.research_id, "complete": False,
                   "profile": {"dataset": None, "fields": []}, "analysis_calls": []}
         atomic_write_json(path, record)
@@ -241,7 +283,10 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
                 lineage["repair_of_call_id"] = previous
             return accepted, lineage
 
-    base = {key: inputs[key] for key in ("dataset_id", "scope", "dataset_description")}
+    # Preserve exact model fingerprints for already open legacy checkpoints.
+    request_inputs = (stable_semantic_inputs(inputs)
+                      if record.get("request_policy") == STABLE_REQUEST_POLICY else inputs)
+    base = {key: request_inputs[key] for key in ("dataset_id", "scope", "dataset_description")}
     if record["profile"]["dataset"] is None:
         def validate_dataset(answer):
             row = answer.get("dataset") if isinstance(answer, dict) else None
@@ -249,14 +294,14 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
             return row
 
         row, call = decide("analyze_dataset_semantics",
-                           {**base, "fields": inputs["fields"],
+                           {**base, "fields": request_inputs["fields"],
                             "attribute_keys": list(DATASET_ATTRIBUTES)}, [], validate_dataset)
         record["profile"]["dataset"] = row
         record["analysis_calls"].append(call)
         validate_record(record, inputs)
         atomic_write_json(path, record)
     for offset in range(len(record["profile"]["fields"]), len(inputs["fields"]), PACKET_SIZE):
-        packet = inputs["fields"][offset:offset + PACKET_SIZE]
+        packet = request_inputs["fields"][offset:offset + PACKET_SIZE]
         ids = [item["id"] for item in packet]
         rows, call = decide("analyze_field_semantics", {
             **base, "dataset_semantics": record["profile"]["dataset"],
@@ -268,6 +313,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         record["complete"] = len(record["profile"]["fields"]) == len(inputs["fields"])
         validate_record(record, inputs)
         atomic_write_json(path, record)
+    cache = _cache_path(context, inputs, stable=record.get("request_policy") == STABLE_REQUEST_POLICY)
     _publish_cache(cache, record, inputs)
     return copy.deepcopy(record["profile"]), fingerprint_json(record)
 

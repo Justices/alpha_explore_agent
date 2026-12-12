@@ -334,3 +334,10 @@ New managed Regular/PPA field research captures an opaque account namespace from
 正常 deferred 新批次在生成完毕等待 reader 排空期间也由研究线程处理已读回的连续组，跳过具有正式预算不足证据的前序组；回测线程继续提交/收集。资格处理异常时停止新增派发并持有执行所有权直到消费线程退出。保持单模型调用所有者、Case 提交顺序和原 SimulationIntent。慢前序未知组仍可能延迟有序资格提交；剩余结果最终恢复处理。
 
 关系图谱按相同完整语义输入摘要及已封存 profile 摘要在同 Dataset 目录复用，保存来源 research_id、原 call/session 及可重建原记录摘要，不跨作用域。复用不改变原 profile 或关系覆盖要求。表达式投影有界缓存 AST 标识符集合，仍保留完整 seen 与无法解析的既有表达式。未放宽任何验证、预算或真实操作授权。
+
+
+### 流水线增量存储与稳定语义输入
+
+新完整 family 计划生成期间使用 variant_storage=groups_v1：父 manifest 只保存组引用、表达式数量、字段游标、失败与跳过记录，不重复写入累计 variants/validation；读取时核对不可变组摘要、顺序、表达式及校验映射后物化，最终封存完整兼容计划。显式恢复重放原模型输入时，仅允许重新登记逐字节内容等价、无执行 child 的未发布组；任何不一致或可能提交的组失败关闭。旧无 storage 标记的计划保留原格式，不重组已发布证据。
+
+新语义请求使用 stable_definitions_v1，排除 coverage/dateCoverage/userCount/alphaCount/valueScore 等易变筛选统计，仍保留当前完整源输入的精确摘要、原始来源输入和模型调用身份；同一 Dataset 目录、scope、完整字段定义与描述一致时可复用稳定画像，即使筛选统计变化。字段准入和机制记忆的精确源摘要不因此改变。旧开放语义检查点维持原模型请求，旧缓存仅精确匹配可复用。关系图谱仍按完整语义快照复用，不跨不同 profile 摘要。新增专项测试，运行验收待定。

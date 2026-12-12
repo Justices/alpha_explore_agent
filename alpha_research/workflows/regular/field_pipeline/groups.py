@@ -27,7 +27,9 @@ class ExpressionGroupRepository:
             self.plan_path, "field research plan", error_type=BatchRecoveryRequired
         )
         if plan.get("schema_version") == 2:
-            return plan
+            if "variant_storage" not in plan:
+                return plan
+            return self._materialize_groups(plan)
         if (
             plan.get("schema_version") != 1
             or not isinstance(plan.get("variants"), list)
@@ -71,6 +73,42 @@ class ExpressionGroupRepository:
                 atomic_write_json(path, indexed)
         return indexed
 
+    def _materialize_groups(self, plan):
+        """Reconstruct the open manifest from checked immutable group bytes."""
+        groups = plan.get("groups")
+        if (plan.get("variant_storage") != "groups_v1"
+                or plan.get("group_policy") != FAMILY_GROUP_POLICY
+                or not isinstance(groups, list)
+                or type(plan.get("variant_count")) is not int
+                or plan["variant_count"] < 0
+                or type(plan.get("generation_complete")) is not bool):
+            raise BatchRecoveryRequired("field group manifest is invalid")
+        variants, validation = [], {}
+        for number, entry in enumerate(groups, 1):
+            if not isinstance(entry, dict) or entry.get("group") != number:
+                raise BatchRecoveryRequired("field manifest group sequence changed")
+            _, group = self.load_group(entry)
+            if group.get("group_policy") != FAMILY_GROUP_POLICY:
+                raise BatchRecoveryRequired("field manifest group policy changed")
+            verdicts = group.get("validation")
+            if not isinstance(verdicts, dict):
+                raise BatchRecoveryRequired("field manifest validation is missing")
+            expressions = [item.get("expression") for item in group["variants"]]
+            if (any(not isinstance(expr, str) or not expr for expr in expressions)
+                    or len(set(expressions)) != len(expressions)
+                    or set(expressions) != set(verdicts)
+                    or set(expressions) & validation.keys()):
+                raise BatchRecoveryRequired("field manifest expression identity changed")
+            variants.extend(group["variants"])
+            validation.update(verdicts)
+        if (len(variants) != plan["variant_count"]
+                or ("variants" in plan and plan["variants"] != variants)
+                or ("validation" in plan and plan["validation"] != validation)
+                or (plan["generation_complete"] and
+                    not {"variants", "validation"} <= plan.keys())):
+            raise BatchRecoveryRequired("field manifest payload differs from its groups")
+        return {**plan, "variants": variants, "validation": validation}
+
     def child(self, index):
         suffix = hashlib.sha256(f"{self.batch.name}:{index}".encode()).hexdigest()[:8]
         return self.batch / "execution" / f"{self.batch.name[:-8]}{suffix}"
@@ -87,7 +125,7 @@ class ExpressionGroupRepository:
         )
         if (
             entry.get("ref") != str(expected.relative_to(self.batch))
-            or expected.is_symlink()
+            or any(item.is_symlink() for item in (expected, *expected.parents))
             or not expected.is_file()
             or _sha(expected) != entry.get("sha256")
         ):

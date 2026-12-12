@@ -59,6 +59,30 @@ class SemanticAnalysisTests(unittest.TestCase):
             prepare_semantics(second, model, None)
             self.assertEqual(model.decide.call_count, 3)
 
+    def test_stable_semantics_reuses_when_only_screening_statistics_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            first.fields[0].update(coverage=0.8, alphaCount=20)
+            model = Mock()
+            model.decide.side_effect = decision
+            profile, original_sha = prepare_semantics(first, model, None)
+            self.assertNotIn("coverage", model.decide.call_args_list[0].args[1]["fields"][0])
+            second = context(Path(directory) / "b")
+            second.fields[0].update(coverage=0.9, alphaCount=21)
+            model.reset_mock()
+            reused, digest = prepare_semantics(second, model, None)
+            self.assertEqual(reused, profile)
+            self.assertNotEqual(digest, original_sha)
+            model.decide.assert_not_called()
+            self.assertEqual(load_semantics(second, digest), profile)
+            record = read_json(second.batch_dir / "dataset_semantic_profile.json")
+            self.assertEqual(record["origin_inputs"]["fields"][0]["coverage"], 0.8)
+            self.assertEqual(record["origin_research_id"], first.research_id)
+            record["origin_inputs"]["fields"][0]["units"] = "EUR"
+            atomic_write_json(second.batch_dir / "dataset_semantic_profile.json", record)
+            with self.assertRaises(BatchRecoveryRequired):
+                load_semantics(second, digest)
+
     def test_stop_resumes_at_original_packet(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "a")

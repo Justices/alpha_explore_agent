@@ -10,6 +10,8 @@ from alpha_research.workflows.regular.field_pipeline.common import (
     FAMILY_GROUP_POLICY, pack_signal_families,
 )
 from alpha_research.workflows.regular.field_pipeline.producer import ExpressionProducer
+from alpha_research.workflows.regular.field_pipeline.groups import ExpressionGroupRepository
+from alpha_research.state.store import read_json
 from alpha_research.workflows.regular.field_pipeline.recovery import FieldGroupRecovery
 
 
@@ -56,7 +58,22 @@ class SignalFamilyGroupingTests(unittest.TestCase):
             validation = {item["expression"]: {"verdict": "PASS"} for item in variants}
             with patch("alpha_research.workflows.regular.field_pipeline.producer.platform_settings", return_value={}):
                 producer.publish(target_fields=["a"], variants=variants, validation=validation, failures=[])
+                manifest = read_json(repository.plan_path)
+                self.assertEqual(manifest["variant_count"], 3)
+                self.assertNotIn("variants", manifest)
+                self.assertNotIn("validation", manifest)
+                # Exercise the real reconstruction without creating an unrelated
+                # production BatchContext or touching a platform.
+                loader = object.__new__(ExpressionGroupRepository)
+                loader.batch = batch
+                loader.context = repository.context
+                loader.plan_path = repository.plan_path
+                with patch("alpha_research.workflows.regular.field_pipeline.groups.platform_settings", return_value={}):
+                    materialized = loader.load_plan()
+                    self.assertEqual(materialized["variants"], variants)
+                    self.assertEqual(materialized["validation"], validation)
                 producer.publish(target_fields=["a"], variants=variants, validation=validation, failures=[], final=True)
+                self.assertEqual(read_json(repository.plan_path)["variants"], variants)
             first, last = dispatcher.publish.call_args_list
             self.assertEqual(first.args[0][0]["size"], 3)
             self.assertFalse(first.kwargs["final"])

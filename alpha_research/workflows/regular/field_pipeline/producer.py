@@ -1,6 +1,7 @@
 """Persist field-expression groups and publish their durable references."""
 
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.json_contract import read_strict_object
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline.common import (
@@ -17,6 +18,7 @@ class ExpressionProducer:
         self.generation_progress = None
         self.structure_plan = None
         self.field_skips = None
+        self.replay_unpublished = False
         self.group_policy = (FAMILY_GROUP_POLICY
                              if getattr(repository.context, 'field_research_version', None) == 3 else None)
 
@@ -27,6 +29,8 @@ class ExpressionProducer:
         settings = platform_settings(self.repository.context.scope)
         new_groups = []
         offset = sum(row["size"] for row in self.groups)
+        if offset > len(variants):
+            raise BatchRecoveryRequired("published group prefix exceeds generated variants")
         remaining = variants[offset:]
         if self.group_policy == FAMILY_GROUP_POLICY:
             # With a finite allowance, isolate families so a large combined
@@ -41,23 +45,35 @@ class ExpressionProducer:
         for items in packets:
             index = len(self.groups) + 1
             path = self.repository.batch / "execution_plans" / f"{index:04d}.json"
-            if path.exists() or path.is_symlink():
-                raise BatchRecoveryRequired("field execution group already published")
-            atomic_write_json(
-                path,
-                {
-                    "schema_version": 1,
-                    **({"group_policy": self.group_policy} if self.group_policy else {}),
-                    "group": index,
-                    "dataset_id": self.repository.context.dataset_id,
-                    "simulation_settings": settings,
-                    "variants": items,
-                    "validation": {
-                        item["expression"]: validation[item["expression"]]
-                        for item in items
-                    },
+            record = {
+                "schema_version": 1,
+                **({"group_policy": self.group_policy} if self.group_policy else {}),
+                "group": index,
+                "dataset_id": self.repository.context.dataset_id,
+                "simulation_settings": settings,
+                "variants": items,
+                "validation": {
+                    item["expression"]: validation[item["expression"]]
+                    for item in items
                 },
-            )
+            }
+            if any(part.is_symlink() for part in (path, *path.parents)):
+                raise BatchRecoveryRequired("field execution group path is symlinked")
+            if path.exists():
+                # A crash between group write and manifest commit leaves an
+                # orphan, not permission to POST. Only explicit replay of the
+                # frozen model input may re-register an identical orphan, and
+                # only when no execution child exists.
+                child = self.repository.child(index)
+                if (not self.replay_unpublished
+                        or self.group_policy != FAMILY_GROUP_POLICY
+                        or child.exists()
+                        or any(part.is_symlink() for part in (child, *child.parents))
+                        or read_strict_object(path, "unpublished group",
+                                              error_type=BatchRecoveryRequired) != record):
+                    raise BatchRecoveryRequired("field execution group already published")
+            else:
+                atomic_write_json(path, record)
             entry = {
                 "group": index,
                 "size": len(items),
@@ -76,8 +92,12 @@ class ExpressionProducer:
                 "dataset_id": self.repository.context.dataset_id,
                 "simulation_settings": settings,
                 "target_field_ids": target_fields,
-                "variants": variants,
-                "validation": validation,
+                # Immutable groups are the sole payload source during
+                # production. Materialize the compatible full plan at close.
+                **({"variant_storage": "groups_v1", "variant_count": len(variants)}
+                   if self.group_policy == FAMILY_GROUP_POLICY else {}),
+                **({"variants": variants, "validation": validation}
+                   if final or self.group_policy != FAMILY_GROUP_POLICY else {}),
                 "field_failures": failures,
                 **({"field_skips": self.field_skips} if self.field_skips is not None else {}),
                 "groups": self.groups,
