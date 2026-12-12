@@ -31,6 +31,7 @@ class FieldPipelineFactory:
         case_evidence,
         stop_flag,
         slots,
+        qualification_reader=None,
     ):
         self.gateway = gateway
         self.simulation = simulation
@@ -40,6 +41,7 @@ class FieldPipelineFactory:
         self.case_evidence = case_evidence
         self.stop_flag = stop_flag
         self.slots = research_slots(slots)
+        self.qualification_reader = qualification_reader
 
     def create(self, batch_dir, context, *, execution_context=None):
         groups = ExpressionGroupRepository(batch_dir, context)
@@ -60,6 +62,8 @@ class FieldPipelineFactory:
             # Signal research has fewer, higher-value families. Start as soon
             # as the first durable, approved family group exists.
             prefill_groups=1 if context.field_research_version == 3 else 2 * self.slots,
+            qualification_reader=(self.qualification_reader
+                                  if context.field_research_version == 3 else None),
         )
         producer = ExpressionProducer(repository=groups, dispatcher=dispatcher)
         recovery = FieldGroupRecovery(

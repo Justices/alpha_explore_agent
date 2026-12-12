@@ -87,7 +87,23 @@ class BatchRecoveryService:
             execution_context=execution_context, deferred=deferred, allow_submit=allow_submit,
         )
 
-    def recover(self, batch_dir: Path, *, execution_context=None) -> dict:
+    def prefetch_qualification(self, batch_dir):
+        """Only read optional diagnostics for an already verified READ_BACK receipt."""
+        from alpha_research.workflows.regular.qualification_io import YearlyEvidence
+        batch_dir = Path(batch_dir)
+        if (batch_dir / "results.json").exists():
+            return None
+        batch_dir, _, intent, _, _, _ = self.validate_readback(batch_dir)
+        if intent["status"] != "READ_BACK":
+            return None
+        receipt = BatchRepository(batch_dir).production_receipt()
+        alpha_ids = [row["alpha_id"] for row in receipt.rows]
+        # Capture binding before doing any external I/O.
+        binding = YearlyEvidence.binding(batch_dir, receipt)
+        rows = self.completion.batch_qualification.collect_yearly_evidence(batch_dir, alpha_ids)
+        return YearlyEvidence.capture(binding, rows)
+
+    def recover(self, batch_dir: Path, *, execution_context=None, prefetched_yearly=None) -> dict:
         identity = BatchRepository(batch_dir).decision_identity()
         batch_dir, context, intent, prereg, digest, variants = self.validate_readback(batch_dir)
         prereg_path = batch_dir / "prereg.json"
@@ -159,6 +175,7 @@ class BatchRecoveryService:
             digest,
             prereg["simulation_settings"],
             execution_context=execution_context,
+            **({"prefetched_yearly": prefetched_yearly} if prefetched_yearly is not None else {}),
         )
 
     def _validate_intent(self, batch_dir, context, label, variants, settings):

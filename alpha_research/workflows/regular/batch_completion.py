@@ -1,6 +1,7 @@
 """Persist verified results before model attribution."""
 
 from datetime import datetime
+from alpha_research.workflows.regular.qualification_io import YearlyEvidence
 from alpha_research.state.store import (
     atomic_write_json,
 )
@@ -30,6 +31,7 @@ class BatchCompletionService:
         simulation_settings=None,
         *,
         execution_context=None,
+        prefetched_yearly=None,
     ):
         intent = self.intents.load(batch_dir / "simulation_intent.json").snapshot
         receipt = BatchRepository(batch_dir).production_receipt()
@@ -52,6 +54,8 @@ class BatchCompletionService:
                 alpha_ids=alpha_ids,
                 simulation_settings=simulation_settings,
                 execution_context=execution_context,
+                **({"prefetched_yearly": prefetched_yearly.match(batch_dir, receipt)}
+                   if isinstance(prefetched_yearly, YearlyEvidence) else {}),
             )
         )
         diagnosis = self.diagnosis.diagnose(

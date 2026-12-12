@@ -25,8 +25,12 @@ class FieldGroupRecovery:
         child_context = BatchRepository(child).load_context()
         if child_context != self.repository.child_context(entry):
             raise BatchRecoveryRequired("child group lineage changed")
+        from alpha_research.workflows.regular.qualification_io import QualificationPrefetch
+        io = getattr(self.dispatcher, "qualification_io", None)
+        prefetched = io.take(child) if isinstance(io, QualificationPrefetch) else None
         result = self.recovery.recover(
-            child, execution_context=self.dispatcher.execution_context
+            child, execution_context=self.dispatcher.execution_context,
+            **({"prefetched_yearly": prefetched} if prefetched is not None else {}),
         )
         if attribute and result.get("attribution_status") in {"pending", "unresolved"}:
             # Campaign review already reuses a complete saved attribution.
@@ -58,6 +62,12 @@ class FieldGroupRecovery:
             if child in skipped:
                 continue
             if child not in ready:
+                break
+            from alpha_research.workflows.regular.qualification_io import QualificationPrefetch
+            io = getattr(self.dispatcher, "qualification_io", None)
+            if isinstance(io, QualificationPrefetch) and not io.ready(child):
+                # A later model packet may proceed while the optional reader
+                # works; retain strict group order for the Case owner.
                 break
             self._incrementally_qualified[number] = self._qualify_child(entry, child, attribute=True)
 
@@ -268,8 +278,11 @@ class FieldGroupRecovery:
         for entry in prepared + queued:
             child = self.repository.child(entry["group"])
             if entry["group"] not in completed_by_group and str(child) not in failed_paths:
-                failures.append({"batch_dir": str(child), "reason": "group requires recovery"
-                                 if child in self.dispatcher.failed else "group not submitted"})
+                failures.append({"batch_dir": str(child), "reason":
+                                 "simulation_budget_insufficient_family"
+                                 if child in self.dispatcher.budget_skipped() else
+                                 "group requires recovery" if child in self.dispatcher.failed
+                                 else "group not submitted"})
         completed = [completed_by_group[key] for key in sorted(completed_by_group)]
         alpha_ids = list(
             dict.fromkeys(alpha for child in completed for alpha in child["alpha_ids"])

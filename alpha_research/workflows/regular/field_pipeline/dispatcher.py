@@ -40,6 +40,7 @@ class SimulationDispatcher:
         execution_context=None,
         drain_timeout=1200,
         prefill_groups=1,
+        qualification_reader=None,
     ):
         self.deferred = deferred
         self.execution_context = execution_context
@@ -74,6 +75,10 @@ class SimulationDispatcher:
         self.budget_limited = False
         self._started_at = time.monotonic()
         self._first_dispatch = False
+        from alpha_research.workflows.regular.qualification_io import QualificationPrefetch
+        self.qualification_io = QualificationPrefetch(
+            qualification_reader if deferred else None, capacity=2 * self.slots,
+        )
         write_progress(f"回测流水线 · {'并行生产消费' if deferred else '分阶段执行'} · "
                        f"任务预留 {self.slots} 槽位 · 队列容量 {self._queue.maxsize} 组")
 
@@ -114,6 +119,10 @@ class SimulationDispatcher:
             except (OSError, ValueError, TypeError, KeyError, ResearchError):
                 # Qualification independently verifies the persisted receipt.
                 pass
+        # Register optional work before exposing readiness so the consumer
+        # cannot miss an accepted prefetch and race a duplicate synchronous GET.
+        if not self.stopped() and not self._abort.is_set():
+            self.qualification_io.offer(child)
         with self._feedback_lock:
             if rows:
                 self._observations[str(child)] = rows
@@ -546,7 +555,8 @@ class SimulationDispatcher:
 
         The producer owns the model/recorder; the dispatcher only uses the
         existing deferred preregistration/transport path. Qualification is
-        performed on the research thread after the dispatcher has joined.
+        committed by the research thread in group order; optional diagnostic
+        reads have an independent bounded executor.
         """
         try:
             while True:
@@ -642,6 +652,13 @@ class SimulationDispatcher:
             ) from self._blocking_error(self._consumer_error, self._recovery_error)
 
     def drain(self, *, on_progress=None):
+        try:
+            return self._drain(on_progress=on_progress)
+        finally:
+            # Never allow a read-only worker to outlive this execution lease.
+            self.qualification_io.close()
+
+    def _drain(self, *, on_progress=None):
         if self._consumer is None:
             return self._drain_jobs()
         # Called from field_plan finally: a failed/incomplete model round must

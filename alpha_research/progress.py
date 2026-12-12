@@ -21,7 +21,7 @@ _PIPELINE_PHASES = frozenset({
     "structure_ready", "packet_reviewed", "slot_ready", "first_dispatch",
     "readback_ready", "simulation_posting", "simulation_dispatch_ack",
     "simulation_response_received", "simulation_readback_verified",
-    "qualification_completed", "model_completed", "model_failed",
+    "qualification_completed", "qualification_io_ready", "model_completed", "model_failed",
 })
 _PIPELINE_METRICS = frozenset({
     "elapsed_ms", "wait_ms", "fields", "accepted", "rejected",

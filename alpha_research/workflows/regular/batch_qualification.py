@@ -44,8 +44,17 @@ class RegularBatchQualification:
         self.receipts = receipts
         self.diagnostic_evidence = diagnostic_evidence
 
+    def collect_yearly_evidence(self, batch_dir, alpha_ids):
+        """Read-only optional diagnostics. Never evaluate RA or alter Case state."""
+        gateway = PlatformCasePort(
+            self.gateway, BatchRepository(batch_dir).platform_binding()
+        )
+        return {alpha_id: self.diagnostic_evidence.read_yearly(gateway, alpha_id)
+                for alpha_id in alpha_ids}
+
     def qualify(
-        self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context
+        self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context,
+        prefetched_yearly=None,
     ):
         started = time.monotonic()
         gateway = PlatformCasePort(
@@ -60,7 +69,11 @@ class RegularBatchQualification:
             is_data = details.get("is") if isinstance(details, dict) else None
             readback[alpha_id] = {
                 "details": details,
-                "yearly_stats": self.diagnostic_evidence.read_yearly(gateway, alpha_id),
+                "yearly_stats": (
+                    prefetched_yearly[alpha_id]
+                    if isinstance(prefetched_yearly, dict) and alpha_id in prefetched_yearly
+                    else self.diagnostic_evidence.read_yearly(gateway, alpha_id)
+                ),
                 "checks": {
                     "checks": (
                         is_data.get("checks") if isinstance(is_data, dict) else None

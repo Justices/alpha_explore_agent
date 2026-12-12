@@ -182,6 +182,7 @@ def build_regular_batch_runner(
         case_evidence=case_evidence,
         stop_flag=stop_flag,
         slots=slots,
+        qualification_reader=recovery.prefetch_qualification,
     )
     field_plans = FieldPlanService(
         stop_flag=stop_flag, decisions=decisions, pipelines=pipelines
