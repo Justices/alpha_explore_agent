@@ -116,6 +116,32 @@ TASK_INSTRUCTIONS = {
         "its structural action, avoid parameter grids, and cite both diagnosis_id and remedy_id "
         "in every variant reason."
     ),
+    "analyze_dataset_semantics": (
+        "Analyze the captured Dataset description in the context of the supplied field pool, "
+        "not Alpha expressions. Return exactly {dataset:{description_excerpt,interpretation,"
+        "uncertainties,attributes}}. Copy a nonempty verbatim description_excerpt from the "
+        "Dataset description. Interpretation is an inference, not a verified platform fact. "
+        "attributes must have exactly the supplied attribute_keys. Each attribute is null "
+        "when unsupported, or {value:string,source_excerpt:string} where the excerpt is a "
+        "verbatim substring of the Dataset description. Never infer data vendor, publication "
+        "lag or information source from identifier conventions. uncertainties is a list "
+        "of nonempty specific questions. Keep the result compact."
+    ),
+    "analyze_field_semantics": (
+        "Analyze only the supplied field packet using the prior Dataset analysis. "
+        "Return exactly {fields:[{field_id,description_excerpt,semantic_role,interpretation,"
+        "uncertainties,signal_use,attributes}]} in the original packet order, exactly once "
+        "per field. Use verbatim description excerpts, no invented source facts. "
+        "semantic_role is level/change/expectation/realized/surprise/dispersion/frequency/"
+        "breadth/risk/metadata/other/unknown; signal_use is signal/auxiliary/metadata/unknown. "
+        "These classifications are hypotheses, not proof of predictiveness. attributes "
+        "contains exactly the supplied attribute_keys. Each value is null (Unknown) or "
+        "{value:string,source_excerpt:string} grounded in the exact field description. "
+        "For unit, update_frequency and publication_lag you may instead copy the exact "
+        "supplied units, updateFrequency or publicationLag as {value,source_key}. "
+        "Do not infer units, forecast horizon or timing from identifiers alone. "
+        "Return a list of specific uncertainties. No expressions or return forecasts."
+    ),
     "plan_dataset_structures": (
         "Analyze the ENTIRE supplied fixed Dataset field pool before proposing expressions. "
         "When signal_research_version is 3, use the following signal-first contract INSTEAD OF "

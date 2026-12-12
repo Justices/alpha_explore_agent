@@ -69,7 +69,7 @@ def _check_semantic_row(row, description):
         raise ResearchError("semantic interpretation lacks a verbatim source excerpt or uncertainty declaration")
 
 
-def validate_semantic_profile(plan, dataset_description, fields):
+def validate_semantic_profile(plan, dataset_description, fields, *, full_pool=False):
     """Validate every selected hypothesis against the exact captured source text."""
     descriptions = require_source_descriptions(dataset_description, fields)
     profile = plan.get("semantic_profile")
@@ -77,19 +77,20 @@ def validate_semantic_profile(plan, dataset_description, fields):
         raise ResearchError("Dataset semantic profile is required")
     _check_semantic_row(profile.get("dataset"), dataset_description)
     used = {field for hypothesis in plan["relationships"] for field in hypothesis["field_ids"]}
+    required = set(descriptions) if full_pool else used
     seen = set()
     for row in profile["fields"]:
         if not isinstance(row, dict) or not isinstance(row.get("field_id"), str):
             raise ResearchError("semantic field identity is missing")
         field = row["field_id"]
         role = row.get("semantic_role")
-        if (field in seen or field not in descriptions or field not in used
+        if (field in seen or field not in descriptions or field not in required
                 or not isinstance(role, str) or role not in SEMANTIC_ROLES):
             raise ResearchError("semantic profile contains a duplicate, unknown or unselected field")
         _check_semantic_row(row, descriptions[field])
         seen.add(field)
-    if seen != used:
-        raise ResearchError("semantic profile must cover every selected hypothesis field")
+    if seen != required:
+        raise ResearchError("semantic profile does not cover the required field pool")
     for hypothesis in plan["relationships"]:
         usage = hypothesis.get("field_usage")
         if (not isinstance(usage, dict) or set(usage) != set(hypothesis["field_ids"])
@@ -107,5 +108,6 @@ def select_semantic_evidence(plan, fields):
     rows = [row for row in profile["fields"] if row["field_id"] in selected]
     if {row["field_id"] for row in rows} != selected:
         raise ResearchError("expression has no matching field semantic evidence")
-    return copy.deepcopy({"contract": SEMANTIC_CONTRACT,
-                          "dataset": profile["dataset"], "fields": rows})
+    contract = ("dataset_semantics_v2" if "attributes" in profile["dataset"]
+                else SEMANTIC_CONTRACT)
+    return copy.deepcopy({"contract": contract, "dataset": profile["dataset"], "fields": rows})

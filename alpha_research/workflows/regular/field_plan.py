@@ -92,7 +92,8 @@ class FieldPlanService:
             structure_plan = None
             if context.field_research_version in {2, 3}:
                 structure_plan, pipeline.producer.structure_plan = prepare_plan(
-                    context, self.decisions, identity, saved.get("structure_plan"))
+                    context, self.decisions, identity, saved.get("structure_plan"),
+                    stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()))
                 pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                           validation=validation, failures=failures)
             # Model packets and platform groups have different purposes. Build

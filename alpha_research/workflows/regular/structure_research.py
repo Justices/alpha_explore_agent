@@ -11,9 +11,9 @@ from alpha_research.workflows.regular.contracts import has_complete_runner_resea
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.signal_research import prepare_signal_variants, validate_signal_progress
+from alpha_research.workflows.regular.semantic_analysis import prepare_semantics, load_semantics, PROFILE_CONTRACT
 from alpha_research.workflows.regular.semantic_evidence import (
-    SEMANTIC_CONTRACT, SEMANTIC_INSTRUCTION, require_source_descriptions,
-    validate_semantic_profile,
+    SEMANTIC_CONTRACT, validate_semantic_profile,
 )
 
 
@@ -65,7 +65,16 @@ def load_plan(context, reference):
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version)
-        if record.get("schema_version") == 2:
+        if record.get("schema_version") == 3:
+            if (context.field_research_version != 3
+                    or record.get("semantic_contract") != PROFILE_CONTRACT):
+                raise ResearchError("Dataset semantic source binding changed")
+            profile = load_semantics(context, record.get("semantic_profile_sha256"))
+            if plan.get("semantic_profile") != profile:
+                raise ResearchError("frozen plan differs from prior semantic analysis")
+            validate_semantic_profile(plan, context.dataset_selection.get("description"),
+                                      context.fields, full_pool=True)
+        elif record.get("schema_version") == 2:
             description = context.dataset_selection.get("description")
             if (context.field_research_version != 3
                     or record.get("semantic_contract") != SEMANTIC_CONTRACT
@@ -79,7 +88,7 @@ def load_plan(context, reference):
         raise BatchRecoveryRequired("saved Dataset structure plan is invalid") from exc
 
 
-def prepare_plan(context, decisions, identity, reference=None):
+def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda: False):
     path = context.batch_dir / "dataset_structure_plan.json"
     if path.is_symlink():
         raise BatchRecoveryRequired("Dataset structure plan path is symlinked")
@@ -92,8 +101,11 @@ def prepare_plan(context, decisions, identity, reference=None):
         return load_plan(context, reference), reference
     semantic_mode = context.field_research_version == 3
     description = context.dataset_selection.get("description")
+    profile, profile_sha = (None, None)
     if semantic_mode:
-        require_source_descriptions(description, context.fields)
+        profile, profile_sha = prepare_semantics(context, decisions, identity, stopped=stopped)
+    if stopped():
+        raise ResearchError("stopped before hypothesis planning")
     decision = decisions.decide("plan_dataset_structures", {
         "objective": context.objective, "dataset_id": context.dataset_id,
         "dataset_description": context.dataset_selection.get("description"),
@@ -101,17 +113,25 @@ def prepare_plan(context, decisions, identity, reference=None):
         "operator_catalog": context.operator_catalog,
         "prior_campaign_findings": context.prior_research,
         **({"signal_research_version": 3,
-             "semantic_contract": SEMANTIC_CONTRACT,
-             "semantic_requirements": SEMANTIC_INSTRUCTION} if semantic_mode else {}),
+             "semantic_contract": PROFILE_CONTRACT,
+             "semantic_profile": profile,
+             "semantic_requirements": (
+                 "Use the already validated semantic_profile as the source of semantic reasoning. "
+                 "Do not regenerate it. Every relationship must include field_usage for exactly its field_ids; "
+                 "declare uncertain mechanisms unresolved. Never equate metadata with a directional signal."
+             )} if semantic_mode else {}),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version)
     if semantic_mode:
-        validate_semantic_profile(plan, description, context.fields)
+        if "semantic_profile" in plan:
+            raise ResearchError("hypothesis planner must not replace prior semantic analysis")
+        plan = {**plan, "semantic_profile": profile}
+        validate_semantic_profile(plan, description, context.fields, full_pool=True)
     atomic_write_json(path, {
-        "schema_version": 2 if semantic_mode else 1, "dataset_id": context.dataset_id,
-        **({"semantic_contract": SEMANTIC_CONTRACT,
-             "dataset_description": description} if semantic_mode else {}),
+        "schema_version": 3 if semantic_mode else 1, "dataset_id": context.dataset_id,
+        **({"semantic_contract": PROFILE_CONTRACT,
+             "semantic_profile_sha256": profile_sha} if semantic_mode else {}),
         "research_id": context.research_id, "scope": context.scope,
         "fields": context.fields, "operator_catalog": context.operator_catalog,
         "model_call_id": decision.call_id, "model_session_id": decision.identity.session_id,

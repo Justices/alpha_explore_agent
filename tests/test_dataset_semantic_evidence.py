@@ -105,14 +105,14 @@ class DatasetSemanticEvidenceTests(unittest.TestCase):
             decisions.decide.return_value = SimpleNamespace(
                 decision=plan_fixture(), call_id="offline-call",
                 identity=SimpleNamespace(session_id="offline-session"))
-            plan, ref = prepare_plan(context, decisions, None)
-            request = decisions.decide.call_args.args[1]
-            self.assertEqual(request["dataset_description"], DESCRIPTION)
-            self.assertEqual(len(request["fields"]), 3)
-            self.assertEqual(request["semantic_contract"], "dataset_semantics_v1")
-            saved = read_json(Path(root) / ref["ref"])
-            self.assertEqual(saved["schema_version"], 2)
-            self.assertEqual(saved["dataset_description"], DESCRIPTION)
+            plan = plan_fixture()
+            path = Path(root) / "dataset_structure_plan.json"
+            atomic_write_json(path, {"schema_version": 2, "dataset_id": context.dataset_id,
+                "research_id": context.research_id, "scope": context.scope,
+                "fields": context.fields, "operator_catalog": context.operator_catalog,
+                "dataset_description": DESCRIPTION, "semantic_contract": "dataset_semantics_v1",
+                "plan": plan})
+            ref = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
             self.assertEqual(load_plan(context, ref), plan)
             context.dataset_selection["description"] = "Different dataset description"
             with self.assertRaises(BatchRecoveryRequired):
