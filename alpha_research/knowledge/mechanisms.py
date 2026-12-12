@@ -48,7 +48,7 @@ def experiment_outcome(hypothesis, observations):
     stages = ("signal",) if hypothesis["design"] == "standalone" else ("baseline", "mechanism", "control")
     by_stage = {}
     for row in observations:
-        if row.get("stage") not in stages or row["stage"] in by_stage:
+        if not isinstance(row, dict) or row.get("stage") not in stages or row["stage"] in by_stage:
             return {"status": "INCONCLUSIVE", "reason": "ambiguous_experiment_stage", "measurements": []}
         by_stage[row["stage"]] = row
     if not by_stage:
@@ -66,7 +66,10 @@ def experiment_outcome(hypothesis, observations):
         if not isinstance(annual, dict) or annual.get("status") != "observed":
             return {"status": "INCONCLUSIVE", "reason": "annual_evidence_unavailable", "measurements": []}
         values = {}
-        for item in annual.get("years", []):
+        annual_rows = annual.get("years")
+        if not isinstance(annual_rows, list) or any(not isinstance(item, dict) for item in annual_rows):
+            return {"status": "INCONCLUSIVE", "reason": "annual_metric_unavailable", "measurements": []}
+        for item in annual_rows:
             year, value = item.get("year"), item.get(rule["metric"])
             if type(year) is not int or year in values or not finite(value):
                 return {"status": "INCONCLUSIVE", "reason": "annual_metric_unavailable", "measurements": []}

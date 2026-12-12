@@ -393,8 +393,29 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         self.assertEqual(len(evidence["mechanism_key"]), 64)
         memory = read_json(child.parent.parent / "mechanism_memory.json")
         self.assertEqual(len(memory["experiments"]), 2)
-        self.assertTrue(all(row["status"] not in ("SUPPORTED", "FALSIFIED")
-                            for row in memory["experiments"]))
+        self.assertEqual(sum(len(row["observations"]) for row in memory["experiments"]), 4)
+        self.assertFalse(memory["unverified_child_refs"])
+        self.assertEqual({row["status"] for row in memory["experiments"]}, {"INCONCLUSIVE"})
+        from dataclasses import replace
+        from alpha_research.workflows.regular.mechanism_memory import prepare_history, build_memory
+        from alpha_research.workflows.regular.structure_research import inspect_structure_plan
+        parent = child.parent.parent
+        context = BatchRepository(parent).load_context()
+        following = replace(context, batch_dir=parent.parent / "later-batch")
+        history, digest = prepare_history(following)
+        self.assertEqual(len(history), 2)
+        self.assertEqual(sum(len(row["observations"]) for row in history), 4)
+        self.assertEqual(prepare_history(following), (history, digest))
+        field_plan = read_json(parent / "field_research_plan.json")
+        structure = inspect_structure_plan(context, field_plan)
+        # A repeated experiment in one Campaign must have a distinct identity.
+        repeated = build_memory(following, field_plan, structure, [])
+        self.assertTrue({row["experiment_id"] for row in repeated["experiments"]}.isdisjoint(
+            {row["experiment_id"] for row in memory["experiments"]}))
+        # Parent evidence tampering must not enter a newly captured history.
+        (parent / "results.json").write_text("{}", encoding="utf-8")
+        fresh = replace(context, batch_dir=parent.parent / "after-tamper")
+        self.assertEqual(prepare_history(fresh)[0], [])
         self.assertEqual({row.get("units") for row in self.model.contexts["plan_dataset_structures"]["fields"]}, {"score"})
 
 

@@ -274,3 +274,7 @@ does not establish the correctness of economic inference or predictive power.
 #### 批次 D 施工记录（待验收）
 
 新增 knowledge/mechanisms.py 的纯实验规则判定，以及 Regular 的机制证据适配器 mechanism_memory.py。新 schema 6 在回测前保存机制身份、评价规则和历史快照；规则允许显式 null，避免为了得到结论编造数值。可执行规则限定已核验年度指标的绝对值或相对基线增量，需至少两个完整且对齐年度、完整对照家族；全部年度满足预设支持或证伪边界才标记该实验的 SUPPORTED/FALSIFIED，否则为 PROPOSED/TESTED/INCONCLUSIVE。该结论仅针对已登记实验，不代表机制普遍有效、因果成立或 OOS。引用现有子批次预登记、结果与原始 Simulation receipt，验证真实 Alpha/表达式/显式设置/文件指纹后形成 mechanism_memory.json。下一批同作用域、同语义来源从既有研究目录有界检索并重新投影证据，不建设重复全局知识库；在计划前封存历史快照，传入假设规划和构建。跨批复用限定最近 24 个有记录目录、最多 12 条实验，未验证记录不用于机制判定。现有同批次反馈携带机制 ID；新独立角色、平台门禁、真实操作授权均不改变。尚未完成全量离线验收，实际信号质量仍待验证。
+
+#### 收口模块 2：机制记忆真实观测与复用验证
+
+原始 Simulation receipt 可只在行级记录表达式、details 仅携带摘要指标；机制记忆同时核验原始 receipt 表达式及独立完整 Alpha 读回，不因摘要缺少 regular 字段而丢失全部观测。原始与后续读回冲突仍拒绝。新增 gate_failures，实验身份加入批次名防止同 Campaign 重复实验碰撞。历史检索验证父计划及结果摘要，拒绝跨研究类型、源、作用域，排除无有效观测与重复实验。端到端 fixture 强制核验四条实际合成回测观测、两条跨批历史记录、篡改拒绝与快照复用。尚待 CI。跨独立隔离 workspace 的知识共享不在此提交内，须遵守 WorkspaceRegistry 的读取权限，不直接遍历其他任务私有目录。

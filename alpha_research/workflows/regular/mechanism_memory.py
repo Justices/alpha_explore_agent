@@ -62,8 +62,24 @@ def _child_observations(context, field_plan, child_entry):
         observation = (result.get("readback") or {}).get(alpha_id)
         details = observation.get("details") if isinstance(observation, dict) else None
         if (not isinstance(recorded, dict) or not isinstance(details, dict)
-                or recorded.get("id") != alpha_id or details.get("id") != alpha_id
-                or extract_expression(recorded) != expression or extract_expression(details) != expression):
+                or receipt_row.get("success") is False
+                or recorded.get("id", alpha_id) != alpha_id or details.get("id") != alpha_id
+                or extract_expression(details) != expression):
+            continue
+        # The locked original receipt may carry expression identity at row
+        # level, with only summary metrics in details. Do not require the
+        # receipt to duplicate the separately verified full Alpha readback.
+        receipt_expressions = [value for value in (
+            receipt_row.get("expression"), extract_expression(recorded)
+        ) if value is not None]
+        if not receipt_expressions or any(value != expression for value in receipt_expressions):
+            continue
+        original_settings = recorded.get("settings")
+        if original_settings is not None and (
+                not isinstance(original_settings, dict)
+                or any(original_settings[name] != value
+                       for key, value in settings.items()
+                       for name in {key, SETTING_KEYS.get(key, key)} if name in original_settings)):
             continue
         observed_settings = details.get("settings")
         if not isinstance(observed_settings, dict):
@@ -86,6 +102,8 @@ def _child_observations(context, field_plan, child_entry):
             "metrics": diagnostics.metrics(details),
             "annual": diagnostics.annual(observation.get("yearly_stats")),
             "gate_status": gate.get("status") if isinstance(gate, dict) else None,
+            "gate_failures": [value for value in (gate.get("failures") or []) if isinstance(value, str)]
+                if isinstance(gate, dict) else [],
             "attribution_status": result.get("attribution_status"),
             "source_ref": str(result_path), "results_sha256": batch.results_sha256,
             "receipt_ref": str(receipt.receipt_ref), "receipt_sha256": _sha(receipt.receipt_ref),
@@ -113,7 +131,8 @@ def build_memory(context, field_plan, structure, completed):
                         "expected_sign": hypothesis["expected_sign"],
                         "failure_criterion": hypothesis["failure_criterion"],
                         "evaluation_rule": hypothesis["evaluation_rule"],
-                        "experiment_id": fingerprint_json([context.research_id, key, hypothesis["id"]]),
+                        "experiment_id": fingerprint_json([context.research_id, context.batch_dir.name,
+                                                           key, hypothesis["id"]]),
                         "observations": measured, **outcome,
                         "conclusion_scope": "preregistered_experiment_only",
                         "general_effectiveness_proven": False, "out_of_sample": "unverified"})
@@ -137,7 +156,7 @@ def _history(context, source_sha):
     # Read existing run-owned evidence; no new global knowledge store/index.
     from alpha_research.workflows.regular.structure_research import inspect_structure_plan
     candidates = sorted(context.batch_dir.parent.iterdir(), key=lambda path: path.name, reverse=True)
-    rows, visited = [], 0
+    rows, visited, seen_experiments = [], 0, set()
     for directory in candidates:
         if directory == context.batch_dir or directory.is_symlink() or not directory.is_dir():
             continue
@@ -151,11 +170,19 @@ def _history(context, source_sha):
         if not isinstance(stored, dict) or stored.get("source_sha256") != source_sha:
             continue
         try:
-            prior = BatchRepository(directory).load_context()
-            if prior.scope != context.scope or fingerprint_json(semantic_inputs(prior)) != source_sha:
+            prior_batch = BatchRepository(directory).get()
+            prior = prior_batch.context
+            if (prior.scope != context.scope or prior.research_type != context.research_type
+                    or fingerprint_json(semantic_inputs(prior)) != source_sha):
                 continue
-            field_plan = read_json(directory / "field_research_plan.json")
-            result = read_json(directory / "results.json")
+            plan_path = directory / "field_research_plan.json"
+            result_path = directory / "results.json"
+            if (plan_path.is_symlink() or result_path.is_symlink()
+                    or prior_batch.field_plan_sha256 != _sha(plan_path)
+                    or prior_batch.results_sha256 != _sha(result_path)):
+                continue
+            field_plan = read_json(plan_path)
+            result = read_json(result_path)
             structure = inspect_structure_plan(prior, field_plan)
             if structure.get("mechanism_memory_contract") != MEMORY_CONTRACT:
                 continue
@@ -165,13 +192,16 @@ def _history(context, source_sha):
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
             continue
         for row in record["experiments"]:
+            if not row["observations"] or row["experiment_id"] in seen_experiments:
+                continue
+            seen_experiments.add(row["experiment_id"])
             rows.append({key: row[key] for key in (
                 "mechanism_key", "hypothesis_id", "experiment_id", "field_ids", "mechanism",
                 "prediction_horizon", "expected_sign", "evaluation_rule", "status", "reason",
                 "measurements", "conclusion_scope", "general_effectiveness_proven", "out_of_sample"
             )} | {"evidence_ref": str(path), "observations": [
                 {key: observation[key] for key in (
-                    "expression", "alpha_id", "stage", "metrics", "gate_status",
+                    "expression", "alpha_id", "stage", "metrics", "gate_status", "gate_failures",
                     "attribution_status", "source_ref", "receipt_sha256")}
                 for observation in row["observations"]]})
             if len(rows) >= HISTORY_LIMIT:

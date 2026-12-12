@@ -170,7 +170,8 @@ class RegularRehearsalGateway:
         if command == "get_alpha_details":
             return self.details(params["alpha_id"])
         if command == "get_alpha_yearly_stats":
-            return {"records": [{"year": year, "sharpe": 0.2} for year in range(2018, 2024)]}
+            return {"schema": {"properties": [{"name": "year"}, {"name": "sharpe"}]},
+                    "records": [[year, 0.2] for year in range(2018, 2024)], "count": 6}
         if command == "audit_alphas":
             rows = []
             for alpha_id in params["alpha_ids"]:
