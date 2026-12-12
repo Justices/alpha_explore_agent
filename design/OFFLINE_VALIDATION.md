@@ -286,3 +286,7 @@ model or BRAIN operation was performed. New and full-suite validation pending.
 本次进一步更新 Dataset 端到端 fixture：显式模拟原始 Dataset 描述、独立语义分析、字段关系图谱、两个已选择假设、经济审核，保留原四条表达式和跨组证据比较断言，增加机制身份和记忆记录检查。该测试未取得通过证据前，不宣称端到端通过。机制记忆原始回执细节与跨批次检索的完整验证仍需补足。
 
 决策边界：本轮新契约直接接入 Regular 字段研究，PPA 独立路径、Super 和 Optimization 未迁移；关系图谱单次上限 32，字段语义每包 8，构建每包 4，历史检索限定同 Dataset 目录/同来源与作用域的最近最多 24 个有记录批次和 12 个实验；跨 Workbench 独立任务的全局记忆未建设。额外模型调用的实际开销、输出上限、真实研究质量未测。无真实模型调用、无真实 BRAIN 请求、无 Alpha 提交、未合并 main。状态：代码已施工 A–D；专项通过，完整集成/全量验收 NOT_ACCEPTED。
+
+### 五大模块收口：运行稳定性
+
+最新基线 3e18401 Ubuntu 1661 项，6 failures / 2 errors / 1 skipped，Dataset V3 端到端已通过。修复 CampaignRunner.execute 内部局部导入遮蔽 BatchEvidenceInspector 导致原诊断恢复失败；模型中断用例分别创建合法作用域下的独立 Campaign，并核对持久化 active_batch_ref。队列测试从实际 4 字段包和 8 表达式组推导预填调用数，保持容量/重投/原文件字节一致断言。旧字段生成隔离测试明确锁定历史 V1 契约，适配 4 字段包；V3 另有实际主流程测试。扩展离线 RegularRehearsalModel 实现新增语义、关系、假设和审查任务，使预算耗尽测试仍使用真实领域服务而不是绕过新版流程。待新提交 CI 核验，不宣称全量通过。

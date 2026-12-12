@@ -634,15 +634,15 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                     for field in group
                 ]
             }
-            for group in (field_ids[:8], field_ids[8:])
+            for group in (field_ids[:4], field_ids[4:8], field_ids[8:])
         ]
-        self.model.decisions["construct_field_expressions"][0]["fields"][-1] = {
+        self.model.decisions["construct_field_expressions"][1]["fields"][-1] = {
             "field_id": "signal_7",
             "variants": [],
             "unresolved_reason": "limited field description",
         }
         self.model.decisions["construct_field_expressions"].insert(
-            1,
+            2,
             {
                 "fields": [
                     {"field_id": "signal_7", "variants": variants_for("signal_7")},
@@ -681,7 +681,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
 
         def execute(child, prereg, variants, *args, **kwargs):
             submitted.append(variants)
-            self.assertEqual(self.model.tasks.count("construct_field_expressions"), 4)
+            self.assertEqual(self.model.tasks.count("construct_field_expressions"), 5)
             self.assertTrue(list(Path(self.tmp.name).rglob("field_research_plan.json")))
             if len(submitted) == 1:
                 agent.batches.void_batch(child, "proven pre-submission rejection")
@@ -744,6 +744,9 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             raise RuntimeError("simulated loss of optimization response")
 
         with (
+            # This regression specifically exercises the legacy per-field recovery
+            # contract; the V3 hypothesis path has its own end-to-end fixture.
+            patch("alpha_research.workflows.regular.preparation.FIELD_RESEARCH_VERSION", 1),
             patch.object(self.gateway, "call", side_effect=call),
             patch.object(agent.simulation, "execute", side_effect=execute),
             patch.object(
@@ -840,7 +843,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(
             context["dataset_description"], "Dataset documents the lender signals"
         )
-        self.assertEqual([row["id"] for row in context["fields"]], field_ids)
+        self.assertEqual([row["id"] for row in context["fields"]], field_ids[8:])
         self.assertTrue(
             any(row["name"] == "rank" for row in context["operator_catalog"])
         )

@@ -40,8 +40,41 @@ class RegularRehearsalModel:
         elif task == "plan_probes":
             answer = {"core_fields": self.field_ids, "probes": [],
                       "reason": "Synthetic catalog supplies nominal coverage."}
+        elif task == "analyze_dataset_semantics":
+            answer = {"dataset": {"description_excerpt": context["dataset_description"],
+                      "interpretation": "Synthetic economic levels",
+                      "uncertainties": ["Synthetic economic direction unverified"],
+                      "attributes": dict.fromkeys(context["attribute_keys"])}}
+        elif task == "analyze_field_semantics":
+            answer = {"fields": [{"field_id": row["id"], "description_excerpt": row["description"],
+                      "semantic_role": "level", "signal_use": "signal",
+                      "interpretation": "Synthetic economic score",
+                      "uncertainties": ["Synthetic prediction unverified"],
+                      "attributes": dict.fromkeys(context["attribute_keys"])}
+                      for row in context["fields"]]}
+        elif task == "build_field_relationship_graph":
+            answer = {"edges": [], "unresolved": ["Synthetic independent fields; no cross-field relation asserted"]}
         elif task == "plan_dataset_structures":
-            answer = {"relationships": [], "unresolved": ["Synthetic level-only fixture has no cross-field evidence"]}
+            if context.get("signal_research_version") == 3:
+                from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
+                answer = {"relationships": [
+                    {"id": "synthetic-" + row["id"], "anchor_field": row["id"], "field_ids": [row["id"]],
+                     "design": "standalone", "expected_sign": "positive", "prediction_horizon": "one month",
+                     "evidence_basis": "Synthetic captured slow economic score",
+                     "field_usage": {row["id"]: "Synthetic predictive level"}, "graph_edge_ids": [],
+                     "evaluation_rule": None,
+                     **{key: "Synthetic hypothesis for offline execution only" for key in RELATIONSHIP_TEXT}}
+                    for row in context["fields"]], "unresolved": []}
+            else:
+                answer = {"relationships": [], "unresolved": ["Synthetic level-only fixture has no cross-field evidence"]}
+        elif task == "review_signal_expressions":
+            answer = {"reviews": [
+                {"expression": row["expression"], "verdict": "PASS", "reason": "Synthetic fixture review",
+                 "hypothesis_consistent": True, "material_risk_unresolved": False, "risks": [],
+                 "components": [{**{k: component[k] for k in ("component_id", "operator")},
+                                 "assessment": "necessary_control", "contribution": "Synthetic cross-sectional scaling"}
+                                for component in row["components"]]}
+                for row in context["variants"]]}
         elif task == "construct_field_expressions":
             answer = {"fields": [{"field_id": field, "variants": [{
                 "expression": f"rank({field})", "reason": "Synthetic level baseline",

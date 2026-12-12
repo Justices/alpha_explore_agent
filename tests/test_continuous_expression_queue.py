@@ -85,8 +85,11 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
         self.decisions.decide.side_effect = decide
         with patch.object(self.factory, "create", return_value=pipeline):
             self.service.execute(self.batch, self.context, resume_published=True)
-        self.assertEqual(self.decisions.decide.call_count, 2, "resume must generate the unvisited fields")
-        self.assertEqual(self.decisions.decide.call_args_list[0].args[1]["target_field_ids"], self.fields[16:32])
+        from alpha_research.workflows.regular.field_pipeline.common import MODEL_FIELD_PACKET_SIZE
+        expected_packets = [self.fields[i:i + MODEL_FIELD_PACKET_SIZE]
+                            for i in range(16, len(self.fields), MODEL_FIELD_PACKET_SIZE)]
+        self.assertEqual([call.args[1]["target_field_ids"] for call in self.decisions.decide.call_args_list],
+                         expected_packets, "resume must generate only the unvisited fields")
         self.assertEqual(consumed, [1, 2, 3, 4, 5, 6])
         saved = read_json(path)
         self.assertTrue(saved["generation_complete"])
@@ -165,11 +168,14 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
     def test_start_waits_for_inventory_and_slots_consume_while_model_is_busy(self):
         model_busy, release_model, consumed_inventory = Event(), Event(), Event()
         calls, consumed, errors = [], [], []
+        from alpha_research.workflows.regular.field_pipeline.common import MODEL_FIELD_PACKET_SIZE, GROUP_SIZE
+        prefill_calls = (self.pipeline.dispatcher.prefill_groups * GROUP_SIZE + MODEL_FIELD_PACKET_SIZE - 1) // MODEL_FIELD_PACKET_SIZE
+        busy_call = prefill_calls + 1
         self.addCleanup(release_model.set)
 
         def decide(task, request, **kwargs):
             calls.append(request)
-            if len(calls) == 3:
+            if len(calls) == busy_call:
                 model_busy.set()
                 if not release_model.wait(5):
                     raise RuntimeError("test model release timed out")
@@ -215,7 +221,7 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
             try:
                 self.assertTrue(model_busy.wait(5), "producer must keep preparing the fixed pool without draining")
                 self.assertTrue(consumed_inventory.wait(5), "slots must use inventory during model latency")
-                self.assertEqual(len(calls), 3)
+                self.assertEqual(len(calls), busy_call)
                 self.assertFalse(set(calls[0]["target_field_ids"]) & set(calls[1]["target_field_ids"]))
                 self.assertTrue(calls[1]["prior_expressions"])
             finally:
@@ -231,13 +237,15 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
         self.agent.gateway.call.assert_not_called()  # no catalog or setting discovery between waves
 
     def test_full_inventory_pauses_model_calls_until_consumer_takes_work(self):
-        consuming, release, third_call = Event(), Event(), Event()
+        consuming, release, next_call = Event(), Event(), Event()
         errors, calls = [], []
+        from alpha_research.workflows.regular.field_pipeline.common import MODEL_FIELD_PACKET_SIZE, GROUP_SIZE
+        prefill_calls = (self.pipeline.dispatcher.prefill_groups * GROUP_SIZE + MODEL_FIELD_PACKET_SIZE - 1) // MODEL_FIELD_PACKET_SIZE
 
         def decide(task, request, **kwargs):
             calls.append(request)
-            if len(calls) == 3:
-                third_call.set()
+            if len(calls) == prefill_calls + 1:
+                next_call.set()
             return SimpleNamespace(decision={"fields": [
                 {"field_id": row["field_id"], "variants": [row]}
                 for row in self.proposal(request["target_field_ids"])]},
@@ -269,13 +277,13 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
             worker.start()
             try:
                 self.assertTrue(consuming.wait(5))
-                self.assertFalse(third_call.wait(0.2), "full inventory must not spend another model call")
+                self.assertFalse(next_call.wait(0.2), "full inventory must not spend another model call")
             finally:
                 release.set()
                 worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
-        self.assertTrue(third_call.is_set())
+        self.assertTrue(next_call.is_set())
         plan = read_json(self.pipeline.producer.repository.plan_path)
         self.assertTrue(plan["generation_complete"])
         self.assertEqual(len(plan["variants"]), len(self.fields))

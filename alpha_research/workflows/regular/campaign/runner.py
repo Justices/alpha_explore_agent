@@ -376,7 +376,6 @@ class CampaignRunner:
                     isinstance(result, dict)
                     and result.get("field_research_status") == "no_signal_hypothesis"
                 ):
-                    from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
                     if not isinstance(batch_dir, (str, Path)) or not BatchEvidenceInspector(
                             batch_dir).is_closed():
                         raise BatchRecoveryRequired("no-signal planning outcome is not verified")

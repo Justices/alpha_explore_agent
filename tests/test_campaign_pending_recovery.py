@@ -158,9 +158,12 @@ class CampaignPendingRecoveryTests(unittest.TestCase):
     def test_model_failure_during_generation_does_not_claim_unknown_post(self):
         for evidence_present in (False, True):
             with self.subTest(evidence_present=evidence_present):
+                # Distinct persisted Campaigns for the two evidence scenarios.
+                self.setUp()
                 def fail_generation(spec, **kwargs):
                     self.batches.calls.append(spec.scope_override["universe"])
-                    batch = self.root / "runs" / ("model-evidence" if evidence_present else "model-only")
+                    batch = (self.root / "runs" / "USA/D1" / spec.scope_override["universe"]
+                             / "ds1" / ("model-evidence" if evidence_present else "model-only"))
                     self.batches.active_batch_path = batch
                     atomic_write_json(batch / "batch_context.json", {
                         "objective": spec.objective, "research_id": spec.research_id,
@@ -181,7 +184,8 @@ class CampaignPendingRecoveryTests(unittest.TestCase):
                 self.assertNotIn("private-provider-fixture", result["error"])
                 self.assertNotIn("回测批次存在未核实的执行记录", result["error"])
                 self.assertEqual("存在回测执行证据" in result["error"], evidence_present)
-                self.assertEqual(result["active_batch_ref"], str(self.batches.active_batch_path))
+                state = read_json(Path(result["state_path"]))
+                self.assertEqual(state["active_batch_ref"], str(self.batches.active_batch_path))
                 self.assertEqual(result["budget"]["used"]["batches"], 0)
                 self.assertEqual(result["budget"]["reserved"]["batches"], 1)
                 self.assertFalse(result.get("pending_batches"))
