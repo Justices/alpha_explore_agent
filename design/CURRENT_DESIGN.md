@@ -213,3 +213,48 @@ checks source binding and profile validity; previously frozen schema-1 plans
 are not changed. Profile coverage is the selected hypothesis fields, not a
 claim of exhaustive analysis of every Dataset field. Exact source binding
 does not establish the correctness of economic inference or predictive power.
+
+## 9. 经济机制驱动的研究演进计划（2026-12-12）
+
+**状态：用户批准实施；尚未验收。** 本节是当前设计的实施清单，不新增平行设计文件或 P 阶段。以 7c5d8a0 为起点，延续 V3 字段研究、现有知识服务、角色路由、预算和共享 BRAIN Runtime。先提交本计划，再按四个建设批次实施；小任务完成后直接继续。每批只有代码、接线和离线证据均具备时才可标记验收通过。
+
+### 9.1 目标与边界
+
+以源描述决定经济研究方向，以可证伪机制决定数学表达式，以已核验实验决定下一轮演进。不得按字段强制生成生产 Alpha，不以算子数、表达式长度或样本内 Sharpe 最大化代替信息价值。普通 Regular 保持单 Dataset，PPA 仅在明确启用时应用独立约束；Super 原生机制和源 Alpha 优化不套用 Regular 的单 Dataset 假设。本轮先贯通 Regular/PPA 字段研究路径；其他路径仅在契约适用时复用证据与审查能力，未接入者必须明确报告。保持原有最多 100 个固定抽样字段的授权范围，报告覆盖缺口，不把样本分析称为完整 Dataset 普查。
+
+### 9.2 模块责任和数据流
+
+| 模块 | 输入 | 输出与职责 |
+| --- | --- | --- |
+| Dataset Semantic Analyzer | 已捕获 Dataset 描述、作用域、字段目录 | 数据来源、经济活动、生成/更新/信息机制、指标体系、研究边界；未知明确记录；源指纹绑定 |
+| Field Semantic Analyzer | 固定字段池及描述、原始计量属性 | 每字段经济对象、语义角色、计量类型、时间类型、预测期限、统计类型、单位、事件、信号用途；逐项来源或 Unknown |
+| Field Relationship Graph | 已验证语义画像 | 带稳定 ID 的字段关系边、关系类别、证据引用、单位/时间兼容性、不确定性；没有依据不连边 |
+| Hypothesis Planner | 画像、图谱、目标、历史证据、预算 | 可证伪预测机制、字段角色、方向、周期、结构对照、证伪与待验证项 |
+| Evidence Validator | 捕获的源证据和以上模型产物 | 确定性来源、身份、关系、版本、完整性检查；不宣称模型推论正确 |
+| Signal Constructor | 冻结假设及相关语义/关系、算子目录 | 数学结构、合法表达式、每个构件的作用及结构对照 |
+| Signal Reviewer | 精确表达式、AST、假设、源证据 | 使用已配置角色路由独立审核预测机制、信息增量、对齐、风险及冗余；PASS/REVISE/REJECT，完整家族准入 |
+| Research Memory | 原计划、核验回执、对照、归因、证伪规则 | 与作用域、字段语义指纹、机制及实验标识绑定的历史证据；下一次研究检索，避免重复无效试验 |
+
+流程：captured evidence → semantic profile → relationship graph → hypotheses → deterministic evidence validation → expression construction → independent review → deterministic admission → durable groups → verified readback and qualification → attribution and research memory → next hypothesis. 语义与图谱先于假设选择，不允许事后补写依据。不同逻辑模块不必对应不同模型/进程；使用既有模型决策 API，不引入外部 Agent 依赖或新模型凭证。审查角色可以配置为同一后端的独立调用，不承诺真正不同模型。
+
+### 9.3 四批建设与可验收任务
+
+| 批次 | 工作 | 退出标准 | 初始状态 |
+| --- | --- | --- | --- |
+| A | Dataset/Field Semantic Analyzer；全固定池覆盖；来源绑定、可复用画像与缓存 | 每个字段有结构化语义和明确 Unknown；摘要分包、原始证据指纹；缺失描述阻断；同源可复用、变化失效、重启不重做已封存工作 | 待施工 |
+| B | Field Relationship Graph、Hypothesis Planner 接线 | 图谱边只使用已捕获字段，引用真实语义证据；多字段假设绑定已验证关系，独立单字段假设允许；图谱与计划可核验恢复 | 待施工 |
+| C | Signal Constructor、Evidence Validator、独立 Signal Reviewer | 审查实际 AST 中每个算子/算术构件；拒绝无增量、错误单位/时序、伪造引用；一次有界修复，失败不发布；PPA/平台验证不放宽；审查证据在 POST 前封存且可重验 | 待施工 |
+| D | Research Memory、反馈、集成验收 | 按机制及实验身份关联 verified readback、对照与预注册证伪条件；区分 proposed/tested/supported/inconclusive/falsified，证据不足不作结论；同批次和跨批次检索；完整离线回归及故障恢复 | 待施工 |
+
+### 9.4 契约和恢复策略
+
+- 所有新产物有版本、捕获源指纹及作用域。原始描述及元数据是事实，语义分类和经济解释是模型推论，已核验指标是观测；三者分离。原始属性缺失不得猜测，metadata 仅在有可检验预测依据时用于生产信号。
+- 画像覆盖固定池而非仅选中的假设字段。大字段池分包并保存已完成分包；保留现有 4 字段表达式生成包和 8 表达式回测组。语义分包默认小规模，不能假定任一供应商 Token 上限。旧计划不补写虚假证据。
+- 不重复建设 knowledge 或 simulation 服务；复用其存储/知识包、角色路由和账本。跨任务复用须验证输入身份、源内容、作用域与版本。历史结果不能覆盖实时平台事实。
+- 新门禁应由捕获的版本决定；已冻结 V1/V2/V3 旧记录保持原始语义，不强制迁移已提交意图、回执或预算。中断后从原封存产物恢复，未知 POST 不重发。停止/预算约束适用于新增模型调用。
+- Reviewer 是经济合理性审查，不是 Alpha 资格审核；RA fail count=0 后才能继续适用的相关性审核，PC/SC 仍按现行阈值和证据执行。缺失证据不放行。未达到预注册证伪条件不得把技术异常、一次低 Sharpe 或单一 IS 结果称作经济机制被证伪。
+- 不自动执行额外真实 Simulation、Alpha 提交、平台写操作；本次采用 mock/静态/离线证据验证。真实信号质量和模型实际协作另需授权及实测。
+
+### 9.5 验收与交接记录
+
+每批在本节记录 commit、实际变更、离线测试执行证据及剩余缺口；文档、代码存在或 CI 排队不算通过。CI 既有失败须如实区分新回归与旧基线，不能修改测试断言掩盖行为错误。最终验收覆盖：源缺失/变更、错误字段及引用、语义分包恢复、图谱关系伪造、独立审查拒绝/修复/恢复、无假设零 POST、模型失败及预算、回测并发及未知 POST、回执匹配、机制证据复用、旧计划恢复、Windows/Linux/macOS 离线兼容。指标门禁与真实平台操作边界保持不变。
