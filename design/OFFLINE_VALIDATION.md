@@ -330,3 +330,8 @@ reclassified as settled, or rewritten by the version check. Legacy standalone
 non-field evidence readers and storage schema migrations are intentionally
 retained for inspection. Added contract tests; automatic CI may still expose
 fixtures that assumed old execution. No live model or BRAIN operation invoked.
+
+
+## 2026-12-12 流水线 M1/M2 首批施工（待验收）
+
+新增完整 family 微批组装、组策略恢复校验和阶段日志。专项 tests/test_signal_family_grouping.py 已编写，尚无执行证据。未运行真实模型、Simulation、Alpha 提交或全量回归。旧验收结果不能证明此提交通过。

@@ -10,6 +10,43 @@ GROUP_SIZE = 8
 # Model output includes full research rationale for up to three variants per
 # field. Keep this budget separate from the BRAIN submission group size.
 MODEL_FIELD_PACKET_SIZE = 4
+FAMILY_GROUP_POLICY = "complete_family_v1"
+
+
+def pack_signal_families(variants, *, capacity=GROUP_SIZE):
+    """Pack approved contiguous families in order without splitting one."""
+    if type(capacity) is not int or not 1 <= capacity <= GROUP_SIZE:
+        raise ValueError("invalid signal group capacity")
+    groups, group, seen = [], [], set()
+    offset = 0
+    while offset < len(variants):
+        first = variants[offset]
+        comparison = first.get("comparison") if isinstance(first, dict) else None
+        if not isinstance(comparison, dict):
+            raise BatchRecoveryRequired("signal family comparison is missing")
+        family_id, field = comparison.get("relationship_id"), first.get("field_id")
+        if (not isinstance(family_id, str) or not family_id
+                or not isinstance(field, str) or not field or family_id in seen):
+            raise BatchRecoveryRequired("signal family identity is invalid or repeated")
+        stages = ("signal",) if comparison.get("stage") == "signal" else ("baseline", "mechanism", "control")
+        family = variants[offset:offset + len(stages)]
+        if len(family) != len(stages) or len(family) > capacity:
+            raise BatchRecoveryRequired("signal family is incomplete or exceeds group capacity")
+        for item, expected in zip(family, stages):
+            current = item.get("comparison") if isinstance(item, dict) else None
+            if (not isinstance(current, dict) or item.get("field_id") != field
+                    or current.get("relationship_id") != family_id
+                    or current.get("stage") != expected):
+                raise BatchRecoveryRequired("signal family order or identity changed")
+        seen.add(family_id)
+        if len(group) + len(family) > capacity:
+            groups.append(group)
+            group = []
+        group.extend(family)
+        offset += len(family)
+    if group:
+        groups.append(group)
+    return groups
 
 
 def field_generation_progress(saved, field_count):

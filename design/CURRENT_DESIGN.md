@@ -315,3 +315,8 @@ schema 6、每次 4 字段），不再执行 V1/V2 遍历与失败基线降级�
 ### Account-bound cross-task mechanism memory
 
 New managed Regular/PPA field research captures an opaque account namespace from its admitted local runtime. Only complete, attributed batches with verified account-owned platform receipts may publish a scoped reference manifest in their own workspace. New tasks read bounded explicit publications of the same account, dataset, research type and scope, then reconstruct and verify original evidence; no raw task directory scan, credential export or platform write is introduced. Unknown-account historical batches are not automatically published; frozen snapshots and original evidence are preserved. Publication failure does not invalidate settled simulation results. Offline checks cover same-account transfer, foreign-account rejection and tampered platform marker rejection.
+
+
+### 2026-12-12 流水线首批整改
+
+新 v3 field plan 保存 group_policy=complete_family_v1；每次审核包形成 1～8 条的完整 family 分组并立即持久化发布，不等待凑满8条或 final；3+3+3 分为6+3。旧冻结计划保留原分组策略和引用，不重组已发布工作。恢复校验组策略和 family 边界。Controlled 模式仍不启用异步提交。新增流水线模式、配额/队列容量、结构计划、审核包、槽位等待、首组派发及读回日志。首组派发日志不是平台 POST 成功证据。此提交未改变预算正式扣记、资格/归因屏障或持久化 manifest 结构；剩余 M1/M2 及后续整改见 RESEARCH_PIPELINE_REMEDIATION.md，尚待离线验收。

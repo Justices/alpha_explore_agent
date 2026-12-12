@@ -3,7 +3,9 @@
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.workflows.regular.field_pipeline.common import _sha, GROUP_SIZE
+from alpha_research.workflows.regular.field_pipeline.common import (
+    _sha, GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
+)
 from alpha_research.progress import write_progress
 
 
@@ -15,19 +17,25 @@ class ExpressionProducer:
         self.generation_progress = None
         self.structure_plan = None
         self.field_skips = None
+        self.group_policy = (FAMILY_GROUP_POLICY
+                             if repository.context.field_research_version == 3 else None)
 
     def publish(self, *, target_fields, variants, validation, failures, final=False):
-        """Publish complete groups before dispatch, leaving fewer than 8 queued."""
+        """Persist groups before dispatch; current packets need not fill eight."""
         if self.dispatcher.stopped():
             raise ResearchError("stopped before producing another simulation group")
         settings = platform_settings(self.repository.context.scope)
         new_groups = []
         offset = sum(row["size"] for row in self.groups)
-        while len(variants) - offset >= GROUP_SIZE or (
-            final and len(variants) > offset
-        ):
+        remaining = variants[offset:]
+        if self.group_policy == FAMILY_GROUP_POLICY:
+            packets = pack_signal_families(remaining)
+        else:
+            # Preserve the grouping policy of already frozen plans.
+            count = len(remaining) if final else len(remaining) // GROUP_SIZE * GROUP_SIZE
+            packets = [remaining[i:i + GROUP_SIZE] for i in range(0, count, GROUP_SIZE)]
+        for items in packets:
             index = len(self.groups) + 1
-            items = variants[offset : offset + GROUP_SIZE]
             path = self.repository.batch / "execution_plans" / f"{index:04d}.json"
             if path.exists() or path.is_symlink():
                 raise BatchRecoveryRequired("field execution group already published")
@@ -35,6 +43,7 @@ class ExpressionProducer:
                 path,
                 {
                     "schema_version": 1,
+                    **({"group_policy": self.group_policy} if self.group_policy else {}),
                     "group": index,
                     "dataset_id": self.repository.context.dataset_id,
                     "simulation_settings": settings,
@@ -53,13 +62,13 @@ class ExpressionProducer:
             }
             self.groups.append(entry)
             new_groups.append(entry)
-            offset += len(items)
         # The index is committed before any POST; a crash never loses the
         # group identity or allows a changed plan to be re-used.
         atomic_write_json(
             self.repository.plan_path,
             {
                 "schema_version": 2,
+                **({"group_policy": self.group_policy} if self.group_policy else {}),
                 "dataset_id": self.repository.context.dataset_id,
                 "simulation_settings": settings,
                 "target_field_ids": target_fields,

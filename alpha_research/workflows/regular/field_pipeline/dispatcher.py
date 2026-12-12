@@ -6,7 +6,7 @@ from threading import Condition, Event, Thread, Lock
 from copy import deepcopy
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.progress import write_progress
-from alpha_research.observability import bind_log_context
+from alpha_research.observability import bind_log_context, get_logger
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows
@@ -19,6 +19,9 @@ from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
     research_slots,
 )
+
+
+logger = get_logger(__name__)
 
 
 class SimulationDispatcher:
@@ -65,6 +68,10 @@ class SimulationDispatcher:
         self.generation_complete = False
         self._feedback_lock = Lock()
         self._observations = {}
+        self._started_at = time.monotonic()
+        self._first_dispatch = False
+        write_progress(f"回测流水线 · {'并行生产消费' if deferred else '分阶段执行'} · "
+                       f"任务预留 {self.slots} 槽位 · 队列容量 {self._queue.maxsize} 组")
 
     def feedback_snapshot(self):
         """Bounded copy; the producer never owns or blocks a platform reader."""
@@ -310,7 +317,11 @@ class SimulationDispatcher:
             raise BatchRecoveryRequired(
                 "field child has execution evidence; explicit recovery required"
             )
+        slot_started = time.monotonic()
         self.wait_slot()
+        logger.info("field_pipeline phase=slot_ready group=%s wait_ms=%.1f queued=%s in_flight=%s",
+                    entry["group"], (time.monotonic() - slot_started) * 1000,
+                    self.queued_count, len(self.jobs))
         self.attempted.add(child)
         if self._abort.is_set() or self.stopped():
             raise ResearchError("stopped before preparing simulation group")
@@ -395,6 +406,10 @@ class SimulationDispatcher:
                     },
                 )
                 return False
+            if not self._first_dispatch:
+                self._first_dispatch = True
+                logger.info("field_pipeline phase=first_dispatch elapsed_ms=%.1f expressions=%s",
+                            (time.monotonic() - self._started_at) * 1000, len(variants))
             result = self.simulation.execute(
                 child,
                 prereg,
@@ -534,6 +549,8 @@ class SimulationDispatcher:
             self.record_failure(child, exc, "deferred simulation result unresolved")
         else:
             self._remember_readback(child, raw)
+            logger.info("field_pipeline phase=readback_ready queued=%s in_flight_before_release=%s",
+                        self.queued_count, len(self.jobs))
             write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
         finally:
             # The gateway has consumed the terminal receipt; retry recovery

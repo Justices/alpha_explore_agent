@@ -9,6 +9,7 @@ from alpha_research.workflows.regular.structure_comparison import collect_struct
 from alpha_research.workflows.regular.structure_research import inspect_structure_plan
 from alpha_research.workflows.regular.mechanism_memory import record_memory
 from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT
+from alpha_research.workflows.regular.field_pipeline.common import FAMILY_GROUP_POLICY
 
 
 class FieldGroupRecovery:
@@ -50,12 +51,17 @@ class FieldGroupRecovery:
             raise BatchRecoveryRequired(
                 "streaming field plan identity or group index invalid"
             )
+        group_policy = plan.get("group_policy")
+        if group_policy not in (None, FAMILY_GROUP_POLICY):
+            raise BatchRecoveryRequired("unknown field group policy")
         failures = []
         planned, queued, prepared, submitted = [], [], [], []
         for index, entry in enumerate(groups, start=1):
             if not isinstance(entry, dict) or entry.get("group") != index:
                 raise BatchRecoveryRequired("field groups are not contiguous")
             _, group = self.repository.load_group(entry)
+            if group.get("group_policy") != group_policy:
+                raise BatchRecoveryRequired("field group policy differs from its saved plan")
             for variant in group["variants"]:
                 expression = (
                     variant.get("expression") if isinstance(variant, dict) else None

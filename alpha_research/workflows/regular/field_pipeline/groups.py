@@ -9,7 +9,9 @@ from alpha_research.workflows.regular.batch_context import BatchContext
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
-from alpha_research.workflows.regular.field_pipeline.common import _sha, GROUP_SIZE
+from alpha_research.workflows.regular.field_pipeline.common import (
+    _sha, GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
+)
 
 
 class ExpressionGroupRepository:
@@ -118,6 +120,11 @@ class ExpressionGroupRepository:
             or len(group["variants"]) != entry.get("size")
         ):
             raise BatchRecoveryRequired("field group settings or variants changed")
+        if "group_policy" in group:
+            if (group["group_policy"] != FAMILY_GROUP_POLICY
+                    or self.context.field_research_version != 3
+                    or pack_signal_families(group["variants"]) != [group["variants"]]):
+                raise BatchRecoveryRequired("signal group violates its family contract")
         return expected, group
 
     def child_context(self, entry):

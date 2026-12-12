@@ -1,0 +1,57 @@
+"""Offline unit coverage for family-aware microbatch publication."""
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+from alpha_research.workflows.regular.field_pipeline.common import (
+    FAMILY_GROUP_POLICY, pack_signal_families,
+)
+from alpha_research.workflows.regular.field_pipeline.producer import ExpressionProducer
+
+
+def family(name, standalone=False):
+    stages = ("signal",) if standalone else ("baseline", "mechanism", "control")
+    return [{"expression": name + "_" + stage, "field_id": name,
+             "comparison": {"relationship_id": name, "stage": stage}}
+            for stage in stages]
+
+
+class SignalFamilyGroupingTests(unittest.TestCase):
+    def test_three_comparisons_do_not_split_at_eight(self):
+        variants = family("a") + family("b") + family("c")
+        groups = pack_signal_families(variants)
+        self.assertEqual([len(group) for group in groups], [6, 3])
+        self.assertEqual([item for group in groups for item in group], variants)
+
+    def test_standalone_and_tail(self):
+        self.assertEqual(pack_signal_families(family("a", True)), [family("a", True)])
+        self.assertEqual(pack_signal_families([]), [])
+
+    def test_incomplete_or_repeated_family_is_rejected(self):
+        for variants in (family("a")[:2], family("a", True) * 2,
+                         family("a") + family("b")[1:]):
+            with self.subTest(variants=variants), self.assertRaises(BatchRecoveryRequired):
+                pack_signal_families(variants)
+
+    def test_first_packet_published_before_final(self):
+        with TemporaryDirectory() as directory:
+            batch = Path(directory)
+            repository = SimpleNamespace(batch=batch, plan_path=batch / "plan.json",
+                context=SimpleNamespace(field_research_version=3, scope={}, dataset_id="sample"))
+            dispatcher = Mock(deferred=True, slots=8, queued_count=0)
+            dispatcher.stopped.return_value = False
+            producer = ExpressionProducer(repository=repository, dispatcher=dispatcher)
+            variants = family("a")
+            validation = {item["expression"]: {"verdict": "PASS"} for item in variants}
+            with patch("alpha_research.workflows.regular.field_pipeline.producer.platform_settings", return_value={}):
+                producer.publish(target_fields=["a"], variants=variants, validation=validation, failures=[])
+                producer.publish(target_fields=["a"], variants=variants, validation=validation, failures=[], final=True)
+            first, last = dispatcher.publish.call_args_list
+            self.assertEqual(first.args[0][0]["size"], 3)
+            self.assertFalse(first.kwargs["final"])
+            self.assertEqual(last.args[0], [])
+            self.assertTrue(last.kwargs["final"])
+            self.assertEqual(producer.group_policy, FAMILY_GROUP_POLICY)

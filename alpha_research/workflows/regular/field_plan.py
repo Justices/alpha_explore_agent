@@ -8,6 +8,8 @@ Simulation Intent controls, and never invokes a model directly.
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 import hashlib
+import time
+from alpha_research.observability import get_logger
 
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog
@@ -22,6 +24,9 @@ from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.structure_research import prepare_plan, inspect_structure_plan
 from alpha_research.workflows.regular.signal_research import construct_signal_packet, skipped_field
+
+
+logger = get_logger(__name__)
 
 
 class FieldPlanService:
@@ -70,6 +75,8 @@ class FieldPlanService:
             }
             vector_adapters = sorted(name for name in operators if name.startswith("vec_"))
             saved = _saved_plan or {}
+            if _saved_plan is not None:
+                pipeline.producer.group_policy = saved.get("group_policy")
             variants = list(saved.get("variants", []))
             validation = dict(saved.get("validation", {}))
             failures = list(saved.get("field_failures", []))
@@ -86,9 +93,12 @@ class FieldPlanService:
                 # can finish generation using the captured input evidence.
                 pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                           validation=validation, failures=failures)
+            preparation_started = time.monotonic()
             structure_plan, pipeline.producer.structure_plan = prepare_plan(
                 context, self.decisions, identity, saved.get("structure_plan"),
                 stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()))
+            logger.info("field_pipeline phase=structure_ready elapsed_ms=%.1f fields=%s",
+                        (time.monotonic() - preparation_started) * 1000, len(core_fields))
             pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                       validation=validation, failures=failures)
             # Model packets and platform groups have different purposes. Build
@@ -141,11 +151,14 @@ class FieldPlanService:
                     graph_evidence = select_graph_evidence(structure_plan, families, relevant)
                     if graph_evidence is not None:
                         request["relationship_graph_evidence"] = graph_evidence
+                    packet_started = time.monotonic()
                     accepted, rejected = construct_signal_packet(
                         self.decisions, identity, request, structure_plan, context, catalog,
                         operators, seen, execution_context=execution_context,
                         stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
                     )
+                    logger.info("field_pipeline phase=packet_reviewed elapsed_ms=%.1f fields=%s accepted=%s rejected=%s",
+                                (time.monotonic() - packet_started) * 1000, len(active), len(accepted), len(rejected))
                     for item, verdict in accepted:
                         variants.append(item)
                         validation[item["expression"]] = verdict
