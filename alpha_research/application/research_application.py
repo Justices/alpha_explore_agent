@@ -3,7 +3,9 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 
-from alpha_research.application.composition import ResearchCompositionRoot
+from alpha_research.application.composition import (
+    ResearchCompositionRoot, AdmittedModelProfileChanged,
+)
 from alpha_research.application.research_execution import ResearchCommandExecutor
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.scope import ScopeDiscoveryError
@@ -28,6 +30,11 @@ class ResearchCommandApplication:
         except Exception as exc:
             if isinstance(exc, ScopeDiscoveryError):
                 write_progress(f"研究范围核验失败 · {exc}")
+            elif isinstance(exc, AdmittedModelProfileChanged):
+                write_progress(
+                    "研究已暂停 · MODEL_PROFILE_CHANGED：模型或角色路由配置与原任务不一致，"
+                    "且无法匹配已知兼容版本；保留原任务及回测证据"
+                )
             else:
                 write_progress(f"研究已暂停，异常类型：{type(exc).__name__}")
             logger.error("research paused error=%s", failure_detail(exc))
