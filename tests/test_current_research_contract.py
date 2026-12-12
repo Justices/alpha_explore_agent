@@ -2,6 +2,8 @@
 import copy
 import unittest
 from unittest.mock import Mock
+from pathlib import Path
+from alpha_research.workflows.regular.batch_context import BatchContext
 
 from alpha_research.domain.research_contract import (
     RESEARCH_CONTRACT_VERSION, IncompatibleResearchTaskError,
@@ -46,6 +48,24 @@ class CurrentResearchContractTests(unittest.TestCase):
                 service.execute(None, context)
             service.pipelines.create.assert_not_called()
             service.decisions.decide.assert_not_called()
+
+    def test_historical_batch_serialization_is_not_promoted_to_current(self):
+        row = {
+            "objective": "fixture", "research_id": "research", "dataset_id": "dataset",
+            "research_type": "REGULAR", "scope": {"region": "USA", "delay": 1, "universe": "TOP3000"},
+            "platform_case_key": "case", "platform_run_id": "run",
+            "dataset_selection": {}, "fields": [], "operators": [], "operator_catalog": [],
+            "started_at": "2026-12-12T00:00:00+00:00",
+        }
+        context = BatchContext.from_record(Path("batch"), row)
+        self.assertNotIn("research_contract_version", context.to_record())
+        current = BatchContext.from_record(Path("batch"), {
+            **row, "research_contract_version": RESEARCH_CONTRACT_VERSION,
+        })
+        require_current_research_contract(current.to_record())
+        self.assertEqual(current.child(Path("batch/execution/child"), group=1,
+            plan_ref="plan.json", plan_sha256="0" * 64).to_record()["research_contract_version"],
+            RESEARCH_CONTRACT_VERSION)
 
 
 if __name__ == "__main__":

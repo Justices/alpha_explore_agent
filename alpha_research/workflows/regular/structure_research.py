@@ -153,17 +153,17 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
            if context.research_type == "PPA" else {}),
         "signal_research_version": 3,
         "semantic_contract": PROFILE_CONTRACT,
-             "semantic_profile": compact_profile(profile),
-             "relationship_graph": graph, "mechanism_history": history,
-             "mechanism_memory_contract": MEMORY_CONTRACT,
-             "semantic_requirements": (
-                 "Use the already validated semantic_profile and relationship_graph as source evidence. "
-                 "Do not regenerate either. Every hypothesis must include field_usage for exactly its field_ids "
-                 "and graph_edge_ids: a connected subgraph of cited edge IDs for every multi-field mechanism, "
-                 "or [] for a standalone single-field hypothesis. Do not cite incompatible relationships. "
-                 "Unknown attributes remain unknown. State unresolved mechanisms and coverage limits; "
-                 "never equate metadata with a directional signal."
-             ),
+        "semantic_profile": compact_profile(profile),
+        "relationship_graph": graph, "mechanism_history": history,
+        "mechanism_memory_contract": MEMORY_CONTRACT,
+        "semantic_requirements": (
+            "Use the already validated semantic_profile and relationship_graph as source evidence. "
+            "Do not regenerate either. Every hypothesis must include field_usage for exactly its field_ids "
+            "and graph_edge_ids: a connected subgraph of cited edge IDs for every multi-field mechanism, "
+            "or [] for a standalone single-field hypothesis. Do not cite incompatible relationships. "
+            "Unknown attributes remain unknown. State unresolved mechanisms and coverage limits; "
+            "never equate metadata with a directional signal."
+        ),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version,

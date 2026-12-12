@@ -1,4 +1,4 @@
-"""A known additive task route may not invalidate an otherwise identical admission."""
+"""An admitted model profile must exactly match, including all role routes."""
 import copy
 import unittest
 from types import SimpleNamespace

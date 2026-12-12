@@ -128,7 +128,6 @@ class BatchContext:
     field_research: bool = False
     field_pool_ref: str | None = None
     field_research_version: int = 1
-    research_contract_version: int | None = None
     prior_research_json: str = "[]"
     execution_group: int | None = None
     field_plan_ref: str | None = None
@@ -137,6 +136,7 @@ class BatchContext:
     policy_ref: str | None = None
     policy_sha256: str | None = None
     budget_json: str = "null"
+    research_contract_version: int | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())

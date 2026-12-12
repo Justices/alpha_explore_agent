@@ -99,7 +99,8 @@ members; an invalid family must not silently degrade to its baseline. Compare
 incremental components using verified readback; report missing controls and
 unexamined relationships. Expression length and an in-sample improvement do
 not establish effectiveness or replace qualification. Previously frozen
-batches retain their original plan and recovery identity.
+batches retain their original plan and recovery identity as historical evidence;
+only the current execution contract may resume.
 
 ### Optional PPA Profile
 
