@@ -575,279 +575,103 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(metering["alpha_expressions"], 2)
         self.assertIsNone(metering["model_tokens"])
 
-    def test_campaign_constructs_all_fields_before_execution_and_isolates_failed_group(
-        self,
-    ):
-        from alpha_research.application.regular_composition import (
-            build_campaign_execution,
+    def test_campaign_v3_preserves_rejected_group_and_recovers_unknown_post_without_reposting(self):
+        from alpha_research.application.regular_composition import build_campaign_execution
+        from alpha_research.config import default_config
+        from alpha_research.orchestration.execution.regular_rehearsal import (
+            RegularRehearsalGateway, RegularRehearsalModel,
         )
+        from alpha_research.state.records import offline_mock_record_scope
+        from alpha_research.state.store import read_json
 
-        field_ids = [f"signal_{index}" for index in range(10)]
-        fields = [
-            {
-                "id": field,
-                "type": "VECTOR" if field == "signal_8" else "MATRIX",
-                "dataset": {"id": "risk60"},
-                "description": f"Observed description for {field}",
-                "coverage": 0.9,
-                "dateCoverage": 0.9,
-                "alphaCount": 1,
-            }
-            for field in field_ids
-        ]
-        self.model.decisions["plan_probes"]["core_fields"] = field_ids
-
-        def variants_for(field):
-            expressions = [f"rank({field})"]
-            if field == "signal_8":
-                expressions = [
-                    f"rank(vec_avg({field}))",
-                    f"rank(ts_mean(vec_avg({field}), 5))",
-                    f"rank({field})",
-                ]
-            elif field == "signal_9":
-                expressions += [f"rank(ts_mean({field}, 5))", "ts_mean(signal_8, 5)"]
-            return [
-                {
-                    "expression": expression,
-                    "reason": "Compare levels across the universe",
-                    "research": {
-                        key: f"{field} {key}"
-                        for key in (
-                            "idea",
-                            "data_rationale",
-                            "operator_rationale",
-                            "field_relationship",
-                            "settings_rationale",
-                            "expected_behavior",
-                            "failure_criterion",
-                        )
-                    },
-                }
-                for expression in expressions
-            ]
-
-        self.model.decisions["construct_field_expressions"] = [
-            {
-                "fields": [
-                    {"field_id": field, "variants": variants_for(field)}
-                    for field in group
-                ]
-            }
-            for group in (field_ids[:4], field_ids[4:8], field_ids[8:])
-        ]
-        self.model.decisions["construct_field_expressions"][1]["fields"][-1] = {
-            "field_id": "signal_7",
-            "variants": [],
-            "unresolved_reason": "limited field description",
-        }
-        self.model.decisions["construct_field_expressions"].insert(
-            2,
-            {
-                "fields": [
-                    {"field_id": "signal_7", "variants": variants_for("signal_7")},
-                ]
-            },
-        )
-        repaired = {
-            **variants_for("signal_8")[0],
-            "expression": "rank(ts_mean(vec_avg(signal_8), 10))",
-        }
-        self.model.decisions["construct_field_expressions"].append(
-            {
-                "fields": [
-                    {"field_id": "signal_8", "variants": [repaired]},
-                    {
-                        "field_id": "signal_9",
-                        "variants": [variants_for("signal_9")[-1]],
-                    },
-                ]
-            }
-        )
-        self.model.decisions["review_dataset_results"] = {
-            "summary": "The successful group has measured lending signals.",
-            "selection": "A1",
-            "selection_reason": "Test smoothing of the measured lending signal to reduce turnover.",
-        }
-        agent = build_regular_batch_runner(
-            self.gateway, self.model, self.config, Path(self.tmp.name)
-        )
-        original_call = self.gateway.call
-        submitted = []
-        actual_posts = []
-        saved_results = {}
-        interrupted = False
-        original_execute = agent.simulation.execute
+        root = Path(self.tmp.name).parent / "v3-campaign"
+        ids = [f"signal_{index}" for index in range(9)]
+        gateway = RegularRehearsalGateway(root, region="USA", dataset_ids=["synthetic"],
+                                          category="OTHER", field_ids=ids)
+        model = RegularRehearsalModel(ids)
+        config = default_config()
+        config["scope"].update(region="USA", delay=1)
+        agent = build_regular_batch_runner(gateway, model, config, root / "runs")
+        original_call, original_execute = gateway.call, agent.simulation.execute
+        submitted, actual_posts, saved_results = [], [], {}
+        readable = False
 
         def execute(child, prereg, variants, *args, **kwargs):
-            submitted.append(variants)
-            self.assertEqual(self.model.tasks.count("construct_field_expressions"), 5)
-            self.assertTrue(list(Path(self.tmp.name).rglob("field_research_plan.json")))
+            submitted.append((child, len(variants)))
             if len(submitted) == 1:
                 agent.batches.void_batch(child, "proven pre-submission rejection")
                 raise ResearchError("simulated pre-submission rejection")
             return original_execute(child, prereg, variants, *args, **kwargs)
 
         def call(command, **params):
-            nonlocal interrupted
-            if command == "get_datafields":
-                return fields
-            if command == "get_datasets":
-                rows = original_call(command, **params)
-                return [
-                    {**row, "description": "Dataset documents the lender signals"}
-                    for row in rows
-                ]
-            if command == "get_operators":
-                return original_call(command, **params) + [
-                    {
-                        "name": "vec_avg",
-                        "scope": ["REGULAR"],
-                        "definition": "vec_avg(x)",
-                    },
-                    {
-                        "name": "vec_count",
-                        "scope": ["COMBO"],
-                        "definition": "vec_count(x)",
-                    },
-                ]
             if command == "simulate_batch":
-                actual_posts.append(params["batch_id"])
-                self.assertEqual(
-                    len(actual_posts), 1, "must never repost uncertain work"
-                )
-                saved_results[params["batch_id"]] = original_call(command, **params)
-                raise RuntimeError("simulated loss of execution response after POST")
+                batch_id = params["batch_id"]
+                self.assertNotIn(batch_id, actual_posts, "unknown POST must never be repeated")
+                actual_posts.append(batch_id)
+                saved_results[batch_id] = original_call(command, **params)
+                if len(actual_posts) == 1:
+                    raise RuntimeError("simulated lost response after POST")
+                return saved_results[batch_id]
             if command == "resume_simulation_batch":
+                if not readable:
+                    raise RuntimeError("original receipt still unavailable")
                 return saved_results[params["batch_id"]]
-            if (
-                command == "get_alpha_details"
-                and submitted
-                and not interrupted
-                and list(Path(self.tmp.name).rglob("execution_failure.json"))
-            ):
-                interrupted = True
-                raise KeyboardInterrupt
             return original_call(command, **params)
 
-        def lose_optimization_response(*, run_id, **kwargs):
-            root = agent.runs_root.resolve().parent
-            self.assertEqual(kwargs["alpha_id"], "A1")
-            self.assertEqual(kwargs["expected_dataset"], "risk60")
-            self.assertEqual(kwargs["expected_settings"]["universe"], "TOP3000")
-            intent = (
-                root
-                / "state/research_v1_1/optimization"
-                / f"{run_id}_simulation_intent.json"
-            )
-            atomic_write_json(intent, {"status": "OUTCOME_UNKNOWN"})
-            raise RuntimeError("simulated loss of optimization response")
+        request = {"objective": "synthetic current campaign recovery", "region": "USA",
+                   "dataset_ids": ["synthetic"], "delay": 1, "universe": "TOP3000",
+                   "max_batches": 1}
+        with (offline_mock_record_scope(),
+              patch.object(gateway, "call", side_effect=call),
+              patch.object(agent.simulation, "execute", side_effect=execute)):
+            unknown = build_campaign_execution(agent, gateway).execute(**request)
+            self.assertEqual(unknown["status"], "unresolved", unknown)
+            self.assertEqual(unknown["budget"]["reserved"]["batches"], 1)
+            self.assertEqual(unknown["budget"]["used"]["batches"], 0)
+            self.assertEqual(len(actual_posts), 1)
+            self.assertEqual([size for _, size in submitted], [4, 4])
+            first, uncertain = (child for child, _ in submitted)
+            parent = first.parent.parent
+            plan_path = parent / "field_research_plan.json"
+            plan = read_json(plan_path)
+            self.assertTrue(plan["generation_complete"])
+            self.assertEqual([entry["size"] for entry in plan["groups"]], [4, 4, 1])
+            self.assertEqual(read_json(first / "execution_failure.json")["status"], "UNSUBMITTED")
+            self.assertFalse((first / "simulation_intent.json").exists())
+            self.assertEqual(read_json(uncertain / "simulation_intent.json")["status"], "OUTCOME_UNKNOWN")
+            group_bytes = {entry["ref"]: (parent / entry["ref"]).read_bytes() for entry in plan["groups"]}
 
-        with (
-            # This regression specifically exercises the legacy per-field recovery
-            # contract; the V3 hypothesis path has its own end-to-end fixture.
-            patch("alpha_research.workflows.regular.preparation.FIELD_RESEARCH_VERSION", 1),
-            patch.object(self.gateway, "call", side_effect=call),
-            patch.object(agent.simulation, "execute", side_effect=execute),
-            patch.object(
-                agent.dataset_reviews,
-                "execute_optimization",
-                side_effect=lose_optimization_response,
-            ) as optimize,
-            patch.object(
-                agent.dataset_reviews,
-                "recover_optimization",
-                return_value={
-                    "candidate_alpha_id": "OPT1",
-                    "candidate_status": "EVIDENCE_PENDING",
-                },
-            ) as recover_optimization,
-        ):
-            request = {
-                "objective": "test lending signals",
-                "region": "GLB",
-                "dataset_ids": ["risk60"],
-                "delay": 1,
-                "universe": "TOP3000",
-                "max_batches": 1,
-            }
-            unknown = build_campaign_execution(agent, self.gateway).execute(**request)
-            self.assertEqual(unknown["status"], "unresolved")
+            # An ordinary re-entry cannot submit queued work while the original
+            # receipt is still unavailable. The same reservation remains owned.
+            pending = build_campaign_execution(agent, gateway).execute(**request)
+            self.assertEqual(pending["status"], "unresolved", pending)
+            self.assertEqual(pending["budget"], unknown["budget"])
             self.assertEqual(len(actual_posts), 1)
-            # The unknown POST remains unresolved until an explicit re-entry.
-            # The interruption is injected during that read-only reconciliation.
-            with self.assertRaises(KeyboardInterrupt):
-                build_campaign_execution(agent, self.gateway).execute(**request)
-            pending = build_campaign_execution(agent, self.gateway).execute(**request)
-            self.assertEqual(pending["status"], "unresolved")
-            self.assertEqual(pending["budget"]["reserved"]["batches"], 0)
-            self.assertEqual(pending["budget"]["used"]["batches"], 1)
-            self.assertEqual(len(actual_posts), 1)
-            result = pending
-            self.assertEqual(
-                result["status"],
-                "unresolved",
-                [
-                    path.read_text(encoding="utf-8")
-                    for path in Path(self.tmp.name).rglob("results.json")
-                ],
-            )
-            parent = Path(result["completed"][0]["batch_dir"])
-            recovered = agent.resume(parent)
-            self.assertEqual(recovered["alpha_ids"], ["A1", "A2", "A3", "A4", "A5"])
-            (target_failure,) = recovered["field_failures"]
-            self.assertEqual(target_failure["field_id"], "signal_9")
-            self.assertEqual(result["subtasks"][0]["status"], "partial")
-            self.assertEqual(
-                result["dataset_reviews"]["risk60"]["status"], "optimization_pending"
-            )
-            self.assertEqual(result["completed"][0]["attribution_status"], "complete")
-            resumed = build_campaign_execution(agent, self.gateway).execute(**request)
-            self.assertEqual(resumed["status"], "partial")
-            self.assertEqual(resumed["budget"]["reserved"]["batches"], 0)
-            self.assertEqual(resumed["budget"]["used"]["batches"], 1)
-            self.assertEqual(len(actual_posts), 1)
-            self.assertEqual(
-                resumed["dataset_reviews"]["risk60"]["optimization"][
-                    "candidate_alpha_id"
-                ],
-                "OPT1",
-            )
-            optimize.assert_called_once()
-            recover_optimization.assert_called_once()
-            self.assertEqual(self.model.tasks.count("review_dataset_results"), 1)
-            child = Path(recovered["child_batches"][0]["batch_dir"])
-            manifest = json.loads(
-                (child / "model_call_manifest.json").read_text(encoding="utf-8")
-            )
-            self.assertNotIn(
-                "construct_field_expressions",
-                {row["task"] for row in manifest["calls"]},
-            )
-        self.assertEqual([len(group) for group in submitted], [8, 5])
-        self.assertIn("rank(signal_7)", [row["expression"] for row in submitted[0]])
-        context = self.model.contexts["construct_field_expressions"]
-        self.assertEqual(
-            context["validation_feedback"][0]["expression"], "rank(signal_8)"
-        )
-        self.assertEqual(
-            context["validation_feedback"][0]["reason"][0]["code"],
-            "E_VECTOR_NOT_ADAPTED",
-        )
-        self.assertIn(
-            repaired["expression"], [row["expression"] for row in submitted[1]]
-        )
-        self.assertEqual(context["vector_field_ids"], ["signal_8"])
-        self.assertEqual(context["vector_adapters"], ["vec_avg"])
-        self.assertEqual(submitted[1][0]["expression"], "rank(vec_avg(signal_8))")
-        self.assertEqual(
-            context["dataset_description"], "Dataset documents the lender signals"
-        )
-        self.assertEqual([row["id"] for row in context["fields"]], field_ids[8:])
-        self.assertTrue(
-            any(row["name"] == "rank" for row in context["operator_catalog"])
-        )
-        self.assertEqual(submitted[1][0]["research"]["idea"], "signal_8 idea")
+            readable = True
+            recovered = build_campaign_execution(agent, gateway).execute(
+                **request, resume_campaign_id=unknown["campaign_id"])
+            self.assertEqual(recovered["budget"]["reserved"]["batches"], 0, recovered)
+            self.assertEqual(recovered["budget"]["used"]["batches"], 1)
+            self.assertEqual(len(actual_posts), 2)
+            self.assertEqual([size for _, size in submitted], [4, 4, 1])
+            self.assertEqual(read_json(uncertain / "simulation_intent.json")["status"], "READ_BACK")
+            self.assertEqual(len(recovered["completed"][0]["alpha_ids"]), 5)
+            self.assertEqual(model.calls.count("construct_field_expressions"), 3)
+            for relative, original in group_bytes.items():
+                self.assertEqual((parent / relative).read_bytes(), original)
+            self.assertNotIn("submit_alpha", gateway.calls)
+
+    def test_legacy_campaign_field_contract_cannot_generate_or_post(self):
+        from alpha_research.application.regular_composition import build_campaign_execution
+        agent = build_regular_batch_runner(
+            self.gateway, self.model, self.config, Path(self.tmp.name))
+        with patch("alpha_research.workflows.regular.preparation.FIELD_RESEARCH_VERSION", 1):
+            result = build_campaign_execution(agent, self.gateway).execute(
+                objective="legacy rejected before construction", region="GLB",
+                dataset_ids=["risk60"], delay=1, universe="TOP3000", max_batches=1)
+        self.assertEqual(result["status"], "unresolved", result)
+        self.assertNotIn("construct_field_expressions", self.model.tasks)
+        self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])
 
     def test_ppa_objective_records_local_eligibility_separately_from_candidate(self):
         self.gateway.single_ids = ["A1"]

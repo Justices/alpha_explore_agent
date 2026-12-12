@@ -39,6 +39,7 @@ from unittest.mock import patch
 from alpha_research.cli_commands.status import run_status_command
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.pool import policy_hash
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 
 class WorkbenchArgumentTests(unittest.TestCase):
@@ -1602,6 +1603,7 @@ class WorkbenchLaunchTests(unittest.TestCase):
                     saved_path,
                     {
                         "campaign_id": saved_id,
+                        "research_contract_version": RESEARCH_CONTRACT_VERSION,
                         "status": "user_stopped",
                         "active_item": 0,
                     },

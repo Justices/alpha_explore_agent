@@ -24,6 +24,7 @@ from alpha_research.workflows.regular.campaign.recovery import CampaignRecoveryS
 from alpha_research.application.regular_composition import build_campaign_execution
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 
 class FakeAgent:
@@ -755,6 +756,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             {
                 "schema_version": 1,
                 "campaign_id": campaign_id,
+                "research_contract_version": RESEARCH_CONTRACT_VERSION,
                 "plan_evidence_ref": str(plan_path),
                 "request": request,
                 "plan": plan,

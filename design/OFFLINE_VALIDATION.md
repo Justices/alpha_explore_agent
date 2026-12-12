@@ -377,3 +377,8 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 ## macOS V2 本地集成验证（待复验）
 
 用户日志：128 tests / 6.962s，15 errors + 3 failures。全部已报告异常发生于非规范临时路径（/var 与 /private/var）：BatchRepository 祖先符号链接拒绝 13 项、relative_to 不同路径拼写 2 项、is_relative_to 失败 3 项。集中规范化共享 streaming fixture、independent runtime 的状态/快照根、结构研究及 research agent 测试入口。不修改正式路径防护。静态检查另发现 DatasetStructureResearchTests 仍调用 v2 研究生产入口（已由现行 v3 约束明确拒绝），更新为完整 v3 语义/图/假设/经济审核夹具，失败家族禁止 baseline fallback；新增旧 v2 不发起模型或回测的拒绝测试。此为源码修正，当前提交尚待 macOS 和 CI 实际复验。推荐按现有 CI 使用规范 TMPDIR 运行剩余本地测试。不执行真实模型/BRAIN/Alpha 提交。
+
+
+## V3/V4 macOS 全量验证及集中修复（待复验）
+
+用户提供 a4f8a5e 实测：1699 tests in 138.032s，FAILED (failures=7, errors=4, skipped=1)，其余 1687 未报告失败或错误。V2 用户确认通过，未提供具体统计。11 项失败的源码审计及修复：6 项连续队列测试迁移 V3 和实际 4 字段 cursor；1 项 Campaign 旧版执行假设迁移 V3，保留 pre-POST rejection、unknown receipt、reservation、原组字节和明确恢复；2 项当前任务 recovery/workbench fixtures 补契约版本；1 项有限预算测试改为校验实际单 family POST、不同表达式、READ_BACK、预算和无未知；1 项 canonical docs 检查通过归并原整改文档处理（不变更文档校验断言）。合计 11 项：连续队列 6（3 errors、3 failures），Campaign 1、恢复/Workbench 2、预算 1、文档 1。未执行本次本地测试或真实模型/BRAIN 操作；等待专项与全量复验，不宣称运行通过。原独立整改文档已归并到 CURRENT_DESIGN.md 第 10 节。

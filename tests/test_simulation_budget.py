@@ -197,9 +197,20 @@ class SimulationBudgetTests(unittest.TestCase):
                 objective="bounded synthetic field pipeline", region="USA", delay=1,
                 dataset_ids=["synthetic"], max_batches=1, max_simulations=8)
         self.assertEqual(result["status"], "simulation_budget_exhausted", result)
-        self.assertEqual(gateway.calls.count("simulate_batch"), 1)
+        # Finite allowance groups each standalone family separately so a
+        # smaller later family can still fit without splitting a comparison.
+        self.assertEqual(gateway.calls.count("simulate_batch"), 8)
         self.assertEqual(budget.snapshot()["used"], 8)
+        self.assertEqual(len(gateway.simulations), 8)
         self.assertEqual(len(result["completed"][0]["alpha_ids"]), 8)
+        parent = Path(result["completed"][0]["batch_dir"])
+        plan = json.loads((parent / "field_research_plan.json").read_text(encoding="utf-8"))
+        self.assertEqual([entry["size"] for entry in plan["groups"]], [1] * 9)
+        intents = [json.loads(path.read_text(encoding="utf-8"))
+                   for path in parent.rglob("simulation_intent.json")]
+        self.assertEqual(len(intents), 8)
+        self.assertTrue(all(row["status"] == "READ_BACK" for row in intents))
+        self.assertEqual(len({row["request"]["variants"][0]["expression"] for row in intents}), 8)
         for path in self.root.rglob("execution_failure.json"):
             self.assertNotEqual(json.loads(path.read_text())["status"], "RECOVERY_REQUIRED")
 

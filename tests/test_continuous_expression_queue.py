@@ -28,10 +28,15 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
         self.rows = {field: {"id": field, "type": "MATRIX", "dataset": {"id": "analyst10"},
                              "description": f"Observed signal {field}"} for field in self.fields}
         import json
-        self.context = replace(self.context, field_research=True,
+        self.context = replace(self.context, field_research=True, field_research_version=3,
+                               dataset_selection_json=json.dumps({"description": "Synthetic economic levels"}),
                                fields_json=json.dumps(list(self.rows.values())),
-                               operators=("rank", "ts_mean"))
+                               operators=("rank", "ts_mean"),
+                               operator_catalog_json=json.dumps([
+                                   {"name": "rank", "definition": "rank(x)"},
+                                   {"name": "ts_mean", "definition": "ts_mean(x,d)"}]))
         BatchRepository(self.batch).capture_inputs(self.context)
+        self.catalog = {field: {"type": "MATRIX", "dataset": "analyst10"} for field in self.fields}
         self.factory = FieldPipelineFactory(
             gateway=self.agent.gateway, simulation=self.agent.simulation,
             simulation_cache=self.agent.simulation_cache, batches=self.agent.batches,
@@ -42,74 +47,83 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
         self.decisions = Mock()
         self.service = FieldPlanService(stop_flag=self.stop, decisions=self.decisions,
                                        pipelines=self.factory)
+        from alpha_research.orchestration.execution.regular_rehearsal import RegularRehearsalModel
+        self.model = RegularRehearsalModel(self.fields)
+        self.calls = []
+        self.decisions.decide.side_effect = self.decide
+        self.agent.case_evidence.read_case.return_value = {}
+        self.agent.simulation.coordinator.budget = None
         self.addCleanup(patch.stopall)
         patch("alpha_research.workflows.regular.field_plan.platform_settings",
               return_value=self.settings).start()
 
-    def proposal(self, fields):
-        research = {key: "Observed signal with a falsifiable economic hypothesis" for key in (
-            "idea", "data_rationale", "operator_rationale", "field_relationship",
-            "settings_rationale", "expected_behavior", "failure_criterion")}
-        return [{"field_id": field, "expression": f"rank({field})",
-                 "reason": "Compare observed levels", "research": research} for field in fields]
+    def decide(self, task, request, **kwargs):
+        from alpha_research.agents.model_contracts import ProviderRequest
+        response = self.model.complete(ProviderRequest.create(task, request))
+        if task == "construct_field_expressions":
+            self.calls.append(request)
+        return SimpleNamespace(decision=response.decision,
+                               identity=SimpleNamespace(session_id="offline"),
+                               call_id=f"offline-{self.decisions.decide.call_count}")
 
-    def test_resume_finishes_the_original_pool_without_changing_published_groups(self):
-        variants = self.proposal(self.fields[:16])
-        catalog = {field: {"type": "MATRIX", "dataset": "analyst10"} for field in self.fields}
-        validation = {v["expression"]: validate(v["expression"], "analyst10", catalog, {"rank"},
-                                               operator_definitions=[]) for v in variants}
+    def construct(self, pipeline=None, prior=None):
+        return self.service.construct(
+            self.batch, self.context, self.fields, self.rows, self.catalog,
+            set(self.context.operators), self.context.operator_catalog,
+            {} if prior is None else prior, _pipeline=pipeline)
+
+    def seed_prefix(self, count):
+        """Interrupt the actual V3 producer after publishing a verified prefix."""
+        def interrupted(task, request, **kwargs):
+            if (task == "construct_field_expressions"
+                    and request["target_field_ids"][0] == self.fields[count]):
+                raise ResearchError("fixture model interruption")
+            return self.decide(task, request, **kwargs)
+        self.decisions.decide.side_effect = interrupted
         with patch.object(self.pipeline.dispatcher, "publish"):
-            self.pipeline.producer.publish(target_fields=self.fields, variants=variants,
-                                           validation=validation, failures=[])
+            with self.assertRaisesRegex(ResearchError, "fixture model interruption"):
+                self.construct(self.pipeline)
         path = self.pipeline.producer.repository.plan_path
-        plan = read_json(path)
-        plan["generation_progress"] = {"next_field_offset": 16, "packet_size": 16}
-        atomic_write_json(path, plan)
-        original = {entry["ref"]: (self.batch / entry["ref"]).read_bytes() for entry in plan["groups"]}
-        pipeline = self.factory.create(self.batch, self.context)
-        consumed = []
-        pipeline.dispatcher.enqueue = lambda entry: consumed.append(entry["group"])
+        plan = self.pipeline.producer.repository.load_plan()
+        self.assertEqual(plan["generation_progress"]["next_field_offset"], count)
+        self.assertEqual(len(plan["variants"]), count)
+        self.assertFalse(plan["generation_complete"])
+        self.decisions.reset_mock()
+        self.calls.clear()
+        self.decisions.decide.side_effect = self.decide
+        return path, plan
+
+    def consumer_fixture(self, pipeline):
         pipeline.dispatcher.collect = Mock()
         pipeline.recovery.recover_and_qualify = Mock(return_value={
             "field_research_status": "complete", "child_batches": [],
             "execution_failures": [], "alpha_ids": [],
         })
-        self.agent.case_evidence.read_case.return_value = {}
 
-        def decide(task, request, **kwargs):
-            rows = [{"field_id": row["field_id"], "variants": [row]}
-                    for row in self.proposal(request["target_field_ids"])]
-            return SimpleNamespace(decision={"fields": rows}, identity=SimpleNamespace(session_id="offline"),
-                                   call_id="resume")
-
-        self.decisions.decide.side_effect = decide
+    def test_resume_finishes_the_original_pool_without_changing_published_groups(self):
+        path, plan = self.seed_prefix(16)
+        original = {entry["ref"]: (self.batch / entry["ref"]).read_bytes() for entry in plan["groups"]}
+        pipeline = self.factory.create(self.batch, self.context)
+        consumed = []
+        pipeline.dispatcher.enqueue = lambda entry: consumed.append(entry["group"])
+        self.consumer_fixture(pipeline)
         with patch.object(self.factory, "create", return_value=pipeline):
             self.service.execute(self.batch, self.context, resume_published=True)
         from alpha_research.workflows.regular.field_pipeline.common import MODEL_FIELD_PACKET_SIZE
         expected_packets = [self.fields[i:i + MODEL_FIELD_PACKET_SIZE]
                             for i in range(16, len(self.fields), MODEL_FIELD_PACKET_SIZE)]
-        self.assertEqual([call.args[1]["target_field_ids"] for call in self.decisions.decide.call_args_list],
-                         expected_packets, "resume must generate only the unvisited fields")
-        self.assertEqual(consumed, [1, 2, 3, 4, 5, 6])
+        self.assertEqual([call["target_field_ids"] for call in self.calls], expected_packets)
         saved = read_json(path)
         self.assertTrue(saved["generation_complete"])
         self.assertEqual(len(saved["variants"]), 48)
+        self.assertEqual(consumed, list(range(1, len(saved["groups"]) + 1)))
+        self.assertEqual([row["size"] for row in saved["groups"]], [4] * 12)
         for ref, data in original.items():
             self.assertEqual((self.batch / ref).read_bytes(), data)
         self.agent.gateway.call.assert_not_called()
 
     def test_resume_input_failure_cannot_leave_a_dispatcher_running(self):
-        variants = self.proposal(self.fields[:32])
-        catalog = {f: {"type": "MATRIX", "dataset": "analyst10"} for f in self.fields}
-        validation = {v["expression"]: validate(v["expression"], "analyst10", catalog, {"rank"},
-                                               operator_definitions=[]) for v in variants}
-        with patch.object(self.pipeline.dispatcher, "publish"):
-            self.pipeline.producer.publish(target_fields=self.fields, variants=variants,
-                                           validation=validation, failures=[])
-        path = self.pipeline.producer.repository.plan_path
-        plan = read_json(path)
-        plan["generation_progress"] = {"next_field_offset": 32, "packet_size": 16}
-        atomic_write_json(path, plan)
+        self.seed_prefix(32)
         pipeline = self.factory.create(self.batch, self.context)
         pipeline.dispatcher.enqueue = Mock()
         pipeline.dispatcher.collect = Mock()
@@ -119,31 +133,19 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "unreadable case evidence"):
                     self.service.execute(self.batch, self.context, resume_published=True)
             consumer = pipeline.dispatcher._consumer
-            self.assertFalse(consumer and consumer.is_alive(), "failed resume must relinquish dispatch ownership")
+            self.assertFalse(consumer and consumer.is_alive())
             pipeline.dispatcher.enqueue.assert_not_called()
         finally:
             pipeline.dispatcher.drain()
 
     def test_cursor_cannot_skip_fields_without_generation_or_failure_evidence(self):
         from alpha_research.workflows.regular.errors import BatchRecoveryRequired
-        variants = self.proposal(self.fields[:16])
-        catalog = {f: {"type": "MATRIX", "dataset": "analyst10"} for f in self.fields}
-        validation = {v["expression"]: validate(v["expression"], "analyst10", catalog, {"rank"},
-                                               operator_definitions=[]) for v in variants}
-        with patch.object(self.pipeline.dispatcher, "publish"):
-            self.pipeline.producer.publish(target_fields=self.fields, variants=variants,
-                                           validation=validation, failures=[])
-        path = self.pipeline.producer.repository.plan_path
+        path, _ = self.seed_prefix(16)
         plan = read_json(path)
-        plan["generation_progress"] = {"next_field_offset": 48, "packet_size": 16}
+        plan["generation_progress"] = {"next_field_offset": 48, "packet_size": 4}
         atomic_write_json(path, plan)
-        self.agent.case_evidence.read_case.return_value = {}
         self.pipeline.dispatcher.enqueue = Mock()
-        self.pipeline.dispatcher.collect = Mock()
-        self.pipeline.recovery.recover_and_qualify = Mock(return_value={
-            "field_research_status": "complete", "child_batches": [],
-            "execution_failures": [], "alpha_ids": [],
-        })
+        self.consumer_fixture(self.pipeline)
         with patch.object(self.factory, "create", return_value=self.pipeline):
             with self.assertRaisesRegex(BatchRecoveryRequired, "generation cursor"):
                 self.service.execute(self.batch, self.context, resume_published=True)
@@ -152,104 +154,74 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
         self.assertFalse(read_json(path)["generation_complete"])
 
     def test_construct_setup_failure_drains_an_already_started_pipeline(self):
-        variants = self.proposal(self.fields[:32])
-        self.pipeline.dispatcher.enqueue = Mock()
-        self.pipeline.dispatcher.collect = Mock()
-        self.pipeline.producer.publish(
-            target_fields=self.fields, variants=variants,
-            validation={row["expression"]: {"verdict": "PASS"} for row in variants}, failures=[],
-        )
+        _, plan = self.seed_prefix(32)
+        pipeline = self.factory.create(self.batch, self.context)
+        pipeline.dispatcher.enqueue = Mock()
+        pipeline.dispatcher.collect = Mock()
+        pipeline.dispatcher.publish(plan["groups"])
         with self.assertRaises(AttributeError):
             self.service.construct(self.batch, self.context, self.fields, self.rows, {},
-                                   {"rank"}, [], None, _pipeline=self.pipeline)
-        self.assertFalse(self.pipeline.dispatcher._consumer.is_alive())
+                                   {"rank"}, [], None, _pipeline=pipeline, _saved_plan=plan)
+        self.assertIsNotNone(pipeline.dispatcher._consumer)
+        self.assertFalse(pipeline.dispatcher._consumer.is_alive())
         self.decisions.decide.assert_not_called()
 
     def test_start_waits_for_inventory_and_slots_consume_while_model_is_busy(self):
         model_busy, release_model, consumed_inventory = Event(), Event(), Event()
-        calls, consumed, errors = [], [], []
-        from alpha_research.workflows.regular.field_pipeline.common import MODEL_FIELD_PACKET_SIZE, GROUP_SIZE
-        prefill_calls = (self.pipeline.dispatcher.prefill_groups * GROUP_SIZE + MODEL_FIELD_PACKET_SIZE - 1) // MODEL_FIELD_PACKET_SIZE
-        busy_call = prefill_calls + 1
-        self.addCleanup(release_model.set)
+        consumed, errors = [], []
 
         def decide(task, request, **kwargs):
-            calls.append(request)
-            if len(calls) == busy_call:
+            if task == "construct_field_expressions" and len(self.calls) == 1:
                 model_busy.set()
                 if not release_model.wait(5):
                     raise RuntimeError("test model release timed out")
                 self.stop.touch()
-            research = {key: "Observed signal with a falsifiable economic hypothesis" for key in (
-                "idea", "data_rationale", "operator_rationale", "field_relationship",
-                "settings_rationale", "expected_behavior", "failure_criterion")}
-            return SimpleNamespace(decision={"fields": [{"field_id": field, "variants": [{
-                "expression": f"rank(ts_mean({field}, {len(calls) + 2}))", "reason": "Smooth observed signal",
-                "research": research}]} for field in request["target_field_ids"]]},
-                identity=SimpleNamespace(session_id="offline"), call_id=str(len(calls)))
+            return self.decide(task, request, **kwargs)
 
         def consume(entry):
-            plan = read_json(self.pipeline.producer.repository.plan_path)
-            self.assertGreaterEqual(len(plan["groups"]), 4, "preload two waves for two slots")
+            plan = self.pipeline.producer.repository.load_plan()
+            self.assertFalse(plan["generation_complete"])
+            self.assertIn(entry, plan["groups"])
+            self.assertEqual(entry["size"], 4)
             self.pipeline.producer.repository.load_group(entry)
             consumed.append(entry["group"])
-            if len(consumed) >= 4:
-                consumed_inventory.set()
+            consumed_inventory.set()
 
         self.decisions.decide.side_effect = decide
         self.pipeline.dispatcher.enqueue = consume
-        self.pipeline.dispatcher.collect = Mock()
-        self.pipeline.recovery.recover_and_qualify = Mock(return_value={
-            "field_research_status": "user_stopped", "child_batches": [],
-            "execution_failures": [], "alpha_ids": [],
-        })
-        self.agent.simulation.coordinator.budget = None
+        self.consumer_fixture(self.pipeline)
 
         def run():
             try:
-                self.service.construct(
-                    self.batch, self.context, self.fields, self.rows,
-                    {field: {"type": "MATRIX", "dataset": "analyst10"} for field in self.fields},
-                    {"rank", "ts_mean"}, [], {},
-                )
+                self.construct(self.pipeline)
             except BaseException as exc:
                 errors.append(exc)
 
-        with patch.object(self.factory, "create", return_value=self.pipeline):
-            worker = Thread(target=run)
-            worker.start()
-            try:
-                self.assertTrue(model_busy.wait(5), "producer must keep preparing the fixed pool without draining")
-                self.assertTrue(consumed_inventory.wait(5), "slots must use inventory during model latency")
-                self.assertEqual(len(calls), busy_call)
-                self.assertFalse(set(calls[0]["target_field_ids"]) & set(calls[1]["target_field_ids"]))
-                self.assertTrue(calls[1]["prior_expressions"])
-            finally:
-                release_model.set()
-                worker.join(5)
+        worker = Thread(target=run)
+        worker.start()
+        try:
+            self.assertTrue(model_busy.wait(5), errors)
+            self.assertTrue(consumed_inventory.wait(5), "first group must dispatch while next model call is blocked")
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(consumed, [1])
+        finally:
+            release_model.set()
+            worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertEqual(len(errors), 1)
         self.assertIsInstance(errors[0], ResearchError)
-        plan = read_json(self.pipeline.producer.repository.plan_path)
+        plan = self.pipeline.producer.repository.load_plan()
         self.assertFalse(plan["generation_complete"])
         self.assertEqual(plan["target_field_ids"], self.fields)
-        self.assertEqual(consumed[:4], [1, 2, 3, 4])
-        self.agent.gateway.call.assert_not_called()  # no catalog or setting discovery between waves
+        self.agent.gateway.call.assert_not_called()
 
     def test_full_inventory_pauses_model_calls_until_consumer_takes_work(self):
-        consuming, release, next_call = Event(), Event(), Event()
-        errors, calls = [], []
-        from alpha_research.workflows.regular.field_pipeline.common import MODEL_FIELD_PACKET_SIZE, GROUP_SIZE
-        prefill_calls = (self.pipeline.dispatcher.prefill_groups * GROUP_SIZE + MODEL_FIELD_PACKET_SIZE - 1) // MODEL_FIELD_PACKET_SIZE
-
+        consuming, release, full, next_call = Event(), Event(), Event(), Event()
+        errors = []
         def decide(task, request, **kwargs):
-            calls.append(request)
-            if len(calls) == prefill_calls + 1:
+            if task == "construct_field_expressions" and len(self.calls) == 4:
                 next_call.set()
-            return SimpleNamespace(decision={"fields": [
-                {"field_id": row["field_id"], "variants": [row]}
-                for row in self.proposal(request["target_field_ids"])]},
-                identity=SimpleNamespace(session_id="offline"), call_id=str(len(calls)))
+            return self.decide(task, request, **kwargs)
 
         def consume(entry):
             consuming.set()
@@ -258,29 +230,30 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
 
         self.decisions.decide.side_effect = decide
         self.pipeline.dispatcher.enqueue = consume
-        self.pipeline.dispatcher.collect = Mock()
-        self.pipeline.recovery.recover_and_qualify = Mock(return_value={
-            "field_research_status": "complete", "child_batches": [],
-            "execution_failures": [], "alpha_ids": [],
-        })
+        self.consumer_fixture(self.pipeline)
+        original_refill = self.pipeline.dispatcher.wait_for_refill
+        def refill():
+            if len(self.calls) == 4 and self.pipeline.dispatcher.queued_count > self.pipeline.dispatcher.slots:
+                # One consumer owns group 1, three additional groups are queued.
+                full.set()
+            return original_refill()
+        self.pipeline.dispatcher.wait_for_refill = refill
 
         def run():
             try:
-                self.service.construct(self.batch, self.context, self.fields, self.rows,
-                    {f: {"type": "MATRIX", "dataset": "analyst10"} for f in self.fields},
-                    {"rank", "ts_mean"}, [], {})
+                self.construct(self.pipeline)
             except BaseException as exc:
                 errors.append(exc)
 
-        with patch.object(self.factory, "create", return_value=self.pipeline):
-            worker = Thread(target=run)
-            worker.start()
-            try:
-                self.assertTrue(consuming.wait(5))
-                self.assertFalse(next_call.wait(0.2), "full inventory must not spend another model call")
-            finally:
-                release.set()
-                worker.join(5)
+        worker = Thread(target=run)
+        worker.start()
+        try:
+            self.assertTrue(consuming.wait(5), errors)
+            self.assertTrue(full.wait(5), errors)
+            self.assertFalse(next_call.wait(0.2), "full inventory must not spend another model call")
+        finally:
+            release.set()
+            worker.join(10)
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
         self.assertTrue(next_call.is_set())
