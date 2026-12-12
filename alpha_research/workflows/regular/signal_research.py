@@ -16,6 +16,7 @@ from alpha_research.workflows.regular.contracts import has_complete_runner_resea
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
 from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
+from alpha_research.workflows.regular.signal_review import REVIEW_CONTRACT, review_families
 
 
 def skipped_field(field):
@@ -72,6 +73,10 @@ def prepare_signal_variants(proposed, field_id, plan, context, catalog, operator
         if not isinstance(item, dict) or not has_complete_runner_research(item.get("research")):
             raise ResearchError("signal variant requires complete pre-backtest research")
         item = copy.deepcopy(item)
+        if plan.get("signal_review_contract") == REVIEW_CONTRACT:
+            # A constructor cannot pre-approve its own output. Recovery
+            # independently restores and validates the sealed review.
+            item["research"].pop("signal_review", None)
         expression, reason = item.get("expression"), item.get("reason")
         if (not isinstance(expression, str) or not expression.strip() or expression in local_seen
                 or not isinstance(reason, str) or not reason.strip()):
@@ -117,8 +122,9 @@ def construct_signal_packet(decisions, identity, request, plan, context, catalog
                             *, execution_context=None, stopped=lambda: False):
     """Repair a rejected family once; never publish an incomplete family."""
     targets = list(request["target_field_ids"])
-    accepted, feedback = [], {}
+    accepted, feedback, terminal_failures = [], {}, {}
     local_seen = set(seen)
+    review_required = plan.get("signal_review_contract") == REVIEW_CONTRACT
     for attempt in range(2):
         if stopped():
             raise ResearchError("stopped before signal family decision")
@@ -143,12 +149,13 @@ def construct_signal_packet(decisions, identity, request, plan, context, catalog
         if (not isinstance(rows, list)
                 or any(not isinstance(row, dict) or row.get("field_id") not in targets for row in rows)):
             rows = []
-        rejected = {}
+        rejected, families = {}, {}
+        provisional_seen = set(local_seen)
         for field in targets:
             candidates = [row for row in rows if row["field_id"] == field]
             proposed = candidates[0].get("variants") if len(candidates) == 1 else None
             try:
-                family = prepare_signal_variants(proposed, field, plan, context, catalog, operators, local_seen)
+                family = prepare_signal_variants(proposed, field, plan, context, catalog, operators, provisional_seen)
             except ResearchError as exc:
                 rejected[field] = {
                     "field_id": field, "reason": str(exc),
@@ -157,6 +164,17 @@ def construct_signal_packet(decisions, identity, request, plan, context, catalog
                        if len(candidates) == 1 and isinstance(candidates[0].get("unresolved_reason"), str) else {}),
                 }
                 continue
+            families[field] = family
+            provisional_seen.update(item["expression"] for item in family)
+        if review_required:
+            families, review_failures = review_families(decisions, identity, context, families,
+                                                       stopped=stopped)
+            for field, failure in review_failures.items():
+                if failure["review_verdict"] == "REJECT":
+                    terminal_failures[field] = failure
+                else:
+                    rejected[field] = failure
+        for family in families.values():
             # Recompute the exact admission verdict for the durable execution index.
             for item in family:
                 verdict = validate(item["expression"], context.dataset_id, catalog, operators,
@@ -169,4 +187,4 @@ def construct_signal_packet(decisions, identity, request, plan, context, catalog
         if not feedback:
             break
         targets = list(feedback)
-    return accepted, list(feedback.values())
+    return accepted, list(terminal_failures.values()) + list(feedback.values())

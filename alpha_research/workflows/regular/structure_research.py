@@ -15,6 +15,7 @@ from alpha_research.workflows.regular.semantic_analysis import prepare_semantics
 from alpha_research.workflows.regular.relationship_graph import (
     prepare_graph, load_graph, compact_profile, validate_hypothesis_graph,
 )
+from alpha_research.workflows.regular.signal_review import REVIEW_CONTRACT, verify_saved_review
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_CONTRACT, validate_semantic_profile,
 )
@@ -68,7 +69,7 @@ def load_plan(context, reference):
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version)
-        if record.get("schema_version") in (3, 4):
+        if record.get("schema_version") in (3, 4, 5):
             if (context.field_research_version != 3
                     or record.get("semantic_contract") != PROFILE_CONTRACT):
                 raise ResearchError("Dataset semantic source binding changed")
@@ -77,7 +78,7 @@ def load_plan(context, reference):
                 raise ResearchError("frozen plan differs from prior semantic analysis")
             validate_semantic_profile(plan, context.dataset_selection.get("description"),
                                       context.fields, full_pool=True)
-            if record["schema_version"] == 4:
+            if record["schema_version"] in (4, 5):
                 graph_sha = record.get("relationship_graph_sha256")
                 if not isinstance(graph_sha, str) or len(graph_sha) != 64:
                     raise ResearchError("frozen relationship graph reference is missing")
@@ -85,6 +86,9 @@ def load_plan(context, reference):
                 if plan.get("relationship_graph") != graph:
                     raise ResearchError("frozen plan differs from its field relationship graph")
                 validate_hypothesis_graph(plan, graph)
+            if record["schema_version"] == 5:
+                if plan.get("signal_review_contract") != REVIEW_CONTRACT:
+                    raise ResearchError("frozen economic review contract is missing")
         elif record.get("schema_version") == 2:
             description = context.dataset_selection.get("description")
             if (context.field_research_version != 3
@@ -140,13 +144,14 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version)
     if semantic_mode:
-        if "semantic_profile" in plan or "relationship_graph" in plan:
+        if any(key in plan for key in ("semantic_profile", "relationship_graph", "signal_review_contract")):
             raise ResearchError("hypothesis planner must not replace prior semantic or graph analysis")
-        plan = {**plan, "semantic_profile": profile, "relationship_graph": graph}
+        plan = {**plan, "semantic_profile": profile, "relationship_graph": graph,
+                "signal_review_contract": REVIEW_CONTRACT}
         validate_semantic_profile(plan, description, context.fields, full_pool=True)
         validate_hypothesis_graph(plan, graph)
     atomic_write_json(path, {
-        "schema_version": 4 if semantic_mode else 1, "dataset_id": context.dataset_id,
+        "schema_version": 5 if semantic_mode else 1, "dataset_id": context.dataset_id,
         **({"semantic_contract": PROFILE_CONTRACT,
              "semantic_profile_sha256": profile_sha,
              "relationship_graph_sha256": graph_sha} if semantic_mode else {}),
@@ -236,6 +241,9 @@ def inspect_structure_plan(context, saved):
         try:
             expected = prepare_variants(variants, field, plan, context, catalog,
                                         set(context.operators), seen, baseline_only=baseline_only)
+            if plan.get("signal_review_contract") == REVIEW_CONTRACT:
+                for saved_item, expected_item in zip(variants, expected):
+                    verify_saved_review(saved_item, expected_item, context)
         except (ResearchError, ValueError, TypeError) as exc:
             raise BatchRecoveryRequired("saved structure family is invalid") from exc
         if expected != variants:

@@ -154,6 +154,25 @@ TASK_INSTRUCTIONS = {
         "Do not create edges just to connect fields. List coverage limitations and material "
         "unresolved relations even when edges is empty. Do not construct expressions."
     ),
+    "review_signal_expressions": (
+        "You are the independent pre-backtest economic reviewer, not the expression author. "
+        "Review the exact supplied variants, economic hypotheses, source semantics, graph evidence "
+        "and actual AST components. Return exactly {reviews:[{expression,verdict,reason,"
+        "hypothesis_consistent,material_risk_unresolved,risks,components}]}. Cover every supplied "
+        "expression exactly once. verdict is PASS, REVISE or REJECT. Each components row is "
+        "{component_id,operator,assessment,contribution}; reproduce every supplied component "
+        "in order, including repeated operator instances. assessment is informative, "
+        "necessary_control, redundant or unsupported. Explain each mathematical contribution "
+        "to the hypothesized mechanism, normalization, risk control or comparison; unnecessary "
+        "nesting and unsupported economic claims are not contributions. Check signal direction, "
+        "denominator, units, temporal alignment, availability at Delay 1, missingness, "
+        "and control validity. Never invent data facts, causal proof or performance. "
+        "PASS only with hypothesis_consistent=true, material_risk_unresolved=false and every "
+        "component informative or necessary_control. A justified simple expression is allowed. "
+        "REVISE if a concrete repair is feasible, REJECT if the family lacks a defensible "
+        "mechanism. risks is a list of specific strings. Do not alter expressions, settings or "
+        "the hypothesis. Do not claim Candidate or authorize a platform action."
+    ),
     "plan_dataset_structures": (
         "Analyze the ENTIRE supplied fixed Dataset field pool before proposing expressions. "
         "When signal_research_version is 3, use the following signal-first contract INSTEAD OF "
