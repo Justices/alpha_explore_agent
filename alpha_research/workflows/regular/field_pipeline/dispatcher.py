@@ -69,6 +69,7 @@ class SimulationDispatcher:
         self._feedback_lock = Lock()
         self._observations = {}
         self._readback_ready = set()
+        self._budget_skipped = set()
         self.budget_limited = False
         self._started_at = time.monotonic()
         self._first_dispatch = False
@@ -91,6 +92,15 @@ class SimulationDispatcher:
     def ready_readbacks(self):
         with self._feedback_lock:
             return frozenset(self._readback_ready)
+
+    def budget_skipped(self):
+        with self._feedback_lock:
+            return frozenset(self._budget_skipped)
+
+    def remember_budget_skip(self, child):
+        with self._feedback_lock:
+            self._budget_skipped.add(child)
+        self.budget_limited = True
 
     def _remember_readback(self, child, raw):
         # Called only after the collector/recovery has fully persisted READ_BACK.
@@ -348,7 +358,7 @@ class SimulationDispatcher:
                 "group_sha256": entry["sha256"],
             })
             self.attempted.add(child)
-            self.budget_limited = True
+            self.remember_budget_skip(child)
             write_progress(f"第 {entry['group']} 组完整信号家族超出剩余表达式预算，未提交")
             return False
         slot_started = time.monotonic()
@@ -604,7 +614,7 @@ class SimulationDispatcher:
                 "one or more deferred simulations require recovery"
             ) from self._blocking_error(self._consumer_error, self._recovery_error)
 
-    def drain(self):
+    def drain(self, *, on_progress=None):
         if self._consumer is None:
             return self._drain_jobs()
         # Called from field_plan finally: a failed/incomplete model round must
@@ -614,5 +624,18 @@ class SimulationDispatcher:
         self._producer_done.set()
         # RPC calls have transport deadlines and job draining has its own deadline.
         # Keep the execution lease until this writer has actually stopped.
-        self._consumer.join()
+        try:
+            while self._consumer.is_alive():
+                if (on_progress is not None and self.generation_complete
+                        and not self.stopped() and not self._abort.is_set()):
+                    self._check_consumer()
+                    on_progress()
+                self._consumer.join(timeout=0.2)
+        except BaseException:
+            # Qualification failure must not leave the consumer running or
+            # permit additional queued POSTs after execution ownership exits.
+            self._abort.set()
+            raise
+        finally:
+            self._consumer.join()
         self._check_consumer()

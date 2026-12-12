@@ -327,3 +327,10 @@ New managed Regular/PPA field research captures an opaque account namespace from
 有限表达式预算下，新 plan 每个审核完整 family 独立形成组，允许预算只够后续较小 family 时继续检查它，而不拆分比较族。派发器在建立 Intent 前核对现有预算账本；超出剩余预算的组记录未提交及组摘要，不申请槽位；恢复核验同一 child context、组摘要及不可增加的剩余额度。正式 POST 仍由 SimulationBudget.reserve 原子扣记。预算为零停止新的表达式构造。旧计划及受控授权语义不变。
 
 普通 deferred 新批次在下一模型包的安全检查点处理已经完整持久化读回的连续组前缀；研究线程仍是唯一资格及模型调用所有者，派发线程继续收集；保留原分组顺序，避免 pairwise 判定次序变化。Campaign 子批可使用既有归因服务保存归因，最终复盘复用已完成归因；未完成归因区分 pending/unresolved。已处理 child 不重复处理。本次仍非完全独立异步资格 worker；慢前序组、模型调用及最终 drain 的剩余结果处理仍可能形成屏障。尚未运行验证。
+
+
+### 流水线排空与关系图谱复用
+
+正常 deferred 新批次在生成完毕等待 reader 排空期间也由研究线程处理已读回的连续组，跳过具有正式预算不足证据的前序组；回测线程继续提交/收集。资格处理异常时停止新增派发并持有执行所有权直到消费线程退出。保持单模型调用所有者、Case 提交顺序和原 SimulationIntent。慢前序未知组仍可能延迟有序资格提交；剩余结果最终恢复处理。
+
+关系图谱按相同完整语义输入摘要及已封存 profile 摘要在同 Dataset 目录复用，保存来源 research_id、原 call/session 及可重建原记录摘要，不跨作用域。复用不改变原 profile 或关系覆盖要求。表达式投影有界缓存 AST 标识符集合，仍保留完整 seen 与无法解析的既有表达式。未放宽任何验证、预算或真实操作授权。

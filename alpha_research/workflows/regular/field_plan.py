@@ -193,7 +193,13 @@ class FieldPlanService:
             # Hold execution ownership until submitted work is drained. A
             # failed model round cannot start another queued group here.
             try:
-                pipeline.dispatcher.drain()
+                if (pipeline.dispatcher.deferred and pipeline.producer.group_policy is not None
+                        and not budget_exhausted):
+                    pipeline.dispatcher.drain(
+                        on_progress=lambda: pipeline.recovery.qualify_ready_prefix(pipeline.producer.groups)
+                    )
+                else:
+                    pipeline.dispatcher.drain()
             except SimulationBudgetExceeded:
                 budget_exhausted = True
             except BatchRecoveryRequired as exc:

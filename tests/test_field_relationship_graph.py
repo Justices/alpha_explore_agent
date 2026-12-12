@@ -57,6 +57,32 @@ class RelationshipGraphTests(unittest.TestCase):
             with self.assertRaises(BatchRecoveryRequired):
                 load_graph(batch, profile, sha)
 
+    def test_graph_reuses_exact_semantic_snapshot_with_origin(self):
+        with tempfile.TemporaryDirectory() as root:
+            first = context(Path(root) / "a", count=3)
+            second = context(Path(root) / "b", count=3)
+            model = Mock()
+            model.decide.side_effect = decision
+            profile, sha = prepare_semantics(first, model, None)
+            self.assertEqual(prepare_semantics(second, model, None), (profile, sha))
+            model.decide.side_effect = None
+            model.decide.return_value = SimpleNamespace(
+                decision={"edges": [edge("f0", "f1")], "unresolved": ["bounded"]},
+                call_id="original-call", identity=SimpleNamespace(session_id="original-session"))
+            graph, _ = prepare_graph(first, model, None, profile, sha)
+            model.reset_mock()
+            reused, digest = prepare_graph(second, model, None, profile, sha)
+            self.assertEqual(reused, graph)
+            model.decide.assert_not_called()
+            self.assertEqual(load_graph(second, profile, sha, digest), (graph, digest))
+            record = read_json(second.batch_dir / "field_relationship_graph.json")
+            self.assertEqual(record["origin"]["research_id"], first.research_id)
+            self.assertEqual(record["model_call_id"], "original-call")
+            record["origin"]["record_sha256"] = "wrong"
+            atomic_write_json(second.batch_dir / "field_relationship_graph.json", record)
+            with self.assertRaises(BatchRecoveryRequired):
+                load_graph(second, profile, sha)
+
     def test_fake_field_quote_duplicate_and_unknown_alignment_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             batch = context(Path(root) / "a", count=3)

@@ -5,6 +5,8 @@ correlation or proof of alignment. Missing edges do not prove independence.
 """
 import copy
 
+from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
+
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
@@ -72,12 +74,62 @@ def validate_graph(proposed, profile, *, assigned_ids=False):
             "unresolved": list(unresolved)}
 
 
+def _graph_cache(context, source_sha, profile_sha):
+    key = fingerprint_json([GRAPH_CONTRACT, source_sha, profile_sha])
+    return context.batch_dir.parent / ".relationship_graphs" / (key + ".json")
+
+
+def _validate_graph_record(record, source_sha, profile, profile_sha):
+    if (not isinstance(record, dict) or record.get("contract") != GRAPH_CONTRACT
+            or record.get("source_sha256") != source_sha
+            or record.get("semantic_profile_sha256") != profile_sha
+            or not _text(record.get("research_id"))
+            or not _text(record.get("model_call_id"))
+            or not _text(record.get("model_session_id"))):
+        raise BatchRecoveryRequired("relationship graph source binding changed")
+    try:
+        graph = validate_graph(record.get("graph"), profile, assigned_ids=True)
+        if graph != record["graph"]:
+            raise ResearchError("relationship graph node coverage changed")
+    except ResearchError as exc:
+        raise BatchRecoveryRequired("saved relationship graph is invalid") from exc
+    return graph
+
+
+def _publish_graph_cache(cache, record):
+    try:
+        if any(path.is_symlink() for path in (cache, *cache.parents)):
+            return
+        with SingleWriterLock(cache.with_suffix(".lock")):
+            if not cache.exists() and not cache.is_symlink():
+                atomic_write_json(cache, record)
+    except (WriterLockError, OSError, ValueError):
+        # Optional reuse cannot change the already sealed local graph.
+        return
+
+
 def prepare_graph(context, decisions, identity, profile, profile_sha, *, stopped=lambda: False):
     path = context.batch_dir / "field_relationship_graph.json"
     if path.exists() or path.is_symlink():
         return load_graph(context, profile, profile_sha)
     if stopped():
         raise ResearchError("stopped before field relationship analysis")
+    source_sha = fingerprint_json(semantic_inputs(context))
+    cache = _graph_cache(context, source_sha, profile_sha)
+    if not any(item.is_symlink() for item in (cache, *cache.parents)) and cache.is_file():
+        try:
+            origin = read_json(cache)
+            graph = _validate_graph_record(origin, source_sha, profile, profile_sha)
+            if "origin" in origin:
+                raise BatchRecoveryRequired("nested graph reuse is invalid")
+        except (OSError, ValueError, TypeError, BatchRecoveryRequired):
+            pass
+        else:
+            record = {**origin, "research_id": context.research_id,
+                      "origin": {"research_id": origin["research_id"],
+                                 "record_sha256": fingerprint_json(origin)}}
+            atomic_write_json(path, record)
+            return graph, fingerprint_json(record)
     decision = decisions.decide("build_field_relationship_graph", {
         "dataset_id": context.dataset_id, "scope": context.scope,
         "semantic_profile": compact_profile(profile),
@@ -85,11 +137,12 @@ def prepare_graph(context, decisions, identity, profile, profile_sha, *, stopped
         "alignment_values": list(ALIGNMENT),
     }, identity=identity)
     graph = validate_graph(decision.decision, profile)
-    record = {"contract": GRAPH_CONTRACT, "source_sha256": fingerprint_json(semantic_inputs(context)),
+    record = {"contract": GRAPH_CONTRACT, "source_sha256": source_sha,
               "semantic_profile_sha256": profile_sha, "research_id": context.research_id,
               "model_call_id": decision.call_id, "model_session_id": decision.identity.session_id,
               "graph": graph}
     atomic_write_json(path, record)
+    _publish_graph_cache(cache, record)
     return graph, fingerprint_json(record)
 
 
@@ -98,21 +151,21 @@ def load_graph(context, profile, profile_sha, expected_sha=None):
     if path.is_symlink():
         raise BatchRecoveryRequired("relationship graph path is symlinked")
     record = read_json(path)
-    if (not isinstance(record, dict) or record.get("contract") != GRAPH_CONTRACT
-            or record.get("source_sha256") != fingerprint_json(semantic_inputs(context))
-            or record.get("semantic_profile_sha256") != profile_sha
-            or record.get("research_id") != context.research_id
-            or not _text(record.get("model_call_id")) or not _text(record.get("model_session_id"))):
-        raise BatchRecoveryRequired("relationship graph source binding changed")
+    graph = _validate_graph_record(record, fingerprint_json(semantic_inputs(context)), profile, profile_sha)
+    if record["research_id"] != context.research_id:
+        raise BatchRecoveryRequired("relationship graph research identity changed")
+    if "origin" in record:
+        origin = record["origin"]
+        if (not isinstance(origin, dict) or not _text(origin.get("research_id"))
+                or set(origin) != {"research_id", "record_sha256"}):
+            raise BatchRecoveryRequired("relationship graph reuse origin is invalid")
+        reconstructed = {key: value for key, value in record.items() if key != "origin"}
+        reconstructed["research_id"] = origin["research_id"]
+        if fingerprint_json(reconstructed) != origin["record_sha256"]:
+            raise BatchRecoveryRequired("relationship graph reuse fingerprint changed")
     digest = fingerprint_json(record)
     if expected_sha is not None and digest != expected_sha:
         raise BatchRecoveryRequired("relationship graph fingerprint changed")
-    try:
-        graph = validate_graph(record.get("graph"), profile, assigned_ids=True)
-        if graph != record["graph"]:
-            raise ResearchError("relationship graph node coverage changed")
-    except ResearchError as exc:
-        raise BatchRecoveryRequired("saved relationship graph is invalid") from exc
     return graph, digest
 
 

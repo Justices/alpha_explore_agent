@@ -73,6 +73,7 @@ class IncrementalQualificationTests(unittest.TestCase):
         dispatcher = Mock(deferred=True)
         dispatcher.stopped.return_value = False
         dispatcher.ready_readbacks.return_value = {Path("2")}
+        dispatcher.budget_skipped.return_value = frozenset()
         service = FieldGroupRecovery(repository=repository, dispatcher=dispatcher,
             recovery=Mock(), case_evidence=Mock(), batches=Mock())
         entries = [{"group": 1}, {"group": 2}]
@@ -84,3 +85,17 @@ class IncrementalQualificationTests(unittest.TestCase):
             service.qualify_ready_prefix(entries)
             self.assertEqual([call.args[0]["group"] for call in qualify.call_args_list], [1, 2])
             self.assertTrue(all(call.kwargs["attribute"] for call in qualify.call_args_list))
+
+
+    def test_budget_skipped_prefix_does_not_block_readback(self):
+        repository = Mock()
+        repository.child.side_effect = lambda number: Path(str(number))
+        dispatcher = Mock(deferred=True)
+        dispatcher.stopped.return_value = False
+        dispatcher.ready_readbacks.return_value = {Path("2")}
+        dispatcher.budget_skipped.return_value = {Path("1")}
+        service = FieldGroupRecovery(repository=repository, dispatcher=dispatcher,
+            recovery=Mock(), case_evidence=Mock(), batches=Mock())
+        with patch.object(service, "_qualify_child", return_value={"alpha_ids": []}) as qualify:
+            service.qualify_ready_prefix([{"group": 1}, {"group": 2}])
+            qualify.assert_called_once_with({"group": 2}, Path("2"), attribute=True)

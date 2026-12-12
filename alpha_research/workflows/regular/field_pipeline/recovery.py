@@ -48,11 +48,14 @@ class FieldGroupRecovery:
         if not self.dispatcher.deferred or self.dispatcher.stopped():
             return
         ready = self.dispatcher.ready_readbacks()
+        skipped = self.dispatcher.budget_skipped()
         for entry in entries:
             number = entry["group"]
             if number in self._incrementally_qualified:
                 continue
             child = self.repository.child(number)
+            if child in skipped:
+                continue
             if child not in ready:
                 break
             self._incrementally_qualified[number] = self._qualify_child(entry, child, attribute=True)
@@ -150,6 +153,7 @@ class FieldGroupRecovery:
                             or not 0 <= evidence["remaining"] < entry["size"]
                             or BatchRepository(child).load_context() != self.repository.child_context(entry)):
                         raise BatchRecoveryRequired("invalid family budget skip evidence")
+                    self.dispatcher.remember_budget_skip(child)
                     failures.append({"batch_dir": str(child),
                                      "reason": "simulation_budget_insufficient_family"})
                     continue

@@ -1,13 +1,22 @@
 """Deterministic packet projection. Frozen evidence and full dedup state stay local."""
+from functools import lru_cache
 from alpha_research.expressions.validator import Parser, walk
 
 
-def _overlap(expression, fields):
+@lru_cache(maxsize=4096)
+def _expression_identifiers(expression):
     try:
-        return any(node.kind == "ident" and node.value in fields
-                   for node, _ in walk(Parser(expression).parse()))
+        return frozenset(node.value for node, _ in walk(Parser(expression).parse())
+                         if node.kind == "ident")
     except (ValueError, TypeError):
-        return True  # Keep unreadable prior evidence rather than silently omit it.
+        return None
+
+
+def _overlap(expression, fields):
+    if not isinstance(expression, str):
+        return True
+    identifiers = _expression_identifiers(expression)
+    return identifiers is None or bool(identifiers & fields)
 
 
 def project_signal_request(request, targets, seen):
