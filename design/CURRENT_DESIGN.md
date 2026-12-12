@@ -612,3 +612,11 @@ flowchart LR
 ### V3/V4 全量离线回归反馈（待复验）
 
 用户确认 V2 成功；在 a4f8a5e 的 macOS 全量执行中 1699 tests / 138.032s，7 failures、4 errors、1 skipped。六项连续队列测试仍以 v1 夹具和旧 16 字段 cursor 进入 v3 服务；改由真实 V3 语义/图谱/假设/审核与当前 4 字段游标生成封存前缀，线程闩锁验证首组早发、背压、恢复不重写组和失败时释放线程。Campaign 旧 v1 全量生产后回测断言迁移到当前 V3 家族分组、证明未提交拒绝和未知 POST 只恢复原回执；独立保留旧版本拒绝。恢复和 Workbench 当前任务夹具补显式契约版本，不修改历史任务。有限预算测试按单家族分组的实际契约核对 8 个不同表达式、8 次提交、8 个 READ_BACK 意图及预算 8，不将请求数等同表达式配额。该保守分组会增加请求数量，尚未做性能基线，后续按实际成本评估。原独立整改文档完整归入本节，消除第二设计文件；原 Git 历史保留。未取得本次修复运行证据，不关闭 M6。
+
+
+### 2026-12-12/13 本地与跨平台全量离线验收
+
+- 验证源码：`f5f66f3cddf18a5df7d795f1d0b9e1217b47c5d8`。用户确认 macOS `python3 -u -m unittest discover -s tests` 通过；用户未提供本次具体计数及耗时，因此本地不推定为 CI 的统计。此前 V2 用户确认通过；前述待复验条目属于历史记录，以本次结论为准。
+- GitHub Actions [48992811386](https://github.com/Justices/alpha_explore_agent/actions/runs/48992811386) 已完成，5/5 jobs success。直接核对日志：Ubuntu Python 3.11 1700 tests / 88.670s / OK (skipped=1)；Windows Python 3.11 1700 / 400.977s / OK (skipped=3)；macOS Python 3.11 1700 / 98.606s / OK (skipped=1)；macOS Python 3.13 1700 / 123.820s / OK (skipped=1)；AGY SDK contract success。无失败或错误；跳过项不计作通过。
+- 隔离准入工作流 [48992811407](https://github.com/Justices/alpha_explore_agent/actions/runs/48992811407) 本次核对：authority-contract-offline (ubuntu-latest, 3.11)=success；authority-contract-offline (windows-latest, 3.11)=success；authority-contract-offline (macos-latest, 3.13)=success。未完成 job 不作通过认定。
+- V1–V4 已有当前源码全量离线回归通过的证据（其中 V3 为现有测试覆盖范围内的恢复验证），此前 11 项回归异常已清除。M1–M6 不因全量回归通过而自动完成：仍缺同 fixture 的性能基线比较、资格 I/O 独立调度及对应故障/时序专项验收、完整指标覆盖核对；V5 真实运行未获本轮授权，真实 Alpha 质量和吞吐尚未验证。未执行真实模型、BRAIN Simulation、Alpha 提交或合并 main。本次仅补验收文档，不修改运行源码。

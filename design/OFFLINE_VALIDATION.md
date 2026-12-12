@@ -382,3 +382,11 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 ## V3/V4 macOS 全量验证及集中修复（待复验）
 
 用户提供 a4f8a5e 实测：1699 tests in 138.032s，FAILED (failures=7, errors=4, skipped=1)，其余 1687 未报告失败或错误。V2 用户确认通过，未提供具体统计。11 项失败的源码审计及修复：6 项连续队列测试迁移 V3 和实际 4 字段 cursor；1 项 Campaign 旧版执行假设迁移 V3，保留 pre-POST rejection、unknown receipt、reservation、原组字节和明确恢复；2 项当前任务 recovery/workbench fixtures 补契约版本；1 项有限预算测试改为校验实际单 family POST、不同表达式、READ_BACK、预算和无未知；1 项 canonical docs 检查通过归并原整改文档处理（不变更文档校验断言）。合计 11 项：连续队列 6（3 errors、3 failures），Campaign 1、恢复/Workbench 2、预算 1、文档 1。未执行本次本地测试或真实模型/BRAIN 操作；等待专项与全量复验，不宣称运行通过。原独立整改文档已归并到 CURRENT_DESIGN.md 第 10 节。
+
+
+### 2026-12-12/13 本地与跨平台全量离线验收
+
+- 验证源码：`f5f66f3cddf18a5df7d795f1d0b9e1217b47c5d8`。用户确认 macOS `python3 -u -m unittest discover -s tests` 通过；用户未提供本次具体计数及耗时，因此本地不推定为 CI 的统计。此前 V2 用户确认通过；前述待复验条目属于历史记录，以本次结论为准。
+- GitHub Actions [48992811386](https://github.com/Justices/alpha_explore_agent/actions/runs/48992811386) 已完成，5/5 jobs success。直接核对日志：Ubuntu Python 3.11 1700 tests / 88.670s / OK (skipped=1)；Windows Python 3.11 1700 / 400.977s / OK (skipped=3)；macOS Python 3.11 1700 / 98.606s / OK (skipped=1)；macOS Python 3.13 1700 / 123.820s / OK (skipped=1)；AGY SDK contract success。无失败或错误；跳过项不计作通过。
+- 隔离准入工作流 [48992811407](https://github.com/Justices/alpha_explore_agent/actions/runs/48992811407) 本次核对：authority-contract-offline (ubuntu-latest, 3.11)=success；authority-contract-offline (windows-latest, 3.11)=success；authority-contract-offline (macos-latest, 3.13)=success。未完成 job 不作通过认定。
+- V1–V4 已有当前源码全量离线回归通过的证据（其中 V3 为现有测试覆盖范围内的恢复验证），此前 11 项回归异常已清除。M1–M6 不因全量回归通过而自动完成：仍缺同 fixture 的性能基线比较、资格 I/O 独立调度及对应故障/时序专项验收、完整指标覆盖核对；V5 真实运行未获本轮授权，真实 Alpha 质量和吞吐尚未验证。未执行真实模型、BRAIN Simulation、Alpha 提交或合并 main。本次仅补验收文档，不修改运行源码。
