@@ -142,6 +142,18 @@ TASK_INSTRUCTIONS = {
         "Do not infer units, forecast horizon or timing from identifiers alone. "
         "Return a list of specific uncertainties. No expressions or return forecasts."
     ),
+    "build_field_relationship_graph": (
+        "Build a sparse economic relationship graph from the supplied frozen semantic profile "
+        "of the fixed field pool, not from identifier similarity or performance speculation. "
+        "Return {edges:[{from_field,to_field,relationship_type,economic_relation,unit_alignment,"
+        "time_alignment,source_excerpts,uncertainties}],unresolved:[reason]}. Use at most max_edges "
+        "and only supplied relationship_types and alignment_values. Distinct endpoints must be "
+        "actual field IDs. source_excerpts maps the two exact IDs to their exact description_excerpt "
+        "from the profile. Explain the economic relation and both alignments; unknown is allowed "
+        "with a specific uncertainty. Never claim measured correlation or proven comparability. "
+        "Do not create edges just to connect fields. List coverage limitations and material "
+        "unresolved relations even when edges is empty. Do not construct expressions."
+    ),
     "plan_dataset_structures": (
         "Analyze the ENTIRE supplied fixed Dataset field pool before proposing expressions. "
         "When signal_research_version is 3, use the following signal-first contract INSTEAD OF "
@@ -156,6 +168,10 @@ TASK_INSTRUCTIONS = {
         "one or more distinct fields per hypothesis; additionally each row MUST contain design "
         "(standalone or comparison), expected_sign (positive, negative or conditional), "
         "prediction_horizon and evidence_basis (specific supplied field/operator evidence). "
+        "If a relationship_graph is supplied, every hypothesis must return graph_edge_ids: "
+        "cite a connected set of actual graph edges covering all used fields, or [] for a "
+        "single-field hypothesis. Include field_usage for every used field. Do not echo or modify "
+        "the frozen semantic_profile or graph. "
         "A standalone hypothesis needs one justified signal; comparison needs baseline, mechanism "
         "and structural control. Keep a unique anchor per family; do not enumerate windows or "
         "duplicate mechanisms. An empty relationships list with meaningful unresolved reasons is valid. "

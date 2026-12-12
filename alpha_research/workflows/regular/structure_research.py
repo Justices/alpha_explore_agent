@@ -12,6 +12,9 @@ from alpha_research.workflows.regular.errors import ResearchError, BatchRecovery
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.signal_research import prepare_signal_variants, validate_signal_progress
 from alpha_research.workflows.regular.semantic_analysis import prepare_semantics, load_semantics, PROFILE_CONTRACT
+from alpha_research.workflows.regular.relationship_graph import (
+    prepare_graph, load_graph, compact_profile, validate_hypothesis_graph,
+)
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_CONTRACT, validate_semantic_profile,
 )
@@ -65,7 +68,7 @@ def load_plan(context, reference):
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version)
-        if record.get("schema_version") == 3:
+        if record.get("schema_version") in (3, 4):
             if (context.field_research_version != 3
                     or record.get("semantic_contract") != PROFILE_CONTRACT):
                 raise ResearchError("Dataset semantic source binding changed")
@@ -74,6 +77,14 @@ def load_plan(context, reference):
                 raise ResearchError("frozen plan differs from prior semantic analysis")
             validate_semantic_profile(plan, context.dataset_selection.get("description"),
                                       context.fields, full_pool=True)
+            if record["schema_version"] == 4:
+                graph_sha = record.get("relationship_graph_sha256")
+                if not isinstance(graph_sha, str) or len(graph_sha) != 64:
+                    raise ResearchError("frozen relationship graph reference is missing")
+                graph, _ = load_graph(context, profile, record["semantic_profile_sha256"], graph_sha)
+                if plan.get("relationship_graph") != graph:
+                    raise ResearchError("frozen plan differs from its field relationship graph")
+                validate_hypothesis_graph(plan, graph)
         elif record.get("schema_version") == 2:
             description = context.dataset_selection.get("description")
             if (context.field_research_version != 3
@@ -101,9 +112,10 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         return load_plan(context, reference), reference
     semantic_mode = context.field_research_version == 3
     description = context.dataset_selection.get("description")
-    profile, profile_sha = (None, None)
+    profile, profile_sha, graph, graph_sha = (None, None, None, None)
     if semantic_mode:
         profile, profile_sha = prepare_semantics(context, decisions, identity, stopped=stopped)
+        graph, graph_sha = prepare_graph(context, decisions, identity, profile, profile_sha, stopped=stopped)
     if stopped():
         raise ResearchError("stopped before hypothesis planning")
     decision = decisions.decide("plan_dataset_structures", {
@@ -114,24 +126,30 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         "prior_campaign_findings": context.prior_research,
         **({"signal_research_version": 3,
              "semantic_contract": PROFILE_CONTRACT,
-             "semantic_profile": profile,
+             "semantic_profile": compact_profile(profile),
+             "relationship_graph": graph,
              "semantic_requirements": (
-                 "Use the already validated semantic_profile as the source of semantic reasoning. "
-                 "Do not regenerate it. Every relationship must include field_usage for exactly its field_ids; "
-                 "declare uncertain mechanisms unresolved. Never equate metadata with a directional signal."
+                 "Use the already validated semantic_profile and relationship_graph as source evidence. "
+                 "Do not regenerate either. Every hypothesis must include field_usage for exactly its field_ids "
+                 "and graph_edge_ids: a connected subgraph of cited edge IDs for every multi-field mechanism, "
+                 "or [] for a standalone single-field hypothesis. Do not cite incompatible relationships. "
+                 "Unknown attributes remain unknown. State unresolved mechanisms and coverage limits; "
+                 "never equate metadata with a directional signal."
              )} if semantic_mode else {}),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version)
     if semantic_mode:
-        if "semantic_profile" in plan:
-            raise ResearchError("hypothesis planner must not replace prior semantic analysis")
-        plan = {**plan, "semantic_profile": profile}
+        if "semantic_profile" in plan or "relationship_graph" in plan:
+            raise ResearchError("hypothesis planner must not replace prior semantic or graph analysis")
+        plan = {**plan, "semantic_profile": profile, "relationship_graph": graph}
         validate_semantic_profile(plan, description, context.fields, full_pool=True)
+        validate_hypothesis_graph(plan, graph)
     atomic_write_json(path, {
-        "schema_version": 3 if semantic_mode else 1, "dataset_id": context.dataset_id,
+        "schema_version": 4 if semantic_mode else 1, "dataset_id": context.dataset_id,
         **({"semantic_contract": PROFILE_CONTRACT,
-             "semantic_profile_sha256": profile_sha} if semantic_mode else {}),
+             "semantic_profile_sha256": profile_sha,
+             "relationship_graph_sha256": graph_sha} if semantic_mode else {}),
         "research_id": context.research_id, "scope": context.scope,
         "fields": context.fields, "operator_catalog": context.operator_catalog,
         "model_call_id": decision.call_id, "model_session_id": decision.identity.session_id,

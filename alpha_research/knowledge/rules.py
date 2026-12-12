@@ -33,7 +33,7 @@ class RuleCatalog:
 
     def inject_rules(self, task: str):
         if task in {"construct_field_expressions", "plan_dataset_structures",
-                    "analyze_dataset_semantics", "analyze_field_semantics"}:
+                    "analyze_dataset_semantics", "analyze_field_semantics", "build_field_relationship_graph"}:
             task = "construct_batch"
         selectors = RULE_MAP.get(task)
         if selectors is None:
