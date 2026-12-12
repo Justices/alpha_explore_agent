@@ -237,3 +237,7 @@ Windows 验证：同一启动终端执行 `where claude`、`claude --version`、
 ### 2026-12-12 Claude 第三方认证环境修复
 
 用户本地 Mac 日志显示 DEU/1/TOP500 Regular 的首个 select_scope 调用和独立 models smoke 均在 claude_cli exit_code=1 / AUTHENTICATION_REQUIRED_OR_FAILED 停止。用户确认使用 ANTHROPIC_BASE_URL + API Key 接入其他模型服务。源码核对：Workbench → Python 研究子进程原已继承 Shell 环境，Python → CLI Provider 原白名单缺失该配置，且禁用用户 settings 来源。修正第二层环境策略，按 Provider 显式放行 Claude 专属 endpoint、API Key/Auth Token、OAuth Token 以及常用模型选择变量；Codex 不获得上述变量，BRAIN/其他 Provider 凭证仍排除。自定义 endpoint 缺 API Key/Auth Token 时在本地阻断；doctor 仅输出固定配置类别与存在性，不输出地址、密钥，不证明认证通过。保持禁用工具、MCP、用户 settings、会话持久化，不读取或导入 Claude 用户配置文件，不新增自动认证回退。认证值必须由启动 Workbench 的 Shell 导出。补充离线 Provider 和 doctor 回归，真实第三方调用与本机验收仍待执行。
+
+### Claude CC Switch 配置复用
+
+用户确认 CC Switch 已维护 Claude Code 供应商，不应要求重复 export。继承上述认证修复，新增默认用户 ~/.claude/settings.json 的最小只读投影；每次调用读取当前文件，允许的认证/模型字段以整组路由为单位覆盖旧 Shell 配置，避免地址与不同供应商密钥混用；没有文件路由仍支持 Shell 模式。配置文件损坏或已选自定义端点缺密钥时阻断，不静默回退；不输出地址/凭证，不执行 apiKeyHelper、不载入 Hooks、MCP、插件或完整用户配置。doctor 使用同一解析策略。新增临时 HOME 离线用例覆盖两次切换、过期 Shell 凭证隔离、配置损坏、缺认证和 doctor；不修改 CC Switch 配置、不调用真实模型。此节替代上节要求手动导出认证值的操作约定。默认用户配置路径之外的自定义目录与动态认证 helper 不在本次范围内。CI 与用户本机 smoke 尚待核验。

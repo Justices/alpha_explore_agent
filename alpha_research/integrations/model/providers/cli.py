@@ -184,7 +184,11 @@ class LocalCliModelTool:
         model = self.config.get("model")
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise CliModelError("local model name must be nonempty")
-        env = resolve_cli_environment(provider, self.environ)
+        try:
+            env = resolve_cli_environment(provider, self.environ)
+        except CliModelError:
+            logger.error("CLI runtime unavailable provider=%s reason=CLAUDE_USER_SETTINGS_UNREADABLE", provider)
+            raise
         if provider == "claude_cli":
             route = claude_endpoint_configuration(env)
             if route == "CUSTOM_ENDPOINT_MISSING_AUTH":

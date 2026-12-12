@@ -2,6 +2,8 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from alpha_research.integrations.model.providers.cli import LocalCliModelTool, _cli_failure_kind
@@ -58,6 +60,51 @@ class CliProviderDiagnosticTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
         self.assertEqual(run.call_args.kwargs["input"], "fixture")
         self.assertEqual(run.call_args.args[0][-2:], ["--tools", ""])
+
+    def test_cc_switch_settings_reloaded_and_isolated_per_call(self):
+        with TemporaryDirectory() as directory:
+            settings = Path(directory) / ".claude" / "settings.json"
+            settings.parent.mkdir()
+            parent = {"HOME": directory, "USERPROFILE": directory,
+                      "PATH": "fixture", "ANTHROPIC_BASE_URL": "https://stale.invalid",
+                      "ANTHROPIC_API_KEY": "stale-key", "BRAIN_PASSWORD": "private"}
+            tool = LocalCliModelTool({"provider": "claude_cli"}, parent)
+            result = subprocess.CompletedProcess([], 0, json.dumps({
+                "type": "result", "subtype": "success", "result": '{"ok":true}'
+            }), "")
+            with patch("alpha_research.integrations.model.providers.cli.resolve_cli_executable",
+                       return_value="claude"), patch("subprocess.run", return_value=result) as run:
+                for index in (1, 2):
+                    settings.write_text(json.dumps({
+                        "env": {"ANTHROPIC_BASE_URL": f"https://route-{index}.invalid",
+                                "ANTHROPIC_AUTH_TOKEN": f"token-{index}",
+                                "BRAIN_PASSWORD": "private", "NODE_OPTIONS": "untrusted"},
+                        "model": f"model-{index}",
+                        "apiKeyHelper": "must-not-execute", "hooks": {"fixture": "must-not-execute"},
+                    }), encoding="utf-8")
+                    tool.invoke("fixture")
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual(env["ANTHROPIC_BASE_URL"], f"https://route-{index}.invalid")
+                    self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], f"token-{index}")
+                    self.assertEqual(env["ANTHROPIC_MODEL"], f"model-{index}")
+                    self.assertNotIn("ANTHROPIC_API_KEY", env)
+                    self.assertNotIn("BRAIN_PASSWORD", env)
+                    self.assertNotIn("NODE_OPTIONS", env)
+                    args = run.call_args.args[0]
+                    self.assertEqual(args[args.index("--setting-sources") + 1], "")
+                    self.assertEqual(args[args.index("--tools") + 1], "")
+                    self.assertNotIn("must-not-execute", str(args))
+                settings.write_text('{"env":{"ANTHROPIC_BASE_URL":"https://missing.invalid"}}',
+                                    encoding="utf-8")
+                with self.assertRaisesRegex(CliModelError, "requires ANTHROPIC_API_KEY"):
+                    tool.invoke("fixture")
+                self.assertEqual(run.call_count, 2)
+                settings.write_text("{malformed-secret-fixture", encoding="utf-8")
+                with self.assertRaisesRegex(CliModelError, "^CLAUDE_USER_SETTINGS_UNREADABLE$"):
+                    tool.invoke("fixture")
+                self.assertEqual(run.call_count, 2)
+                self.assertNotIn("ANTHROPIC_AUTH_TOKEN",
+                                 resolve_cli_environment("codex_cli", parent))
 
     def test_custom_endpoint_missing_auth_is_blocked_before_execution(self):
         tool = LocalCliModelTool({"provider": "claude_cli"}, {

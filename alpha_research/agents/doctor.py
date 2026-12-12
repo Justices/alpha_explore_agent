@@ -59,10 +59,15 @@ def check_registered_roles(model_config, *, environ=None,
             reason = ("CLI available locally; authentication and behavior unverified"
                       if ready else "CLI executable not found")
             if ready and provider == "claude_cli":
-                route = claude_endpoint_configuration(resolve_cli_environment(provider, environment))
-                ready = route != "CUSTOM_ENDPOINT_MISSING_AUTH"
-                reason = (route + "; remote authentication and behavior unverified" if ready
-                          else route + "; set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
+                try:
+                    route = claude_endpoint_configuration(resolve_cli_environment(provider, environment))
+                except CliModelError:
+                    ready = False
+                    reason = "CLAUDE_USER_SETTINGS_UNREADABLE"
+                else:
+                    ready = route != "CUSTOM_ENDPOINT_MISSING_AUTH"
+                    reason = (route + "; remote authentication and behavior unverified" if ready
+                              else route + "; check Claude user settings or ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN")
         elif provider == "antigravity_sdk":
             env_name = spec["api_key_env"]
             has_key = bool(environment.get(env_name))
