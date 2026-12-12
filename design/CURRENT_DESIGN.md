@@ -310,3 +310,7 @@ V3 construction 和 repair 按当前目标假设投影相关字段、向量字�
 #### Native 经济审核反馈闭环
 
 普通 Super / Optimization 共用有界 construct-review-revise-review 编排。仅完整、身份匹配的独立 REVISE 触发一次构造修订，完整回馈原提案与 reviewer 回执，使用原构造任务和已有 ModelCallLedger 计费。重新执行原语法、作用域、source、PPA 等校验；修订不可改变原 settings。REJECT、无效审核、未知调用结果、预算异常及 stop 不触发进一步修订。受控 preparation handoff 保留单调用权限。此次不改变原任务的 prompt 指纹；修订指令仅位于新请求 context。新 CI 待验证。
+
+#### Research Memory 检索兼容性
+
+历史实验仍按原始完整 source_sha256、计划及结果指纹重建；检索新批次时按相同 Dataset 描述、完整 scope、research_type 和实验所用字段的稳定描述/类型/单位/时序元数据匹配，忽略已知动态筛选统计（coverage/dateCoverage/userCount/alphaCount/valueScore）。新请求标记 exact_snapshot 或 compatible_field_definitions，保留历史来源摘要和数据版本/分布未证实相同的限制。不同字段池只复用其确实包含的实验字段，不把历史结论视为新实验测量。既有冻结快照不重写。跨独立 workspace 的发布与授权仍需单独接入账户归属及可撤销的证据引用，不直接遍历私有研究记录。

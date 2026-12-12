@@ -152,8 +152,33 @@ def record_memory(context, field_plan, structure, completed):
             "experiment_count": len(record["experiments"])}
 
 
+_DYNAMIC_FIELD_KEYS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
+
+
+def _compatible_field_definitions(current, prior, field_ids):
+    """Compare only stable, captured source definitions for the experiment's fields.
+
+    A changed sample pool or refreshed screening statistics must not erase
+    a historical observation. Missing or changed semantic metadata is not
+    silently treated as equivalent. This is advisory compatibility, not proof
+    that distributions or the data vintage are unchanged.
+    """
+    if (current["dataset_id"] != prior["dataset_id"]
+            or current["scope"] != prior["scope"]
+            or current["dataset_description"] != prior["dataset_description"]):
+        return False
+    def definitions(source):
+        return {row["id"]: {key: value for key, value in row.items() if key not in _DYNAMIC_FIELD_KEYS}
+                for row in source["fields"]}
+    left, right = definitions(current), definitions(prior)
+    return bool(field_ids) and all(
+        field in left and field in right and left[field] == right[field]
+        for field in field_ids)
+
+
 def _history(context, source_sha):
     # Read existing run-owned evidence; no new global knowledge store/index.
+    current_inputs = semantic_inputs(context)
     from alpha_research.workflows.regular.structure_research import inspect_structure_plan
     candidates = sorted(context.batch_dir.parent.iterdir(), key=lambda path: path.name, reverse=True)
     rows, visited, seen_experiments = [], 0, set()
@@ -166,14 +191,18 @@ def _history(context, source_sha):
         visited += 1
         if visited > HISTORY_SCAN_LIMIT:
             break
-        stored = read_json(path)
-        if not isinstance(stored, dict) or stored.get("source_sha256") != source_sha:
-            continue
         try:
+            stored = read_json(path)
+            if not isinstance(stored, dict) or stored.get("contract") != MEMORY_CONTRACT:
+                continue
             prior_batch = BatchRepository(directory).get()
             prior = prior_batch.context
-            if (prior.scope != context.scope or prior.research_type != context.research_type
-                    or fingerprint_json(semantic_inputs(prior)) != source_sha):
+            prior_inputs = semantic_inputs(prior)
+            prior_sha = fingerprint_json(prior_inputs)
+            if (prior.scope != context.scope or prior.dataset_id != context.dataset_id
+                    or prior.research_type != context.research_type
+                    or stored.get("source_sha256") != prior_sha
+                    or stored.get("research_id") != prior.research_id):
                 continue
             plan_path = directory / "field_research_plan.json"
             result_path = directory / "results.json"
@@ -192,14 +221,19 @@ def _history(context, source_sha):
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
             continue
         for row in record["experiments"]:
-            if not row["observations"] or row["experiment_id"] in seen_experiments:
+            if (not row["observations"] or row["experiment_id"] in seen_experiments
+                    or not _compatible_field_definitions(current_inputs, prior_inputs, row["field_ids"])):
                 continue
             seen_experiments.add(row["experiment_id"])
             rows.append({key: row[key] for key in (
                 "mechanism_key", "hypothesis_id", "experiment_id", "field_ids", "mechanism",
                 "prediction_horizon", "expected_sign", "evaluation_rule", "status", "reason",
                 "measurements", "conclusion_scope", "general_effectiveness_proven", "out_of_sample"
-            )} | {"evidence_ref": str(path), "observations": [
+            )} | {"evidence_ref": str(path),
+                "historical_source_sha256": prior_sha,
+                "source_match": "exact_snapshot" if source_sha == prior_sha else "compatible_field_definitions",
+                "source_match_limitations": ["data_vintage_and_distribution_not_proven_equal"],
+                "observations": [
                 {key: observation[key] for key in (
                     "expression", "alpha_id", "stage", "metrics", "gate_status", "gate_failures",
                     "attribution_status", "source_ref", "receipt_sha256")}

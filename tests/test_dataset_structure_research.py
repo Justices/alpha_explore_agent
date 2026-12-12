@@ -412,6 +412,22 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         repeated = build_memory(following, field_plan, structure, [])
         self.assertTrue({row["experiment_id"] for row in repeated["experiments"]}.isdisjoint(
             {row["experiment_id"] for row in memory["experiments"]}))
+        # Mutable admission statistics and a different sampled field pool
+        # must not erase a valid prior experiment with identical definitions.
+        changed_fields = [{**row, "alphaCount": 999, "coverage": 0.99} for row in context.fields]
+        refreshed = replace(context, batch_dir=parent.parent / "refreshed-pool",
+                            fields_json=json.dumps(changed_fields))
+        refreshed_history, _ = prepare_history(refreshed)
+        self.assertEqual(len(refreshed_history), 2)
+        self.assertEqual({row["source_match"] for row in refreshed_history}, {"compatible_field_definitions"})
+        sampled = replace(context, batch_dir=parent.parent / "different-pool",
+                          fields_json=json.dumps([row for row in changed_fields if row["id"] == "signal_b"]))
+        sampled_history, _ = prepare_history(sampled)
+        self.assertEqual(len(sampled_history), 1)
+        self.assertEqual(sampled_history[0]["field_ids"], ["signal_b"])
+        changed_units = replace(context, batch_dir=parent.parent / "different-units",
+                                fields_json=json.dumps([{**row, "units": "different"} for row in context.fields]))
+        self.assertEqual(prepare_history(changed_units)[0], [])
         # Parent evidence tampering must not enter a newly captured history.
         (parent / "results.json").write_text("{}", encoding="utf-8")
         fresh = replace(context, batch_dir=parent.parent / "after-tamper")
