@@ -14,6 +14,7 @@ from alpha_research.expressions.structure import structure_fingerprint
 from alpha_research.expressions.validator import validate
 from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
 
 
 def skipped_field(field):
@@ -82,6 +83,11 @@ def prepare_signal_variants(proposed, field_id, plan, context, catalog, operator
             "expression": expression, "dataset_id": context.dataset_id,
             "field_ids": sorted(expected),
         }
+        semantic_evidence = select_semantic_evidence(plan, expected)
+        if semantic_evidence is not None:
+            evidence["semantic_evidence"] = semantic_evidence
+            evidence["field_usage"] = {field: hypothesis["field_usage"][field]
+                                       for field in sorted(expected)}
         item["research"]["relationship_evidence"] = evidence
         verdict = validate(expression, context.dataset_id, catalog, operators,
                            operator_definitions=context.operator_catalog,

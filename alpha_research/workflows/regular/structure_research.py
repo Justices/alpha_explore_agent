@@ -11,6 +11,10 @@ from alpha_research.workflows.regular.contracts import has_complete_runner_resea
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.signal_research import prepare_signal_variants, validate_signal_progress
+from alpha_research.workflows.regular.semantic_evidence import (
+    SEMANTIC_CONTRACT, SEMANTIC_INSTRUCTION, require_source_descriptions,
+    validate_semantic_profile,
+)
 
 
 def validate_plan(plan, fields, *, version=2):
@@ -59,8 +63,18 @@ def load_plan(context, reference):
             or record.get("operator_catalog") != context.operator_catalog):
         raise BatchRecoveryRequired("Dataset structure plan input evidence changed")
     try:
-        return validate_plan(record.get("plan"), {r["id"] for r in context.fields},
+        plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version)
+        if record.get("schema_version") == 2:
+            description = context.dataset_selection.get("description")
+            if (context.field_research_version != 3
+                    or record.get("semantic_contract") != SEMANTIC_CONTRACT
+                    or record.get("dataset_description") != description):
+                raise ResearchError("Dataset semantic source binding changed")
+            validate_semantic_profile(plan, description, context.fields)
+        elif record.get("schema_version") != 1 or "semantic_profile" in plan:
+            raise ResearchError("unknown or inconsistent Dataset structure plan schema")
+        return plan
     except ResearchError as exc:
         raise BatchRecoveryRequired("saved Dataset structure plan is invalid") from exc
 
@@ -76,18 +90,28 @@ def prepare_plan(context, decisions, identity, reference=None):
     if path.exists():
         reference = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         return load_plan(context, reference), reference
+    semantic_mode = context.field_research_version == 3
+    description = context.dataset_selection.get("description")
+    if semantic_mode:
+        require_source_descriptions(description, context.fields)
     decision = decisions.decide("plan_dataset_structures", {
         "objective": context.objective, "dataset_id": context.dataset_id,
         "dataset_description": context.dataset_selection.get("description"),
         "scope": context.scope, "fields": _field_summaries(context.fields),
         "operator_catalog": context.operator_catalog,
         "prior_campaign_findings": context.prior_research,
-        **({"signal_research_version": 3} if context.field_research_version == 3 else {}),
+        **({"signal_research_version": 3,
+             "semantic_contract": SEMANTIC_CONTRACT,
+             "semantic_requirements": SEMANTIC_INSTRUCTION} if semantic_mode else {}),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version)
+    if semantic_mode:
+        validate_semantic_profile(plan, description, context.fields)
     atomic_write_json(path, {
-        "schema_version": 1, "dataset_id": context.dataset_id,
+        "schema_version": 2 if semantic_mode else 1, "dataset_id": context.dataset_id,
+        **({"semantic_contract": SEMANTIC_CONTRACT,
+             "dataset_description": description} if semantic_mode else {}),
         "research_id": context.research_id, "scope": context.scope,
         "fields": context.fields, "operator_catalog": context.operator_catalog,
         "model_call_id": decision.call_id, "model_session_id": decision.identity.session_id,

@@ -265,3 +265,15 @@ Implementation commits introduce field_research_version=3, exact signal hypothes
 ### 2026-12-12 BRAIN JSON response diagnostics
 
 User reported PlatformError at transport.py:110 in task 0d201a8d7e194674a5a1bcdedeee681b. At 6ddb454 the exact line wraps a response.json() ValueError/TypeError, not the POST or HTTP status handling. Add fixed command and route categories, method, HTTP status, media category, byte count, retry-header presence, decode position and EMPTY_RESPONSE/HTML_RESPONSE/INVALID_JSON. Never log URL, response text, raw headers or credentials. Expected empty pending simulation polls use debug diagnostics; existing collector handling, retry policy, intent settlement and exception message are unchanged. Added mocked response regression tests; no live BRAIN call or confirmed cause of this incident.
+
+### Dataset semantic provenance (V3 structure plan schema 2)
+
+Added exact Dataset/field excerpt verification, selected-field semantic role
+and uncertainty records, hypothesis-specific field usage, and variant-bound
+source evidence. New plans require both source descriptions before model
+planning. Tests cover missing descriptions, forged/cross-field excerpts,
+missing/duplicate fields, incomplete usage, no-signal profiles, persisted
+source binding, old schema-1 recovery and expression evidence propagation.
+The previous HEAD fdef4d3 had failing CI runs 48954947936 and 48954947982;
+this change does not claim to resolve all preexisting failures. No live
+model or BRAIN operation was performed. New and full-suite validation pending.

@@ -265,3 +265,10 @@ treat a missing correlation as zero or a completed simulation as qualification.
 
 The current implementation, task allocation, cache, state and recovery
 contracts, and release boundaries are maintained in [Current Design](CURRENT_DESIGN.md).
+
+For newly captured signal plans, economic hypotheses must trace to the
+captured Dataset description and exact descriptions of every used field.
+Distinguish source text, inferred semantic roles and uncertainty, and explain
+each field's role in the predictive mechanism. Missing source descriptions
+remain unresolved, not evidence of no signal. Source binding is a prerequisite,
+not a substitute for empirical testing or qualification.

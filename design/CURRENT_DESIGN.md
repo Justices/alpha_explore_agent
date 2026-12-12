@@ -194,3 +194,22 @@ after validating the complete skipped-field coverage and absence of any
 simulation intent; the Campaign records an unsuccessful research attempt
 without claiming an Alpha or consuming a Simulation group, and may continue
 with other eligible scopes.
+
+### Grounded Dataset semantic evidence
+
+New V3 structure plans use record schema 2 and the dataset_semantics_v1
+contract. The same planning request returns a logically separate semantic
+profile and selected hypotheses; no additional model call is required.
+The request includes the full captured field pool and the Dataset description.
+The result records a verbatim Dataset description excerpt and one verbatim
+field excerpt for every distinct selected field, semantic roles, inferred
+interpretations, uncertainties and hypothesis-specific field usage. Exact
+excerpt membership and field identities are checked against captured inputs.
+Missing Dataset/field descriptions or unsupported source references fail
+closed as unresolved; absence of a hypothesis is not a fabricated signal.
+The profile is stored in the frozen structure plan and relevant evidence is
+copied into construction requests and expression preregistration. Recovery
+checks source binding and profile validity; previously frozen schema-1 plans
+are not changed. Profile coverage is the selected hypothesis fields, not a
+claim of exhaustive analysis of every Dataset field. Exact source binding
+does not establish the correctness of economic inference or predictive power.
