@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from alpha_research.expressions.relationships import RELATIONSHIP_TEXT, SIGNAL_TEXT
+from alpha_research.qualification.ppa import PPA_MAX_FIELDS, PPA_MAX_OPERATORS
 from alpha_research.expressions.structure import structure_fingerprint
 from alpha_research.expressions.validator import validate
 from alpha_research.state.store import atomic_write_json, read_json
@@ -25,7 +26,7 @@ from alpha_research.workflows.regular.semantic_evidence import (
 )
 
 
-def validate_plan(plan, fields, *, version=2):
+def validate_plan(plan, fields, *, version=2, ppa=False):
     if not isinstance(plan, dict) or not isinstance(plan.get("relationships"), list):
         raise ResearchError("Dataset structure plan requires relationships")
     unresolved = plan.get("unresolved")
@@ -52,6 +53,8 @@ def validate_plan(plan, fields, *, version=2):
                 or any(not isinstance(row.get(k), str) or not row[k].strip()
                        for k in SIGNAL_TEXT)):
             raise ResearchError("signal hypothesis needs design, expected sign, horizon and evidence basis")
+        if ppa and len(names) > PPA_MAX_FIELDS:
+            raise ResearchError("PPA hypothesis exceeds the field limit")
         ids.add(name)
         anchors.add(anchor)
     return plan
@@ -72,7 +75,8 @@ def load_plan(context, reference):
         raise BatchRecoveryRequired("Dataset structure plan input evidence changed")
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
-                             version=context.field_research_version)
+                             version=context.field_research_version,
+                             ppa=context.research_type == "PPA")
         if record.get("schema_version") in (3, 4, 5, 6):
             if (context.field_research_version != 3
                     or record.get("semantic_contract") != PROFILE_CONTRACT):
@@ -144,6 +148,9 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         "scope": context.scope, "fields": _field_summaries(context.fields),
         "operator_catalog": context.operator_catalog,
         "prior_campaign_findings": context.prior_research,
+        "research_type": context.research_type,
+        **({"ppa_expression_limits": {"operators": PPA_MAX_OPERATORS, "fields": PPA_MAX_FIELDS}}
+           if context.research_type == "PPA" else {}),
         **({"signal_research_version": 3,
              "semantic_contract": PROFILE_CONTRACT,
              "semantic_profile": compact_profile(profile),
@@ -159,7 +166,8 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
              )} if semantic_mode else {}),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
-                         version=context.field_research_version)
+                         version=context.field_research_version,
+                         ppa=context.research_type == "PPA")
     if semantic_mode:
         if any(key in plan for key in ("semantic_profile", "relationship_graph", "signal_review_contract",
                                        "mechanism_memory_contract")):

@@ -359,7 +359,7 @@ class SimulationDispatcher:
         prereg = {
             "objective": ctx.objective,
             "dataset_id": ctx.dataset_id,
-            "research_type": "REGULAR",
+            "research_type": ctx.research_type,
             "dataset_selection": ctx.dataset_selection,
             "scope": ctx.scope,
             "probe_plan": {"probes": []},

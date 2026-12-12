@@ -65,6 +65,22 @@ class SignalHypothesisContractTests(unittest.TestCase):
             prepare_variants([variant("rank(a)")], "a", plan, self.context,
                              self.catalog, self.operators, set())
 
+    def test_ppa_hypotheses_and_variants_keep_profile_limits(self):
+        self.context.research_type = "PPA"
+        plan = {"relationships": [hypothesis(fields=("a", "b", "c", "d"))], "unresolved": []}
+        with self.assertRaises(ResearchError):
+            validate_plan(plan, {"a", "b", "c", "d"}, version=3, ppa=True)
+        single = {"relationships": [hypothesis()], "unresolved": []}
+        for count in (8, 9):
+            expression = "rank(" * count + "a" + ")" * count
+            if count == 8:
+                self.assertEqual(len(prepare_variants([variant(expression)], "a", single,
+                    self.context, self.catalog, self.operators, set())), 1)
+            else:
+                with self.assertRaises(ResearchError):
+                    prepare_variants([variant(expression)], "a", single,
+                                     self.context, self.catalog, self.operators, set())
+
     def test_direction_and_horizon_are_required_and_skips_are_verified(self):
         plan = {"relationships": [hypothesis()], "unresolved": []}
         with self.assertRaises(ResearchError):

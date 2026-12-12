@@ -419,5 +419,34 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         self.assertEqual({row.get("units") for row in self.model.contexts["plan_dataset_structures"]["fields"]}, {"score"})
 
 
+class PpaSignalResearchEndToEndTests(unittest.TestCase):
+    def test_explicit_ppa_field_path_retains_qualification_profile(self):
+        from alpha_research.application.regular_composition import build_regular_batch_runner
+        from alpha_research.config import default_config
+        from alpha_research.orchestration.execution.regular_rehearsal import (
+            RegularRehearsalGateway, RegularRehearsalModel,
+        )
+        from alpha_research.state.records import offline_mock_record_scope
+        from alpha_research.workflows.regular.batch_context import BatchSpec
+        with tempfile.TemporaryDirectory() as root:
+            gateway = RegularRehearsalGateway(root, region="USA", dataset_ids=["synthetic"],
+                                               category="OTHER")
+            model = RegularRehearsalModel()
+            config = default_config()
+            config["scope"].update(region="USA", delay=1)
+            with offline_mock_record_scope():
+                agent = build_regular_batch_runner(gateway, model, config, Path(root) / "runs")
+                result = agent.execute(BatchSpec("Synthetic PPA exploration", dataset_id="synthetic",
+                                                ppa_profile=True, field_research=True))
+            self.assertEqual(len(result["alpha_ids"]), 1)
+            self.assertIn("review_signal_expressions", model.calls)
+            child = Path(result["child_batches"][0]["batch_dir"])
+            prereg = read_json(child / "prereg.json")
+            self.assertEqual(prereg["research_type"], "PPA")
+            from alpha_research.qualification.ppa import ppa_gate_kwargs
+            self.assertTrue(ppa_gate_kwargs(prereg, prereg["variants"][0]["expression"])["ppa"])
+            self.assertEqual(gateway.calls.count("simulate_batch"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

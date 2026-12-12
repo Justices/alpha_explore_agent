@@ -179,7 +179,7 @@ class RegularBatchRunner:
         if resume_batch_dir is not None:
             field_research = cached_context.field_research
         field_research = (
-            field_research and research_type == "REGULAR" and remedy_reference is None
+            field_research and research_type in {"REGULAR", "PPA"} and remedy_reference is None
         )
         if remedy_reference is not None:
             if dataset_id is not None and dataset_id != remedy_reference["dataset_id"]:

@@ -278,3 +278,7 @@ does not establish the correctness of economic inference or predictive power.
 #### 收口模块 2：机制记忆真实观测与复用验证
 
 原始 Simulation receipt 可只在行级记录表达式、details 仅携带摘要指标；机制记忆同时核验原始 receipt 表达式及独立完整 Alpha 读回，不因摘要缺少 regular 字段而丢失全部观测。原始与后续读回冲突仍拒绝。新增 gate_failures，实验身份加入批次名防止同 Campaign 重复实验碰撞。历史检索验证父计划及结果摘要，拒绝跨研究类型、源、作用域，排除无有效观测与重复实验。端到端 fixture 强制核验四条实际合成回测观测、两条跨批历史记录、篡改拒绝与快照复用。尚待 CI。跨独立隔离 workspace 的知识共享不在此提交内，须遵守 WorkspaceRegistry 的读取权限，不直接遍历其他任务私有目录。
+
+#### 收口模块 3：PPA 复用信号研究
+
+新非受控 Campaign 的 PPA 与 Regular 共用 field_research 流程；显式 PPA field_research BatchSpec 同样接入。受控执行既有授权契约和已冻结旧 Campaign 不变。PPA 假设规划携带 8 算子/3 字段限制，计划先拒绝超字段关系，构造及恢复由现有 PPA Validator 继续执行硬限制；子批 prereg 使用捕获的 research_type 而非硬编码 REGULAR，资格仍使用 PPA gate。新增边界与合成端到端测试，尚待 CI；Super/Optimization 保留各自原生语义，未套用单 Dataset 图谱。

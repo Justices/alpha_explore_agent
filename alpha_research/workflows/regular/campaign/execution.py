@@ -14,7 +14,6 @@ from alpha_research.workflows.regular.campaign_report import (
     write_campaign_summary,
 )
 from alpha_research.workflows.iteration import IterationLedger
-from alpha_research.qualification.ppa import ppa_requested
 from alpha_research.state.store import (
     atomic_write_json,
 )
@@ -322,11 +321,9 @@ class CampaignExecution:
             plan["execution_order"] = items
             if max_batches is not None:
                 plan["batches_per_dataset"] = max_batches
-            plan["field_research"] = (
-                not execution_context.controlled
-                and not ppa_profile
-                and not ppa_requested(objective)
-            )
+            # PPA is a Regular research profile, not a separate signal generator.
+            # Preserve the controlled execution authority and already saved plans.
+            plan["field_research"] = not execution_context.controlled
             evidence_path = path.with_name(f"{campaign_id}_scope_plan.json")
             atomic_write_json(evidence_path, plan)
             for dataset in plan["datasets"]:
