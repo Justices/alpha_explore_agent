@@ -3,6 +3,8 @@
 import json
 import os
 
+from alpha_research.progress import pipeline_stage
+
 
 def recent_progress(path):
     try:
@@ -27,3 +29,14 @@ def recent_progress(path):
         ):
             events.append(event)
     return events
+
+
+def latest_pipeline_stages(events):
+    """Latest observed stage records in the bounded launch-log window."""
+    stages = {}
+    for event in events:
+        stage = pipeline_stage(phase=event.get("phase"), metrics=event.get("metrics"),
+                               workflow=event.get("workflow"))
+        if "phase" in stage:
+            stages[stage["phase"]] = {"time": event["time"], **stage}
+    return stages

@@ -19,6 +19,7 @@ logger = get_logger(__name__)
 PROFILE_CONTRACT = "dataset_semantics_v2"
 PACKET_SIZE = 8
 STABLE_REQUEST_POLICY = "stable_definitions_v1"
+PACKET_CACHE_CONTRACT = "semantic_exact_packet_v1"
 _DYNAMIC_STATISTICS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
 DATASET_ATTRIBUTES = (
     "data_source", "economic_activity", "generation_mechanism", "information_channel",
@@ -157,6 +158,21 @@ def validate_record(record, inputs, *, complete=False):
                         not _text(call["repair_of_call_id"])
                         or call["repair_of_call_id"] == call["call_id"]))):
                 raise ResearchError("semantic checkpoint call lineage is invalid")
+            if "packet_cache_origin" in call or "packet_request_sha256" in call:
+                if task != "analyze_field_semantics" or policy != STABLE_REQUEST_POLICY:
+                    raise ResearchError("unexpected semantic packet reuse")
+                offset = next(i for i, item in enumerate(inputs["fields"]) if item["id"] == ids[0])
+                stable_inputs = stable_semantic_inputs(inputs)
+                request = {
+                    **{key: stable_inputs[key] for key in ("dataset_id", "scope", "dataset_description")},
+                    "dataset_semantics": dataset,
+                    "fields": stable_inputs["fields"][offset:offset + PACKET_SIZE],
+                    "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
+                    "round_index": offset // PACKET_SIZE,
+                }
+                if (not _text(call.get("packet_cache_origin"))
+                        or call.get("packet_request_sha256") != fingerprint_json(request)):
+                    raise ResearchError("semantic packet reuse fingerprint changed")
     finished = dataset is not None and len(rows) == len(inputs["fields"])
     if record["complete"] != finished or (complete and not finished):
         raise ResearchError("semantic checkpoint completion is inconsistent")
@@ -197,11 +213,60 @@ def _publish_cache(path, record, inputs):
         return
 
 
+def _packet_path(context, request):
+    digest = fingerprint_json([PACKET_CACHE_CONTRACT, request])
+    return context.batch_dir.parent / ".semantic_packets" / (digest + ".json")
+
+
+def _packet_read(context, request):
+    path = _packet_path(context, request)
+    try:
+        if any(item.is_symlink() for item in (path, *path.parents)) or not path.is_file():
+            return None
+        record = read_json(path)
+        if (not isinstance(record, dict) or record.get("contract") != PACKET_CACHE_CONTRACT
+                or record.get("request_sha256") != fingerprint_json(request)
+                or record.get("request") != request
+                or not _text(record.get("origin_research_id"))):
+            return None
+        call = record.get("call")
+        if (not isinstance(call, dict) or call.get("task") != "analyze_field_semantics"
+                or call.get("field_ids") != request["target_field_ids"]
+                or not _text(call.get("call_id")) or not _text(call.get("session_id"))):
+            return None
+        rows = _ordered_fields({"fields": record.get("rows")}, request["fields"])
+        if record.get("rows_sha256") != fingerprint_json(rows):
+            return None
+        return rows, {**call, "packet_cache_origin": record["origin_research_id"],
+                      "packet_request_sha256": record["request_sha256"]}
+    except (OSError, ValueError, TypeError, KeyError, ResearchError):
+        return None
+
+
+def _packet_publish(context, request, rows, call):
+    path = _packet_path(context, request)
+    try:
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            return
+        with SingleWriterLock(path.with_suffix(".lock")):
+            if path.exists() or path.is_symlink():
+                return
+            atomic_write_json(path, {
+                "contract": PACKET_CACHE_CONTRACT, "request": request,
+                "request_sha256": fingerprint_json(request), "rows": rows,
+                "rows_sha256": fingerprint_json(rows), "call": call,
+                "origin_research_id": context.research_id,
+            })
+    except (WriterLockError, OSError, ValueError):
+        return
+
+
 def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     inputs = semantic_inputs(context)
     path = context.batch_dir / "dataset_semantic_profile.json"
     cache = _cache_path(context, inputs, stable=True)
-    if path.exists() or path.is_symlink():
+    resumed = path.exists() or path.is_symlink()
+    if resumed:
         record = _checked_read(path, inputs)
     else:
         record = None
@@ -303,16 +368,28 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     for offset in range(len(record["profile"]["fields"]), len(inputs["fields"]), PACKET_SIZE):
         packet = request_inputs["fields"][offset:offset + PACKET_SIZE]
         ids = [item["id"] for item in packet]
-        rows, call = decide("analyze_field_semantics", {
+        request = {
             **base, "dataset_semantics": record["profile"]["dataset"],
             "fields": packet, "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
             "round_index": offset // PACKET_SIZE,
-        }, ids, lambda answer: _ordered_fields(answer, packet))
+        }
+        if stopped():
+            raise ResearchError("stopped before semantic analysis")
+        stable = record.get("request_policy") == STABLE_REQUEST_POLICY
+        # Never replace a possibly started model call in a resumed batch.
+        cached = _packet_read(context, request) if stable and not resumed else None
+        if cached is not None:
+            rows, call = cached
+        else:
+            rows, call = decide("analyze_field_semantics", request, ids,
+                                lambda answer: _ordered_fields(answer, packet))
         record["profile"]["fields"].extend(rows)
         record["analysis_calls"].append(call)
         record["complete"] = len(record["profile"]["fields"]) == len(inputs["fields"])
         validate_record(record, inputs)
         atomic_write_json(path, record)
+        if stable and cached is None:
+            _packet_publish(context, request, rows, call)
     cache = _cache_path(context, inputs, stable=record.get("request_policy") == STABLE_REQUEST_POLICY)
     _publish_cache(cache, record, inputs)
     return copy.deepcopy(record["profile"]), fingerprint_json(record)

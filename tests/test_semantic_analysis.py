@@ -57,7 +57,11 @@ class SemanticAnalysisTests(unittest.TestCase):
             second = context(Path(directory) / "c")
             second.fields[0]["description"] = "Changed forecast"
             prepare_semantics(second, model, None)
-            self.assertEqual(model.decide.call_count, 3)
+            self.assertEqual(model.decide.call_count, 2)
+            self.assertEqual([c.args[0] for c in model.decide.call_args_list],
+                             ["analyze_dataset_semantics", "analyze_field_semantics"])
+            record = read_json(second.batch_dir / "dataset_semantic_profile.json")
+            self.assertEqual(record["analysis_calls"][-1]["packet_cache_origin"], first.research_id)
 
     def test_stable_semantics_reuses_when_only_screening_statistics_change(self):
         with tempfile.TemporaryDirectory() as directory:

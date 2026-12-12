@@ -40,8 +40,8 @@ def progress_destination(path):
         _progress_path.reset(token)
 
 
-def write_pipeline_progress(message, *, phase, metrics=None, workflow=None):
-    """Advisory shared stage projection; never supplies admission evidence."""
+def pipeline_stage(*, phase, metrics=None, workflow=None):
+    """Validate an advisory stage projection; never supplies admission evidence."""
     safe = {}
     for name, value in (metrics if isinstance(metrics, dict) else {}).items():
         if name in _PIPELINE_METRICS and (type(value) is int and abs(value) < 10**18 or type(value) is float and math.isfinite(value)):
@@ -49,7 +49,11 @@ def write_pipeline_progress(message, *, phase, metrics=None, workflow=None):
     stage = {"phase": phase, "metrics": safe} if isinstance(phase, str) and phase in _PIPELINE_PHASES else {}
     if isinstance(workflow, str) and workflow in {"regular", "diagnostic", "super", "optimization", "optimization_regular", "optimization_super", "ppa"}:
         stage["workflow"] = workflow
-    _write_progress(message, stage=stage)
+    return stage
+
+
+def write_pipeline_progress(message, *, phase, metrics=None, workflow=None):
+    _write_progress(message, stage=pipeline_stage(phase=phase, metrics=metrics, workflow=workflow))
 
 
 def write_progress(message, path=None):

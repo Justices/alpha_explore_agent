@@ -20,3 +20,14 @@ class PipelineProgressTest(unittest.TestCase):
             self.assertEqual(record["workflow"], "regular")
             self.assertEqual(record["metrics"], {"queued": 2, "elapsed_ms": 1.25})
             self.assertNotIn("hidden", json.dumps(record))
+
+    def test_latest_stage_projection_is_bounded_and_sanitized(self):
+        from alpha_research.application.queries.progress import latest_pipeline_stages
+
+        stages = latest_pipeline_stages([
+            {"time": "first", "phase": "slot_ready", "metrics": {"queued": 5}},
+            {"time": "second", "phase": "slot_ready", "metrics": {"queued": 2, "secret": 123}},
+            {"time": "third", "phase": "unknown", "metrics": {"queued": 99}},
+        ])
+        self.assertEqual(stages, {"slot_ready": {"time": "second", "phase": "slot_ready",
+                                                 "metrics": {"queued": 2}}})

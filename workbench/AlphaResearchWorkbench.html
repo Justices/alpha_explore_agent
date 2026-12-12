@@ -1766,7 +1766,13 @@ async function refreshTasks(){
     " · 槽位 "+(row.reserved_slots??"待核实")+"/"+row.slots+" · 在途 "+(row.pending_simulations??"待核实");
    card.append(label);
    if(row.contract_compatible===false){const notice=document.createElement("div");notice.textContent="历史执行契约 · 不可续跑；原始回测证据保留";card.append(notice);}
-   if(row.expression_queue){const q=row.expression_queue;const groups=document.createElement("div");groups.textContent="表达式 "+q.published_expressions+" · 组 "+q.published_groups+" · 等待 "+q.waiting+" · 已提交 "+q.submitted+" · 已回读 "+q.read_back+" · 异常 "+q.unresolved;card.append(groups);}
+   if(row.expression_queue){const q=row.expression_queue;const groups=document.createElement("div");groups.textContent="表达式 "+q.published_expressions+" · 组 "+q.published_groups+" · 等待 "+q.waiting+" · 已提交 "+q.submitted+" · 已回读 "+q.read_back+" · 异常 "+q.unresolved+" · 预算未提交 "+(q.budget_skipped??0);card.append(groups);}
+   const stages=row.pipeline_stages||{};
+   const stageSpecs=[["structure_ready","语义与假设","elapsed_ms"],["first_dispatch","首组派发","elapsed_ms"],["packet_reviewed","最近生成审核包","elapsed_ms"],["slot_ready","最近槽位等待","wait_ms"],["model_completed","最近模型调用","elapsed_ms"],["qualification_completed","最近资格处理","elapsed_ms"]];
+   const timing=stageSpecs.flatMap(([key,name,metric])=>{const value=stages[key]?.metrics?.[metric];return Number.isFinite(value)?[name+" "+(value/1000).toFixed(2)+"秒"]:[];});
+   if(timing.length){const info=document.createElement("div");info.textContent="本次启动最近观测 · "+timing.join(" · ");card.append(info);}
+   const latestRead=stages.readback_ready?.metrics||stages.simulation_readback_verified?.metrics;
+   if(latestRead){const info=document.createElement("div");info.textContent="最近回读观测 · "+Object.entries(latestRead).filter(([key,value])=>["queued","in_flight","expressions"].includes(key)&&Number.isFinite(value)).map(([key,value])=>({queued:"队列",in_flight:"在途",expressions:"表达式"})[key]+" "+value).join(" · ");card.append(info);}
    if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位 · 队列 "+(row.queue_position??"—");card.append(wait);}
    if(row.outcome){const outcome=document.createElement("div");outcome.textContent=row.outcome.result_status||row.outcome.status;card.append(outcome);}
    const link=document.createElement("a");

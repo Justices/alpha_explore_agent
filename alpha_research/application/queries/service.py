@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from alpha_research.application.queries.research.service import build_status_report
 from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.state.capacity import effective_capacity
-from alpha_research.application.queries.progress import recent_progress
+from alpha_research.application.queries.progress import latest_pipeline_stages, recent_progress
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
 from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.qualification.pool import CandidatePool, policy_hash
@@ -338,6 +338,7 @@ class QueryService:
                 pending["by_task"].get(task_id, 0) if self.runtime is not None else None
             )
             row["expression_queue"] = self.expression_queue(task_id)
+            row["pipeline_stages"] = latest_pipeline_stages(self.events(task_id)) if row.get("launch_id") else {}
         return {
             "enabled": True,
             "observed_at": datetime.now(timezone.utc).isoformat(),
@@ -355,6 +356,7 @@ class QueryService:
             "submitted": 0,
             "read_back": 0,
             "unresolved": 0,
+            "budget_skipped": 0,
         }
         binding = self.tasks.binding(task_id)
         for path in runs.rglob("field_research_plan.json"):
@@ -381,7 +383,13 @@ class QueryService:
                     child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
                     intent = child / "simulation_intent.json"
                     if (child / "execution_failure.json").is_file():
-                        counts["unresolved"] += 1
+                        failure = json.loads((child / "execution_failure.json").read_text(encoding="utf-8"))
+                        if (not intent.exists() and failure.get("status") == "UNSUBMITTED"
+                                and failure.get("reason") == "simulation_budget_insufficient_family"
+                                and failure.get("group_sha256") == entry.get("sha256")):
+                            counts["budget_skipped"] += 1
+                        else:
+                            counts["unresolved"] += 1
                     elif intent.is_file():
                         status = json.loads(intent.read_text(encoding="utf-8"))[
                             "status"
