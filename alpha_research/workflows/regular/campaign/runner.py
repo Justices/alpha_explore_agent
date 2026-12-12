@@ -455,6 +455,18 @@ class CampaignRunner:
                         recovery_failure_code(exc),
                         "回测批次存在未核实的执行记录；请核对原始回执后恢复",
                     )
+                    if isinstance(exc, (ModelError, ModelBudgetError)):
+                        # Incomplete generation alone is not evidence of an unknown POST.
+                        reason = (
+                            "模型调用或记录核验异常，表达式生成中断；已保存原批次，"
+                            "恢复前核对模型记录和回测回执"
+                            if generation_pending else
+                            "模型调用或记录核验异常；恢复前核对原批次模型记录"
+                        )
+                        if evidence_present:
+                            reason += "；存在回测执行证据，须按原意图核验"
+                    elif generation_pending and not evidence_present and not isinstance(exc, BatchRecoveryRequired) and code is None:
+                        reason = "表达式生成未完成；已保存原批次，请核对生成记录后恢复"
                     if (code in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
                             and not dataset_queue
                             and evidence_present and not execution_context.controlled

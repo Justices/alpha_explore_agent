@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from alpha_research.integrations.brain.gateway import GatewayError
+from alpha_research.integrations.model.errors import ModelError
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.campaign.execution import CampaignExecution
@@ -153,6 +154,38 @@ class CampaignPendingRecoveryTests(unittest.TestCase):
         self.assertEqual(self.batches.calls, ["U1"])
         self.assertEqual(result["status"], "unresolved")
         self.assertFalse(result.get("pending_batches"))
+
+    def test_model_failure_during_generation_does_not_claim_unknown_post(self):
+        for evidence_present in (False, True):
+            with self.subTest(evidence_present=evidence_present):
+                def fail_generation(spec, **kwargs):
+                    self.batches.calls.append(spec.scope_override["universe"])
+                    batch = self.root / "runs" / ("model-evidence" if evidence_present else "model-only")
+                    self.batches.active_batch_path = batch
+                    atomic_write_json(batch / "batch_context.json", {
+                        "objective": spec.objective, "research_id": spec.research_id,
+                        "started_at": _now(), "scope": spec.scope_override, "dataset_id": "ds1",
+                    })
+                    atomic_write_json(batch / "field_research_plan.json", {
+                        "schema_version": 2, "generation_complete": False,
+                        "generation_progress": {"next_field_offset": 16, "packet_size": 16},
+                    })
+                    if evidence_present:
+                        atomic_write_json(batch / "simulation_intent.json", {"status": "OUTCOME_UNKNOWN"})
+                    raise ModelError("private-provider-fixture")
+                with patch.object(self.batches, "execute", side_effect=fail_generation):
+                    result = self.run_campaign()
+                self.assertEqual(result["status"], "unresolved")
+                self.assertIn("模型调用或记录核验异常", result["error"])
+                self.assertIn("表达式生成中断", result["error"])
+                self.assertNotIn("private-provider-fixture", result["error"])
+                self.assertNotIn("回测批次存在未核实的执行记录", result["error"])
+                self.assertEqual("存在回测执行证据" in result["error"], evidence_present)
+                self.assertEqual(result["active_batch_ref"], str(self.batches.active_batch_path))
+                self.assertEqual(result["budget"]["used"]["batches"], 0)
+                self.assertEqual(result["budget"]["reserved"]["batches"], 1)
+                self.assertFalse(result.get("pending_batches"))
+        self.reviews.review.assert_not_called()
 
     def test_platform_execution_failure_has_actionable_safe_reason(self):
         self.batches.failure_code = "SIMULATION_RESOURCE_LIMIT"

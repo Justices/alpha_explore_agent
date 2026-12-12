@@ -241,3 +241,7 @@ Windows 验证：同一启动终端执行 `where claude`、`claude --version`、
 ### Claude CC Switch 配置复用
 
 用户确认 CC Switch 已维护 Claude Code 供应商，不应要求重复 export。继承上述认证修复，新增默认用户 ~/.claude/settings.json 的最小只读投影；每次调用读取当前文件，允许的认证/模型字段以整组路由为单位覆盖旧 Shell 配置，避免地址与不同供应商密钥混用；没有文件路由仍支持 Shell 模式。配置文件损坏或已选自定义端点缺密钥时阻断，不静默回退；不输出地址/凭证，不执行 apiKeyHelper、不载入 Hooks、MCP、插件或完整用户配置。doctor 使用同一解析策略。新增临时 HOME 离线用例覆盖两次切换、过期 Shell 凭证隔离、配置损坏、缺认证和 doctor；不修改 CC Switch 配置、不调用真实模型。此节替代上节要求手动导出认证值的操作约定。默认用户配置路径之外的自定义目录与动态认证 helper 不在本次范围内。CI 与用户本机 smoke 尚待核验。
+
+### 2026-12-12 表达式生成中断的 Campaign 诊断
+
+用户现场日志显示 analyst44 已生成 20 条表达式、待回测 2 组，下一次 construct_field_expressions 调用约 125 秒后失败。现有进度提示将生成未完成与未知回测共用一个恢复原因，不能据此认定已提交或结果未知。修正 CampaignRunner：直接的 ModelError / ModelBudgetError 单独说明模型调用或记录核验异常；存在执行证据时追加按原意图核验，未见证据时不宣称未知 POST。保留原批次引用、预算预约、暂停/恢复条件和防重复提交机制，不增加自动重试。增加有/无执行证据的离线回归用例。模型失败的实际原因仍需现场 Provider/调用记录核对；本次未执行真实模型或回测，新增测试尚待 CI 验证。
