@@ -4,9 +4,11 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from alpha_research.integrations.model.providers.cli import LocalCliModelTool, _cli_failure_kind
+from alpha_research.integrations.model.providers.cli import CliModelProvider, LocalCliModelTool, _cli_failure_kind
+from alpha_research.agents.model_contracts import ProviderRequest
+from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.integrations.model.providers.cli_environment import resolve_cli_environment
 
@@ -114,6 +116,28 @@ class CliProviderDiagnosticTests(unittest.TestCase):
             with self.assertRaisesRegex(CliModelError, "requires ANTHROPIC_API_KEY"):
                 tool.invoke("fixture")
         run.assert_not_called()
+
+    def test_invalid_decision_logs_safe_stage_and_keeps_usage(self):
+        for message, reason in (
+            ("  ", "EMPTY_RESPONSE"),
+            ('{"private-fixture":', "INVALID_JSON_SYNTAX"),
+            ("[]", "DECISION_NOT_OBJECT"),
+            ('{"private-fixture": NaN}', "DECISION_SERIALIZATION"),
+        ):
+            with self.subTest(reason=reason):
+                tool = Mock()
+                tool.invoke.return_value = (message, {"input_tokens": 10, "output_tokens": 3}, None, None)
+                provider = CliModelProvider({"provider": "claude_cli"}, tool=tool)
+                with self.assertLogs("alpha_runtime.alpha_research.integrations.model.providers.cli",
+                                     level="ERROR") as captured:
+                    with self.assertRaisesRegex(ModelError, "invalid JSON decision") as failure:
+                        provider.complete(ProviderRequest.create("construct_field_expressions", {}))
+                self.assertIn("reason=" + reason, captured.output[0])
+                self.assertNotIn("private-fixture", captured.output[0])
+                self.assertEqual(failure.exception.receipt.response_text, message)
+                self.assertEqual(failure.exception.receipt.usage,
+                                 {"input_tokens": 10, "output_tokens": 3})
+                tool.invoke.assert_called_once()
 
     def test_failure_does_not_expose_raw_output(self):
         tool = LocalCliModelTool({"provider": "claude_cli"}, {"PATH": "fixture"})

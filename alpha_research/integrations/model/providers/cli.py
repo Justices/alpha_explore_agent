@@ -295,14 +295,33 @@ class CliModelProvider:
         receipt = ProviderReceipt.capture(
             model=model, usage=usage, response_text=message, thread_id=thread_id
         )
+        stage = "JSON_DECODE"
         try:
             result = decode_decision(message)
+            stage = "DECISION_NOT_OBJECT"
             if not isinstance(result, dict):
                 raise ValueError("model decision must be a JSON object")
+            stage = "DECISION_SERIALIZATION"
             return ProviderResponse.create(result, receipt=receipt)
         except Exception as exc:
-            # The CLI already consumed the observed usage. Parsing or contract
-            # failures must retain its receipt so the budget still charges it.
+            # Never expose response text or arbitrary decoder messages. The
+            # original receipt and usage still belong to the failed call.
+            if stage == "JSON_DECODE":
+                reason = ("EMPTY_RESPONSE" if isinstance(message, str) and not message.strip()
+                          else "INVALID_JSON_SYNTAX" if isinstance(exc, json.JSONDecodeError)
+                          else "INVALID_JSON_INPUT")
+            else:
+                reason = stage
+            logger.error(
+                "CLI decision rejected provider=%s reason=%s response_chars=%s "
+                "json_line=%s json_column=%s json_position=%s error=%s",
+                self.config.get("provider"), reason,
+                len(message) if isinstance(message, str) else None,
+                exc.lineno if isinstance(exc, json.JSONDecodeError) else None,
+                exc.colno if isinstance(exc, json.JSONDecodeError) else None,
+                exc.pos if isinstance(exc, json.JSONDecodeError) else None,
+                type(exc).__name__,
+            )
             raise ModelError(
                 "local CLI returned an invalid JSON decision", receipt=receipt
             ) from exc

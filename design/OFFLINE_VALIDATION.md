@@ -245,3 +245,7 @@ Windows 验证：同一启动终端执行 `where claude`、`claude --version`、
 ### 2026-12-12 表达式生成中断的 Campaign 诊断
 
 用户现场日志显示 analyst44 已生成 20 条表达式、待回测 2 组，下一次 construct_field_expressions 调用约 125 秒后失败。现有进度提示将生成未完成与未知回测共用一个恢复原因，不能据此认定已提交或结果未知。修正 CampaignRunner：直接的 ModelError / ModelBudgetError 单独说明模型调用或记录核验异常；存在执行证据时追加按原意图核验，未见证据时不宣称未知 POST。保留原批次引用、预算预约、暂停/恢复条件和防重复提交机制，不增加自动重试。增加有/无执行证据的离线回归用例。模型失败的实际原因仍需现场 Provider/调用记录核对；本次未执行真实模型或回测，新增测试尚待 CI 验证。
+
+### 2026-12-12 Claude 决策解析失败诊断
+
+用户提供 call_id 8bcd80801ce14e47ba70f1d1a5c67a27，construct_field_expressions / research_lead / registry:claude-code，耗时 124778.694ms，ModelError at cli.py:306。核对运行版本 3fcb23f3 源码：该行是 CLI 成功返回后 decode_decision、对象类型检查或 ProviderResponse 序列化失败的统一异常包装，不是认证或本地 CLI 超时。尚未取得该调用保存的 service_text，不能区分语法截断、额外文本、非对象或其他契约失败。新增固定阶段、响应字符数和 JSON 解析位置日志，不输出原始内容、不改变错误消息、原调用回执与用量结算、解析接受边界及恢复策略。新增四类失败的离线测试，未执行真实模型/回测，待 CI 验证。已有响应审计仅保留最多 10000 字符，因此不能用审计文本长度单独证明供应商截断。
