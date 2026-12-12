@@ -53,6 +53,7 @@ class SuperProposalService:
         delay,
         research_id,
         execution_context=None,
+        preparation_only=False,
     ):
         config = self.config
         run_id = run["run_id"]
@@ -144,7 +145,7 @@ class SuperProposalService:
         )
         proposal.pop("economic_review", None)
         # Controlled preparations retain their pinned task authority.
-        if execution_context is None or not execution_context.controlled:
+        if not preparation_only and (execution_context is None or not execution_context.controlled):
             try:
                 proposal["economic_review"] = review_native(
                     recorder, identity, workflow="super", proposal=proposal, settings=settings,

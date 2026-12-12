@@ -111,6 +111,9 @@ class ResearchPreparationCliTests(unittest.TestCase):
                     manifest["research_id"], workflow + ":" + manifest["run_id"]
                 )
                 self.assertFalse(list(self.root.rglob("*simulation_intent.json")))
+                # The independently authorized preparation contract permits exactly
+                # one construction call. It must not invoke the Native reviewer.
+                self.assertNotIn("economic_review", json.dumps(manifest))
                 before_repeat = sorted(str(p) for p in self.root.rglob("*"))
                 code, replay, error = self.call(
                     ["orchestration-research-prepare", task_id, "--mode", "mock"]

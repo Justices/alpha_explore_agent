@@ -83,6 +83,7 @@ class SuperRunRunner:
             delay=delay,
             research_id=research_id,
             execution_context=context,
+            preparation_only=preparation_handoff is not None,
         )
         proposal = proposed.proposal
         run = self.runs.save_super(

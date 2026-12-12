@@ -117,6 +117,7 @@ class OptimizationRunRunner:
             ppa_profile=ppa_profile,
             selection_evidence=selection_evidence,
             execution_context=context,
+            preparation_only=preparation_handoff is not None,
         )
         proposal = proposed.proposal
         if proposed.duplicate or is_stop_requested(self.stop_flag):

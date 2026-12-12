@@ -56,6 +56,7 @@ class OptimizationPlanner:
         ppa_profile,
         selection_evidence=None,
         execution_context=None,
+        preparation_only=False,
     ):
         root = self.state_root
         resolved = source.materialize()
@@ -203,7 +204,7 @@ class OptimizationPlanner:
                 for key in ("hypothesis", "rationale", "failure_criterion")
             }
         proposal.pop("economic_review", None)
-        if execution_context is None or not execution_context.controlled:
+        if not preparation_only and (execution_context is None or not execution_context.controlled):
             try:
                 proposal["economic_review"] = review_native(
                     recorder, identity, workflow="optimization_" + family,
