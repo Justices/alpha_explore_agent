@@ -270,3 +270,7 @@ does not establish the correctness of economic inference or predictive power.
 #### 批次 C 施工记录（待验收）
 
 新增 signal_review.py 与 review_signal_expressions 模型任务；默认由既有 research_executor 角色审核 research_lead 构建的信号，仍支持配置后端替换，不新增模型凭证或角色。按实际 AST 遍历每个算子实例（含算术/条件构件），验证审核回复逐表达式、逐构件完整绑定；PASS 必须与经济假设一致、无未解决重大风险，且每个构件有信息贡献或必要控制作用。整家族审核通过才发布；REVISE 纳入原有一次修复，REJECT 不再生成；构建者自带的 review 不可信。每包最多一次审核决策、一次原有修复循环，不改变 4 字段生成包与 8 表达式回测组。审核保留输入指纹、模型调用 ID、审核结论，进入原持久化队列及预登记；新 schema 5 恢复重构输入并核验通过记录。历史 schema 1–4 不强制补写审查记录。独立调用不保证两个后端不同，模型审核意见也不等同预测能力或 Alpha 资格。专项测试待执行。
+
+#### 批次 D 施工记录（待验收）
+
+新增 knowledge/mechanisms.py 的纯实验规则判定，以及 Regular 的机制证据适配器 mechanism_memory.py。新 schema 6 在回测前保存机制身份、评价规则和历史快照；规则允许显式 null，避免为了得到结论编造数值。可执行规则限定已核验年度指标的绝对值或相对基线增量，需至少两个完整且对齐年度、完整对照家族；全部年度满足预设支持或证伪边界才标记该实验的 SUPPORTED/FALSIFIED，否则为 PROPOSED/TESTED/INCONCLUSIVE。该结论仅针对已登记实验，不代表机制普遍有效、因果成立或 OOS。引用现有子批次预登记、结果与原始 Simulation receipt，验证真实 Alpha/表达式/显式设置/文件指纹后形成 mechanism_memory.json。下一批同作用域、同语义来源从既有研究目录有界检索并重新投影证据，不建设重复全局知识库；在计划前封存历史快照，传入假设规划和构建。跨批复用限定最近 24 个有记录目录、最多 12 条实验，未验证记录不用于机制判定。现有同批次反馈携带机制 ID；新独立角色、平台门禁、真实操作授权均不改变。尚未完成全量离线验收，实际信号质量仍待验证。

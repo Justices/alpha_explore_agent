@@ -1,0 +1,209 @@
+"""Case-owned mechanism history backed by original verified simulation receipts."""
+import hashlib
+from pathlib import Path
+
+from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT, experiment_outcome
+from alpha_research.qualification.diagnostics import ResearchDiagnostics
+from alpha_research.simulation.matching import SETTING_KEYS, extract_expression
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
+from alpha_research.workflows.regular.semantic_analysis import semantic_inputs
+
+HISTORY_LIMIT = 12
+HISTORY_SCAN_LIMIT = 24
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _child_observations(context, field_plan, child_entry):
+    child = Path(child_entry["batch_dir"])
+    if (child.parent != context.batch_dir / "execution" or child.is_symlink()
+            or not child.is_dir()):
+        raise ResearchError("mechanism evidence child is outside the original batch")
+    repo = BatchRepository(child)
+    batch = repo.get()
+    group = batch.context.execution_group
+    groups = {item["group"]: item for item in field_plan["groups"]}
+    entry = groups.get(group)
+    if (entry is None or batch.context.scope != context.scope
+            or batch.context.dataset_id != context.dataset_id
+            or batch.context.field_plan_sha256 != entry["sha256"]):
+        raise ResearchError("mechanism evidence group lineage changed")
+    group_path = context.batch_dir / "execution_plans" / f"{group:04d}.json"
+    if (group_path.is_symlink() or _sha(group_path) != entry["sha256"]
+            or Path(batch.context.field_plan_ref) != group_path):
+        raise ResearchError("mechanism evidence group fingerprint changed")
+    group_record = read_json(group_path)
+    prereg = read_json(child / "prereg.json")
+    result_path = child / "results.json"
+    if (result_path.is_symlink() or batch.results_sha256 != _sha(result_path)
+            or not isinstance(prereg, dict) or not isinstance(group_record, dict)
+            or prereg.get("variants") != group_record.get("variants")
+            or prereg.get("simulation_settings") != field_plan["simulation_settings"]):
+        raise ResearchError("mechanism evidence preregistration or result changed")
+    result = read_json(result_path)
+    receipt = repo.production_receipt()
+    rows = receipt.rows
+    if (not isinstance(result, dict) or result.get("alpha_ids") != child_entry.get("alpha_ids")
+            or result["alpha_ids"] != [row["alpha_id"] for row in rows]
+            or len(rows) != len(prereg["variants"])):
+        raise ResearchError("mechanism evidence readback identity changed")
+    settings = field_plan["simulation_settings"]
+    diagnostics = ResearchDiagnostics()
+    observations = []
+    for variant, receipt_row in zip(prereg["variants"], rows):
+        alpha_id = receipt_row["alpha_id"]
+        expression = variant["expression"]
+        recorded = receipt_row.get("details")
+        observation = (result.get("readback") or {}).get(alpha_id)
+        details = observation.get("details") if isinstance(observation, dict) else None
+        if (not isinstance(recorded, dict) or not isinstance(details, dict)
+                or recorded.get("id") != alpha_id or details.get("id") != alpha_id
+                or extract_expression(recorded) != expression or extract_expression(details) != expression):
+            continue
+        observed_settings = details.get("settings")
+        if not isinstance(observed_settings, dict):
+            continue
+        # Require actual readback of all explicit effective settings. Omitted
+        # optional settings are not guessed.
+        if any(not any(name in observed_settings for name in (key, SETTING_KEYS.get(key, key)))
+               or any(observed_settings[name] != value
+                      for name in {key, SETTING_KEYS.get(key, key)} if name in observed_settings)
+               for key, value in settings.items()):
+            continue
+        evidence = variant.get("research", {}).get("relationship_evidence", {})
+        key = evidence.get("mechanism_key")
+        if not isinstance(key, str) or len(key) != 64:
+            continue
+        gate = (result.get("gate") or {}).get(alpha_id)
+        observations.append({
+            "mechanism_key": key, "hypothesis_id": evidence["hypothesis_id"],
+            "stage": evidence["stage"], "expression": expression, "alpha_id": alpha_id,
+            "metrics": diagnostics.metrics(details),
+            "annual": diagnostics.annual(observation.get("yearly_stats")),
+            "gate_status": gate.get("status") if isinstance(gate, dict) else None,
+            "attribution_status": result.get("attribution_status"),
+            "source_ref": str(result_path), "results_sha256": batch.results_sha256,
+            "receipt_ref": str(receipt.receipt_ref), "receipt_sha256": _sha(receipt.receipt_ref),
+        })
+    return observations
+
+
+def build_memory(context, field_plan, structure, completed):
+    source_sha = fingerprint_json(semantic_inputs(context))
+    observations, missing = [], []
+    for child in completed:
+        try:
+            observations.extend(_child_observations(context, field_plan, child))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
+            missing.append(child.get("batch_dir") if isinstance(child, dict) else None)
+    records = []
+    for hypothesis in structure["relationships"]:
+        key = hypothesis["mechanism_key"]
+        measured = [row for row in observations if row["mechanism_key"] == key
+                    and row["hypothesis_id"] == hypothesis["id"]]
+        outcome = experiment_outcome(hypothesis, measured)
+        records.append({"mechanism_key": key, "hypothesis_id": hypothesis["id"],
+                        "field_ids": hypothesis["field_ids"], "mechanism": hypothesis["mechanism"],
+                        "prediction_horizon": hypothesis["prediction_horizon"],
+                        "expected_sign": hypothesis["expected_sign"],
+                        "failure_criterion": hypothesis["failure_criterion"],
+                        "evaluation_rule": hypothesis["evaluation_rule"],
+                        "experiment_id": fingerprint_json([context.research_id, key, hypothesis["id"]]),
+                        "observations": measured, **outcome,
+                        "conclusion_scope": "preregistered_experiment_only",
+                        "general_effectiveness_proven": False, "out_of_sample": "unverified"})
+    return {"contract": MEMORY_CONTRACT, "source_sha256": source_sha,
+            "dataset_id": context.dataset_id, "scope": context.scope,
+            "research_id": context.research_id, "experiments": records,
+            "unverified_child_refs": missing}
+
+
+def record_memory(context, field_plan, structure, completed):
+    record = build_memory(context, field_plan, structure, completed)
+    path = context.batch_dir / "mechanism_memory.json"
+    if path.is_symlink():
+        raise BatchRecoveryRequired("mechanism memory path is symlinked")
+    atomic_write_json(path, record)
+    return {"ref": path.name, "sha256": fingerprint_json(record),
+            "experiment_count": len(record["experiments"])}
+
+
+def _history(context, source_sha):
+    # Read existing run-owned evidence; no new global knowledge store/index.
+    from alpha_research.workflows.regular.structure_research import inspect_structure_plan
+    candidates = sorted(context.batch_dir.parent.iterdir(), key=lambda path: path.name, reverse=True)
+    rows, visited = [], 0
+    for directory in candidates:
+        if directory == context.batch_dir or directory.is_symlink() or not directory.is_dir():
+            continue
+        path = directory / "mechanism_memory.json"
+        if not path.is_file() or path.is_symlink():
+            continue
+        visited += 1
+        if visited > HISTORY_SCAN_LIMIT:
+            break
+        stored = read_json(path)
+        if not isinstance(stored, dict) or stored.get("source_sha256") != source_sha:
+            continue
+        try:
+            prior = BatchRepository(directory).load_context()
+            if prior.scope != context.scope or fingerprint_json(semantic_inputs(prior)) != source_sha:
+                continue
+            field_plan = read_json(directory / "field_research_plan.json")
+            result = read_json(directory / "results.json")
+            structure = inspect_structure_plan(prior, field_plan)
+            if structure.get("mechanism_memory_contract") != MEMORY_CONTRACT:
+                continue
+            # Rebuild from the original evidence rather than trusting a saved
+            # model's conclusion or a stale projection after later attribution.
+            record = build_memory(prior, field_plan, structure, result["child_batches"])
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
+            continue
+        for row in record["experiments"]:
+            rows.append({key: row[key] for key in (
+                "mechanism_key", "hypothesis_id", "experiment_id", "field_ids", "mechanism",
+                "prediction_horizon", "expected_sign", "evaluation_rule", "status", "reason",
+                "measurements", "conclusion_scope", "general_effectiveness_proven", "out_of_sample"
+            )} | {"evidence_ref": str(path), "observations": [
+                {key: observation[key] for key in (
+                    "expression", "alpha_id", "stage", "metrics", "gate_status",
+                    "attribution_status", "source_ref", "receipt_sha256")}
+                for observation in row["observations"]]})
+            if len(rows) >= HISTORY_LIMIT:
+                return rows
+    return rows
+
+
+def prepare_history(context):
+    path = context.batch_dir / "mechanism_history_snapshot.json"
+    source_sha = fingerprint_json(semantic_inputs(context))
+    if path.is_symlink():
+        raise BatchRecoveryRequired("mechanism history path is symlinked")
+    if path.exists():
+        record = read_json(path)
+        if (not isinstance(record, dict) or record.get("contract") != MEMORY_CONTRACT
+                or record.get("source_sha256") != source_sha
+                or not isinstance(record.get("observations"), list)
+                or len(record["observations"]) > HISTORY_LIMIT
+                or record.get("research_id") != context.research_id):
+            raise BatchRecoveryRequired("saved mechanism history does not match captured sources")
+    else:
+        record = {"contract": MEMORY_CONTRACT, "source_sha256": source_sha,
+                  "research_id": context.research_id, "observations": _history(context, source_sha)}
+        atomic_write_json(path, record)
+    return record["observations"], fingerprint_json(record)
+
+
+def load_history(context, expected_sha):
+    path = context.batch_dir / "mechanism_history_snapshot.json"
+    if not path.is_file() or path.is_symlink():
+        raise BatchRecoveryRequired("frozen mechanism history is missing")
+    observations, digest = prepare_history(context)
+    if digest != expected_sha:
+        raise BatchRecoveryRequired("frozen mechanism history fingerprint changed")
+    return observations

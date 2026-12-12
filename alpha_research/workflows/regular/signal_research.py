@@ -97,6 +97,9 @@ def prepare_signal_variants(proposed, field_id, plan, context, catalog, operator
         graph_evidence = select_graph_evidence(plan, [hypothesis], expected)
         if graph_evidence is not None:
             evidence["relationship_graph_evidence"] = graph_evidence
+        if "mechanism_key" in hypothesis:
+            evidence["mechanism_key"] = hypothesis["mechanism_key"]
+            evidence["evaluation_rule"] = hypothesis["evaluation_rule"]
         item["research"]["relationship_evidence"] = evidence
         verdict = validate(expression, context.dataset_id, catalog, operators,
                            operator_definitions=context.operator_catalog,

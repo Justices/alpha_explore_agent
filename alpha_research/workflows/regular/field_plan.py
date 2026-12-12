@@ -21,6 +21,7 @@ from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog
 from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
 from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
+from alpha_research.workflows.regular.mechanism_memory import prepare_history
 from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
 
 
@@ -142,6 +143,9 @@ class FieldPlanService:
                                 "Do not invent field semantics, units or timing. Separate the mathematical "
                                 "signal transformation from its unverified economic hypothesis."
                             )
+                        if structure_plan.get("mechanism_memory_contract"):
+                            history, _ = prepare_history(context)
+                            request["mechanism_history"] = history
                         graph_evidence = select_graph_evidence(structure_plan, families, relevant)
                         if graph_evidence is not None:
                             request["relationship_graph_evidence"] = graph_evidence

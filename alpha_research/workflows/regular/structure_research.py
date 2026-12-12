@@ -16,6 +16,10 @@ from alpha_research.workflows.regular.relationship_graph import (
     prepare_graph, load_graph, compact_profile, validate_hypothesis_graph,
 )
 from alpha_research.workflows.regular.signal_review import REVIEW_CONTRACT, verify_saved_review
+from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT, valid_evaluation_rule, mechanism_key
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.workflows.regular.semantic_analysis import semantic_inputs
+from alpha_research.workflows.regular.mechanism_memory import prepare_history, load_history
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_CONTRACT, validate_semantic_profile,
 )
@@ -69,7 +73,7 @@ def load_plan(context, reference):
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version)
-        if record.get("schema_version") in (3, 4, 5):
+        if record.get("schema_version") in (3, 4, 5, 6):
             if (context.field_research_version != 3
                     or record.get("semantic_contract") != PROFILE_CONTRACT):
                 raise ResearchError("Dataset semantic source binding changed")
@@ -78,7 +82,7 @@ def load_plan(context, reference):
                 raise ResearchError("frozen plan differs from prior semantic analysis")
             validate_semantic_profile(plan, context.dataset_selection.get("description"),
                                       context.fields, full_pool=True)
-            if record["schema_version"] in (4, 5):
+            if record["schema_version"] in (4, 5, 6):
                 graph_sha = record.get("relationship_graph_sha256")
                 if not isinstance(graph_sha, str) or len(graph_sha) != 64:
                     raise ResearchError("frozen relationship graph reference is missing")
@@ -86,9 +90,19 @@ def load_plan(context, reference):
                 if plan.get("relationship_graph") != graph:
                     raise ResearchError("frozen plan differs from its field relationship graph")
                 validate_hypothesis_graph(plan, graph)
-            if record["schema_version"] == 5:
+            if record["schema_version"] in (5, 6):
                 if plan.get("signal_review_contract") != REVIEW_CONTRACT:
                     raise ResearchError("frozen economic review contract is missing")
+            if record["schema_version"] == 6:
+                if plan.get("mechanism_memory_contract") != MEMORY_CONTRACT:
+                    raise ResearchError("frozen mechanism memory contract is missing")
+                source_sha = fingerprint_json(semantic_inputs(context))
+                for row in plan["relationships"]:
+                    if ("evaluation_rule" not in row
+                            or not valid_evaluation_rule(row["evaluation_rule"], row["design"])
+                            or row.get("mechanism_key") != mechanism_key(row, context.dataset_id, source_sha)):
+                        raise ResearchError("frozen hypothesis identity or evaluation rule changed")
+                load_history(context, record.get("mechanism_history_sha256"))
         elif record.get("schema_version") == 2:
             description = context.dataset_selection.get("description")
             if (context.field_research_version != 3
@@ -117,9 +131,11 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     semantic_mode = context.field_research_version == 3
     description = context.dataset_selection.get("description")
     profile, profile_sha, graph, graph_sha = (None, None, None, None)
+    history, history_sha = (None, None)
     if semantic_mode:
         profile, profile_sha = prepare_semantics(context, decisions, identity, stopped=stopped)
         graph, graph_sha = prepare_graph(context, decisions, identity, profile, profile_sha, stopped=stopped)
+        history, history_sha = prepare_history(context)
     if stopped():
         raise ResearchError("stopped before hypothesis planning")
     decision = decisions.decide("plan_dataset_structures", {
@@ -131,7 +147,8 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         **({"signal_research_version": 3,
              "semantic_contract": PROFILE_CONTRACT,
              "semantic_profile": compact_profile(profile),
-             "relationship_graph": graph,
+             "relationship_graph": graph, "mechanism_history": history,
+             "mechanism_memory_contract": MEMORY_CONTRACT,
              "semantic_requirements": (
                  "Use the already validated semantic_profile and relationship_graph as source evidence. "
                  "Do not regenerate either. Every hypothesis must include field_usage for exactly its field_ids "
@@ -144,17 +161,25 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version)
     if semantic_mode:
-        if any(key in plan for key in ("semantic_profile", "relationship_graph", "signal_review_contract")):
+        if any(key in plan for key in ("semantic_profile", "relationship_graph", "signal_review_contract",
+                                       "mechanism_memory_contract")):
             raise ResearchError("hypothesis planner must not replace prior semantic or graph analysis")
         plan = {**plan, "semantic_profile": profile, "relationship_graph": graph,
-                "signal_review_contract": REVIEW_CONTRACT}
+                "signal_review_contract": REVIEW_CONTRACT,
+                "mechanism_memory_contract": MEMORY_CONTRACT}
         validate_semantic_profile(plan, description, context.fields, full_pool=True)
         validate_hypothesis_graph(plan, graph)
+        source_sha = fingerprint_json(semantic_inputs(context))
+        for row in plan["relationships"]:
+            if "evaluation_rule" not in row or not valid_evaluation_rule(row["evaluation_rule"], row["design"]):
+                raise ResearchError("hypothesis requires a valid predeclared evaluation_rule or explicit null")
+            row["mechanism_key"] = mechanism_key(row, context.dataset_id, source_sha)
     atomic_write_json(path, {
-        "schema_version": 5 if semantic_mode else 1, "dataset_id": context.dataset_id,
+        "schema_version": 6 if semantic_mode else 1, "dataset_id": context.dataset_id,
         **({"semantic_contract": PROFILE_CONTRACT,
              "semantic_profile_sha256": profile_sha,
-             "relationship_graph_sha256": graph_sha} if semantic_mode else {}),
+             "relationship_graph_sha256": graph_sha,
+             "mechanism_history_sha256": history_sha} if semantic_mode else {}),
         "research_id": context.research_id, "scope": context.scope,
         "fields": context.fields, "operator_catalog": context.operator_catalog,
         "model_call_id": decision.call_id, "model_session_id": decision.identity.session_id,

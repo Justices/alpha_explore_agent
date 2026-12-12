@@ -7,6 +7,8 @@ from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.structure_comparison import collect_structure_comparisons
 from alpha_research.workflows.regular.structure_research import inspect_structure_plan
+from alpha_research.workflows.regular.mechanism_memory import record_memory
+from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT
 
 
 class FieldGroupRecovery:
@@ -275,8 +277,11 @@ class FieldGroupRecovery:
             result["field_research_status"] = "partial"
         if plan.get("structure_plan") is not None:
             result["structure_comparisons"] = collect_structure_comparisons(plan, completed)
-            result["structure_unresolved"] = inspect_structure_plan(self.repository.context, plan)["unresolved"]
+            structure = inspect_structure_plan(self.repository.context, plan)
+            result["structure_unresolved"] = structure["unresolved"]
             atomic_write_json(self.repository.batch / "structure_comparisons.json", result["structure_comparisons"])
+            if structure.get("mechanism_memory_contract") == MEMORY_CONTRACT:
+                result["mechanism_memory"] = record_memory(self.repository.context, plan, structure, completed)
         atomic_write_json(self.repository.batch / "results.json", result)
         if pending:
             raise BatchRecoveryRequired(

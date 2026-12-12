@@ -55,6 +55,7 @@ def observed_signal_rows(intent, raw, receipt_ref):
             "source": "verified_readback_pre_qualification", "sample": "IS",
             "alpha_id": alpha_id, "expression": expression,
             "hypothesis_id": evidence.get("hypothesis_id"), "stage": evidence.get("stage"),
+            **({"mechanism_key": evidence["mechanism_key"]} if "mechanism_key" in evidence else {}),
             "metrics": metrics, "evidence_ref": receipt_ref,
             "qualification": "not_evaluated", "causal_effect_proven": False,
         })
