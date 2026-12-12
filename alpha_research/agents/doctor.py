@@ -7,6 +7,9 @@ from urllib.parse import urlsplit
 from alpha_research.agents.configuration import RoleRoutingConfig, backend_kind
 from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.integrations.model.providers.executable import resolve_cli_executable
+from alpha_research.integrations.model.providers.cli_environment import (
+    resolve_cli_environment, claude_endpoint_configuration,
+)
 
 
 def _sdk_present():
@@ -55,6 +58,11 @@ def check_registered_roles(model_config, *, environ=None,
                 ready = False
             reason = ("CLI available locally; authentication and behavior unverified"
                       if ready else "CLI executable not found")
+            if ready and provider == "claude_cli":
+                route = claude_endpoint_configuration(resolve_cli_environment(provider, environment))
+                ready = route != "CUSTOM_ENDPOINT_MISSING_AUTH"
+                reason = (route + "; remote authentication and behavior unverified" if ready
+                          else route + "; set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
         elif provider == "antigravity_sdk":
             env_name = spec["api_key_env"]
             has_key = bool(environment.get(env_name))

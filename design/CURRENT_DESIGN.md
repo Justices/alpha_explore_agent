@@ -159,3 +159,5 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 工作台进程在状态根 `state/logs/runtime/workbench.log` 持有轮转日志（5 MiB，5 个备份），独立 Runtime 和运行类独立 CLI 使用按 PID 隔离的日志文件，避免多个进程写同一轮转文件。只读 CLI 不额外创建日志文件。子进程继承专用 stderr 管道，父进程持续排空并转发受控 JSON 日志帧至同一控制台与服务日志；不等待研究结束才显示。任意原始 stderr（含非 UTF-8、供应商输出、未格式化异常）不直接打印或持久化，只记录抑制行数与退出边界。stdout 保留既有结果协议，由 LaunchExecution 解析、封存退出回执，不转作日志。单个日志不可用不能改变研究结果或成为重试、恢复、释放占用的授权。
 
 业务进度 `write_progress` 仍写原有 `{time,message}` JSONL，且将安全文本同步到统一运行日志。进度、运行日志、模型审计、Intent 与封存回执职责分离；运行日志不能证明任务已退出或平台回测已完成。日志不得传入完整模型 Prompt/响应、HTTP body、查询参数、Cookie、Authorization、原始供应商错误及凭证；异常记录类型与源码位置，集中脱敏作为第二道防线。源码见 [统一日志](../alpha_research/observability.py)、[子进程日志流](../alpha_research/integrations/process/log_stream.py)。
+
+CLI Provider 环境隔离按后端实施，见 [CLI 环境策略](../alpha_research/integrations/model/providers/cli_environment.py)。Claude Code 第三方 Anthropic 兼容端点从启动 Shell 继承 `ANTHROPIC_BASE_URL` 与 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`，支持明确的模型选择环境变量；不导入用户 settings、不放开工具/MCP、不向 Codex 或其他 Agent 透传 Claude 凭证。自定义端点缺认证变量时 doctor 与实际调用都在本地阻断；只记录固定类别，不记录 endpoint 或凭证。

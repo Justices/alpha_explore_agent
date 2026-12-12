@@ -20,6 +20,9 @@ from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompts import instruction_for
 from alpha_research.observability import get_logger, failure_detail
+from alpha_research.integrations.model.providers.cli_environment import (
+    resolve_cli_environment, claude_endpoint_configuration,
+)
 
 logger = get_logger(__name__)
 
@@ -28,30 +31,6 @@ CLI_COMMANDS = {
     "codex_cli": "codex",
     "claude_cli": "claude",
 }
-_CLI_ENVIRONMENT = {
-    "PATH",
-    "PATHEXT",
-    "SYSTEMROOT",
-    "WINDIR",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "HOME",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "CODEX_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_STATE_HOME",
-    "LANG",
-    "LC_ALL",
-}
-
 
 def _cli_failure_kind(stderr, stdout):
     """Classify provider failures locally; never emit raw provider output."""
@@ -205,18 +184,13 @@ class LocalCliModelTool:
         model = self.config.get("model")
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise CliModelError("local model name must be nonempty")
-        env = {
-            key: value
-            for key, value in self.environ.items()
-            if key.upper() in _CLI_ENVIRONMENT
-        }
-        # Older Windows Claude installations may require this explicit path.
-        # Preserve only this non-credential setting, not arbitrary provider env.
+        env = resolve_cli_environment(provider, self.environ)
         if provider == "claude_cli":
-            bash_path = next((v for k, v in self.environ.items()
-                              if k.upper() == "CLAUDE_CODE_GIT_BASH_PATH"), None)
-            if bash_path:
-                env["CLAUDE_CODE_GIT_BASH_PATH"] = bash_path
+            route = claude_endpoint_configuration(env)
+            if route == "CUSTOM_ENDPOINT_MISSING_AUTH":
+                logger.error("CLI runtime unavailable provider=%s reason=%s", provider, route)
+                raise CliModelError("Claude custom endpoint requires ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
+            logger.info("Claude CLI authentication configuration mode=%s (remote unverified)", route)
         try:
             executable = resolve_cli_executable(provider, name, env)
         except CliModelError:

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from alpha_research.integrations.model.providers.cli import LocalCliModelTool, _cli_failure_kind
 from alpha_research.integrations.model.providers.executable import CliModelError
+from alpha_research.integrations.model.providers.cli_environment import resolve_cli_environment
 
 
 class CliProviderDiagnosticTests(unittest.TestCase):
@@ -22,12 +23,17 @@ class CliProviderDiagnosticTests(unittest.TestCase):
                 self.assertEqual(_cli_failure_kind(output, ""), expected)
         self.assertEqual(_cli_failure_kind(b"", b"\xff\nNot logged in"), "AUTHENTICATION_REQUIRED_OR_FAILED")
 
-    def test_claude_environment_keeps_git_bash_path_not_credentials(self):
+    def test_claude_environment_keeps_only_provider_owned_credentials(self):
         tool = LocalCliModelTool({"provider": "claude_cli"}, {
             "PATH": "fixture",
             "CLAUDE_CODE_GIT_BASH_PATH": r"C:\Git\bin\bash.exe",
             "BRAIN_PASSWORD": "must-not-pass",
-            "ANTHROPIC_API_KEY": "must-not-pass",
+            "ANTHROPIC_API_KEY": "claude-fixture",
+            "ANTHROPIC_BASE_URL": "https://example.invalid",
+            "ANTHROPIC_MODEL": "fixture-model",
+            "ANTHROPIC_AUTH_TOKEN": "claude-token-fixture",
+            "DEEPSEEK_API_KEY": "must-not-pass",
+            "ANTHROPIC_UNREVIEWED_VARIABLE": "must-not-pass",
         })
         result = subprocess.CompletedProcess([], 0, json.dumps({
             "type": "result", "subtype": "success", "result": '{"ok":true}'
@@ -39,10 +45,28 @@ class CliProviderDiagnosticTests(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["CLAUDE_CODE_GIT_BASH_PATH"], r"C:\Git\bin\bash.exe")
         self.assertNotIn("BRAIN_PASSWORD", env)
-        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertEqual(env["ANTHROPIC_API_KEY"], "claude-fixture")
+        self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "claude-token-fixture")
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://example.invalid")
+        self.assertEqual(env["ANTHROPIC_MODEL"], "fixture-model")
+        self.assertNotIn("DEEPSEEK_API_KEY", env)
+        self.assertNotIn("ANTHROPIC_UNREVIEWED_VARIABLE", env)
+        codex_env = resolve_cli_environment("codex_cli", tool.environ)
+        self.assertNotIn("ANTHROPIC_API_KEY", codex_env)
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", codex_env)
+        self.assertNotIn("ANTHROPIC_BASE_URL", codex_env)
         self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
         self.assertEqual(run.call_args.kwargs["input"], "fixture")
         self.assertEqual(run.call_args.args[0][-2:], ["--tools", ""])
+
+    def test_custom_endpoint_missing_auth_is_blocked_before_execution(self):
+        tool = LocalCliModelTool({"provider": "claude_cli"}, {
+            "PATH": "fixture", "ANTHROPIC_BASE_URL": "https://example.invalid"
+        })
+        with patch("subprocess.run") as run:
+            with self.assertRaisesRegex(CliModelError, "requires ANTHROPIC_API_KEY"):
+                tool.invoke("fixture")
+        run.assert_not_called()
 
     def test_failure_does_not_expose_raw_output(self):
         tool = LocalCliModelTool({"provider": "claude_cli"}, {"PATH": "fixture"})

@@ -233,3 +233,7 @@
 用户报告选用 Claude 执行时发生错误，尚未提供原始错误或本地版本，因此不能确认根因。源码确认 CLI Provider 仍将 stderr 重定向至 DEVNULL，且 Windows 的 Claude Git Bash 路径未在环境白名单中。本次保留受控内存中的 stderr/stdout，仅在失败时输出固定分类（可执行文件、认证、参数、网络/TLS、限额、超时、未分类等）和退出码，不输出原始内容、不扩大凭证继承、不启用工具或 MCP。仅 Claude CLI 继承 `CLAUDE_CODE_GIT_BASH_PATH`，保留其他环境隔离。新增 `tests/test_cli_provider_diagnostics.py` 离线测试；尚未执行用户本机的 Claude，也未调用真实模型。
 
 Windows 验证：同一启动终端执行 `where claude`、`claude --version`、`claude auth status --text`，再执行 `python -m alpha_research --state-root .alpha-runtime --lead claude-code --executor claude-code models doctor`。READY_LOCAL 仅证明本地可执行文件可定位。真实模型 smoke 须显式授权，不调用 BRAIN。原生 exe 安装、认证状态与用户实际环境仍需核对；当前 Claude 兼容性状态为 NOT_VERIFIED。
+
+### 2026-12-12 Claude 第三方认证环境修复
+
+用户本地 Mac 日志显示 DEU/1/TOP500 Regular 的首个 select_scope 调用和独立 models smoke 均在 claude_cli exit_code=1 / AUTHENTICATION_REQUIRED_OR_FAILED 停止。用户确认使用 ANTHROPIC_BASE_URL + API Key 接入其他模型服务。源码核对：Workbench → Python 研究子进程原已继承 Shell 环境，Python → CLI Provider 原白名单缺失该配置，且禁用用户 settings 来源。修正第二层环境策略，按 Provider 显式放行 Claude 专属 endpoint、API Key/Auth Token、OAuth Token 以及常用模型选择变量；Codex 不获得上述变量，BRAIN/其他 Provider 凭证仍排除。自定义 endpoint 缺 API Key/Auth Token 时在本地阻断；doctor 仅输出固定配置类别与存在性，不输出地址、密钥，不证明认证通过。保持禁用工具、MCP、用户 settings、会话持久化，不读取或导入 Claude 用户配置文件，不新增自动认证回退。认证值必须由启动 Workbench 的 Shell 导出。补充离线 Provider 和 doctor 回归，真实第三方调用与本机验收仍待执行。
