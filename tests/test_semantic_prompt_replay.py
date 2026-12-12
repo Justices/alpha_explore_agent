@@ -1,4 +1,4 @@
-"""Offline historical prompt migration using the real journal and replay."""
+"""Only identical model decision routes may replay."""
 import json
 import tempfile
 import unittest
@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.agents.model_contracts import ProviderResponse
-from alpha_research.agents.route_compatibility import _LEGACY_SEMANTIC_INSTRUCTIONS
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS, KNOWLEDGE_POLICY
@@ -36,13 +35,12 @@ class SemanticPromptReplayTests(unittest.TestCase):
         identity = recorder.attach_batch(
             DecisionIdentity.create(research_id="research-fixture"), root / "batch")
         request = DecisionRequest.create(task, {"packet": 1}, identity=identity)
-        with patch.dict(TASK_INSTRUCTIONS, {task: _LEGACY_SEMANTIC_INSTRUCTIONS[task]}):
-            first = recorder.invoke(request)
+        first = recorder.invoke(request)
         self.assertEqual(model.calls, 1)
         return request, first
 
-    def test_known_upgrade_replays_original_without_dispatch_or_mutation(self):
-        for task in _LEGACY_SEMANTIC_INSTRUCTIONS:
+    def test_identical_route_replays_original_without_dispatch_or_mutation(self):
+        for task in ("analyze_dataset_semantics", "analyze_field_semantics"):
             with self.subTest(task=task), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 request, original = self.create(root, task)
@@ -74,7 +72,7 @@ class SemanticPromptReplayTests(unittest.TestCase):
                         recorder.invoke(request)
                 self.assertEqual(model.calls, 0)
 
-    def test_known_migration_does_not_accept_corrupt_response(self):
+    def test_identical_route_does_not_accept_corrupt_response(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             request, original = self.create(root, "analyze_field_semantics")

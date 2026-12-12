@@ -7,10 +7,8 @@ from pathlib import Path
 
 from alpha_research.agents.registry import ModelRegistryError, load_role_profile
 from alpha_research.application.execution_resources import ExecutionResources
-from alpha_research.application.model_setup import (
-    prepare_registered_model_runtime, admitted_profile_compatibility,
-)
-from alpha_research.observability import get_logger
+from alpha_research.application.model_setup import prepare_registered_model_runtime
+from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.config import is_default_config_path, load_config
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
@@ -19,9 +17,6 @@ from alpha_research.application.task_configuration import TaskConfiguration
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.application.research_requests import ResearchRequestResolver
 from alpha_research.application.agent_composition import ResearchAgentFactory
-
-
-logger = get_logger(__name__)
 
 
 class ResearchSetupError(ValueError):
@@ -178,17 +173,8 @@ class ResearchCompositionRoot:
                     raise ModelRegistryError(
                         "select registered roles with --lead <id> --executor <id>"
                     )
-            if selections:
-                compatibility = admitted_profile_compatibility(
-                    cfg["model"], selections["profile_sha256"]
-                )
-                if compatibility is None:
-                    raise AdmittedModelProfileChanged("admitted model profile changed")
-                if compatibility != "EXACT":
-                    logger.info(
-                        "Admitted model profile compatibility verified migration=%s",
-                        compatibility,
-                    )
+            if selections and fingerprint_json(cfg["model"]) != selections["profile_sha256"]:
+                raise AdmittedModelProfileChanged("admitted model profile changed")
             if not model_free:
                 resources.model = self.dependencies.model_client_factory(cfg["model"])
         resources.config = cfg

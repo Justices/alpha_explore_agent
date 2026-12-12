@@ -10,8 +10,6 @@ from alpha_research.agents.registry import (
 )
 from alpha_research.agents.governance import validate_policy
 from alpha_research.config import load_config
-from alpha_research.state.fingerprint import fingerprint_json
-from copy import deepcopy
 
 
 # Strictly isolated synthetic Super/Optimization domain mock only. This is not
@@ -44,29 +42,6 @@ def prepare_registered_model_runtime(config, assignments, registry_path):
     result["model"] = profile
     result["model_governance"] = policy
     return result
-
-
-def admitted_profile_compatibility(effective, expected_sha):
-    """Verify the full admission, allowing only an explicitly known route addition.
-
-    41ea9ad added review_native_signal -> research_executor to the bundled
-    role profile. Earlier admissions hashed the entire previous profile,
-    including task_roles. Reconstruct that exact predecessor and require its
-    original full digest, not just matching role names. The selected registry
-    backend definitions, existing task routes, default role and all other
-    profile fields therefore remain bound. No stored fingerprint is rewritten.
-    Existing per-call replay route and evidence checks still apply.
-    """
-    if fingerprint_json(effective) == expected_sha:
-        return "EXACT"
-    routes = effective.get("task_roles") if isinstance(effective, dict) else None
-    if not isinstance(routes, dict) or routes.get("review_native_signal") != "research_executor":
-        return None
-    predecessor = deepcopy(effective)
-    del predecessor["task_roles"]["review_native_signal"]
-    if fingerprint_json(predecessor) == expected_sha:
-        return "ADD_NATIVE_SIGNAL_REVIEW"
-    return None
 
 
 def load_preparation_config(config_path, *, explicit=False):

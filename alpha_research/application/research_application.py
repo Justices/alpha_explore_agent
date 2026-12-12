@@ -33,7 +33,7 @@ class ResearchCommandApplication:
             elif isinstance(exc, AdmittedModelProfileChanged):
                 write_progress(
                     "研究已暂停 · MODEL_PROFILE_CHANGED：模型或角色路由配置与原任务不一致，"
-                    "且无法匹配已知兼容版本；保留原任务及回测证据"
+                    "；请创建新任务，保留原任务及回测证据"
                 )
             else:
                 write_progress(f"研究已暂停，异常类型：{type(exc).__name__}")

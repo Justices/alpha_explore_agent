@@ -35,7 +35,6 @@ from alpha_research.integrations.model.providers.codex_usage import CodexUsageJo
 from alpha_research.integrations.model.unbound import UnboundCallVerifier
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
-from alpha_research.agents.route_compatibility import compatible_semantic_replay_routes
 
 
 class ModelInvocationService:
@@ -143,14 +142,6 @@ class ModelInvocationService:
             route_sha = hashlib.sha256(_json_bytes(identity)).hexdigest()
         backend_digest = hashlib.sha256(_json_bytes(config)).hexdigest()
         return config, selected_role, selected_backend, route_sha, backend_digest
-
-    @staticmethod
-    def _compatible_replay_routes(task, config, role, backend):
-        return compatible_semantic_replay_routes(
-            task, role, backend, config,
-            TASK_INSTRUCTIONS.get(task, "Return one JSON object only."),
-            KNOWLEDGE_POLICY,
-        )
 
     def reconcile_saved_call(self, research_id, call_id):
         """Reconcile one successful journaled response without dispatching a model."""
@@ -267,7 +258,7 @@ class ModelInvocationService:
             for row in index["batches"]
         ):
             raise ModelError("saved call session index does not identify its owner")
-        config, role, backend, route_sha, backend_digest = self._call_route(task)
+        _, role, backend, route_sha, backend_digest = self._call_route(task)
         if record.get("agent_role") != role or record.get("agent_backend") != backend:
             raise ModelError(
                 "saved call audit role or backend differs from current configuration"
@@ -306,7 +297,6 @@ class ModelInvocationService:
             on_verified=settle,
             expected_research_id=research_id,
             expected_call_id=call_id,
-            compatible_route_shas=self._compatible_replay_routes(task, config, role, backend),
         )
         if replay is None:
             raise ModelError("saved call is absent from its owner's manifest")
@@ -367,8 +357,6 @@ class ModelInvocationService:
             append_event=self.journal.append_event,
             on_verified=reconcile_verified,
             expected_research_id=identity.research_id,
-            compatible_route_shas=self._compatible_replay_routes(
-                task, config, selected_role, selected_backend),
         )
         if replay is not None:
             logger.info("复用已验证模型决策 role=%s backend=%s", selected_role, selected_backend)

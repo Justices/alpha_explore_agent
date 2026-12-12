@@ -8,7 +8,6 @@ from unittest.mock import Mock, patch
 from alpha_research.agents.registry import (
     bundled_registry_path, load_registry, load_role_profile, select_registered_backends,
 )
-from alpha_research.application.model_setup import admitted_profile_compatibility
 from alpha_research.application.composition import ResearchCompositionRoot, AdmittedModelProfileChanged
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -27,33 +26,8 @@ class AdmittedModelProfileTests(unittest.TestCase):
         del self.previous["task_roles"]["review_native_signal"]
         self.admitted = fingerprint_json(self.previous)
 
-    def test_exact_and_known_additive_route(self):
-        saved = copy.deepcopy(self.current)
-        self.assertEqual(admitted_profile_compatibility(
-            self.current, fingerprint_json(self.current)), "EXACT")
-        self.assertEqual(admitted_profile_compatibility(
-            self.current, self.admitted), "ADD_NATIVE_SIGNAL_REVIEW")
-        self.assertEqual(self.current, saved)
-        self.assertEqual(self.current["task_roles"]["review_native_signal"], "research_executor")
-        self.assertEqual({k: self.current["task_roles"][k] for k in self.previous["task_roles"]},
-                         self.previous["task_roles"])
-
-    def test_any_other_profile_drift_stays_blocked(self):
-        for mutation in (
-            lambda x: x["backends"]["registry:claude-code"].update(timeout_seconds=999),
-            lambda x: x["task_roles"].update(analyze_field_semantics="research_executor"),
-            lambda x: x["task_roles"].update(review_native_signal="research_lead"),
-            lambda x: x["task_roles"].update(another_task="research_executor"),
-            lambda x: x.update(default_role="research_executor"),
-            lambda x: x["roles"]["research_lead"].update(backend="registry:deepseek"),
-        ):
-            with self.subTest(mutation=mutation):
-                changed = copy.deepcopy(self.current)
-                mutation(changed)
-                self.assertIsNone(admitted_profile_compatibility(changed, self.admitted))
-
-    def test_composition_accepts_known_upgrade_and_rejects_unknown_before_clients(self):
-        for digest, should_open in ((self.admitted, True), ("0" * 64, False)):
+    def test_composition_accepts_exact_profile_and_rejects_drift_before_clients(self):
+        for digest, should_open in ((fingerprint_json(self.current), True), (self.admitted, False), ("0" * 64, False)):
             with self.subTest(should_open=should_open):
                 dependencies = Mock()
                 root = ResearchCompositionRoot(dependencies)
