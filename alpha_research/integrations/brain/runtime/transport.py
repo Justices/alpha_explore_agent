@@ -2,12 +2,62 @@
 
 import time
 from threading import Condition
+from urllib.parse import urlsplit
 import requests
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 from alpha_research.progress import write_progress
 from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
+
+
+def _endpoint_kind(path):
+    """Only fixed route categories; never log IDs, query strings or URLs."""
+    if not isinstance(path, str):
+        return "UNKNOWN"
+    try:
+        parts = urlsplit(path).path.strip("/").split("/")
+    except ValueError:
+        return "UNKNOWN"
+    root = parts[0]
+    if root == "simulations":
+        return "SIMULATION_STATUS" if len(parts) > 1 else "SIMULATIONS"
+    if root == "alphas" and len(parts) > 1:
+        if len(parts) > 2:
+            if parts[2] == "recordsets":
+                return "ALPHA_RECORDSET"
+            if parts[2] == "correlations":
+                return "ALPHA_CORRELATION"
+            return "ALPHA_SUBRESOURCE"
+        return "ALPHA_DETAILS"
+    if parts[:3] == ["users", "self", "alphas"]:
+        return "USER_ALPHAS"
+    return {"data-fields": "DATA_FIELDS", "data-sets": "DATASETS",
+            "operators": "OPERATORS", "authentication": "AUTHENTICATION"}.get(root, "OTHER")
+
+
+def _json_failure_metadata(response):
+    """Derive bounded diagnostic facts without exposing body or headers."""
+    status = getattr(response, "status_code", None)
+    status = status if type(status) is int and 100 <= status <= 599 else None
+    headers = getattr(response, "headers", {})
+    content_type = headers.get("Content-Type", "") if hasattr(headers, "get") else ""
+    media = content_type.partition(";")[0].strip().lower() if isinstance(content_type, str) else ""
+    media_kind = ("JSON" if media == "application/json" or media.endswith("+json")
+                  else "HTML" if media in ("text/html", "application/xhtml+xml")
+                  else "TEXT" if media.startswith("text/") else "OTHER" if media else "ABSENT")
+    content = getattr(response, "content", None)
+    size = len(content) if isinstance(content, bytes) else None
+    prefix = content[:256].lstrip().lower() if isinstance(content, bytes) else b""
+    html = prefix.startswith((b"<!doctype html", b"<html", b"<head", b"<body"))
+    reason = ("EMPTY_RESPONSE" if size == 0 else "HTML_RESPONSE"
+              if html or media_kind == "HTML" else "INVALID_JSON")
+    request = getattr(response, "request", None)
+    method = getattr(request, "method", None)
+    method = method if isinstance(method, str) and method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "UNKNOWN"
+    url = getattr(request, "url", None) or getattr(response, "url", None)
+    retry_after = bool(headers.get("Retry-After")) if hasattr(headers, "get") else False
+    return method, _endpoint_kind(url), status, media_kind, size, reason, retry_after
 
 
 class BrainTransport:
@@ -28,14 +78,15 @@ class BrainTransport:
             self._active_calls += 1
         started = time.monotonic()
         safe_method = method if isinstance(method, str) and method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "OTHER"
+        endpoint = _endpoint_kind(path)
         try:
             response = self._request(method, path, retry_stop=retry_stop, **kwargs)
-            logger.debug("BRAIN HTTP %s status=%s elapsed_ms=%.1f", safe_method,
-                         response.status_code, (time.monotonic() - started) * 1000)
+            logger.debug("BRAIN HTTP %s endpoint=%s status=%s elapsed_ms=%.1f", safe_method,
+                         endpoint, response.status_code, (time.monotonic() - started) * 1000)
             return response
         except Exception as exc:
-            logger.warning("BRAIN HTTP %s failed elapsed_ms=%.1f error=%s", safe_method,
-                           (time.monotonic() - started) * 1000, failure_detail(exc))
+            logger.warning("BRAIN HTTP %s failed endpoint=%s elapsed_ms=%.1f error=%s", safe_method,
+                           endpoint, (time.monotonic() - started) * 1000, failure_detail(exc))
             raise
         finally:
             with self._idle:
@@ -107,6 +158,17 @@ class BrainTransport:
         try:
             return response.json()
         except (ValueError, TypeError) as exc:
+            method, endpoint, status, media, size, reason, retry_after = _json_failure_metadata(response)
+            # An empty pending simulation poll can be normal. The collector
+            # remains responsible for interpreting status and Retry-After.
+            pending = (endpoint == "SIMULATION_STATUS" and reason == "EMPTY_RESPONSE"
+                       and (status in (202, 204) or retry_after))
+            log = logger.debug if pending else logger.warning
+            position = getattr(exc, "pos", None)
+            log("BRAIN JSON decode failed method=%s endpoint=%s status=%s media=%s "
+                "body_bytes=%s reason=%s retry_after_present=%s json_position=%s",
+                method, endpoint, status, media, size, reason, retry_after,
+                position if type(position) is int else None)
             raise PlatformError("platform response is not readable JSON") from exc
 
     def paginate(self, path, params):

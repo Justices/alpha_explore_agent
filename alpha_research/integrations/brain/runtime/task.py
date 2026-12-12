@@ -12,6 +12,18 @@ from alpha_research.observability import get_logger, log_context, failure_detail
 
 logger = get_logger(__name__)
 
+# Fixed command vocabulary for diagnostics; unknown caller text is not logged.
+_LOG_COMMANDS = frozenset({
+    "simulation_slots", "collect_simulation_job", "readonly_probe_datasets",
+    "check_simulation_cache", "sync_backtest_cache", "tag_alpha",
+    "validate_simulation_settings", "get_datasets", "get_datafields", "get_operators",
+    "get_platform_setting_options", "get_simulation_settings_schema", "get_dataset_details",
+    "simulate_batch", "enqueue_regular_batch", "enqueue_simulation_resume",
+    "simulate_canary_once", "simulate_super", "resume_simulation_batch",
+    "check_local_self_correlation", "check_correlation", "audit_alphas",
+    "get_user_alphas", "get_alpha_details", "get_alpha_pnl", "get_alpha_yearly_stats",
+})
+
 
 @dataclass(frozen=True)
 class CaseServices:
@@ -74,7 +86,9 @@ class BrainTaskRuntime:
                 try:
                     return self._dispatch(command, params)
                 except Exception as exc:
-                    logger.warning("BRAIN 任务操作未完成 error=%s", failure_detail(exc))
+                    operation = command if isinstance(command, str) and command in _LOG_COMMANDS else "UNKNOWN"
+                    logger.warning("BRAIN 任务操作未完成 command=%s error=%s",
+                                   operation, failure_detail(exc))
                     raise
         finally:
             with self._idle:
