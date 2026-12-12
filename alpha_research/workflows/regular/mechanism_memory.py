@@ -142,6 +142,37 @@ def build_memory(context, field_plan, structure, completed):
             "unverified_child_refs": missing}
 
 
+def incremental_feedback(context, field_plan, structure, completed):
+    """Bounded experiment feedback from verified child evidence, not a new gate."""
+    if not completed or structure.get("mechanism_memory_contract") != MEMORY_CONTRACT:
+        return []
+    record = build_memory(context, field_plan, structure, completed)
+    return project_incremental_experiments(record)
+
+
+def project_incremental_experiments(record):
+    rows = []
+    for experiment in record["experiments"]:
+        if not experiment["observations"]:
+            continue
+        rows.append({
+            **{key: experiment[key] for key in (
+                "mechanism_key", "hypothesis_id", "experiment_id", "field_ids",
+                "evaluation_rule", "status", "reason", "measurements",
+                "conclusion_scope", "general_effectiveness_proven", "out_of_sample",
+            )},
+            "source_sha256": record["source_sha256"],
+            "observations": [
+                {key: item[key] for key in (
+                    "expression", "alpha_id", "stage", "metrics", "gate_status",
+                    "gate_failures", "source_ref", "results_sha256", "receipt_sha256",
+                )}
+                for item in experiment["observations"]
+            ],
+        })
+    return rows[-6:]
+
+
 def record_memory(context, field_plan, structure, completed):
     record = build_memory(context, field_plan, structure, completed)
     path = context.batch_dir / "mechanism_memory.json"

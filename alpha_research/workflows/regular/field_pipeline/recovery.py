@@ -7,7 +7,7 @@ from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.structure_comparison import collect_structure_comparisons
 from alpha_research.workflows.regular.structure_research import inspect_structure_plan
-from alpha_research.workflows.regular.mechanism_memory import record_memory
+from alpha_research.workflows.regular.mechanism_memory import incremental_feedback, record_memory
 from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT
 from alpha_research.workflows.regular.field_pipeline.common import FAMILY_GROUP_POLICY
 
@@ -60,6 +60,12 @@ class FieldGroupRecovery:
             if child not in ready:
                 break
             self._incrementally_qualified[number] = self._qualify_child(entry, child, attribute=True)
+
+    def mechanism_feedback(self, entries, structure, settings):
+        return incremental_feedback(
+            self.repository.context, {"groups": entries, "simulation_settings": settings},
+            structure, list(self._incrementally_qualified.values()),
+        )
 
     def inspect_plan(self, plan, *, resume_published=False):
         """Validate the whole saved queue before any reader or POST starts."""

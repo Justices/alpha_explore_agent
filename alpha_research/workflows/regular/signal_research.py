@@ -42,6 +42,11 @@ def validate_signal_progress(context, saved, plan):
             or not isinstance(snapshot.get("observations"), list)
             or len(snapshot["observations"]) > 24):
         raise BatchRecoveryRequired("signal feedback snapshot does not match its generation cursor")
+    if snapshot is not None and "mechanism_observations" in snapshot:
+        rows = snapshot["mechanism_observations"]
+        if (not isinstance(rows, list) or len(rows) > 6
+                or any(not isinstance(row, dict) for row in rows)):
+            raise BatchRecoveryRequired("invalid incremental mechanism feedback")
     if saved.get("generation_complete") is True and (cursor != len(targets) or snapshot is not None):
         raise BatchRecoveryRequired("complete signal generation has an unfinished cursor")
     anchors = {row["anchor_field"] for row in plan["relationships"]}

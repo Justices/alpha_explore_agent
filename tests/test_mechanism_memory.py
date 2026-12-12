@@ -48,6 +48,24 @@ class MechanismMemoryTests(unittest.TestCase):
         self.assertEqual(experiment_outcome(self.hypothesis, [observation("baseline", [1, 1]),
             bad, observation("control", [1, 1])])["status"], "INCONCLUSIVE")
 
+    def test_incremental_projection_keeps_verified_experiment_limit_and_scope(self):
+        from alpha_research.workflows.regular.mechanism_memory import project_incremental_experiments
+
+        observation = {"expression": "rank(a)", "alpha_id": "x", "stage": "signal",
+                       "metrics": {}, "gate_status": "PENDING", "gate_failures": [],
+                       "source_ref": "results.json", "results_sha256": "r", "receipt_sha256": "s"}
+        template = {"mechanism_key": "m", "hypothesis_id": "h", "field_ids": ["a"],
+                    "evaluation_rule": None, "status": "INCONCLUSIVE", "reason": "no_rule",
+                    "measurements": [], "conclusion_scope": "preregistered_experiment_only",
+                    "general_effectiveness_proven": False, "out_of_sample": "unverified"}
+        experiments = [{**template, "experiment_id": str(i), "observations": [observation]}
+                       for i in range(8)]
+        experiments.append({**template, "experiment_id": "missing", "observations": []})
+        rows = project_incremental_experiments({"experiments": experiments, "source_sha256": "original"})
+        self.assertEqual([row["experiment_id"] for row in rows], ["2", "3", "4", "5", "6", "7"])
+        self.assertTrue(all(row["out_of_sample"] == "unverified" for row in rows))
+        self.assertTrue(all(row["observations"][0]["receipt_sha256"] == "s" for row in rows))
+
     def test_mechanism_identity_uses_source_scope_and_exact_economic_declaration(self):
         original = mechanism_key(self.hypothesis, "dataset", "source")
         self.assertEqual(original, mechanism_key({**self.hypothesis, "field_ids": ["b", "a"]},

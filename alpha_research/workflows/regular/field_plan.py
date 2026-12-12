@@ -127,6 +127,9 @@ class FieldPlanService:
                     if snapshot is None:
                         snapshot = {"field_offset": start,
                                     "observations": pipeline.dispatcher.feedback_snapshot()}
+                        if pipeline.producer.group_policy is not None:
+                            snapshot["mechanism_observations"] = pipeline.recovery.mechanism_feedback(
+                                pipeline.producer.groups, structure_plan, settings)
                         generation["feedback_snapshot"] = snapshot
                         pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                                   validation=validation, failures=failures)
@@ -145,6 +148,8 @@ class FieldPlanService:
                         "prior_campaign_findings": context.prior_research,
                         "observed_simulation_feedback": snapshot["observations"],
                     }
+                    if snapshot.get("mechanism_observations"):
+                        request["observed_mechanism_feedback"] = snapshot["mechanism_observations"]
                     semantic_evidence = select_semantic_evidence(structure_plan, relevant)
                     if semantic_evidence is not None:
                         request["semantic_evidence"] = semantic_evidence
