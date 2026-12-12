@@ -74,6 +74,9 @@ class RegularScopeResolver:
         if not isinstance(combos, list) or not combos:
             raise ResearchError("live platform setting options unavailable")
         effective = dict(scope)
+        if effective.get("test_period") is None:
+            effective.pop("test_period", None)
+            effective.pop("_test_period_evidence", None)
         schema = options.get("simulation_settings_schema")
         if schema is None:
             schema = self.gateway.call("get_simulation_settings_schema")
@@ -85,7 +88,6 @@ class RegularScopeResolver:
             "pasteurization": "pasteurization",
             "unit_handling": "unitHandling",
             "nan_handling": "nanHandling",
-            "test_period": "testPeriod",
             "max_trade": "maxTrade",
         }
         selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
@@ -173,14 +175,14 @@ class RegularScopeResolver:
             "pasteurization",
             "unit_handling",
             "nan_handling",
-            "test_period",
             "max_trade",
         ):
             if effective.get(key) is None:
                 raise ResearchError(f"missing effective scope setting: {key}")
-        effective["_test_period_evidence"] = _validate_test_period(
-            effective["test_period"], schema.get("testPeriod")
-        )
+        if effective.get("test_period") is not None:
+            effective["_test_period_evidence"] = _validate_test_period(
+                effective["test_period"], schema.get("testPeriod")
+            )
         return effective
 
     def _validate_dataset_proof(self, scope, dataset_id, proof):

@@ -49,11 +49,12 @@ TASK_INSTRUCTIONS = {
         "Region is user-supplied and must never change. Choose supported Delay, Universe "
         "and Neutralization only from the provided live platform combinations. Choose "
         "every unsupplied setting listed in missing_settings from the live settings schema "
-        "using its exact choices or numeric/duration bounds. For test_period use a supported "
-        "ISO year/month/day duration. Provide an economic rationale and preserve every "
-        "supplied scope value. Never invent unsupported settings or leave missing settings null. "
+        "using its exact choices or numeric/duration bounds. Test period is optional and "
+        "owned by the explicit supplied scope, not by the model; do not choose or return it. "
+        "Provide an economic rationale and preserve every supplied scope value. "
+        "Never invent unsupported settings or leave required missing settings null. "
         "Return {delay, universe, neutralization, decay, truncation, pasteurization, "
-        "unit_handling, nan_handling, test_period, max_trade, reason}."
+        "unit_handling, nan_handling, max_trade, reason}."
     ),
     "select_dataset": (
         "Choose one dataset_id from the supplied live eligible Dataset pool. Explain its economic "

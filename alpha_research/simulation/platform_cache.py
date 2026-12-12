@@ -7,7 +7,7 @@ import json
 _SETTINGS = {
     "instrumentType", "region", "universe", "delay", "decay", "neutralization",
     "truncation", "pasteurization", "unitHandling", "nanHandling", "language",
-    "visualization", "testPeriod", "maxTrade",
+    "visualization", "maxTrade",
 }
 
 
@@ -52,7 +52,16 @@ def history_payload(alpha):
         key: value for key, value in settings.items() if key not in {"startDate", "endDate"}}}
     if payload["settings"].get("simulationMode") == "FULL":
         del payload["settings"]["simulationMode"]
-    if set(payload["settings"]) != required:
+    # An omitted test period is not evidence of any particular default.
+    # Keep explicit periods in history keys, and accept an absent period only
+    # when all remaining effective settings are present.
+    actual = set(payload["settings"])
+    if actual not in (required, required | {"testPeriod"}):
+        return None
+    if "testPeriod" in actual and (
+        not isinstance(payload["settings"]["testPeriod"], str)
+        or not payload["settings"]["testPeriod"].strip()
+    ):
         return None
     expression = alpha.get("regular")
     if isinstance(expression, dict):

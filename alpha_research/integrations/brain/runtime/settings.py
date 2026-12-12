@@ -23,7 +23,10 @@ class SimulationSettings:
 
     @staticmethod
     def to_platform(settings):
-        return {SETTING_KEYS.get(key, key): value for key, value in settings.items()}
+        return {
+            SETTING_KEYS.get(key, key): value for key, value in settings.items()
+            if not (key in {"test_period", "testPeriod"} and value is None)
+        }
 
     @staticmethod
     def validate(settings):
@@ -40,7 +43,6 @@ class SimulationSettings:
             "nan_handling",
             "language",
             "visualization",
-            "test_period",
             "max_trade",
         )
         if not isinstance(settings, dict) or any(
@@ -84,9 +86,9 @@ class SimulationSettings:
             raise PlatformError("invalid simulation truncation")
         if type(settings["visualization"]) is not bool:
             raise PlatformError("invalid simulation visualization setting")
-        if (
-            not isinstance(settings["test_period"], str)
-            or not settings["test_period"].strip()
+        period = settings.get("test_period")
+        if period is not None and (
+            not isinstance(period, str) or not period.strip()
         ):
             raise PlatformError("invalid simulation test period")
         return {"compatible": True, "entry_point": "local_platform_runtime"}

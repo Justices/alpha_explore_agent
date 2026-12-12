@@ -1124,7 +1124,6 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             "pasteurization",
             "unit_handling",
             "nan_handling",
-            "test_period",
             "max_trade",
         )
         for key in keys:
@@ -1134,6 +1133,8 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(
             set(context["supported_settings_schema"]), set(keys) - {"neutralization"}
         )
+        self.assertNotIn("test_period", scope)
+        self.assertNotIn("_test_period_evidence", scope)
         self.assertEqual(scope["delay"], 1)
         self.assertEqual(scope["universe"], "TOP3000")
         self.assertNotIn("simulate_batch", [name for name, _ in self.gateway.calls])

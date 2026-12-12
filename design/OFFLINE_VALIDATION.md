@@ -253,3 +253,7 @@ Windows 验证：同一启动终端执行 `where claude`、`claude --version`、
 ### 2026-12-12 字段表达式输出超限修复
 
 现场 call_id 8bcd80801ce14e47ba70f1d1a5c67a27 的已封存错误响应显示 token_in=35244、token_out=32470，service_text 从 JSON 中间开始，尾部含明确的 Output token limit hit 提示。确认响应生成被中断，不能作为完整决策；精确供应商输出上限仍未知。修正 Regular 模型包 8/16 → 4，与平台 GROUP_SIZE=8 独立；旧游标先按原包校验，再缩小未完成部分，不改历史计划/预算/回执。保留全 Dataset 结构计划和变体研究契约，压缩重复设置及政策复述。Claude 适配器明确分类 OUTPUT_TOKEN_LIMIT，保留原回执、用量与失败记录，拒绝截断/续写片段，不自动重试、不自动加长上限。新增包游标、提示词、超限诊断离线测试，待 CI 与用户本机原任务恢复验证。4 为保守默认，尚无实测最优包大小证据；不保证任何第三方模型均不会再次超限。
+
+### 2026-12-12 testPeriod 可选化
+
+用户要求未传 testPeriod 时不发送。修改 Regular scope 解析、模型指令、Regular/PPA/诊断请求组装、共用 Runtime 参数校验和平台字段映射、历史缓存识别。未指定不补齐、不传 null、不代入 P0Y0M0D；显式指定仍按 schema 验证；已保存的显式设置及旧回测意图保持不变。缓存缺省请求与显式值分别索引，不猜测平台默认行为。Super/Optimization 已给出的设置仍保留，本次不重新设计其研究参数选择。新增缺省、null、显式值、非法值、缓存区分及既有 scope 选择回归；尚未运行真实 BRAIN API，待 CI 与本机验证。

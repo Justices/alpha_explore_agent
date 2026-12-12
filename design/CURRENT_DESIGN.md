@@ -163,3 +163,5 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 CLI Provider 环境隔离按后端实施，见 [CLI 环境策略](../alpha_research/integrations/model/providers/cli_environment.py)。Claude Code 第三方 Anthropic 兼容端点优先复用 CC Switch 同步的默认用户 `~/.claude/settings.json`：仅读取显式允许的认证、地址、模型字段；每次调用重新读取，已声明的供应商路由整体优先于 Shell 旧路由，不混合不同来源的端点与密钥。无文件路由时继续支持启动 Shell 的 `ANTHROPIC_BASE_URL` 与 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`。不加载完整用户 settings、不执行 apiKeyHelper/Hook、不放开工具/MCP、不向 Codex 或其他 Agent 透传 Claude 凭证。自定义端点缺认证变量时 doctor 与实际调用都在本地阻断；只记录固定类别，不记录 endpoint 或凭证。
 
 Regular 字段生成的模型请求包固定为 4 个目标字段，与 BRAIN 每组最多 8 条表达式、回测槽位及消费者预填水位独立。保留 Dataset 全局结构研究、每字段变体与完整研究契约，提示词要求简洁论证并返回一个完整 JSON。旧 8/16 字段包在恢复前仍按原包大小验证游标及前缀字段证据，后续未完成字段使用 4 字段包；不修改已发布回测组、预算或提交意图。Claude 输出超限提示为失败证据，不拼接或接受续写片段，不自动重试已计费调用。
+
+Regular/PPA 的 test_period 是用户可选约束：未指定或为 null 时不由模型补齐，不加入 effective Simulation settings 或 BRAIN HTTP payload；显式指定则以平台实时 schema 验证并转换为 testPeriod。诊断回测沿用该规则，优化保留已有源 Alpha 的显式设置。底层 transport 不发送 null testPeriod；缓存和提交指纹不猜测平台默认值，显式值和缺省请求保持不同键。旧任务的原始有效设置、意图与回执不迁移、不改写。

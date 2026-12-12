@@ -14,7 +14,8 @@ def platform_settings(scope, *, probe=False):
         "unit_handling": scope["unit_handling"],
         "nan_handling": scope["nan_handling"],
         "language": "FASTEXPR", "visualization": False,
-        "test_period": scope["test_period"],
+        **({"test_period": scope["test_period"]}
+           if scope.get("test_period") is not None else {}),
         "max_trade": scope["max_trade"],
     }
 
