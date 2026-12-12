@@ -315,3 +315,18 @@ role/backend and original identity/context/response/usage verification.
 New calls retain the current prompt; historical receipts remain immutable.
 Added offline replay and negative regression cases. No live provider or
 BRAIN request; CI and local recovery not yet verified.
+
+### Current-only execution contract cleanup
+
+User approved dropping legacy execution compatibility. Removed the two
+historical route/prompt migration exceptions and the old 8/16-field cursor
+conversion. New task/admission and Campaign records carry research_contract_version=3;
+older/missing versions cannot resume or acquire a new launch; historical
+queued records stay visible and do not reenter the queue. Regular field
+generation uses only the V3 signal path; old readers remain for historical
+evidence, not generation. New structure-plan execution requires schema 6.
+No original task, model receipt, platform intent, cache or result is deleted,
+reclassified as settled, or rewritten by the version check. Legacy standalone
+non-field evidence readers and storage schema migrations are intentionally
+retained for inspection. Added contract tests; automatic CI may still expose
+fixtures that assumed old execution. No live model or BRAIN operation invoked.

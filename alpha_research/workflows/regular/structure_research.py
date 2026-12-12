@@ -60,7 +60,7 @@ def validate_plan(plan, fields, *, version=2, ppa=False):
     return plan
 
 
-def load_plan(context, reference):
+def load_plan(context, reference, *, current_only=False):
     path = context.batch_dir / "dataset_structure_plan.json"
     if (not isinstance(reference, dict) or reference.get("ref") != path.name
             or path.is_symlink() or not path.is_file()
@@ -73,6 +73,8 @@ def load_plan(context, reference):
             or record.get("fields") != context.fields
             or record.get("operator_catalog") != context.operator_catalog):
         raise BatchRecoveryRequired("Dataset structure plan input evidence changed")
+    if current_only and (context.field_research_version != 3 or record.get("schema_version") != 6):
+        raise BatchRecoveryRequired("legacy Dataset plan cannot continue; original evidence retained")
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version,
@@ -122,16 +124,18 @@ def load_plan(context, reference):
 
 
 def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda: False):
+    if context.field_research_version != 3:
+        raise BatchRecoveryRequired("legacy field research cannot continue; original evidence retained")
     path = context.batch_dir / "dataset_structure_plan.json"
     if path.is_symlink():
         raise BatchRecoveryRequired("Dataset structure plan path is symlinked")
     if reference is not None:
-        return load_plan(context, reference), reference
+        return load_plan(context, reference, current_only=True), reference
     # A crash after capturing the decision but before publishing the empty
     # queue must reuse it, with the same input binding and no new model call.
     if path.exists():
         reference = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-        return load_plan(context, reference), reference
+        return load_plan(context, reference, current_only=True), reference
     semantic_mode = context.field_research_version == 3
     description = context.dataset_selection.get("description")
     profile, profile_sha, graph, graph_sha = (None, None, None, None)
@@ -246,8 +250,10 @@ def prepare_variants(proposed, field_id, plan, context, catalog, operators, seen
     return accepted
 
 
-def inspect_structure_plan(context, saved):
+def inspect_structure_plan(context, saved, *, current_only=False):
     """Recheck complete families against the frozen plan before restoring any reader."""
+    if current_only and context.field_research_version != 3:
+        raise BatchRecoveryRequired("legacy field research cannot continue; original evidence retained")
     if context.field_research_version not in {2, 3}:
         return None
     reference = saved.get("structure_plan")
@@ -257,7 +263,7 @@ def inspect_structure_plan(context, saved):
                 or (saved.get("generation_progress") or {}).get("next_field_offset", 0)):
             raise BatchRecoveryRequired("relationship generation is missing its frozen plan")
         return None
-    plan = load_plan(context, reference)
+    plan = load_plan(context, reference, current_only=current_only)
     if context.field_research_version == 3:
         validate_signal_progress(context, saved, plan)
     from alpha_research.workflows.regular.field_catalog import _catalog

@@ -8,6 +8,8 @@ from alpha_research.domain.research_contract import (
     current_research_contract, require_current_research_contract,
 )
 from alpha_research.orchestration.tasks.supervisor import TaskSupervisor
+from alpha_research.workflows.regular.field_plan import FieldPlanService
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 
 class CurrentResearchContractTests(unittest.TestCase):
@@ -33,6 +35,17 @@ class CurrentResearchContractTests(unittest.TestCase):
         tasks.launch_paths.assert_not_called()
         tasks.save.assert_not_called()
         admission.reserve.assert_not_called()
+
+    def test_old_field_plan_cannot_start_a_pipeline(self):
+        for version in (1, 2):
+            context = Mock(field_research_version=version)
+            service = FieldPlanService(stop_flag=None, decisions=Mock(), pipelines=Mock())
+            with self.assertRaises(BatchRecoveryRequired):
+                service.construct(None, context, [], {}, {}, set(), [], {})
+            with self.assertRaises(BatchRecoveryRequired):
+                service.execute(None, context)
+            service.pipelines.create.assert_not_called()
+            service.decisions.decide.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -15,22 +15,14 @@ class FieldGenerationPacketTests(unittest.TestCase):
         self.assertEqual(field_generation_progress(None, 40),
                          {"next_field_offset": 0, "packet_size": 4})
 
-    def test_legacy_cursor_migrates_without_repeating_or_skipping_fields(self):
-        fields = list(range(37))
-        for old_size, cursor in ((16, 16), (8, 24), (4, 28), (16, 37)):
-            with self.subTest(old_size=old_size, cursor=cursor):
-                saved = {"next_field_offset": cursor, "packet_size": old_size}
-                result = field_generation_progress(saved, len(fields))
-                size = result["packet_size"]
-                starts = range(result["next_field_offset"], len(fields), size)
-                packets = [fields[start:start + size] for start in starts]
-                self.assertEqual([field for packet in packets for field in packet],
-                                 fields[cursor:])
-                self.assertTrue(all(len(packet) <= 4 for packet in packets))
-                self.assertEqual(saved["packet_size"], old_size)
+    def test_current_cursor_resumes_without_repeating_or_skipping_fields(self):
+        for cursor in (0, 16, 28, 37):
+            with self.subTest(cursor=cursor):
+                saved = {"next_field_offset": cursor, "packet_size": 4}
+                self.assertEqual(field_generation_progress(saved, 37), saved)
 
     def test_invalid_legacy_cursor_is_not_silently_repaired(self):
-        for cursor, size in ((4, 16), (3, 4), (-1, 8), (41, 16), (0, 3), (False, 8)):
+        for cursor, size in ((16, 16), (24, 8), (37, 16), (3, 4), (-1, 8), (41, 16), (0, 3), (False, 8)):
             with self.subTest(cursor=cursor, size=size):
                 with self.assertRaises(BatchRecoveryRequired):
                     field_generation_progress({"next_field_offset": cursor,

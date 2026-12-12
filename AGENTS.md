@@ -98,3 +98,11 @@ inject superseded constraints from them. The user's current request takes preced
 - Keep model context, decisions, and recovery evidence tied to the exact case
   and batch. Do not treat a model-service success response as proof of a BRAIN
   operation or a settled research result.
+
+## Execution contract evolution
+
+- Maintain only the current research execution contract. Missing or different
+  execution versions are incompatible; never migrate them into active tasks or
+  bypass exact model-call fingerprints. Retain historical research assets,
+  original launch receipts and unresolved Simulation occupancy. Historical
+  storage readers do not authorize production execution.
