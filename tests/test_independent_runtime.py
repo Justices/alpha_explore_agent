@@ -277,7 +277,7 @@ class FakeClient:
 class TestIndependentRuntime(unittest.TestCase):
     def setUp(self):
         self.snapshot_root = (
-            Path(self.enterContext(tempfile.TemporaryDirectory())) / "knowledge"
+            Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "knowledge"
         )
         self.enterContext(
             patch(
@@ -287,8 +287,9 @@ class TestIndependentRuntime(unittest.TestCase):
         )
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
         self.client = FakeClient()
-        self.runtime = RuntimeFixture(Path(self.tmp.name), client=self.client)
+        self.runtime = RuntimeFixture(self.root, client=self.client)
         self.addCleanup(self.runtime.close)
         self.runtime.bind_case("case_1", "run_1")
         self.scope = {
@@ -348,7 +349,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(rows, [{"id": "analyst69"}])
         self._admit()
         self.assertTrue(
-            self.runtime.services.workspace.run_root.is_relative_to(Path(self.tmp.name))
+            self.runtime.services.workspace.run_root.is_relative_to(self.root)
         )
         self.assertFalse(any("brain-flow" in str(call) for call in self.client.calls))
         self.assertEqual(self.client.calls[0][2]["region"], "GLB")
@@ -403,7 +404,7 @@ class TestIndependentRuntime(unittest.TestCase):
         )
         client = FakeClient()
         restarted = RuntimeFixture(
-            Path(self.tmp.name) / "different-state-root", client=client
+            self.root / "different-state-root", client=client
         )
         self.addCleanup(restarted.close)
         restarted.bind_case("case_2", "run_1")
@@ -430,7 +431,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual([call[1] for call in client.calls][-1], "/data-sets")
         other = FakeClient()
         other.catalog_account = "other-fixture-account"
-        other_runtime = RuntimeFixture(Path(self.tmp.name), client=other)
+        other_runtime = RuntimeFixture(self.root, client=other)
         self.addCleanup(other_runtime.close)
         other_runtime.bind_case("case_3", "run_1")
         other_runtime.prepare_catalog("get_datafields", request)
@@ -457,7 +458,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertTrue(first_ref.is_file())
         self.assertFalse((self.runtime.services.workspace.run_root / relative).exists())
         client = FakeClient()
-        restarted = RuntimeFixture(Path(self.tmp.name), client=client)
+        restarted = RuntimeFixture(self.root, client=client)
         self.addCleanup(restarted.close)
         restarted.bind_case("case_2", "run_1")
         self.assertEqual(restarted.dispatch("get_operators", {}), operators)
@@ -473,7 +474,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual([call[1] for call in client.calls], ["/operators"])
 
     def test_catalog_progress_distinguishes_fetch_hit_and_expiration(self):
-        progress = Path(self.tmp.name) / "progress.jsonl"
+        progress = self.root / "progress.jsonl"
         request = {**self.scope, "dataset_id": "analyst69"}
         with patch.dict(os.environ, {"ALPHA_RESEARCH_PROGRESS_FILE": str(progress)}):
             self.runtime.dispatch("get_datafields", request)
@@ -619,7 +620,7 @@ class TestIndependentRuntime(unittest.TestCase):
             )
 
     def test_account_cache_can_be_created_before_any_research_case(self):
-        runtime = RuntimeFixture(Path(self.tmp.name) / "fresh", client=FakeClient())
+        runtime = RuntimeFixture(self.root / "fresh", client=FakeClient())
         self.addCleanup(runtime.close)
         self.assertEqual(
             runtime.account.history.check(
@@ -838,7 +839,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(posts[0][3]["settings"]["testPeriod"], "P0Y0M")
         self.assertEqual(posts[0][3]["settings"]["pasteurization"], "ON")
         self.assertTrue(
-            Path(result["runner"]["output"]).is_relative_to(Path(self.tmp.name))
+            Path(result["runner"]["output"]).is_relative_to(self.root)
         )
         self.assertTrue(
             Path(result["runner"]["output"]).with_suffix(".admission.json").is_file()
@@ -921,7 +922,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
 
     def test_stop_cli_waits_for_inflight_post_then_blocks_later_posts(self):
-        root = Path(self.tmp.name) / "app"
+        root = self.root / "app"
         runtime = RuntimeFixture(root / "state", client=self.client)
         runtime.bind_case("case_1", "run_1")
         runtime.prepare_catalog("get_datafields", {**self.scope, "dataset_id": "analyst69"})
@@ -1292,7 +1293,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(row["risk_neutralized_state"], "absent")
         self.assertEqual(row["field_admission"]["fields"][0]["id"], "field_a")
         self.assertEqual(row["prod_corr"], 0.4)
-        self.assertTrue(Path(audited["audit_path"]).is_relative_to(Path(self.tmp.name)))
+        self.assertTrue(Path(audited["audit_path"]).is_relative_to(self.root))
 
     def test_audit_never_treats_missing_pairwise_as_pass(self):
         self._admit()
@@ -1774,7 +1775,7 @@ class TestIndependentRuntime(unittest.TestCase):
     def test_independent_audit_integrates_with_project_candidate_gate(self):
         self._admit()
         result = self.runtime.services.submission.regular(self._request())
-        batch = Path(self.tmp.name) / self.runner["batch_id"]
+        batch = self.root / self.runner["batch_id"]
         batch.mkdir()
         (batch / "simulation_raw.json").write_text(
             json.dumps({"runner": result["runner"]}), encoding="utf-8"
@@ -1842,7 +1843,7 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertTrue(gate["A1"]["canonical_audit"]["evidence_complete"])
 
     def test_complete_independent_research_batch_with_mocked_platform(self):
-        runtime = RuntimeFixture(Path(self.tmp.name) / "state", client=self.client)
+        runtime = RuntimeFixture(self.root / "state", client=self.client)
         for command, params in (("get_datasets", self.scope),
                 ("get_datafields", {**self.scope, "dataset_id": "analyst69"}),
                 ("get_dataset_details", {"dataset_id": "analyst69"}), ("get_operators", {})):
@@ -1935,9 +1936,9 @@ class TestIndependentRuntime(unittest.TestCase):
                 )
                 return ProviderResponse.create(deepcopy(decisions[task]))
 
-        stop_flag = Path(self.tmp.name) / "state" / "stop.flag"
+        stop_flag = self.root / "state" / "stop.flag"
         agent = build_regular_batch_runner(
-            gateway, Model(), cfg, Path(self.tmp.name) / "runs", stop_flag=stop_flag
+            gateway, Model(), cfg, self.root / "runs", stop_flag=stop_flag
         )
         admission = SimulationAdmission.admit
 
@@ -1963,7 +1964,7 @@ class TestIndependentRuntime(unittest.TestCase):
                 "rank(field_a)", "analyst69", result["scope"], SETTINGS
             )
         )
-        reloaded = BacktestCache(Path(self.tmp.name) / "runs" / "backtest_cache.cache")
+        reloaded = BacktestCache(self.root / "runs" / "backtest_cache.cache")
         self.assertTrue(
             reloaded.find("rank(field_a)", "analyst69", result["scope"], SETTINGS)
         )
@@ -1987,7 +1988,7 @@ class TestIndependentRuntime(unittest.TestCase):
             "A3": pnl([0, 1, 0, 1, 0]),
         }
         self.client.single_alpha_ids = ["A1", "A2", "A3"]
-        runtime = RuntimeFixture(Path(self.tmp.name) / "state", client=self.client)
+        runtime = RuntimeFixture(self.root / "state", client=self.client)
         for command, params in (("get_datasets", self.scope),
                 ("get_datafields", {**self.scope, "dataset_id": "analyst69"}),
                 ("get_dataset_details", {"dataset_id": "analyst69"}), ("get_operators", {})):
@@ -2077,7 +2078,7 @@ class TestIndependentRuntime(unittest.TestCase):
                 return ProviderResponse.create(deepcopy(decisions[task]))
 
         agent = build_regular_batch_runner(
-            gateway, Model(), cfg, Path(self.tmp.name) / "runs"
+            gateway, Model(), cfg, self.root / "runs"
         )
         first = agent.execute(
             BatchSpec("forecast future returns", dataset_id="analyst69")

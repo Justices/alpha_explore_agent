@@ -18,7 +18,7 @@ class TestStreamingFieldRecovery(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.batch = Path(self.temp.name) / "20261129_120000_abcdef12"
+        self.batch = Path(self.temp.name).resolve() / "20261129_120000_abcdef12"
         self.agent = Mock()
         self.agent.gateway.supports_deferred_simulations = True
         self.agent.stop_flag = None

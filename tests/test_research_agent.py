@@ -407,7 +407,7 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
     def setUp(self):
         self.tmp_parent = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp_parent.cleanup)
-        self.tmp = SimpleNamespace(name=str(Path(self.tmp_parent.name) / "runs"))
+        self.tmp = SimpleNamespace(name=str(Path(self.tmp_parent.name).resolve() / "runs"))
         Path(self.tmp.name).mkdir()
         self.gateway = FakeGateway(self.tmp.name)
         self.config = deepcopy(DEFAULT_CONFIG)

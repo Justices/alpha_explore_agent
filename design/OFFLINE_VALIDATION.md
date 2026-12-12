@@ -372,3 +372,8 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 ## macOS V1 专项验证：临时目录规范化（待复验）
 
 用户在 macOS Python 3.13.14、源码基线 addb548 报告 1 error / 3 failures：first_packet_published_before_final、graph_reuses_exact_semantic_snapshot_with_origin、full_pool_packets_and_same_source_reuse、stable_semantics_reuses_when_only_screening_statistics_change。源码核对：正式 BatchContext 与 ExpressionGroupRepository 均 resolve 根路径；新增专项 SimpleNamespace fixture 未规范化 tempfile 根，macOS /var 系统别名可能触发严格祖先 symlink 检查，导致组写入被拒、共享 profile/packet/graph 缓存失效。修复 fixture 入口为规范路径，不修改业务缓存、指纹、写锁或路径安全检查；补充缓存目录和回测组目录真实 symlink 拒绝用例。用户日志未包含总运行数，不能宣称其他专项全部通过。当前待用户 macOS 复验，未运行真实模型、Simulation 或 Alpha 提交。
+
+
+## macOS V2 本地集成验证（待复验）
+
+用户日志：128 tests / 6.962s，15 errors + 3 failures。全部已报告异常发生于非规范临时路径（/var 与 /private/var）：BatchRepository 祖先符号链接拒绝 13 项、relative_to 不同路径拼写 2 项、is_relative_to 失败 3 项。集中规范化共享 streaming fixture、independent runtime 的状态/快照根、结构研究及 research agent 测试入口。不修改正式路径防护。静态检查另发现 DatasetStructureResearchTests 仍调用 v2 研究生产入口（已由现行 v3 约束明确拒绝），更新为完整 v3 语义/图/假设/经济审核夹具，失败家族禁止 baseline fallback；新增旧 v2 不发起模型或回测的拒绝测试。此为源码修正，当前提交尚待 macOS 和 CI 实际复验。推荐按现有 CI 使用规范 TMPDIR 运行剩余本地测试。不执行真实模型/BRAIN/Alpha 提交。

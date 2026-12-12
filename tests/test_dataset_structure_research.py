@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests import test_streaming_field_recovery as fixtures
+from tests.test_signal_economic_review import answer as review_answer
+from alpha_research.workflows.regular.semantic_analysis import DATASET_ATTRIBUTES, FIELD_ATTRIBUTES
 from alpha_research.workflows.regular.batch_context import BatchContext
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.field_plan import FieldPlanService
@@ -43,7 +45,8 @@ class DatasetStructureResearchTests(unittest.TestCase):
                       "description": "Comparable observation"} for f in ("a", "b")]
         self.context = BatchContext.from_record(self.batch, {
             **self.context.to_record(), "fields": self.rows, "field_research": True,
-            "field_research_version": 2, "operators": ["rank", "ts_mean"],
+            "field_research_version": 3, "operators": ["rank", "ts_mean"],
+            "dataset_selection": {"description": "Comparable synthetic observations"},
             "operator_catalog": [{"name": "rank", "definition": "rank(x)"},
                                  {"name": "ts_mean", "definition": "ts_mean(x,d)"}],
         })
@@ -65,14 +68,45 @@ class DatasetStructureResearchTests(unittest.TestCase):
 
     def decide(self, task, request, **kwargs):
         self.requests.append((task, request))
-        if task == "plan_dataset_structures":
-            result = {"relationships": [relationship()], "unresolved": []}
-        else:
-            expressions = {"a": ["rank(a)"], "b": ["rank(b)"]}
-            if request.get("dataset_structure_plan"):
-                expressions["a"] += ["rank(a)-rank(b)", "rank(ts_mean(rank(a)-rank(b),5))"]
+        if task == "analyze_dataset_semantics":
+            result = {"dataset": {
+                "description_excerpt": request["dataset_description"],
+                "interpretation": "Comparable synthetic observations",
+                "uncertainties": ["Predictive direction is unknown"],
+                "attributes": dict.fromkeys(DATASET_ATTRIBUTES)}}
+        elif task == "analyze_field_semantics":
+            result = {"fields": [{"field_id": row["id"],
+                "description_excerpt": row["description"], "interpretation": "Observed level",
+                "semantic_role": "level", "signal_use": "signal",
+                "uncertainties": ["Timing unknown"], "attributes": dict.fromkeys(FIELD_ATTRIBUTES)}
+                for row in request["fields"]]}
+        elif task == "build_field_relationship_graph":
+            result = {"edges": [{"from_field": "a", "to_field": "b",
+                "relationship_type": "relative_value", "economic_relation": "Compare observed levels",
+                "unit_alignment": "compatible", "time_alignment": "unknown",
+                "source_excerpts": {row["field_id"]: row["description_excerpt"]
+                                    for row in request["semantic_profile"]["fields"]},
+                "uncertainties": ["Actual timing alignment is unverified"]}],
+                "unresolved": ["No other relationships asserted"]}
+        elif task == "plan_dataset_structures":
+            common = {**relationship(), "expected_sign": "conditional",
+                "prediction_horizon": "One month", "evidence_basis": "Comparable observed levels",
+                "evaluation_rule": None}
+            result = {"relationships": [
+                {**common, "design": "comparison", "field_usage": {"a": "Primary level", "b": "Reference level"},
+                 "graph_edge_ids": [request["relationship_graph"]["edges"][0]["edge_id"]]},
+                {**common, "id": "standalone_b", "anchor_field": "b", "field_ids": ["b"],
+                 "design": "standalone", "field_usage": {"b": "Independent level"}, "graph_edge_ids": []}],
+                "unresolved": []}
+        elif task == "review_signal_expressions":
+            result = {"reviews": [review_answer(row) for row in request["variants"]]}
+        elif task == "construct_field_expressions":
+            expressions = {"a": ["rank(a)", "rank(a)-rank(b)",
+                                  "rank(ts_mean(rank(a)-rank(b),5))"], "b": ["rank(b)"]}
             result = {"fields": [{"field_id": f, "variants": [proposal(e) for e in expressions[f]]}
                                  for f in request["target_field_ids"]]}
+        else:
+            raise AssertionError(f"unexpected model task: {task}")
         return SimpleNamespace(decision=result, call_id="offline-call",
                                identity=SimpleNamespace(session_id="offline-session"))
 
@@ -84,8 +118,10 @@ class DatasetStructureResearchTests(unittest.TestCase):
 
     def test_full_pool_plan_precedes_baselines_and_paired_structures(self):
         self.construct()
-        self.assertEqual(self.requests[0][0], "plan_dataset_structures")
-        self.assertEqual([r["id"] for r in self.requests[0][1]["fields"]], ["a", "b"])
+        self.assertEqual([task for task, _ in self.requests[:4]], [
+            "analyze_dataset_semantics", "analyze_field_semantics",
+            "build_field_relationship_graph", "plan_dataset_structures"])
+        self.assertEqual([r["id"] for r in self.requests[3][1]["fields"]], ["a", "b"])
         plan = read_json(self.batch / "field_research_plan.json")
         self.assertEqual(len(plan["variants"]), 4)
         self.assertEqual([v["comparison"]["stage"] for v in plan["variants"][:3]],
@@ -97,9 +133,11 @@ class DatasetStructureResearchTests(unittest.TestCase):
     def test_relationship_contract_reaches_each_published_group(self):
         self.construct()
         group = read_json(self.batch / "execution_plans" / "0001.json")
-        relational = [v for v in group["variants"] if "relationship_evidence" in v["research"]]
-        self.assertEqual(len(relational), 2)
-        self.assertEqual(relational[0]["research"]["relationship_evidence"]["expression"], "rank(a)-rank(b)")
+        relational = [v for v in group["variants"] if v["comparison"]["relationship_id"] == "relative_signal"]
+        self.assertEqual([v["comparison"]["stage"] for v in relational], ["baseline", "mechanism", "control"])
+        self.assertEqual(relational[1]["research"]["relationship_evidence"]["expression"], "rank(a)-rank(b)")
+        self.assertTrue(all(v["research"]["signal_review"]["decision"]["verdict"] == "PASS"
+                            for v in relational))
 
     def test_saved_plan_is_reused_without_another_model_call(self):
         from alpha_research.workflows.regular.structure_research import prepare_plan
@@ -107,7 +145,8 @@ class DatasetStructureResearchTests(unittest.TestCase):
         saved = read_json(self.batch / "field_research_plan.json")
         self.decisions.reset_mock()
         plan, ref = prepare_plan(self.context, self.decisions, None, saved["structure_plan"])
-        self.assertEqual(plan["relationships"], [relationship()])
+        self.assertEqual([row["id"] for row in plan["relationships"]], ["relative_signal", "standalone_b"])
+        self.assertEqual(len(plan["relationships"][0]["mechanism_key"]), 64)
         self.assertEqual(ref, saved["structure_plan"])
         self.decisions.decide.assert_not_called()
 
@@ -147,11 +186,10 @@ class DatasetStructureResearchTests(unittest.TestCase):
         self.decisions.decide.side_effect = decide
         self.construct()
         saved = read_json(self.batch / "field_research_plan.json")
-        self.assertEqual({v["field_id"] for v in saved["variants"]}, {"a", "b"})
-        baseline = next(v for v in saved["variants"] if v["field_id"] == "a")
-        self.assertEqual(baseline["expression"], "rank(a)")
-        self.assertEqual(baseline["comparison"]["unresolved_stages"], ["mechanism", "control"])
-        self.assertTrue(saved["field_failures"])
+        # V3 rejects the entire failed comparison; never publish a baseline
+        # fallback that was not independently selected as a hypothesis.
+        self.assertEqual({v["field_id"] for v in saved["variants"]}, {"b"})
+        self.assertEqual([row["field_id"] for row in saved["field_failures"]], ["a"])
 
     def test_incomplete_anchor_can_be_repaired_with_a_full_family(self):
         original = self.decide
@@ -168,12 +206,24 @@ class DatasetStructureResearchTests(unittest.TestCase):
         self.assertEqual(len(saved["variants"]), 4)
         self.assertEqual(saved["field_failures"], [])
 
+    def test_legacy_v2_research_cannot_start_new_execution(self):
+        from dataclasses import replace
+        from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+        self.context = replace(self.context, field_research_version=2)
+        with self.assertRaisesRegex(BatchRecoveryRequired, "legacy field research cannot continue"):
+            self.construct()
+        self.decisions.decide.assert_not_called()
+        self.agent.simulation.execute.assert_not_called()
+        self.assertFalse((self.batch / "field_research_plan.json").exists())
+
     def test_sign_flip_is_not_a_structural_control(self):
         from alpha_research.workflows.regular.structure_research import prepare_variants
         from alpha_research.workflows.regular.errors import ResearchError
         rows = [proposal("rank(a)"), proposal("rank(a)-rank(b)"), proposal("-(rank(a)-rank(b))")]
+        hypothesis = {**relationship(), "design": "comparison", "expected_sign": "conditional",
+                      "prediction_horizon": "One month", "evidence_basis": "Comparable levels"}
         with self.assertRaisesRegex(ResearchError, "change structure"):
-            prepare_variants(rows, "a", {"relationships": [relationship()]}, self.context,
+            prepare_variants(rows, "a", {"relationships": [hypothesis]}, self.context,
                 {f: {"type": "MATRIX", "dataset": "analyst10"} for f in ("a", "b")},
                 set(self.context.operators), set())
 
@@ -186,7 +236,9 @@ class DatasetStructureResearchTests(unittest.TestCase):
                 {"name": "ts_regression", "definition": "ts_regression(y,x,d)"}]))
         rows = [proposal("rank(a)"), proposal("rank(ts_regression(a,b,120))"),
                 proposal("rank(ts_mean(ts_regression(a,b,120),5))")]
-        result = prepare_variants(rows, "a", {"relationships": [relationship()]}, context,
+        hypothesis = {**relationship(), "design": "comparison", "expected_sign": "conditional",
+                      "prediction_horizon": "One month", "evidence_basis": "Comparable levels"}
+        result = prepare_variants(rows, "a", {"relationships": [hypothesis]}, context,
             {f: {"type": "MATRIX", "dataset": "analyst10"} for f in ("a", "b")},
             set(context.operators), set())
         self.assertEqual(len(result), 3)
@@ -247,7 +299,7 @@ class StructureComparisonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             children = []
             for index, variant in enumerate(variants):
-                child, alpha = Path(td) / str(index), f"A{index}"
+                child, alpha = Path(td).resolve() / str(index), f"A{index}"
                 children.append({"batch_dir": str(child)})
                 atomic_write_json(child / "prereg.json", {"dataset_id": "d", "simulation_settings": {"delay": 1}, "variants": [variant]})
                 atomic_write_json(child / "results.json", {"alpha_ids": [alpha], "gate": {alpha: {"status": "METRICS_FAILED"}},
@@ -268,12 +320,12 @@ class StructureComparisonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             decisions = Mock()
             decisions.decide.return_value = SimpleNamespace(decision={"summary": "Synthetic comparison"})
-            service = AttributionService(runs_root=Path(td), decisions=decisions, remedies=None, distiller=None)
+            service = AttributionService(runs_root=Path(td).resolve(), decisions=decisions, remedies=None, distiller=None)
             evidence = [{"alpha_id": f"A{i}", "expression": f"e{i}", "metrics": {"sharpe": float(i)}} for i in range(5)]
             evidence[-1]["comparison_design"] = {"stage": "mechanism", "relationship_id": "r", "parent_expression": "e3"}
             prereg = {"objective": "test", "dataset_id": "d", "scope": {"region": "USA"}}
             with patch("alpha_research.workflows.regular.attribution.BatchRepository.decision_identity", return_value=None):
-                service.attribute_groups(Path(td), prereg, {}, evidence)
+                service.attribute_groups(Path(td).resolve(), prereg, {}, evidence)
             context = decisions.decide.call_args_list[1].args[1]
             self.assertEqual(len(context["results"]), 1)
             self.assertEqual(context["component_comparisons"]["comparisons"][0]["metric_deltas"]["sharpe"], 1.0)
@@ -316,7 +368,7 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
         from alpha_research.state.store import file_sha256
         from alpha_research.workflows.regular.mechanism_sharing import published_sources
-        shared = Path(self.tmp_parent.name) / "managed"
+        shared = Path(self.tmp_parent.name).resolve() / "managed"
         registry = WorkspaceRegistry(shared)
         source_owner = WorkspaceBinding(shared, "a" * 32)
         receiver = WorkspaceBinding(shared, "b" * 32)
@@ -492,14 +544,15 @@ class PpaSignalResearchEndToEndTests(unittest.TestCase):
         )
         from alpha_research.state.records import offline_mock_record_scope
         from alpha_research.workflows.regular.batch_context import BatchSpec
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
             gateway = RegularRehearsalGateway(root, region="USA", dataset_ids=["synthetic"],
                                                category="OTHER")
             model = RegularRehearsalModel()
             config = default_config()
             config["scope"].update(region="USA", delay=1)
             with offline_mock_record_scope():
-                agent = build_regular_batch_runner(gateway, model, config, Path(root) / "runs")
+                agent = build_regular_batch_runner(gateway, model, config, root / "runs")
                 result = agent.execute(BatchSpec("Synthetic PPA exploration", dataset_id="synthetic",
                                                 ppa_profile=True, field_research=True))
             self.assertEqual(len(result["alpha_ids"]), 1)
