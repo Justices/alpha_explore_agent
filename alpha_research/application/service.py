@@ -1,6 +1,7 @@
 """Shared research application boundary for CLI and Workbench adapters."""
 
 from uuid import uuid4
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION, require_current_research_contract
 from dataclasses import replace
 from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
 from alpha_research.orchestration.control.service import ControlTaskService
@@ -79,6 +80,7 @@ class ResearchApplication:
                 self.ownership_migration.verify_binding(binding, ownership)
                 if (binding.directory / "task.json").is_file():
                     row = self.supervisor.tasks.load(binding.task_id)
+                    require_current_research_contract(row)
                     if selection is not None and row.get("models") != selection:
                         raise ValueError(
                             "recovery model selection conflicts with the original task"
@@ -195,6 +197,7 @@ class ResearchApplication:
             ):
                 raise ValueError("shared evidence can only enter an explicit recovery")
             request = {
+                "research_contract_version": RESEARCH_CONTRACT_VERSION,
                 "workflow": workflow,
                 "args": list(command),
                 "models": selection,
@@ -206,6 +209,8 @@ class ResearchApplication:
                 ),
             }
             operation = tasks.operation(task_id)
+            if operation is not None:
+                require_current_research_contract(operation["request"])
             if operation is None:
                 operation = tasks.reserve_operation(
                     task_id,
@@ -228,6 +233,7 @@ class ResearchApplication:
             WorkspaceRegistry(tasks.root).bind(binding)
             if (tasks.directory(task_id) / "task.json").exists():
                 saved = tasks.load(task_id)
+                require_current_research_contract(saved)
                 if (
                     saved["workflow"],
                     saved["args"],
@@ -242,6 +248,7 @@ class ResearchApplication:
             binding.root.mkdir(parents=True, exist_ok=True)
             row = {
                 "schema_version": 2,
+                "research_contract_version": RESEARCH_CONTRACT_VERSION,
                 "revision": None,
                 "task_id": task_id,
                 "workflow": workflow,
@@ -260,6 +267,7 @@ class ResearchApplication:
 
     def resume(self, task_id, target, workflow, *, continuous=False):
         with self.supervisor.lock:
+            require_current_research_contract(self.supervisor.tasks.load(task_id))
             binding = self.supervisor.tasks.binding(task_id)
             if binding.layout == "shared":
                 ownership = self.ownership.inspect(target, workflow, task_id)

@@ -12,6 +12,7 @@ from alpha_research.observability import get_logger, log_context, failure_detail
 
 logger = get_logger(__name__)
 from alpha_research.domain.tasks import LaunchSpec
+from alpha_research.domain.research_contract import current_research_contract, require_current_research_contract
 from alpha_research.state.launch_lifecycle import PROTOCOL, read_receipt
 from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.state.store import atomic_write_json, update_stop_flag
@@ -79,7 +80,13 @@ class TaskSupervisor:
                             saved.get("status") == "queued"
                             and read_receipt(receipt, row["launch_id"]) is None
                         ):
-                            rows.append(row)
+                            if current_research_contract(row):
+                                rows.append(row)
+                            else:
+                                # Preserve the old queue receipt, but do not
+                                # allow this launch to acquire new work.
+                                logger.warning("RESEARCH_CONTRACT_INCOMPATIBLE: historical queued task not restored",
+                                               extra={"task_id": row["task_id"]})
                             continue
                 except (OSError, ValueError, KeyError, TypeError, WriterLockError):
                     pass
@@ -111,6 +118,7 @@ class TaskSupervisor:
                     self.queue_paused = True
 
     def enqueue(self, row, command, workflow):
+        require_current_research_contract(row)
         with self.lock:
             if self.closed or not self.accepting or self._lease is None:
                 raise RuntimeError("task supervisor is not accepting work")
@@ -201,6 +209,7 @@ class TaskSupervisor:
                         return
                     task_id = row["task_id"]
                 try:
+                    require_current_research_contract(row)
                     self.configuration.verify(self.tasks.configuration(task_id), row)
                     binding = self.admission.reserve(row)
                     if binding is None:
@@ -382,6 +391,7 @@ class TaskSupervisor:
     def _resume(self, task_id, plan, *, attached=False):
         with self.lock:
             row = self.tasks.load(task_id)
+            require_current_research_contract(row)
             if (
                 task_id in self.threads
                 or task_id in self.admission.runtime.allocator.snapshot()["allocations"]
@@ -439,6 +449,7 @@ class TaskSupervisor:
             row = self.tasks.load(task_id)
             if (
                 row["status"] == "queued"
+                and current_research_contract(row)
                 and (not self.queue_paused or task_id in self.explicit_pending)
                 and (not stopped or row.get("recovery_requested") is True)
             ):
@@ -455,6 +466,7 @@ class TaskSupervisor:
     def restore_operation(self, task_id, *, attached):
         with self.lock:
             row = self.tasks.load(task_id)
+            require_current_research_contract(row)
             if row["status"] != "queued":
                 return row
             manifest, receipt, lease = self.tasks.launch_paths(

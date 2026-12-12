@@ -1,6 +1,7 @@
 """Regular Campaign application workflow and multi-dataset execution."""
 
 from alpha_research.domain.execution import ExecutionContext
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION, require_current_research_contract
 
 from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 
@@ -138,6 +139,7 @@ class CampaignExecution:
         fresh_dataset_proofs = {}
         if path.exists():
             _, state = self.repository.load(campaign_id)
+            require_current_research_contract(state)
             if state.get("deleted_at"):
                 raise ValueError("Campaign 已删除，请使用新的研究目标创建任务")
             if not isinstance(state.get("plan_evidence_ref"), str):
@@ -353,6 +355,7 @@ class CampaignExecution:
             )
             state = {
                 "schema_version": 1,
+                "research_contract_version": RESEARCH_CONTRACT_VERSION,
                 "campaign_id": campaign_id,
                 "plan_evidence_ref": str(evidence_path),
                 "request": request,

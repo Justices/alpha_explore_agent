@@ -9,6 +9,7 @@ from alpha_research.agents.registry import ModelRegistryError, load_role_profile
 from alpha_research.application.execution_resources import ExecutionResources
 from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.domain.research_contract import require_current_research_contract
 from alpha_research.config import is_default_config_path, load_config
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import StopSignals
@@ -80,6 +81,7 @@ class ResearchCompositionRoot:
                 shared, task_id = identity
                 binding_environment = os.environ if environment is None else environment
                 admitted = TaskRepository(shared).load(task_id)
+                require_current_research_contract(admitted)
                 if (
                     admitted["status"] not in {"running", "recovering"}
                     or admitted["launch_id"]

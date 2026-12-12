@@ -8,6 +8,7 @@ from alpha_research.application.composition import (
 )
 from alpha_research.application.research_execution import ResearchCommandExecutor
 from alpha_research.progress import write_progress
+from alpha_research.domain.research_contract import IncompatibleResearchTaskError
 from alpha_research.workflows.regular.scope import ScopeDiscoveryError
 
 
@@ -30,6 +31,8 @@ class ResearchCommandApplication:
         except Exception as exc:
             if isinstance(exc, ScopeDiscoveryError):
                 write_progress(f"研究范围核验失败 · {exc}")
+            elif isinstance(exc, IncompatibleResearchTaskError):
+                write_progress(str(exc))
             elif isinstance(exc, AdmittedModelProfileChanged):
                 write_progress(
                     "研究已暂停 · MODEL_PROFILE_CHANGED：模型或角色路由配置与原任务不一致，"

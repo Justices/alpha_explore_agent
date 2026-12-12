@@ -1,6 +1,7 @@
 """Validate a requested task recovery against its locked workflow evidence."""
 
 from pathlib import Path
+from alpha_research.domain.research_contract import require_current_research_contract
 
 from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
@@ -78,6 +79,7 @@ class TaskRecoveryPlanner:
             ).load(target)
             if not binding.owns(path):
                 raise ValueError("Campaign belongs to another research")
+            require_current_research_contract(campaign)
             if not campaign_can_resume(campaign) and not continuous:
                 raise ValueError("campaign has no recoverable batches")
             return ["run-campaign", "--resume-campaign=" + target] + (["--continuous"] if continuous else []), workflow

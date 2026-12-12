@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
+from alpha_research.domain.research_contract import require_current_research_contract
 
 from alpha_research.domain.requests import (
     RegularRequest,
@@ -88,6 +89,7 @@ class ResearchRequestResolver:
             resume_id = getattr(args, "resume_campaign", None)
             if resume_id:
                 _, saved = CampaignRepository(self.root, self.records).load(resume_id)
+                require_current_research_contract(saved)
                 request = RegularRequest(**saved["request"], continuous=(
                     getattr(args, "continuous", False) or saved.get("continuous", False)))
                 return ResolvedResearch(
