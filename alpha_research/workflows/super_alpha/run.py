@@ -84,6 +84,7 @@ class SuperRunRunner:
             research_id=research_id,
             execution_context=context,
             preparation_only=preparation_handoff is not None,
+            stopped=lambda: is_stop_requested(self.stop_flag),
         )
         proposal = proposed.proposal
         run = self.runs.save_super(

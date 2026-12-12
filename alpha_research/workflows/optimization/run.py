@@ -118,6 +118,7 @@ class OptimizationRunRunner:
             selection_evidence=selection_evidence,
             execution_context=context,
             preparation_only=preparation_handoff is not None,
+            stopped=lambda: is_stop_requested(self.stop_flag),
         )
         proposal = proposed.proposal
         if proposed.duplicate or is_stop_requested(self.stop_flag):

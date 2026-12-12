@@ -306,3 +306,7 @@ V3 construction 和 repair 按当前目标假设投影相关字段、向量字�
 保持原结果契约。重放时只允许精确匹配该次前版指纹（当前提示词为已知后继版本、
 知识规则未变、历史调用终态成功），继续核验全部身份、上下文、响应和账本。
 不改历史记录、不使用旧提示词发起新调用，其他差异及未知或失败调用仍阻断。
+
+#### Native 经济审核反馈闭环
+
+普通 Super / Optimization 共用有界 construct-review-revise-review 编排。仅完整、身份匹配的独立 REVISE 触发一次构造修订，完整回馈原提案与 reviewer 回执，使用原构造任务和已有 ModelCallLedger 计费。重新执行原语法、作用域、source、PPA 等校验；修订不可改变原 settings。REJECT、无效审核、未知调用结果、预算异常及 stop 不触发进一步修订。受控 preparation handoff 保留单调用权限。此次不改变原任务的 prompt 指纹；修订指令仅位于新请求 context。新 CI 待验证。

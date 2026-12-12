@@ -13,7 +13,7 @@ from alpha_research.expressions.super_alpha import (
     validate_super_expressions,
 )
 from alpha_research.domain.events import emit_execution_event
-from alpha_research.workflows.native_review import review_native
+from alpha_research.workflows.native_review import construct_reviewed_native, review_native
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,7 @@ class SuperProposalService:
         research_id,
         execution_context=None,
         preparation_only=False,
+        stopped=lambda: False,
     ):
         config = self.config
         run_id = run["run_id"]
@@ -91,67 +92,73 @@ class SuperProposalService:
             knowledge_pack_ref=str(pack_path),
         )
         recorder = self.recorder
-        proposal = (
-            _decision := recorder.invoke(
-                DecisionRequest.create(
-                    "construct_super",
-                    {**context, "knowledge_pack": rule_pack},
-                    knowledge_pack_ref=str(pack_path),
-                    identity=identity,
+        def construct(revision):
+            proposal = (
+                _decision := recorder.invoke(
+                    DecisionRequest.create(
+                        "construct_super",
+                        {**context, "knowledge_pack": rule_pack, **revision},
+                        knowledge_pack_ref=str(pack_path),
+                        identity=identity,
+                    )
                 )
+            ).decision
+            emit_execution_event(
+                execution_context,
+                "super.proposal_generated",
+                research_id=research_id,
+                run_id=run_id,
+                model_session_id=_decision.identity.session_id,
+                model_call_id=_decision.call_id,
+                proposal_sha256=__import__("hashlib")
+                .sha256(
+                    json.dumps(proposal, ensure_ascii=False, sort_keys=True).encode("utf-8")
+                )
+                .hexdigest(),
+                knowledge_pack_ref=str(pack_path),
+                prior_super_finding_count=len(prior_super_findings),
             )
-        ).decision
-        emit_execution_event(
-            execution_context,
-            "super.proposal_generated",
-            research_id=research_id,
-            run_id=run_id,
-            model_session_id=_decision.identity.session_id,
-            model_call_id=_decision.call_id,
-            proposal_sha256=__import__("hashlib")
-            .sha256(
-                json.dumps(proposal, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            for key in (
+                "selection",
+                "combo",
+                "hypothesis",
+                "rationale",
+                "failure_criterion",
+            ):
+                if not isinstance(proposal.get(key), str) or not proposal[key].strip():
+                    raise SuperScopeError(f"Super proposal lacks {key}")
+            settings = proposal.get("settings")
+            if not isinstance(settings, dict) or settings.get("region") != region:
+                raise SuperScopeError("Super proposal changed the required Region")
+            if delay is not None and settings.get("delay") != delay:
+                raise SuperScopeError("Super proposal changed the required Delay")
+            for key in (
+                "universe",
+                "neutralization",
+                "decay",
+                "truncation",
+                "pasteurization",
+            ):
+                fixed = (config.get("scope") or {}).get(key)
+                if fixed is not None and settings.get(key) != fixed:
+                    raise SuperScopeError(f"Super proposal changed configured {key}")
+            validation = validate_super_expressions(
+                proposal["selection"], proposal["combo"], operators
             )
-            .hexdigest(),
-            knowledge_pack_ref=str(pack_path),
-            prior_super_finding_count=len(prior_super_findings),
-        )
-        for key in (
-            "selection",
-            "combo",
-            "hypothesis",
-            "rationale",
-            "failure_criterion",
-        ):
-            if not isinstance(proposal.get(key), str) or not proposal[key].strip():
-                raise SuperScopeError(f"Super proposal lacks {key}")
-        settings = proposal.get("settings")
-        if not isinstance(settings, dict) or settings.get("region") != region:
-            raise SuperScopeError("Super proposal changed the required Region")
-        if delay is not None and settings.get("delay") != delay:
-            raise SuperScopeError("Super proposal changed the required Delay")
-        for key in (
-            "universe",
-            "neutralization",
-            "decay",
-            "truncation",
-            "pasteurization",
-        ):
-            fixed = (config.get("scope") or {}).get(key)
-            if fixed is not None and settings.get(key) != fixed:
-                raise SuperScopeError(f"Super proposal changed configured {key}")
-        validation = validate_super_expressions(
-            proposal["selection"], proposal["combo"], operators
-        )
-        proposal.pop("economic_review", None)
-        # Controlled preparations retain their pinned task authority.
-        if not preparation_only and (execution_context is None or not execution_context.controlled):
-            try:
-                proposal["economic_review"] = review_native(
-                    recorder, identity, workflow="super", proposal=proposal, settings=settings,
-                    evidence=context, knowledge_pack=rule_pack, pack_path=pack_path)
-            except ValueError as exc:
-                raise SuperScopeError(str(exc)) from exc
+            proposal.pop("economic_review", None)
+            return proposal, validation
+        try:
+            proposal, validation = construct_reviewed_native(
+                construct, lambda proposal: review_native(
+                    recorder, identity, workflow="super", proposal=proposal,
+                    settings=proposal["settings"], evidence=context,
+                    knowledge_pack=rule_pack, pack_path=pack_path),
+                review_required=not preparation_only and (
+                    execution_context is None or not execution_context.controlled),
+                stopped=stopped)
+        except ValueError as exc:
+            raise SuperScopeError(str(exc)) from exc
+        settings = proposal["settings"]
         proposal_sha256 = hashlib.sha256(
             json.dumps(
                 proposal, ensure_ascii=False, sort_keys=True, separators=(",", ":")

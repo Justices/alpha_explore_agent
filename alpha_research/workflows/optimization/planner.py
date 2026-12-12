@@ -12,7 +12,7 @@ from alpha_research.workflows.optimization.contracts import (
     _digest,
 )
 from alpha_research.domain.events import emit_execution_event
-from alpha_research.workflows.native_review import review_native
+from alpha_research.workflows.native_review import construct_reviewed_native, review_native
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,7 @@ class OptimizationPlanner:
         selection_evidence=None,
         execution_context=None,
         preparation_only=False,
+        stopped=lambda: False,
     ):
         root = self.state_root
         resolved = source.materialize()
@@ -129,90 +130,95 @@ class OptimizationPlanner:
             dataset_id=dataset_id,
         )
         recorder = self.recorder
-        proposal = (
-            _decision := recorder.invoke(
-                DecisionRequest.create(
-                    "optimize_alpha",
-                    {**context, "knowledge_pack": pack},
-                    knowledge_pack_ref=str(pack_path),
-                    identity=identity,
+        def construct(revision):
+            proposal = (
+                _decision := recorder.invoke(
+                    DecisionRequest.create(
+                        "optimize_alpha",
+                        {**context, "knowledge_pack": pack, **revision},
+                        knowledge_pack_ref=str(pack_path),
+                        identity=identity,
+                    )
                 )
+            ).decision
+            emit_execution_event(
+                execution_context,
+                "optimization.proposal_generated",
+                research_id=research_id,
+                run_id=run_id,
+                model_session_id=_decision.identity.session_id,
+                model_call_id=_decision.call_id,
+                proposal_sha256=_digest(proposal),
+                knowledge_pack_ref=str(pack_path),
+                prior_optimization_finding_count=len(prior_optimization_findings),
             )
-        ).decision
-        emit_execution_event(
-            execution_context,
-            "optimization.proposal_generated",
-            research_id=research_id,
-            run_id=run_id,
-            model_session_id=_decision.identity.session_id,
-            model_call_id=_decision.call_id,
-            proposal_sha256=_digest(proposal),
-            knowledge_pack_ref=str(pack_path),
-            prior_optimization_finding_count=len(prior_optimization_findings),
-        )
-        for key in ("rationale", "hypothesis", "failure_criterion"):
-            if not isinstance(proposal.get(key), str) or not proposal[key].strip():
-                raise OptimizationError(f"optimization proposal lacks {key}")
-        if not isinstance(proposal.get("changes"), list) or not proposal["changes"]:
-            raise OptimizationError("optimization changes are missing")
-        self._validate_experiment(proposal.get("experiment"), context)
-        if family == "regular":
-            expression = proposal.get("expression")
-            if not isinstance(expression, str) or not expression.strip():
-                raise OptimizationError("Regular candidate expression is missing")
-            if expression.strip() == source_expression.strip():
-                raise OptimizationError(
-                    "Regular candidate repeats the source expression"
+            for key in ("rationale", "hypothesis", "failure_criterion"):
+                if not isinstance(proposal.get(key), str) or not proposal[key].strip():
+                    raise OptimizationError(f"optimization proposal lacks {key}")
+            if not isinstance(proposal.get("changes"), list) or not proposal["changes"]:
+                raise OptimizationError("optimization changes are missing")
+            self._validate_experiment(proposal.get("experiment"), context)
+            if family == "regular":
+                expression = proposal.get("expression")
+                if not isinstance(expression, str) or not expression.strip():
+                    raise OptimizationError("Regular candidate expression is missing")
+                if expression.strip() == source_expression.strip():
+                    raise OptimizationError(
+                        "Regular candidate repeats the source expression"
+                    )
+                if not set(_fields(expression)) <= set(source_fields):
+                    raise OptimizationError(
+                        "candidate introduced fields outside the source"
+                    )
+                catalog = {}
+                for row in fields:
+                    if isinstance(row, dict) and row.get("id") in source_fields:
+                        owner = row.get("dataset")
+                        owner = owner.get("id") if isinstance(owner, dict) else owner
+                        catalog[row["id"]] = {"dataset": owner, "type": row.get("type")}
+                verdict = validate(
+                    expression,
+                    dataset_id,
+                    catalog,
+                    regular_operator_names(operators),
+                    operator_definitions=operators,
+                    relationship_evidence=(proposal.get("research") or {}).get("relationship_evidence")
+                    if isinstance(proposal.get("research"), dict) else None,
                 )
-            if not set(_fields(expression)) <= set(source_fields):
-                raise OptimizationError(
-                    "candidate introduced fields outside the source"
-                )
-            catalog = {}
-            for row in fields:
-                if isinstance(row, dict) and row.get("id") in source_fields:
-                    owner = row.get("dataset")
-                    owner = owner.get("id") if isinstance(owner, dict) else owner
-                    catalog[row["id"]] = {"dataset": owner, "type": row.get("type")}
-            verdict = validate(
-                expression,
-                dataset_id,
-                catalog,
-                regular_operator_names(operators),
-                operator_definitions=operators,
-                relationship_evidence=(proposal.get("research") or {}).get("relationship_evidence")
-                if isinstance(proposal.get("research"), dict) else None,
-            )
-            if verdict["verdict"] != "PASS" or not verdict["fields"]:
-                raise OptimizationError("Regular candidate failed local validation")
-            if ppa_profile and (
-                verdict["operator_count"] > 8 or len(verdict["fields"]) > 3
-            ):
-                raise OptimizationError(
-                    "Regular candidate exceeds the PPA expression limits"
-                )
-            research = proposal.get("research")
-            if not isinstance(research, dict):
-                raise OptimizationError(
-                    "Regular candidate research evidence is missing"
-                )
-        else:
-            selection, combo = proposal.get("selection"), proposal.get("combo")
-            validate_super_expressions(selection, combo, operators)
-            research = {
-                key: proposal[key]
-                for key in ("hypothesis", "rationale", "failure_criterion")
-            }
-        proposal.pop("economic_review", None)
-        if not preparation_only and (execution_context is None or not execution_context.controlled):
-            try:
-                proposal["economic_review"] = review_native(
+                if verdict["verdict"] != "PASS" or not verdict["fields"]:
+                    raise OptimizationError("Regular candidate failed local validation")
+                if ppa_profile and (
+                    verdict["operator_count"] > 8 or len(verdict["fields"]) > 3
+                ):
+                    raise OptimizationError(
+                        "Regular candidate exceeds the PPA expression limits"
+                    )
+                research = proposal.get("research")
+                if not isinstance(research, dict):
+                    raise OptimizationError(
+                        "Regular candidate research evidence is missing"
+                    )
+            else:
+                selection, combo = proposal.get("selection"), proposal.get("combo")
+                validate_super_expressions(selection, combo, operators)
+                research = {
+                    key: proposal[key]
+                    for key in ("hypothesis", "rationale", "failure_criterion")
+                }
+            proposal.pop("economic_review", None)
+            return proposal, research
+        try:
+            proposal, research = construct_reviewed_native(
+                construct, lambda proposal: review_native(
                     recorder, identity, workflow="optimization_" + family,
                     proposal=proposal, settings=settings,
                     evidence={**context, "source_properties_sha256": source_info["source_properties_sha256"]},
-                    knowledge_pack=pack, pack_path=pack_path)
-            except ValueError as exc:
-                raise OptimizationError(str(exc)) from exc
+                    knowledge_pack=pack, pack_path=pack_path),
+                review_required=not preparation_only and (
+                    execution_context is None or not execution_context.controlled),
+                stopped=stopped)
+        except ValueError as exc:
+            raise OptimizationError(str(exc)) from exc
         emit_execution_event(
             execution_context,
             "optimization.proposal_validated",
