@@ -38,8 +38,32 @@ def verify_saved_review(saved, expected, context):
     expected["research"]["signal_review"] = copy.deepcopy(review)
 
 
+MAX_REVIEW_VARIANTS = 6
+
+
 def review_families(decisions, identity, context, families, *, stopped=lambda: False):
-    """One bounded review call per packet; no member of a failed family passes."""
+    """Bound review output per call without splitting an atomic signal family."""
+    passed, rejected, packet = {}, {}, {}
+    count = 0
+    for field, family in families.items():
+        if len(family) > MAX_REVIEW_VARIANTS:
+            raise ResearchError("signal family exceeds the review packet limit")
+        if packet and count + len(family) > MAX_REVIEW_VARIANTS:
+            accepted, failures = _review_packet(decisions, identity, context, packet, stopped=stopped)
+            passed.update(accepted)
+            rejected.update(failures)
+            packet, count = {}, 0
+        packet[field] = family
+        count += len(family)
+    if packet:
+        accepted, failures = _review_packet(decisions, identity, context, packet, stopped=stopped)
+        passed.update(accepted)
+        rejected.update(failures)
+    return passed, rejected
+
+
+def _review_packet(decisions, identity, context, families, *, stopped):
+    """No member of a failed family passes."""
     if not families:
         return {}, {}
     if stopped():

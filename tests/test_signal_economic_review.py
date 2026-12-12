@@ -68,6 +68,17 @@ class SignalEconomicReviewTests(unittest.TestCase):
             self.assertEqual(failed["a"]["review_verdict"], "REVISE")
             self.assertTrue(all("signal_review" not in v["research"] for v in family["a"]))
 
+    def test_review_packet_limit_never_splits_a_family(self):
+        families = {name: [variant(f"rank({name})"), variant(f"ts_mean({name},20)"),
+                           variant(f"ts_delta({name},20)")] for name in ("a", "b", "c")}
+        self.decisions.decide.side_effect = lambda task, req, **kw: self.respond(req)
+        passed, failed = review_families(self.decisions, None, self.context, families)
+        self.assertEqual(set(passed), set(families))
+        self.assertFalse(failed)
+        requests = [call.args[1] for call in self.decisions.decide.call_args_list]
+        self.assertEqual([len(req["variants"]) for req in requests], [6, 3])
+        self.assertEqual([req["target_field_ids"] for req in requests], [["a", "b"], ["c"]])
+
     def test_reject_is_terminal_and_stop_prevents_call(self):
         family = {"a": [variant("rank(a)")]}
         self.decisions.decide.side_effect = lambda task, req, **kw: self.respond(

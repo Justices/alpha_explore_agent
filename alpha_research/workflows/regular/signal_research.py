@@ -17,6 +17,7 @@ from alpha_research.workflows.regular.errors import ResearchError, BatchRecovery
 from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
 from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
 from alpha_research.workflows.regular.signal_review import REVIEW_CONTRACT, review_families
+from alpha_research.workflows.regular.signal_context import project_signal_request
 
 
 def skipped_field(field):
@@ -131,10 +132,7 @@ def construct_signal_packet(decisions, identity, request, plan, context, catalog
     for attempt in range(2):
         if stopped():
             raise ResearchError("stopped before signal family decision")
-        current = {**request, "target_field_ids": targets,
-                   "signal_hypotheses": [row for row in request["signal_hypotheses"]
-                                         if row["anchor_field"] in targets],
-                   "prior_expressions": sorted(local_seen)}
+        current = project_signal_request(request, targets, local_seen)
         if feedback:
             current["validation_feedback"] = list(feedback.values())
         decision = decisions.decide("construct_field_expressions", current, identity=identity)

@@ -286,3 +286,7 @@ does not establish the correctness of economic inference or predictive power.
 #### Native 工作流经济审核
 
 非受控 Super 和 Optimization 新候选在原有语法/作用域验证后，调用独立 reviewer 对原生 Selection/Combo 或相对不可变源 Alpha 的表达式进行逐 AST 实例和整体机制审核；只有全部 PASS 才封存 proposal，审核指纹与模型调用身份进入原有 prereg 链路。拒绝/修改要求暂不自动再生成。Optimization 从唯一匹配的原始 Dataset 目录提取描述，不增加平台请求；缺失描述保留未知。受控准备仍按已批准的 task authority 执行，不引入额外模型调用。此处不宣称新增真实回测或完整跨工作流机制记忆。
+
+#### 收口模块 4：请求体投影与审核输出边界
+
+V3 construction 和 repair 按当前目标假设投影相关字段、向量字段、语义来源及图谱边。模型只接收与当前候选字段存在 AST 交集的已生成表达式，明确报告省略数量；完整 seen 仍由程序用于精确去重，不能绕过。原始 frozen plan、反馈 snapshot、完整算子目录和有界跨机制历史证据保持不变。独立审核每次最多 6 个表达式且不拆分完整 family；会增加少量模型调用，仍受现有预算控制。离线测试覆盖投影和完整家族分包；真实 token/延迟改善和不同模型上限尚未实测。
