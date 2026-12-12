@@ -51,6 +51,13 @@ class OptionalTestPeriodTests(unittest.TestCase):
                 "type": "string", "minValue": "P0Y0M0D", "maxValue": "P6Y0M0D",
             })
 
+    def test_optional_whitelist_preserves_explicit_settings_and_rejects_unknown(self):
+        settings = platform_settings({**self.scope, "test_period": "P0Y0M0D"})
+        self.assertTrue(SimulationSettings.validate(settings)["compatible"])
+        self.assertTrue(SimulationSettings.validate({**settings, "test_period": None})["compatible"])
+        with self.assertRaises(PlatformError):
+            SimulationSettings.validate({**settings, "unsupported_setting": "ON"})
+
     def test_other_required_settings_remain_required(self):
         settings = platform_settings(self.scope)
         del settings["decay"]

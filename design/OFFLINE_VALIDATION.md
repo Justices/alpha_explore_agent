@@ -257,3 +257,7 @@ Windows 验证：同一启动终端执行 `where claude`、`claude --version`、
 ### 2026-12-12 testPeriod 可选化
 
 用户要求未传 testPeriod 时不发送。修改 Regular scope 解析、模型指令、Regular/PPA/诊断请求组装、共用 Runtime 参数校验和平台字段映射、历史缓存识别。未指定不补齐、不传 null、不代入 P0Y0M0D；显式指定仍按 schema 验证；已保存的显式设置及旧回测意图保持不变。缓存缺省请求与显式值分别索引，不猜测平台默认行为。Super/Optimization 已给出的设置仍保留，本次不重新设计其研究参数选择。新增缺省、null、显式值、非法值、缓存区分及既有 scope 选择回归；尚未运行真实 BRAIN API，待 CI 与本机验证。
+
+### 2026-12-12 signal-first Regular research
+
+Implementation commits introduce field_research_version=3, exact signal hypotheses, standalone and comparison families, explicit skips, evidence-bound operator admission, no fallback for rejected families, compact same-batch IS feedback, first-group dispatch, and a verified zero-POST planning outcome. Old v1/v2 records retain their original contracts. The new tests cover exact admission, direction/horizon, skipped fields, incomplete families and matched readback feedback. The baseline CI for e99bac8 failed (Ubuntu: 1631 tests, 20 failures, 113 errors, 1 skipped); a dominant cause was the optional testPeriod whitelist rejecting explicit values. Repair that whitelist while keeping the unknown-setting rejection and null omission. Earlier queue fixtures also encode the old 8/16-field packet assumptions. No live model call, BRAIN simulation or Alpha submission is authorized or performed here. Full cross-platform acceptance and live signal quality remain unverified.

@@ -182,3 +182,15 @@ or Alpha simulations. A rejected family is repaired once and never degraded
 to a baseline. Model packets remain bounded; existing eight-expression
 simulation groups and readback/qualification contracts are unchanged.
 Captured v1/v2 batches retain their original generation and recovery contracts.
+
+Signal feedback is an advisory, bounded snapshot of up to 24 matched IS
+observations from already settled receipts, passed to the next generation
+packet before qualification. The producer checkpoints the snapshot before
+invoking a model; the consumer does not invoke models. No causal or
+out-of-sample inference is permitted. Version 3 starts the consumer at the
+first complete durable simulation group and retains the bounded refill
+watermark. A frozen plan containing no selected hypotheses is closed only
+after validating the complete skipped-field coverage and absence of any
+simulation intent; the Campaign records an unsuccessful research attempt
+without claiming an Alpha or consuming a Simulation group, and may continue
+with other eligible scopes.

@@ -56,7 +56,7 @@ class SimulationSettings:
             raise PlatformError(
                 "only explicitly validated EQUITY FASTEXPR settings are supported"
             )
-        if set(settings) - set(required):
+        if set(settings) - set(required) - {"test_period"}:
             raise PlatformError("unsupported simulation setting cannot be preserved")
         _component(settings["region"], "region")
         _component(settings["universe"], "universe")
