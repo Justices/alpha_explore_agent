@@ -374,6 +374,20 @@ class CampaignRunner:
                     break
                 if (
                     isinstance(result, dict)
+                    and result.get("field_research_status") == "no_signal_hypothesis"
+                ):
+                    from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
+                    if not isinstance(batch_dir, (str, Path)) or not BatchEvidenceInspector(
+                            batch_dir).is_closed():
+                        raise BatchRecoveryRequired("no-signal planning outcome is not verified")
+                    self.campaign.fail("NO_JUSTIFIED_SIGNAL_HYPOTHESIS", batch_dir)
+                    resume_batch = None
+                    self.repository.save(state, path)
+                    self.sync_iteration_ledger()
+                    write_progress(f"{item['dataset_id']} · 未发现有依据的预测假设，本批未提交回测")
+                    continue
+                if (
+                    isinstance(result, dict)
                     and result.get("field_research_status") == "unresolved"
                 ):
                     raise ValueError(

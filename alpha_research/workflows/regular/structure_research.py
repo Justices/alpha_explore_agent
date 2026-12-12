@@ -35,8 +35,8 @@ def validate_plan(plan, fields, *, version=2):
                        for k in RELATIONSHIP_TEXT)):
             raise ResearchError("relationship needs unique identity, screened fields and complete alignment evidence")
         if version == 3 and (
-                row.get("design") not in {"standalone", "comparison"}
-                or row.get("expected_sign") not in {"positive", "negative", "conditional"}
+                row.get("design") not in ("standalone", "comparison")
+                or row.get("expected_sign") not in ("positive", "negative", "conditional")
                 or any(not isinstance(row.get(k), str) or not row[k].strip()
                        for k in SIGNAL_TEXT)):
             raise ResearchError("signal hypothesis needs design, expected sign, horizon and evidence basis")
@@ -82,7 +82,7 @@ def prepare_plan(context, decisions, identity, reference=None):
         "scope": context.scope, "fields": _field_summaries(context.fields),
         "operator_catalog": context.operator_catalog,
         "prior_campaign_findings": context.prior_research,
-        "signal_research_version": context.field_research_version,
+        **({"signal_research_version": 3} if context.field_research_version == 3 else {}),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version)

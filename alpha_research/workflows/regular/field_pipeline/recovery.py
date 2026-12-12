@@ -233,12 +233,22 @@ class FieldGroupRecovery:
             )
             else "complete"
         )
+        no_signal = (
+            self.repository.context.field_research_version == 3
+            and not self.dispatcher.stopped()
+            and plan.get("generation_complete") is True
+            and not groups and not planned and not plan.get("variants")
+            and not plan.get("field_failures") and not pending
+            and not inspect_structure_plan(self.repository.context, plan)["relationships"]
+        )
+        if no_signal:
+            status = "no_signal_hypothesis"
         result = {
             "dataset_id": self.repository.context.dataset_id,
             "scope": scope,
             "batch_dir": str(self.repository.batch),
             "alpha_ids": alpha_ids,
-            "candidate_status": "CANDIDATE"
+            "candidate_status": "NO_SIGNAL_HYPOTHESIS" if no_signal else "CANDIDATE"
             if any(
                 contenders.get(alpha, {}).get("status") == "CANDIDATE"
                 for alpha in alpha_ids
@@ -246,6 +256,8 @@ class FieldGroupRecovery:
             else "PENDING_FULL_GATE",
             "field_research_status": status,
             "field_failures": plan.get("field_failures", []),
+            **({"field_skips": plan.get("field_skips", [])}
+               if self.repository.context.field_research_version == 3 else {}),
             "attribution_status": "unresolved"
             if any(child["attribution_status"] != "complete" for child in completed)
             else "complete"

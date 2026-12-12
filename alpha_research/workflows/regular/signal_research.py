@@ -14,7 +14,6 @@ from alpha_research.expressions.structure import structure_fingerprint
 from alpha_research.expressions.validator import validate
 from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
 
 
 def skipped_field(field):
@@ -23,6 +22,8 @@ def skipped_field(field):
 
 def validate_signal_progress(context, saved, plan):
     """An accepted, failed or explicitly unselected field owns each cursor entry."""
+    from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
+
     targets = saved.get("target_field_ids")
     if targets != [row["id"] for row in context.fields]:
         raise BatchRecoveryRequired("signal field pool differs from captured inputs")
@@ -30,7 +31,14 @@ def validate_signal_progress(context, saved, plan):
     if not isinstance(progress, dict):
         raise BatchRecoveryRequired("signal generation cursor is missing")
     cursor = field_generation_progress(progress, len(targets))["next_field_offset"]
-    if saved.get("generation_complete") is True and cursor != len(targets):
+    snapshot = progress.get("feedback_snapshot")
+    if snapshot is not None and (
+            not isinstance(snapshot, dict)
+            or snapshot.get("field_offset") != cursor
+            or not isinstance(snapshot.get("observations"), list)
+            or len(snapshot["observations"]) > 24):
+        raise BatchRecoveryRequired("signal feedback snapshot does not match its generation cursor")
+    if saved.get("generation_complete") is True and (cursor != len(targets) or snapshot is not None):
         raise BatchRecoveryRequired("complete signal generation has an unfinished cursor")
     anchors = {row["anchor_field"] for row in plan["relationships"]}
     prefix = set(targets[:cursor])
@@ -45,7 +53,7 @@ def validate_signal_progress(context, saved, plan):
         raise BatchRecoveryRequired("signal generation evidence is unbound")
     generated = {row["field_id"] for row in variants}
     failed = {row["field_id"] for row in failures}
-    if generated & failed or generated | failed != prefix & anchors:
+    if generated & failed or (generated | failed) != (prefix & anchors):
         raise BatchRecoveryRequired("signal generation cursor has incomplete hypothesis evidence")
 
 

@@ -2,12 +2,14 @@
 
 import time
 from queue import Queue, Empty, Full
-from threading import Condition, Event, Thread
+from threading import Condition, Event, Thread, Lock
+from copy import deepcopy
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.progress import write_progress
 from alpha_research.observability import bind_log_context
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
+from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows
 from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
 )
@@ -61,6 +63,30 @@ class SimulationDispatcher:
         self._consumer_error = None
         self._recovery_error = None
         self.generation_complete = False
+        self._feedback_lock = Lock()
+        self._observations = {}
+
+    def feedback_snapshot(self):
+        """Bounded copy; the producer never owns or blocks a platform reader."""
+        with self._feedback_lock:
+            rows = [row for group in self._observations.values() for row in group]
+            return deepcopy(rows[-24:])
+
+    def _remember_readback(self, child, raw):
+        if self.groups.context.field_research_version != 3:
+            return
+        try:
+            intent = self.simulation.intent(child)
+            rows = observed_signal_rows(intent, raw, str(child / "simulation_readback.json"))
+        except (OSError, ValueError, TypeError, KeyError, ResearchError):
+            # Feedback is advisory. Settlement and qualification independently
+            # verify the original receipt; never synthesize absent observations.
+            return
+        if rows:
+            with self._feedback_lock:
+                self._observations[str(child)] = rows
+                while len(self._observations) > 4:
+                    self._observations.pop(next(iter(self._observations)))
 
     def stopped(self):
         return bool(self.stop_flag and self.stop_flag.exists())
@@ -201,6 +227,8 @@ class SimulationDispatcher:
                 self._register_handle(result, child)
             elif result.get("status") != "UNSUBMITTED" and not isinstance(result.get("alpha_results"), list):
                 raise BatchRecoveryRequired("simulation recovery readback unavailable")
+            if isinstance(result.get("alpha_results"), list):
+                self._remember_readback(child, result)
             return result
         except SimulationBudgetExceeded:
             raise
@@ -377,6 +405,7 @@ class SimulationDispatcher:
                 execution_context=self.execution_context,
             )
             if not self.deferred:
+                self._remember_readback(child, result)
                 return True
             if not isinstance(result, dict):
                 raise BatchRecoveryRequired("simulation submit receipt is unavailable")
@@ -504,6 +533,7 @@ class SimulationDispatcher:
         except Exception as exc:
             self.record_failure(child, exc, "deferred simulation result unresolved")
         else:
+            self._remember_readback(child, raw)
             write_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}")
         finally:
             # The gateway has consumed the terminal receipt; retry recovery

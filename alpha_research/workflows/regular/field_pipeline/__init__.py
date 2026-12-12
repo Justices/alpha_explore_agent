@@ -57,7 +57,9 @@ class FieldPipelineFactory:
                 is True
             ),
             execution_context=execution_context,
-            prefill_groups=2 * self.slots,
+            # Signal research has fewer, higher-value families. Start as soon
+            # as the first durable eight-expression group exists.
+            prefill_groups=1 if context.field_research_version == 3 else 2 * self.slots,
         )
         producer = ExpressionProducer(repository=groups, dispatcher=dispatcher)
         recovery = FieldGroupRecovery(

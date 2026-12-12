@@ -26,6 +26,8 @@ class BatchEvidenceInspector:
                 return False
             if (self.batch_dir / "field_research_plan.json").exists():
                 children = result.get("child_batches")
+                if result.get("field_research_status") == "no_signal_hypothesis":
+                    return self._closed_without_signal(result)
                 if (
                     result.get("field_research_status") != "complete"
                     or not isinstance(children, list)
@@ -64,6 +66,32 @@ class BatchEvidenceInspector:
                 ) == "recorded"
             return True
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return False
+
+    def _closed_without_signal(self, result):
+        """A planning outcome is closed only with frozen, zero-POST evidence."""
+        from alpha_research.workflows.regular.batch_repository import BatchRepository
+        from alpha_research.workflows.regular.structure_research import inspect_structure_plan
+        from alpha_research.workflows.regular.errors import ResearchError
+        try:
+            repo = BatchRepository(self.batch_dir)
+            batch = repo.get()
+            plan_path = self.batch_dir / "field_research_plan.json"
+            result_path = self.batch_dir / "results.json"
+            plan = read_json(plan_path)
+            if (batch.context.field_research_version != 3
+                    or batch.field_plan_sha256 != hashlib.sha256(plan_path.read_bytes()).hexdigest()
+                    or batch.results_sha256 != hashlib.sha256(result_path.read_bytes()).hexdigest()
+                    or not isinstance(plan, dict) or plan.get("generation_complete") is not True
+                    or plan.get("groups") != [] or plan.get("variants") != []
+                    or plan.get("field_failures") != []
+                    or result.get("alpha_ids") != [] or result.get("child_batches") != []
+                    or result.get("candidate_status") != "NO_SIGNAL_HYPOTHESIS"
+                    or (self.batch_dir / "execution").exists()
+                    or any(self.batch_dir.rglob("*_intent.json"))):
+                return False
+            return not inspect_structure_plan(batch.context, plan)["relationships"]
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
             return False
 
     def is_unsubmitted(self):

@@ -107,6 +107,15 @@ class FieldPlanService:
                             pipeline.dispatcher.wait_for_refill()
                         if self.stop_flag and self.stop_flag.exists():
                             raise ResearchError("stopped before signal generation")
+                        # Freeze observations before the call. Resume of an unfinished
+                        # packet must not silently change the model decision context.
+                        snapshot = generation.get("feedback_snapshot")
+                        if snapshot is None:
+                            snapshot = {"field_offset": start,
+                                        "observations": pipeline.dispatcher.feedback_snapshot()}
+                            generation["feedback_snapshot"] = snapshot
+                            pipeline.producer.publish(target_fields=core_fields, variants=variants,
+                                                      validation=validation, failures=failures)
                         families = [selected[field] for field in active]
                         relevant = {field for row in families for field in row["field_ids"]}
                         request = {
@@ -120,6 +129,7 @@ class FieldPlanService:
                             "vector_adapters": vector_adapters, "operator_catalog": operator_catalog,
                             "prior_expressions": sorted(seen), "research_type": context.research_type,
                             "prior_campaign_findings": context.prior_research,
+                            "observed_simulation_feedback": snapshot["observations"],
                         }
                         accepted, rejected = construct_signal_packet(
                             self.decisions, identity, request, structure_plan, context, catalog,
@@ -132,6 +142,7 @@ class FieldPlanService:
                             seen.add(item["expression"])
                         failures.extend(rejected)
                     pipeline.producer.field_skips.extend(skipped_field(field) for field in skipped)
+                    generation.pop("feedback_snapshot", None)
                     generation["next_field_offset"] = min(start + packet_size, len(core_fields))
                     pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                               validation=validation, failures=failures)

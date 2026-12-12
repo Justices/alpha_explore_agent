@@ -135,7 +135,7 @@ class BatchCatalog:
     def finish_field_batch(self, batch_dir):
         repository = BatchRepository(batch_dir)
         batch = repository.record_results()
-        if batch.result_status == "complete":
+        if batch.result_status in {"complete", "no_signal_hypothesis"}:
             case_path = self.case_evidence.case_path(
                 batch.context.objective, batch.context.scope
             )

@@ -29,8 +29,9 @@ def valid_signal_hypothesis(evidence, expression, dataset, fields):
         _bound(evidence, expression, dataset, fields)
         and len(fields) >= 1
         and evidence.get("contract") == SIGNAL_CONTRACT
-        and evidence.get("stage") in SIGNAL_STAGES
-        and evidence.get("expected_sign") in {"positive", "negative", "conditional"}
+        and isinstance(evidence.get("stage"), str)
+        and evidence["stage"] in SIGNAL_STAGES
+        and evidence.get("expected_sign") in ("positive", "negative", "conditional")
         and all(isinstance(evidence.get(k), str) and evidence[k].strip()
                 for k in (*SIGNAL_TEXT, "hypothesis_id", "component_rationale"))
     )
