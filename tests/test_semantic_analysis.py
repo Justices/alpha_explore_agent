@@ -17,6 +17,9 @@ from alpha_research.workflows.regular.semantic_analysis import (
 
 
 def context(batch, count=10):
+    # Match BatchContext.__post_init__: macOS tempfile paths may traverse
+    # /var -> /private/var before entering the trusted research directory.
+    batch = Path(batch).resolve()
     return SimpleNamespace(batch_dir=batch, dataset_id="analyst", research_id=batch.name,
         scope={"region": "USA", "delay": 1, "universe": "TOP3000"},
         dataset_selection={"description": "Analyst earnings forecasts and revisions"},
@@ -86,6 +89,28 @@ class SemanticAnalysisTests(unittest.TestCase):
             atomic_write_json(second.batch_dir / "dataset_semantic_profile.json", record)
             with self.assertRaises(BatchRecoveryRequired):
                 load_semantics(second, digest)
+
+    def test_symlinked_shared_cache_is_not_read_or_written(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            outside = root / "outside"
+            outside.mkdir()
+            for name in (".semantic_profiles", ".semantic_packets"):
+                try:
+                    (root / name).symlink_to(outside, target_is_directory=True)
+                except (OSError, NotImplementedError) as exc:
+                    self.skipTest(f"directory symlink unavailable: {type(exc).__name__}")
+            first = context(root / "a")
+            second = context(root / "b")
+            model = Mock()
+            model.decide.side_effect = decision
+            prepare_semantics(first, model, None)
+            model.reset_mock()
+            prepare_semantics(second, model, None)
+            # A rejected optional cache cannot substitute a result or write
+            # through a symlink. The case-local semantic analysis still runs.
+            self.assertEqual(model.decide.call_count, 3)
+            self.assertEqual(list(outside.iterdir()), [])
 
     def test_stop_resumes_at_original_packet(self):
         with tempfile.TemporaryDirectory() as directory:

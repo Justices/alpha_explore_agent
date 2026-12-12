@@ -367,3 +367,8 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 同一 Dataset 目录内，新批次若完整画像不可复用，仍可复用精确匹配的字段语义包：键包含完整稳定包、Dataset 语义、scope、包序号与任务请求；校验字段身份、证据及调用来源。已开放恢复批次不从缓存代替可能已发起的模型调用，仍走原 journal。完整字段池计划及关系图谱校验不变。工作台 task list 从本次 launch 的有界 progress 窗口投影最近各阶段指标，区别预算不足未提交与异常组，明确指标仅为观测，不参与准入。新增离线测试；当前提交尚待 CI。细粒度缓存仅在包请求完全一致时复用，不声明单字段脱离上下文可复用。
 
 剩余验收：独立资格 I/O 调度（当前单写者在包间/排空时顺序处理，平台读回独立）、性能基线和全量故障/多 OS 回归尚未关闭。真实回测、Alpha 提交和合并 main 均未执行。
+
+
+## macOS V1 专项验证：临时目录规范化（待复验）
+
+用户在 macOS Python 3.13.14、源码基线 addb548 报告 1 error / 3 failures：first_packet_published_before_final、graph_reuses_exact_semantic_snapshot_with_origin、full_pool_packets_and_same_source_reuse、stable_semantics_reuses_when_only_screening_statistics_change。源码核对：正式 BatchContext 与 ExpressionGroupRepository 均 resolve 根路径；新增专项 SimpleNamespace fixture 未规范化 tempfile 根，macOS /var 系统别名可能触发严格祖先 symlink 检查，导致组写入被拒、共享 profile/packet/graph 缓存失效。修复 fixture 入口为规范路径，不修改业务缓存、指纹、写锁或路径安全检查；补充缓存目录和回测组目录真实 symlink 拒绝用例。用户日志未包含总运行数，不能宣称其他专项全部通过。当前待用户 macOS 复验，未运行真实模型、Simulation 或 Alpha 提交。

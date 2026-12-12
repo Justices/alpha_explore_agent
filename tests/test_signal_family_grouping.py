@@ -47,7 +47,8 @@ class SignalFamilyGroupingTests(unittest.TestCase):
 
     def test_first_packet_published_before_final(self):
         with TemporaryDirectory() as directory:
-            batch = Path(directory)
+            # ExpressionGroupRepository and BatchContext resolve their roots.
+            batch = Path(directory).resolve()
             repository = SimpleNamespace(batch=batch, plan_path=batch / "plan.json",
                 context=SimpleNamespace(field_research_version=3, scope={}, dataset_id="sample"))
             dispatcher = Mock(deferred=True, slots=8, queued_count=0)
@@ -80,6 +81,32 @@ class SignalFamilyGroupingTests(unittest.TestCase):
             self.assertEqual(last.args[0], [])
             self.assertTrue(last.kwargs["final"])
             self.assertEqual(producer.group_policy, FAMILY_GROUP_POLICY)
+
+    def test_symlinked_execution_plan_directory_remains_rejected(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            batch = root / "batch"
+            batch.mkdir()
+            outside = root / "outside"
+            outside.mkdir()
+            try:
+                (batch / "execution_plans").symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"directory symlink unavailable: {type(exc).__name__}")
+            repository = SimpleNamespace(batch=batch, plan_path=batch / "plan.json",
+                context=SimpleNamespace(field_research_version=3, scope={}, dataset_id="sample"))
+            dispatcher = Mock(deferred=True, slots=8, queued_count=0)
+            dispatcher.stopped.return_value = False
+            dispatcher.remaining_budget.return_value = None
+            producer = ExpressionProducer(repository=repository, dispatcher=dispatcher)
+            variants = family("a")
+            validation = {item["expression"]: {"verdict": "PASS"} for item in variants}
+            with patch("alpha_research.workflows.regular.field_pipeline.producer.platform_settings", return_value={}):
+                with self.assertRaisesRegex(BatchRecoveryRequired, "path is symlinked"):
+                    producer.publish(target_fields=["a"], variants=variants, validation=validation, failures=[])
+            dispatcher.publish.assert_not_called()
+            self.assertFalse(repository.plan_path.exists())
+            self.assertEqual(list(outside.iterdir()), [])
 
 
 
