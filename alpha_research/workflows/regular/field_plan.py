@@ -19,6 +19,7 @@ from alpha_research.workflows.regular.errors import ResearchError, BatchRecovery
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog
+from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
 
 
 from alpha_research.domain.events import emit_execution_event
@@ -73,10 +74,9 @@ class FieldPlanService:
             failures = list(saved.get("field_failures", []))
             seen.update(item["expression"] for item in variants)
             pipeline.producer.groups = list(saved.get("groups", []))
-            generation = dict(saved.get("generation_progress", {
-                "next_field_offset": 0,
-                "packet_size": 16 if pipeline.dispatcher.deferred else 8,
-            }))
+            generation = field_generation_progress(
+                saved.get("generation_progress"), len(core_fields)
+            )
             packet_size = generation["packet_size"]
             pipeline.producer.generation_progress = generation
             if not saved:
@@ -420,17 +420,13 @@ class FieldPlanService:
             rows = {row["id"]: row for row in context.fields}
             if (not isinstance(targets, list) or not targets
                     or targets != list(rows)
-                    or not isinstance(progress, dict)
-                    or type(progress.get("next_field_offset")) is not int
-                    or not 0 <= progress["next_field_offset"] <= len(targets)
-                    or progress.get("packet_size") not in {8, 16}):
+                    or not isinstance(progress, dict)):
                 raise BatchRecoveryRequired("saved field generation cursor is invalid")
-            cursor = progress["next_field_offset"]
+            cursor = field_generation_progress(progress, len(targets))["next_field_offset"]
             evidence = plan.get("variants", []) + plan.get("field_failures", [])
             if (not all(isinstance(row, dict) and isinstance(row.get("field_id"), str)
                         for row in evidence)
-                    or {row["field_id"] for row in evidence} != set(targets[:cursor])
-                    or (cursor != len(targets) and cursor % progress["packet_size"])):
+                    or {row["field_id"] for row in evidence} != set(targets[:cursor])):
                 raise BatchRecoveryRequired("saved field generation cursor has incomplete field evidence")
             # Resolve all arguments before acquiring dispatch ownership.
             catalog = _catalog(context.fields, context.dataset_id)

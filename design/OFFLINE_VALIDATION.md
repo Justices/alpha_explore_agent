@@ -249,3 +249,7 @@ Windows 验证：同一启动终端执行 `where claude`、`claude --version`、
 ### 2026-12-12 Claude 决策解析失败诊断
 
 用户提供 call_id 8bcd80801ce14e47ba70f1d1a5c67a27，construct_field_expressions / research_lead / registry:claude-code，耗时 124778.694ms，ModelError at cli.py:306。核对运行版本 3fcb23f3 源码：该行是 CLI 成功返回后 decode_decision、对象类型检查或 ProviderResponse 序列化失败的统一异常包装，不是认证或本地 CLI 超时。尚未取得该调用保存的 service_text，不能区分语法截断、额外文本、非对象或其他契约失败。新增固定阶段、响应字符数和 JSON 解析位置日志，不输出原始内容、不改变错误消息、原调用回执与用量结算、解析接受边界及恢复策略。新增四类失败的离线测试，未执行真实模型/回测，待 CI 验证。已有响应审计仅保留最多 10000 字符，因此不能用审计文本长度单独证明供应商截断。
+
+### 2026-12-12 字段表达式输出超限修复
+
+现场 call_id 8bcd80801ce14e47ba70f1d1a5c67a27 的已封存错误响应显示 token_in=35244、token_out=32470，service_text 从 JSON 中间开始，尾部含明确的 Output token limit hit 提示。确认响应生成被中断，不能作为完整决策；精确供应商输出上限仍未知。修正 Regular 模型包 8/16 → 4，与平台 GROUP_SIZE=8 独立；旧游标先按原包校验，再缩小未完成部分，不改历史计划/预算/回执。保留全 Dataset 结构计划和变体研究契约，压缩重复设置及政策复述。Claude 适配器明确分类 OUTPUT_TOKEN_LIMIT，保留原回执、用量与失败记录，拒绝截断/续写片段，不自动重试、不自动加长上限。新增包游标、提示词、超限诊断离线测试，待 CI 与用户本机原任务恢复验证。4 为保守默认，尚无实测最优包大小证据；不保证任何第三方模型均不会再次超限。

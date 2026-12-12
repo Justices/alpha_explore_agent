@@ -4,6 +4,7 @@ from alpha_research.agents.model_contracts import ProviderReceipt, ProviderRespo
 
 import json
 import math
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -297,6 +298,14 @@ class CliModelProvider:
         )
         stage = "JSON_DECODE"
         try:
+            # A CLI continuation fragment is not a complete decision, even if
+            # a fenced object happens to be present. Never strip this marker
+            # and pretend the interrupted call completed.
+            if (self.config.get("provider") == "claude_cli"
+                    and isinstance(message, str)
+                    and re.search(r"(?m)^<system-reminder>\s*Output token limit hit\.", message)):
+                stage = "OUTPUT_TOKEN_LIMIT"
+                raise ValueError("Claude output token limit reached")
             result = decode_decision(message)
             stage = "DECISION_NOT_OBJECT"
             if not isinstance(result, dict):
@@ -323,5 +332,7 @@ class CliModelProvider:
                 type(exc).__name__,
             )
             raise ModelError(
-                "local CLI returned an invalid JSON decision", receipt=receipt
+                ("local CLI returned an invalid JSON decision (OUTPUT_TOKEN_LIMIT)"
+                 if reason == "OUTPUT_TOKEN_LIMIT" else "local CLI returned an invalid JSON decision"),
+                receipt=receipt
             ) from exc

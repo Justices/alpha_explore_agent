@@ -161,3 +161,5 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 业务进度 `write_progress` 仍写原有 `{time,message}` JSONL，且将安全文本同步到统一运行日志。进度、运行日志、模型审计、Intent 与封存回执职责分离；运行日志不能证明任务已退出或平台回测已完成。日志不得传入完整模型 Prompt/响应、HTTP body、查询参数、Cookie、Authorization、原始供应商错误及凭证；异常记录类型与源码位置，集中脱敏作为第二道防线。源码见 [统一日志](../alpha_research/observability.py)、[子进程日志流](../alpha_research/integrations/process/log_stream.py)。
 
 CLI Provider 环境隔离按后端实施，见 [CLI 环境策略](../alpha_research/integrations/model/providers/cli_environment.py)。Claude Code 第三方 Anthropic 兼容端点优先复用 CC Switch 同步的默认用户 `~/.claude/settings.json`：仅读取显式允许的认证、地址、模型字段；每次调用重新读取，已声明的供应商路由整体优先于 Shell 旧路由，不混合不同来源的端点与密钥。无文件路由时继续支持启动 Shell 的 `ANTHROPIC_BASE_URL` 与 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`。不加载完整用户 settings、不执行 apiKeyHelper/Hook、不放开工具/MCP、不向 Codex 或其他 Agent 透传 Claude 凭证。自定义端点缺认证变量时 doctor 与实际调用都在本地阻断；只记录固定类别，不记录 endpoint 或凭证。
+
+Regular 字段生成的模型请求包固定为 4 个目标字段，与 BRAIN 每组最多 8 条表达式、回测槽位及消费者预填水位独立。保留 Dataset 全局结构研究、每字段变体与完整研究契约，提示词要求简洁论证并返回一个完整 JSON。旧 8/16 字段包在恢复前仍按原包大小验证游标及前缀字段证据，后续未完成字段使用 4 字段包；不修改已发布回测组、预算或提交意图。Claude 输出超限提示为失败证据，不拼接或接受续写片段，不自动重试已计费调用。

@@ -120,6 +120,8 @@ class CliProviderDiagnosticTests(unittest.TestCase):
     def test_invalid_decision_logs_safe_stage_and_keeps_usage(self):
         for message, reason in (
             ("  ", "EMPTY_RESPONSE"),
+            ('{"fields": []}\n\n<system-reminder>\nOutput token limit hit. Resume directly.\n</system-reminder>',
+             "OUTPUT_TOKEN_LIMIT"),
             ('{"private-fixture":', "INVALID_JSON_SYNTAX"),
             ("[]", "DECISION_NOT_OBJECT"),
             ('{"private-fixture": NaN}', "DECISION_SERIALIZATION"),
