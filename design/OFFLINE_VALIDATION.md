@@ -302,3 +302,16 @@ The user resumed task e562736cde1f4716b172fd57457dd1f4 at 19:56:49 and received 
 ### Native preparation boundary correction
 
 At 249faab Ubuntu ran 1672 tests, 2 failures / 6 errors / 1 skipped; all eight failures originate in the one-call offline preparation runtime rejecting the extra Native review. Preparation handoff is an explicit independent-authorization boundary even if ExecutionContext has no binding. Pass preparation_only from both native runners, retain independent review on ordinary research, and preserve existing budget and journal semantics. No increase in allowed model tasks or dispatch authorization. Pending new CI.
+
+### 2026-12-12 historical semantic prompt replay
+
+Task e562736cde1f4716b172fd57457dd1f4 failed at replay.py:76 after the
+admission compatibility fix. The matching call's route hash differed.
+Compared 43740646 and 224ac98: both semantic prompts gained repair
+guidance and the knowledge policy stayed unchanged. Local historical
+digest unavailable. Add exact predecessor/successor replay compatibility
+for these two tasks only, requiring terminal successful audit, same
+role/backend and original identity/context/response/usage verification.
+New calls retain the current prompt; historical receipts remain immutable.
+Added offline replay and negative regression cases. No live provider or
+BRAIN request; CI and local recovery not yet verified.

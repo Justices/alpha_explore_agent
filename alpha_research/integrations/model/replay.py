@@ -13,11 +13,16 @@ from alpha_research.integrations.model.evidence import trusted_replay_paths
 from alpha_research.state.fingerprint import canonical_json_bytes as _json_bytes
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.sealed import is_sealed_state
+from alpha_research.observability import get_logger
+
+
+logger = get_logger(__name__)
 
 
 def replay_batch_call(batch_dir, task, context_sha, route_sha=None, *,
                       calls_root, append_event, on_verified=None,
-                      expected_research_id, expected_call_id=None):
+                      expected_research_id, expected_call_id=None,
+                      compatible_route_shas=()):
     if batch_dir is None:
         return None
     if not isinstance(expected_research_id, str) or not expected_research_id.strip():
@@ -72,7 +77,10 @@ def replay_batch_call(batch_dir, task, context_sha, route_sha=None, *,
             continue
         if record.get("research_id") != expected_research_id:
             raise ModelError("recorded model audit identity mismatch; replay blocked")
-        if row.get("route_sha256") != route_sha:
+        historical_route = row.get("route_sha256") != route_sha
+        if historical_route and (
+                row.get("route_sha256") not in compatible_route_shas
+                or record.get("status") != "ok"):
             raise ModelError(
                 "recorded model role/backend differs from current configuration; "
                 "replay blocked")
@@ -123,6 +131,8 @@ def replay_batch_call(batch_dir, task, context_sha, route_sha=None, *,
         if expected_call_id is not None and (
                 record.get("status") != "ok" or payload["status"] != "ok"):
             raise ModelError("explicit reconciliation requires a terminal successful audit")
+        if historical_route and payload["status"] != "ok":
+            raise ModelError("historical prompt replay requires a terminal successful response")
         # Settle the verified original reservation before repairing the audit
         # status. If a conflicting or UNKNOWN ledger rejects reconciliation,
         # no new terminal audit event is written. Both steps are independently
@@ -137,6 +147,8 @@ def replay_batch_call(batch_dir, task, context_sha, route_sha=None, *,
             atomic_write_json(record_path, record)
             append_event(record)
         if payload["status"] == "ok":
+            if historical_route:
+                logger.info("Historical semantic prompt replay verified migration=SEMANTIC_REPAIR_PROMPT_V1")
             return payload["result"]
         # Offline mock decisions have no network/API side effects. An
         # explicitly logged, terminal model error can be retried during
