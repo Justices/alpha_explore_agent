@@ -21,7 +21,8 @@
     "analyze_dataset_semantics": "research_lead",
     "analyze_field_semantics": "research_lead",
     "build_field_relationship_graph": "research_lead",
-    "review_signal_expressions": "research_executor"
+    "review_signal_expressions": "research_executor",
+    "review_native_signal": "research_executor"
   },
   "roles": {
     "research_lead": {

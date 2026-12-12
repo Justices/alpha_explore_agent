@@ -282,3 +282,7 @@ does not establish the correctness of economic inference or predictive power.
 #### 收口模块 3：PPA 复用信号研究
 
 新非受控 Campaign 的 PPA 与 Regular 共用 field_research 流程；显式 PPA field_research BatchSpec 同样接入。受控执行既有授权契约和已冻结旧 Campaign 不变。PPA 假设规划携带 8 算子/3 字段限制，计划先拒绝超字段关系，构造及恢复由现有 PPA Validator 继续执行硬限制；子批 prereg 使用捕获的 research_type 而非硬编码 REGULAR，资格仍使用 PPA gate。新增边界与合成端到端测试，尚待 CI；Super/Optimization 保留各自原生语义，未套用单 Dataset 图谱。
+
+#### Native 工作流经济审核
+
+非受控 Super 和 Optimization 新候选在原有语法/作用域验证后，调用独立 reviewer 对原生 Selection/Combo 或相对不可变源 Alpha 的表达式进行逐 AST 实例和整体机制审核；只有全部 PASS 才封存 proposal，审核指纹与模型调用身份进入原有 prereg 链路。拒绝/修改要求暂不自动再生成。Optimization 从唯一匹配的原始 Dataset 目录提取描述，不增加平台请求；缺失描述保留未知。受控准备仍按已批准的 task authority 执行，不引入额外模型调用。此处不宣称新增真实回测或完整跨工作流机制记忆。

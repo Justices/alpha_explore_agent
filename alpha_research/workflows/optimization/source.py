@@ -159,14 +159,14 @@ class SourceSnapshotService:
         operators = gateway.call("get_operators")
         if not isinstance(operators, list) or not operators:
             raise OptimizationError("live operator catalog is unavailable")
-        dataset_id, fields = None, None
+        dataset_id, fields, dataset_description = None, None, None
         if family == "regular":
             source_expression = _code(details["regular"])
             source_fields = _fields(source_expression)
             if not source_fields:
                 raise OptimizationError("source Regular fields cannot be resolved")
-            dataset_id, fields = _source_dataset(
-                gateway, settings, source_fields, expected_dataset
+            dataset_id, fields, dataset_description = _source_dataset(
+                gateway, settings, source_fields, expected_dataset, include_description=True
             )
         else:
             source_expression = None
@@ -183,6 +183,7 @@ class SourceSnapshotService:
                     "family": family,
                     "operators": operators,
                     "dataset_id": dataset_id,
+                    "dataset_description": dataset_description,
                     "fields": fields,
                     "source_fields": source_fields,
                     "source_expression": source_expression,

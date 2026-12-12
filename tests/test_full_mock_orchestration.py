@@ -109,7 +109,10 @@ class ScriptedRecorder:
             "rationale": "test rationale",
             "failure_criterion": "test failure",
         }
-        if task == "construct_super":
+        if task == "review_native_signal":
+            from alpha_research.orchestration.execution.mock import native_review_fixture
+            proposal = native_review_fixture(context)
+        elif task == "construct_super":
             proposal["settings"] = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
         elif task == "optimize_alpha":
             proposal["changes"] = ["change combo expression"]

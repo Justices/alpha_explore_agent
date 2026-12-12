@@ -13,6 +13,7 @@ from alpha_research.expressions.super_alpha import (
     validate_super_expressions,
 )
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.workflows.native_review import review_native
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,15 @@ class SuperProposalService:
         validation = validate_super_expressions(
             proposal["selection"], proposal["combo"], operators
         )
+        proposal.pop("economic_review", None)
+        # Controlled preparations retain their pinned task authority.
+        if execution_context is None or not execution_context.controlled:
+            try:
+                proposal["economic_review"] = review_native(
+                    recorder, identity, workflow="super", proposal=proposal, settings=settings,
+                    evidence=context, knowledge_pack=rule_pack, pack_path=pack_path)
+            except ValueError as exc:
+                raise SuperScopeError(str(exc)) from exc
         proposal_sha256 = hashlib.sha256(
             json.dumps(
                 proposal, ensure_ascii=False, sort_keys=True, separators=(",", ":")

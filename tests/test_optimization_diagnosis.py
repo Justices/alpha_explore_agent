@@ -45,6 +45,9 @@ class OptimizationDiagnosisTests(unittest.TestCase):
     def construct(self):
         def invoke(request):
             self.requests.append(request)
+            if request.task == "review_native_signal":
+                from alpha_research.orchestration.execution.mock import native_review_fixture
+                return DecisionResult.create(request.identity, "review-call", native_review_fixture(request.context))
             return DecisionResult.create(request.identity, "call", self.proposal)
         diagnostics = ResearchDiagnostics()
         planner = OptimizationPlanner(state_root=self.root, diagnostics=diagnostics,
@@ -59,6 +62,7 @@ class OptimizationDiagnosisTests(unittest.TestCase):
 
     def test_planner_feeds_compact_diagnosis_history_and_budgeted_validation_plan(self):
         result = self.construct()
+        self.assertEqual(result.proposal["economic_review"]["model_call_id"], "review-call")
         context = self.requests[0].context
         self.assertFalse("RAW_LOG" in json.dumps(context))
         self.assertEqual(context["source_diagnosis"]["primary_blocker"], "performance")
@@ -94,7 +98,7 @@ class OptimizationDiagnosisTests(unittest.TestCase):
             **relationship(), "expression": expression, "dataset_id": "d", "field_ids": ["x", "y"]}
         result = self.construct()
         self.assertEqual(result.research["relationship_evidence"]["expression"], expression)
-        self.assertEqual(len(self.requests[-1].context["source_field_evidence"]), 2)
+        self.assertEqual(len(self.requests[-1].context["evidence"]["source_field_evidence"]), 2)
         self.proposal["research"]["relationship_evidence"]["expression"] = source["source_expression"]
         with self.assertRaises(OptimizationError):
             self.construct()

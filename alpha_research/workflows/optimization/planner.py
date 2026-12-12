@@ -12,6 +12,7 @@ from alpha_research.workflows.optimization.contracts import (
     _digest,
 )
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.workflows.native_review import review_native
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,7 @@ class OptimizationPlanner:
             "live_operator_catalog": operators,
         }
         if family == "regular":
+            context["source_dataset_description"] = resolved.get("dataset_description")
             context["source_field_evidence"] = [
                 {key: row[key] for key in ("id", "type", "description", "dataset", "coverage", "units", "updateFrequency")
                  if key in row} for row in fields if isinstance(row, dict) and row.get("id") in source_fields]
@@ -200,6 +202,16 @@ class OptimizationPlanner:
                 key: proposal[key]
                 for key in ("hypothesis", "rationale", "failure_criterion")
             }
+        proposal.pop("economic_review", None)
+        if execution_context is None or not execution_context.controlled:
+            try:
+                proposal["economic_review"] = review_native(
+                    recorder, identity, workflow="optimization_" + family,
+                    proposal=proposal, settings=settings,
+                    evidence={**context, "source_properties_sha256": source_info["source_properties_sha256"]},
+                    knowledge_pack=pack, pack_path=pack_path)
+            except ValueError as exc:
+                raise OptimizationError(str(exc)) from exc
         emit_execution_event(
             execution_context,
             "optimization.proposal_validated",

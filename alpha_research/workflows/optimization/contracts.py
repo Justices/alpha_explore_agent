@@ -75,7 +75,7 @@ def _effective_settings(details):
     return {inverse.get(key, key): value for key, value in details["settings"].items()}
 
 
-def _source_dataset(gateway, settings, source_fields, expected_dataset=None):
+def _source_dataset(gateway, settings, source_fields, expected_dataset=None, *, include_description=False):
     scope = {
         key: settings[key] for key in ("instrument_type", "region", "delay", "universe")
     }
@@ -94,7 +94,9 @@ def _source_dataset(gateway, settings, source_fields, expected_dataset=None):
             raise OptimizationError("exact-scope field catalog is unavailable")
         ids = {field.get("id") for field in fields if isinstance(field, dict)}
         if set(source_fields) <= ids:
-            matches.append((dataset_id, fields))
+            description = row.get("description")
+            matches.append((dataset_id, fields, description if isinstance(description, str) else None)
+                           if include_description else (dataset_id, fields))
     if len(matches) != 1:
         raise OptimizationError("source Dataset cannot be uniquely verified")
     return matches[0]

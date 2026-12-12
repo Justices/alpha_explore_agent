@@ -158,6 +158,25 @@ TASK_INSTRUCTIONS = {
         "Do not create edges just to connect fields. List coverage limitations and material "
         "unresolved relations even when edges is empty. Do not construct expressions."
     ),
+    "review_native_signal": (
+        "Independently review the exact supplied native expression parts against the locked "
+        "settings, hypothesis, source and platform evidence. For Super, assess selection "
+        "eligibility, combo weighting, concentration and the incremental mechanism relative "
+        "to an equal-weight baseline; an ACTIVE pool is not proof of diversification or "
+        "performance. For optimization, compare with the immutable source expression(s), "
+        "diagnosis and available Dataset/field descriptions. Missing descriptions, units, "
+        "timing or observations remain unknown; do not invent them. Assess the predicted "
+        "incremental effect and falsification; do not claim performance or qualification. "
+        "Return exactly {reviews:[{part,expression,verdict,reason,hypothesis_consistent,"
+        "material_risk_unresolved,risks,components}],overall_verdict,overall_reason,"
+        "overall_hypothesis_consistent,overall_material_risk_unresolved,overall_risks}. "
+        "One review per supplied part, in order, with every AST component in order as "
+        "{component_id,operator,assessment,contribution}. Use PASS, REVISE or REJECT; "
+        "assessments are informative, necessary_control, redundant or unsupported. "
+        "PASS requires every component justified, hypothesis_consistent=true, "
+        "material_risk_unresolved=false, and the same conditions for overall PASS. "
+        "Do not change settings, expressions or source; never authorize submission."
+    ),
     "review_signal_expressions": (
         "You are the independent pre-backtest economic reviewer, not the expression author. "
         "Review the exact supplied variants, economic hypotheses, source semantics, graph evidence "
