@@ -14,7 +14,7 @@ logger = get_logger(__name__)
 
 # Fixed command vocabulary for diagnostics; unknown caller text is not logged.
 _LOG_COMMANDS = frozenset({
-    "simulation_slots", "collect_simulation_job", "readonly_probe_datasets",
+    "simulation_slots", "research_memory_identity", "collect_simulation_job", "readonly_probe_datasets",
     "check_simulation_cache", "sync_backtest_cache", "tag_alpha",
     "validate_simulation_settings", "get_datasets", "get_datafields", "get_operators",
     "get_platform_setting_options", "get_simulation_settings_schema", "get_dataset_details",
@@ -100,6 +100,17 @@ class BrainTaskRuntime:
             params = json.loads(json.dumps(params, ensure_ascii=False, allow_nan=False))
         except (TypeError, ValueError) as exc:
             raise PlatformError("platform parameters must be finite JSON") from exc
+        if command == "research_memory_identity":
+            from alpha_research.state.task_workspace import task_identity
+            if params:
+                raise PlatformError("research memory identity accepts no account claims")
+            binding = self.binding
+            if (not binding.task_id or not binding.slots
+                    or task_identity(binding.state_root.parent)
+                    != (binding.shared_state.parent, binding.task_id)):
+                return {"task_id": None, "account_namespace": None}
+            return {"task_id": binding.task_id,
+                    "account_namespace": self.history.identity.namespace()}
         services = self.case(CaseBinding.from_params(params))
         # Transport identity belongs to the binding, not the domain payload.
         payload = {

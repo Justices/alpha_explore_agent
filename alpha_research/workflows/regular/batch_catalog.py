@@ -135,6 +135,13 @@ class BatchCatalog:
     def finish_field_batch(self, batch_dir):
         repository = BatchRepository(batch_dir)
         batch = repository.record_results()
+        if batch.context.memory_account_namespace is not None:
+            from alpha_research.workflows.regular.mechanism_memory import publish_history
+            from alpha_research.observability import get_logger
+            try:
+                publish_history(batch)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError) as exc:
+                get_logger(__name__).warning("研究记忆共享发布未完成 error=%s", type(exc).__name__)
         if batch.result_status in {"complete", "no_signal_hypothesis"}:
             case_path = self.case_evidence.case_path(
                 batch.context.objective, batch.context.scope

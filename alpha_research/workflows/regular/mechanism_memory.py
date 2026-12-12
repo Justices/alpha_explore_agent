@@ -176,13 +176,55 @@ def _compatible_field_definitions(current, prior, field_ids):
         for field in field_ids)
 
 
-def _history(context, source_sha):
-    # Read existing run-owned evidence; no new global knowledge store/index.
-    current_inputs = semantic_inputs(context)
+def _verified_source(directory, context=None):
     from alpha_research.workflows.regular.structure_research import inspect_structure_plan
-    candidates = sorted(context.batch_dir.parent.iterdir(), key=lambda path: path.name, reverse=True)
+    path = directory / "mechanism_memory.json"
+    if path.is_symlink():
+        raise ResearchError("symlinked mechanism memory")
+    stored = read_json(path)
+    if not isinstance(stored, dict) or stored.get("contract") != MEMORY_CONTRACT:
+        raise ResearchError("missing mechanism memory")
+    batch = BatchRepository(directory).get()
+    prior = batch.context
+    if context is not None and (
+            prior.scope != context.scope or prior.dataset_id != context.dataset_id
+            or prior.research_type != context.research_type
+            or (context.memory_account_namespace is not None
+                and prior.memory_account_namespace != context.memory_account_namespace)):
+        raise ResearchError("incompatible historical research identity")
+    prior_inputs = semantic_inputs(prior)
+    prior_sha = fingerprint_json(prior_inputs)
+    if stored.get("source_sha256") != prior_sha or stored.get("research_id") != prior.research_id:
+        raise ResearchError("mechanism memory source changed")
+    plan_path, result_path = directory / "field_research_plan.json", directory / "results.json"
+    if (plan_path.is_symlink() or result_path.is_symlink()
+            or batch.field_plan_sha256 != _sha(plan_path)
+            or batch.results_sha256 != _sha(result_path)):
+        raise ResearchError("historical plan or result changed")
+    field_plan, result = read_json(plan_path), read_json(result_path)
+    structure = inspect_structure_plan(prior, field_plan)
+    if structure.get("mechanism_memory_contract") != MEMORY_CONTRACT:
+        raise ResearchError("missing historical mechanism contract")
+    record = build_memory(prior, field_plan, structure, result["child_batches"])
+    return batch, prior_inputs, prior_sha, record, result
+
+
+def publish_history(batch):
+    from alpha_research.workflows.regular.mechanism_sharing import publish_reference
+    verified, _, _, record, result = _verified_source(batch.context.batch_dir)
+    if verified != batch:
+        return False
+    return publish_reference(batch, record, result)
+
+
+def _history(context, source_sha):
+    from alpha_research.workflows.regular.mechanism_sharing import published_sources, publication_valid
+    current_inputs = semantic_inputs(context)
+    candidates = [(path, None, None) for path in context.batch_dir.parent.iterdir()]
+    candidates.extend(published_sources(context))
+    candidates.sort(key=lambda item: item[0].name, reverse=True)
     rows, visited, seen_experiments = [], 0, set()
-    for directory in candidates:
+    for directory, publication, owner in candidates:
         if directory == context.batch_dir or directory.is_symlink() or not directory.is_dir():
             continue
         path = directory / "mechanism_memory.json"
@@ -192,32 +234,9 @@ def _history(context, source_sha):
         if visited > HISTORY_SCAN_LIMIT:
             break
         try:
-            stored = read_json(path)
-            if not isinstance(stored, dict) or stored.get("contract") != MEMORY_CONTRACT:
+            prior_batch, prior_inputs, prior_sha, record, result = _verified_source(directory, context)
+            if publication is not None and not publication_valid(owner, prior_batch, record, result, publication):
                 continue
-            prior_batch = BatchRepository(directory).get()
-            prior = prior_batch.context
-            prior_inputs = semantic_inputs(prior)
-            prior_sha = fingerprint_json(prior_inputs)
-            if (prior.scope != context.scope or prior.dataset_id != context.dataset_id
-                    or prior.research_type != context.research_type
-                    or stored.get("source_sha256") != prior_sha
-                    or stored.get("research_id") != prior.research_id):
-                continue
-            plan_path = directory / "field_research_plan.json"
-            result_path = directory / "results.json"
-            if (plan_path.is_symlink() or result_path.is_symlink()
-                    or prior_batch.field_plan_sha256 != _sha(plan_path)
-                    or prior_batch.results_sha256 != _sha(result_path)):
-                continue
-            field_plan = read_json(plan_path)
-            result = read_json(result_path)
-            structure = inspect_structure_plan(prior, field_plan)
-            if structure.get("mechanism_memory_contract") != MEMORY_CONTRACT:
-                continue
-            # Rebuild from the original evidence rather than trusting a saved
-            # model's conclusion or a stale projection after later attribution.
-            record = build_memory(prior, field_plan, structure, result["child_batches"])
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
             continue
         for row in record["experiments"]:
@@ -231,6 +250,8 @@ def _history(context, source_sha):
                 "measurements", "conclusion_scope", "general_effectiveness_proven", "out_of_sample"
             )} | {"evidence_ref": str(path),
                 "historical_source_sha256": prior_sha,
+                **({"source_task_id": owner.task_id, "source_origin": "published_same_account"}
+                   if publication is not None else {}),
                 "source_match": "exact_snapshot" if source_sha == prior_sha else "compatible_field_definitions",
                 "source_match_limitations": ["data_vintage_and_distribution_not_proven_equal"],
                 "observations": [

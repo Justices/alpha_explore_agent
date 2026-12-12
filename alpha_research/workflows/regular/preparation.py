@@ -317,6 +317,11 @@ class BatchPreparationService:
                 "operator_catalog": operator_catalog,
                 "started_at": datetime.now().astimezone().isoformat(),
             }
+            if field_research and not (execution_context and execution_context.controlled):
+                from alpha_research.workflows.regular.mechanism_sharing import capture_memory_namespace
+                namespace = capture_memory_namespace(batch_dir, self.gateway)
+                if namespace is not None:
+                    captured_inputs["memory_account_namespace"] = namespace
             if self.origin is not None:
                 captured_inputs.update(self.origin.to_record())
             context = BatchRepository(batch_dir).capture_inputs(

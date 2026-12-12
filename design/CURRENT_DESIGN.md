@@ -310,3 +310,8 @@ schema 6、每次 4 字段），不再执行 V1/V2 遍历与失败基线降级�
 分派；保留实际运行状态、回测意图、回执、Alpha 结果及平台占槽证据。
 禁止以清理名义删除或假定结算未知 POST。旧任务完整续跑不受支持；已提交
 回测的独立证据读取保持可用，不自动发起新的 POST。旧任务自动结算不在此次清理范围，未知占用不能被推定释放。工作台将历史任务标记不可续跑，隐藏继续执行入口。普通同版本 Bug 修复和断点恢复继续支持；不兼容契约调整时提升统一版本。
+
+
+### Account-bound cross-task mechanism memory
+
+New managed Regular/PPA field research captures an opaque account namespace from its admitted local runtime. Only complete, attributed batches with verified account-owned platform receipts may publish a scoped reference manifest in their own workspace. New tasks read bounded explicit publications of the same account, dataset, research type and scope, then reconstruct and verify original evidence; no raw task directory scan, credential export or platform write is introduced. Unknown-account historical batches are not automatically published; frozen snapshots and original evidence are preserved. Publication failure does not invalidate settled simulation results. Offline checks cover same-account transfer, foreign-account rejection and tampered platform marker rejection.

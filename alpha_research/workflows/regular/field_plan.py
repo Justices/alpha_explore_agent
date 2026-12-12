@@ -47,6 +47,10 @@ class FieldPlanService:
     ):
         if context.field_research_version != 3:
             raise BatchRecoveryRequired("legacy field research cannot continue; original evidence retained")
+        if _pipeline is None and context.memory_account_namespace is not None:
+            from alpha_research.workflows.regular.mechanism_sharing import capture_memory_namespace
+            if capture_memory_namespace(batch_dir, self.pipelines.gateway) != context.memory_account_namespace:
+                raise BatchRecoveryRequired("research memory account identity changed")
         pipeline = _pipeline or self.pipelines.create(
             batch_dir, context, execution_context=execution_context
         )
@@ -206,6 +210,10 @@ class FieldPlanService:
     ):
         if context.field_research_version != 3:
             raise BatchRecoveryRequired("legacy field research cannot continue; original evidence retained")
+        if _pipeline is None and context.memory_account_namespace is not None:
+            from alpha_research.workflows.regular.mechanism_sharing import capture_memory_namespace
+            if capture_memory_namespace(batch_dir, self.pipelines.gateway) != context.memory_account_namespace:
+                raise BatchRecoveryRequired("research memory account identity changed")
         pipeline = _pipeline or self.pipelines.create(
             batch_dir, context, execution_context=execution_context
         )

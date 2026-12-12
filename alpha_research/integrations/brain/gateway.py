@@ -50,6 +50,7 @@ WHITELIST = {
     "simulate_super",
     "resume_simulation_batch",
     "simulation_slots",
+    "research_memory_identity",
     "enqueue_regular_batch",
     "enqueue_simulation_resume",
     "collect_simulation_job",
@@ -379,6 +380,9 @@ class Gateway:
 
     def check_simulation_cache(self, **params):
         return self.call("check_simulation_cache", **params)
+
+    def research_memory_identity(self):
+        return self.call("research_memory_identity")
 
     def call(self, cmd: str, **params) -> dict:
         if self.research_catalog_scope is not None:
