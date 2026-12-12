@@ -173,6 +173,7 @@ class ResearchRequestResolver:
         path = path.resolve()
         if path.is_dir():
             context = read_strict_object(path / "batch_context.json", "batch context")
+            require_current_research_contract(context)
             scope = context["scope"]
             request = RegularRequest(
                 objective=context["objective"],

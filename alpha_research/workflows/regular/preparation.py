@@ -23,6 +23,7 @@ from alpha_research.workflows.regular.field_catalog import (
     _campaign_field_pool,
 )
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 from alpha_research.workflows.regular.batch_context import BatchContext, PreparedBatch
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 
@@ -298,6 +299,7 @@ class BatchPreparationService:
             )
             batch_dir.mkdir(parents=True)
             captured_inputs = {
+                "research_contract_version": RESEARCH_CONTRACT_VERSION,
                 "objective": objective,
                 "research_type": research_type,
                 "field_research": field_research,

@@ -14,6 +14,7 @@ from alpha_research.workflows.regular.field_catalog import (
     _catalog,
 )
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.domain.research_contract import require_current_research_contract
 
 
 from alpha_research.workflows.regular.batch_repository import BatchRepository
@@ -87,6 +88,7 @@ class RegularBatchRunner:
         if (batch / "void.json").exists():
             raise ResearchError("retired batch cannot resume")
         context = BatchRepository(batch).load_context()
+        require_current_research_contract(context.to_record())
         self._active_batch_path = batch
 
         if (batch / "field_research_plan.json").exists():

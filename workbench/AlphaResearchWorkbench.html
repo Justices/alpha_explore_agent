@@ -475,7 +475,7 @@ function runtimeTasks(){
  const running=launchState?.status==="running";
  const launchBlocked=launchReadFailed;
  const rows=(agentStatus?.campaigns||[]).filter(row=>row.campaign_id).map(row=>[
-   esc(row.campaign_id),esc(row.status||"—"),esc(row.batches_completed??"—"),
+   esc(row.campaign_id),esc((row.status||"—")+(row.contract_compatible===false?" · 历史版本，不可续跑":"")),esc(row.batches_completed??"—"),
    esc(row.batches_attempted??"—"),campaignDetails(row),
    [row.has_summary?button("查看复盘","research-summary",row.campaign_id,"quiet","",row.task_id):"",
     !launchBlocked&&row.resumable?button("恢复研究","resume-research",row.campaign_id,"","",row.task_id):"",
@@ -488,7 +488,7 @@ function runtimeTasks(){
    ...(agentStatus?.candidate_branches||[]).map(row=>({kind:"优化候选分支",workflow:"optimization",row}))
  ];
  const domainRows=domainRecords.map(({kind,workflow,row})=>{
-   const canRecover=!launchBlocked&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
+   const canRecover=!launchBlocked&&row.contract_compatible!==false&&row.simulation_intent_ref&&row.recovery_status==="RECOVERABLE";
    const sourceMetrics=row.source_metrics||{},candidateMetrics=row.candidate_metrics||{},delta=row.metric_deltas||{};
    const optimization=workflow==="optimization";
    const scope=optimization
@@ -1765,6 +1765,7 @@ async function refreshTasks(){
    label.textContent=row.workflow+" · "+row.task_id.slice(0,8)+" · "+row.status+
     " · 槽位 "+(row.reserved_slots??"待核实")+"/"+row.slots+" · 在途 "+(row.pending_simulations??"待核实");
    card.append(label);
+   if(row.contract_compatible===false){const notice=document.createElement("div");notice.textContent="历史执行契约 · 不可续跑；原始回测证据保留";card.append(notice);}
    if(row.expression_queue){const q=row.expression_queue;const groups=document.createElement("div");groups.textContent="表达式 "+q.published_expressions+" · 组 "+q.published_groups+" · 等待 "+q.waiting+" · 已提交 "+q.submitted+" · 已回读 "+q.read_back+" · 异常 "+q.unresolved;card.append(groups);}
    if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位 · 队列 "+(row.queue_position??"—");card.append(wait);}
    if(row.outcome){const outcome=document.createElement("div");outcome.textContent=row.outcome.result_status||row.outcome.status;card.append(outcome);}
@@ -1776,7 +1777,7 @@ async function refreshTasks(){
     const stop=document.createElement("button");stop.type="button";stop.textContent=row.stop_requested?"已请求停止":"停止";stop.disabled=!!row.stop_requested;
     stop.onclick=()=>taskAction({action:"stop",task_id:row.task_id});card.append(stop);
    }
-   if(["exited","execution_unknown"].includes(row.status)&&["regular","super","optimization"].includes(row.workflow)){
+   if(row.contract_compatible!==false&&["exited","execution_unknown"].includes(row.status)&&["regular","super","optimization"].includes(row.workflow)){
     const recover=document.createElement("button");recover.type="button";recover.textContent="恢复 / 回执核对";
     recover.onclick=()=>{
      const target=window.prompt(row.workflow==="regular"?"输入原 Campaign ID":"输入该任务下的 Simulation Intent 绝对路径",row.outcome?.campaign_id||row.outcome?.simulation_intent_ref||"");

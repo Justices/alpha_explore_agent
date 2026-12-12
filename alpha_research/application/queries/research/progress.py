@@ -4,6 +4,7 @@ import json
 import re
 
 from alpha_research.workflows.regular.campaign import campaign_can_resume
+from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.workflows.regular.campaign.contracts import completed_item_indexes
 from alpha_research.workflows.regular.batch_catalog import BatchCatalog
 from alpha_research.workflows.regular.case_repository import CaseRepository
@@ -79,8 +80,10 @@ class ResearchProgressQuery:
                         if isinstance(items, list)
                         else None
                     )
+                    compatible = current_research_contract(saved)
                     campaigns.append(
                         {
+                            "contract_compatible": compatible,
                             "campaign_id": saved.get("campaign_id"),
                             "status": saved.get("status"),
                             "continuous": saved.get("continuous", False),
@@ -103,9 +106,9 @@ class ResearchProgressQuery:
                             "subtasks": saved.get("subtasks", []),
                             "active_item": active_index,
                             "active_scope": active_scope,
-                            "resumable": self.campaign_can_resume(saved),
+                            "resumable": compatible and self.campaign_can_resume(saved),
                             "can_enable_continuation": (
-                                isinstance(request, dict) and request.get("max_batches") is None
+                                compatible and isinstance(request, dict) and request.get("max_batches") is None
                                 and saved.get("continuous") is not True
                                 and saved.get("status") in {"scope_complete", "partial", "user_stopped", "unresolved"}
                             ),

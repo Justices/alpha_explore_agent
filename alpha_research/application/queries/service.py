@@ -19,6 +19,7 @@ from alpha_research.state.task_workspace import task_identity, task_stop_flag
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.state.workspaces import WorkspaceRegistry
+from alpha_research.domain.research_contract import current_research_contract
 
 
 class QueryService:
@@ -46,7 +47,7 @@ class QueryService:
         )
 
     def task(self, task_id):
-        self.tasks.load(task_id)
+        task_record = self.tasks.load(task_id)
         binding = self.tasks.binding(task_id)
         report = self.research(
             binding.root,
@@ -80,6 +81,14 @@ class QueryService:
                 for row in report["candidates"]
                 if row["preferred_status"] == "PREFERRED"
             ]
+        compatible = current_research_contract(task_record)
+        for row in report.get("campaigns", []):
+            if not compatible:
+                row.update(contract_compatible=False, resumable=False,
+                           can_enable_continuation=False)
+        for key in ("super_runs", "candidate_branches", "optimization_sources"):
+            for row in report.get(key, []):
+                row["contract_compatible"] = compatible
         return report
 
     def owner_for(self, target, task_id):
@@ -217,6 +226,11 @@ class QueryService:
                         ]
                         if len(owners) == 1:
                             row["task_id"] = owners[0]
+                            if key in {"campaigns", "super_runs", "candidate_branches", "optimization_sources"}:
+                                compatible = current_research_contract(self.tasks.load(owners[0]))
+                                row["contract_compatible"] = compatible and row.get("contract_compatible", True)
+                                if key == "campaigns" and not row["contract_compatible"]:
+                                    row.update(resumable=False, can_enable_continuation=False)
         for task in self.tasks.list():
             if self.tasks.binding(task["task_id"]).layout == "shared":
                 continue
@@ -303,6 +317,7 @@ class QueryService:
         allocation, pending = capacity["scheduler"], capacity["platform"]
         for row in rows:
             task_id = row["task_id"]
+            row["contract_compatible"] = current_research_contract(row)
             row["reserved_slots"] = (
                 allocation["allocations"].get(task_id, 0)
                 if self.runtime is not None
@@ -312,6 +327,8 @@ class QueryService:
                 row["scheduler_state"] = (
                     "admitted" if row["reserved_slots"] else "waiting"
                 )
+            if row["status"] == "queued" and not row["contract_compatible"]:
+                row["scheduler_state"] = "incompatible"
             row["queue_position"] = (
                 queue["waiting"].index(task_id) + 1
                 if task_id in queue["waiting"]

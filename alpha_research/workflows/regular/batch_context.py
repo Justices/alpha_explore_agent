@@ -128,6 +128,7 @@ class BatchContext:
     field_research: bool = False
     field_pool_ref: str | None = None
     field_research_version: int = 1
+    research_contract_version: int | None = None
     prior_research_json: str = "[]"
     execution_group: int | None = None
     field_plan_ref: str | None = None
@@ -236,6 +237,7 @@ class BatchContext:
             started_at=record["started_at"],
             field_research=record.get("field_research", False),
             field_research_version=inputs.get("field_research_version", 1),
+            research_contract_version=record.get("research_contract_version"),
             field_pool_ref=inputs.get("field_pool_ref"),
             prior_research_json=_json(inputs.get("prior_research", [])),
             execution_group=record.get("execution_group"),
@@ -272,6 +274,7 @@ class BatchContext:
             "execution_id",
             "policy_ref",
             "policy_sha256",
+            "research_contract_version",
         ):
             if getattr(self, name) is not None:
                 record[name] = getattr(self, name)
