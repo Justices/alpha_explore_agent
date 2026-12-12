@@ -29,7 +29,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from alpha_research.qualification.ppa import PPA_MAX_FIELDS, PPA_MAX_OPERATORS
-from alpha_research.expressions.relationships import valid_relationship
+from alpha_research.expressions.relationships import valid_relationship, valid_signal_hypothesis
 
 # ---------------------------------------------------------------- tokenizer
 TOKEN_RE = re.compile(r"""
@@ -339,12 +339,20 @@ def validate(expr, dataset, catalog, operators,
                 definition = row.get("definition")
                 definitions[name] = definition if name not in definitions else None
 
-    # operator inventory, banned operators, and unambiguous live signatures
+    # A signal declaration can authorize a specific economic structure, not
+    # arbitrary operators or a relaxation of platform/PPA constraints.
+    declared_fields = sorted({n.value for n, _ in nodes
+                              if n.kind == "ident" and n.value not in NON_FIELD_IDENTS})
+    signal_allowed = valid_signal_hypothesis(relationship_evidence, expr, dataset, declared_fields)
+    # operator inventory, conditional local rules, and live signatures
     for c in calls:
         if operators is not None and c.value not in operators:
             err("E_UNKNOWN_OPERATOR", f"unknown operator: {c.value}")
         if c.value in BANNED_OPERATORS:
-            err("E_BANNED_OPERATOR", f"banned operator: {c.value}")
+            if signal_allowed:
+                warn("W_SIGNAL_HYPOTHESIS", f"operator {c.value} admitted with exact signal hypothesis")
+            else:
+                err("E_BANNED_OPERATOR", f"banned operator without signal hypothesis: {c.value}")
         if definitions is not None and (operators is None or c.value in operators):
             signature = operator_signature(c.value, definitions.get(c.value))
             if signature is None:
@@ -392,14 +400,20 @@ def validate(expr, dataset, catalog, operators,
         else:
             continue
         if op in ("+", "*"):
-            err("E_SPLICE_OP",
-                f"binary '{op}' is prohibited (branch splicing)")
+            if signal_allowed:
+                warn("W_SIGNAL_HYPOTHESIS", f"binary '{op}' has expression-bound economic intent")
+            else:
+                err("E_SPLICE_OP",
+                    f"binary '{op}' is prohibited without signal hypothesis")
         elif op in ("-", "/"):
             left_field = subtree_has_field(left, field_set)
             right_field = subtree_has_field(right, field_set)
             if left_field != right_field:
-                err("E_CONSTANT_ARITHMETIC",
-                    f"signal-constant '{op}' is prohibited")
+                if signal_allowed:
+                    warn("W_SIGNAL_HYPOTHESIS", f"signal-constant '{op}' has exact hypothesis evidence")
+                else:
+                    err("E_CONSTANT_ARITHMETIC",
+                        f"signal-constant '{op}' is prohibited without signal hypothesis")
             elif left_field and right_field:
                 if relationship_allowed:
                     warn("W_RELATIONSHIP_HYPOTHESIS", "arithmetic admitted with an expression-bound research hypothesis")
@@ -438,12 +452,18 @@ def validate(expr, dataset, catalog, operators,
     # ending-operator rules (outermost node)
     if root.kind == "call":
         if root.value.startswith("vec_"):
-            err("E_VEC_ENDING", "vec_* cannot be the ending operator")
+            if signal_allowed:
+                warn("W_SIGNAL_SCALE", "verify cross-sectional scale of the justified VECTOR aggregation")
+            else:
+                err("E_VEC_ENDING", "vec_* cannot be the ending operator")
         elif root.value.startswith("ts_") and \
                 root.value not in TS_ALLOWED_ENDINGS:
-            err("E_TS_ENDING",
-                f"pure time-series ending {root.value} on a level value "
-                "is not cross-sectionally comparable")
+            if signal_allowed:
+                warn("W_SIGNAL_SCALE", "verify cross-sectional scale of the justified time-series signal")
+            else:
+                err("E_TS_ENDING",
+                    f"pure time-series ending {root.value} on a level value "
+                    "is not cross-sectionally comparable")
         elif root.value in ("and", "or", "not"):
             warn("W_BINARY_ENDING",
                  "binary/logical ending discards signal intensity")

@@ -26,6 +26,7 @@ from alpha_research.domain.events import emit_execution_event
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.structure_research import prepare_plan, prepare_variants, inspect_structure_plan
+from alpha_research.workflows.regular.signal_research import construct_signal_packet, skipped_field
 
 
 class FieldPlanService:
@@ -74,6 +75,9 @@ class FieldPlanService:
             failures = list(saved.get("field_failures", []))
             seen.update(item["expression"] for item in variants)
             pipeline.producer.groups = list(saved.get("groups", []))
+            signal_mode = context.field_research_version == 3
+            if signal_mode:
+                pipeline.producer.field_skips = list(saved.get("field_skips", []))
             generation = field_generation_progress(
                 saved.get("generation_progress"), len(core_fields)
             )
@@ -85,7 +89,7 @@ class FieldPlanService:
                 pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                           validation=validation, failures=failures)
             structure_plan = None
-            if context.field_research_version == 2:
+            if context.field_research_version in {2, 3}:
                 structure_plan, pipeline.producer.structure_plan = prepare_plan(
                     context, self.decisions, identity, saved.get("structure_plan"))
                 pipeline.producer.publish(target_fields=core_fields, variants=variants,
@@ -93,9 +97,47 @@ class FieldPlanService:
             # Model packets and platform groups have different purposes. Build
             # inventory ahead of the readers; only the dispatcher groups by 8.
             for start in range(generation["next_field_offset"], len(core_fields), packet_size):
+                targets = core_fields[start : start + packet_size]
+                if signal_mode:
+                    selected = {row["anchor_field"]: row for row in structure_plan["relationships"]}
+                    skipped = [field for field in targets if field not in selected]
+                    active = [field for field in targets if field in selected]
+                    if active:
+                        if pipeline.dispatcher.deferred:
+                            pipeline.dispatcher.wait_for_refill()
+                        if self.stop_flag and self.stop_flag.exists():
+                            raise ResearchError("stopped before signal generation")
+                        families = [selected[field] for field in active]
+                        relevant = {field for row in families for field in row["field_ids"]}
+                        request = {
+                            "objective": context.objective, "scope": context.scope,
+                            "simulation_settings": settings, "dataset_id": dataset_id,
+                            "dataset_description": description, "target_field_ids": active,
+                            "signal_research_version": 3, "signal_hypotheses": families,
+                            "fields": _field_summaries([field_rows[field] for field in core_fields if field in relevant]),
+                            "vector_field_ids": [field for field in core_fields
+                                                 if field in relevant and catalog[field]["type"] == "VECTOR"],
+                            "vector_adapters": vector_adapters, "operator_catalog": operator_catalog,
+                            "prior_expressions": sorted(seen), "research_type": context.research_type,
+                            "prior_campaign_findings": context.prior_research,
+                        }
+                        accepted, rejected = construct_signal_packet(
+                            self.decisions, identity, request, structure_plan, context, catalog,
+                            operators, seen, execution_context=execution_context,
+                            stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
+                        )
+                        for item, verdict in accepted:
+                            variants.append(item)
+                            validation[item["expression"]] = verdict
+                            seen.add(item["expression"])
+                        failures.extend(rejected)
+                    pipeline.producer.field_skips.extend(skipped_field(field) for field in skipped)
+                    generation["next_field_offset"] = min(start + packet_size, len(core_fields))
+                    pipeline.producer.publish(target_fields=core_fields, variants=variants,
+                                              validation=validation, failures=failures)
+                    continue
                 if pipeline.dispatcher.deferred:
                     pipeline.dispatcher.wait_for_refill()
-                targets = core_fields[start : start + packet_size]
                 feedback = {}
                 baseline_fallbacks = {}
                 for attempt in range(2):
@@ -424,6 +466,8 @@ class FieldPlanService:
                 raise BatchRecoveryRequired("saved field generation cursor is invalid")
             cursor = field_generation_progress(progress, len(targets))["next_field_offset"]
             evidence = plan.get("variants", []) + plan.get("field_failures", [])
+            if context.field_research_version == 3:
+                evidence += plan.get("field_skips", [])
             if (not all(isinstance(row, dict) and isinstance(row.get("field_id"), str)
                         for row in evidence)
                     or {row["field_id"] for row in evidence} != set(targets[:cursor])):

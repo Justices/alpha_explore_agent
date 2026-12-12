@@ -14,6 +14,7 @@ class ExpressionProducer:
         self.groups = []
         self.generation_progress = None
         self.structure_plan = None
+        self.field_skips = None
 
     def publish(self, *, target_fields, variants, validation, failures, final=False):
         """Publish complete groups before dispatch, leaving fewer than 8 queued."""
@@ -65,6 +66,7 @@ class ExpressionProducer:
                 "variants": variants,
                 "validation": validation,
                 "field_failures": failures,
+                **({"field_skips": self.field_skips} if self.field_skips is not None else {}),
                 "groups": self.groups,
                 "generation_complete": final,
                 "simulation_slots": self.dispatcher.slots,

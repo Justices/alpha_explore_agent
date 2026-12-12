@@ -148,7 +148,7 @@ class BatchContext:
             self.research_type not in {"REGULAR", "PPA"}
             or type(self.field_research) is not bool
             or type(self.field_research_version) is not int
-            or self.field_research_version not in {1, 2}
+            or self.field_research_version not in {1, 2, 3}
         ):
             raise ResearchError("batch research profile is invalid")
         scope = self.scope

@@ -3,16 +3,17 @@ import copy
 import hashlib
 import json
 
-from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
+from alpha_research.expressions.relationships import RELATIONSHIP_TEXT, SIGNAL_TEXT
 from alpha_research.expressions.structure import structure_fingerprint
 from alpha_research.expressions.validator import validate
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_catalog import _field_summaries
+from alpha_research.workflows.regular.signal_research import prepare_signal_variants, validate_signal_progress
 
 
-def validate_plan(plan, fields):
+def validate_plan(plan, fields, *, version=2):
     if not isinstance(plan, dict) or not isinstance(plan.get("relationships"), list):
         raise ResearchError("Dataset structure plan requires relationships")
     unresolved = plan.get("unresolved")
@@ -25,7 +26,7 @@ def validate_plan(plan, fields):
         if not isinstance(row, dict):
             raise ResearchError("invalid Dataset relationship")
         names, anchor, name = row.get("field_ids"), row.get("anchor_field"), row.get("id")
-        if (not isinstance(names, list) or len(names) < 2
+        if (not isinstance(names, list) or len(names) < (1 if version == 3 else 2)
                 or any(not isinstance(f, str) or f not in fields for f in names)
                 or len(names) != len(set(names)) or anchor not in names
                 or not isinstance(name, str) or not name.strip() or name in ids
@@ -33,6 +34,12 @@ def validate_plan(plan, fields):
                 or any(not isinstance(row.get(k), str) or not row[k].strip()
                        for k in RELATIONSHIP_TEXT)):
             raise ResearchError("relationship needs unique identity, screened fields and complete alignment evidence")
+        if version == 3 and (
+                row.get("design") not in {"standalone", "comparison"}
+                or row.get("expected_sign") not in {"positive", "negative", "conditional"}
+                or any(not isinstance(row.get(k), str) or not row[k].strip()
+                       for k in SIGNAL_TEXT)):
+            raise ResearchError("signal hypothesis needs design, expected sign, horizon and evidence basis")
         ids.add(name)
         anchors.add(anchor)
     return plan
@@ -52,7 +59,8 @@ def load_plan(context, reference):
             or record.get("operator_catalog") != context.operator_catalog):
         raise BatchRecoveryRequired("Dataset structure plan input evidence changed")
     try:
-        return validate_plan(record.get("plan"), {r["id"] for r in context.fields})
+        return validate_plan(record.get("plan"), {r["id"] for r in context.fields},
+                             version=context.field_research_version)
     except ResearchError as exc:
         raise BatchRecoveryRequired("saved Dataset structure plan is invalid") from exc
 
@@ -74,8 +82,10 @@ def prepare_plan(context, decisions, identity, reference=None):
         "scope": context.scope, "fields": _field_summaries(context.fields),
         "operator_catalog": context.operator_catalog,
         "prior_campaign_findings": context.prior_research,
+        "signal_research_version": context.field_research_version,
     }, identity=identity)
-    plan = validate_plan(decision.decision, {r["id"] for r in context.fields})
+    plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
+                         version=context.field_research_version)
     atomic_write_json(path, {
         "schema_version": 1, "dataset_id": context.dataset_id,
         "research_id": context.research_id, "scope": context.scope,
@@ -88,6 +98,10 @@ def prepare_plan(context, decisions, identity, reference=None):
 
 def prepare_variants(proposed, field_id, plan, context, catalog, operators, seen, *, baseline_only=False):
     """An incomplete comparison family is rejected before any member is published."""
+    if context.field_research_version == 3:
+        if baseline_only:
+            raise ResearchError("signal research cannot publish a failed-family fallback")
+        return prepare_signal_variants(proposed, field_id, plan, context, catalog, operators, seen)
     relationship = next((r for r in plan["relationships"] if r["anchor_field"] == field_id), None)
     if baseline_only and len(proposed) != 1:
         raise ResearchError("baseline fallback must contain one reference expression")
@@ -134,14 +148,18 @@ def prepare_variants(proposed, field_id, plan, context, catalog, operators, seen
 
 def inspect_structure_plan(context, saved):
     """Recheck complete families against the frozen plan before restoring any reader."""
-    if context.field_research_version != 2:
+    if context.field_research_version not in {2, 3}:
         return None
     reference = saved.get("structure_plan")
     if reference is None:
-        if saved.get("variants") or saved.get("groups") or saved.get("generation_complete"):
+        if (saved.get("variants") or saved.get("groups") or saved.get("generation_complete")
+                or saved.get("field_skips")
+                or (saved.get("generation_progress") or {}).get("next_field_offset", 0)):
             raise BatchRecoveryRequired("relationship generation is missing its frozen plan")
         return None
     plan = load_plan(context, reference)
+    if context.field_research_version == 3:
+        validate_signal_progress(context, saved, plan)
     from alpha_research.workflows.regular.field_catalog import _catalog
     catalog = _catalog(context.fields, context.dataset_id)
     grouped, seen = {}, set()

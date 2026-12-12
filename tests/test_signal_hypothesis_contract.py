@@ -1,0 +1,84 @@
+"""Offline admission checks for the versioned signal research contract."""
+import unittest
+from types import SimpleNamespace
+
+from alpha_research.expressions.validator import validate
+from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.structure_research import validate_plan, prepare_variants
+from alpha_research.workflows.regular.signal_research import skipped_field, validate_signal_progress
+from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
+
+
+def hypothesis(*, fields=("a",), design="standalone"):
+    return {
+        "id": "revision", "anchor_field": "a", "field_ids": list(fields),
+        "design": design, "expected_sign": "positive",
+        "prediction_horizon": "next 20 trading days",
+        "evidence_basis": "Captured descriptions identify comparable forecast revisions.",
+        **{key: "Test under the stated forecast-revision mechanism." for key in RELATIONSHIP_TEXT},
+    }
+
+
+def variant(expr):
+    return {"expression": expr, "reason": "Test the incremental information.",
+            "research": {key: "Specific forecast revision hypothesis." for key in (
+                "idea", "data_rationale", "operator_rationale", "field_relationship",
+                "settings_rationale", "expected_behavior", "failure_criterion")}}
+
+
+class SignalHypothesisContractTests(unittest.TestCase):
+    def setUp(self):
+        self.catalog = {field: {"dataset": "data", "type": "MATRIX"} for field in ("a", "b")}
+        self.operators = {"rank", "ts_mean", "trade_when", "multiply"}
+        self.context = SimpleNamespace(field_research_version=3, dataset_id="data",
+                                       research_type="REGULAR", operator_catalog=None,
+                                       fields=[{"id": "a"}, {"id": "b"}])
+
+    def test_single_field_predictive_hypothesis_does_not_need_complexity(self):
+        plan = validate_plan({"relationships": [hypothesis()], "unresolved": []},
+                             self.catalog, version=3)
+        result = prepare_variants([variant("rank(a)")], "a", plan, self.context,
+                                  self.catalog, self.operators, set())
+        self.assertEqual(result[0]["comparison"]["stage"], "signal")
+        self.assertEqual(result[0]["research"]["relationship_evidence"]["field_ids"], ["a"])
+
+    def test_justified_arithmetic_requires_exact_signal_declaration(self):
+        plan = validate_plan({"relationships": [hypothesis(fields=("a", "b"))], "unresolved": []},
+                             self.catalog, version=3)
+        expr = "rank(a)*rank(b)"
+        self.assertEqual(validate(expr, "data", self.catalog, self.operators)["verdict"], "REJECT")
+        accepted = prepare_variants([variant(expr)], "a", plan, self.context,
+                                    self.catalog, self.operators, set())
+        evidence = accepted[0]["research"]["relationship_evidence"]
+        self.assertEqual(validate(expr, "data", self.catalog, self.operators,
+                                  relationship_evidence=evidence)["verdict"], "PASS")
+        self.assertEqual(validate("rank(b)*rank(a)", "data", self.catalog, self.operators,
+                                  relationship_evidence=evidence)["verdict"], "REJECT")
+
+    def test_no_hypothesis_no_production_and_no_incomplete_family(self):
+        empty = {"relationships": [], "unresolved": ["No predictive mechanism is supported."]}
+        with self.assertRaises(ResearchError):
+            prepare_variants([variant("rank(b)")], "b", empty, self.context,
+                             self.catalog, self.operators, set())
+        plan = {"relationships": [hypothesis(design="comparison")], "unresolved": []}
+        with self.assertRaises(ResearchError):
+            prepare_variants([variant("rank(a)")], "a", plan, self.context,
+                             self.catalog, self.operators, set())
+
+    def test_direction_and_horizon_are_required_and_skips_are_verified(self):
+        plan = {"relationships": [hypothesis()], "unresolved": []}
+        with self.assertRaises(ResearchError):
+            validate_plan({"relationships": [{**hypothesis(), "expected_sign": ""}], "unresolved": []},
+                          self.catalog, version=3)
+        saved = {"target_field_ids": ["a", "b"], "generation_complete": True,
+                 "generation_progress": {"next_field_offset": 2, "packet_size": 4},
+                 "variants": [{"field_id": "a"}], "field_failures": [],
+                 "field_skips": [skipped_field("b")]}
+        validate_signal_progress(self.context, saved, plan)
+        saved["field_skips"] = []
+        with self.assertRaises(BatchRecoveryRequired):
+            validate_signal_progress(self.context, saved, plan)
+
+
+if __name__ == "__main__":
+    unittest.main()

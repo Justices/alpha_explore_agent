@@ -165,3 +165,20 @@ CLI Provider 环境隔离按后端实施，见 [CLI 环境策略](../alpha_resea
 Regular 字段生成的模型请求包固定为 4 个目标字段，与 BRAIN 每组最多 8 条表达式、回测槽位及消费者预填水位独立。保留 Dataset 全局结构研究、每字段变体与完整研究契约，提示词要求简洁论证并返回一个完整 JSON。旧 8/16 字段包在恢复前仍按原包大小验证游标及前缀字段证据，后续未完成字段使用 4 字段包；不修改已发布回测组、预算或提交意图。Claude 输出超限提示为失败证据，不拼接或接受续写片段，不自动重试已计费调用。
 
 Regular/PPA 的 test_period 是用户可选约束：未指定或为 null 时不由模型补齐，不加入 effective Simulation settings 或 BRAIN HTTP payload；显式指定则以平台实时 schema 验证并转换为 testPeriod。诊断回测沿用该规则，优化保留已有源 Alpha 的显式设置。底层 transport 不发送 null testPeriod；缓存和提交指纹不猜测平台默认值，显式值和缺省请求保持不同键。旧任务的原始有效设置、意图与回执不迁移、不改写。
+
+### Signal-first Regular research (field research version 3)
+
+New Regular field batches retain the fixed sampled Dataset pool but select
+economic hypotheses before generating expressions. The frozen relationship
+plan supports standalone signals and complete baseline/mechanism/control
+families, including single-field structural comparisons. Required predictive
+direction, horizon, evidence basis and variant-specific rationale are bound to
+the exact expression, Dataset and fields. Only this versioned contract permits
+locally restricted arithmetic, conditional operators and justified endings;
+live catalog, operator signature, VECTOR, Dataset and PPA validation remain
+independent requirements. No minimum expression length or field count is
+imposed. Unselected fields are saved as explicit skips, not failed expressions
+or Alpha simulations. A rejected family is repaired once and never degraded
+to a baseline. Model packets remain bounded; existing eight-expression
+simulation groups and readback/qualification contracts are unchanged.
+Captured v1/v2 batches retain their original generation and recovery contracts.

@@ -27,6 +27,9 @@ from alpha_research.workflows.regular.batch_context import BatchContext, Prepare
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 
 
+FIELD_RESEARCH_VERSION = 3
+
+
 class BatchPreparationService:
     def __init__(
         self,
@@ -298,7 +301,7 @@ class BatchPreparationService:
                 "objective": objective,
                 "research_type": research_type,
                 "field_research": field_research,
-                "field_research_version": 2 if field_research else 1,
+                "field_research_version": FIELD_RESEARCH_VERSION if field_research else 1,
                 "scope": scope,
                 "dataset_id": dataset_id,
                 "research_id": identity.research_id,

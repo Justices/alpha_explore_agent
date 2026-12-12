@@ -77,8 +77,10 @@ For each Campaign Dataset and effective scope, use all admissible fields up to
 pool before research and reuse it for later batches and recovery.
 
 Within the selected Dataset and effective scope, expression production and
-simulation consumption run independently. Process the entire fixed field pool,
-prefill a bounded queue, and replenish it ahead of available simulation slots.
+simulation consumption run independently. Review the entire fixed field pool,
+select economically justified predictive hypotheses, and record unselected
+fields without requiring a production simulation for every field. Replenish a
+bounded queue ahead of available simulation slots.
 Completing a simulation group consumes the next queued group; it does not
 reselect the Dataset, settings or fields. Move to the next eligible Dataset
 after the current queue has finished and its receipts have been reconciled.
@@ -86,14 +88,18 @@ Interrupted generation resumes from its saved cursor and captured catalogs.
 Unknown submissions remain unresolved and keep their original occupancy;
 they do not count as a completed Dataset queue.
 
-Within that fixed pool, research covers single-field baselines and explicitly
-planned Dataset relationships with structural controls. Differences and ratios,
-including normalized-leg differences, require expression-bound declarations of
-field alignment, economic mechanism and failure conditions. Compare incremental
-components using verified readback; report missing controls and unexamined
-relationships. Expression length and an in-sample improvement do not establish
-effectiveness or replace qualification. Previously frozen batches retain their
-original plan and recovery identity.
+Within that fixed pool, signal research is hypothesis-driven. A standalone
+signal or a single-/multi-field comparison family must declare its economic
+mechanism, predicted direction, horizon, evidence basis and failure criterion.
+A justified simple expression is allowed; coverage or metadata alone is not a
+production signal. Conditional operators, arithmetic and transformations may
+be used when supported by live operator and field constraints and an exact
+expression-bound signal declaration. A comparison requires all of its planned
+members; an invalid family must not silently degrade to its baseline. Compare
+incremental components using verified readback; report missing controls and
+unexamined relationships. Expression length and an in-sample improvement do
+not establish effectiveness or replace qualification. Previously frozen
+batches retain their original plan and recovery identity.
 
 ### Optional PPA Profile
 
