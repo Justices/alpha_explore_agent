@@ -257,7 +257,7 @@ class BatchPreparationService:
                 selection_mode=dataset_selection["mode"],
                 category=expected_category,
             )
-            write_progress("正在读取字段和算子目录")
+            write_progress("正在读取字段目录")
             fields = _rows(
                 gateway.call(
                     "get_datafields",
@@ -272,6 +272,8 @@ class BatchPreparationService:
                 )
             else:
                 write_progress(f"本批研究字段目录共 {len(fields)} 条")
+            # Bind this case to the task's shared operator snapshot. The
+            # runtime resolves and pins the version; no per-Dataset fetch.
             operator_rows = _rows(gateway.call("get_operators", **context))
             operators = regular_operator_names(operator_rows)
             operator_catalog = [

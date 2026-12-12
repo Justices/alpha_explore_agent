@@ -434,7 +434,7 @@ class Gateway:
             "get_datasets": "Dataset 目录", "get_datafields": "字段目录",
             "get_dataset_details": "Dataset 详情", "get_operators": "算子目录",
         }.get(cmd)
-        if catalog_label:
+        if catalog_label and cmd != "get_operators":
             context = " / ".join(str(params[key]) for key in (
                 "dataset_id", "region", "delay", "universe",
             ) if isinstance(params.get(key), (str, int)) and len(str(params[key])) <= 128
@@ -505,7 +505,7 @@ class Gateway:
                 )
             raise GatewayError(f"{cmd} failed in platform driver")
         result = resp.get("result", resp)
-        if catalog_label:
+        if catalog_label and cmd != "get_operators":
             write_progress(f"{catalog_label}已就绪" +
                            (f" · {len(result)} 条" if isinstance(result, list) else ""))
         return result

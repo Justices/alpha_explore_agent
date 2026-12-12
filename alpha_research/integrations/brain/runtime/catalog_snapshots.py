@@ -1,6 +1,8 @@
 """Account-bound canonical catalog snapshots with verified scope and age."""
 
 from datetime import datetime, timedelta, timezone
+from collections import OrderedDict
+from copy import deepcopy
 from contextlib import contextmanager
 import hashlib
 import json
@@ -27,6 +29,10 @@ class CatalogSnapshotRepository:
     def __init__(self, root, identity):
         self.root = Path(root).resolve()
         self.identity = identity
+        # Account-runtime L1: decoded operator snapshots only. All callers
+        # still read exact bytes and validate identity, age and pinned digest.
+        # Bound memory even if many versions are active simultaneously.
+        self._operator_cache = OrderedDict()
         with _THREAD_LOCKS_GUARD:
             self._thread_lock = _THREAD_LOCKS.setdefault(str(self.root), RLock())
 
@@ -59,8 +65,16 @@ class CatalogSnapshotRepository:
         if path is None:
             return None, None, "缓存不存在"
         try:
-            payload = path.read_bytes()
-            snapshot = json.loads(payload.decode("utf-8"))
+            payload = LocalFileSystem.path(path).read_bytes()
+            cached_operator = (
+                self._operator_cache.get(path) if rows_key == "operators" else None
+            )
+            if cached_operator is not None and cached_operator[0] == payload:
+                _, snapshot, digest = cached_operator
+                self._operator_cache.move_to_end(path)
+            else:
+                snapshot = json.loads(payload.decode("utf-8"))
+                digest = hashlib.sha256(payload).hexdigest()
         except FileNotFoundError:
             return None, None, "缓存不存在"
         except (OSError, ValueError):
@@ -105,7 +119,14 @@ class CatalogSnapshotRepository:
                 return None, None, "缓存已过期"
         except (KeyError, ValueError, TypeError):
             return None, None, "快照时间无效"
-        return snapshot, hashlib.sha256(payload).hexdigest(), None
+        if rows_key == "operators":
+            self._operator_cache[path] = (payload, snapshot, digest)
+            self._operator_cache.move_to_end(path)
+            while len(self._operator_cache) > 8:
+                self._operator_cache.popitem(last=False)
+            # Never let a workflow mutate the shared decoded snapshot.
+            return deepcopy(snapshot), digest, None
+        return snapshot, digest, None
 
     def save(self, query, rows):
         account = self.account_namespace()

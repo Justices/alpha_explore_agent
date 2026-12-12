@@ -82,6 +82,63 @@ class CatalogOnDemandTests(unittest.TestCase):
         self.assertEqual(file_sha256(Path(reference["snapshot_ref"])), reference["sha256"])
         self.assertEqual(self.account.allocator.snapshot()["reserved"], 1)
 
+    def test_operator_version_is_shared_across_cases_and_refresh(self):
+        task = self.task("first")
+        original = self.read(task, "get_operators", {})
+        query = CatalogQuery.create("get_operators", {}, self.client.base_url)
+        first_root = task.case(CaseBinding("case_1", "run_1")).workspace.run_root
+        first_ref = (first_root / query.relative.with_suffix(".ref.json")).read_bytes()
+        updated = deepcopy(original)
+        updated[0]["description"] = "new operator metadata"
+        with self.account.snapshots.lease():
+            self.account.snapshots.save(query, updated)
+        self.assertEqual(self.read(task, "get_operators", {}, case="case_2"), original)
+        second_root = task.case(CaseBinding("case_2", "run_1")).workspace.run_root
+        self.assertEqual((second_root / query.relative.with_suffix(".ref.json")).read_bytes(), first_ref)
+        binding = task.binding
+        task.close()
+        restarted = self.account.open_task(binding, stop_signals=StopSignals(binding.state_root))
+        self.assertEqual(self.read(restarted, "get_operators", {}, case="case_3"), original)
+        other = self.task("second")
+        self.assertEqual(self.read(other, "get_operators", {}), updated)
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
+    def test_concurrent_operator_tasks_fetch_once(self):
+        tasks = [self.task("first"), self.task("second")]
+        start = Barrier(2)
+
+        def read(task):
+            start.wait(timeout=5)
+            return self.read(task, "get_operators", {})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = list(pool.map(read, tasks))
+        self.assertEqual(first, second)
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
+    def test_operator_task_pin_rejects_tampered_snapshot_for_new_case(self):
+        task = self.task("first")
+        self.read(task, "get_operators", {})
+        query = CatalogQuery.create("get_operators", {}, self.client.base_url)
+        root = task.case(CaseBinding("case_1", "run_1")).workspace.run_root
+        reference = json.loads((root / query.relative.with_suffix(".ref.json")).read_text(encoding="utf-8"))
+        path = Path(reference["snapshot_ref"])
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        snapshot["operators"][0]["description"] = "tampered"
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+        with self.assertRaises(PlatformError):
+            self.read(task, "get_operators", {}, case="case_2")
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
+    def test_operator_rows_cannot_mutate_runtime_cache(self):
+        task = self.task("first")
+        first = self.read(task, "get_operators", {})
+        expected = deepcopy(first)
+        first[0]["name"] = "mutated"
+        for number in range(2, 102):
+            self.assertEqual(self.read(task, "get_operators", {}, case=f"case_{number}"), expected)
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
     def test_concurrent_tasks_share_one_fetch_and_keep_separate_references(self):
         first, second = self.task("first"), self.task("second")
         start = Barrier(2)

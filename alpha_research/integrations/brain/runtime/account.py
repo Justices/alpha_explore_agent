@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from hashlib import sha256
 from threading import Event, Lock, RLock
 from uuid import uuid4
 
@@ -107,12 +108,21 @@ class BrainAccountRuntime:
                 state_root=binding.state_root,
             )
 
+            # Each admitted task retains one operator version across its cases.
+            # Hash the task ID rather than using caller text as a path component.
+            operator_root = (
+                binding.state_root / "platform" / "task_catalogs"
+                / sha256(binding.task_id.encode("utf-8")).hexdigest()
+                if binding.task_id else None
+            )
+
             def case_factory(case):
                 workspace = CaseWorkspace(binding.state_root, self.snapshot_root, case)
                 catalog = CatalogReader(
                     transport=self.transport,
                     workspace=workspace,
                     snapshots=self.snapshots,
+                    operator_root=operator_root,
                 )
                 collector = SimulationCollector(
                     transport=self.transport,

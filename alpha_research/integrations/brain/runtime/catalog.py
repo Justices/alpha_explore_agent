@@ -8,10 +8,17 @@ from alpha_research.integrations.brain.runtime.settings import SimulationSetting
 
 
 class CatalogReader:
-    def __init__(self, *, transport, workspace, snapshots):
+    def __init__(self, *, transport, workspace, snapshots, operator_root=None):
         self.transport = transport
         self.workspace = workspace
         self.snapshots = snapshots
+        self.operator_root = operator_root
+
+    def _pin_version(self, root, query, snapshot, path, digest):
+        self.snapshots.pin(root, query.relative, {
+            "snapshot_ref": str(path), "sha256": digest,
+            "fetched_at": snapshot["metadata"]["fetched_at"],
+        })
 
     def settings_schema(self):
         response = self.transport.json(
@@ -79,8 +86,23 @@ class CatalogReader:
                       if root is not None else None)
             if pinned is not None:
                 snapshot, path, _ = pinned
-                write_progress(f"{query.label} · 命中缓存（本研究固定版本） · {snapshot['metadata']['count']} 条 · {path}")
+                if command != "get_operators":
+                    write_progress(f"{query.label} · 命中缓存（本研究固定版本） · {snapshot['metadata']['count']} 条 · {path}")
                 return self._rows(query, snapshot)
+            # A new case binds the task's immutable version, not the latest
+            # account catalog. Existing cases always keep their own evidence.
+            task_root = self.operator_root if command == "get_operators" else None
+            if task_root is not None:
+                task_version = self.snapshots.referenced(
+                    task_root, query.relative, query.expected, query.rows_key,
+                    remember=True,
+                )
+                if task_version is not None:
+                    snapshot, path, digest = task_version
+                    if root is not None:
+                        with catalog_stage("CATALOG_REFERENCE_WRITE"):
+                            self._pin_version(root, query, snapshot, path, digest)
+                    return self._rows(query, snapshot)
             path = self.snapshots.path_for(query.relative)
             snapshot, digest, reason = self.snapshots.cached(path, query.expected, query.rows_key)
         if snapshot is None:
@@ -97,12 +119,15 @@ class CatalogReader:
         else:
             write_progress(f"{query.label} · 命中缓存 · {snapshot['metadata']['count']} 条 · {path}")
         rows = self._rows(query, snapshot)
-        if root is not None:
+        if root is not None or task_root is not None:
             with catalog_stage("CATALOG_REFERENCE_WRITE"):
                 path, digest = self.snapshots.archive(path)
-                self.snapshots.pin(root, query.relative,
-                    {"snapshot_ref": str(path), "sha256": digest,
-                     "fetched_at": snapshot["metadata"]["fetched_at"]})
+                # Persist the task binding before the first case reference so
+                # a restart or later case cannot silently adopt a newer version.
+                if task_root is not None:
+                    self._pin_version(task_root, query, snapshot, path, digest)
+                if root is not None:
+                    self._pin_version(root, query, snapshot, path, digest)
         return rows
 
     @staticmethod
