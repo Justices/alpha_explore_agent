@@ -19,20 +19,43 @@ class FieldGroupRecovery:
         self.dispatcher = dispatcher
         self.recovery = recovery
         self.case_evidence = case_evidence
+        self._incrementally_qualified = {}
 
-    def _qualify_child(self, entry, child):
+    def _qualify_child(self, entry, child, *, attribute=False):
         child_context = BatchRepository(child).load_context()
         if child_context != self.repository.child_context(entry):
             raise BatchRecoveryRequired("child group lineage changed")
         result = self.recovery.recover(
             child, execution_context=self.dispatcher.execution_context
         )
+        if attribute and result.get("attribution_status") in {"pending", "unresolved"}:
+            # Campaign review already reuses a complete saved attribution.
+            # Keep the original receipt and use its existing attribution owner.
+            result = self.recovery.attribution.attribute_saved_batch(child, result)
         return {
             "batch_dir": str(child),
             "alpha_ids": result["alpha_ids"],
             "candidate_status": result["candidate_status"],
             "attribution_status": result.get("attribution_status", "complete"),
         }
+
+    def qualify_ready_prefix(self, entries):
+        """Run on the research thread only, preserving case commit order.
+
+        A slow earlier group must not change pairwise evaluation order.
+        The platform consumer remains independent of the model caller.
+        """
+        if not self.dispatcher.deferred or self.dispatcher.stopped():
+            return
+        ready = self.dispatcher.ready_readbacks()
+        for entry in entries:
+            number = entry["group"]
+            if number in self._incrementally_qualified:
+                continue
+            child = self.repository.child(number)
+            if child not in ready:
+                break
+            self._incrementally_qualified[number] = self._qualify_child(entry, child, attribute=True)
 
     def inspect_plan(self, plan, *, resume_published=False):
         """Validate the whole saved queue before any reader or POST starts."""
@@ -114,6 +137,22 @@ class FieldGroupRecovery:
                     raise BatchRecoveryRequired(
                         "field group has execution evidence but no readable intent"
                     )
+                if (isinstance(evidence, dict)
+                        and evidence.get("reason") == "simulation_budget_insufficient_family"):
+                    current_remaining = self.dispatcher.remaining_budget()
+                    if (group_policy != FAMILY_GROUP_POLICY
+                            or type(current_remaining) is not int
+                            or type(evidence.get("remaining")) is not int
+                            or current_remaining > evidence["remaining"]
+                            or evidence.get("status") != "UNSUBMITTED"
+                            or evidence.get("group_sha256") != entry["sha256"]
+                            or evidence.get("required") != entry["size"]
+                            or not 0 <= evidence["remaining"] < entry["size"]
+                            or BatchRepository(child).load_context() != self.repository.child_context(entry)):
+                        raise BatchRecoveryRequired("invalid family budget skip evidence")
+                    failures.append({"batch_dir": str(child),
+                                     "reason": "simulation_budget_insufficient_family"})
+                    continue
                 if resume_published and self.repository.can_prepare(entry):
                     queued.append(entry)
                 else:
@@ -162,8 +201,10 @@ class FieldGroupRecovery:
         groups, planned, failures, queued, prepared, submitted = self.inspect_plan(
             plan, resume_published=resume_published,
         )
-        completed_by_group = {}
-        budget_exhausted = False
+        completed_by_group = dict(self._incrementally_qualified)
+        budget_exhausted = self.dispatcher.budget_limited or any(
+            row.get("reason") == "simulation_budget_insufficient_family" for row in failures
+        )
         dispatch_error = None
         try:
             # Start original readers even when original occupancy fills the task.
@@ -201,10 +242,17 @@ class FieldGroupRecovery:
         for entry in groups:
             child = self.repository.child(entry["group"])
             intent = read_json(child / "simulation_intent.json")
+            if entry["group"] in completed_by_group:
+                continue
             if child not in self.dispatcher.failed and isinstance(intent, dict) and intent.get("status") in {
                 "RESPONSE_RECEIVED", "READ_BACK"
             }:
-                completed_by_group[entry["group"]] = self._qualify_child(entry, child)
+                completed_by_group[entry["group"]] = self._qualify_child(
+                    entry, child, attribute=(self.dispatcher.deferred
+                                            and plan.get("group_policy") == FAMILY_GROUP_POLICY
+                                            and not self.dispatcher.stopped()),
+                )
+        budget_exhausted = budget_exhausted or self.dispatcher.budget_limited
         failed_paths = {row["batch_dir"] for row in failures}
         for entry in prepared + queued:
             child = self.repository.child(entry["group"])
@@ -266,11 +314,11 @@ class FieldGroupRecovery:
             "field_failures": plan.get("field_failures", []),
             **({"field_skips": plan.get("field_skips", [])}
                if self.repository.context.field_research_version == 3 else {}),
-            "attribution_status": "unresolved"
-            if any(child["attribution_status"] != "complete" for child in completed)
-            else "complete"
-            if completed
-            else "pending",
+            "attribution_status": (
+                "unresolved" if any(child["attribution_status"] == "unresolved" for child in completed)
+                else "pending" if not completed or any(child["attribution_status"] != "complete" for child in completed)
+                else "complete"
+            ),
             "execution_failures": failures,
             "pending_groups": pending,
             "child_batches": completed,

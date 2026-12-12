@@ -18,7 +18,7 @@ class ExpressionProducer:
         self.structure_plan = None
         self.field_skips = None
         self.group_policy = (FAMILY_GROUP_POLICY
-                             if repository.context.field_research_version == 3 else None)
+                             if getattr(repository.context, 'field_research_version', None) == 3 else None)
 
     def publish(self, *, target_fields, variants, validation, failures, final=False):
         """Persist groups before dispatch; current packets need not fill eight."""
@@ -29,7 +29,11 @@ class ExpressionProducer:
         offset = sum(row["size"] for row in self.groups)
         remaining = variants[offset:]
         if self.group_policy == FAMILY_GROUP_POLICY:
-            packets = pack_signal_families(remaining)
+            # With a finite allowance, isolate families so a large combined
+            # group cannot strand budget that fits a smaller complete family.
+            packets = pack_signal_families(
+                remaining, single_family=self.dispatcher.remaining_budget() is not None
+            )
         else:
             # Preserve the grouping policy of already frozen plans.
             count = len(remaining) if final else len(remaining) // GROUP_SIZE * GROUP_SIZE

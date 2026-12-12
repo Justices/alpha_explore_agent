@@ -14,7 +14,7 @@ from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
 )
 from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
-from alpha_research.simulation.budget import SimulationBudgetExceeded
+from alpha_research.simulation.budget import SimulationBudget, SimulationBudgetExceeded
 from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
     research_slots,
@@ -68,6 +68,8 @@ class SimulationDispatcher:
         self.generation_complete = False
         self._feedback_lock = Lock()
         self._observations = {}
+        self._readback_ready = set()
+        self.budget_limited = False
         self._started_at = time.monotonic()
         self._first_dispatch = False
         write_progress(f"回测流水线 · {'并行生产消费' if deferred else '分阶段执行'} · "
@@ -79,7 +81,21 @@ class SimulationDispatcher:
             rows = [row for group in self._observations.values() for row in group]
             return deepcopy(rows[-24:])
 
+    def remaining_budget(self):
+        # The existing ledger remains the only authority for actual charges.
+        budget = getattr(getattr(self.simulation, "coordinator", None), "budget", None)
+        if not isinstance(budget, SimulationBudget):
+            return None
+        return budget.snapshot()["remaining"]
+
+    def ready_readbacks(self):
+        with self._feedback_lock:
+            return frozenset(self._readback_ready)
+
     def _remember_readback(self, child, raw):
+        # Called only after the collector/recovery has fully persisted READ_BACK.
+        with self._feedback_lock:
+            self._readback_ready.add(child)
         if self.groups.context.field_research_version != 3:
             return
         try:
@@ -317,6 +333,24 @@ class SimulationDispatcher:
             raise BatchRecoveryRequired(
                 "field child has execution evidence; explicit recovery required"
             )
+        remaining = self.remaining_budget()
+        if (group.get("group_policy") == "complete_family_v1"
+                and remaining is not None and len(group["variants"]) > remaining):
+            if self.stopped() or self._abort.is_set():
+                raise ResearchError("stopped before evaluating group budget")
+            # No intent, POST or budget reservation exists for this group.
+            # The task budget cannot increase; preserve the skipped group and
+            # continue to check later (potentially smaller) complete families.
+            BatchRepository(child).capture_inputs(child_context)
+            atomic_write_json(child / "execution_failure.json", {
+                "status": "UNSUBMITTED", "reason": "simulation_budget_insufficient_family",
+                "remaining": remaining, "required": len(group["variants"]),
+                "group_sha256": entry["sha256"],
+            })
+            self.attempted.add(child)
+            self.budget_limited = True
+            write_progress(f"第 {entry['group']} 组完整信号家族超出剩余表达式预算，未提交")
+            return False
         slot_started = time.monotonic()
         self.wait_slot()
         logger.info("field_pipeline phase=slot_ready group=%s wait_ms=%.1f queued=%s in_flight=%s",

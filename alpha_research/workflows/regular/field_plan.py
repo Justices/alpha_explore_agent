@@ -111,6 +111,14 @@ class FieldPlanService:
                 if active:
                     if pipeline.dispatcher.deferred:
                         pipeline.dispatcher.wait_for_refill()
+                        # A single research/model owner commits qualification
+                        # between packets while the dispatcher keeps collecting.
+                        # Never interleave calls during an unfinished replay.
+                        if (pipeline.producer.group_policy is not None
+                                and generation.get("feedback_snapshot") is None):
+                            pipeline.recovery.qualify_ready_prefix(pipeline.producer.groups)
+                    if pipeline.dispatcher.remaining_budget() == 0:
+                        raise SimulationBudgetExceeded("no expression budget remains")
                     if self.stop_flag and self.stop_flag.exists():
                         raise ResearchError("stopped before signal generation")
                     # Freeze observations before the call. Resume of an unfinished

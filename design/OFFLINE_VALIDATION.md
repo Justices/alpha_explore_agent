@@ -335,3 +335,8 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 ## 2026-12-12 流水线 M1/M2 首批施工（待验收）
 
 新增完整 family 微批组装、组策略恢复校验和阶段日志。专项 tests/test_signal_family_grouping.py 已编写，尚无执行证据。未运行真实模型、Simulation、Alpha 提交或全量回归。旧验收结果不能证明此提交通过。
+
+
+## 流水线 M2/M3 第二批施工（待验收）
+
+增加有限预算 family 分组、未提交跳过证据、零预算停止新生产、连续已读回组增量资格/归因。新增专项测试定义，尚未执行。未调用真实模型或 BRAIN，不把源码核对写成运行通过。

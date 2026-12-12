@@ -10,6 +10,7 @@ from alpha_research.workflows.regular.field_pipeline.common import (
     FAMILY_GROUP_POLICY, pack_signal_families,
 )
 from alpha_research.workflows.regular.field_pipeline.producer import ExpressionProducer
+from alpha_research.workflows.regular.field_pipeline.recovery import FieldGroupRecovery
 
 
 def family(name, standalone=False):
@@ -24,6 +25,12 @@ class SignalFamilyGroupingTests(unittest.TestCase):
         variants = family("a") + family("b") + family("c")
         groups = pack_signal_families(variants)
         self.assertEqual([len(group) for group in groups], [6, 3])
+        self.assertEqual([item for group in groups for item in group], variants)
+
+    def test_finite_budget_groups_keep_each_family_independent(self):
+        variants = family("a") + family("b", True) + family("c")
+        groups = pack_signal_families(variants, single_family=True)
+        self.assertEqual([len(group) for group in groups], [3, 1, 3])
         self.assertEqual([item for group in groups for item in group], variants)
 
     def test_standalone_and_tail(self):
@@ -43,6 +50,7 @@ class SignalFamilyGroupingTests(unittest.TestCase):
                 context=SimpleNamespace(field_research_version=3, scope={}, dataset_id="sample"))
             dispatcher = Mock(deferred=True, slots=8, queued_count=0)
             dispatcher.stopped.return_value = False
+            dispatcher.remaining_budget.return_value = None
             producer = ExpressionProducer(repository=repository, dispatcher=dispatcher)
             variants = family("a")
             validation = {item["expression"]: {"verdict": "PASS"} for item in variants}
@@ -55,3 +63,24 @@ class SignalFamilyGroupingTests(unittest.TestCase):
             self.assertEqual(last.args[0], [])
             self.assertTrue(last.kwargs["final"])
             self.assertEqual(producer.group_policy, FAMILY_GROUP_POLICY)
+
+
+
+class IncrementalQualificationTests(unittest.TestCase):
+    def test_only_ready_prefix_qualifies_in_order_and_not_twice(self):
+        repository = Mock()
+        repository.child.side_effect = lambda number: Path(str(number))
+        dispatcher = Mock(deferred=True)
+        dispatcher.stopped.return_value = False
+        dispatcher.ready_readbacks.return_value = {Path("2")}
+        service = FieldGroupRecovery(repository=repository, dispatcher=dispatcher,
+            recovery=Mock(), case_evidence=Mock(), batches=Mock())
+        entries = [{"group": 1}, {"group": 2}]
+        with patch.object(service, "_qualify_child", return_value={"alpha_ids": []}) as qualify:
+            service.qualify_ready_prefix(entries)
+            qualify.assert_not_called()
+            dispatcher.ready_readbacks.return_value = {Path("1"), Path("2")}
+            service.qualify_ready_prefix(entries)
+            service.qualify_ready_prefix(entries)
+            self.assertEqual([call.args[0]["group"] for call in qualify.call_args_list], [1, 2])
+            self.assertTrue(all(call.kwargs["attribute"] for call in qualify.call_args_list))

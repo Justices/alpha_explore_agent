@@ -320,3 +320,10 @@ New managed Regular/PPA field research captures an opaque account namespace from
 ### 2026-12-12 流水线首批整改
 
 新 v3 field plan 保存 group_policy=complete_family_v1；每次审核包形成 1～8 条的完整 family 分组并立即持久化发布，不等待凑满8条或 final；3+3+3 分为6+3。旧冻结计划保留原分组策略和引用，不重组已发布工作。恢复校验组策略和 family 边界。Controlled 模式仍不启用异步提交。新增流水线模式、配额/队列容量、结构计划、审核包、槽位等待、首组派发及读回日志。首组派发日志不是平台 POST 成功证据。此提交未改变预算正式扣记、资格/归因屏障或持久化 manifest 结构；剩余 M1/M2 及后续整改见 RESEARCH_PIPELINE_REMEDIATION.md，尚待离线验收。
+
+
+### 流水线预算与增量资格处理
+
+有限表达式预算下，新 plan 每个审核完整 family 独立形成组，允许预算只够后续较小 family 时继续检查它，而不拆分比较族。派发器在建立 Intent 前核对现有预算账本；超出剩余预算的组记录未提交及组摘要，不申请槽位；恢复核验同一 child context、组摘要及不可增加的剩余额度。正式 POST 仍由 SimulationBudget.reserve 原子扣记。预算为零停止新的表达式构造。旧计划及受控授权语义不变。
+
+普通 deferred 新批次在下一模型包的安全检查点处理已经完整持久化读回的连续组前缀；研究线程仍是唯一资格及模型调用所有者，派发线程继续收集；保留原分组顺序，避免 pairwise 判定次序变化。Campaign 子批可使用既有归因服务保存归因，最终复盘复用已完成归因；未完成归因区分 pending/unresolved。已处理 child 不重复处理。本次仍非完全独立异步资格 worker；慢前序组、模型调用及最终 drain 的剩余结果处理仍可能形成屏障。尚未运行验证。

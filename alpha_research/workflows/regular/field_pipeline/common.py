@@ -13,7 +13,7 @@ MODEL_FIELD_PACKET_SIZE = 4
 FAMILY_GROUP_POLICY = "complete_family_v1"
 
 
-def pack_signal_families(variants, *, capacity=GROUP_SIZE):
+def pack_signal_families(variants, *, capacity=GROUP_SIZE, single_family=False):
     """Pack approved contiguous families in order without splitting one."""
     if type(capacity) is not int or not 1 <= capacity <= GROUP_SIZE:
         raise ValueError("invalid signal group capacity")
@@ -39,7 +39,7 @@ def pack_signal_families(variants, *, capacity=GROUP_SIZE):
                     or current.get("stage") != expected):
                 raise BatchRecoveryRequired("signal family order or identity changed")
         seen.add(family_id)
-        if len(group) + len(family) > capacity:
+        if group and (single_family or len(group) + len(family) > capacity):
             groups.append(group)
             group = []
         group.extend(family)
