@@ -277,3 +277,12 @@ source binding, old schema-1 recovery and expression evidence propagation.
 The previous HEAD fdef4d3 had failing CI runs 48954947936 and 48954947982;
 this change does not claim to resolve all preexisting failures. No live
 model or BRAIN operation was performed. New and full-suite validation pending.
+
+
+### 2026-12-12 经济机制驱动研究 A–D 施工与验证
+
+按 CURRENT_DESIGN 第九章先提交计划 e93d574，再提交 A 285b684、B 5956bc2、C b845446、D 4a833a7。Ubuntu [offline job 150596190024](https://github.com/Justices/alpha_explore_agent/actions/runs/48962958646/job/150596190024) 执行 1661 项，6 failures、3 errors、1 skipped；14 项新增专项（semantic_analysis 4、field_relationship_graph 3、signal_economic_review 3、mechanism_memory 4）全部通过。全量回归仍失败；失败集合与 A 阶段 Ubuntu 1651 项一致。包括 Campaign 绑定诊断恢复及模型异常 fixture、旧表达式队列包大小与预填断言、旧 Dataset 端到端 fixture、Campaign 生成/隔离、预算耗尽路径。不能把这些失败一律认定为过期测试，须逐项核对实际契约和运行行为。Windows 尚未取得最终证据，macOS 对应任务已失败。
+
+本次进一步更新 Dataset 端到端 fixture：显式模拟原始 Dataset 描述、独立语义分析、字段关系图谱、两个已选择假设、经济审核，保留原四条表达式和跨组证据比较断言，增加机制身份和记忆记录检查。该测试未取得通过证据前，不宣称端到端通过。机制记忆原始回执细节与跨批次检索的完整验证仍需补足。
+
+决策边界：本轮新契约直接接入 Regular 字段研究，PPA 独立路径、Super 和 Optimization 未迁移；关系图谱单次上限 32，字段语义每包 8，构建每包 4，历史检索限定同 Dataset 目录/同来源与作用域的最近最多 24 个有记录批次和 12 个实验；跨 Workbench 独立任务的全局记忆未建设。额外模型调用的实际开销、输出上限、真实研究质量未测。无真实模型调用、无真实 BRAIN 请求、无 Alpha 提交、未合并 main。状态：代码已施工 A–D；专项通过，完整集成/全量验收 NOT_ACCEPTED。
