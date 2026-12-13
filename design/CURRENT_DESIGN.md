@@ -1120,3 +1120,18 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 本节设计决策：继续使用现有结构化文件和知识根目录，图谱先做有界索引与投影；不立即引入新数据库；新菜单及 API 采用逻辑建议，现有调用方经核验后收敛。尚待 M1/M4/M5 核实：BRAIN 当前账户支持的跨 Dataset 字段搜索/Category 过滤/分页及 Delay 0 目录查询能力；现有 Runtime 能否直接提供无 Dataset 的字段查询或需有界展开；零 Simulation 认知任务准入与停止/恢复；知识索引规模和最终物理布局；探针真实可辨识性；模型语义、分类、信号质量和实际成本。未知能力不得按支持处理。若直接平台查询不可用，先提供有界发现及明确 partial，不静默退回本地缓存全量假象。
 
 交付标准为实际源码、版本化契约、页面可操作性及验收证据，不以新目录、图表截图或设计文档数量计完成。当前仅完成架构和施工计划；未修改运行代码、未执行真实模型或平台请求、未更改现有任务、未合并 main。下一施工入口：核对最新 HEAD 和 §10 未关闭工作项，先将本节 M1 目录/范围基线和 M4 认知契约落地，按现有工作包依赖持续推进。
+
+### 11.13 M1 / M4 / M5 首批施工记录（2026-12-13）
+
+状态：SOURCE_IMPLEMENTED / OFFLINE_VALIDATION_PENDING。用户澄清独立是业务能力与代码边界解耦，不是 Git 分支隔离。施工留在原研究分支 refactor/configurable-codex-agy-runtime，不使用误建的 feat/data-research-intelligence，不合并 main。
+
+基线 a44a5c0，首批源码收口 7b67aca33e22b3b38443d21e03cedd9ba6d71d02：
+
+- M1：将 PlatformCatalog 的只读目录、缓存、快照和维护职责迁至 alpha_research/integrations/brain/platform_catalog.py；workbench/platform/catalog.py 保留兼容入口和研究启动校验。沿用原缓存物理路径及 canonical 目录快照，无第二个客户端、缓存根或模拟通道。Category 解析与 Regular scope 共享同一实现，保留现行 Regular D1 门禁。平台允许的 D0 可用于目录浏览，不代表已核验真实账户 D0 可用。
+- M1：新增 catalog_discovery.py FieldCatalogQuery 与 /api/catalog/fields。未指定 Dataset 时按实际 Dataset 目录有界遍历，每页至多一个 Dataset 分区；分区内按 Field ID 排序，支持 Category、Dataset、类型、关键词与游标；游标绑定账户/来源/范围/筛选/分区清单及当前分区摘要。空匹配分区仍可继续；跨分区总数未知，不是全局同一时点快照，complete 表示正常导航到末尾，不是可持久化的全量扫描证明。显式刷新更新 Dataset 目录及首个当前字段分区，其他分区按需读取；未验证 BRAIN 全局搜索能力，不伪造全量结果。现有字段目录完全命中时不新增字段目录请求。
+- M4：新增独立 alpha_research/data_intelligence.py：Category 原生 Dataset 归属、目录报告字段数及未知分母；Dataset 完整字段分区的存储类型分布；Taxonomy 受限 exact/token/prefix/suffix 匹配器、多轴多标签、唯一覆盖、未分类与排他轴冲突；版本绑定规则及声明来源。显式规则可对 Category 下 Dataset 或 Dataset 下 Field 分类，但当前未实现模型语义规则发现、持久化发布与来源证据实际验证；规则结果仅为 PROPOSED / SEMANTIC_INFERRED。MATRIX/VECTOR 等类型不是经济研究分类。工作台不会展示虚构的分类规则或图谱关系。
+- M5：/api/data-profiles/structure 接入独立结构画像；字段目录行按完整定义指纹可选合并既有画像，画像不可读时保留平台字段；保留原 local-only /api/data-profiles 契约，避免破坏历史只读查询。工作台改为 Region/Delay/Universe 独立联动、Category/Dataset/类型筛选、字段画像和字段画像探索主体为 Field 列表；新增 Category 分布及归属树、Dataset 字段类型分布和字段下钻。旧 offset/count 诊断执行保留并标明旧契约，明确 Field ID 批量选择、封存、分组执行仍待建设，未通过 UI 假装实现。
+- 新增 tests/test_field_catalog_discovery.py、tests/test_data_intelligence.py，扩展现有 Workbench 平台目录及架构边界断言。已读取提交后源文件并核对共享模块无 Workbench/工作流 import、Regular Delay 1 约束、API 与页面连接；实际提交 HTML script 通过 JavaScript 语法解析。Python 测试、浏览器交互、真实目录能力、真实模型与诊断未验收，不关闭任何整个 M 工作包。
+
+后续按原计划集中推进 M4 的版本化知识记录/证据发布/冲突索引、可复用分类与字段族及图谱、独立研究认知方向和任务入口；接着 M5 明确 Field ID 的受管诊断选择及两个独立认知中心，最后按授权接入 Research Agent 的可选知识消费与反馈。M3、M2 及 §10 尚开放事项保持原状态。没有修改模拟提交、资格、相关性、模型路由、现有任务恢复或已冻结研究计划。未执行真实 BRAIN 请求、模型调用、Simulation 或 Alpha 提交；自动 CI 以实际运行结果为准。
+
