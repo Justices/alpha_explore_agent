@@ -139,6 +139,30 @@ class CatalogOnDemandTests(unittest.TestCase):
             self.assertEqual(self.read(task, "get_operators", {}, case=f"case_{number}"), expected)
         self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
 
+    def test_operator_hits_read_each_verified_pin_journal_only_once(self):
+        task = self.task("first")
+        original = self.read(task, "get_operators", {})
+        repository = self.account.snapshots
+        with patch.object(repository, "_pins", wraps=repository._pins) as pins, \
+                patch.object(repository, "archive", wraps=repository.archive) as archive:
+            self.assertEqual(self.read(task, "get_operators", {}), original)
+            self.assertEqual(pins.call_count, 1)
+            pins.reset_mock()
+            self.assertEqual(self.read(task, "get_operators", {}, case="case_2"), original)
+            # New case: check absent case ref, read verified task pin,
+            # and journal the new case binding. No re-read of the task pin.
+            self.assertEqual(pins.call_count, 3)
+            archive.assert_not_called()
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
+    def test_operator_expired_task_pin_does_not_refresh_for_new_case(self):
+        task = self.task("first")
+        self.read(task, "get_operators", {})
+        with patch.object(self.account.snapshots, "CATALOG_MAX_AGE", timedelta(seconds=-1)):
+            with self.assertRaises(PlatformError):
+                self.read(task, "get_operators", {}, case="case_2")
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
     def test_concurrent_tasks_share_one_fetch_and_keep_separate_references(self):
         first, second = self.task("first"), self.task("second")
         start = Barrier(2)
