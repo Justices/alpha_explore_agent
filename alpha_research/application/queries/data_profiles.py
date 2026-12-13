@@ -234,6 +234,10 @@ class DataProfiles:
             if snap is None:
                 return base
             base.update(observed_at=snap["observed_at"], status=snap["status"])
+            eligible_ids = sorted(r["id"] for r in snap["rows"]
+                                  if r.get("type") in ("MATRIX", "VECTOR"))
+            prestudy_index = {field_id: index for index, field_id in enumerate(eligible_ids)}
+            base["prestudy_field_count"] = len(eligible_ids)
             rows = sorted((r for r in snap["rows"] if r.get("type") in ("MATRIX", "VECTOR", "GROUP")
                            and needle in (r["id"] + " " + str(r.get("description") or "")).casefold()), key=lambda r: r["id"])
         base["total"] = len(rows)
@@ -244,6 +248,8 @@ class DataProfiles:
                 stored = self._profile(scope, dataset_id, row)
                 profile = stored["profile"] if stored else catalog_profile(row)
                 items.append({"id": row["id"], "type": row["type"], "description": _scalar(row, "description"),
+                    "prestudy_eligible": row["type"] in ("MATRIX", "VECTOR"),
+                    "prestudy_index": prestudy_index.get(row["id"]),
                     "coverage": _scalar(row, "coverage"), "date_coverage": _scalar(row, "dateCoverage"),
                     "alpha_count": _scalar(row, "alphaCount"), "units": _scalar(row, "units"),
                     "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"}) for key in DIMENSIONS},
