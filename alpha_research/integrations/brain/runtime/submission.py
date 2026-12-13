@@ -322,6 +322,7 @@ class SimulationSubmissionService:
             paths["post_started"],
             {
                 "submission_attempt_id": attempt_id,
+                "post_started_at": datetime.now(timezone.utc).isoformat(),
                 "request_sha256": progress["request_sha256"],
                 "receipt_sha256": progress["receipt_sha256"],
                 "account_namespace": account,
@@ -332,6 +333,10 @@ class SimulationSubmissionService:
         progress.pop("unsubmitted_proof", None)
         progress.pop("unsubmitted_proof_sha256", None)
         progress["submission_attempt_id"] = attempt_id
+        # A proven-unsubmitted retry is a new attempt, not the previous receipt.
+        progress.pop("receipt_recorded_at", None)
+        progress.pop("capacity_completed_at", None)
+        progress.pop("terminal_capacity_observed_at", None)
         progress["status"] = "SUBMITTING"
         atomic_write_json(paths["progress"], progress)
         try:
@@ -369,7 +374,8 @@ class SimulationSubmissionService:
         if not isinstance(location, str) or not location:
             raise PlatformNetworkError("SIMULATION_OUTCOME_UNKNOWN")
         simulation_path(location)
-        progress.update({"status": "SUBMITTED", "resume_url": location})
+        progress.update({"status": "SUBMITTED", "resume_url": location,
+                         "receipt_recorded_at": datetime.now(timezone.utc).isoformat()})
         atomic_write_json(paths["progress"], progress)
 
     @staticmethod
