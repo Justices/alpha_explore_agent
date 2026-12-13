@@ -282,6 +282,8 @@ def handler_for(
                             or not credentials_from_config and credentials is None):
                         self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
                         return
+                    if workspace.account is None:
+                        workspace.open(credentials)
                     with workspace.read_queries() as queries:
                         account = workspace.account
                         if account is None:
