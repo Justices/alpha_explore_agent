@@ -123,7 +123,7 @@ class PlatformCatalog:
     def fields(self, **params):
         return FieldCatalogQuery(self._field_reader(), self.datasets).query(**params)
 
-    def field_partition(self, *, region, delay, universe, dataset_id, refresh=False):
+    def field_partition(self, *, region, delay, universe, dataset_id, refresh=False, retain=False):
         """Internal full-partition evidence for independent data intelligence."""
         result = self.datasets(region, delay, universe, refresh=refresh)
         if not result["complete"]:
@@ -132,7 +132,7 @@ class PlatformCatalog:
         if dataset is None:
             raise ValueError("Dataset 不属于当前范围")
         evidence = self._field_reader().read_partition(
-            region=region, delay=delay, universe=universe, dataset=dataset_id, refresh=refresh)
+            region=region, delay=delay, universe=universe, dataset=dataset_id, refresh=refresh, retain=retain)
         return {**evidence, "dataset": dataset, "datasets": result["datasets"],
                 "categories": result["categories"], "scope": {"region": region, "delay": delay,
                                                                "universe": universe}}

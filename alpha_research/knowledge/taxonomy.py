@@ -42,6 +42,10 @@ class Taxonomy:
         self.version = fingerprint_json({"rules": checked,
                                          "exclusive_axes": sorted(self.exclusive_axes)})
 
+    def specification(self):
+        return {"rules": [dict(rule) for rule in self.rules],
+                "exclusive_axes": sorted(self.exclusive_axes)}
+
     @staticmethod
     def _matches(rule, item):
         raw = item.get(rule["attribute"])
