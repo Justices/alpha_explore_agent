@@ -746,3 +746,9 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 | Optimization Regular source | 376.152 | 128.768 | 236.071 | 127.841 | 8 | 34/75241 |
 
 六场景每次仅一次替身 simulation；正常三场景 COMPLETED/READ_BACK、budget used=1/reserved=0，丢失响应三场景 BLOCKED/OUTCOME_UNKNOWN、used=0/reserved=1。Regular source 使用 simulate_batch，另外两类使用 simulate_super；正常 Regular source 精确 Dataset/fields 各调用一次。基准完成表示其既定断言通过；JSON 本身不包含 HEAD 或完整测试日志。模型调用来自 scripted recorder 计数，非生产模型 journal；Token null、capacity samples=0 不可解释成零消耗或零占用。原生性能专项 CLOSED_OFFLINE，非真实平台或历史版本性能提升。58af526 的常规 CI 49072880315 与隔离 CI 49072880326 本次查询均 in_progress。M1/M5 整体尚待合法 ready/unknown 全程积分及 M6 矩阵；不得重复建设原生基准或算子专项。无真实模型、Simulation、Alpha 提交、main 合并。
+
+### M1/M5 持久化本地占用时间收口（实现完成，待运行验收）
+
+基线 31b626e；算子与原生六场景专项的本地关闭结论保留。现有共享 Runtime 的原 POST marker 附加 admission_ready_at/post_started_at；同一 progress 的 SUBMITTED/COMPLETE 写入附加 receipt_recorded_at/capacity_completed_at；首次完整 terminal evidence 写入附加 terminal_capacity_observed_at 及对应已验证 evidence_sha256，后续不完整诊断不得延长已释放时段。无需额外平台请求或新账本文件；原 ledger.pending/submissions 判定、配额、幂等、连接前失败证明与恢复机制不改变。
+
+复用 SubmissionLedger.records 的本地扫描，新增 retained_occupancy_timing：按当前账户与唯一 task owner 聚合保留 marker 的占用、未确认回执、已记录回执、最终准入到 marker 的时间；pending 至查询时间，已结算至记录的完成时间或与终态证明绑定的时间，单次 batch marker 计一槽。校验 attempt/request/receipt identity、状态、URL 形状、时区及时间顺序。时间缺失或不一致不作估算，部分扫描失败返回 unavailable。仅任务详情 API 输出 retained_occupancy_timing，不增加 task-list 轮询扫描；无 Runtime/账号不返回伪造数据。它是保留记录的本地 wall-clock 积分，含停机未结算时间，不是平台物理运行时长。已清除的 connect-timeout marker、删除记录、准入之前未观测的合法 idle 区间不在其中；正常 POST 传输期也属于未确认回执，不能等同于已知 OUTCOME_UNKNOWN。连续实际合法容量利用率仍需要真实外部占用/可用性观测，不得将采样或本地账本冒充该实测指标。离线需求条件利用率沿用固定合成 fixture。新增真实替身 Runtime 成功/失联、终态证据绑定及 deterministic 积分/缺失/倒序/账户隔离测试。以上仅源码施工；真实 BRAIN/model/Alpha 提交及主分支合并均未发生。
