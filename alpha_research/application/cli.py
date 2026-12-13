@@ -11,6 +11,8 @@ from alpha_research.application.cli_guards import (
 )
 from alpha_research.application.cli_registry import resolve_registry
 from alpha_research.application.research_application import ResearchCommandApplication
+from alpha_research.domain.cognition_tasks import COMMANDS as COGNITION_COMMANDS
+from alpha_research.application.cognition_execution import CognitionCommandApplication
 from alpha_research.application.standalone import (
     RESEARCH_EXECUTIONS,
     StandaloneResearchExecution,
@@ -48,6 +50,9 @@ def run_application(args, dependencies):
         except (OSError, ValueError, RuntimeError) as exc:
             logger.error("research admission unavailable error=%s", failure_detail(exc))
             return 2
+
+    if args.command in COGNITION_COMMANDS:
+        return CognitionCommandApplication(dependencies).run(args, root, identity, registry_path, registry_assignments)
 
     return ResearchCommandApplication(dependencies).run(
         args, root, identity, registry_path, registry_assignments

@@ -93,6 +93,7 @@ def project_outcome(exit_code, stdout, workflow, root):
                         "combination_count", "requested", "allowed_delays", "region", "delay",
                         "execution_session_ref", "workflow_outcome",
                         "control_task_id", "control_status", "recovery_receipt_ref", "explicit_continuation_required",
+                        "cognition_result_ref", "catalog_sha256",
                     ):
                         value = report.get(key)
                         if isinstance(value, (str, int, float, bool, dict, list)):

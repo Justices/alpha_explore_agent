@@ -1,6 +1,7 @@
 """Validate a requested task recovery against its locked workflow evidence."""
 
 from pathlib import Path
+from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS, validate_cognition_admission
 from alpha_research.domain.research_contract import require_current_research_contract
 
 from alpha_research.orchestration.recovery.inspection import RecoveryInspector
@@ -15,6 +16,10 @@ from alpha_research.orchestration.recovery.control_target import ControlRecovery
 class TaskRecoveryPlanner:
     def cli_command(self, binding, row, args):
         workspace = binding.root
+        if row["workflow"] in COGNITION_WORKFLOWS:
+            if list(args.command_arguments) != row["args"]:
+                raise ValueError("cognition recovery must preserve the original command")
+            return self.command(binding, row, row["task_id"], row["workflow"])
         control_target = None
         if args.command == "run-campaign" and getattr(args, "resume_campaign", None):
             _, workflow = self.command(binding, row, args.resume_campaign, "regular",
@@ -64,6 +69,11 @@ class TaskRecoveryPlanner:
             raise ValueError("continuous recovery requires a Regular Campaign")
         if workflow != row["workflow"]:
             raise ValueError("recovery workflow conflicts with the original task")
+        if workflow in COGNITION_WORKFLOWS:
+            if target != row["task_id"] or continuous:
+                raise ValueError("cognition recovery requires its original task ID")
+            validate_cognition_admission(workflow, row["args"], row["models"], row["slots"])
+            return list(row["args"]), workflow
         if workflow == "regular":
             if isinstance(target, str) and Path(target).is_absolute():
                 if not binding.owns(target):

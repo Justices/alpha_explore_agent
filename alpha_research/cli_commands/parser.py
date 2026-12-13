@@ -36,4 +36,7 @@ def build_parser():
     register_knowledge_commands(sub, _path_argument)
     register_canary_commands(sub, _path_argument)
     register_maintenance_commands(sub)
+    from alpha_research.domain.cognition_tasks import add_arguments
+    add_arguments(sub.add_parser('cognition-data', allow_abbrev=False), data=True)
+    add_arguments(sub.add_parser('cognition-research', allow_abbrev=False), data=False)
     return parser

@@ -10,7 +10,10 @@ from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.task_workspace import task_stop_flag
 
 
+from alpha_research.domain.cognition_tasks import COMMANDS as COGNITION_COMMANDS
+
 LIVE_COMMANDS = {
+    *COGNITION_COMMANDS,
     "run-once",
     "run",
     "run-campaign",
@@ -70,6 +73,10 @@ def validate_entry_guards(args, root, identity):
         logger.error("live model probe refused: offline mock workspace")
         return 2
 
+    if args.command in COGNITION_COMMANDS and (getattr(args, "allow_model_call", False) is not True
+            or not args.lead or not args.executor):
+        logger.error("cognition requires explicit model authorization and both registered roles")
+        return 2
     if args.command == "prestudy-fields" and (getattr(args, "allow_brain_simulation", False) is not True
             or getattr(args, "lead", None) or getattr(args, "executor", None)):
         logger.error("field prestudy requires explicit simulation authorization and no model roles")

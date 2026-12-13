@@ -8,6 +8,8 @@ from threading import Event
 from uuid import uuid4
 
 from alpha_research.application.research_application import ResearchCommandApplication
+from alpha_research.application.cognition_execution import CognitionCommandApplication
+from alpha_research.domain.cognition_tasks import COMMANDS as COGNITION_COMMANDS
 from alpha_research.application.runtime_host import ResearchServiceHost
 from alpha_research.application.task_configuration import (
     checked_selection,
@@ -24,6 +26,7 @@ from alpha_research.orchestration.control.service import ControlTaskService
 
 RESEARCH_EXECUTIONS = frozenset(
     {
+        *COGNITION_COMMANDS,
         "run",
         "run-once",
         "run-campaign",
@@ -136,9 +139,11 @@ class StandaloneResearchExecution:
             workflow = SimulationIntent.from_record(
                 json.loads(Path(adoption_target).read_text(encoding="utf-8"))
             ).snapshot["workflow"]
-        slots = getattr(args, "simulation_slots", None) or (
-            8 if workflow == "regular" else 1
-        )
+        if args.command in COGNITION_COMMANDS:
+            workflow = COGNITION_COMMANDS[args.command]
+            slots = 0
+        else:
+            slots = getattr(args, "simulation_slots", None) or (8 if workflow == "regular" else 1)
         credentials = None
         if getattr(args, "brain_credentials_stdin", False):
             credentials = json.loads(sys.stdin.readline(16385))
@@ -169,7 +174,8 @@ class StandaloneResearchExecution:
                     "research_lead": admitted.lead,
                     "research_executor": admitted.executor,
                 }
-            return ResearchCommandApplication(self.dependencies).run(
+            application = CognitionCommandApplication if admitted.command in COGNITION_COMMANDS else ResearchCommandApplication
+            return application(self.dependencies).run(
                 admitted,
                 workspace,
                 (shared_root, spec.binding.task_id),
