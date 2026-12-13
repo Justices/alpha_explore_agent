@@ -58,6 +58,65 @@ class IntelligenceRepository:
             raise ValueError("knowledge latest version unavailable")
         return result
 
+    def history(self, key, *, offset=0, limit=25):
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("invalid knowledge history pagination")
+        directory = self._directory(key)
+        current = self.latest(key)["sha256"]
+        versions = self._safe(directory / "versions")
+        names = sorted(path.stem for path in FS.path(versions).glob("*.json"))
+        items = []
+        for digest in names[offset:offset + limit]:
+            result = self.version(key, digest)
+            record = result["record"]
+            items.append({"sha256": digest, "current": digest == current,
+                          "observed_at": record["evidence"]["observed_at"],
+                          "catalog_sha256": record["evidence"]["sha256"],
+                          "producer": record["producer"], "status": record["status"]})
+        end = offset + len(items)
+        return {"items": items, "current": current, "total": len(names),
+                "next_offset": end if end < len(names) else None}
+
+    def directions(self, partition, *, after=None, limit=25):
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("invalid direction page size")
+        if after is not None:
+            digest_value(after)
+        template = KnowledgeKey.from_evidence(partition["evidence"], "research_direction", "_")
+        root = self._directory(template).parent
+        # Bound file reads per request; unrelated targets may produce an empty
+        # page with continuation. Pagination is a live scan, not a frozen index.
+        names = sorted(path.name for path in FS.path(root).iterdir()
+                       if path.is_dir()) if FS.path(root).is_dir() else []
+        names = [name for name in names if len(name) == 64 and all(ch in "0123456789abcdef" for ch in name)
+                 and (after is None or name > after)]
+        items, scanned, invalid = [], 0, 0
+        for name in names[:100]:
+            scanned += 1
+            try:
+                directory = self._safe(root / name)
+                pointer = read_json(self._safe(directory / "latest.json"))
+                if pointer is None:
+                    continue
+                digest = digest_value(pointer["sha256"])
+                record = read_json(self._safe(directory / "versions" / (digest + ".json")))
+                key = KnowledgeKey(**record["key"])
+                if (self._directory(key) != directory or key.kind != "research_direction"
+                        or key.account_namespace != template.account_namespace or key.origin != template.origin):
+                    raise ValueError("knowledge directory identity mismatch")
+                checked = self.version(key, digest)
+                if key.scope != template.scope or key.dataset_id != template.dataset_id:
+                    continue
+                items.append({"direction_id": key.entity_id, "sha256": digest,
+                              "status": "AVAILABLE" if record["evidence"]["sha256"] == partition["snapshot_sha256"] else "STALE",
+                              "direction": checked["record"]["body"]})
+                if len(items) >= limit:
+                    break
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+                invalid += 1
+        return {"items": items, "next_cursor": names[scanned - 1] if scanned and scanned < len(names) else None,
+                "scanned": scanned, "unavailable_records": invalid, "consistency": "live_scan"}
+
     def publish(self, key, record, *, expected):
         if expected is not None:
             digest_value(expected)

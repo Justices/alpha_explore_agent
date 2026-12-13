@@ -4,12 +4,12 @@ A new directory snapshot is never silently substituted into a frozen task.
 Only members with identical rule inputs and an unchanged rule version reuse
 assignments. A legacy record lacking member inputs is classified in full.
 """
-from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal, digest_value
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, KnowledgeReader, EvidencePublisher, proposal, digest_value
 from alpha_research.knowledge.taxonomy import Taxonomy
 
 
 class TaxonomyRefresh:
-    def __init__(self, knowledge, publisher):
+    def __init__(self, knowledge: KnowledgeReader, publisher: EvidencePublisher):
         self.knowledge = knowledge
         self.publisher = publisher
 

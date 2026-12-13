@@ -8,6 +8,7 @@ from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
+from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
 from alpha_research.research_intelligence import ResearchIntelligence
 from alpha_research.state.project_layout import ProjectLayout
 
@@ -19,6 +20,7 @@ class WorkbenchIntelligence:
         self.data = DataIntelligence(catalog, catalog, self.repository, catalog)
         self.category_taxonomy = CategoryTaxonomyPublication(catalog, self.repository)
         self.taxonomy = TaxonomyPublication(catalog, self.repository)
+        self.taxonomy_refresh = TaxonomyRefresh(self.repository, self.repository)
         self.research = ResearchIntelligence(catalog, self.repository)
         self.graph = ClassificationGraph(catalog, catalog, self.repository)
 
@@ -32,6 +34,20 @@ class WorkbenchIntelligence:
             if set(request) != (common - {"dataset_id"}) | {"category_id", "rules", "exclusive_axes"}:
                 raise ValueError("类别分类发布参数无效")
             result = self.category_taxonomy.publish(**request)
+        elif path == "/api/data-intelligence/refresh-taxonomy":
+            scope_keys = {"region", "delay", "universe", "producer", "expected"}
+            target = set(request) - scope_keys
+            if target not in ({"dataset_id"}, {"category_id"}) or not scope_keys <= set(request):
+                raise ValueError("分类更新参数无效")
+            params = {k: v for k, v in request.items() if k not in {"producer", "expected"}}
+            if "dataset_id" in params:
+                partition = self.catalog.field_partition(**params, retain=True)
+                kind = "dataset_taxonomy"
+            else:
+                partition = self.catalog.category_partition(**params, retain=True)
+                kind = "category_taxonomy"
+            result = self.taxonomy_refresh.refresh(partition, kind, expected=request["expected"],
+                                                   producer=request["producer"])
         elif path == "/api/research-intelligence/directions":
             if set(request) != common | {"direction_id", "direction"}:
                 raise ValueError("研究方向发布参数无效")
@@ -40,12 +56,30 @@ class WorkbenchIntelligence:
             raise ValueError("认知操作无效")
         return (409 if result["status"] == "CONFLICT" else 200), result
 
-    def direction(self, *, region, delay, universe, dataset_id, direction_id):
+    def direction(self, *, region, delay, universe, dataset_id, direction_id=None, after=None, limit=25):
         partition = self.catalog.field_partition(region=region, delay=delay, universe=universe,
                                                   dataset_id=dataset_id)
+        if direction_id is None:
+            return self.repository.directions(partition, after=after, limit=limit)
+        if after is not None or limit != 25:
+            raise ValueError("single direction query does not accept pagination")
         key = KnowledgeKey.from_evidence(partition["evidence"], "research_direction", direction_id)
         result = self.repository.latest(key)
         if result["status"] == "AVAILABLE":
             if result["record"]["evidence"]["sha256"] != partition["snapshot_sha256"]:
                 return {**result, "status": "STALE"}
         return result
+
+    def history(self, *, region, delay, universe, dataset_id=None, category_id=None,
+                direction_id=None, offset=0, limit=25):
+        if (dataset_id is None) == (category_id is None) or (category_id is not None and direction_id is not None):
+            raise ValueError("请选择唯一知识目标")
+        scope = {"region": region, "delay": delay, "universe": universe}
+        if category_id is not None:
+            partition = self.catalog.category_partition(**scope, category_id=category_id)
+            kind = "category_taxonomy"
+        else:
+            partition = self.catalog.field_partition(**scope, dataset_id=dataset_id)
+            kind = "research_direction" if direction_id is not None else "dataset_taxonomy"
+        key = KnowledgeKey.from_evidence(partition["evidence"], kind, direction_id or "default")
+        return self.repository.history(key, offset=offset, limit=limit)
