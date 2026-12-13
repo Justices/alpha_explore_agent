@@ -21,7 +21,7 @@ from workbench.persistence.records import save_workbench_records
 from workbench.persistence.records import workbench_revision
 import subprocess
 import http.client
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from http.server import ThreadingHTTPServer
 from io import StringIO
 from types import SimpleNamespace
@@ -1034,49 +1034,142 @@ class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
 
 
 class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
+    credentials = {"username": "offline@example.invalid", "password": "offline-secret"}
+
+    @contextmanager
+    def profile_server(self, root, *, credentials_from_config=False):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        port = server.server_address[1]
+        handler = handler_for(
+            ["--state-root", root], port,
+            credentials_from_config=credentials_from_config,
+        )
+        server.RequestHandlerClass = handler
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def call(method, path, payload=None, cookie=None):
+            headers = {"Origin": f"http://127.0.0.1:{port}",
+                       "Content-Type": "application/json"}
+            if cookie is not None:
+                headers["Cookie"] = cookie
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                conn.request(method, path, json.dumps(payload) if payload is not None else None,
+                             headers)
+                response = conn.getresponse()
+                return response.status, response.getheader("Set-Cookie"), json.loads(response.read())
+
+        try:
+            yield handler, call
+        finally:
+            server.shutdown()
+            handler.workspace_resources.close()
+            server.server_close()
+            thread.join(timeout=3)
+
     def test_first_profile_request_uses_local_read_only_account_context(self):
-        closed = []
-        client = SimpleNamespace(catalog_account="offline@example.invalid",
-            base_url="https://api.worldquantbrain.com", close=lambda: closed.append(True))
+        from alpha_research.integrations.brain.client import BrainHttpClient
+
         with TemporaryDirectory() as root:
-            with patch.object(http_handler.WorkbenchWorkspace, "open",
-                              side_effect=AssertionError("local profile read must not start BRAIN runtime")), \
-                 patch("alpha_research.integrations.brain.client.BrainHttpClient",
-                       return_value=client) as client_factory, \
-                 patch("alpha_research.application.queries.data_profiles.DataProfiles.query",
-                       return_value={"source": "LOCAL_CACHE_ONLY", "kind": "scopes",
-                                     "scopes": [], "items": [], "total": 0}):
-                server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
-                port = server.server_address[1]
-                server.RequestHandlerClass = handler_for(["--state-root", root], port)
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    origin = f"http://127.0.0.1:{port}"
-                    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
-                        conn.request("POST", "/api/credentials",
-                            json.dumps({"username": "offline@example.invalid", "password": "offline-secret"}),
-                            {"Origin": origin, "Content-Type": "application/json"})
-                        response = conn.getresponse()
-                        self.assertEqual(response.status, 200)
-                        cookie = response.getheader("Set-Cookie").split(";", 1)[0]
-                        response.read()
-                    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
-                        conn.request("GET", "/api/data-profiles?kind=scopes",
-                            headers={"Cookie": cookie})
-                        response = conn.getresponse()
-                        payload = json.loads(response.read())
-                    self.assertEqual(response.status, 200, payload)
-                    self.assertEqual(payload["source"], "LOCAL_CACHE_ONLY")
-                    client_factory.assert_called_once_with(credentials={
-                        "username": "offline@example.invalid", "password": "offline-secret"})
-                    self.assertEqual(closed, [True])
-                    self.assertFalse((Path(root) / "state" / "platform" / ".catalog-snapshot-key").exists())
-                finally:
-                    server.shutdown()
-                    server.RequestHandlerClass.workspace_resources.close()
-                    server.server_close()
-                    thread.join(timeout=3)
+            credentials_path = Path(root) / "credentials.json"
+            credentials_path.write_text(json.dumps({
+                "email": self.credentials["username"],
+                "password": self.credentials["password"],
+            }), encoding="utf-8")
+            snapshot_root = Path(root) / "knowledge"
+            client = BrainHttpClient()
+            self.addCleanup(client.close)
+            with (
+                patch.dict(os.environ, {"BRAIN_CREDENTIALS_FILE": str(credentials_path)}),
+                patch("alpha_research.state.paths.CATALOG_SNAPSHOT_ROOT", snapshot_root),
+                self.profile_server(root, credentials_from_config=True) as (handler, call),
+                patch.object(http_handler.WorkbenchWorkspace, "open",
+                             side_effect=AssertionError("profile read must not start BRAIN runtime")) as open_runtime,
+                patch("alpha_research.integrations.brain.client.BrainHttpClient",
+                      return_value=client) as client_factory,
+                patch("requests.sessions.Session.request",
+                      side_effect=AssertionError("profile read must not use network")) as network,
+            ):
+                workspace = handler.workspace_resources
+                self.assertIsNone(workspace.account)
+                status, _, payload = call("GET", "/api/data-profiles?kind=scopes")
+                self.assertEqual(status, 200, payload)
+                self.assertEqual(payload["source"], "LOCAL_CACHE_ONLY")
+                self.assertEqual(payload["items"], [])
+                self.assertIsNone(workspace.account)
+                self.assertIsNone(workspace.application)
+                open_runtime.assert_not_called()
+                network.assert_not_called()
+                client_factory.assert_called_once_with(credentials=None)
+                self.assertEqual(client.catalog_account, self.credentials["username"])
+                self.assertTrue(client._closed)
+                self.assertFalse(client.authenticated)
+                self.assertFalse((snapshot_root / ".catalog-snapshot-key").exists())
+                self.assertFalse((Path(root) / "state" / "platform" / ".catalog-snapshot-key").exists())
+
+    def test_profile_request_reuses_bound_runtime_without_network(self):
+        with (
+            TemporaryDirectory() as root,
+            workbench_runtime() as credentials_used,
+            self.profile_server(root) as (handler, call),
+            patch("requests.sessions.Session.request",
+                  side_effect=AssertionError("offline profile fixture must not use network")) as network,
+        ):
+            status, cookie_header, payload = call("POST", "/api/credentials", self.credentials)
+            self.assertEqual(status, 200, payload)
+            cookie = cookie_header.split(";", 1)[0]
+            workspace = handler.workspace_resources
+            account = workspace.account
+            self.assertIsNotNone(account)
+            self.assertEqual(credentials_used, [(self.credentials["username"], self.credentials["password"])])
+            with (
+                patch.object(http_handler.WorkbenchWorkspace, "open",
+                             side_effect=AssertionError("profile read must not reopen runtime")) as open_runtime,
+                patch("alpha_research.integrations.brain.client.BrainHttpClient",
+                      side_effect=AssertionError("bound profile read must reuse account")) as client_factory,
+            ):
+                status, _, payload = call("GET", "/api/data-profiles?kind=scopes", cookie=cookie)
+                self.assertEqual(status, 200, payload)
+                self.assertEqual(payload["source"], "LOCAL_CACHE_ONLY")
+                self.assertIs(workspace.account, account)
+                self.assertFalse(account.client._closed)
+                open_runtime.assert_not_called()
+                client_factory.assert_not_called()
+                network.assert_not_called()
+
+    def test_profile_request_rejects_browser_account_mismatch(self):
+        with (
+            TemporaryDirectory() as root,
+            workbench_runtime(),
+            self.profile_server(root) as (handler, call),
+            patch("requests.sessions.Session.request",
+                  side_effect=AssertionError("offline profile fixture must not use network")) as network,
+        ):
+            status, cookie_header, payload = call("POST", "/api/credentials", self.credentials)
+            self.assertEqual(status, 200, payload)
+            cookie = cookie_header.split(";", 1)[0]
+            workspace = handler.workspace_resources
+            account = workspace.account
+            self.assertIsNotNone(account)
+            # Simulate a stale browser identity at the credential-resolution boundary.
+            # A normal credential POST itself rejects switching the bound account.
+            with (
+                patch.object(handler, "browser_credentials",
+                             return_value={**self.credentials, "username": "other@example.invalid"}),
+                patch.object(http_handler.WorkbenchWorkspace, "open",
+                             side_effect=AssertionError("mismatch must not reopen runtime")) as open_runtime,
+                patch("alpha_research.integrations.brain.client.BrainHttpClient",
+                      side_effect=AssertionError("mismatch must not create a client")) as client_factory,
+                patch("alpha_research.application.queries.data_profiles.DataProfiles.query",
+                      side_effect=AssertionError("mismatch must not read account data")) as query,
+            ):
+                status, _, payload = call("GET", "/api/data-profiles?kind=scopes", cookie=cookie)
+                self.assertEqual(status, 403, payload)
+                self.assertIs(workspace.account, account)
+                open_runtime.assert_not_called()
+                client_factory.assert_not_called()
+                query.assert_not_called()
+                network.assert_not_called()
 
 
 class WorkbenchPlanEndpointTests(unittest.TestCase):
