@@ -181,6 +181,39 @@ class DataProfiles:
                 "status": _status(stamp.isoformat(), self.now),
                 "effective_scope": diagnostic_scope}
 
+    def merge_catalog_fields(self, result):
+        """Enrich verified directory rows without making knowledge a gate.
+
+        The caller owns platform discovery. Do not substitute rows from an
+        old snapshot for the exact field definition returned by discovery.
+        """
+        if not result.get("items"):
+            return result
+        scope, dataset = result["scope"], result["partition_dataset_id"]
+        snap = self._fields(scope, dataset)
+        by_id = {row["id"]: row for row in snap["rows"]} if snap else {}
+        items = []
+        for item in result["items"]:
+            raw = by_id.get(item["id"])
+            if (raw is not None and fingerprint_json(raw) == item["definition_sha256"]
+                    and raw.get("type") in ("MATRIX", "VECTOR", "GROUP")):
+                stored = self._profile(scope, dataset, raw)
+                profile = stored["profile"] if stored else catalog_profile(raw)
+            else:
+                stored = None
+                profile = catalog_profile({"id": item["id"], "type": item["type"],
+                                           "coverage": item.get("coverage"),
+                                           "dateCoverage": item.get("date_coverage"),
+                                           "units": item.get("units")})
+            items.append({**item,
+                          "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"})
+                                          for key in DIMENSIONS},
+                          "profile_status": stored["status"] if stored else "CATALOG_ONLY",
+                          "profile_observed_at": stored["observed_at"] if stored else None,
+                          "profile_sha256": stored["sha256"] if stored else None,
+                          "profile_scope": stored["effective_scope"] if stored else None})
+        return {**result, "items": items}
+
     def query(self, *, kind="scopes", region=None, delay=None, universe=None,
               dataset_id=None, q="", page=1, page_size=25):
         if kind not in ("scopes", "datasets", "fields") or type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= 100:
