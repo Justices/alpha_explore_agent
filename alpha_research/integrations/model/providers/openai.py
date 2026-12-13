@@ -7,11 +7,11 @@ No tools, retries, BRAIN calls or implicit provider fallbacks are authorized.
 
 from copy import deepcopy
 from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
-import json
 
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
-from alpha_research.integrations.model.prompts import instruction_for
+from alpha_research.integrations.model.prompt_layout import render_prompt, prompt_metadata
+from alpha_research.integrations.model.usage_metrics import sdk_cache_metrics
 from alpha_research.agents.backend_validation import (
     AgentConfigError,
     validate_backend,
@@ -29,6 +29,7 @@ def _usage(response):
         result["prompt_tokens"] = prompt
     if type(completion) is int and completion >= 0:
         result["completion_tokens"] = completion
+    result.update(sdk_cache_metrics(usage))
     return result or None
 
 
@@ -66,23 +67,8 @@ class OpenAIModelProvider:
         if not isinstance(base_url, str) or not base_url.startswith("https://"):
             raise ModelError("OpenAI SDK backend requires an HTTPS base_url")
 
-        kwargs = {
-            "model": model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "task": task,
-                            "context": context,
-                            "instruction": instruction_for(task),
-                        },
-                        ensure_ascii=False,
-                        allow_nan=False,
-                    ),
-                }
-            ],
-        }
+        prompt = render_prompt(task, context)
+        kwargs = {"model": model, "messages": [{"role": "user", "content": prompt}]}
         response_format = config.get("response_format", "json_object")
         if response_format == "json_object":
             kwargs["response_format"] = {"type": "json_object"}
@@ -137,7 +123,8 @@ class OpenAIModelProvider:
         # and potentially a different pricing/risk profile. Reject it rather
         # than declaring the requested backend to have responded successfully.
         response_model = getattr(response, "model", None)
-        receipt = ProviderReceipt.capture(model=response_model, usage=_usage(response))
+        receipt = ProviderReceipt.capture(model=response_model, usage=_usage(response),
+                                          request_metadata=prompt_metadata(prompt))
         try:
             if (
                 len(response.choices) != 1
@@ -152,7 +139,8 @@ class OpenAIModelProvider:
                 "OpenAI SDK response is missing message content", receipt=receipt
             ) from exc
         receipt = ProviderReceipt.capture(
-            model=response_model, usage=_usage(response), response_text=content
+            model=response_model, usage=_usage(response), response_text=content,
+            request_metadata=prompt_metadata(prompt)
         )
         if response_model is not None and response_model != model:
             raise ModelError(

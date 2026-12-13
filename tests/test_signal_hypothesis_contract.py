@@ -55,6 +55,20 @@ class SignalHypothesisContractTests(unittest.TestCase):
         self.assertEqual(validate("rank(b)*rank(a)", "data", self.catalog, self.operators,
                                   relationship_evidence=evidence)["verdict"], "REJECT")
 
+    def test_missing_value_literal_does_not_invalidate_exact_field_binding(self):
+        plan = validate_plan({"relationships": [hypothesis(fields=("a", "b"))], "unresolved": []},
+                             self.catalog, version=3)
+        operators = self.operators | {"if_else", "sign", "is_nan"}
+        for literal in ("nan", "NaN"):
+            expression = f"rank(if_else(is_nan(b), {literal}, multiply(a, sign(b))))"
+            item = prepare_variants([variant(expression)], "a", plan, self.context,
+                                    self.catalog, operators, set())[0]
+            evidence = item["research"]["relationship_evidence"]
+            verdict = validate(expression, "data", self.catalog, operators, relationship_evidence=evidence)
+            self.assertEqual(verdict["fields"], ["a", "b"])
+            self.assertEqual(verdict["verdict"], "PASS")
+        self.assertEqual(validate("rank(unknown_field)", "data", self.catalog, operators)["verdict"], "REJECT")
+
     def test_no_hypothesis_no_production_and_no_incomplete_family(self):
         empty = {"relationships": [], "unresolved": ["No predictive mechanism is supported."]}
         with self.assertRaises(ResearchError):

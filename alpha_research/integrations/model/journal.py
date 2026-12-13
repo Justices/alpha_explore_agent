@@ -174,6 +174,10 @@ class ModelCallJournal:
                 "status": response["status"],
             }
         )
+        if isinstance(response.get("cache_metrics"), dict):
+            record["cache_metrics"] = response["cache_metrics"]
+        if isinstance(response.get("request_metadata"), dict):
+            record["request_metadata"] = response["request_metadata"]
         if isinstance(actual_model, str) and actual_model:
             record["model"] = actual_model
         if isinstance(thread_id, str):

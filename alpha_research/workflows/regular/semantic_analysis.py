@@ -10,6 +10,7 @@ from alpha_research.workflows.regular.errors import (
 from alpha_research.observability import get_logger
 from alpha_research.progress import write_pipeline_progress
 from alpha_research.workflows.regular.field_catalog import _field_summaries
+from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_ROLES, require_source_descriptions, _check_semantic_row, _text,
 )
@@ -40,7 +41,14 @@ def semantic_inputs(context):
     require_source_descriptions(description, context.fields)
     return {"contract": PROFILE_CONTRACT, "dataset_id": context.dataset_id,
             "scope": context.scope, "dataset_description": description,
-            "fields": _field_summaries(context.fields)}
+            "fields": _field_summaries(context.fields), **project_field_diagnostics(context)}
+
+
+def _diagnostic_projection(inputs, ids=None):
+    if "field_diagnostics" not in inputs:
+        return {}
+    return {"field_diagnostics": [row for row in inputs["field_diagnostics"]
+                                  if ids is None or row["field_id"] in ids]}
 
 
 def stable_semantic_inputs(inputs):
@@ -169,6 +177,7 @@ def validate_record(record, inputs, *, complete=False):
                     "dataset_semantics": dataset,
                     "fields": stable_inputs["fields"][offset:offset + PACKET_SIZE],
                     "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
+                    **_diagnostic_projection(stable_inputs, ids),
                     "round_index": offset // PACKET_SIZE,
                 }
                 if (not _text(call.get("packet_cache_origin"))
@@ -366,7 +375,8 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
 
         row, call = decide("analyze_dataset_semantics",
                            {**base, "fields": request_inputs["fields"],
-                            "attribute_keys": list(DATASET_ATTRIBUTES)}, [], validate_dataset)
+                            "attribute_keys": list(DATASET_ATTRIBUTES),
+                            **_diagnostic_projection(request_inputs)}, [], validate_dataset)
         record["profile"]["dataset"] = row
         record["analysis_calls"].append(call)
         validate_record(record, inputs)
@@ -377,6 +387,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         request = {
             **base, "dataset_semantics": record["profile"]["dataset"],
             "fields": packet, "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
+            **_diagnostic_projection(request_inputs, ids),
             "round_index": offset // PACKET_SIZE,
         }
         if stopped():

@@ -396,6 +396,9 @@ class CampaignRunner:
                     isinstance(result, dict)
                     and result.get("field_research_status") == "unresolved"
                 ):
+                    if result.get("generation_failure_code") == "GENERATION_REJECTED":
+                        raise ResearchError("GENERATION_REJECTED: all planned expression families failed admission; "
+                                            f"see {Path(batch_dir) / 'field_research_plan.json'}")
                     raise ValueError(
                         f"no field expression completed; see {Path(batch_dir) / 'results.json'}"
                     )

@@ -36,13 +36,20 @@ class ProviderReceipt:
     usage_json: str | None = None
     response_text: str | None = None
     thread_id: str | None = None
+    request_metadata_json: str | None = None
 
     @classmethod
-    def capture(cls, *, model=None, usage=None, response_text=None, thread_id=None):
+    def capture(cls, *, model=None, usage=None, response_text=None, thread_id=None, request_metadata=None):
         return cls(model=model,
                    usage_json=json.dumps(usage, allow_nan=False) if isinstance(usage, dict) else None,
                    response_text=response_text[:10000] if isinstance(response_text, str) else None,
-                   thread_id=thread_id)
+                   thread_id=thread_id,
+                   request_metadata_json=json.dumps(request_metadata, allow_nan=False)
+                   if isinstance(request_metadata, dict) else None)
+
+    @property
+    def request_metadata(self):
+        return json.loads(self.request_metadata_json) if self.request_metadata_json is not None else None
 
     @property
     def usage(self):

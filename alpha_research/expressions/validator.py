@@ -167,6 +167,8 @@ class Parser:
                         break
                 self.expect(")")
                 return Node("call", value=val, args=args, kwargs=kwargs)
+            if val in {"nan", "NaN"}:
+                return Node("literal", value="nan")
             return Node("ident", value=val)
         raise ParseError(f"unexpected token {val!r}")
 

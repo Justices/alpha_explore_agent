@@ -35,6 +35,8 @@ from alpha_research.integrations.model.providers.codex_usage import CodexUsageJo
 from alpha_research.integrations.model.unbound import UnboundCallVerifier
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
+from alpha_research.integrations.model.prompt_layout import PROMPT_LAYOUT_VERSION
+from alpha_research.integrations.model.usage_metrics import receipt_cache_metrics
 
 
 class ModelInvocationService:
@@ -141,6 +143,8 @@ class ModelInvocationService:
                     task, "Return one JSON object only."
                 ),
                 "knowledge_policy": KNOWLEDGE_POLICY,
+                **({"prompt_layout": PROMPT_LAYOUT_VERSION} if config.get("provider") in
+                   ("codex_cli", "claude_cli", "openai_sdk", "antigravity_sdk") else {}),
             }
             route_sha = hashlib.sha256(_json_bytes(identity)).hexdigest()
         backend_digest = hashlib.sha256(_json_bytes(config)).hexdigest()
@@ -475,6 +479,17 @@ class ModelInvocationService:
             usage_evidence = receipt.usage.get("codex_usage")
             if isinstance(usage_evidence, dict):
                 response_payload["usage_evidence"] = usage_evidence
+        cache_metrics = receipt_cache_metrics(receipt.usage if receipt is not None else None,
+                                              provider=config.get("provider"))
+        if cache_metrics:
+            response_payload["cache_metrics"] = cache_metrics
+        request_metadata = receipt.request_metadata if receipt is not None else None
+        if isinstance(request_metadata, dict):
+            response_payload["request_metadata"] = request_metadata
+        model_metrics = {"elapsed_ms": latency_ms, "token_in": token_in, "token_out": token_out,
+                         **cache_metrics}
+        if isinstance(request_metadata, dict):
+            model_metrics["prompt_bytes"] = request_metadata.get("prompt_bytes")
         self.journal.persist_outcome(
             record,
             response_payload,
@@ -502,10 +517,10 @@ class ModelInvocationService:
             logger.error("模型调用失败 role=%s backend=%s call_id=%s elapsed_ms=%s error=%s",
                          selected_role, selected_backend, call_id, latency_ms, failure_detail(error))
             write_pipeline_progress(f"模型调用失败 · {task_label}", phase="model_failed",
-                                    metrics={"elapsed_ms": latency_ms, "token_in": token_in, "token_out": token_out})
+                                    metrics=model_metrics)
             raise error
         logger.info("模型调用完成 role=%s backend=%s call_id=%s elapsed_ms=%s token_in=%s token_out=%s",
                     selected_role, selected_backend, call_id, latency_ms, token_in, token_out)
         write_pipeline_progress(f"模型已返回 · {task_label}", phase="model_completed",
-                                metrics={"elapsed_ms": latency_ms, "token_in": token_in, "token_out": token_out})
+                                metrics=model_metrics)
         return DecisionResult.create(identity, call_id, return_value)

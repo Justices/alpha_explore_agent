@@ -365,6 +365,10 @@ class FieldGroupRecovery:
             )
             else "PENDING_FULL_GATE",
             "field_research_status": status,
+            **({"generation_failure_code": "GENERATION_REJECTED"}
+               if status == "unresolved" and plan.get("generation_complete") is True
+               and not groups and not planned and not plan.get("variants")
+               and plan.get("field_failures") and not pending and not pending_qualification else {}),
             "field_failures": plan.get("field_failures", []),
             **({"field_skips": plan.get("field_skips", [])}
                if self.repository.context.field_research_version == 3 else {}),

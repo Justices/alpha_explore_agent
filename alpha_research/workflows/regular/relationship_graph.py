@@ -12,6 +12,7 @@ from alpha_research.progress import write_pipeline_progress
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.semantic_analysis import semantic_inputs
+from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 from alpha_research.workflows.regular.semantic_evidence import _text
 
 GRAPH_CONTRACT = "field_relationship_graph_v1"
@@ -142,6 +143,7 @@ def prepare_graph(context, decisions, identity, profile, profile_sha, *, stopped
     decision = decisions.decide("build_field_relationship_graph", {
         "dataset_id": context.dataset_id, "scope": context.scope,
         "semantic_profile": compact_profile(profile),
+        **project_field_diagnostics(context),
         "max_edges": MAX_EDGES, "relationship_types": list(RELATION_TYPES),
         "alignment_values": list(ALIGNMENT),
     }, identity=identity)

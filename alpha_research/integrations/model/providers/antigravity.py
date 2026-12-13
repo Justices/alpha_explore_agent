@@ -6,10 +6,9 @@ The research gateway separately owns all non-idempotent simulation intents.
 """
 from copy import deepcopy
 import asyncio
-import json
 import os
 
-from alpha_research.integrations.model.prompts import instruction_for
+from alpha_research.integrations.model.prompt_layout import render_prompt, prompt_metadata
 from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
@@ -94,13 +93,10 @@ class AntigravityModelProvider:
         timeout = self.config.get("timeout_seconds", 180)
         if type(timeout) not in (int, float) or timeout <= 0:
             raise AntigravityAdapterError("AGY SDK timeout must be positive")
-        prompt = json.dumps({
-            "task": task, "context": context,
-            "instruction": instruction_for(task, forbid_tools=True),
-        }, ensure_ascii=False, allow_nan=False)
+        prompt = render_prompt(task, context, forbid_tools=True)
         try:
             message = asyncio.run(self._run(prompt, timeout, secret))
-            receipt = ProviderReceipt.capture(response_text=message)
+            receipt = ProviderReceipt.capture(response_text=message, request_metadata=prompt_metadata(prompt))
             try:
                 decision = decode_json_object(message)
             except AntigravityAdapterError as exc:

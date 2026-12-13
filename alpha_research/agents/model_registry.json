@@ -48,6 +48,14 @@
       "timeout_seconds": 180,
       "response_format": "none",
       "base_url": "https://api.moonshot.cn/v1"
+    },
+    "codex-ephemeral": {
+      "kind": "agent_runtime",
+      "provider": "codex_cli",
+      "executable": "codex",
+      "sandbox": "read-only",
+      "session": "ephemeral",
+      "timeout_seconds": 240
     }
   }
 }

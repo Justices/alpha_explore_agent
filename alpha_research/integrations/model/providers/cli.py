@@ -19,7 +19,7 @@ from alpha_research.integrations.model.providers.executable import (
 )
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
-from alpha_research.integrations.model.prompts import instruction_for
+from alpha_research.integrations.model.prompt_layout import render_prompt, prompt_metadata
 from alpha_research.observability import get_logger, failure_detail
 from alpha_research.integrations.model.providers.cli_environment import (
     resolve_cli_environment, claude_endpoint_configuration,
@@ -277,15 +277,7 @@ class CliModelProvider:
 
     def complete(self, invocation):
         task, context = invocation.task, invocation.context
-        prompt = json.dumps(
-            {
-                "task": task,
-                "context": context,
-                "instruction": instruction_for(task, forbid_tools=True),
-            },
-            ensure_ascii=False,
-            allow_nan=False,
-        )
+        prompt = render_prompt(task, context, forbid_tools=True)
         try:
             message, usage, model, thread_id = self.tool.invoke(
                 prompt, thread_path=invocation.thread_path,
@@ -294,7 +286,8 @@ class CliModelProvider:
         except CliModelError as exc:
             raise ModelError(str(exc)) from exc
         receipt = ProviderReceipt.capture(
-            model=model, usage=usage, response_text=message, thread_id=thread_id
+            model=model, usage=usage, response_text=message, thread_id=thread_id,
+            request_metadata=prompt_metadata(prompt)
         )
         stage = "JSON_DECODE"
         try:
