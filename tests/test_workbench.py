@@ -11,6 +11,8 @@ from workbench.api.requests import plan_arguments
 from workbench.api.requests import research_arguments
 from workbench.http import handler as http_handler
 from workbench.http.handler import handler_for
+from workbench.application.commands import WorkbenchCommands
+from alpha_research.application.research_requests import ResearchRequestResolver
 from workbench.persistence.records import WorkbenchRecordConflict
 from workbench.persistence.records import _validate_workbench_records
 from workbench.persistence.records import load_workbench_records
@@ -953,6 +955,66 @@ class WorkbenchRecordStoreTests(unittest.TestCase):
             _validate_workbench_records(duplicate)
         with self.assertRaisesRegex(ValueError, "无法保存"):
             _validate_workbench_records(non_finite)
+
+
+class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
+    def test_workbench_admits_only_bounded_model_free_field_prestudy(self):
+        started = []
+        application = SimpleNamespace(start=lambda *args, **kwargs: started.append((args, kwargs)) or {
+            "task_id": "a" * 32, "workflow": "regular", "status": "queued"})
+        credentials = {"username": "reader", "password": "not-retained"}
+        workspace = SimpleNamespace(open=lambda supplied: application,
+                                    arguments=("--state-root", "/tmp/state"),
+                                    root=Path("/tmp/state"))
+        commands = WorkbenchCommands(workspace)
+        request = {"region": "USA", "delay": 1, "universe": "TOP3000",
+            "dataset_id": "analyst10", "field_offset": 0, "field_count": 20,
+            "max_simulations": 24, "allow_brain_simulation": True,
+            "operation_id": "a" * 32}
+        status, result = commands.execute("/api/field-prestudy", request, credentials)
+        self.assertEqual(status, 202)
+        self.assertEqual(result["status"], "queued")
+        args, kwargs = started[0]
+        self.assertEqual(args[0], "regular")
+        self.assertEqual(args[2], None)
+        self.assertEqual(args[3], 1)
+        self.assertEqual(kwargs["operation_id"], "a" * 32)
+        self.assertIn("prestudy-fields", args[1])
+        self.assertIn("--allow-brain-simulation", args[1])
+        self.assertNotIn("--lead", args[1])
+        self.assertNotIn("--executor", args[1])
+
+    def test_workbench_rejects_implicit_or_unbounded_prestudy(self):
+        application = SimpleNamespace(start=lambda *args, **kwargs: self.fail("must not start"))
+        workspace = SimpleNamespace(open=lambda supplied: application,
+                                    arguments=(), root=Path("/tmp/state"))
+        commands = WorkbenchCommands(workspace)
+        valid = {"region": "USA", "delay": 1, "universe": "TOP3000",
+            "dataset_id": "analyst10", "field_offset": 0, "field_count": 20,
+            "max_simulations": 24, "allow_brain_simulation": True,
+            "operation_id": "a" * 32}
+        invalid = []
+        for key, value in (("allow_brain_simulation", False), ("field_offset", -1),
+                           ("field_count", 101), ("max_simulations", 1201),
+                           ("delay", True), ("operation_id", "../outside")):
+            invalid.append({**valid, key: value})
+        invalid.append({**valid, "unexpected": True})
+        for request in invalid:
+            with self.subTest(request=request), self.assertRaises(ValueError):
+                commands.execute("/api/field-prestudy", request, None)
+
+    def test_prestudy_request_resolves_without_model_roles(self):
+        with TemporaryDirectory() as root:
+            config = dict(DEFAULT_CONFIG)
+            config["scope"] = {}
+            args = SimpleNamespace(command="prestudy-fields", allow_brain_simulation=True,
+                max_simulations=24, field_offset=0, field_count=20,
+                region="USA", delay=1, universe="TOP3000", dataset="analyst10", category=None)
+            resolved = ResearchRequestResolver(root, config).resolve(args)
+            self.assertFalse(resolved.needs_model)
+            self.assertEqual(resolved.request.mode, "field_prestudy")
+            self.assertEqual(resolved.request.dataset_ids, ("analyst10",))
+            self.assertEqual(resolved.request.prestudy_count, 20)
 
 
 class WorkbenchPlanEndpointTests(unittest.TestCase):
