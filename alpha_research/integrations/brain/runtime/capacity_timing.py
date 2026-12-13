@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
-from alpha_research.integrations.brain.runtime.terminal_capacity import terminal_failure_settled
+from alpha_research.integrations.brain.runtime.terminal_capacity import terminal_failure_evidence
 
 
 def _time(value):
@@ -34,7 +34,9 @@ def _attempt_intervals(path, marker, progress, now):
     if status == "COMPLETE":
         end = _time(progress.get("capacity_completed_at"))
         pending = False
-    elif terminal_failure_settled(path, marker, progress):
+    elif (proof := terminal_failure_evidence(path, marker, progress)) is not None:
+        if not proof.get("evidence_sha256") or proof["evidence_sha256"] != progress.get("terminal_capacity_evidence_sha256"):
+            raise ValueError("terminal observation timestamp lacks its evidence binding")
         end = _time(progress.get("terminal_capacity_observed_at"))
         pending = False
     else:
