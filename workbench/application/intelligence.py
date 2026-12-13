@@ -20,7 +20,7 @@ class WorkbenchIntelligence:
         self.data = DataIntelligence(catalog, catalog, self.repository, catalog)
         self.category_taxonomy = CategoryTaxonomyPublication(catalog, self.repository)
         self.taxonomy = TaxonomyPublication(catalog, self.repository)
-        self.taxonomy_refresh = TaxonomyRefresh(self.repository, self.repository)
+        self.taxonomy_refresh = TaxonomyRefresh(self.repository, self.repository, verify=catalog.verify_catalog_evidence)
         self.research = ResearchIntelligence(catalog, self.repository)
         self.graph = ClassificationGraph(catalog, catalog, self.repository)
 

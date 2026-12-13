@@ -17,8 +17,15 @@ class TaxonomyQuery:
                 result["taxonomy_sha256"] = saved["sha256"]
                 record = saved["record"]
                 if record["evidence"]["sha256"] == partition["snapshot_sha256"]:
-                    taxonomy = Taxonomy(**record["body"]["specification"])
-                    result["research_classification"] = taxonomy.classify(partition["rows"])
+                    body = record["body"]
+                    taxonomy = Taxonomy(**body["specification"])
+                    inputs = body.get("member_inputs")
+                    if inputs is not None:
+                        if inputs != taxonomy.member_inputs(partition["rows"]) or body["classification"]["rule_version"] != taxonomy.version:
+                            raise ValueError("stored classification inputs mismatch")
+                        result["research_classification"] = body["classification"]
+                    else:
+                        result["research_classification"] = taxonomy.classify(partition["rows"])
                     result["taxonomy_status"] = "PROPOSED"
                 else:
                     result["taxonomy_status"] = "STALE"

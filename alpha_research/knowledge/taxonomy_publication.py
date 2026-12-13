@@ -21,11 +21,13 @@ class TaxonomyPublication:
         return publish_classification(self.publisher, key, evidence, taxonomy, partition["rows"], producer, expected)
 
 
-def publish_classification(publisher, key, evidence, taxonomy, rows, producer, expected):
+def publish_classification(publisher, key, evidence, taxonomy, rows, producer, expected, *, discovery=None):
     # Declared rule provenance is not verified economic truth.
     result = taxonomy.classify(rows)
     body = {"specification": taxonomy.specification(), "classification": result,
             "member_inputs": taxonomy.member_inputs(rows)}
+    if discovery is not None:
+        body["discovery"] = discovery
     record = proposal(key, evidence, body, producer)
     return {**publisher.publish(key, record, expected=expected), "classification": result}
 

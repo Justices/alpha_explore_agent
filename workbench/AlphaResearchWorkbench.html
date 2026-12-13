@@ -1125,7 +1125,7 @@ async function openCognitionGraph(target=null,offset=0,version=null){
      body+='<div style="padding:12px;border-bottom:1px solid var(--line)"><strong>'+labels(edge.source)+'</strong> → '+labels(edge.target)+
        (groups.length?groups.map(g=>'<div style="margin:6px 0 0 18px;color:var(--muted)">↳ '+profileText(nodes.get(g.target)?.axis)+' / '+labels(g.target)+' · 规则 '+profileText(g.rule_ids.join(", "))+'</div>').join(""):'<div style="margin-left:18px">尚无研究分类</div>')+'</div>';
    }
-   if(result.next_offset!==null)body+='<button data-act="profile-graph-next">下一组成员</button>';
+   if(result.next_offset!==null)body+='<button type="button" data-act="profile-graph-next">下一组成员</button>';
    show("分类关系图谱 · 证据树",body,null);
  }catch(error){notify(error.message);}
 }

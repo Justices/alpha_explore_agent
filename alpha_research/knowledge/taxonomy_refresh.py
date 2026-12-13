@@ -9,12 +9,16 @@ from alpha_research.knowledge.taxonomy import Taxonomy
 
 
 class TaxonomyRefresh:
-    def __init__(self, knowledge: KnowledgeReader, publisher: EvidencePublisher):
+    def __init__(self, knowledge: KnowledgeReader, publisher: EvidencePublisher, verify=None):
         self.knowledge = knowledge
         self.publisher = publisher
+        self.verify = verify
 
     def refresh(self, partition, kind, *, expected, producer):
         digest_value(expected)
+        if (partition["evidence"].get("retained") is not True
+                or partition["evidence"]["sha256"] != partition["snapshot_sha256"]):
+            raise ValueError("exact retained refresh evidence required")
         key = KnowledgeKey.from_evidence(partition["evidence"], kind, "default")
         previous = self.knowledge.latest(key)
         if previous["status"] != "AVAILABLE" or previous["sha256"] != expected:
@@ -33,6 +37,14 @@ class TaxonomyRefresh:
         assignments = old["assignments"]
         if old["rule_version"] != taxonomy.version:
             raise ValueError("stored taxonomy rule version mismatch")
+        historical_status = "NOT_CHECKED"
+        if self.verify is not None:
+            try:
+                historical_status = self.verify(record["evidence"])["status"]
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                historical_status = "UNAVAILABLE"
+            if historical_status != "VERIFIED_HISTORICAL":
+                previous_inputs = {}
         reusable = {key for key, value in inputs.items()
                     if previous_inputs.get(key) == value and key in assignments}
         merged = {row["id"]: assignments[row["id"]] if row["id"] in reusable else taxonomy.assign(row)
@@ -44,4 +56,5 @@ class TaxonomyRefresh:
                                          expected=expected)
         return {**receipt, "classification": result, "reused": len(reusable),
                 "classified": len(rows) - len(reusable), "removed": len(set(assignments) - set(inputs)),
-                "added": len(set(inputs) - set(assignments))}
+                "added": len(set(inputs) - set(assignments)),
+                "prior_evidence_status": historical_status}

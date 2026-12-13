@@ -52,7 +52,13 @@ class ResearchIntelligence:
         key = KnowledgeKey.from_evidence(evidence, "research_direction", direction_id)
         if key.scope != {"region": region, "delay": delay, "universe": universe} or key.dataset_id != dataset_id:
             raise ValueError("research partition identity mismatch")
-        body = direction_body(direction, {row["id"] for row in partition["rows"]})
-        record = proposal(key, evidence, body, producer)
-        return {**self.publisher.publish(key, record, expected=expected),
-                "direction": body}
+        return publish_direction(self.publisher, key, evidence, partition["rows"], direction,
+                                 producer, expected)
+
+
+def publish_direction(publisher, key, evidence, rows, direction, producer, expected, *, discovery=None):
+    body = direction_body(direction, {row["id"] for row in rows})
+    if discovery is not None:
+        body["discovery"] = discovery
+    record = proposal(key, evidence, body, producer)
+    return {**publisher.publish(key, record, expected=expected), "direction": body}
