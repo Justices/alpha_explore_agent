@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from uuid import uuid4
 import socket
 
 from alpha_research.integrations.brain.common import PlatformNetworkError
@@ -15,6 +16,7 @@ from alpha_research.integrations.brain.runtime.qualification_jobs import (
 )
 from alpha_research.integrations.brain.service import RuntimeTransportServer
 from alpha_research.qualification.gates import parse_correlations
+from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
 from tests.test_independent_runtime import FakeClient
 
 
@@ -37,11 +39,25 @@ class QualificationRPCTests(TestCase):
         ]
         self.account = BrainAccountRuntime(self.root / "state", client=self.client,
                                            snapshot_root=self.root / "knowledge")
-        self.account.allocator.acquire("fixture-task", 2, timeout=0)
-        workspace = self.root / "fixture-task"
-        (workspace / "state").mkdir(parents=True)
+        self.addCleanup(self.account.close)
+        self.task_id = uuid4().hex
+        self.launch_id = uuid4().hex
+        binding = WorkspaceBinding(self.root, self.task_id)
+        registry = WorkspaceRegistry(self.root)
+        registry.bind(binding)
+        (binding.root / "state").mkdir(parents=True)
+        self.account.allocator.acquire(self.task_id, 2, timeout=0)
         admission = Mock()
-        admission.workspace.return_value = workspace
+
+        def admitted_workspace(task_id, *, slots, launch_id, runtime_id):
+            # Only the supervisor boundary is synthetic. Exercise the real
+            # workspace binding, task ID and account reservation contracts.
+            if (task_id, slots, launch_id, runtime_id) != (
+                    self.task_id, 2, self.launch_id, self.account.runtime_id):
+                raise ValueError("fixture admission identity mismatch")
+            return registry.load(task_id).root
+
+        admission.workspace.side_effect = admitted_workspace
         self.token = "offline-fixture-" + "a" * 40
         self.server = RuntimeTransportServer(self.account, self.token,
                                              task_admission=admission)
@@ -63,16 +79,23 @@ class QualificationRPCTests(TestCase):
         self.addCleanup(gateway.shutdown)
         gateway.auth_info = gateway._send({
             "token": self.token, "mode": mode,
-            "task_id": "fixture-task" if mode == "regular" else None,
-            "slots": 2, "launch_id": "fixture-launch" if mode == "regular" else None,
+            "task_id": self.task_id if mode == "regular" else None,
+            "slots": 2, "launch_id": self.launch_id if mode == "regular" else None,
             "runtime_id": self.account.runtime_id,
         })
         self.assertTrue(gateway.auth_info["ok"])
+        if mode == "regular":
+            runtime = self.task()
+            self.assertEqual(runtime.binding.task_id, self.task_id)
+            self.assertEqual(runtime.binding.launch_id, self.launch_id)
+            self.assertEqual(runtime.binding.state_root,
+                             WorkspaceRegistry(self.root).load(self.task_id).root / "state")
+            self.assertEqual(runtime.binding.slots, 2)
         return gateway
 
     def task(self):
         return next(session for session in self.account._sessions.values()
-                    if session.binding.task_id == "fixture-task")
+                    if session.binding.task_id == self.task_id)
 
     def test_slow_correlation_does_not_hold_simulation_rpc_or_change_capacity(self):
         gateway = self.connect()
@@ -137,7 +160,7 @@ class QualificationRPCTests(TestCase):
         self.assertEqual(parse_correlations(result[0])["prod"], 0.4)
         self.assertEqual(parse_correlations(result[0])["self"], 0.5)
         self.assertEqual(runtime.jobs.active_count, 0)
-        self.assertEqual(self.account.allocator.snapshot()["allocations"]["fixture-task"], 2)
+        self.assertEqual(self.account.allocator.snapshot()["allocations"][self.task_id], 2)
         self.assertFalse(any(method == "POST" for method, *_ in self.client.calls))
 
     def test_network_failure_is_typed_consumed_and_never_automatically_replayed(self):
@@ -221,10 +244,10 @@ class QualificationRPCTests(TestCase):
                 self.assertTrue(entered.wait(5))
                 gateway.shutdown()
                 self.assertTrue(joining.wait(5))
-                self.account.retire_task("fixture-task")
-                self.assertIn("fixture-task", self.account.allocator.snapshot()["allocations"])
+                self.account.retire_task(self.task_id)
+                self.assertIn(self.task_id, self.account.allocator.snapshot()["allocations"])
                 self.assertFalse(retired.is_set())
             finally:
                 release.set()
             self.assertTrue(retired.wait(5))
-            self.assertNotIn("fixture-task", self.account.allocator.snapshot()["allocations"])
+            self.assertNotIn(self.task_id, self.account.allocator.snapshot()["allocations"])

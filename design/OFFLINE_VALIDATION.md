@@ -430,3 +430,8 @@ M3 剩余边界：当前调用者 gateway RPC 整段仍持传输锁，底层 HTT
 新增 tests/test_qualification_rpc.py：使用真实本地 TCP/JSONL Gateway/RuntimeTransportServer + FakeClient，无外网、真实模型或真实 Simulation。在 PC 查询闩锁未释放时，验证同一 socket 仍能获取槽位、收集已完成的 simulation job，且不新增槽位或 POST；验证重复/错误 job ID、原同步资格操作竞争拒绝、越权命令和 guarded/read_only 拒绝、旧 capability 同步兼容、原 typed error 不重放、断连先 join 后释放额度。新增 `python -m tests.benchmark_qualification_rpc`：同一固定 150ms 合成 Alpha GET、三轮已完成 job 收集，对照同步兼容模式和当前 lane 的 collect 等待 P50/max、资格耗时、读取次数及结果一致性；加入现有 Linux 离线 CI（无新阶段）。本批 CI 和基准尚待实际结果。
 
 M3 实现状态：年度预取、资格查询失败隔离、独立读回、增量归因/机制反馈、RA 与 PC/SC 顺序、retained 复审、Case 有序提交及共享 Runtime 慢资格 RPC 与健康回测 RPC 解耦均已实现或已有专项覆盖；须等本次 HEAD 的真实 socket 回归与合成对照运行成功再关闭 M3。边界：研究/模型所有者仍串行等待正式资格，已发布库存可独立消费；单 HTTP 请求本身仍需共享 Session 锁，不能把 RPC 隔离解释为平台网络并行或实际吞吐保证。未批准真实 BRAIN 验收，完整流水线性能、M1/M5 指标覆盖及 M6 最终故障回归仍待收口。无真实模型、BRAIN、Alpha 提交或 main 合并。
+
+
+### M3 Socket 验收夹具修正（待复验）
+
+5c82e89 在用户 macOS benchmark 和跨平台 CI 中出现一致的握手失败。Ubuntu 完整回归 [49056508105](https://github.com/Justices/alpha_explore_agent/actions/runs/49056508105) 日志为 1722 tests / 5 errors / 1 skipped，5 项错误均发生在新增 QualificationRPCTests.connect，尚未测量资格 I/O。根因：测试使用非法的 "fixture-task" ID，真实服务 task_stop_flag 调用 task_directory 时要求 32 位小写十六进制，正确拒绝了连接。改为 uuid4().hex 的 task/launch ID、正式 WorkspaceBinding/WorkspaceRegistry、同一 ID 的槽位预留和释放，模拟 supervisor 仅返回精确身份对应的真实 workspace，并断言握手后的 runtime binding。benchmark 复用该夹具，无需修改生产 Gateway、Runtime 准入或禁重放约束。尚无本次复验通过证据，不关闭 M3；无真实模型、BRAIN 回测或提交。
