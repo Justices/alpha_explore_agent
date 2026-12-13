@@ -13,6 +13,7 @@ from workbench.http import handler as http_handler
 from workbench.http.handler import handler_for
 from workbench.application.commands import WorkbenchCommands
 from alpha_research.application.research_requests import ResearchRequestResolver
+from alpha_research.cli_commands.parser import build_parser
 from workbench.persistence.records import WorkbenchRecordConflict
 from workbench.persistence.records import _validate_workbench_records
 from workbench.persistence.records import load_workbench_records
@@ -1015,6 +1016,21 @@ class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
             self.assertEqual(resolved.request.mode, "field_prestudy")
             self.assertEqual(resolved.request.dataset_ids, ("analyst10",))
             self.assertEqual(resolved.request.prestudy_count, 20)
+
+
+    def test_cli_requires_explicit_simulation_authorization_for_prestudy(self):
+        parser = build_parser()
+        command = ["prestudy-fields", "--region", "USA", "--dataset", "analyst10",
+            "--delay", "1", "--universe", "TOP3000", "--field-count", "20",
+            "--max-simulations", "24"]
+        with self.assertRaises(SystemExit):
+            parser.parse_args(command)
+        args = parser.parse_args(command + ["--allow-brain-simulation"])
+        self.assertEqual(args.command, "prestudy-fields")
+        self.assertEqual(args.simulation_slots, 1)
+        self.assertTrue(args.allow_brain_simulation)
+        self.assertIsNone(args.lead)
+        self.assertIsNone(args.executor)
 
 
 class WorkbenchPlanEndpointTests(unittest.TestCase):
