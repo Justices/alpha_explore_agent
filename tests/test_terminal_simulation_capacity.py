@@ -130,5 +130,48 @@ class TerminalSimulationCapacityTests(unittest.TestCase):
         self.assertEqual(self.pending(), 1)
 
 
+    def test_first_verified_terminal_timestamp_is_bound_and_preserved_on_later_read_failure(self):
+        from datetime import datetime, timezone, timedelta
+        from alpha_research.integrations.brain.runtime.capacity_timing import _attempt_intervals
+
+        now = datetime.now(timezone.utc)
+        stamp = lambda seconds: (now + timedelta(seconds=seconds)).isoformat()
+        self.marker.update(admission_ready_at=stamp(-4), post_started_at=stamp(-3))
+        atomic_write_json(self.path(".post_started"), self.marker)
+        self.progress.update(receipt_recorded_at=stamp(-2))
+        original_children = deepcopy(self.evidence["children"])
+        self.evidence["children"] = []
+        self.publish()
+        self.assertEqual(self.pending(), 1)
+        collector = Mock()
+        collector._readback_request.side_effect = lambda location: next(
+            row["response"] for row in original_children if row["location"] == location)
+        collector.transport.json.side_effect = lambda value: value
+        paths = {"post_started": self.path(".post_started"), "progress": self.path(".progress"),
+                 "output": self.path("")}
+        failure = PlatformSimulationError("/simulations/P", self.evidence["response"])
+        save_simulation_failure(collector, {"variants": [{}, {}]}, paths, self.progress, failure)
+        progress = read_json(paths["progress"])
+        observed = progress["terminal_capacity_observed_at"]
+        digest = progress["terminal_capacity_evidence_sha256"]
+        self.assertEqual(digest, progress["terminal_failure"]["evidence_sha256"])
+        self.assertEqual(self.pending(), 0)
+        row = _attempt_intervals(paths["post_started"], self.marker, progress,
+                                 datetime.now(timezone.utc))
+        self.assertFalse(row["pending"])
+        self.assertAlmostEqual(row["unconfirmed_receipt_slot_ms"], 1000)
+
+        collector._readback_request.side_effect = PlatformNetworkError("NETWORK_READ_UNAVAILABLE")
+        save_simulation_failure(collector, {"variants": [{}, {}]}, paths, progress, failure)
+        later = read_json(paths["progress"])
+        self.assertEqual(later["terminal_capacity_observed_at"], observed)
+        self.assertEqual(later["terminal_capacity_evidence_sha256"], digest)
+        self.assertEqual(self.pending(), 0)
+        later["terminal_capacity_evidence_sha256"] = "wrong"
+        with self.assertRaises(ValueError):
+            _attempt_intervals(paths["post_started"], self.marker, later, datetime.now(timezone.utc))
+        self.assertEqual(self.pending(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
