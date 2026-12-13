@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -348,6 +348,7 @@ def handler_for(
                 "/api/catalog/settings",
                 "/api/catalog/datasets",
                 "/api/catalog/fields",
+                "/api/data-profiles/structure",
                 "/api/slots",
             }:
                 try:
@@ -362,6 +363,8 @@ def handler_for(
                         else {"region", "delay", "universe", "category", "dataset_id",
                               "q", "field_type", "cursor", "page_size", "refresh"}
                         if url.path == "/api/catalog/fields"
+                        else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh"}
+                        if url.path == "/api/data-profiles/structure"
                         else set()
                     )
                     if set(query) - allowed or any(
@@ -413,8 +416,10 @@ def handler_for(
                         if url.path == "/api/catalog/settings":
                             result = catalog.settings(refresh == "1")
                         elif url.path == "/api/catalog/fields":
+                            if not all(params.get(key) for key in ("region", "delay", "universe")):
+                                raise ValueError("请选择完整的平台研究范围")
                             result = catalog.fields(
-                                region=params.get("region"), delay=int(params.get("delay", "1")),
+                                region=params["region"], delay=int(params["delay"]),
                                 universe=params.get("universe"), category=params.get("category") or None,
                                 dataset_id=params.get("dataset_id") or None, q=params.get("q", ""),
                                 field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
@@ -422,6 +427,19 @@ def handler_for(
                             )
                             with workspace.read_queries() as queries:
                                 result = queries.merge_catalog_field_profiles(result)
+                        elif url.path == "/api/data-profiles/structure":
+                            from alpha_research.data_intelligence import DataIntelligence
+                            if not all(params.get(key) for key in ("region", "delay", "universe")):
+                                raise ValueError("请选择完整的平台研究范围")
+                            scope = {"region": params["region"], "delay": int(params["delay"]),
+                                     "universe": params["universe"], "refresh": refresh == "1"}
+                            intelligence = DataIntelligence(catalog)
+                            if params.get("kind") == "categories" and not params.get("dataset_id"):
+                                result = intelligence.categories(**scope, category=params.get("category") or None)
+                            elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):
+                                result = intelligence.dataset(**scope, dataset_id=params["dataset_id"])
+                            else:
+                                raise ValueError("画像结构查询参数无效")
                         else:
                             result = catalog.datasets(
                                 params.get("region"),
