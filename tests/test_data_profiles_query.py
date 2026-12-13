@@ -28,13 +28,14 @@ class DataProfilesQueryTests(unittest.TestCase):
             scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}
             runtime = SimpleNamespace(snapshot_root=knowledge, state_root=state,
                 client=SimpleNamespace(catalog_account="reader", base_url="https://api.worldquantbrain.com"))
-            field = {"id": "x", "type": "MATRIX", "coverage": 0.8}
+            field = {"id": "x", "type": "MATRIX", "dataset": {"id": "analyst10"}, "coverage": 0.8}
             fields = knowledge / "data_fields/USA/1/TOP3000/analyst10.json"
-            group_field = {"id": "group", "type": "GROUP", "description": "Group classification"}
+            group_field = {"id": "group", "type": "GROUP", "dataset": {"id": "analyst10"}, "description": "Group classification"}
+            foreign_field = {"id": "z", "type": "MATRIX", "dataset": {"id": "fundamental6"}}
             meta = {**scope, "instrument_type": "EQUITY", "account_namespace": account,
-                    "complete": True, "count": 2, "fetched_at": now.isoformat()}
+                    "complete": True, "count": 3, "fetched_at": now.isoformat()}
             atomic_write_json(fields, {"metadata": {**meta, "dataset": "analyst10",
-                "source": runtime.client.base_url + "/data-fields"}, "fields": [field, group_field]})
+                "source": runtime.client.base_url + "/data-fields"}, "fields": [field, group_field, foreign_field]})
             repo = FieldProfileRepository(knowledge, account_namespace=profile_account,
                         dataset_id="analyst10", scope=scope)
             profile = catalog_profile(field)
@@ -51,6 +52,7 @@ class DataProfilesQueryTests(unittest.TestCase):
             self.assertTrue(row["prestudy_eligible"])
             self.assertEqual(row["prestudy_index"], 0)
             self.assertFalse(group_row["prestudy_eligible"])
+            self.assertNotIn("z", {item["id"] for item in field_rows["items"]})
             self.assertIsNone(group_row["prestudy_index"])
             self.assertEqual(row["profile_sha256"], digest)
             self.assertEqual(row["profile_scope"], scope)
