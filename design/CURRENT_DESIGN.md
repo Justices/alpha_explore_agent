@@ -726,3 +726,7 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 固定 Regular/PPA benchmark 额外合并既有 groups_published 的毫秒 wall-clock 事件与替身服务 POST 起止，计算 synthetic service slot-seconds、published backlog group-seconds、存在已发布需求的 idle-slot-seconds，以及 busy/(busy+idle demand) 的条件利用率。该无故障 fixture 中所有已发布组最终精确提交一次；这是事后成立的合成条件，不等同线上任意已发布组已完成最终准入。时钟倒序、未对应的 POST 或不合法占用使断言失败。新增确定性时间轴与缺失/异常分区、回执不一致、默认 admission 返回不变的 tests/test_capacity_observations.py。
 
 新增 tests/benchmark_native_pipeline.py，复用已存在 FullMockWorkflowTests 的真实 native workflow、ControlTaskService、intent/readback 持久化与离线脚本端口，固定模型调用延迟 20ms、替身 simulation 80ms，分别测 Super 和 Super 来源 Optimization 的成功/丢失响应，统计全程/首替身 simulation、模型及 Gateway 调用、日志、落盘、budget/intent；核对 source 不变、成功 READ_BACK、候选未通过、丢失响应阻断和恢复不重投及意图原字节。沿用 fixture 的资格边界、模型 recorder 和知识替身；不宣称验证真实模型 journal/token、真实平台网络、Regular 来源 Optimization 或实际物理槽位。纳入现有 Linux 离线 CI。以上为新源码和断言，未实测通过；M1/M5 不关闭，实际任务完整合法 ready/unknown 时间积分仍有缺口，native Regular-source 对照和 M6 最终故障矩阵继续收口。无真实模型/BRAIN/Alpha 提交、无 main 合并。
+
+### M1/M5 本地验收补记（2026-12-13）
+
+用户确认 266404ace172be715f562cc0813052835b2e5d7a 本地验收通过（上一轮槽位专项、Regular/PPA benchmark、native benchmark 验收命令）；未提供逐项测试数量、耗时或性能输出，因此仅记录用户确认，不推定指标数值。对应常规离线 CI 49072372808 和独立准入 CI 49072372802 本次查询仍 in_progress，不计作通过。保留原采样口径、Super-source native fixture 及真实平台授权边界；不关闭 M1/M5/M6。
