@@ -521,6 +521,28 @@ flowchart TD
 
 **数值与证据契约。** 探针表达式预声明 field、adapter、dimension、threshold/window、question、计算公式、expected readback、settings 和 failure criterion。真假掩码须保留缺失而非隐式置零，只有验证过计数映射与归一化影响后方可解释比例；不得以 Sharpe/Fitness/Returns 判断字段属性或候选资格。NaN/nan 仅在当前语法证据确认后分类为字面量，统一 AST 字段提取、关系绑定、指纹、PPA 计数及审核组件；不得为消除 E_UNKNOWN_FIELD 而全局放开未知标识符。每条观测保留原字段/表达式、scope、适配器、时间窗口、准确单位与原始读回 ref+SHA、样本量/分母、证据类型、局限和状态；目录值与实测值并列而非相互覆盖；跨字段对齐需要独立的共同样本/来源证据，单字段探针不能证明版本口径、财年滚动、共同样本或因果。
 
+**统一字段知识目录与 Cache-Aside 契约（用户补充确认）。** 保持现有 CatalogQuery/CatalogSnapshotRepository 的 canonical path，不迁移已有字段目录；复用 checkout 或安装包的同一 knowledge root。新增的字段诊断和确定性画像在字段目录同一 scope 下按 Dataset、字段身份和版本组织；禁止以任务目录或 100 字段池整体 hash 作为唯一共享缓存键。推荐布局（具体文件命名遵循现有安全路径组件及摘要规则）：
+
+```text
+knowledge/data_fields/{region}/{delay}/{universe}/
+  {dataset_id}.json                       # 现有字段目录
+  {dataset_id}/
+    diagnostics/{account_scope_key}/{field_key}/{probe_key}/
+      latest.json                        # 经核验的最新版本引用
+      versions/{sha256}.json             # 不可变诊断证据/独立可核验的原始读回证据
+    profiles/{account_scope_key}/{field_key}/
+      latest.json
+      versions/{sha256}.json             # 六维画像，引用各独立观测版本
+```
+
+account_scope_key 绑定不透明账户 namespace、平台 origin、instrument type、完整有效 scope；field_key 绑定 Dataset 及精确字段 ID（安全编码/摘要，保留原身份于记录）；probe_key 绑定测量维度及协议版本、稳定字段定义摘要（字段类型/描述/单位/时序元数据等）、VECTOR 适配器、精确表达式、窗口/阈值、实际诊断 settings、所依赖的算子定义证据与采样期。原始目录 SHA、回执 SHA、观测时间、结果局限及状态须保留。允许仅动态筛选统计或目录抓取时间变化时复用仍有效、其稳定依赖一致的历史诊断；不得把旧观测写成当前实测，若目录现值与历史观测冲突则保留差异并标记需复核。语义解释、关系图谱、模型路由和确定性画像分别拥有自己的输入契约，不得以完整语义包命中替代六维实测证据；原有 case-local semantic cache 不自动迁移或越权发布。
+
+缓存优先顺序：① 已开始/恢复任务的冻结画像与原诊断 Intent 优先，核验原引用，不读取 latest 替换；② 新批次在固定目录与字段池后，按字段、维度及参数批量读取同账户共享画像；③ 校验画像引用的独立诊断观测及来源，对缺失/过期/变更维度继续查询可复用探针记录；④ 仅对真正缺口生成确定性探针计划，经原预算和准入执行；⑤ 只在核验读回及来源后原子发布不可变观测版本，再更新 latest，重建画像并冻结本批次 ref+SHA；⑥ 将紧凑画像交给 Lead/Executor。完整缓存命中不调用 BRAIN Simulation、不消耗诊断额度、不再进行模型化字段探查；部分命中只补未满足的测量参数，不重复全字段或六维探测；目录可用事实无需额外回测。未授权/不支持/预算不足标记为 UNKNOWN/UNSUPPORTED/BUDGET_SKIPPED，非可命中成功证据。
+
+时效独立于任务：初始诊断观测 TTL 建议可配置，默认7天与现有目录策略对齐（属设计默认值，不是平台规则）；按观测时间而非 latest 文件 mtime 计龄，允许按维度配置并记录策略版本；稳定定义变更、诊断表达式/适配器/设置/协议/相关算子变化、账户不符、显式刷新或摘要校验失败均须重新核验，不能静默命中。损坏共享缓存的全新研究可记录原因后按授权重建；已冻结任务的原证据缺失、损坏或失效必须走原契约的未决/恢复处理，不自动重诊断。所有共享发布使用现有原子写入/锁/可信路径机制，不存凭证；任务目录仅保留批次引用、必要证据副本、原有诊断 Intent/预算/回执/恢复状态，不把运行中的未知 POST 当缓存 miss 重新提交。跨任务同 probe key 并发使用短锁保护索引发布及持久 single-flight owner/原 Intent 引用；网络等待不持有共享目录锁或容量全局锁，其他任务等待/引用核验结果或标记缺口，不接管未知 POST；发布失败仍保留原任务证据，恢复先协调所有权和原回执，禁止盲目超时重投。未经同账户归属及来源核验的旧任务不自动迁移至共享库。
+
+M1/M5 显示字段数、六维命中/部分命中/miss/过期/不支持、实际新探针数、复用节省的诊断表达式数、当前诊断阶段及原预算；不将缓存 hit 计入新回测。M6 增加不同随机字段池重叠复用、全命中零 Simulation、仅缺失维度补测、跨 scope/账户/适配器不命中、目录动态统计变化保留来源、时效/损坏、并发同键与失联防重投、latest 更新不影响已冻结任务等用例。以上为正式缓存契约补充，尚未实现或运行验收。
+
 **执行与费用。** 全池生成六维画像，但先复用本次目录及精确匹配且仍有效的观测，缺口按研究影响与成本排序。只有显式诊断预算与原任务准入共同允许时执行额外 Simulation；新增诊断表达式上限和生产保留额度为总 max_simulations 的子约束，不得创建额外额度，未配置新增探针预算不默认为 600 次。100 字段×多窗口/多阈值会超过 600 条探针，不能机械全跑。全量探查模式可在明确授权预算后执行；否则保留未测维度。诊断只改变被允许的诊断设置（NONE、Decay=0 等仍需 live settings 验证），不改变用户锁定的生产 settings。组内至多8条，任务原槽位配额和账户8槽约束不变，诊断表达式逐条计费，诊断 provenance 单独标签，不计入生产 Alpha/Candidate、相关性或优化来源池。探针组丢失回执沿用原 Intent 及恢复、预算和占用，绝不重投。完成诊断阶段后才进入 Alpha 表达式生成；未决提交必须核验或保留，不宣称该画像已经实测完成。
 
 **字段类型与规则路由。** 当前生产池只接纳 MATRIX/VECTOR，GROUP 仅在现有规则允许的分组用途内使用，不能因文档建议扩大字段集合。VECTOR 先选经目录证实的适配器，区分平均/总量/事件数/离散度，画像对应实际 adapter 后矩阵，不能将 vec_avg 的分布冒充 vec_sum。SPARSE、ONE_SIDED_POSITIVE、INTEGER_STEP、UNBOUNDED_SCALE、HEAVY_TAILED、LOW_REFRESH 均为有依据的非互斥标签，记录阈值版本与置信状态。由确定性路由生成候选算子方向与约束：低覆盖考虑时序回填与组回填（不能自动把真实零或无事件变成估计）；低变化频率考虑跨周期窗口或新鲜度；规模暴露考虑同 Dataset 经济锚点或自身相对化；单边分布考虑零中心化和 NaN 处理；厚尾考虑 rank、winsorize 等；离散数据考虑变化/平滑及 ties。上述均是待模型选择和解释的建议，不强制模板、252 回填、固定窗口或外层 rank。类别经验、Fast D1、六种风控中性化、双重中性化仅作为经 live settings/field/operator 支持后的候选，禁止自动换 Dataset/Region/Delay/Universe 或覆写固定 settings；SuperAlpha 保持 native，Optimization 保持源分支契约。本文档的 3 字段/8 算子上限仅在现行显式 PPA 适用，其他历史阈值、乘数、绝对绩效提升断言及平台计算顺序不作为本仓库硬规则。
@@ -529,7 +551,7 @@ flowchart TD
 
 **审核与反馈。** 区分硬性错误（未知字段算子、不合法语法、明确前视泄漏、与原始定义矛盾、关键比较不可执行）与待实验风险（预期收益、参数效果、非关键元数据缺失）；未知时点若是关键依赖仍阻断，不把探针当作无前视证明。先对可合法表达且经济逻辑自洽的实验做研究准入，后按原 RA=0 fail、local self、PC/SC 严格阈值判断 Candidate/Preferred；完整 family 对照要求保留，不允许失败后偷换成基线。对本次 5 个未决假设和 2 个校验失败家族建立失败样本回归；显式零产出原因区分 NO_JUSTIFIED_SIGNAL_HYPOTHESIS、GENERATION_REJECTED、DIAGNOSTIC_UNRESOLVED、BUDGET_EXHAUSTED 与系统异常，不把无产出伪装成研究耗尽或正常回测。
 
-**实施及验收（复用 M1/M4/M5/M6）。** 先实现确定性画像/探针模板与严格证据读取、缓存键和预算/恢复；再接通 RegularBatchRunner 在 FieldPlanService 之前的诊断执行，封存画像版本；最后投影到各模型决策、修复 literal/风险分类、UI 展示及真实失败夹具。M6 离线覆盖目录缺失/零/NaN 区分、六维计数不充分、VECTOR 适配差异、scope/settings/adapter/证据变更、诊断预算为0/不足/未知POST/崩溃恢复、诊断不进入生产资格链、模型只看绑定画像且旧计划重放不变；对照实际 100 字段的首轮诊断与表达式延迟、模型输入和输出、探针与生产表达式消耗分别记录。真实探针语法、Long/Short count 解释及 raw distribution 可用性需另行受限平台验收，不能由该设计或合成测试证明。当前仅设计，未执行真实诊断/Alpha Simulation、未改写现有运行状态、未合并 main。
+**实施及验收（复用 M1/M4/M5/M6）。** 先实现共享 knowledge/data_fields 字段级 Cache-Aside、确定性画像/探针模板与严格证据读取、缓存键、single-flight 和预算/恢复；再接通 RegularBatchRunner 在 FieldPlanService 之前的诊断执行，封存画像版本；最后投影到各模型决策、修复 literal/风险分类、UI 展示及真实失败夹具。M6 离线覆盖目录缺失/零/NaN 区分、六维计数不充分、VECTOR 适配差异、scope/settings/adapter/证据变更、诊断预算为0/不足/未知POST/崩溃恢复、诊断不进入生产资格链、模型只看绑定画像且旧计划重放不变；对照实际 100 字段的首轮诊断与表达式延迟、模型输入和输出、探针与生产表达式消耗分别记录。真实探针语法、Long/Short count 解释及 raw distribution 可用性需另行受限平台验收，不能由该设计或合成测试证明。当前仅设计，未执行真实诊断/Alpha Simulation、未改写现有运行状态、未合并 main。
 
 ### 10.5. 持久化、恢复及并发协议
 
