@@ -140,7 +140,8 @@ class DataIntelligence:
         counts = Counter(row.get("type") if isinstance(row.get("type"), str) and row["type"]
                          else "UNKNOWN" for row in rows)
         result = {"kind": "dataset", "source": "BRAIN", "scope": evidence["scope"],
-                  "dataset": evidence["dataset"], "observed_at": evidence["observed_at"],
+                  "dataset": evidence["dataset"], "datasets": evidence["datasets"],
+                  "categories": evidence["categories"], "observed_at": evidence["observed_at"],
                   "cache_status": evidence["cache_status"], "snapshot_sha256": evidence["snapshot_sha256"],
                   "complete": True, "scanned_field_count": len(rows),
                   "storage_type_groups": [{"type": key, "count": count, "evidence_kind": "PLATFORM"}
