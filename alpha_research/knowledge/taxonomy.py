@@ -5,6 +5,29 @@ import re
 from alpha_research.state.fingerprint import fingerprint_json
 
 
+def _exact(text, value):
+    return text == value
+
+
+def _prefix(text, value):
+    return text.startswith(value)
+
+
+def _suffix(text, value):
+    return text.endswith(value)
+
+
+def _token(text, value):
+    # Fixed tokenizer; no user/model supplied executable regex.
+    return value in re.findall(r"[^\W_]+", text)
+
+
+# Trusted code registry; the rule document can select a name but cannot
+# install a callable. Existing matcher semantics must remain stable.
+_MATCHERS = MappingProxyType({"exact": _exact, "prefix": _prefix,
+                              "suffix": _suffix, "token": _token})
+
+
 class Taxonomy:
     """Deterministic, non-executable research classification rule set.
 
@@ -12,7 +35,7 @@ class Taxonomy:
     by itself verify its economic meaning. This class does not publish knowledge.
     """
     ATTRIBUTES = frozenset({"id", "name", "description", "type", "units"})
-    MATCHERS = frozenset({"exact", "token", "prefix", "suffix"})
+    MATCHERS = frozenset(_MATCHERS)
 
     def __init__(self, rules, *, exclusive_axes=()):
         if not isinstance(rules, list) or len(rules) > 256:
@@ -52,15 +75,7 @@ class Taxonomy:
         if not isinstance(raw, str):
             return False
         text, value = raw.casefold(), rule["value"].casefold()
-        matcher = rule["matcher"]
-        if matcher == "exact":
-            return text == value
-        if matcher == "prefix":
-            return text.startswith(value)
-        if matcher == "suffix":
-            return text.endswith(value)
-        # The tokenizer is fixed code, not a user-supplied regular expression.
-        return value in re.findall(r"[^\W_]+", text)
+        return _MATCHERS[rule["matcher"]](text, value)
 
     def classify(self, rows):
         identities = set()

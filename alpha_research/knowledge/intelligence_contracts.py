@@ -94,6 +94,9 @@ def proposal(key, evidence, body, producer):
 
 class KnowledgeReader(Protocol):
     def latest(self, key: KnowledgeKey) -> dict: ...
+
+
+class KnowledgeVersionReader(Protocol):
     def version(self, key: KnowledgeKey, digest: str) -> dict: ...
 
 

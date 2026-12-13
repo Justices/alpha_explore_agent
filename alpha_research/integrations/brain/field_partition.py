@@ -18,7 +18,7 @@ class FieldPartitionReader:
 
     def read_partition(self, *, region, delay, universe, dataset, refresh=False, pinned=None, retain=False):
         """Read a verified Dataset partition after caller proves membership."""
-        repository, origin = self.repository, self.origin
+        origin = self.origin
         params = {"region": region, "delay": delay, "universe": universe,
                   "dataset_id": dataset}
         query = CatalogQuery.create("get_datafields", params, origin)

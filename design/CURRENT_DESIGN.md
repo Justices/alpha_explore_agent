@@ -1161,3 +1161,18 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 | tests/test_workbench_architecture.py | 已有无反向 import 等基础检查，但覆盖不到运行时依赖、契约替换、职责膨胀及全部六项原则。 | M6：扩充实际模块的依赖检查、最小替身及契约测试；六项原则采用源码审查与测试组合验收，不以字符串检查或代码行数单独证明符合。 |
 
 以上仅为首批源码的局部审查，不代表全仓库已符合六项原则，也不代表这些整改已经实施。M4 新模块建设前先确定端口与所有权，随施工同步完成明确整改；不等全部功能开发完成后再进行一次大规模架构重写。各工作包提交时检查六项原则，M6 集中执行离线架构与契约验收，原有测试和真实平台验证授权约束不变。本次仅更新 AGENTS.md 与唯一设计文档；无运行代码修改、无真实模型/Simulation/Alpha 提交、无分支切换或合并。
+
+### 11.15 M1 / M4 第二批施工记录：六项原则整改与独立知识发布（2026-12-13）
+
+状态：SOURCE_IMPLEMENTED / OFFLINE_VALIDATION_PENDING。原分支 refactor/configurable-codex-agy-runtime，基线 7f40d25。源码提交 bc976b3、63d072e、ea55069、86cd919、ba37a28、f6e2b3f 及本次收口。
+
+- SRP / LoD：catalog_choice_cache.py 单独负责已有账号绑定选择缓存及 canonical 对账；ExactCatalogEvidence 统一精确快照读取与可选归档；FieldPartitionReader 验证字段归属；FieldCatalogQuery 仅消费分区读取端口及 Dataset 查询能力，保留分页和过滤语义，不再跨层访问 Runtime 内部对象链。现有目录物理路径及共享 BRAIN Runtime 不变。
+- DIP / ISP：data_intelligence.py 使用独立 Dataset/Field 只读端口；Taxonomy、TaxonomyQuery、TaxonomyPublication、ClassificationGraph 和 ResearchIntelligence 分离职责。共享 KnowledgeReader、KnowledgeVersionReader、EvidencePublisher、RetainedFieldDirectory、RetainedCategoryDirectory 端口。工作台在应用边界组合注入具体实现。
+- OCP / LSP：Taxonomy 将受信 matcher 通过固定代码注册表分派，规则仅能选择受支持名称，不可注册模型任意代码；保留现有四类 matcher 语义与规则指纹。Workbench PlatformCatalog 从继承改为显式组合，保留设置/目录/字段/维护入口及原 Regular D1 门禁；替换性仍待离线契约验收，不能仅凭结构判断通过。
+- M4 知识底座：intelligence_contracts.py 定义账号/来源/scope/目标身份及证据绑定；intelligence_repository.py 使用现有 knowledge root/intelligence、内容摘要不可变版本、per-entity SingleWriterLock、CAS latest、冲突记录及幂等重试。不建第二个事实仓库或新数据库。记录只支持当前三类 SEMANTIC_INFERRED/PROPOSED 提议；发布用例从共享目录读取并归档真实精确平台快照，不接收外部声称的快照。规则来源声明本身尚未经过语义真实性核验，不能标为实证。历史版本读验证记录摘要与身份，完整历史依赖文件核验/索引重建尚待完善。
+- M4 分类知识：Category 的 Dataset 分类和 Dataset 的 Field 分类均支持手工规则发布、版本读取、冲突保留、精确当前目录匹配及陈旧降级。目录变化时暂时不自动重分类，明确 STALE；后续须实现差异检测和增量重新分类，不得以重新发布旧结论代替。全类别总览不逐一查询各类别知识，选择具体 Category 后读取。
+- M4 研究认知：research_intelligence.py 独立发布 Dataset 绑定研究方向；经济机制、假设、证伪条件、字段角色、候选字段、方法为独立契约，候选字段必须属于真实目录；无画像也可发布。未绑定具体可执行表达式/算子约束的方向只标 UNVERIFIED，不进入 Alpha 执行。尚未接入模型生成、独立任务调度、信号方法实证或 Agent 反馈。
+- M5 前置应用接入：POST /api/data-intelligence/taxonomy、/api/data-intelligence/category-taxonomy、/api/research-intelligence/directions 通过现有凭证/Host/Origin 安全边界进行显式本地知识发布；不调用模型或 Simulation，不占回测槽，不自动创建研究任务。expected=null 首次发布，后续更新提供读取的旧摘要，冲突 HTTP 409。GET /api/research-intelligence/directions 按确定方向 ID 读取；/api/data-profiles/structure 可选合并有效分类，缺失/错误不阻塞平台结构画像；/api/data-profiles/graph 按单 Category 或 Dataset 根、分类轴、offset/limit/version 返回有界节点/边。图谱仅含 PLATFORM_CONTAINS 与有规则证据的 CLASSIFIED_AS；field_family 轴显式映射字段族节点，不代表自动发现。分页版本绑定平台证据及分类版本；边截断显式报告。工作台已展示已发布分类统计、成员预览、未分类及冲突，图谱交互视图和独立研究认知界面、方向列表仍待实施。
+- 验证：新增 tests/test_intelligence_knowledge.py，扩展分区归档、分类图谱、架构依赖及契约用例；提交时已对 Workbench script 做 JavaScript 语法解析。Python 专项与全量离线测试、浏览器交互、真实平台目录读取及模型质量均未验收。GitHub push CI 自动触发，前序部分运行被后续提交取消，按最终实际结论记录，不标为 PASS。
+
+下一施工继续使用 §11.10 的 M4/M5：补齐持久知识查询/冲突与历史证据核验、分类规则模型发现及增量分类、字段族和真实关系证据、研究方向列表/方法/假设及独立可停止恢复任务，完成工作台的知识发布、图谱交互与认知探索，再接入明确 Field ID 的受管诊断。Research Agent 现行主流程不变，M2/M3 新增反馈工作尚待实施，M6 集中验收。不创建新 P/M 阶段，不切分支，不执行真实 BRAIN 请求、模型、Simulation、Alpha 提交，不合并 main。
