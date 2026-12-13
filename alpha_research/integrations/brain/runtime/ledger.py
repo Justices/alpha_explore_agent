@@ -22,8 +22,8 @@ class SubmissionLedger:
             if not settled:
                 yield path, marker
 
-    def submissions(self, account):
-        """Keep failed submissions for replay protection after freeing capacity."""
+    def records(self, account):
+        """Read retained markers, including completed attempts, for projections."""
         for marker_path in (
             marker
             for root in platform_roots(self.shared_state)
@@ -39,6 +39,11 @@ class SubmissionLedger:
             progress = read_json(
                 marker_path.with_suffix("").with_suffix(".progress.json")
             )
+            yield marker_path, marker, progress
+
+    def submissions(self, account):
+        """Keep failed submissions for replay protection after freeing capacity."""
+        for marker_path, marker, progress in self.records(account):
             if (
                 isinstance(progress, dict)
                 and progress.get("status") == "COMPLETE"
