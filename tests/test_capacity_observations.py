@@ -154,18 +154,19 @@ class CapacityObservationTests(TestCase):
                   "post_started_at": "2026-12-13T00:00:01+00:00"}
         progress = {**marker, "status": "SUBMITTED", "resume_url": "/simulations/known",
                     "receipt_recorded_at": "2026-12-13T00:00:02+00:00",
-                    "terminal_capacity_observed_at": "2026-12-13T00:00:05+00:00"}
+                    "terminal_capacity_observed_at": "2026-12-13T00:00:05+00:00",
+                    "terminal_capacity_evidence_sha256": "terminal-proof"}
         ledger = Mock()
         ledger.records.return_value = [(Path("test.post_started.json"), marker, progress)]
         ledger.owner.return_value = "task"
         now = datetime(2026, 12, 13, 0, 0, 10, tzinfo=timezone.utc)
-        with patch("alpha_research.integrations.brain.runtime.capacity_timing.terminal_failure_settled",
-                   return_value=True):
+        with patch("alpha_research.integrations.brain.runtime.capacity_timing.terminal_failure_evidence",
+                   return_value={"evidence_sha256": "terminal-proof"}):
             settled = retained_occupancy_timing(ledger, "account", "task", now=now)
             self.assertEqual(settled["marker_slot_ms"], 4000)
             self.assertEqual(settled["measured_pending_attempts"], 0)
-        with patch("alpha_research.integrations.brain.runtime.capacity_timing.terminal_failure_settled",
-                   return_value=False):
+        with patch("alpha_research.integrations.brain.runtime.capacity_timing.terminal_failure_evidence",
+                   return_value=None):
             held = retained_occupancy_timing(ledger, "account", "task", now=now)
             self.assertEqual(held["marker_slot_ms"], 9000)
             self.assertEqual(held["measured_pending_attempts"], 1)
