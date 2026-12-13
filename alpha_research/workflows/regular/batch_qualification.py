@@ -18,7 +18,9 @@ from alpha_research.qualification.gates import (
 )
 from alpha_research.qualification.ppa import ppa_gate_kwargs
 import json
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.errors import (
+    ResearchError, QualificationReadPending, network_recovery_code,
+)
 from alpha_research.domain.events import emit_execution_event
 
 
@@ -63,7 +65,15 @@ class RegularBatchQualification:
         identity = BatchRepository(batch_dir).decision_identity()
         readback = {}
         for alpha_id in alpha_ids:
-            details = gateway.call("get_alpha_details", alpha_id=alpha_id)
+            try:
+                details = gateway.call("get_alpha_details", alpha_id=alpha_id)
+            except Exception as exc:
+                # No Case or gate mutation has occurred yet. Only an explicit
+                # read-only failure is deferrable; connection loss, integrity
+                # errors and unknown failures retain their original semantics.
+                if network_recovery_code(exc) == "NETWORK_READ_UNAVAILABLE":
+                    raise QualificationReadPending() from exc
+                raise
             if not isinstance(details, dict) or details.get("id") != alpha_id:
                 raise ResearchError("Alpha read-back ID mismatch; gate remains pending")
             is_data = details.get("is") if isinstance(details, dict) else None

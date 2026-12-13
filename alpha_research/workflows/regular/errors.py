@@ -21,6 +21,18 @@ class BatchRecoveryRequired(ResearchError):
         self.code = code
 
 
+class QualificationReadPending(BatchRecoveryRequired):
+    """A verified simulation awaits mandatory read-only qualification evidence.
+
+    Created only for a bounded platform query failure before Case mutations.
+    It is not an unknown POST and must not reserve another platform slot.
+    """
+
+    def __init__(self):
+        super().__init__("qualification Alpha details temporarily unavailable",
+                         code="NETWORK_READ_UNAVAILABLE")
+
+
 def network_recovery_code(exc):
     """Read only fixed driver codes, never infer recovery safety from text."""
     from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES

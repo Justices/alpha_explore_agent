@@ -3,7 +3,9 @@
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.state.store import atomic_write_json, read_json
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired, QualificationReadPending
+from alpha_research.workflows.regular.qualification_io import QualificationPrefetch
+from alpha_research.progress import write_progress
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.structure_comparison import collect_structure_comparisons
 from alpha_research.workflows.regular.structure_research import inspect_structure_plan
@@ -20,12 +22,14 @@ class FieldGroupRecovery:
         self.recovery = recovery
         self.case_evidence = case_evidence
         self._incrementally_qualified = {}
+        # Only the research owner accesses this barrier. New explicit recovery
+        # constructs a fresh pipeline; never retry the failed GET in this run.
+        self._qualification_block = None
 
     def _qualify_child(self, entry, child, *, attribute=False):
         child_context = BatchRepository(child).load_context()
         if child_context != self.repository.child_context(entry):
             raise BatchRecoveryRequired("child group lineage changed")
-        from alpha_research.workflows.regular.qualification_io import QualificationPrefetch
         io = getattr(self.dispatcher, "qualification_io", None)
         prefetched = io.take(child) if isinstance(io, QualificationPrefetch) else None
         result = self.recovery.recover(
@@ -44,13 +48,19 @@ class FieldGroupRecovery:
             "attribution_status": result.get("attribution_status", "complete"),
         }
 
+    def _defer_qualification(self, entry, exc):
+        if self._qualification_block is None:
+            self._qualification_block = (entry["group"], exc)
+            write_progress("资格证据查询待恢复 · 保留已读回回测，暂停后续资格提交；健康回测继续")
+
     def qualify_ready_prefix(self, entries):
         """Run on the research thread only, preserving case commit order.
 
         A slow earlier group must not change pairwise evaluation order.
         The platform consumer remains independent of the model caller.
         """
-        if not self.dispatcher.deferred or self.dispatcher.stopped():
+        if (not self.dispatcher.deferred or self.dispatcher.stopped()
+                or self._qualification_block is not None):
             return
         ready = self.dispatcher.ready_readbacks()
         skipped = self.dispatcher.budget_skipped()
@@ -63,13 +73,16 @@ class FieldGroupRecovery:
                 continue
             if child not in ready:
                 break
-            from alpha_research.workflows.regular.qualification_io import QualificationPrefetch
             io = getattr(self.dispatcher, "qualification_io", None)
             if isinstance(io, QualificationPrefetch) and not io.ready(child):
                 # A later model packet may proceed while the optional reader
                 # works; retain strict group order for the Case owner.
                 break
-            self._incrementally_qualified[number] = self._qualify_child(entry, child, attribute=True)
+            try:
+                self._incrementally_qualified[number] = self._qualify_child(entry, child, attribute=True)
+            except QualificationReadPending as exc:
+                self._defer_qualification(entry, exc)
+                break
 
     def mechanism_feedback(self, entries, structure, settings):
         return incremental_feedback(
@@ -260,6 +273,7 @@ class FieldGroupRecovery:
         if dispatch_error is not None and not self.dispatcher.is_isolated(dispatch_error):
             raise BatchRecoveryRequired("group dispatch requires recovery") from dispatch_error
         # No model call can delay submission or receipt collection above.
+        pending_qualification = []
         for entry in groups:
             child = self.repository.child(entry["group"])
             intent = read_json(child / "simulation_intent.json")
@@ -268,13 +282,29 @@ class FieldGroupRecovery:
             if child not in self.dispatcher.failed and isinstance(intent, dict) and intent.get("status") in {
                 "RESPONSE_RECEIVED", "READ_BACK"
             }:
-                completed_by_group[entry["group"]] = self._qualify_child(
-                    entry, child, attribute=(self.dispatcher.deferred
-                                            and plan.get("group_policy") == FAMILY_GROUP_POLICY
-                                            and not self.dispatcher.stopped()),
-                )
+                # Keep Case commits in original order after a mandatory GET
+                # fails. The readbacks above are settled independently.
+                if self._qualification_block is None:
+                    try:
+                        completed_by_group[entry["group"]] = self._qualify_child(
+                            entry, child, attribute=(self.dispatcher.deferred
+                                                    and plan.get("group_policy") == FAMILY_GROUP_POLICY
+                                                    and not self.dispatcher.stopped()),
+                        )
+                        continue
+                    except QualificationReadPending as exc:
+                        if not self.dispatcher.deferred:
+                            raise
+                        self._defer_qualification(entry, exc)
+                blocked_group, _ = self._qualification_block
+                pending_qualification.append({
+                    "group": entry["group"], "batch_dir": str(child),
+                    "reason": "qualification_read_unavailable" if entry["group"] == blocked_group
+                              else "awaiting_prior_qualification",
+                    "recovery_code": "NETWORK_READ_UNAVAILABLE" if entry["group"] == blocked_group else None,
+                })
         budget_exhausted = budget_exhausted or self.dispatcher.budget_limited
-        failed_paths = {row["batch_dir"] for row in failures}
+        failed_paths = {row["batch_dir"] for row in failures + pending_qualification}
         for entry in prepared + queued:
             child = self.repository.child(entry["group"])
             if entry["group"] not in completed_by_group and str(child) not in failed_paths:
@@ -304,7 +334,7 @@ class FieldGroupRecovery:
             "user_stopped"
             if self.dispatcher.stopped()
             else "unresolved"
-            if pending or not alpha_ids
+            if pending or pending_qualification or not alpha_ids
             else "partial"
             if (
                 plan.get("generation_complete") is not True
@@ -318,7 +348,7 @@ class FieldGroupRecovery:
             and not self.dispatcher.stopped()
             and plan.get("generation_complete") is True
             and not groups and not planned and not plan.get("variants")
-            and not plan.get("field_failures") and not pending
+            and not plan.get("field_failures") and not pending and not pending_qualification
             and not inspect_structure_plan(self.repository.context, plan)["relationships"]
         )
         if no_signal:
@@ -329,7 +359,7 @@ class FieldGroupRecovery:
             "batch_dir": str(self.repository.batch),
             "alpha_ids": alpha_ids,
             "candidate_status": "NO_SIGNAL_HYPOTHESIS" if no_signal else "CANDIDATE"
-            if any(
+            if not pending_qualification and any(
                 contenders.get(alpha, {}).get("status") == "CANDIDATE"
                 for alpha in alpha_ids
             )
@@ -340,18 +370,20 @@ class FieldGroupRecovery:
                if self.repository.context.field_research_version == 3 else {}),
             "attribution_status": (
                 "unresolved" if any(child["attribution_status"] == "unresolved" for child in completed)
-                else "pending" if not completed or any(child["attribution_status"] != "complete" for child in completed)
+                else "pending" if pending_qualification or not completed or any(child["attribution_status"] != "complete" for child in completed)
                 else "complete"
             ),
             "execution_failures": failures,
             "pending_groups": pending,
+            **({"pending_qualification_groups": pending_qualification}
+               if pending_qualification else {}),
             "child_batches": completed,
             "field_plan_ref": str(self.repository.plan_path),
             "generation_complete": plan.get("generation_complete") is True,
             "unpublished_variant_count": len(plan.get("variants", [])) - len(planned),
             "budget_exhausted": budget_exhausted,
         }
-        if budget_exhausted and not pending:
+        if budget_exhausted and not pending and not pending_qualification:
             result["field_research_status"] = "partial"
         if plan.get("structure_plan") is not None:
             result["structure_comparisons"] = collect_structure_comparisons(plan, completed)
@@ -361,6 +393,11 @@ class FieldGroupRecovery:
             if structure.get("mechanism_memory_contract") == MEMORY_CONTRACT:
                 result["mechanism_memory"] = record_memory(self.repository.context, plan, structure, completed)
         atomic_write_json(self.repository.batch / "results.json", result)
+        if pending_qualification:
+            raise BatchRecoveryRequired(
+                "verified readbacks retained; ordered qualification requires recovery",
+                code="NETWORK_READ_UNAVAILABLE",
+            ) from self._qualification_block[1]
         if pending:
             raise BatchRecoveryRequired(
                 "saved completed groups; pending groups retain the original batch reservation"

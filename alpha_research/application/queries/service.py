@@ -355,6 +355,8 @@ class QueryService:
             "waiting": 0,
             "submitted": 0,
             "read_back": 0,
+            # Subset of read_back, not an additional simulation state/slot.
+            "qualification_pending": 0,
             "unresolved": 0,
             "budget_skipped": 0,
         }
@@ -384,7 +386,7 @@ class QueryService:
                     intent = child / "simulation_intent.json"
                     if (child / "execution_failure.json").is_file():
                         failure = json.loads((child / "execution_failure.json").read_text(encoding="utf-8"))
-                        if (not intent.exists() and failure.get("status") == "UNSUBMITTED"
+                        if (isinstance(failure, dict) and not intent.exists() and failure.get("status") == "UNSUBMITTED"
                                 and failure.get("reason") == "simulation_budget_insufficient_family"
                                 and failure.get("group_sha256") == entry.get("sha256")):
                             counts["budget_skipped"] += 1
@@ -401,6 +403,10 @@ class QueryService:
                             "RESPONSE_RECEIVED": "submitted",
                         }.get(status, "unresolved")
                         counts[bucket] += 1
+                        if status == "READ_BACK":
+                            result_path = child / "results.json"
+                            if result_path.is_symlink() or not result_path.is_file():
+                                counts["qualification_pending"] += 1
                     else:
                         counts["waiting"] += 1
             except (OSError, ValueError, KeyError, TypeError):

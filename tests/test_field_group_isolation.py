@@ -7,7 +7,10 @@ from tests import test_streaming_field_recovery as fixtures
 from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired, network_recovery_code
+from alpha_research.workflows.regular.errors import (
+    BatchRecoveryRequired, QualificationReadPending, network_recovery_code,
+)
+from alpha_research.workflows.regular.field_pipeline import FieldPipelineFactory
 
 
 class FieldGroupIsolationTests(unittest.TestCase):
@@ -91,6 +94,70 @@ class FieldGroupIsolationTests(unittest.TestCase):
         if status != "READ_BACK":
             self.occupied.add(number)
         return child
+
+    def test_qualification_read_failure_does_not_abort_healthy_dispatch_or_repost_on_resume(self):
+        from threading import Event
+        self.lost.clear()
+        ready, release = Event(), Event()
+        dispatch = self.pipeline.dispatcher
+        original_submit = self.agent.simulation.execute.side_effect
+        def submit(child, *args, **kwargs):
+            if self.number(child) == 2:
+                ready.set()
+                if not release.wait(5):
+                    raise RuntimeError("fixture release timed out")
+            return original_submit(child, *args, **kwargs)
+        self.agent.simulation.execute.side_effect = submit
+
+        def unavailable(child, **kwargs):
+            self.trace.append(f"qualification_pending:{self.number(child)}")
+            raise QualificationReadPending()
+        self.agent.recovery.recover.side_effect = unavailable
+        try:
+            plan = self.plan(17, dispatch=True)
+            self.assertTrue(ready.wait(5))
+            self.assertIn(self.pipeline.producer.repository.child(1), dispatch.ready_readbacks())
+            self.pipeline.recovery.qualify_ready_prefix(plan["groups"])
+            self.assertEqual(self.trace.count("qualification_pending:1"), 1)
+            self.pipeline.recovery.qualify_ready_prefix(plan["groups"])
+            self.assertEqual(self.trace.count("qualification_pending:1"), 1)
+        finally:
+            release.set()
+            dispatch.drain()
+        self.assertEqual([x for x in self.trace if x.startswith("post:")], ["post:1", "post:2", "post:3"])
+        self.assertEqual(self.occupied, set())
+        with self.assertRaises(BatchRecoveryRequired) as caught:
+            self.pipeline.recovery.recover_and_qualify(plan)
+        self.assertEqual(network_recovery_code(caught.exception), "NETWORK_READ_UNAVAILABLE")
+        saved = read_json(self.batch / "results.json")
+        self.assertEqual(saved["pending_groups"], [])
+        self.assertEqual(saved["field_research_status"], "unresolved")
+        self.assertEqual(saved["candidate_status"], "PENDING_FULL_GATE")
+        self.assertEqual([row["group"] for row in saved["pending_qualification_groups"]], [1, 2, 3])
+        self.assertEqual(self.trace.count("qualification_pending:1"), 1)
+        self.agent.batches.finish_field_batch.assert_not_called()
+
+        # Explicit recovery recreates the execution owner, never the POSTs.
+        original_intents = {n: (self.pipeline.producer.repository.child(n) / "simulation_intent.json").read_bytes()
+                            for n in (1, 2, 3)}
+        self.agent.recovery.recover.side_effect = self.qualify
+        self.agent.simulation.execute.side_effect = original_submit
+        self.pipeline = FieldPipelineFactory(
+            gateway=self.agent.gateway, simulation=self.agent.simulation,
+            simulation_cache=self.agent.simulation_cache, batches=self.agent.batches,
+            recovery=self.agent.recovery, case_evidence=self.agent.case_evidence,
+            stop_flag=None, slots=2,
+        ).create(self.batch, self.context)
+        result = self.pipeline.recovery.recover_and_qualify(plan, resume_published=True)
+        self.assertEqual(result["field_research_status"], "complete")
+        self.assertNotIn("pending_qualification_groups", result)
+        self.assertEqual(result["alpha_ids"], ["A1", "A2", "A3"])
+        self.assertEqual([x for x in self.trace if x.startswith("diagnose:")],
+                         ["diagnose:1", "diagnose:2", "diagnose:3"])
+        self.assertEqual([x for x in self.trace if x.startswith("post:")], ["post:1", "post:2", "post:3"])
+        for n, before in original_intents.items():
+            self.assertEqual((self.pipeline.producer.repository.child(n) / "simulation_intent.json").read_bytes(), before)
+        self.agent.batches.finish_field_batch.assert_called_once()
 
     def test_unknown_post_isolates_one_group_and_fills_other_slot(self):
         try:

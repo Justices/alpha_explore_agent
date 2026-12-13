@@ -138,6 +138,31 @@ class QualificationIOTests(unittest.TestCase):
         for collaborator in (cases, decisions, retained, receipts):
             self.assertEqual(collaborator.mock_calls, [])
 
+    def test_only_explicit_read_failure_is_deferrable_before_case_writes(self):
+        from alpha_research.integrations.brain.gateway import GatewayError
+        from alpha_research.workflows.regular.errors import QualificationReadPending, ResearchError
+        gateway, cases, decisions, retained, receipts = (Mock() for _ in range(5))
+        qualification = RegularBatchQualification(
+            gateway=gateway, config={}, case_evidence=cases, decisions=decisions,
+            retained_candidates=retained, receipts=receipts,
+            diagnostic_evidence=DiagnosticEvidenceReader())
+        with patch("alpha_research.workflows.regular.batch_qualification.BatchRepository") as repo:
+            repo.return_value.platform_binding.return_value = CaseBinding("case", "run")
+            args = dict(batch_dir=self.root, prereg={}, alpha_ids=["A1"],
+                        simulation_settings={}, execution_context=None)
+            gateway.call.side_effect = GatewayError("unavailable", code="NETWORK_READ_UNAVAILABLE")
+            with self.assertRaises(QualificationReadPending):
+                qualification.qualify(**args)
+            gateway.call.side_effect = GatewayError("unavailable", code="CONNECTION_UNAVAILABLE")
+            with self.assertRaises(GatewayError):
+                qualification.qualify(**args)
+            gateway.call.side_effect = None
+            gateway.call.return_value = {"id": "wrong"}
+            with self.assertRaisesRegex(ResearchError, "ID mismatch"):
+                qualification.qualify(**args)
+        for collaborator in (cases, decisions, retained, receipts):
+            self.assertEqual(collaborator.mock_calls, [])
+
     def test_real_completion_reuses_verified_yearly_but_still_fetches_fresh_ra(self):
         from alpha_research.application.regular_composition import build_regular_batch_runner
         from alpha_research.config import default_config
