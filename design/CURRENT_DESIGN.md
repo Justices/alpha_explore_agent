@@ -716,3 +716,13 @@ Workbench Task List 复用同一 progress 文件，增加最近观测窗口内�
 | reconnected task pin | 1 | 0 | 0 | 3 | 8.876 | 8.876 | 8.876 |
 
 51 次读取、1 次替身 GET，其余 50 次复用，合计 107 次 journal 读取。精确行内容与调用次数断言通过。GitHub Actions 常规离线 [49070843121](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843121) 与隔离准入 [49070843010](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843010) 均 completed/success，本次未逐 job 核查统计。算子专项 CLOSED_OFFLINE，覆盖跨 Case、共享热缓存、重连、并发、篡改、过期、账号隔离和观测来源；不重复建设缓存。此处不是历史版本时间对照、真实 BRAIN 网络或生产吞吐证明。M1/M5/M6 整体尚未关闭，下一工作集中合法 ready/unknown 槽位观测和 native 性能及最终故障矩阵。无真实模型、Simulation、Alpha 提交或 main 合并。
+
+### M1/M5 槽位观测及原生流程基准（源码已实施，待验收）
+
+基线 4b0766f（算子专项 CLOSED_OFFLINE）。现有 TaskSimulationCapacity.snapshot 的默认返回和 admission 公式不变；显式 simulation_slots(include_diagnostics=True) 才对同一次 ledger.pending 所属任务的 marker 补读本地 progress，按 SUBMITTED、attempt/request/receipt 身份字段匹配、合法 recovery location 区分 task_receipt_recorded/task_unconfirmed。该分类仅是本地回执存在性观测，不是完整证据验签或远端 running 状态；缺失、未匹配、暂不可读均不释放原占用。不额外调用平台，不改变共享 Session、配额、gate、ledger 或恢复行为。
+
+Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample；在已观察到 available=0 后的既有等待返回处写 slot_blocked_interval，ready_head 表示当前待处理组已通过本地 family budget 检查，尚未完成最终 simulation admission，不代表无条件可 POST。QueryService 和 Workbench 投影原有近期日志；对显式阻塞区间用起点样本估算未确认及有回执的 slot-ms，报告已分类区间数及时间覆盖，旧 Runtime 缺诊断、无已知分区时保持 null。未采样间隙、满本地 collector 路径、异常中断及重启不可推算为连续全程积分。此为保守有界观测，不是实际平台物理槽位时间；未改变实际等待或调度决策。
+
+固定 Regular/PPA benchmark 额外合并既有 groups_published 的毫秒 wall-clock 事件与替身服务 POST 起止，计算 synthetic service slot-seconds、published backlog group-seconds、存在已发布需求的 idle-slot-seconds，以及 busy/(busy+idle demand) 的条件利用率。该无故障 fixture 中所有已发布组最终精确提交一次；这是事后成立的合成条件，不等同线上任意已发布组已完成最终准入。时钟倒序、未对应的 POST 或不合法占用使断言失败。新增确定性时间轴与缺失/异常分区、回执不一致、默认 admission 返回不变的 tests/test_capacity_observations.py。
+
+新增 tests/benchmark_native_pipeline.py，复用已存在 FullMockWorkflowTests 的真实 native workflow、ControlTaskService、intent/readback 持久化与离线脚本端口，固定模型调用延迟 20ms、替身 simulation 80ms，分别测 Super 和 Super 来源 Optimization 的成功/丢失响应，统计全程/首替身 simulation、模型及 Gateway 调用、日志、落盘、budget/intent；核对 source 不变、成功 READ_BACK、候选未通过、丢失响应阻断和恢复不重投及意图原字节。沿用 fixture 的资格边界、模型 recorder 和知识替身；不宣称验证真实模型 journal/token、真实平台网络、Regular 来源 Optimization 或实际物理槽位。纳入现有 Linux 离线 CI。以上为新源码和断言，未实测通过；M1/M5 不关闭，实际任务完整合法 ready/unknown 时间积分仍有缺口，native Regular-source 对照和 M6 最终故障矩阵继续收口。无真实模型/BRAIN/Alpha 提交、无 main 合并。
