@@ -90,6 +90,8 @@ class QueryService:
         for key in ("super_runs", "candidate_branches", "optimization_sources"):
             for row in report.get(key, []):
                 row["contract_compatible"] = compatible
+        reader = getattr(self.runtime, "task_occupancy_timing", None)
+        report["retained_occupancy_timing"] = reader(task_id) if callable(reader) else None
         return report
 
     def owner_for(self, target, task_id):
