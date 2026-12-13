@@ -22,6 +22,8 @@ class WorkbenchCommands:
             return self.start(path, request, credentials)
         if path == "/api/field-prestudy":
             return self.start_prestudy(request, credentials)
+        if path == "/api/intelligence/tasks":
+            return self.start_cognition(request, credentials)
         if path in {"/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions"}:
             self.workspace.open(credentials)
             from workbench.application.intelligence import WorkbenchIntelligence
@@ -80,6 +82,39 @@ class WorkbenchCommands:
             operation_id=operation_id,
         )
         return 202, row
+
+    def start_cognition(self, request, credentials):
+        import re
+        from alpha_research.domain.cognition_tasks import CognitionTask, COGNITION_WORKFLOWS
+        common = {"workflow", "region", "delay", "universe", "maximum", "lead", "executor",
+                  "allow_model_call", "operation_id"}
+        target = set(request) - common
+        if (not common <= set(request) or request["workflow"] not in COGNITION_WORKFLOWS
+                or request["allow_model_call"] is not True
+                or type(request["delay"]) is not int or type(request["maximum"]) is not int
+                or not isinstance(request["operation_id"], str)
+                or not re.fullmatch(r"[0-9a-f]{32}", request["operation_id"])):
+            raise ValueError("认知任务需要明确模型授权、范围和任务标识")
+        data = request["workflow"] == "data_cognition"
+        if target not in ({"dataset_id"}, {"category_id"}, {"dataset_id", "expected"}, {"category_id", "expected"}) or (
+                not data and target != {"dataset_id"}):
+            raise ValueError("认知任务目标无效")
+        name = "dataset_id" if "dataset_id" in target else "category_id"
+        if any(not isinstance(request[key], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", request[key])
+               for key in ("region", "universe", name)):
+            raise ValueError("认知范围或目标无效")
+        command = ["cognition-data" if data else "cognition-research",
+                   "--region", request["region"], "--delay", str(request["delay"]), "--universe", request["universe"],
+                   "--dataset" if name == "dataset_id" else "--category", request[name],
+                   "--sample-size", str(request["maximum"]), "--allow-model-call"]
+        if request.get("expected") is not None:
+            from alpha_research.knowledge.intelligence_contracts import digest_value
+            command.extend(["--expected", digest_value(request["expected"])])
+        task = CognitionTask.parse(command)
+        selection = checked_selection({key: request[key] for key in ("lead", "executor")},
+                                      self.workspace.arguments, self.workspace.root)
+        application = self.workspace.open(credentials)
+        return 202, application.start(task.workflow, command, selection, 0, operation_id=request["operation_id"])
 
     def start_prestudy(self, request, credentials):
         import re

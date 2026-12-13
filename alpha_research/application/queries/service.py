@@ -50,6 +50,27 @@ class QueryService:
     def task(self, task_id):
         task_record = self.tasks.load(task_id)
         binding = self.tasks.binding(task_id)
+        from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
+        if task_record["workflow"] in COGNITION_WORKFLOWS:
+            from alpha_research.application.cognition_evidence import evidence_path, verify_frozen
+            from alpha_research.state.sealed import is_sealed_state
+            from alpha_research.state.store import read_json
+            from alpha_research.state.fingerprint import fingerprint_json
+            path = evidence_path(binding.root)
+            result_path = path.with_name("result.json")
+            report = {"task": task_record, "catalog_status": "NOT_FOUND", "result_status": "NOT_FOUND"}
+            if path.exists():
+                partition = verify_frozen(read_json(path), task_record)
+                report.update(catalog_status="FROZEN", catalog_evidence=partition["evidence"])
+            if result_path.is_symlink():
+                raise ValueError("untrusted cognition result")
+            if result_path.exists():
+                result = read_json(result_path)
+                if (not is_sealed_state(result) or result.get("task_id") != task_id
+                        or result.get("command_sha256") != fingerprint_json(task_record["args"])):
+                    raise ValueError("invalid cognition result")
+                report.update(result_status="AVAILABLE", result=result["result"])
+            return report
         report = self.research(
             binding.root,
             config=binding.configuration / "nastu_quant.json",

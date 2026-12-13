@@ -39,7 +39,7 @@ class CognitionEvidence:
         self.tasks, self.catalog = tasks, catalog
         self.runtime_id, self.allocator = runtime_id, allocator
 
-    def freeze(self, *, task_id, launch_id):
+    def _admitted(self, task_id, launch_id):
         row = self.tasks.load(task_id)
         validate_cognition_admission(row["workflow"], row["args"], row["models"], row["slots"])
         if (row["status"] != "running" or row["launch_id"] != launch_id
@@ -47,6 +47,10 @@ class CognitionEvidence:
                 or self.allocator.snapshot()["allocations"].get(task_id) != 0
                 or row["active_args"] != row["args"]):
             raise ValueError("cognition evidence requires current admission")
+        return row
+
+    def freeze(self, *, task_id, launch_id):
+        row = self._admitted(task_id, launch_id)
         task = CognitionTask.parse(row["args"])
         path = evidence_path(self.tasks.workspace(task_id))
         with SingleWriterLock(path.with_suffix(".lock")):
@@ -67,6 +71,7 @@ class CognitionEvidence:
                 verify_frozen(record, row)
                 if any(p.exists() or p.is_symlink() for p in (stop, global_stop)):
                     raise ValueError("cognition task stopped")
+                self._admitted(task_id, launch_id)
                 write_sealed_json(path, record)
             return {"status": "FROZEN", "catalog_sha256": partition["snapshot_sha256"],
                     "record_sha256": record["state_sha256"]}

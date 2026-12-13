@@ -135,8 +135,11 @@ class CognitionCommandApplication:
             provider = self.dependencies.model_client_factory(config["model"])
             invocations = build_model_invocations(provider, root / "state", governance=config["model_governance"])
             batch = evidence_path(root).parent
+            def check_stop():
+                if signals.exists():
+                    raise CognitionStopped()
             decisions = RecordedCognitionDecisions(invocations, research_id="intelligence:" + task_id,
-                                                  batch_dir=batch, allow_model=True)
+                                                  batch_dir=batch, allow_model=True, stopped=check_stop)
             source = FrozenPartition(partition, task, signals.exists)
             publisher = StoppablePublisher(IntelligenceRepository(ProjectLayout.discover().catalog_root(shared)), signals.exists)
             write_progress("正在分析独立认知任务")

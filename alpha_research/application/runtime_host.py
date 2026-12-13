@@ -37,6 +37,7 @@ class ResearchServiceHost:
         self.transport = transport
         self.restore_waiting = restore_waiting
         self.application = None
+        self.catalog = None
         self._context = None
         self._closed = False
 
@@ -62,7 +63,8 @@ class ResearchServiceHost:
             )
             self.application.supervisor.open(restore_waiting=self.restore_waiting)
             account = self.transport.account
-            cognition_evidence = CognitionEvidence(TaskRepository(self.root), PlatformCatalog(account),
+            self.catalog = PlatformCatalog(account)
+            cognition_evidence = CognitionEvidence(TaskRepository(self.root), self.catalog,
                                                    account.runtime_id, account.allocator)
             self.transport.attach_task_control(TaskControlEndpoint(self.application,
                                                                   cognition_evidence=cognition_evidence))

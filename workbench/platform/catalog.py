@@ -8,8 +8,8 @@ from alpha_research.integrations.brain.platform_catalog import (
 class PlatformCatalog:
     """Explicit composition adapter; workflow admission is not a catalog subtype."""
 
-    def __init__(self, service):
-        self.catalog = SharedPlatformCatalog(service)
+    def __init__(self, service, *, catalog=None):
+        self.catalog = catalog if catalog is not None else SharedPlatformCatalog(service)
         self.root = self.catalog.root
 
     def settings(self, refresh=False):

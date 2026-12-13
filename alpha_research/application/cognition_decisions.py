@@ -5,7 +5,7 @@ from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 class RecordedCognitionDecisions:
     TASKS = frozenset({"discover_data_taxonomy", "discover_research_directions"})
 
-    def __init__(self, invocations, *, research_id, batch_dir=None, allow_model=False):
+    def __init__(self, invocations, *, research_id, batch_dir=None, allow_model=False, stopped=None):
         if allow_model is not True:
             raise ValueError("explicit cognition model authorization required")
         if not isinstance(research_id, str) or not research_id.startswith("intelligence:"):
@@ -13,11 +13,14 @@ class RecordedCognitionDecisions:
         if batch_dir is None:
             raise ValueError("independent cognition evidence workspace required")
         self.invocations = invocations
+        self.stopped = stopped
         self.identity = DecisionIdentity.for_research(research_id, batch_dir=batch_dir)
 
     def decide(self, task, context):
         if task not in self.TASKS:
             raise ValueError("unsupported cognition decision")
+        if self.stopped is not None:
+            self.stopped()
         result = self.invocations.invoke(DecisionRequest.create(task, context, identity=self.identity))
         if result.identity.research_id != self.identity.research_id:
             raise ValueError("cognition decision identity mismatch")

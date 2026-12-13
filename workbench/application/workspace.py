@@ -63,7 +63,7 @@ class WorkbenchWorkspace:
             self._host = host
             self.transport = host.transport
             self.application = host.application
-            self.catalog = PlatformCatalog(self.transport.account)
+            self.catalog = PlatformCatalog(self.transport.account, catalog=host.catalog)
             return self.application
 
     def replace_credentials(self, credentials):

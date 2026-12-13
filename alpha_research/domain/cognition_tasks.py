@@ -47,7 +47,9 @@ class CognitionTask:
 
     @classmethod
     def parse(cls, command):
-        if not command or command[0] not in COMMANDS:
+        if (not isinstance(command, (tuple, list)) or not command
+                or any(not isinstance(item, str) or "\x00" in item for item in command)
+                or command[0] not in COMMANDS):
             raise ValueError("invalid cognition command")
         workflow = COMMANDS[command[0]]
         parser = _Parser(add_help=False, allow_abbrev=False)
