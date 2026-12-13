@@ -357,6 +357,12 @@ class StructureComparisonTests(unittest.TestCase):
 
 class DatasetStructureEndToEndTests(unittest.TestCase):
     def test_plan_preregistration_readback_and_comparison_share_the_same_family(self):
+        self._managed_research(max_probes=0)
+
+    def test_nonzero_diagnostics_are_verified_before_generation_and_reused(self):
+        self._managed_research(max_probes=2)
+
+    def _managed_research(self, *, max_probes):
         from tests import test_research_agent as agent_fixtures
         from alpha_research.application.regular_composition import build_regular_batch_runner
         from alpha_research.workflows.regular.batch_context import BatchSpec
@@ -369,6 +375,11 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         from alpha_research.state.store import file_sha256
         from alpha_research.workflows.regular.mechanism_sharing import published_sources
         shared = Path(self.tmp_parent.name).resolve() / "managed"
+        knowledge = shared / "knowledge"
+        layout = patch("alpha_research.state.project_layout.ProjectLayout.catalog_root", return_value=knowledge)
+        layout.start()
+        self.addCleanup(layout.stop)
+        self.config["field_diagnostics"]["max_probes"] = max_probes
         registry = WorkspaceRegistry(shared)
         source_owner = WorkspaceBinding(shared, "a" * 32)
         receiver = WorkspaceBinding(shared, "b" * 32)
@@ -389,11 +400,14 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
                 return {**response, "description": "Synthetic lender signal observations"}
             if command == "get_datasets":
                 return [{**row, "description": "Synthetic lender signal observations"} for row in response]
-            if command == "simulate_batch" and params["label"] == "production":
+            if command == "get_operators" and max_probes:
+                return response + [{"name": "if_else", "scope": ["REGULAR"], "definition": "if_else(condition, x, y)"},
+                                   {"name": "is_nan", "scope": ["REGULAR"], "definition": "is_nan(x)"}]
+            if command == "simulate_batch":
                 runner = response["runner"]
                 output = (source_owner.root / "state/platform/cases" / runner["case_key"]
                           / "sessions" / runner["run_id"] / "batches"
-                          / (params["batch_id"] + "_production.json"))
+                          / (params["batch_id"] + "_" + params["label"] + ".json"))
                 request, admission = output.with_suffix(".request.json"), output.with_suffix(".admission.json")
                 atomic_write_json(request, params)
                 atomic_write_json(admission, {"variants": params["variants"]})
@@ -482,6 +496,27 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         from alpha_research.workflows.regular.structure_research import inspect_structure_plan
         parent = child.parent.parent
         context = BatchRepository(parent).load_context()
+        profile = read_json(parent / "field_diagnostics_profile.json")
+        self.assertEqual(len(profile["measurements"]), max_probes)
+        self.assertEqual(len(profile["profiles"]), len(context.fields))
+        calls = [params for command, params in self.gateway.calls if command == "simulate_batch"]
+        diagnostic_calls = [p for p in calls if p["label"].startswith("probe_")]
+        self.assertEqual(sum(len(p["variants"]) for p in diagnostic_calls), max_probes)
+        if max_probes:
+            self.assertTrue(calls[0]["label"].startswith("probe_"))
+            self.assertTrue(all(p["settings"]["neutralization"] == "NONE" for p in diagnostic_calls))
+            self.assertTrue(all(row["status"] == "PARTIAL" for row in (item["record"] for item in profile["measurements"])))
+            self.assertTrue(all(not a.startswith("P") for a in result["alpha_ids"]))
+            from alpha_research.knowledge.field_probe_cache import FieldProbeRepository
+            from alpha_research.workflows.regular.field_probe_plan import build_plan, validate_plan
+            cache = FieldProbeRepository(knowledge, account, context.dataset_id, context.scope)
+            reused = build_plan(context, cache, {"task_id": receiver.task_id}, remaining=3)
+            validate_plan(context, reused)
+            self.assertEqual(len(reused["reused_observations"]), max_probes)
+            self.assertEqual(reused["probes"], [])
+            # Frozen model inputs must be the same evidence used for the plan.
+            projected = self.model.contexts["plan_dataset_structures"]["field_diagnostics"]
+            self.assertEqual(projected, profile["profiles"])
         following = replace(context, batch_dir=parent.parent / "later-batch")
         history, digest = prepare_history(following)
         self.assertEqual(len(history), 2)
@@ -521,7 +556,7 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         foreign_dir.mkdir(parents=True)
         self.assertEqual(prepare_history(replace(context, batch_dir=foreign_dir,
             research_id="foreign", memory_account_namespace="2" * 64))[0], [])
-        marker = next((source_owner.root / "state/platform/cases").rglob("*.post_started.json"))
+        marker = next((source_owner.root / "state/platform/cases").rglob("*_production.post_started.json"))
         original_marker = read_json(marker)
         atomic_write_json(marker, {**original_marker, "account_namespace": "2" * 64})
         newer = replace(receiving, batch_dir=received_dir.parent / "20261212_120001_12345678")

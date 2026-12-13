@@ -283,6 +283,11 @@ class BatchRecoveryService:
         if not context_path.exists():
             raise ResearchError("probe recovery context is incomplete")
         context = BatchRepository(batch_dir).load_context()
+        from alpha_research.workflows.regular.field_diagnostics import measured_contract
+        if measured_contract(context):
+            from alpha_research.workflows.regular.mechanism_sharing import capture_memory_namespace
+            if capture_memory_namespace(batch_dir, self.simulation.coordinator.gateway) != context.memory_account_namespace:
+                raise ResearchError("diagnostic recovery account identity changed")
         if not plan_path.exists():
             if completed_only:
                 raise ResearchError("completed diagnostic probe plan is unavailable")
@@ -290,7 +295,6 @@ class BatchRecoveryService:
                 raise ResearchError(
                     "diagnostic intents are missing their original plan"
                 )
-            from alpha_research.workflows.regular.field_diagnostics import measured_contract
             if measured_contract(context):
                 return RecoveredDiagnostics(context=context, results_json="[]", probe_plan_json="{}")
             plan = (
@@ -307,13 +311,15 @@ class BatchRecoveryService:
             ).decision
         else:
             plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        from alpha_research.workflows.regular.field_diagnostics import measured_contract
         if measured_contract(context):
             from alpha_research.workflows.regular.field_probe_plan import validate_plan
             locked = BatchRepository(batch_dir).get().probe_plan_sha256
-            if locked is None or hashlib.sha256(plan_path.read_bytes()).hexdigest() != locked:
-                raise ResearchError("diagnostic recovery requires the original locked probe plan")
             validate_plan(context, plan)
+            if locked is None and not list(batch_dir.glob("probe_*_intent.json")):
+                # Recover the plan-write/aggregate-write crash gap before any POST.
+                BatchRepository(batch_dir).record_diagnostics(plan)
+            elif locked is None or hashlib.sha256(plan_path.read_bytes()).hexdigest() != locked:
+                raise ResearchError("diagnostic recovery requires the original locked probe plan")
         probes = plan.get("probes")
         if not isinstance(probes, list):
             raise ResearchError("probe plan is unreadable")

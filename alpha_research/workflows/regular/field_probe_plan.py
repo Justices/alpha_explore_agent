@@ -98,7 +98,8 @@ def _candidate_json(key):
                 operator_catalog=definitions, operator_definitions_sha256=definitions_digest)
             verdict = validate(row["expression"], dataset, catalog, operators,
                                operator_definitions=definitions)
-            supported = verdict["verdict"] == "PASS" and verdict["fields"] == [field["id"]]
+            supported = (verdict["verdict"] == "PASS" and verdict["fields"] == [field["id"]]
+                         and not any(w["code"] == "W_OPERATOR_SIGNATURE_UNVERIFIED" for w in verdict["warnings"]))
             entries.append((index, _runner_probe(row, identity), supported))
     return json.dumps([(probe, supported) for _, probe, supported in
                        sorted(entries, key=lambda entry: entry[0])],
@@ -160,6 +161,8 @@ def validate_plan(context, plan):
             or plan.get("policy") != context.field_diagnostic_policy):
         raise BatchRecoveryRequired("deterministic diagnostic plan identity changed")
     expected = {p["probe_key"]: (p, supported) for p, supported in candidates(context)}
+    platform_ready = ("NONE" in context.scope.get("_supported_neutralizations", [])
+                      and platform_settings(context.scope, probe=True).get("nan_handling") == "OFF")
     seen = set()
     fields = {row["id"]: row for row in context.fields}
     for kind in ("probes", "reused_observations", "skipped_observations"):
@@ -172,7 +175,7 @@ def validate_plan(context, plan):
                 raise BatchRecoveryRequired("diagnostic plan contains unknown or duplicate probe")
             seen.add(key)
             probe, supported = expected[key]
-            if kind == "probes" and (row != probe or not supported):
+            if kind == "probes" and (row != probe or not supported or not platform_ready):
                 raise BatchRecoveryRequired("deterministic probe differs from validated template")
             if kind == "reused_observations" and not valid_observation(row.get("record"), probe["probe_identity"]):
                 raise BatchRecoveryRequired("cached diagnostic evidence changed")
