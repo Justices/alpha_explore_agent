@@ -210,6 +210,17 @@ class QueryService:
         from alpha_research.application.queries.data_profiles import DataProfiles
         return DataProfiles(self.runtime).query(**params)
 
+    def merge_catalog_field_profiles(self, result):
+        if self.runtime is None:
+            return {**result, "knowledge_status": "UNAVAILABLE"}
+        from alpha_research.application.queries.data_profiles import DataProfiles
+        try:
+            return {**DataProfiles(self.runtime).merge_catalog_fields(result),
+                    "knowledge_status": "AVAILABLE"}
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            # Optional local knowledge cannot suppress verified platform rows.
+            return {**result, "knowledge_status": "UNAVAILABLE"}
+
     def evaluation_history(self, **params):
         return evaluation_history(self.root, self.tasks, **params)
 
