@@ -43,6 +43,52 @@ def latest_pipeline_stages(events):
     return stages
 
 
+def sampled_slot_metrics(phases):
+    """Point observations and left-endpoint estimates over explicit blocked waits.
+
+    Not a continuous integral: omit missing diagnostics, unobserved periods
+    and collector-full waits. The head has passed the local group budget
+    check, not all final simulation admission checks.
+    """
+    samples = phases.get("slot_capacity_sample", [])
+    waits = phases.get("slot_blocked_interval", [])
+
+    def valid_count(value):
+        return type(value) is int and 0 <= value <= 8
+
+    def valid_partition(row):
+        return (all(valid_count(row.get(key)) for key in (
+                    "task_pending", "task_receipt_recorded", "task_unconfirmed"))
+                and row["task_pending"] == row["task_receipt_recorded"] + row["task_unconfirmed"])
+
+    def valid_wait(row):
+        value = row.get("wait_ms")
+        return (row.get("available") == 0 and type(value) in (int, float)
+                and math.isfinite(value) and 0 <= value < 10**18)
+
+    known = [row for row in waits if valid_wait(row) and valid_partition(row)]
+    blocked = [row for row in waits if valid_wait(row)]
+    heads = [row for row in samples if row.get("ready_head") == 1
+             and valid_count(row.get("available"))]
+    return {
+        "scope": "observed_blocked_waits_only",
+        "samples": len(samples),
+        "samples_with_partition": sum(valid_partition(row) for row in samples),
+        "ready_head_available_samples": sum(row["available"] > 0 for row in heads),
+        "ready_head_blocked_samples": sum(row["available"] == 0 for row in heads),
+        "blocked_intervals": len(blocked),
+        "classified_intervals": len(known),
+        "blocked_wait_ms": round(sum(row["wait_ms"] for row in blocked), 3),
+        "ready_head_blocked_wait_ms": round(sum(row["wait_ms"] for row in blocked
+                                               if row.get("ready_head") == 1), 3),
+        "classified_wait_ms": round(sum(row["wait_ms"] for row in known), 3),
+        "estimated_unconfirmed_slot_ms": round(sum(row["wait_ms"] * row["task_unconfirmed"]
+                                                   for row in known), 3) if known else None,
+        "estimated_receipt_recorded_slot_ms": round(sum(row["wait_ms"] * row["task_receipt_recorded"]
+                                                       for row in known), 3) if known else None,
+    }
+
+
 def observed_pipeline_metrics(events):
     """Recent launch-log sample, never lifetime counters or admission evidence.
 
@@ -95,4 +141,5 @@ def observed_pipeline_metrics(events):
                       "usage_known": len(usage_known), "usage_unknown": len(models) - len(usage_known),
                       "token_in": sum(m["token_in"] for m in usage_known) if usage_known else None,
                       "token_out": sum(m["token_out"] for m in usage_known) if usage_known else None},
-            "cache": cache, "durations": durations}
+            "cache": cache, "durations": durations,
+            "capacity": sampled_slot_metrics(phases)}
