@@ -555,3 +555,67 @@ python -m tests.benchmark_native_pipeline
 ```
 
 现有 agent-runtime-offline.yml 已按上述方式运行（benchmarks 仅 Linux；macOS 另有 prepared-domain CLI），不添加重复 CI。历史源码 0603ceb 的 Ubuntu job 150943784001 实际日志 1731 tests/92.582s/OK(skipped=1)，同 run 49070843121 的 Windows、macOS 两版本与 AGY job 均成功；这仅证明历史源码。58af526 与 31b626e 的 push CI 已被后续 push 取消，不作为成功证据。当前本批提交未完成 CI，不关闭 M6。M1/M5 源码建设已覆盖上述本地指标，但最终退出条件及外部真实可合法占用时间积分仍不可凭离线结果认定。后续仅处理本 HEAD 回归失败或明确缺失的验收契约，不因性能数字未经真实验证而扩展新模块。无真实外部调用或 main 合并。
+
+## M6 原优化最终离线验收与收口（2026-12-13）
+
+范围：仅 CURRENT_DESIGN §10，生产源码 `89ad069135987a6e3dbf3a65ba1267fb6f2a2057`，验收提交 `3a90a9d881d09e7cf2ba98a5022aa2835d439104`，独立分支 `validation/section10-89ad069`。该提交相对生产基线只增加/扩展 tests/test_semantic_cache_benchmark.py、tests/test_section10_semantic_recovery.py 及两个 workflow 的隔离分支触发条件。同步至原功能分支时只移植两份通过的测试及本记录/第10节结论，不移植临时 CI 配置，不覆盖 §11。以下证据归属固定验收提交，后续共同分支必须独立通过回归。
+
+### 全量与跨平台
+
+| CI Job | 全量测试数 | 通过 | 跳过 | 耗时 s | 结论 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [Ubuntu](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312354) | 1778 | 1777 | 1 | 110.510 | success |
+| [Windows](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312713) | 1778 | 1775 | 3 | 485.810 | success |
+| [macOS 3.11](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312732) | 1778 | 1777 | 1 | 141.109 | success |
+| [macOS 3.13](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312756) | 1778 | 1777 | 1 | 133.134 | success |
+| [AGY SDK](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312704) | 专项 | — | — | — | success |
+| [独立 Ubuntu](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708/job/151127312795) | 1778 | 1777 | 1 | 74.855 | success |
+| [独立 Windows](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708/job/151127312823) | 1778 | 1775 | 3 | 641.451 | success |
+| [独立 macOS](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708/job/151127312548) | 1778 | 1777 | 1 | 134.890 | success |
+
+两套共8/8 jobs success，七套完整回归均0 failure/error。Linux/macOS 跳过 Windows extended-length paths；Windows 跳过 POSIX owner/mode、pinned destination dir_fd、descriptor pinning 三项。AGY SDK 仅记录专项 Job 成功，不虚构数量。执行原 CI 的 compileall、unittest discover -s tests -v、Linux 四项 benchmark、macOS prepared-domain CLI 和独立准入契约；各平台重复用例不相加。原矩阵所列模块在同一固定源码全量中执行；具体架构契约与剩余风险见 CURRENT_DESIGN §10.11。
+
+### 100字段语义复用与本地成本
+
+固定 Dataset 语义的旧精确包/新独立字段策略，100字段重排并修改2项源定义；每轮核对完整覆盖、顺序、load_semantics 持久化读回及最终画像一致性。七套回归新增测试均通过，确定性调用数、字节数一致。
+
+| 指标 | 精确包 | 独立字段 |
+| --- | ---: | ---: |
+| 冷启动模型调用 | 14 | 14 |
+| 冷启动逻辑请求字节 | 25738 | 30821 |
+| 局部变化模型调用 | 14 | 2 |
+| 局部变化字段模型调用 | 13 | 1 |
+| 局部变化重新分析字段 | 100 | 2 |
+| 局部变化逻辑请求字节 | 25758 | 9541 |
+| 相同输入再次调用 | 0 | 0 |
+
+局部变化的调用数 -85.7%、字段数 -98%、逻辑请求字节 -63.0%；该固定替身不代表真实模型语义独立性、Token 费用或信号质量。Ubuntu 本地冷启动 64.895→213.048ms，局部变化117.438→140.797ms，相同输入8.342→129.296ms；Windows 同口径810.432→3919.593、772.982→462.155、31.902→82.849ms。新策略存在额外缓存验证、来源记录和持久化成本，运行耗时不是稳定跨平台性能承诺。
+
+### Linux 固定合成性能
+
+Ubuntu 完整 Job 的 benchmark_qualification_rpc：150ms替身读等待，serial/lane 各3 Alpha details reads；collect P50 150.804→0.264ms、max 150.920→25.846ms；资格 P50 150.688→152.739ms。样本仅3轮，不推断真实 HTTP 并行或服务延迟。
+
+benchmark_operator_catalog：3个替身算子、51次目录读取，首次1次 fake GET、其余50次0新增 GET；五阶段 P50 分别5.844/0.699/2.045/3.661/2.136ms，跨 Case 最大129.795ms。归档与 journal 调用不等同网络次数。
+
+benchmark_research_pipeline：24字段、2预留槽位、20ms模型/80ms模拟替身、当前串行兼容对照 deferred（非历史版本实测）。
+
+| 指标 | Regular serial → deferred | PPA serial → deferred |
+| --- | --- | --- |
+| 总耗时 ms | 3403.997 → 3897.072 | 4400.400 → 2621.434 |
+| 首 ready → POST ms | 753.455 → 24.574 | 761.531 → 26.243 |
+| 首 POST ms | 1826.977 → 523.190 | 2673.864 → 519.331 |
+| 合成需求条件槽位利用率 | 13.2588% → 56.7782% | 12.3905% → 73.4889% |
+| 最大同时占用 | 1 → 1 | 1 → 2 |
+| 读回到资格 P50 ms | 81.852 → 296.297 | 91.190 → 278.185 |
+| 读回到归因 P50 ms | 133.669 → 498.128 | 143.346 → 332.799 |
+| 完成组/表达式 | 6/24 → 6/24 | 6/24 → 6/24 |
+
+首发和需求条件指标改善、等量表达式与 gate/归因断言通过；Regular 本次总耗时反而增加，两个 profile 的资格与归因积压均增加。不设未经真实测量的绝对时延目标。
+
+benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimization Regular source 正常分别241.838/270.296/261.476ms，均 COMPLETED/READ_BACK、used=1/reserved=0；丢失响应分别175.909/185.961/181.564ms，均 BLOCKED/OUTCOME_UNKNOWN、used=0/reserved=1，恢复无重复提交、原意图不变，Regular source 走 simulate_batch，其余走 simulate_super。所有平台端口及模型为离线替身。
+
+### 恢复、架构与关闭范围
+
+新增 test_section10_semantic_recovery 使用实际 Reasoner、KnowledgePackRepository、ModelInvocationService、journal 和本地原子写入；在初始、Dataset、冻结 plan、首/末模型包及命中缓存前缀六类检查点写入前/后注入异常，共12个子场景。两项测试方法在七套完整回归全部通过；验证 Provider 调用计数、已存在模型记录字节、冻结 plan、完整画像、缓存删除及完成后零额外调用。不是12个独立 unittest 方法，也不是每个 OS 持久化系统调用的进程硬退出穷举。原有 model transaction、budget、group、simulation unknown POST、pairwise 与容量恢复用例继续覆盖各自契约。原 §10.7 验收矩阵结合前述已执行测试与基准收口，不将代表用例称为所有可能故障穷举。
+
+最终状态：§10 M1–M6 CLOSED_OFFLINE，已知离线成本和残余风险留档。实际物理槽位全程积分、真实 HTTP 与模型 Token/KV、真实信号质量、人工浏览器交互及超出夹具的故障穷举尚未验证；真实运行须单独授权，既有 unknown POST 不因验收而清除或重投。未执行真实模型、Simulation、Alpha 提交或平台写操作，不合并 main，不对 §11 新架构作验收结论。

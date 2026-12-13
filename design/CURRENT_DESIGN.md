@@ -851,6 +851,26 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 
 补充知识与路由隔离：本轮尚未验收的 independent_field_semantics_v1 草稿契约由 v2 取代，正式基线 stable_definitions_v1 与既有恢复路径不变，不迁移中间草稿。受管 ResearchReasoner 在首个语义请求前捕获 Dataset 与字段任务的实际 route fingerprint 及 L1/L2/L3 知识包，字段包按目标字段投影各自笔记与缺口，保留共同规则；使用原 packs.retain/DecisionRequest/ModelInvocationService 取证调用，不重新检索知识或绕过模型预算与 journal。全画像缓存绑定整个冻结环境，Dataset 请求绑定自身知识与路由，独立字段缓存绑定本字段笔记及规则、路由、已有语义依赖。规则、模型路由或相关笔记改变导致相应失效，恢复不重新捕获知识，待执行调用的路由不一致则拒绝调用。直接离线 recorder 使用明确的无注入环境，与受管模型环境隔离。此项为源依赖正确性整改，尚待完整离线 CI；16KiB 软目标纳入冻结知识包的逻辑请求字节，不代表 provider 最终 Token。
 
+
+### 10.11. 原优化范围最终离线收口（2026-12-13）
+
+**状态：§10 M1–M6 CLOSED_OFFLINE（限定固定源码及已执行离线验收范围）。** 原优化生产基线 `89ad069135987a6e3dbf3a65ba1267fb6f2a2057`；隔离验收分支 `validation/section10-89ad069` 的固定提交 `3a90a9d881d09e7cf2ba98a5022aa2835d439104` 仅增加两份测试及两份分支 CI 触发配置，生产代码未变。此结论覆盖此前 §10 历史施工记录中的待验收状态，不关闭或变更 §11 的任何任务。共同功能分支后续新增认知领域代码需另行验收；不能把固定源码通过等同于之后任意 HEAD 通过。
+
+| 工作包 | 本轮离线关闭依据 |
+| --- | --- |
+| M1 | 算子目录冷/热/跨 Case/重连基准、HTTP/锁等待计量、容量与未知占用本地积分、进度与工作台投影 |
+| M2 | 首合法 family 提前发布、完整 family 动态组、预算、背压、已就绪组补货、原 Intent 防重投及恢复 |
+| M3 | 独立资格读取 lane、RA 前置及 PC/SC、Pairwise 有序提交、归因失败隔离和冻结反馈；保持先前 CLOSED_OFFLINE 结论 |
+| M4 | 字段诊断、Dataset/精确包/独立字段语义缓存、动态分包、冻结知识/模型路由、Codex 混合会话；100字段覆盖及12个新增语义落盘故障场景 |
+| M5 | Regular/PPA 固定流水线对照、Super 及两类来源 Optimization 六场景、共享 Runtime、CLI/Workbench 和独立准入 |
+| M6 | 固定提交 8/8 CI 成功、Linux 四项 benchmark、100字段对照、语义写边界及已有恢复矩阵；实际证据见 design/OFFLINE_VALIDATION.md 的最终收口记录 |
+
+常规 CI [49128973714](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714) 5/5、隔离准入 CI [49128973708](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708) 3/3。七个全量 suite 均为 1778 项、0 failure/error，Linux/macOS 各跳过1项 Windows 专用路径测试，Windows 各跳过3项 POSIX 专用测试；不重复累加不同平台的相同用例。100字段固定替身池重排及两项定义变化，旧/新策略模型请求 14→2、重新分析字段 100→2、逻辑请求 UTF-8 字节 25758→9541，最终画像一致；全冷请求仍为14，相同输入再用均为0。该证据不等于真实 Token 或预测质量，冷缓存字节和本地校验成本有增加。
+
+架构复核限于原优化边界：producer/queue/consumer 职责分离，Runtime 仍唯一持有 HTTP Session；资格读取不取得 Simulation 所有权；Reasoner 通过原 ModelInvocationService、原 journal 和知识包仓储取证，独立语义分包绑定原账户/字段/诊断/Dataset/知识/route；已冻结请求与共享缓存分离。实际 compileall、test_field_pipeline_architecture、test_brain_runtime_architecture、test_knowledge_architecture、test_optimization_architecture、test_cli_architecture、test_model_transaction_boundary、test_semantic_prompt_replay 及 test_section10_semantic_recovery 在固定源码 CI 通过。上述覆盖职责、依赖、替换与故障隔离的具体契约，不声称整个仓库所有六项架构原则已穷举证明。现有语义实现仍有内部跨模块 helper 调用及共享存储实现依赖，是否进一步抽取端口属于 §11 新演进，不在本轮优化收口中重复重构。
+
+保留未验证边界：实际 BRAIN 合法 ready/unknown 槽位全程物理积分、真实 HTTP/限流与 Token/服务商缓存命中、真实 Alpha 信号/OOS 质量、人工浏览器交互及所有持久化边界的穷举进程硬退出（本轮新增的是12个语义写前/写后异常注入，并结合原有恢复用例）。合成需求利用率不是平台物理利用率；单次基准时序有波动，Regular deferred 本次总耗时上升，资格/归因延迟亦有增长，不承诺全面加速。以上保留为真实验证或超出既定离线夹具的残余风险，未以缺少外部授权为由扩大架构或放宽硬门禁。无真实模型、Simulation、Alpha 提交、在途状态迁移或 main 合并。当前 §10 优化施工结束；§11 新增范围继续独立施工与验收。
+
 ## 11. 平台约束下的数据认知、研究认知与研究执行（2026-12-13）
 
 **状态：目标架构与施工计划，待实施及验收。** 依据用户本轮确认的多层画像、分类驱动研究、两个认知域独立运行和平台共同强约束原则。本节是唯一现行设计的新增目标章节，不是已实现能力说明。沿用 §10 的 M1–M6，不新建 P/M 阶段，不重建已经验收的算子目录复用、原生流程基准或共享回测 Runtime。与 §10.4.4 中「仅查询已存在缓存」「组合范围选择」「字段预研按 offset/count」「固定六维作为画像边界」及早期强制完整认知的描述冲突时，以本节的新任务目标契约为准；历史记录、在途任务、既有冻结计划、已核验回执不追溯修改。具体施工前核对最新 HEAD、实际模块和开放的 M 工作项。未获授权不得执行真实模型、Simulation、Alpha 提交或额外平台写入。本节不修改 RESEARCH_SCOPE.md 的研究范围与资格门禁。
