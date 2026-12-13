@@ -26,7 +26,14 @@ def _field_summaries(fields):
             for row in fields if isinstance(row, dict)]
 
 
-def _admissible_field_rows(rows, dataset_id):
+OPTIONAL_METADATA_POLICY = "optional_enrichment_v1"
+
+
+def optional_field_metadata(context):
+    return getattr(context, "field_metadata_policy", None) == OPTIONAL_METADATA_POLICY
+
+
+def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False):
     eligible = {}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
@@ -34,8 +41,8 @@ def _admissible_field_rows(rows, dataset_id):
         ds = row.get("dataset") or {}
         ds_id = ds.get("id") if isinstance(ds, dict) else ds
         if (ds_id != dataset_id or row.get("type") not in {"MATRIX", "VECTOR"}
-                or not isinstance(row.get("description"), str)
-                or not row["description"].strip()):
+                or (not allow_missing_metadata and (not isinstance(row.get("description"), str)
+                    or not row["description"].strip()))):
             continue
         eligible[row["id"]] = row
     if not eligible:
@@ -43,23 +50,26 @@ def _admissible_field_rows(rows, dataset_id):
     return eligible
 
 
-def _catalog(rows, dataset_id):
+def _catalog(rows, dataset_id, *, allow_missing_metadata=False):
     return {field_id: {"type": row["type"], "dataset": dataset_id}
-            for field_id, row in _admissible_field_rows(rows, dataset_id).items()}
+            for field_id, row in _admissible_field_rows(rows, dataset_id,
+                allow_missing_metadata=allow_missing_metadata).items()}
 
 
-def _passes_field_prefilter(row):
+def _passes_field_prefilter(row, *, allow_missing_metadata=False):
     coverage, date_coverage = row.get("coverage"), row.get("dateCoverage")
     alpha_count = row.get("alphaCount")
-    return (type(coverage) in (int, float) and 0.5 <= coverage <= 1
-            and type(date_coverage) in (int, float) and 0.5 <= date_coverage <= 1
-            and type(alpha_count) is int and 0 <= alpha_count <= 800)
+    def coverage_ok(value):
+        return (allow_missing_metadata and value is None) or (type(value) in (int, float) and 0.5 <= value <= 1)
+    return (coverage_ok(coverage) and coverage_ok(date_coverage)
+            and ((allow_missing_metadata and alpha_count is None)
+                 or (type(alpha_count) is int and 0 <= alpha_count <= 800)))
 
 
-def _campaign_field_pool(path, fields, dataset_id, scope):
-    admissible = _admissible_field_rows(fields, dataset_id)
+def _campaign_field_pool(path, fields, dataset_id, scope, *, allow_missing_metadata=False):
+    admissible = _admissible_field_rows(fields, dataset_id, allow_missing_metadata=allow_missing_metadata)
     eligible = {field_id: row for field_id, row in admissible.items()
-                if _passes_field_prefilter(row)}
+                if _passes_field_prefilter(row, allow_missing_metadata=allow_missing_metadata)}
     identity = {"dataset_id": dataset_id, "scope": {key: scope[key] for key in SCOPE_KEYS}}
     saved = None
     if path.exists():

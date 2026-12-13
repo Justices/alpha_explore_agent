@@ -138,6 +138,7 @@ class BatchContext:
     budget_json: str = "null"
     research_contract_version: int | None = None
     memory_account_namespace: str | None = None
+    field_metadata_policy: str | None = None
     field_diagnostics_contract: str | None = None
     field_diagnostic_policy_json: str = "null"
 
@@ -180,6 +181,8 @@ class BatchContext:
                 or len(self.memory_account_namespace) != 64
                 or any(c not in "0123456789abcdef" for c in self.memory_account_namespace)):
             raise ResearchError("invalid memory account namespace")
+        if self.field_metadata_policy not in (None, "optional_enrichment_v1"):
+            raise ResearchError("unknown field metadata policy")
         if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1", "field_diagnostics_v2"):
             raise ResearchError("unknown field diagnostics contract")
         if self.field_diagnostics_contract is not None and self.memory_account_namespace is None:
@@ -270,6 +273,7 @@ class BatchContext:
             policy_sha256=record.get("policy_sha256"),
             budget_json=_json(record.get("budget_snapshot")),
             memory_account_namespace=record.get("memory_account_namespace"),
+            field_metadata_policy=record.get("field_metadata_policy"),
             field_diagnostics_contract=record.get("field_diagnostics_contract"),
             field_diagnostic_policy_json=_json(record.get("field_diagnostic_policy")),
         )
@@ -302,6 +306,7 @@ class BatchContext:
             "research_contract_version",
             "memory_account_namespace",
             "field_diagnostics_contract",
+            "field_metadata_policy",
         ):
             if getattr(self, name) is not None:
                 record[name] = getattr(self, name)

@@ -44,17 +44,17 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def require_source_descriptions(dataset_description, fields):
-    """Fail closed on absent source descriptions rather than invent semantics."""
-    if not _text(dataset_description):
+def require_source_descriptions(dataset_description, fields, *, allow_missing=False):
+    """Require field identities; new enrichment policy permits unknown descriptions."""
+    if not allow_missing and not _text(dataset_description):
         raise ResearchError("Dataset description is missing; economic hypotheses are unresolved")
     if (not isinstance(fields, list) or not fields
             or any(not isinstance(row, dict) or not _text(row.get("id"))
-                   or not _text(row.get("description")) for row in fields)):
+                   or (not allow_missing and not _text(row.get("description"))) for row in fields)):
         raise ResearchError("captured field description evidence is incomplete")
     if len({row["id"] for row in fields}) != len(fields):
         raise ResearchError("captured field description identities are not unique")
-    return {row["id"]: row["description"] for row in fields}
+    return {row["id"]: row.get("description") for row in fields}
 
 
 def _check_semantic_row(row, description):
@@ -62,16 +62,18 @@ def _check_semantic_row(row, description):
         raise ResearchError("semantic evidence row is missing")
     excerpt = row.get("description_excerpt")
     uncertainties = row.get("uncertainties")
-    if (not _text(excerpt) or excerpt not in description
+    source_present = _text(description)
+    if ((source_present and (not _text(excerpt) or excerpt not in description))
+            or (not source_present and (excerpt is not None or not uncertainties))
             or not _text(row.get("interpretation"))
             or not isinstance(uncertainties, list)
             or any(not _text(value) for value in uncertainties)):
         raise ResearchError("semantic interpretation lacks a verbatim source excerpt or uncertainty declaration")
 
 
-def validate_semantic_profile(plan, dataset_description, fields, *, full_pool=False):
+def validate_semantic_profile(plan, dataset_description, fields, *, full_pool=False, allow_missing=False):
     """Validate every selected hypothesis against the exact captured source text."""
-    descriptions = require_source_descriptions(dataset_description, fields)
+    descriptions = require_source_descriptions(dataset_description, fields, allow_missing=allow_missing)
     profile = plan.get("semantic_profile")
     if not isinstance(profile, dict) or not isinstance(profile.get("fields"), list):
         raise ResearchError("Dataset semantic profile is required")

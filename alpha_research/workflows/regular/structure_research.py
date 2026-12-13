@@ -10,7 +10,7 @@ from alpha_research.expressions.validator import validate
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.workflows.regular.field_catalog import _field_summaries
+from alpha_research.workflows.regular.field_catalog import _field_summaries, optional_field_metadata
 from alpha_research.workflows.regular.signal_research import prepare_signal_variants, validate_signal_progress
 from alpha_research.workflows.regular.field_diagnostics import (
     prepare_field_diagnostics, load_field_diagnostics, project_field_diagnostics,
@@ -94,7 +94,7 @@ def load_plan(context, reference, *, current_only=False):
             if plan.get("semantic_profile") != profile:
                 raise ResearchError("frozen plan differs from prior semantic analysis")
             validate_semantic_profile(plan, context.dataset_selection.get("description"),
-                                      context.fields, full_pool=True)
+                                      context.fields, full_pool=True, allow_missing=optional_field_metadata(context))
             if record["schema_version"] in (4, 5, 6):
                 graph_sha = record.get("relationship_graph_sha256")
                 if not isinstance(graph_sha, str) or len(graph_sha) != 64:
@@ -162,6 +162,7 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
            if context.research_type == "PPA" else {}),
         "signal_research_version": 3,
         "semantic_contract": PROFILE_CONTRACT,
+        **({"field_metadata_policy": context.field_metadata_policy} if optional_field_metadata(context) else {}),
         "semantic_profile": compact_profile(profile),
         "relationship_graph": graph, "mechanism_history": history,
         "mechanism_memory_contract": MEMORY_CONTRACT,
@@ -171,7 +172,9 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
             "and graph_edge_ids: a connected subgraph of cited edge IDs for every multi-field mechanism, "
             "or [] for a standalone single-field hypothesis. Do not cite incompatible relationships. "
             "Unknown attributes remain unknown. State unresolved mechanisms and coverage limits; "
-            "never equate metadata with a directional signal."
+            "never equate metadata with a directional signal. Missing supplementary data alone "
+            "must not prevent an otherwise executable hypothesis; use explicit conditional assumptions "
+            "and falsification. A missing source excerpt is not evidence of no signal."
         ),
     }, identity=identity)
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
@@ -183,7 +186,8 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     plan = {**plan, "semantic_profile": profile, "relationship_graph": graph,
             "signal_review_contract": REVIEW_CONTRACT,
             "mechanism_memory_contract": MEMORY_CONTRACT}
-    validate_semantic_profile(plan, description, context.fields, full_pool=True)
+    validate_semantic_profile(plan, description, context.fields, full_pool=True,
+                              allow_missing=optional_field_metadata(context))
     validate_hypothesis_graph(plan, graph)
     source_sha = fingerprint_json(semantic_inputs(context))
     for row in plan["relationships"]:

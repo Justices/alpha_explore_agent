@@ -64,7 +64,8 @@ def validate_graph(proposed, profile, *, assigned_ids=False):
                 or any(quotes[field] != fields[field]["description_excerpt"] for field in quotes)
                 or not isinstance(uncertainties, list) or any(not _text(v) for v in uncertainties)):
             raise ResearchError("relationship edge lacks exact semantic source evidence")
-        if ("unknown" in (row["unit_alignment"], row["time_alignment"]) and not uncertainties):
+        if (("unknown" in (row["unit_alignment"], row["time_alignment"])
+                or any(value is None for value in quotes.values())) and not uncertainties):
             raise ResearchError("unknown relationship alignment needs an unresolved question")
         key = (tuple(sorted((left, right))), kind)
         edge_id = _edge_id(left, right, kind)

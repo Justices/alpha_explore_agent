@@ -21,6 +21,8 @@ from alpha_research.workflows.regular.field_catalog import (
     _rows,
     _field_summaries,
     _campaign_field_pool,
+    _admissible_field_rows,
+    OPTIONAL_METADATA_POLICY,
 )
 from alpha_research.domain.events import emit_execution_event
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
@@ -268,9 +270,13 @@ class BatchPreparationService:
             )
             if field_pool_path is not None:
                 fields = _campaign_field_pool(
-                    field_pool_path, fields, dataset_id, scope
+                    field_pool_path, fields, dataset_id, scope,
+                    allow_missing_metadata=field_research,
                 )
             else:
+                if field_research:
+                    fields = list(_admissible_field_rows(fields, dataset_id,
+                        allow_missing_metadata=True).values())
                 write_progress(f"本批研究字段目录共 {len(fields)} 条")
             # Bind this case to the task's shared operator snapshot. The
             # runtime resolves and pins the version; no per-Dataset fetch.
@@ -319,6 +325,8 @@ class BatchPreparationService:
                 "operator_catalog": operator_catalog,
                 "started_at": datetime.now().astimezone().isoformat(),
             }
+            if field_research:
+                captured_inputs["field_metadata_policy"] = OPTIONAL_METADATA_POLICY
             if field_research and not (execution_context and execution_context.controlled):
                 from alpha_research.workflows.regular.mechanism_sharing import capture_memory_namespace
                 namespace = capture_memory_namespace(batch_dir, self.gateway)

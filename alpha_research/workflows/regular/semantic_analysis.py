@@ -9,7 +9,7 @@ from alpha_research.workflows.regular.errors import (
 )
 from alpha_research.observability import get_logger
 from alpha_research.progress import write_pipeline_progress
-from alpha_research.workflows.regular.field_catalog import _field_summaries
+from alpha_research.workflows.regular.field_catalog import _field_summaries, optional_field_metadata
 from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_ROLES, require_source_descriptions, _check_semantic_row, _text,
@@ -39,14 +39,15 @@ USES = ("signal", "auxiliary", "metadata", "unknown")
 def semantic_definition_inputs(context):
     """Stable source facts for historical mechanism identity, independent of probes."""
     description = context.dataset_selection.get("description")
-    require_source_descriptions(description, context.fields)
+    require_source_descriptions(description, context.fields, allow_missing=optional_field_metadata(context))
     return {"contract": PROFILE_CONTRACT, "dataset_id": context.dataset_id,
             "scope": context.scope, "dataset_description": description,
             "fields": _field_summaries(context.fields)}
 
 
 def semantic_inputs(context):
-    return {**semantic_definition_inputs(context), **project_field_diagnostics(context)}
+    return {**semantic_definition_inputs(context), **project_field_diagnostics(context),
+            **({"field_metadata_policy": context.field_metadata_policy} if optional_field_metadata(context) else {})}
 
 
 def _diagnostic_projection(inputs, ids=None):
@@ -75,7 +76,7 @@ def _attributes(row, keys, source):
             raise ResearchError(f"semantic attribute {key} lacks source evidence")
         if set(value) == {"value", "source_excerpt"}:
             excerpt = value["source_excerpt"]
-            if not _text(value["value"]) or not _text(excerpt) or excerpt not in source["description"]:
+            if not _text(value["value"]) or not _text(excerpt) or not _text(source.get("description")) or excerpt not in source["description"]:
                 raise ResearchError(f"semantic attribute {key} excerpt is not in the source")
         elif set(value) == {"value", "source_key"}:
             source_key = METADATA_KEYS.get(key)
@@ -96,7 +97,7 @@ def _fields(rows, sources):
         raise ResearchError("semantic analysis must cover the exact field packet")
     for index, (row, source) in enumerate(zip(rows, sources), start=1):
         try:
-            _check_semantic_row(row, source["description"])
+            _check_semantic_row(row, source.get("description"))
             if row.get("field_id") != source["id"]:
                 raise ResearchError("semantic field identity is invalid")
             if row.get("semantic_role") not in tuple(SEMANTIC_ROLES):
@@ -178,7 +179,7 @@ def validate_record(record, inputs, *, complete=False):
                 offset = next(i for i, item in enumerate(inputs["fields"]) if item["id"] == ids[0])
                 stable_inputs = stable_semantic_inputs(inputs)
                 request = {
-                    **{key: stable_inputs[key] for key in ("dataset_id", "scope", "dataset_description")},
+                    **{key: stable_inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in stable_inputs},
                     "dataset_semantics": dataset,
                     "fields": stable_inputs["fields"][offset:offset + PACKET_SIZE],
                     "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
@@ -371,7 +372,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     # Preserve exact model fingerprints for already open legacy checkpoints.
     request_inputs = (stable_semantic_inputs(inputs)
                       if record.get("request_policy") == STABLE_REQUEST_POLICY else inputs)
-    base = {key: request_inputs[key] for key in ("dataset_id", "scope", "dataset_description")}
+    base = {key: request_inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in request_inputs}
     if record["profile"]["dataset"] is None:
         def validate_dataset(answer):
             row = answer.get("dataset") if isinstance(answer, dict) else None

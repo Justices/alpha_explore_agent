@@ -224,7 +224,8 @@ class RegularBatchRunner:
         prior_research = context.prior_research
         identity = identity.for_batch(batch_dir)
         self._active_batch_path = Path(batch_dir)
-        catalog = _catalog(fields, dataset_id)
+        from alpha_research.workflows.regular.field_catalog import optional_field_metadata
+        catalog = _catalog(fields, dataset_id, allow_missing_metadata=optional_field_metadata(context))
         probe_results = (
             [] if recovered_probe_results is None else recovered_probe_results
         )

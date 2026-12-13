@@ -12,7 +12,7 @@ import time
 from alpha_research.progress import write_pipeline_progress
 
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog
+from alpha_research.workflows.regular.field_catalog import _field_summaries, _catalog, optional_field_metadata
 from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
 from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
 from alpha_research.workflows.regular.mechanism_memory import prepare_history
@@ -279,7 +279,8 @@ class FieldPlanService:
                     or {row["field_id"] for row in evidence} != set(targets[:cursor])):
                 raise BatchRecoveryRequired("saved field generation cursor has incomplete field evidence")
             # Resolve all arguments before acquiring dispatch ownership.
-            catalog = _catalog(context.fields, context.dataset_id)
+            catalog = _catalog(context.fields, context.dataset_id,
+                               allow_missing_metadata=optional_field_metadata(context))
             operators, operator_catalog = set(context.operators), context.operator_catalog
             prior_case = self.pipelines.case_evidence.read_case(context.objective, context.scope)
             try:
