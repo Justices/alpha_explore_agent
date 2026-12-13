@@ -59,11 +59,11 @@ class FieldPartitionReader:
                 _, archived = repository.archive(path)
                 if archived != digest:
                     raise PlatformError("field evidence archive mismatch")
-            result["evidence"] = {"kind": "field_catalog", "sha256": digest,
-                                  "account_namespace": snapshot["metadata"]["account_namespace"],
-                                  "origin": origin, "scope": {"region": region, "delay": delay,
-                                                               "universe": universe},
-                                  "dataset_id": dataset,
-                                  "observed_at": result["observed_at"]}
+        result["evidence"] = {"kind": "field_catalog", "sha256": digest,
+                              "account_namespace": snapshot["metadata"]["account_namespace"],
+                              "origin": origin, "scope": {"region": region, "delay": delay,
+                                                           "universe": universe},
+                              "dataset_id": dataset, "retained": retain,
+                              "observed_at": result["observed_at"]}
         return result
 

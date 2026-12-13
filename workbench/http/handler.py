@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-intelligence/taxonomy", "/api/research-intelligence/directions", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -174,6 +174,8 @@ def handler_for(
                 "/api/plan",
                 "/api/tasks",
                 "/api/catalog/pull",
+                "/api/data-intelligence/taxonomy",
+                "/api/research-intelligence/directions",
                 "/api/field-prestudy",
             }:
                 self.send_error(404)
@@ -185,7 +187,9 @@ def handler_for(
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 maximum = (
-                    5 * 1024 * 1024 if self.path == "/api/workbench-records" else 16384
+                    5 * 1024 * 1024 if self.path == "/api/workbench-records"
+                    else 256 * 1024 if self.path in {"/api/data-intelligence/taxonomy", "/api/research-intelligence/directions"}
+                    else 16384
                 )
                 if not 0 < length <= maximum:
                     raise ValueError("请求大小无效")
@@ -349,6 +353,7 @@ def handler_for(
                 "/api/catalog/datasets",
                 "/api/catalog/fields",
                 "/api/data-profiles/structure",
+                "/api/research-intelligence/directions",
                 "/api/slots",
             }:
                 try:
@@ -365,6 +370,8 @@ def handler_for(
                         if url.path == "/api/catalog/fields"
                         else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh"}
                         if url.path == "/api/data-profiles/structure"
+                        else {"region", "delay", "universe", "dataset_id", "direction_id"}
+                        if url.path == "/api/research-intelligence/directions"
                         else set()
                     )
                     if set(query) - allowed or any(
@@ -412,6 +419,10 @@ def handler_for(
                                 {"error": "平台连接尚未打开，请重新保存凭证或启动服务"},
                             )
                             return
+                        if (credentials is not None and workspace.account is not None
+                                and credentials["username"] != workspace.account.client.catalog_account):
+                            self.respond_json(403, {"error": "目录账号与当前工作区不一致"})
+                            return
                         catalog = workspace.catalog
                         if url.path == "/api/catalog/settings":
                             result = catalog.settings(refresh == "1")
@@ -428,18 +439,26 @@ def handler_for(
                             with workspace.read_queries() as queries:
                                 result = queries.merge_catalog_field_profiles(result)
                         elif url.path == "/api/data-profiles/structure":
-                            from alpha_research.data_intelligence import DataIntelligence
+                            from workbench.application.intelligence import WorkbenchIntelligence
                             if not all(params.get(key) for key in ("region", "delay", "universe")):
                                 raise ValueError("请选择完整的平台研究范围")
                             scope = {"region": params["region"], "delay": int(params["delay"]),
                                      "universe": params["universe"], "refresh": refresh == "1"}
-                            intelligence = DataIntelligence(catalog, catalog)
+                            intelligence = WorkbenchIntelligence(catalog, workspace.root).data
                             if params.get("kind") == "categories" and not params.get("dataset_id"):
                                 result = intelligence.categories(**scope, category=params.get("category") or None)
                             elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):
                                 result = intelligence.dataset(**scope, dataset_id=params["dataset_id"])
                             else:
                                 raise ValueError("画像结构查询参数无效")
+                        elif url.path == "/api/research-intelligence/directions":
+                            from workbench.application.intelligence import WorkbenchIntelligence
+                            if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id", "direction_id")):
+                                raise ValueError("请选择完整的平台研究范围和研究方向")
+                            result = WorkbenchIntelligence(catalog, workspace.root).direction(
+                                region=params["region"], delay=int(params["delay"]), universe=params["universe"],
+                                dataset_id=params["dataset_id"], direction_id=params["direction_id"],
+                            )
                         else:
                             result = catalog.datasets(
                                 params.get("region"),

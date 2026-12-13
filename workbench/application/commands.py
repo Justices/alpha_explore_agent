@@ -22,6 +22,10 @@ class WorkbenchCommands:
             return self.start(path, request, credentials)
         if path == "/api/field-prestudy":
             return self.start_prestudy(request, credentials)
+        if path in {"/api/data-intelligence/taxonomy", "/api/research-intelligence/directions"}:
+            self.workspace.open(credentials)
+            from workbench.application.intelligence import WorkbenchIntelligence
+            return WorkbenchIntelligence(self.workspace.catalog, self.workspace.root).publish(path, request)
         application = self.workspace.open(credentials)
         if path == "/api/catalog/pull":
             return self.pull_catalog(request)

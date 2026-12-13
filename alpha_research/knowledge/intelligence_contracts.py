@@ -62,6 +62,8 @@ def proposal(key, evidence, body, producer):
     """Only inferred proposals are supported by this initial publication path."""
     if KnowledgeKey.from_evidence(evidence, key.kind, key.entity_id) != key:
         raise ValueError("knowledge evidence identity mismatch")
+    if evidence.get("retained") is not True:
+        raise ValueError("immutable platform evidence required")
     digest_value(evidence["sha256"])
     stamp = datetime.fromisoformat(evidence["observed_at"])
     if stamp.utcoffset() is None:

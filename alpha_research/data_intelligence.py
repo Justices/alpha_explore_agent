@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from typing import Protocol
 from alpha_research.knowledge.taxonomy import Taxonomy
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, KnowledgeReader
 
 
 class DatasetDirectory(Protocol):
@@ -18,9 +19,11 @@ class DataIntelligence:
     The injected catalog is the only authority for available scope and members.
     No model call, simulation or research workflow is required.
     """
-    def __init__(self, datasets: DatasetDirectory, fields: FieldDirectory):
+    def __init__(self, datasets: DatasetDirectory, fields: FieldDirectory,
+                 knowledge: KnowledgeReader | None = None):
         self.datasets = datasets
         self.fields = fields
+        self.knowledge = knowledge
 
     def categories(self, *, region, delay, universe, category=None, refresh=False, taxonomy=None):
         result = self.datasets.datasets(region, delay, universe, refresh=refresh)
@@ -72,4 +75,20 @@ class DataIntelligence:
         if taxonomy is not None:
             result["research_classification"] = taxonomy.classify(rows)
             result["taxonomy_status"] = "PROPOSED"
+        elif self.knowledge is not None:
+            try:
+                key = KnowledgeKey.from_evidence(evidence["evidence"], "dataset_taxonomy", "default")
+                saved = self.knowledge.latest(key)
+                result["taxonomy_status"] = saved["status"]
+                if saved["status"] == "AVAILABLE":
+                    record = saved["record"]
+                    result["taxonomy_sha256"] = saved["sha256"]
+                    if record["evidence"]["sha256"] == evidence["snapshot_sha256"]:
+                        taxonomy = Taxonomy(**record["body"]["specification"])
+                        result["research_classification"] = taxonomy.classify(rows)
+                        result["taxonomy_status"] = "PROPOSED"
+                    else:
+                        result["taxonomy_status"] = "STALE"
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                result["taxonomy_status"] = "UNAVAILABLE"
         return result
