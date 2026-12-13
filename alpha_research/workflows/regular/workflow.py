@@ -29,6 +29,13 @@ class RegularWorkflow:
                 )
             )
         dataset = request.dataset_ids[0] if request.dataset_ids else None
+        if request.mode == "field_prestudy":
+            return batch_outcome(self.batches.execute(BatchSpec(request.objective,
+                dataset_id=dataset, research_id=session.identity.research_id, field_research=True,
+                expected_category=request.category,
+                fixed_scope={"region": request.region, "delay": request.delay, "universe": request.universe},
+                prestudy_offset=request.prestudy_offset, prestudy_count=request.prestudy_count,
+                diagnostic_limit=request.max_simulations), execution_context=self.execution_context))
         if request.mode == "case":
             return case_outcome(
                 self.cases.run_case(

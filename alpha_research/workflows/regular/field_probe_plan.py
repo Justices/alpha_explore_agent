@@ -13,13 +13,13 @@ PLAN_CONTRACT = "deterministic_field_probes_v1"
 DEFAULT_POLICY = {"max_probes": 0, "production_reserve": 3, "ttl_days": 7}
 
 
-def diagnostic_policy(raw=None):
+def diagnostic_policy(raw=None, *, diagnostic_only=False):
     if raw is None:
         return dict(DEFAULT_POLICY)
     if not isinstance(raw, dict) or set(raw) - set(DEFAULT_POLICY):
         raise ValueError("invalid field diagnostics configuration")
     value = {**DEFAULT_POLICY, **raw}
-    for key, low, high in (("max_probes", 0, 2400), ("production_reserve", 1, 2400), ("ttl_days", 1, 365)):
+    for key, low, high in (("max_probes", 0, 2400), ("production_reserve", 0 if diagnostic_only else 1, 2400), ("ttl_days", 1, 365)):
         if type(value[key]) is not int or not low <= value[key] <= high:
             raise ValueError("invalid field diagnostics " + key)
     return value

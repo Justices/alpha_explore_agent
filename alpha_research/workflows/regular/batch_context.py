@@ -52,6 +52,9 @@ class BatchSpec:
     expected_category: str | None = None
     field_research: bool = False
     allow_diagnostic_simulations: bool = True
+    prestudy_offset: int | None = None
+    prestudy_count: int | None = None
+    diagnostic_limit: int | None = None
     fixed_scope: InitVar[dict | None] = None
     scope_options: InitVar[dict | None] = None
     dataset_scope_proof: InitVar[dict | None] = None
@@ -89,10 +92,22 @@ class BatchSpec:
         if prior_research is not None and not isinstance(prior_research, list):
             raise ResearchError("prior research must be a list of evidence")
         object.__setattr__(self, "_prior_json", _json(prior_research))
+        if self.diagnostic_only and (not self.field_research or not self.allow_diagnostic_simulations
+                or self.ppa_profile or self.diagnosis_id or self.remedy_id or self.field_pool_path is not None
+                or not self.dataset_id or not isinstance(fixed_scope, dict)
+                or not all(fixed_scope.get(k) is not None for k in ("region", "delay", "universe"))
+                or type(self.prestudy_offset) is not int or self.prestudy_offset < 0
+                or type(self.prestudy_count) is not int or not 1 <= self.prestudy_count <= 100
+                or type(self.diagnostic_limit) is not int or not 1 <= self.diagnostic_limit <= 1200):
+            raise ResearchError("field prestudy must be explicitly bounded and diagnostic-only")
         if self.field_pool_path is not None:
             object.__setattr__(
                 self, "field_pool_path", Path(self.field_pool_path).resolve()
             )
+
+    @property
+    def diagnostic_only(self):
+        return any(v is not None for v in (self.prestudy_offset, self.prestudy_count, self.diagnostic_limit))
 
     @property
     def scope_override(self):
@@ -141,6 +156,7 @@ class BatchContext:
     field_metadata_policy: str | None = None
     field_diagnostics_contract: str | None = None
     field_diagnostic_policy_json: str = "null"
+    field_prestudy_json: str = "null"
 
     def __post_init__(self):
         object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())
@@ -189,16 +205,33 @@ class BatchContext:
             raise ResearchError("field diagnostics requires account identity")
         if self.field_diagnostics_contract in ("field_diagnostics_v2", "field_diagnostics_v3"):
             from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
-            if self.field_diagnostic_policy is None or diagnostic_policy(self.field_diagnostic_policy) != self.field_diagnostic_policy:
+            if self.field_diagnostic_policy is None or diagnostic_policy(self.field_diagnostic_policy, diagnostic_only=self.field_prestudy is not None) != self.field_diagnostic_policy:
                 raise ResearchError("field diagnostic policy is missing or invalid")
         elif self.field_diagnostic_policy is not None:
             raise ResearchError("unexpected field diagnostic policy")
+        if self.field_prestudy is not None:
+            selection = self.field_prestudy
+            if (not self.field_research or self.research_type != "REGULAR" or self.execution_group is not None
+                    or self.field_diagnostics_contract != "field_diagnostics_v3"
+                    or not isinstance(selection, dict) or set(selection) != {"offset", "requested_count", "selected_count", "available_count"}
+                    or any(type(v) is not int for v in selection.values())
+                    or selection["offset"] < 0 or not 1 <= selection["requested_count"] <= 100
+                    or selection["selected_count"] != len(self.fields)
+                    or not 1 <= len(self.fields) <= selection["requested_count"]
+                    or selection["offset"] + len(self.fields) > selection["available_count"]
+                    or self.field_diagnostic_policy["production_reserve"] != 0
+                    or not 1 <= self.field_diagnostic_policy["max_probes"] <= 1200):
+                raise ResearchError("invalid frozen field prestudy selection")
         if any((self.execution_id, self.policy_ref, self.policy_sha256)) and not all(
             (self.execution_id, self.policy_ref, self.policy_sha256)
         ):
             raise ResearchError(
                 "batch execution and policy evidence must be bound together"
             )
+
+    @property
+    def field_prestudy(self):
+        return json.loads(self.field_prestudy_json)
 
     @property
     def field_diagnostic_policy(self):
@@ -276,6 +309,7 @@ class BatchContext:
             field_metadata_policy=record.get("field_metadata_policy"),
             field_diagnostics_contract=record.get("field_diagnostics_contract"),
             field_diagnostic_policy_json=_json(record.get("field_diagnostic_policy")),
+            field_prestudy_json=_json(record.get("field_prestudy")),
         )
 
     def to_record(self):
@@ -312,6 +346,8 @@ class BatchContext:
                 record[name] = getattr(self, name)
         if self.field_diagnostic_policy is not None:
             record["field_diagnostic_policy"] = self.field_diagnostic_policy
+        if self.field_prestudy is not None:
+            record["field_prestudy"] = self.field_prestudy
         if self.budget_snapshot is not None:
             record["budget_snapshot"] = self.budget_snapshot
         if self.field_research_version != 1:

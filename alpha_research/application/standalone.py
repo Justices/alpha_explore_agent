@@ -27,6 +27,7 @@ RESEARCH_EXECUTIONS = frozenset(
         "run",
         "run-once",
         "run-campaign",
+        "prestudy-fields",
         "run-super",
         "run-optimization",
         "recover",

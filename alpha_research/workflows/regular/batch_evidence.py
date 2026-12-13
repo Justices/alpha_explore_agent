@@ -21,6 +21,14 @@ class BatchEvidenceInspector:
             retired = read_json(self.batch_dir / "void.json")
             if isinstance(retired, dict) and retired.get("status") == "VOID":
                 return True
+            if (self.batch_dir / "field_prestudy_result.json").exists():
+                from alpha_research.workflows.regular.batch_repository import BatchRepository
+                from alpha_research.workflows.regular.field_prestudy import inspect_result
+                from alpha_research.workflows.regular.errors import ResearchError
+                try:
+                    return bool(inspect_result(BatchRepository(self.batch_dir).load_context()))
+                except ResearchError:
+                    return False
             result = read_json(self.batch_dir / "results.json")
             if not isinstance(result, dict):
                 return False

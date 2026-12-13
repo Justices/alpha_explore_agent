@@ -20,6 +20,7 @@ from alpha_research.workflows.regular.campaign.repository import CampaignReposit
 
 
 RESEARCH_EXECUTIONS = {
+    "prestudy-fields",
     "run-campaign",
     "run",
     "run-once",
@@ -71,6 +72,8 @@ class ResolvedResearch:
 
     @property
     def needs_model(self):
+        if isinstance(self.request, RegularRequest) and self.request.mode == "field_prestudy":
+            return False
         return self.recovery is None or self.request.workflow == "regular"
 
 
@@ -85,6 +88,14 @@ class ResearchRequestResolver:
         command = args.command
         if command not in RESEARCH_EXECUTIONS:
             return None
+        if command == "prestudy-fields":
+            if getattr(args, "allow_brain_simulation", False) is not True:
+                raise ValueError("field prestudy requires explicit simulation authorization")
+            request = RegularRequest(objective="Field diagnostic preparation", mode="field_prestudy",
+                max_batches=1, max_simulations=args.max_simulations,
+                prestudy_offset=args.field_offset, prestudy_count=args.field_count,
+                **regular_scope(args, self.config))
+            return ResolvedResearch(request, "regular:" + uuid4().hex)
         if command == "run-campaign":
             resume_id = getattr(args, "resume_campaign", None)
             if resume_id:
@@ -175,15 +186,18 @@ class ResearchRequestResolver:
             context = read_strict_object(path / "batch_context.json", "batch context")
             require_current_research_contract(context)
             scope = context["scope"]
+            prestudy = context.get("field_prestudy")
             request = RegularRequest(
                 objective=context["objective"],
                 region=scope["region"],
                 delay=scope["delay"],
                 universe=scope["universe"],
                 dataset_ids=(context["dataset_id"],),
-                mode="batch",
+                mode="field_prestudy" if prestudy is not None else "batch",
                 max_batches=1,
-                max_simulations=(context.get("budget_snapshot") or {}).get("max_simulations"),
+                prestudy_offset=prestudy["offset"] if prestudy is not None else None,
+                prestudy_count=prestudy["requested_count"] if prestudy is not None else None,
+                max_simulations=(context.get("field_diagnostic_policy") or {}).get("max_probes") if prestudy is not None else (context.get("budget_snapshot") or {}).get("max_simulations"),
                 ppa_profile=context.get("research_type") == "PPA",
             )
             research_id, kind = context["research_id"], "batch"

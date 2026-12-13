@@ -104,6 +104,10 @@ def case_outcome(result, request):
 
 def batch_outcome(result):
     checkpoint = result.get("batch_dir")
+    if result.get("status") == "FIELD_PRESTUDY_COMPLETE":
+        return WorkflowOutcome.create("regular", Disposition.COMPLETED, "bounded_field_prestudy",
+            result=result, completed_scope={"dataset_id": result["dataset_id"], "field_selection": result["field_selection"]},
+            unexamined_scope={"skipped": result["skipped"]}, checkpoint_ref=checkpoint)
     if result.get("status") == "USER_STOPPED":
         disposition, reason = Disposition.STOPPED, "user_stop_requested"
     elif (

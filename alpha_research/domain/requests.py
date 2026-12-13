@@ -30,6 +30,8 @@ class RegularRequest:
     allow_remedy_round_overrun: bool = False
     max_simulations: int | None = None
     continuous: bool = False
+    prestudy_offset: int | None = None
+    prestudy_count: int | None = None
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
@@ -45,7 +47,7 @@ class RegularRequest:
             for item in self.dataset_ids:
                 _text(item, "Dataset")
             object.__setattr__(self, "dataset_ids", tuple(self.dataset_ids))
-        if self.mode not in {"campaign", "case", "batch"}:
+        if self.mode not in {"campaign", "case", "batch", "field_prestudy"}:
             raise ValueError("unsupported Regular research mode")
         if self.max_batches is not None:
             _budget(self.max_batches, "batch limit")
@@ -64,6 +66,18 @@ class RegularRequest:
             for value in (self.ppa_profile, self.allow_remedy_round_overrun, self.continuous)
         ):
             raise ValueError("research profile flags must be boolean")
+        if self.mode == "field_prestudy":
+            _text(self.universe, "Universe")
+            if (self.delay != 1 or not self.dataset_ids or len(self.dataset_ids) != 1
+                    or self.ppa_profile or self.diagnosis_id or self.remedy_id
+                    or self.allow_remedy_round_overrun or self.continuous
+                    or self.max_batches != 1
+                    or type(self.prestudy_offset) is not int or self.prestudy_offset < 0):
+                raise ValueError("field prestudy requires one exact scope and a bounded field selection")
+            _budget(self.prestudy_count, "field count", 100)
+            _budget(self.max_simulations, "diagnostic expression limit", 1200)
+        elif self.prestudy_offset is not None or self.prestudy_count is not None:
+            raise ValueError("field selection belongs to diagnostic-only research")
         if self.continuous and self.mode != "campaign":
             raise ValueError("continuous research requires a Campaign")
 
@@ -128,6 +142,9 @@ def request_record(request: ResearchRequest):
     values = asdict(request)
     if isinstance(request, RegularRequest) and request.dataset_ids is not None:
         values["dataset_ids"] = list(request.dataset_ids)
+    if isinstance(request, RegularRequest) and request.mode != "field_prestudy":
+        values.pop("prestudy_offset")
+        values.pop("prestudy_count")
     return {"workflow": request.workflow, **values}
 
 

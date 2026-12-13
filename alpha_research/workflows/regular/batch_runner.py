@@ -96,6 +96,14 @@ class RegularBatchRunner:
         require_current_research_contract(context.to_record())
         self._active_batch_path = batch
 
+        if context.field_prestudy is not None:
+            from alpha_research.workflows.regular.field_prestudy import inspect_result, assert_diagnostic_only
+            assert_diagnostic_only(context)
+            if (batch / "field_prestudy_result.json").exists():
+                result = inspect_result(context)
+                self.preparation.cases.complete_batch(
+                    self.case_evidence.case_path(context.objective, context.scope).stem, batch)
+                return result
         if (batch / "field_research_plan.json").exists():
             return self.field_plans.execute(
                 batch,
@@ -298,6 +306,8 @@ class RegularBatchRunner:
             ),
             probe_plan_ref=str(batch_dir / "probe_plan.json"),
         )
+        if context.field_prestudy is not None and not deterministic:
+            raise ResearchError("field prestudy cannot fall through to production")
         if deterministic:
             self.diagnostics.collect(
                 probes=probes, probe_results=probe_results, scope=scope, dataset_id=dataset_id,
@@ -305,7 +315,13 @@ class RegularBatchRunner:
                 execution_context=execution_context, core_fields=core_fields, field_rows=field_rows,
                 catalog=catalog, required_dimensions=required_dimensions,
             )
-            finalize_field_probes(context, probe_plan, self.simulation)
+            profile = finalize_field_probes(context, probe_plan, self.simulation)
+            if context.field_prestudy is not None:
+                from alpha_research.workflows.regular.field_prestudy import complete
+                result = complete(context, profile)
+                case_id = self.case_evidence.case_path(context.objective, context.scope).stem
+                self.preparation.cases.complete_batch(case_id, batch_dir)
+                return result
         if field_research:
             field_plan = self.field_plans.construct(
                 batch_dir,

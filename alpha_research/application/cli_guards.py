@@ -14,6 +14,7 @@ LIVE_COMMANDS = {
     "run-once",
     "run",
     "run-campaign",
+    "prestudy-fields",
     "run-super",
     "run-optimization",
     "orchestration-local-pilot-regular",
@@ -69,6 +70,10 @@ def validate_entry_guards(args, root, identity):
         logger.error("live model probe refused: offline mock workspace")
         return 2
 
+    if args.command == "prestudy-fields" and (getattr(args, "allow_brain_simulation", False) is not True
+            or getattr(args, "lead", None) or getattr(args, "executor", None)):
+        logger.error("field prestudy requires explicit simulation authorization and no model roles")
+        return 2
     if args.command == "orchestration-local-pilot-regular":
         # Verify explicit opt-in and frozen Task before constructing any
         # provider, loading credentials, or opening a BRAIN session.

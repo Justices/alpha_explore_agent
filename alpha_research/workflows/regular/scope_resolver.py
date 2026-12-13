@@ -55,7 +55,7 @@ class RegularScopeResolver:
             )
 
     def resolve(self, objective, scope_override=None, *, identity, options=None,
-                dataset_id=None, dataset_scope_proof=None):
+                dataset_id=None, dataset_scope_proof=None, diagnostic_only=False):
         scope = dict(self.config.get("scope") or {})
         for key, value in (scope_override or {}).items():
             if scope.get(key) is not None and scope[key] != value:
@@ -91,6 +91,15 @@ class RegularScopeResolver:
             "max_trade": "maxTrade",
         }
         selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
+        if diagnostic_only:
+            if not effective.get("universe") or not dataset_id:
+                raise ResearchError("field prestudy requires a fixed universe and Dataset")
+            defaults = {"neutralization": "NONE", "decay": 0, "truncation": 0.08,
+                        "pasteurization": "ON", "unit_handling": "VERIFY", "nan_handling": "OFF", "max_trade": "OFF"}
+            for key, value in defaults.items():
+                if effective.get(key) is None:
+                    effective[key] = value
+            effective["_settings_reason"] = "Explicit diagnostic-only defaults; validate against live schema"
         if any(effective.get(key) is None for key in selected_keys):
             if dataset_scope_proof is not None:
                 self._validate_dataset_proof(scope, dataset_id, dataset_scope_proof)

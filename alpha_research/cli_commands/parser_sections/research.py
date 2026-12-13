@@ -3,6 +3,17 @@ import argparse
 
 
 def register_research_commands(sub, path_argument):
+    prestudy = sub.add_parser("prestudy-fields", help="prepare measured field profiles without model calls")
+    prestudy.add_argument("--region", required=True)
+    prestudy.add_argument("--dataset", required=True)
+    prestudy.add_argument("--delay", type=int, choices=[1], default=1)
+    prestudy.add_argument("--universe", required=True)
+    prestudy.add_argument("--field-offset", type=int, default=0)
+    prestudy.add_argument("--field-count", type=int, required=True)
+    prestudy.add_argument("--max-simulations", type=int, required=True)
+    prestudy.add_argument("--simulation-slots", type=int, choices=[1], default=1)
+    prestudy.add_argument("--allow-brain-simulation", action="store_true", required=True)
+    prestudy.add_argument("--brain-credentials-stdin", action="store_true", help=argparse.SUPPRESS)
     run = sub.add_parser("run-once", help="execute one admitted research batch")
     run.add_argument("--objective", required=True)
     run.add_argument("--dataset")

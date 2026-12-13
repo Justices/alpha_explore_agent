@@ -93,6 +93,7 @@ class BatchPreparationService:
             scope = self.scope_resolver.resolve(
                 objective, fixed_scope, options=scope_options, identity=identity,
                 dataset_id=dataset_id, dataset_scope_proof=dataset_scope_proof,
+                **({"diagnostic_only": True} if spec.diagnostic_only else {}),
             )
             if remedy_reference is not None and any(
                 scope.get(key) != value
@@ -278,6 +279,14 @@ class BatchPreparationService:
                     fields = list(_admissible_field_rows(fields, dataset_id,
                         allow_missing_metadata=True).values())
                 write_progress(f"本批研究字段目录共 {len(fields)} 条")
+            prestudy = None
+            if spec.diagnostic_only:
+                ordered = sorted(fields, key=lambda row: row["id"])
+                fields = ordered[spec.prestudy_offset:spec.prestudy_offset + spec.prestudy_count]
+                if not fields:
+                    raise ResearchError("field prestudy selection is empty")
+                prestudy = {"offset": spec.prestudy_offset, "requested_count": spec.prestudy_count,
+                            "selected_count": len(fields), "available_count": len(ordered)}
             # Bind this case to the task's shared operator snapshot. The
             # runtime resolves and pins the version; no per-Dataset fetch.
             operator_rows = _rows(gateway.call("get_operators", **context))
@@ -338,6 +347,12 @@ class BatchPreparationService:
                         policy["max_probes"] = 0
                     captured_inputs["field_diagnostics_contract"] = "field_diagnostics_v3"
                     captured_inputs["field_diagnostic_policy"] = policy
+            if prestudy is not None:
+                if captured_inputs.get("field_diagnostics_contract") != "field_diagnostics_v3":
+                    raise ResearchError("field prestudy requires an account-owned managed task")
+                captured_inputs["field_prestudy"] = prestudy
+                captured_inputs["field_diagnostic_policy"] = {**captured_inputs["field_diagnostic_policy"],
+                    "max_probes": spec.diagnostic_limit, "production_reserve": 0}
             if self.origin is not None:
                 captured_inputs.update(self.origin.to_record())
             context = BatchRepository(batch_dir).capture_inputs(

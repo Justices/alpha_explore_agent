@@ -157,6 +157,7 @@ class ResearchApplication:
                 "run",
                 "run-once",
                 "run-campaign",
+                "prestudy-fields",
                 "recover",
                 "recover-workflow",
                 "recover-task",
@@ -180,6 +181,9 @@ class ResearchApplication:
         }
         if command[0] not in allowed.get(workflow, set()):
             raise ValueError("research command conflicts with the requested workflow")
+        if command[0] == "prestudy-fields" and (selection is not None or slots != 1
+                or "--allow-brain-simulation" not in command):
+            raise ValueError("field prestudy requires one slot, explicit authorization and no model roles")
         task_id = operation_id or (
             workspace_binding.task_id if workspace_binding else uuid4().hex
         )
