@@ -1034,21 +1034,15 @@ class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
 
 
 class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
-    def test_first_profile_request_initializes_the_shared_account_runtime(self):
-        opened = []
+    def test_first_profile_request_uses_local_read_only_account_context(self):
+        closed = []
+        client = SimpleNamespace(catalog_account="offline@example.invalid",
+            base_url="https://api.worldquantbrain.com", close=lambda: closed.append(True))
         with TemporaryDirectory() as root:
-            account = SimpleNamespace(
-                client=SimpleNamespace(catalog_account="offline@example.invalid",
-                    base_url="https://api.worldquantbrain.com"),
-                state_root=Path(root),
-                snapshot_root=Path(root) / "knowledge")
-            def open_workspace(workspace, credentials=None):
-                opened.append(credentials)
-                workspace.transport = SimpleNamespace(account=account)
-                workspace.application = object()
-                return workspace.application
-
-            with patch.object(http_handler.WorkbenchWorkspace, "open", open_workspace), \
+            with patch.object(http_handler.WorkbenchWorkspace, "open",
+                              side_effect=AssertionError("local profile read must not start BRAIN runtime")), \
+                 patch("alpha_research.integrations.brain.client.BrainHttpClient",
+                       return_value=client) as client_factory, \
                  patch("alpha_research.application.queries.data_profiles.DataProfiles.query",
                        return_value={"source": "LOCAL_CACHE_ONLY", "kind": "scopes",
                                      "scopes": [], "items": [], "total": 0}):
@@ -1074,8 +1068,9 @@ class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
                         payload = json.loads(response.read())
                     self.assertEqual(response.status, 200, payload)
                     self.assertEqual(payload["source"], "LOCAL_CACHE_ONLY")
-                    self.assertEqual(len(opened), 1)
-                    self.assertEqual(opened[0]["username"], "offline@example.invalid")
+                    client_factory.assert_called_once_with(credentials={
+                        "username": "offline@example.invalid", "password": "offline-secret"})
+                    self.assertEqual(closed, [True])
                 finally:
                     server.shutdown()
                     server.RequestHandlerClass.workspace_resources.close()
