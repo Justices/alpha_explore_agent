@@ -850,3 +850,273 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 补充离线验收：已封存的缓存命中前缀合并为一次检查点写入，仍保留每字段原调用 lineage；未命中模型包继续逐包原子落盘。新增字段诊断单独变化、账号/数据集语义变化、恢复计划不可替换、工作台指标及 24 字段旧/新策略固定对照，CI 输出模型调用数、被重新分析字段数、逻辑请求字节及本地耗时，要求固定替身的最终画像相同。该基准不证明实际模型推理独立性或真实 Token、信号质量改善；共享字段缓存保留完整来源请求，会有额外本地存储开销。
 
 补充知识与路由隔离：本轮尚未验收的 independent_field_semantics_v1 草稿契约由 v2 取代，正式基线 stable_definitions_v1 与既有恢复路径不变，不迁移中间草稿。受管 ResearchReasoner 在首个语义请求前捕获 Dataset 与字段任务的实际 route fingerprint 及 L1/L2/L3 知识包，字段包按目标字段投影各自笔记与缺口，保留共同规则；使用原 packs.retain/DecisionRequest/ModelInvocationService 取证调用，不重新检索知识或绕过模型预算与 journal。全画像缓存绑定整个冻结环境，Dataset 请求绑定自身知识与路由，独立字段缓存绑定本字段笔记及规则、路由、已有语义依赖。规则、模型路由或相关笔记改变导致相应失效，恢复不重新捕获知识，待执行调用的路由不一致则拒绝调用。直接离线 recorder 使用明确的无注入环境，与受管模型环境隔离。此项为源依赖正确性整改，尚待完整离线 CI；16KiB 软目标纳入冻结知识包的逻辑请求字节，不代表 provider 最终 Token。
+
+## 11. 平台约束下的数据认知、研究认知与研究执行（2026-12-13）
+
+**状态：目标架构与施工计划，待实施及验收。** 依据用户本轮确认的多层画像、分类驱动研究、两个认知域独立运行和平台共同强约束原则。本节是唯一现行设计的新增目标章节，不是已实现能力说明。沿用 §10 的 M1–M6，不新建 P/M 阶段，不重建已经验收的算子目录复用、原生流程基准或共享回测 Runtime。与 §10.4.4 中「仅查询已存在缓存」「组合范围选择」「字段预研按 offset/count」「固定六维作为画像边界」及早期强制完整认知的描述冲突时，以本节的新任务目标契约为准；历史记录、在途任务、既有冻结计划、已核验回执不追溯修改。具体施工前核对最新 HEAD、实际模块和开放的 M 工作项。未获授权不得执行真实模型、Simulation、Alpha 提交或额外平台写入。本节不修改 RESEARCH_SCOPE.md 的研究范围与资格门禁。
+
+### 11.1 设计目标、非目标与不变量
+
+| 目标 | 可验证的要求 |
+| --- | --- |
+| 平台事实唯一 | 当前 BRAIN 账户的设置、Category、Dataset、Field、Operator 与规则约束所有具体认知和实际执行。认知推断不能创造平台对象或覆盖事实。 |
+| 多层认知 | 全局数据版图、Category、Dataset、Field 分别有画像；研究分类、字段族、跨层关系是独立的可复用知识，不是目录的替代品。 |
+| 独立生命周期 | 数据认知与研究认知均可单独启动、停止、恢复、更新，彼此不存在启动/完成前置关系。 |
+| 可选增强 | 已有画像、分类、关系、研究方向、信号模式、历史经验可被消费；缺失、陈旧或服务故障不得成为通用 Alpha 准入门禁。 |
+| 双向反馈 | 研究执行与两个认知域均可发布增量证据及知识建议；失败研究也可贡献知识；反馈失败不改变已成立的回测结果或资格状态。 |
+| 平台读取效率 | 复用已验证账户/范围/版本目录；缺失或过期按需从共享 Runtime 补齐；不重复建设目录缓存，不机械枚举全平台或每任务重抓算子。 |
+| 工作台可操作 | 独立联动范围、平台字段级筛选、数据集/类别分类图谱、明确字段选择的探索入口，以及与实际任务及证据一致的状态。 |
+
+不变量：Regular/PPA 仍按 RESEARCH_SCOPE 与 AGENTS.md 使用 Delay 1、单 Dataset、当前固定字段池和预算约束；PPA 仅显式启用时生效。Super 使用原生 selection/combo，Optimization 保持源身份与独立分支。受管任务完整配额、账户八槽、组内最多八表达式、非幂等 POST 保护、已提交 Intent 的恢复、RA 无失败后才进入相关性、适用的本地自相关和 PC/SC 门禁、Candidate/Preferred 分离均不变。无自动 Alpha 提交。画像浏览可以选择平台实际支持的 Delay 0/1；浏览合法不代表现有 Regular 或诊断执行合法。未知关键事实仍需核验或排除具体假设，不能以软依赖为由放宽硬验证。
+
+非目标：不强制全字段普查，不保证任何画像或研究方向具有预测能力，不把模型输出当作原始观测，不建立第二个 BRAIN 客户端/任务调度器/槽位账本，不为展示图谱先引入图数据库、消息中间件或微服务，不将认知质量量化为缺乏定义的单一分数。
+
+### 11.2 领域边界与依赖方向
+
+```mermaid
+flowchart TD
+    B["BRAIN：平台事实与能力"] --> P["Platform Foundation：统一目录与约束"]
+    P --> D["Data Intelligence：数据认知"]
+    P --> R["Research Intelligence：研究认知"]
+    P --> E["Research Execution：三类 Alpha 研究"]
+    D <-->|"按需读 / 发布证据"| K["Knowledge Contracts & Repository"]
+    R <-->|"按需读 / 发布证据"| K
+    E <-->|"按需读 / 发布证据"| K
+    W["Workbench / CLI"] --> A["Application：查询与受管命令"]
+    A --> P
+    A --> D
+    A --> R
+    A --> E
+```
+
+图中平台向上提供事实；知识箭头表示逻辑读写关系，不表示同步调用对方工作流。实现时 application 负责装配，领域模块只依赖所需的端口与纯领域类型；存储、模型、Runtime 由适配器注入。平台基础不得 import 认知实现或 Alpha 工作流；若现有共享 category helper 位于 Regular scope，评估后提取为无工作流依赖的公共目录语义，保留调用方行为。数据认知与研究认知不直接 import 对方实现；共享知识基础不调度业务、不调用模型或平台。不得把领域拆分等同于新增进程。
+
+| 逻辑模块 | 拥有的职责 | 现有复用点及改造边界 |
+| --- | --- | --- |
+| Platform Foundation | 账号会话、可用范围、目录、合法性、快照身份、来源与时效 | integrations/brain/runtime、现有 CatalogQuery/CatalogSnapshotRepository、共享 catalog_maintenance、workbench/platform/catalog.py；将可复用目录逻辑归入共享基础能力，Workbench 保持适配职责，不再独有业务目录逻辑。 |
+| Data Intelligence | Category/Dataset/Field 画像、Taxonomy、FieldFamily、关系、诊断计划及观测归纳 | knowledge/field_profiles、FieldProbeRepository、DiagnosticService、现有 Dataset/Field 语义分析和关系计划；抽取稳定领域契约，保留旧证据及调用审计。 |
+| Research Intelligence | 研究方向、机制、假设、方法、信号模式、适用条件与研究经验 | 现有 Hypothesis Planner、机制记忆、语义/图谱输入投影、历史反馈；复用既有角色路由及 ModelInvocationService，允许独立研究方法任务。 |
+| Research Execution | 任务准入、表达式生产、回测、审核、归因、优化 | application、agents、orchestration、workflows/regular、super_alpha、optimization、simulation、qualification；不另建执行通路。 |
+| Knowledge Infrastructure | 版本化实体、证据引用、知识查询、索引、增量发布与冲突记录 | knowledge/service.py、现有知识包/精确语义缓存、原子文件写入、指纹/安全路径；复用物理 knowledge root，不引入平行事实仓库。 |
+| Workbench/CLI | 浏览、过滤、图谱、任务与预算提交、结果投影 | workbench/AlphaResearchWorkbench.html、http/handler.py、application/workspace.py、commands.py、application/queries/service.py、data_profiles.py；统一应用查询和命令，不在 HTML 编排回测。 |
+
+以上是逻辑责任而非一次性移动包目录的命令。源码具体落点由 M1/M4 基线核验确定；先提取契约并接线，再删除明确无调用方的重复实现，避免以重命名替代重构。
+
+### 11.3 平台事实模型、范围与目录
+
+平台事实包括 instrument_type、region、delay、universe 的有效组合，原生 Category 及 Dataset 归属、字段可用性及类型、原始描述、单位/统计（存在时）、Operator signature、适用工作流、原生 Super 输入 schema、模拟 settings、平台规则与账户身份。目录记录不得包含凭证。所有具体 BRAIN 认知和执行引用已验证平台证据；抽象经济理论可记录为未绑定/不可执行的研究知识，不计作当前平台有效方向。
+
+统一 PlatformCatalogReader 逻辑端口：
+
+- settings(refresh=False)：返回平台允许的 scopes、来源、observed_at、版本引用与完整性。
+- datasets(scope, category=None, cursor=None, refresh=False)：返回平台真实 Dataset 及其 Category 关系；Category 过滤使用原生 ID，名称只作展示。
+- fields(scope, dataset_id=None, category=None, keyword=None, field_type=None, cursor=None, refresh=False)：查询所有匹配字段，而非默认第一个 Dataset。平台支持的查询能力和分页语义必须在实施时核验；若不支持直接跨 Dataset 字段搜索，则按平台真实目录有界展开或分段查询，显式报告完整性及剩余范围；禁止只扫描本地已有字段文件就宣称全量结果。
+- operators(workflow, refresh=False) / constraints(workflow, scope)：复用现有目录 pin 与规则验证，不因认知浏览发起 Simulation。
+
+scope 使用结构化对象 {instrument_type, region, delay, universe}，不是拼接字符串。部分选择仅用于目录发现，执行必须固定实际有效组合。Region、Delay、Universe 可单独筛选并根据真实设置联动；保留仍合法的选项，失效项清空并明确提示。不要把选择器独立误解成忽略组合约束。Category 与 Dataset 随 scope 联动；显式 Dataset 选择不得被静默替换。
+
+目录采用现有账号/来源/范围绑定快照和七天选择缓存契约；缺失或过期在授权读取条件下自动补齐，显式刷新读取平台，不覆盖冻结任务引用。缓存成功、平台读取成功、部分覆盖、平台不可用、历史快照必须区分。查询返回 source、observed_at、snapshot_ref、complete、missing_partitions、next_cursor 或已明确的 total；总数无法确定时为 null。分页顺序固定，游标绑定查询和目录版本；刷新后游标失效并提示重新查询。请求只读元数据，不消费回测槽位；限流、网络重试与账号隔离复用共享 Runtime。离线历史浏览明确标为历史，不能冒充现行平台可用性。
+
+### 11.4 多层画像、分类体系与知识图谱
+
+范围是各层画像的条件维度，不是 Category 的父级领域实体；同一对象跨范围可以共享稳定语义，但可用性、覆盖率、观测和效果必须独立绑定。实体身份以平台 origin、账户 namespace、平台原生 ID 和必要的 scope 为准；稳定定义的共享必须有内容等价证据。Field 身份包含 Dataset 与 Field ID；同名字段不能自动认作相同字段。
+
+| 画像层 | 内容 | 工作台主要视图 |
+| --- | --- | --- |
+| 数据版图 | 平台 Category/Dataset/Field 可用范围、目录规模、分类覆盖、画像建设进度、未扫描范围、研究方向分布 | Treemap、范围对比、覆盖矩阵；规模与覆盖有明确分母及来源 |
+| CategoryProfile | 平台原生描述/归属、经济信息领域、数据生成机制、信息性质、Dataset 研究分类、跨类别关系、研究机会和不确定性 | Dataset 分类树、多标签分布、类别关系图、下钻 Dataset |
+| DatasetProfile | 来源、主题、经济对象、字段命名结构、分类规则、字段族、类型/覆盖分布、关系和研究线索 | 字段分类树、经济对象×信息类型矩阵、字段族/关系图、未分类字段 |
+| FieldProfile | 平台事实、语义、单位/时间口径、统计/时序/横截面/质量观测、字段关系引用 | 单字段证据详情、已测与未知维度、版本及历史 |
+| Taxonomy/FieldFamily | 研究分类维度、规则、成员、派生关系、适用范围、版本及未分类/冲突 | 分类规则详情、分类矩阵、成员列表、规则变更预览 |
+
+平台原生 Category 原样保留。研究分类允许层次、多维、多标签、多对多；不是重新写入平台 Category。Category 内对 Dataset 进行研究分类，Dataset 内对 Field 进行分类，可复用跨 Dataset 的经济概念。字段族是逻辑分组，不是 BRAIN 原生层级。分类轴可包括经济对象、信息类型（实际/预测/修正/分歧）、统计形式、计算形式、预测期限、生成机制、事件属性、存储类型；不强制所有 Category 使用相同分类轴。
+
+分类发现流程：从真实目录和描述提取候选分类轴及命名模式 → Agent 提出规则（可选模型、已配置路由）→ 确定性验证规则语法、来源及成员身份 → 对锁定目录版本执行分类 → 展示未分类、多标签、规则冲突及覆盖分母 → 人工或新证据修订 → 原子发布新规则版本。规则采用受限 matcher（exact、token、受限正则、元数据条件、显式映射），禁止执行模型生成的任意代码；设长度/复杂度/运行时间限制，冲突不隐式取最高置信度覆盖，人工修订有来源和历史。语义推断分类和平台事实分类在 UI 分列。抽样仅声明已扫描字段数/已知总数，不能称为全 Dataset 分类。字段族代表样本诊断只能指导同族其他成员的诊断选择，不复制实测属性。
+
+知识图谱节点：Category、Dataset、Field、Taxon、FieldFamily、EconomicConcept、ResearchDirection、Hypothesis、SignalPattern、Evidence。边：PLATFORM_CONTAINS、CLASSIFIED_AS、MEMBER_OF、DESCRIBES、DERIVED_FROM、COMPLEMENTS、REDUNDANT_WITH、LEADS/LAGS、SUPPORTS、CONTRADICTS 等。原生归属边为平台事实；经济/统计关系为可证据化主张，记录适用范围、来源、方向、证据类型与局限。未验证的互补/领先关系标为假设；数值相关需共同样本、窗口、方法及观测证据。树、矩阵、图谱均从同一节点/边及分类索引投影，不分别保存互相矛盾的事实。图谱采用有界邻居、按层展开、边类型过滤与节点分页，不一次加载全图。Regular 的跨 Dataset 图谱关系仅作研究线索，不允许跨 Dataset 表达式。
+
+### 11.5 证据契约、知识版本及存储
+
+建议采用以下逻辑记录结构（字段命名为待实现契约；不直接改写现有 Intent、profile 或 semantic cache schema）：
+
+```yaml
+knowledge_record:
+  schema_version: 1
+  record_type: category_profile | dataset_profile | field_profile | taxonomy | field_family | relation | direction | hypothesis | signal_pattern
+  entity_key: stable_entity_identity
+  scope: {instrument_type: EQUITY, region: USA, delay: 1, universe: TOP3000}
+  account_namespace: opaque_namespace
+  origin: platform_origin
+  dependencies:
+    - {kind: platform_snapshot, ref: immutable_ref, sha256: digest}
+  claims:
+    - claim_id: stable_claim_identity
+      statement: structured_claim
+      evidence_kind: PLATFORM | OBSERVED | PROBE_INFERRED | SEMANTIC_INFERRED | RESEARCH_VALIDATED
+      status: UNKNOWN | PARTIAL | AVAILABLE | STALE | CONFLICT | UNSUPPORTED
+      evidence_refs: []
+      limitations: []
+      observed_at: null
+  lineage: {producer: task_or_manual_id, model_call_ref: null, rule_version: null}
+  created_at: timestamp
+  supersedes: []
+```
+
+PLATFORM 表示平台直接确认事实；OBSERVED 表示能读取并核验的原始观测；PROBE_INFERRED 为特定掩码、适配器、参数及样本下的间接结论；SEMANTIC_INFERRED 是描述/经济推理，来源绑定不等于推论正确；RESEARCH_VALIDATED 为特定表达式和实验配置下的验证结果，不能无条件提升为字段固有性质。没有证据用 UNKNOWN，不填 0 或虚构统计。冲突保留双方及待复核原因。记录级 complete 只说明声明范围覆盖，不证明每一项实测。研究方向另有 PROPOSED、TESTED、SUPPORTED、INCONCLUSIVE、FALSIFIED 状态，状态转换要求预登记条件和相应证据；技术失败不等于证伪。
+
+保留 canonical 平台目录、现有 knowledge/data_fields 下 diagnostics/profiles 与 case-local 模型记录。新的多层知识建议在现有 knowledge root 内按账户、来源、实体类型和安全摘要分区；具体物理命名在 M4 结合 ProjectLayout 与现有索引确认，不移动已有证据：
+
+```text
+knowledge/
+  datasets/ ...                         # 既有目录，不迁移
+  data_fields/ ...                      # 既有目录、诊断及六维画像，不迁移
+  operators/ ...                        # 既有算子证据
+  intelligence/                         # 拟新增知识索引/高层对象
+    <account_origin_key>/
+      data/{category,dataset,taxonomy,field_family,relation}/
+      research/{direction,hypothesis,signal_pattern,experience}/
+      indexes/
+  # 以上新对象内部采用 entity_key/latest.json + versions/<sha256>.json
+runtime state/                          # 原任务、意图、预算、原回执、待发布记录
+```
+
+新的 FieldProfile 聚合旧有六维画像引用和语义/其他证据，不复制一套诊断原始文件。不可变版本先写入并核验，再原子更新 latest 与索引；索引可从已验证记录重建，不能作为事实来源。共享发布使用短锁、幂等键（producer + claim + evidence digest）与必要 CAS；网络/模型调用不持有全局知识锁。并发写入保留原版本，冲突进入待复核，禁止最后写入静默覆盖不同主张。平台缓存时效、统计观测时效、语义版本、历史实验有效期分别管理；稳定定义变化触发相关依赖重新核验，动态统计变化只影响依赖该统计的主张，新增字段仅增量分类。删除/失效对象保留历史证据并标记不可用于当前执行。跨账号、来源、scope、adapter、规则/模型版本不匹配不得复用。冻结任务使用原 ref+SHA，不读取 latest 替换未知调用或已提交请求。
+
+### 11.6 数据认知独立工作流
+
+用户可选 Scope、Category、Dataset、明确 Field IDs 或有界分类范围，目标可为分类、语义、特征、关系或补齐证据。仅以必要平台事实为硬前提；不要求已有 ResearchDirection 或 Alpha 任务。流程为目录发现/锁定 → 选择认知目标及预算 → 读取已有知识 → 识别缺口 → 执行语义/分类/诊断（按需要）→ 校验证据 → 发布增量知识。各步骤可独立停止/续跑。目录准备、语义分析、实测诊断是三种有不同副作用的动作，不能以「浏览」自动触发真实模型或回测。
+
+保留 §10.4.4 的六维探针协议作为基础特征诊断工具；扩展认知研究域而非强制增加固定维数：时间序列持续性/突变/周期，横截面结构，缺失与更新机制，单位和样本口径，字段关系等。实际诊断按问题和可辨识性选择，必须记录 question、维度、输入字段、adapter、参数、合法表达式、实际 settings、预期读回、解释方法、失败条件、预算和依赖。优先直接可读且可信的证据，其次历史有效观测，再考虑探针。无法读取原始股票级数据时不能从组合 Long/Short count 推断完整原始分布、发布日期、前视性或共同样本；无法辨识则 UNKNOWN/UNSUPPORTED。全命中不新发 Simulation，部分命中只补必要测量。
+
+实测字段探索新入口选择明确 Field IDs（可跨 Dataset 多选，后端按 scope、Dataset、兼容 adapter 分组；每个诊断仍独立满足平台和现有执行约束）。批量选择封存实际 ID 与目录摘要，分页勾选不得随目录变化漂移；「选择所有匹配」需预览真实数量和有界列表，超过限额要求缩小范围或明确分批。复用现有 prestudy-fields / field-prestudy 的受管执行、单槽及最多 100 字段/1200 诊断表达式的现行任务上限；新入口可扩展选择契约但不隐式放宽配额。旧 offset/count 命令兼容仅在现有执行契约允许时保留，不用作新 UI 的间接选字段方式。Delay 0 浏览可用不等于诊断支持，独立校验当前诊断策略。探针不进入生产候选/资格链，原 Intent、预算和未决占用完全复用；未授权只展示计划。
+
+### 11.7 研究认知独立工作流
+
+研究认知以已验证平台可用空间及算子能力为具体研究约束，可独立开展 Category 研究主题、Dataset 研究方法、字段分类研究方向、经济机制、算子组合和信号模式研究。不要求已有画像、分类或实测结果。缺失时可依据当前目录描述自行分析、将分类假设作为建议发布；不能为此强制启动 Data Intelligence 任务。理论方向若无法绑定当前平台，保存为待映射/不可执行，不伪造字段或算子。
+
+ResearchDirection 为可复用、非必选领域对象：direction_id、经济主题/机制、适用 scope 和工作流、相关 Category/Dataset/Taxon/FieldFamily（可选）、field_roles、所需信息类型及语义/时间/单位约束、候选数学转换、预测方向及周期、适用边界、可证伪条件、对照策略、来源引用、待验证事项、证据状态及版本。它不绑定唯一 Field ID，也不等同于已验证 Alpha。具体研究前用平台真实目录解析候选字段及算子、校验适用性；同 Dataset 不同分类可形成不同方向，分类与方向多对多。已有方向是参考，不限制新假设发现。
+
+例如（概念示例，非实际目录或实证结论）：分析师预测水平可研究相对预期，预测修正可研究信息扩散，预测分歧可研究不确定性，覆盖数量可研究关注度，跨期限预测可研究预期期限结构。修正×分歧可提出置信度加权假设，但需要确认修正口径、方向、时间对齐和字段可用性；如果字段已累计，不应机械再次累加。具体表达式仍需原有 V3 family、经济审核、静态校验和平台准入；信号长度或算子数量不是研究质量指标。
+
+研究方法任务可以只进行理论/语义规划或复盘，不调用 Simulation；需要实验时使用现有 Research Execution 的正式请求、授权、预算及状态，而不是研究认知模块私自调用平台。Sharpe、Fitness、IC 等仅在实际可获得证据及确切表达式/设置/区间下记录，字段不存在唯一绩效指标。历史失败记录包含假设、条件、对照、失败原因及适用边界，不能把一次低 Sharpe 当普遍证伪。
+
+### 11.8 按需消费与双向反馈
+
+定义逻辑端口（非 RPC 或独立服务要求）：
+
+```python
+class DataKnowledgeReader(Protocol):
+    def query(self, query: DataKnowledgeQuery) -> KnowledgeResult: ...
+
+class ResearchKnowledgeReader(Protocol):
+    def query(self, query: ResearchKnowledgeQuery) -> KnowledgeResult: ...
+
+class EvidencePublisher(Protocol):
+    def publish(self, proposal: EvidenceProposal) -> PublicationReceipt: ...
+```
+
+KnowledgeResult 包含 AVAILABLE/PARTIAL/NOT_FOUND/STALE/CONFLICT/UNAVAILABLE、实际实体、精确版本引用、证据类型、局限、未覆盖范围。NOT_FOUND、可选服务不可用均为可处理结果，不是 Alpha 全局阻塞错误。对必须验证的具体平台事实仍 fail closed。查询按任务目标、scope、Dataset、字段与机制进行有界投影；不将完整图谱或全库注入 prompt。新任务或新一轮在自然边界读取最新知识并封存实际使用版本；正在生成的 family、已发布组、原模型 journal、恢复任务不注入新版本。知识相关的模型结果复用仍遵守 §10 的精确输入/路由/规则指纹。
+
+```mermaid
+flowchart TD
+    A["启动任意研究任务"] --> B["读取必要平台事实"]
+    B --> C["按需读取两类知识"]
+    C --> D{"认知是否可用"}
+    D -->|"充分"| E["复用相关知识"]
+    D -->|"部分/陈旧"| F["参考有效部分、标注缺口"]
+    D -->|"无/故障"| G["基于平台事实独立研究"]
+    E --> H["现有研究计划、验证与执行"]
+    F --> H
+    G --> H
+    H --> I["核验原回执与研究归因"]
+    I --> J["形成 Data Evidence Proposal"]
+    I --> K["形成 Research Evidence Proposal"]
+    J --> L["数据知识的独立验证和发布"]
+    K --> M["研究知识的独立验证和发布"]
+```
+
+数据认知发布的分类、字段属性、关系可以启发研究方向；研究认知发现的数据语义缺口、字段关系假设可以反哺画像；实际研究回执可同时产生两个领域的证据。研究执行只发布有来源的 proposal，归属域验证并决定接受/冲突/待复核，禁止直接修改另一域的 latest。反馈可同步尝试但不能阻塞独立研究的完成；发布失败在现有持久状态中保留待处理引用和固定原因，允许后续显式重试，幂等去重。原回测、Candidate、Preferred 与知识发布状态独立。不存在无限相互触发的任务链；消费新知识不自动创建模型或 Simulation 任务，需明确工作流选择与预算。
+
+### 11.9 应用入口、工作台及查询契约
+
+保留工作台和 CLI 两入口、当前本机安全边界、统一共享账号与凭证。菜单按职责分层：
+
+| 一级/二级视图 | 展示及交互 |
+| --- | --- |
+| 平台数据 / 数据目录 | 独立联动 Region、Delay、Universe；Category、Dataset、Field type、关键词；来源、有效期、完整性、刷新。 |
+| 数据认知 / 数据版图 | 全局分类资源分布、已知/未知分母和建设进度；按范围下钻。 |
+| 数据认知 / 类别画像 | Category 画像、Dataset 研究分类、类别关系、来源与规则。 |
+| 数据认知 / 数据集画像 | Dataset 主题、字段分类树/矩阵、FieldFamily、关系图、未分类及字段下钻。 |
+| 数据认知 / 字段画像 | 默认字段级查询结果，显示 Dataset/Category、Field ID、描述、类型、平台统计、语义、诊断状态/证据；点击查看详情。 |
+| 数据认知 / 画像探索 | 选择 Category、Dataset 或明确 Field IDs；字段探索视图展示匹配字段，不显示 Dataset 表替代字段；计划、预算、历史及任务进度。 |
+| 研究认知 / 研究方向与知识 | 按 scope、Category、Dataset、分类、机制检索方向/假设/信号模式，展示支持与反证，启动独立认知任务。 |
+| Alpha 研究与资产 | 保持现有 Regular/PPA、Super、Optimization、任务、审核、优选；增加可选知识引用及反馈状态。 |
+
+交互图谱须可下钻、选择节点、切换分类轴、过滤边类型、查看证据与冲突；树状展示平台归属与研究分类时使用明确标识。大列表服务端分页，不使用虚假示例数据作为正式空态。前端变化取消或忽略旧查询响应，保持本次筛选与响应 scope 一致；缺少凭证、目录错误、部分结果、无匹配、未探索、历史观测分别展示。图表数量与表格分母同源，不能因多标签重复计数而将分类总数等同于唯一成员数。
+
+API 建议沿用 /api/catalog/settings、/api/catalog/datasets、/api/data-profiles 和 /api/field-prestudy；新增逻辑能力映射到现有 handler/application/query 模块，不另建 HTTP 服务。路由名称是拟议，M5 固定请求/响应 schema：
+
+| 接口能力 | 契约 |
+| --- | --- |
+| GET /api/catalog/settings | scope options、版本/来源，显式 refresh |
+| GET /api/catalog/datasets | region、delay、universe、category；目录完整性 |
+| GET /api/catalog/fields | 独立字段查询，scope、category、dataset_id、q、type、cursor/page_size；真实字段行及来源；不要求 Dataset |
+| GET /api/data-profiles | kind 支持 overview/categories/datasets/fields；scope/filter；画像合并及证据 refs；无画像字段仍返回目录行 |
+| GET /api/data-profiles/graph | entity_key、scope、edge_types、depth、limit/cursor；节点/边及证据类型 |
+| GET /api/research-knowledge | kind、scope、direction/field class/mechanism/filter；有界查询 |
+| POST /api/data-intelligence/tasks | 认知目标、明确 scope/对象、模式、预算、operation_id；返回受管 task id 或计划 |
+| POST /api/research-intelligence/tasks | 研究主题/范围、目标、模型/实验授权、operation_id；不自动执行回测 |
+| POST /api/field-prestudy | 扩展明确 field_ids 的新任务契约；原受管预算、校验、任务恢复 |
+
+GET 查询无模型调用/Simulation/Alpha 写入；可按现行授权执行只读平台目录获取。POST 校验 Host/Origin、账号归属、schema、上限、幂等 operation_id 与对应授权；输出不泄露凭证、原始异常敏感信息或其他账号知识。Task 状态沿用现有 supervisor 与 QueryService；独立非 Simulation 任务不占八个模拟槽，需独立核对现有任务准入是否支持零模拟资源，不能用伪造槽位绕过调度。含实测任务必须获取原资源配额。
+
+### 11.10 施工计划：复用既有 M1–M6
+
+本计划是 §10.6 的增量任务清单，不改变既有工作包依赖关系或已验收结论。优先完成仍开放的既有基础工作；本节新增内容全部为待施工。施工以大模块集中完成，不按零碎修改反复停顿；每包核对 HEAD、改造、静态检查、批量提交、记录证据。M6 集中离线验证；真实验证另行授权。
+
+| 现有工作包 | 新增/修订的具体交付 | 退出条件 |
+| --- | --- | --- |
+| M1 基线与可观测性 | 清点实际目录路径/数据来源、语义/关系/机制记忆、已有诊断与工作台接口；识别重复目录访问；定义平台目录查询和来源/完整性投影，修复浏览目录的 Delay 与 Regular 准入耦合；记录目录命中、分页、覆盖缺口及基线 | 不重建算子专项；平台支持的未缓存范围可发现，缺失/过期读取、显式刷新、账号隔离、部分结果状态可复查；查询无回测 |
+| M2 回测生产消费 | 保持原生产消费及预算恢复契约；核对独立认知与诊断接入不引入第二条 POST 通路；仅修复接入所需的现有边界 | 现有 M2 验收不退化；无新独立提交路径；未知 POST 仍保留容量与原 Intent |
+| M3 读回与资格闭环 | 在既有核验/归因及机制记忆边界增加知识 proposal 投影，分离 data/research feedback、幂等待发布和重试；不阻塞健康回测 | 真实核验身份、证据类型与 ref+SHA 绑定；发布失败不改变回测/资格；部分读回只产生可支持的部分证据 |
+| M4 模型与前置研究 | 复用现有 semantic analysis、field_profiles、relationship graph、knowledge service；实现 Category/Dataset 画像、Taxonomy/FieldFamily、多层知识版本与图谱、ResearchDirection/假设/信号知识、独立认知应用用例、可选知识查询及增量规则；按需诊断扩展，不强制全画像 | 无画像/分类/方向仍可研究；数据认知与研究认知各自可独立运行；分类规则可验证、未分类明确、图谱来源可核对；复用原模型 route/journal；冻结输入不漂移 |
+| M5 统一三流程及任务运行 | 应用/CLI/Workbench 接入；联动范围、真实字段列表、Category/Dataset 图谱及分类矩阵、明确 field_ids 预研、独立认知任务入口；三工作流分别适配可选知识与反馈，Super 保持 native、优化保持来源 | 菜单主体正确、未缓存目录可查询、分页及选择稳定；无知识三流程仍符合现行契约；有知识仅引用适用版本；独立任务授权/资源隔离；不改资产资格规则 |
+| M6 集中验证及文档收口 | 按 §11.11 和原 §10.7 固定 HEAD 完成专项、全量回归、跨平台、恢复和 UI 交互验证；记录结果/未决及性能对照 | 实际报告与测试证据支持每项退出条件；仅代码提交不得标为通过；真实模型/BRAIN 验证未授权则保留待验证；更新 CURRENT_DESIGN 与 OFFLINE_VALIDATION |
+
+M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 双向消费接线推进；M5 在目录与领域契约稳定后接应用接口和工作台，不让 UI 先行制造另一套模型。M3 的发布端口可先稳定，不要求等 M4 知识建设完成。M4 认知领域可以独立做离线夹具，不必阻塞现有执行工作；正式接线仍服从 §10 的依赖。旧 §9/§10 验收中已被 optional_enrichment_v1 明确修订的缺描述/完整画像要求，不作为新目标验收门禁。新增认知功能若需改变执行契约，只在明确的新任务版本上启用，禁止迁移在途请求；浏览及独立认知查询不得无理由提升执行契约版本。
+
+### 11.11 验收矩阵与质量指标
+
+| 编号 | 场景 | 必须满足的证据/断言 |
+| --- | --- | --- |
+| DI-01 | 全新账户/无本地目录，替身平台有合法 scope | 选择器来自平台；未缓存合法范围可查询；无 Simulation；返回来源/时间/完整性 |
+| DI-02 | Region/Delay/Universe 切换及异步乱序 | 合法组合联动；保留合法值；清理失效值；旧响应不覆盖新范围 |
+| DI-03 | Dataset 可选、跨 Dataset 字段查询 | 查询返回所有已确定的匹配字段而非首个 Dataset；跨页无遗漏/重复；未完整扫描明确 partial；字段页不展示 Dataset 行 |
+| DI-04 | 目录热缓存/过期/主动刷新/读取故障 | 热命中无重复 GET；过期按需读取；无假数据；历史版本与已冻结任务不被覆盖 |
+| DI-05 | 多轴分类、规则冲突、未知字段 | 平台归属不改变；重复多标签正确去重；覆盖分母可解释；未分类可下钻；规则不能执行任意代码 |
+| DI-06 | 新增/删除/定义变化字段 | 仅受影响知识重新评估；已冻结引用仍可核验；删除对象不作为现行可用字段 |
+| DI-07 | 图谱查询 | 节点/边身份、scope、证据类型、来源完整；关系无证据不标已验证；有界查询与分页 |
+| DI-08 | 只有平台元数据 | 能生成 Category/Dataset 初步语义分类；没有探针时 UNKNOWN；无真实模型/回测的离线夹具可验证契约 |
+| DI-09 | 明确字段多选预研 | 选择封存、成员验证、按 Dataset 分组、预算及 8 槽不变量；无授权不提交；不进入资格池 |
+| DI-10 | 探针命中/部分命中/未知 POST | 全命中 0 新 Simulation；部分仅补必要探针；无重投；Long/Short 计数局限保留 |
+| RI-01 | 独立研究认知，数据画像库空 | 可依据平台事实提出方向；无画像不是失败；不可执行理论明确标注 |
+| RI-02 | 独立数据认知，无研究知识 | 可完整运行选定数据认知任务；不自动创建 Alpha 任务 |
+| RI-03 | 同 Dataset 不同字段分类 | 产生可区分的研究方向与角色；不强制固定模板或方向；来源/不确定性明确 |
+| RI-04 | 新任务有充分/部分/陈旧/冲突/无知识 | 合法知识按需消费；其余正常降级；不虚构证据或绕过关键条件 |
+| RE-01 | Regular/PPA、Super、两类来源 Optimization | 有/无认知知识均保持原 workflow/范围/表达式/审核约束；PPA 不扩展普通限制；Super native |
+| RE-02 | 研究失败、部分读回、支持或反证 | 仅发布原证据可支持的知识；不将技术失败当经济证伪；无候选也可积累知识 |
+| RE-03 | 反馈发布失败及重试 | 任务/资格状态不反转；待处理证据保留；重复发布幂等；冲突不覆盖 |
+| K-01 | 账号/来源/scope/版本不匹配、篡改 | 拒绝不合格知识/缓存；恢复保留原引用；凭证不落盘 |
+| K-02 | 并发知识发布和索引崩溃 | 不丢版本；索引可重建；无全局慢调用锁；重复证据不重复计数 |
+| K-03 | 运行中发布新知识及任务恢复 | 只在自然新阶段消费；原计划/模型调用/Intent 字节与身份不变 |
+| UI-01 | 全部菜单及图表下钻 | 类别页 Dataset、数据集页分类/字段、字段探索页 Field；来源与状态可辨；空态真实；图表表格同源 |
+| PERF-01 | 固定替身目录冷/热、跨范围及多任务 | 记录 HTTP 次数、读取/索引成本、P50/P95、返回完整性，复用现有算子基准，不以读取次数冒充 HTTP |
+| PERF-02 | 固定样本有/无知识 | 记录实际复用量、模型请求字节/可获得 Token、前置耗时、合法产出率及新探针数量；离线仅证明逻辑与基准口径，不声称真实信号质量提升 |
+
+指标定义：目录覆盖=已成功读取的分区/已明确应读取分区；分类覆盖=至少一个有效研究分类的唯一成员/已扫描可分类成员（并列扫描覆盖）；画像覆盖分 PLATFORM/语义/诊断可用且注明维度及分母；研究方向进度以预声明假设与实验状态计算，不以 Alpha 数量代替。图谱质量以可核验来源比例、冲突/待验证数量和成员一致性衡量，不以边数最大化。性能以相同样本、模型、规则及预算比较，真实 Token、真实平台延迟、预测效果均需授权实测；禁止事先承诺固定收益或节省比例。
+
+### 11.12 交付边界、待核验与交接
+
+本节设计决策：继续使用现有结构化文件和知识根目录，图谱先做有界索引与投影；不立即引入新数据库；新菜单及 API 采用逻辑建议，现有调用方经核验后收敛。尚待 M1/M4/M5 核实：BRAIN 当前账户支持的跨 Dataset 字段搜索/Category 过滤/分页及 Delay 0 目录查询能力；现有 Runtime 能否直接提供无 Dataset 的字段查询或需有界展开；零 Simulation 认知任务准入与停止/恢复；知识索引规模和最终物理布局；探针真实可辨识性；模型语义、分类、信号质量和实际成本。未知能力不得按支持处理。若直接平台查询不可用，先提供有界发现及明确 partial，不静默退回本地缓存全量假象。
+
+交付标准为实际源码、版本化契约、页面可操作性及验收证据，不以新目录、图表截图或设计文档数量计完成。当前仅完成架构和施工计划；未修改运行代码、未执行真实模型或平台请求、未更改现有任务、未合并 main。下一施工入口：核对最新 HEAD 和 §10 未关闭工作项，先将本节 M1 目录/范围基线和 M4 认知契约落地，按现有工作包依赖持续推进。
