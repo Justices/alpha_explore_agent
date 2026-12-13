@@ -48,6 +48,7 @@ class TimedGateway(RegularRehearsalGateway):
         self._lock = RLock()
         self.jobs = {}
         self.intervals = []
+        self.wall_intervals = []
         self.first_post_wall = None
         self.first_post = None
         self.max_occupied = 0
@@ -56,6 +57,7 @@ class TimedGateway(RegularRehearsalGateway):
         if command in {"simulate_batch", "enqueue_regular_batch"}:
             with self._lock:
                 started = time.monotonic()
+                wall_started = time.time()
                 if self.first_post is None:
                     self.first_post = started
                     self.first_post_wall = datetime.now().astimezone()
@@ -64,6 +66,7 @@ class TimedGateway(RegularRehearsalGateway):
                 result = super().call("simulate_batch", **params)
                 ready = time.monotonic() + SIM_DELAY
                 self.intervals.append((started, ready))
+                self.wall_intervals.append((wall_started, wall_started + ready - started))
                 self.max_occupied = max(self.max_occupied, len(self.jobs) + 1)
                 if command == "enqueue_regular_batch":
                     job_id = params["batch_id"]
@@ -91,6 +94,52 @@ class TimedGateway(RegularRehearsalGateway):
                 return {"status": "PENDING"}
         with self._lock:
             return super().call(command, **params)
+
+
+def published_demand_metrics(events, intervals, slots):
+    """Integrate fixture-only synthetic service and published group backlog.
+
+    Every published group in this fixture is eventually admitted exactly once;
+    this retrospective condition is not an online admission rule. Log wall
+    timestamps are millisecond resolution; abort on inconsistent ordering.
+    """
+    timeline = {}
+    def add(at, published=0, posted=0, completed=0):
+        row = timeline.setdefault(at, [0, 0, 0])
+        row[0] += published
+        row[1] += posted
+        row[2] += completed
+
+    for event in events:
+        if event.get("phase") == "groups_published":
+            count = event["metrics"]["groups"]
+            if count:
+                add(datetime.fromisoformat(event["time"]).timestamp(), published=count)
+    for begin, end in intervals:
+        assert end >= begin
+        add(begin, posted=1)
+        add(end, completed=1)
+    backlog = busy = 0
+    busy_seconds = idle_demand_seconds = backlog_seconds = 0.0
+    previous = None
+    for at, (published, posted, completed) in sorted(timeline.items()):
+        if previous is not None:
+            delta = at - previous
+            busy_seconds += delta * busy
+            backlog_seconds += delta * backlog
+            idle_demand_seconds += delta * min(backlog, slots - busy)
+        backlog += published - posted
+        busy += posted - completed
+        assert backlog >= 0 and 0 <= busy <= slots
+        previous = at
+    assert backlog == busy == 0
+    denominator = busy_seconds + idle_demand_seconds
+    return {"scope": "synthetic_eventually_admitted_published_groups",
+            "synthetic_service_slot_seconds": round(busy_seconds, 6),
+            "idle_slot_seconds_with_published_demand": round(idle_demand_seconds, 6),
+            "published_backlog_group_seconds": round(backlog_seconds, 6),
+            "demand_conditioned_slot_utilization": round(busy_seconds / denominator, 6)
+            if denominator else None}
 
 
 def measure(root, *, deferred, ppa=False):
@@ -143,6 +192,7 @@ def measure(root, *, deferred, ppa=False):
             "synthetic_service_slot_seconds": round(occupied_seconds, 6),
             "whole_run_reserved_slot_utilization": round(occupied_seconds / (duration * SLOTS), 6),
             "max_occupied": gateway.max_occupied,
+            "published_demand": published_demand_metrics(events, gateway.wall_intervals, SLOTS),
             "groups": len(plan["groups"]), "expressions": len(result["alpha_ids"]),
             "expressions_per_second": round(len(result["alpha_ids"]) / duration, 3),
             "model_calls_by_task": dict(Counter(model.calls)),
