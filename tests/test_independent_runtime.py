@@ -845,6 +845,23 @@ class TestIndependentRuntime(unittest.TestCase):
             Path(result["runner"]["output"]).with_suffix(".admission.json").is_file()
         )
 
+    def test_durable_occupancy_timestamps_follow_real_runtime_success(self):
+        from datetime import datetime, timezone
+        from alpha_research.integrations.brain.runtime.capacity_timing import _attempt_intervals
+
+        self._admit()
+        self.runtime.services.submission.regular(self._request())
+        folder = self.runtime.services.workspace.run_root / "batches"
+        path = next(folder.glob("*.post_started.json"))
+        marker = json.loads(path.read_text(encoding="utf-8"))
+        progress = json.loads(path.with_suffix("").with_suffix(".progress.json").read_text(encoding="utf-8"))
+        row = _attempt_intervals(path, marker, progress, datetime.now(timezone.utc))
+        self.assertFalse(row["pending"])
+        self.assertAlmostEqual(row["marker_slot_ms"],
+                               row["unconfirmed_receipt_slot_ms"] + row["recorded_receipt_slot_ms"])
+        self.assertGreaterEqual(row["admission_to_marker_ms"], 0)
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
+
     def test_regular_runtime_admits_more_than_eight_operators(self):
         self._admit()
         request = self._request()
@@ -1094,6 +1111,29 @@ class TestIndependentRuntime(unittest.TestCase):
             "operation": "POST_SIMULATIONS", "kind": "TimeoutError", "outcome": "UNKNOWN"})
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.regular(self._request())
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.resume(self.runner)
+        self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
+
+    def test_durable_unknown_occupancy_timing_extends_without_reposting(self):
+        from datetime import datetime, timezone, timedelta
+        from alpha_research.integrations.brain.runtime.capacity_timing import _attempt_intervals
+
+        self._admit()
+        self.client.post_error = TimeoutError("response lost")
+        with self.assertRaises(PlatformError):
+            self.runtime.services.submission.regular(self._request())
+        folder = self.runtime.services.workspace.run_root / "batches"
+        path = next(folder.glob("*.post_started.json"))
+        marker = json.loads(path.read_text(encoding="utf-8"))
+        progress = json.loads(path.with_suffix("").with_suffix(".progress.json").read_text(encoding="utf-8"))
+        now = datetime.now(timezone.utc)
+        original = _attempt_intervals(path, marker, progress, now)
+        later = _attempt_intervals(path, marker, progress, now + timedelta(seconds=10))
+        self.assertTrue(original["pending"])
+        self.assertAlmostEqual(later["unconfirmed_receipt_slot_ms"] -
+                               original["unconfirmed_receipt_slot_ms"], 10000)
+        self.assertEqual(later["recorded_receipt_slot_ms"], 0)
         with self.assertRaises(PlatformError):
             self.runtime.services.submission.resume(self.runner)
         self.assertEqual(sum(call[0] == "POST" for call in self.client.calls), 1)
