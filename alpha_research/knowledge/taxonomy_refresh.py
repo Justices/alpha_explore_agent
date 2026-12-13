@@ -52,6 +52,8 @@ class TaxonomyRefresh:
         result = taxonomy.summarize(merged)
         updated = {"specification": taxonomy.specification(), "classification": result,
                    "member_inputs": inputs, "previous_version": expected}
+        if "discovery" in body:
+            updated["discovery"] = body["discovery"]
         receipt = self.publisher.publish(key, proposal(key, partition["evidence"], updated, producer),
                                          expected=expected)
         return {**receipt, "classification": result, "reused": len(reusable),

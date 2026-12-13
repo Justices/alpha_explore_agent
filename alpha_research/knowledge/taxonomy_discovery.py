@@ -24,6 +24,8 @@ class TaxonomyDiscovery:
         for rule in rules:
             if not isinstance(rule, dict) or set(rule) != {"id", "axis", "label", "attribute", "matcher", "value"}:
                 raise ValueError("invalid discovered rule shape")
+            if context["kind"] == "dataset_catalog" and rule["axis"] == "field_family":
+                raise ValueError("field family axis requires a field partition")
             checked.append({**rule, "source_ref": "model-call:" + lineage["call_id"],
                             "source_sha256": lineage["decision_sha256"]})
         taxonomy = Taxonomy(checked, exclusive_axes=decision["exclusive_axes"])

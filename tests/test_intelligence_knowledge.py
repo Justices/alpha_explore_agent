@@ -150,6 +150,19 @@ class KnowledgeContracts(unittest.TestCase):
         self.assertEqual(history["total"], 2)
         self.assertEqual(history["current"], result["sha256"])
 
+    def test_incremental_refresh_falls_back_if_prior_archive_unavailable(self):
+        from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
+        first = self.publish()
+        partition = self.partition(**self.scope, dataset_id="d1", retain=True)
+        partition["snapshot_sha256"] = partition["evidence"]["sha256"] = "c" * 64
+        def unavailable(evidence):
+            raise OSError("fixture")
+        result = TaxonomyRefresh(self.repo, self.repo, verify=unavailable).refresh(
+            partition, "dataset_taxonomy", expected=first["sha256"], producer="fixture")
+        self.assertEqual(result["prior_evidence_status"], "UNAVAILABLE")
+        self.assertEqual(result["reused"], 0)
+        self.assertEqual(result["classified"], 2)
+
     def test_independent_direction_list(self):
         direction = {"name": "Revision", "mechanism": "Information diffusion",
                      "hypothesis": "Potential underreaction", "falsification": "No effect",

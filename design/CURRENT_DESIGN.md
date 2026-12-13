@@ -1196,3 +1196,16 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - 验证：新增 tests/test_intelligence_knowledge.py，扩展分区归档、分类图谱、架构依赖及契约用例；提交时已对 Workbench script 做 JavaScript 语法解析。Python 专项与全量离线测试、浏览器交互、真实平台目录读取及模型质量均未验收。GitHub push CI 自动触发，前序部分运行被后续提交取消，按最终实际结论记录，不标为 PASS。
 
 下一施工继续使用 §11.10 的 M4/M5：补齐持久知识查询/冲突与历史证据核验、分类规则模型发现及增量分类、字段族和真实关系证据、研究方向列表/方法/假设及独立可停止恢复任务，完成工作台的知识发布、图谱交互与认知探索，再接入明确 Field ID 的受管诊断。Research Agent 现行主流程不变，M2/M3 新增反馈工作尚待实施，M6 集中验收。不创建新 P/M 阶段，不切分支，不执行真实 BRAIN 请求、模型、Simulation、Alpha 提交，不合并 main。
+
+### 11.16 M4 / M5 第三批施工记录：语义发现、增量分类、历史证据与浏览（2026-12-13）
+
+状态：SOURCE_IMPLEMENTED / OFFLINE_VALIDATION_PENDING。共同原分支基线 788fd75（§10 已独立 CLOSED_OFFLINE，§11 不继承其验收）。本批 dde1d2b、d0d121a、6fdb6d5、bf2aca0、c29a0da、34b3de8 及本次收口。
+
+- M4 增量分类：Taxonomy 分离输入指纹、单成员规则匹配、结果聚合；规则指纹不变且参与匹配的属性未变化才复用成员分类，新增/变化成员重新分类，删除成员不进入新结果。旧版无 member_inputs 记录全量分类。显式 refresh 使用当前保留快照、旧版本 CAS；应用核验旧归档证据失败时全量重新计算，不复用旧分类结果。保留模型发现来源与 previous_version。当前准确快照一致时读取已保存分类并核对规则/输入指纹，不每次浏览重复执行所有规则。此为规则复用，不是自动发现新规则或统计画像增量诊断。
+- M4 自动语义发现用例：taxonomy_discovery.py 与 direction_discovery.py 独立依赖 CognitionDecisionPort、共享有界样本投影；每次最多100成员、60000 canonical JSON bytes；DecisionRequest 各新任务限制65536 bytes。返回验证规则语法、样本支持、真实字段成员、方向身份及证伪条件，模型不能自报来源，应用绑定实际 call_id、research_id、decision/context SHA 和目录快照；样本覆盖与局限明确。可提出 field_family 分类轴，不自动证明关系或实证效果。DataCognition/ResearchCognition 使用同一保留快照完成模型提议与版本发布，无需另一认知域。ResearchDirection 多条独立 CAS 发布，冲突显式返回，非事务全成败。
+- 模型适配：RecordedCognitionDecisions 使用既有 ModelInvocationService、DecisionIdentity/Request，要求显式 allow_model、独立 intelligence: 研究身份及证据 batch_dir，调用方仍须由现有 model composition 提供治理、停止、恢复及生命周期。新增两个任务 prompt，不新增 provider；为保护既有任务的完整 profile SHA，公共 role_profile.json 已恢复至 788fd75 原字节，默认角色负责解析新增任务。没有将模型调用暴露给 HTTP GET、未受管 POST 或自动定时器。**独立任务准入、实际模型运行入口、任务恢复与停止、跨操作重放仍未完成**；用例及适配器源码不能视为真实 Agent 已可启动。测试夹具使用现有 MockModelProvider，尚未执行验收。
+- M4 历史证据：新增 canonical repository verified_archive，仅历史读取允许超过当前目录 TTL，仍校验原始字节摘要、账号、来源、完整性、scope 及时间不在未来；平台适配器核验保留证据的对象归属。当前 cached / referenced 的原有效期保持不变，不由历史版本替代当前准入。历史记录查询标明 VERIFIED_HISTORICAL 或 UNAVAILABLE；完整冲突列表、独立历史对象浏览（当前平台已删除对象）和索引重建尚待建设。
+- M5 应用与工作台：POST /api/data-intelligence/refresh-taxonomy 支持指定 Dataset 或 Category 及 expected 旧版本；GET /api/intelligence/history 返回有界版本及历史证据状态；GET /api/research-intelligence/directions 未指定 direction_id 时按当前范围和 Dataset 进行有界知识扫描，每页最多读取100实体、返回50方向，显式 continuation、非冻结索引。增加独立研究方向菜单、机制/假设/字段角色/证伪及历史查看；分类关系图以可分页证据树呈现，区分平台归属及研究分类；增量更新需确认，不调用模型或 Simulation。工作台仍未接入独立认知任务启动、模型预研/停止/恢复和新 Field ID 实测。关系图谱尚不含实证经济关系。
+- 架构与验收：复用既有目录、归档、模型路由/调用 journal、CAS 知识存储及 HTTP 安全边界，无第二执行通路、模型客户端、缓存或调度器。分开语义发现及两认知应用用例，扩充架构端口及测试：增量对照全量、旧证据缺失降级、精确归档核验、方向扫描/陈旧、模型提议/样本支持/虚构字段拒绝、现有离线模型调用到发布。JavaScript 静态语法解析按提交核对；Python 自动化测试与浏览器交互仍待 M6，不关闭 M4/M5。真实模型、BRAIN 请求、Simulation、Alpha 提交未执行。
+
+下一批继续现有 M4/M5，重点补齐既有 supervisor 的零 Simulation 认知任务准入、独立任务身份/模型治理/冻结目录与恢复契约、应用/CLI/Workbench 启动停止及结果投影；再扩展语义画像与真正的关系证据、明确 Field ID 诊断及 M3 双向反馈。不得另建调度器，不改 §10 已验收三工作流和在途任务，不新增阶段或切分支。

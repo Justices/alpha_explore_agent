@@ -36,5 +36,7 @@ class ResearchCognition:
             receipt = publish_direction(self.publisher, key, evidence, partition["rows"], direction,
                                         "model-discovery", expected.get(item["id"]), discovery=metadata)
             receipts.append({"direction_id": item["id"], **receipt})
-        return {"status": "PARTIAL" if any(row["status"] == "CONFLICT" for row in receipts) else "PROPOSED",
+        status = ("NO_PROPOSALS" if not receipts else
+                  "PARTIAL" if any(row["status"] == "CONFLICT" for row in receipts) else "PROPOSED")
+        return {"status": status,
                 "receipts": receipts, "discovery": metadata}
