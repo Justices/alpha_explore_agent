@@ -340,6 +340,7 @@ class SimulationSubmissionService:
         progress.pop("receipt_recorded_at", None)
         progress.pop("capacity_completed_at", None)
         progress.pop("terminal_capacity_observed_at", None)
+        progress.pop("terminal_capacity_evidence_sha256", None)
         progress["status"] = "SUBMITTING"
         atomic_write_json(paths["progress"], progress)
         try:
