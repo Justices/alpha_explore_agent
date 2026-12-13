@@ -265,8 +265,9 @@ class PlatformCatalog:
             raise ValueError("Dataset 不属于当前范围")
         evidence = FieldCatalogQuery(self.service, self.datasets).read_partition(
             region=region, delay=delay, universe=universe, dataset=dataset_id, refresh=refresh)
-        return {**evidence, "dataset": dataset, "scope": {"region": region, "delay": delay,
-                                                          "universe": universe}}
+        return {**evidence, "dataset": dataset, "datasets": result["datasets"],
+                "categories": result["categories"], "scope": {"region": region, "delay": delay,
+                                                               "universe": universe}}
 
     def pull_fields(self, region, delay, universe, dataset_ids):
         if (not isinstance(dataset_ids, list) or not dataset_ids
