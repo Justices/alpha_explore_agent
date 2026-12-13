@@ -24,7 +24,8 @@ class TaxonomyPublication:
 def publish_classification(publisher, key, evidence, taxonomy, rows, producer, expected):
     # Declared rule provenance is not verified economic truth.
     result = taxonomy.classify(rows)
-    body = {"specification": taxonomy.specification(), "classification": result}
+    body = {"specification": taxonomy.specification(), "classification": result,
+            "member_inputs": taxonomy.member_inputs(rows)}
     record = proposal(key, evidence, body, producer)
     return {**publisher.publish(key, record, expected=expected), "classification": result}
 

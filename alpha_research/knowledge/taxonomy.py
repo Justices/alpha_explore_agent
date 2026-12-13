@@ -77,32 +77,45 @@ class Taxonomy:
         text, value = raw.casefold(), rule["value"].casefold()
         return _MATCHERS[rule["matcher"]](text, value)
 
-    def classify(self, rows):
-        identities = set()
-        groups = defaultdict(set)
-        assignments, conflicts, unclassified = {}, [], []
+    def member_inputs(self, rows):
+        """Fingerprints include only attributes actually read by these rules."""
+        attributes = sorted({rule["attribute"] for rule in self.rules})
+        members = {}
         for item in rows:
             identity = item.get("id") if isinstance(item, dict) else None
-            if not isinstance(identity, str) or not identity or identity in identities:
+            if not isinstance(identity, str) or not identity or identity in members:
                 raise ValueError("invalid or duplicate taxonomy member identity")
-            identities.add(identity)
-            matches = [rule for rule in self.rules if self._matches(rule, item)]
+            members[identity] = fingerprint_json({key: item.get(key) for key in attributes})
+        return members
+
+    def assign(self, item):
+        matches = [rule for rule in self.rules if self._matches(rule, item)]
+        groups = defaultdict(list)
+        for rule in matches:
+            groups[(rule["axis"], rule["label"])].append(rule["id"])
+        return [{"axis": axis, "label": label, "rule_ids": sorted(ids)}
+                for (axis, label), ids in sorted(groups.items())]
+
+    def summarize(self, assignments):
+        groups, conflicts, unclassified = defaultdict(set), [], []
+        for identity, tags in sorted(assignments.items()):
             axes = defaultdict(set)
-            for rule in matches:
-                axes[rule["axis"]].add(rule["label"])
-                groups[(rule["axis"], rule["label"])].add(identity)
-            if not matches:
+            if not tags:
                 unclassified.append(identity)
-            assignments[identity] = [{"axis": axis, "label": label,
-                                      "rule_ids": sorted(rule["id"] for rule in matches
-                                                         if rule["axis"] == axis and rule["label"] == label)}
-                                     for axis, labels in sorted(axes.items()) for label in sorted(labels)]
-            for axis, labels in axes.items():
+            for tag in tags:
+                axis, label = tag["axis"], tag["label"]
+                axes[axis].add(label)
+                groups[(axis, label)].add(identity)
+            for axis, labels in sorted(axes.items()):
                 if axis in self.exclusive_axes and len(labels) > 1:
                     conflicts.append({"id": identity, "axis": axis, "labels": sorted(labels)})
         return {"rule_version": self.version, "evidence_kind": "SEMANTIC_INFERRED",
-                "scanned_count": len(identities), "classified_count": len(identities) - len(unclassified),
-                "unclassified_ids": sorted(unclassified), "conflicts": conflicts,
+                "scanned_count": len(assignments), "classified_count": len(assignments) - len(unclassified),
+                "unclassified_ids": unclassified, "conflicts": conflicts,
                 "assignments": assignments,
                 "groups": [{"axis": axis, "label": label, "count": len(ids),
                             "member_ids": sorted(ids)} for (axis, label), ids in sorted(groups.items())]}
+
+    def classify(self, rows):
+        self.member_inputs(rows)
+        return self.summarize({item["id"]: self.assign(item) for item in rows})

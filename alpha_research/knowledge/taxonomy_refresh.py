@@ -1,0 +1,47 @@
+"""Explicit incremental taxonomy refresh, using existing rules and publication.
+
+A new directory snapshot is never silently substituted into a frozen task.
+Only members with identical rule inputs and an unchanged rule version reuse
+assignments. A legacy record lacking member inputs is classified in full.
+"""
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal, digest_value
+from alpha_research.knowledge.taxonomy import Taxonomy
+
+
+class TaxonomyRefresh:
+    def __init__(self, knowledge, publisher):
+        self.knowledge = knowledge
+        self.publisher = publisher
+
+    def refresh(self, partition, kind, *, expected, producer):
+        digest_value(expected)
+        key = KnowledgeKey.from_evidence(partition["evidence"], kind, "default")
+        previous = self.knowledge.latest(key)
+        if previous["status"] != "AVAILABLE" or previous["sha256"] != expected:
+            return {"status": "CONFLICT", "current": previous.get("sha256")}
+        record = previous["record"]
+        body = record["body"]
+        if record["evidence"]["sha256"] == partition["snapshot_sha256"]:
+            return {"status": "UNCHANGED", "sha256": expected,
+                    "classification": body["classification"], "reused": len(partition["rows"]),
+                    "classified": 0, "removed": 0, "added": 0}
+        taxonomy = Taxonomy(**body["specification"])
+        rows = partition["rows"]
+        inputs = taxonomy.member_inputs(rows)
+        previous_inputs = body.get("member_inputs", {})
+        old = body["classification"]
+        assignments = old["assignments"]
+        if old["rule_version"] != taxonomy.version:
+            raise ValueError("stored taxonomy rule version mismatch")
+        reusable = {key for key, value in inputs.items()
+                    if previous_inputs.get(key) == value and key in assignments}
+        merged = {row["id"]: assignments[row["id"]] if row["id"] in reusable else taxonomy.assign(row)
+                  for row in rows}
+        result = taxonomy.summarize(merged)
+        updated = {"specification": taxonomy.specification(), "classification": result,
+                   "member_inputs": inputs, "previous_version": expected}
+        receipt = self.publisher.publish(key, proposal(key, partition["evidence"], updated, producer),
+                                         expected=expected)
+        return {**receipt, "classification": result, "reused": len(reusable),
+                "classified": len(rows) - len(reusable), "removed": len(set(assignments) - set(inputs)),
+                "added": len(set(inputs) - set(assignments))}
