@@ -6,6 +6,8 @@ from alpha_research.integrations.brain.catalog_discovery import (
 )
 from alpha_research.integrations.brain.catalog_choice_cache import CatalogChoiceCache, CATALOG_TTL, _digest
 from alpha_research.integrations.brain.field_partition import FieldPartitionReader
+from alpha_research.integrations.brain.catalog_evidence import ExactCatalogEvidence
+from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 
 
 class PlatformCatalog:
@@ -136,6 +138,29 @@ class PlatformCatalog:
         return {**evidence, "dataset": dataset, "datasets": result["datasets"],
                 "categories": result["categories"], "scope": {"region": region, "delay": delay,
                                                                "universe": universe}}
+
+    def category_partition(self, *, region, delay, universe, category_id, refresh=False, retain=False):
+        """Prove native Category membership from the exact Dataset directory."""
+        directory = self.datasets(region, delay, universe, refresh=refresh)
+        if not directory["complete"] or not any(row["id"] == category_id for row in directory["categories"]):
+            raise ValueError("Category 不属于当前范围")
+        runtime = self.service.catalog
+        origin = runtime.transport.client.base_url
+        scope = {"region": region, "delay": delay, "universe": universe}
+        query = CatalogQuery.create("get_datasets", scope, origin)
+        snapshot, digest, source = ExactCatalogEvidence(
+            runtime.snapshots, self.service.catalog_maintenance).read(
+                "get_datasets", scope, query, retain=retain)
+        # Recheck exact membership after any concurrent refresh.
+        rows = [row for row in snapshot["rows"] if dataset_category(row.get("category")) == category_id]
+        if not rows:
+            raise PlatformError("category membership changed before evidence read")
+        observed = snapshot["metadata"]["fetched_at"]
+        return {"rows": rows, "snapshot_sha256": digest, "cache_status": source,
+                "observed_at": observed, "scope": scope,
+                "evidence": {"kind": "dataset_catalog", "account_namespace": snapshot["metadata"]["account_namespace"],
+                             "origin": origin, "scope": scope, "category_id": category_id,
+                             "sha256": digest, "retained": retain, "observed_at": observed}}
 
     def pull_fields(self, region, delay, universe, dataset_ids):
         if (not isinstance(dataset_ids, list) or not dataset_ids

@@ -24,6 +24,9 @@ class PlatformCatalog:
     def field_partition(self, **params):
         return self.catalog.field_partition(**params)
 
+    def category_partition(self, **params):
+        return self.catalog.category_partition(**params)
+
     def pull_fields(self, region, delay, universe, dataset_ids):
         return self.catalog.pull_fields(region, delay, universe, dataset_ids)
 

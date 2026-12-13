@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-intelligence/taxonomy", "/api/research-intelligence/directions", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/research-intelligence/directions", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -175,6 +175,7 @@ def handler_for(
                 "/api/tasks",
                 "/api/catalog/pull",
                 "/api/data-intelligence/taxonomy",
+                "/api/data-intelligence/category-taxonomy",
                 "/api/research-intelligence/directions",
                 "/api/field-prestudy",
             }:
@@ -188,7 +189,7 @@ def handler_for(
                 length = int(self.headers.get("Content-Length", "0"))
                 maximum = (
                     5 * 1024 * 1024 if self.path == "/api/workbench-records"
-                    else 256 * 1024 if self.path in {"/api/data-intelligence/taxonomy", "/api/research-intelligence/directions"}
+                    else 256 * 1024 if self.path in {"/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/research-intelligence/directions"}
                     else 16384
                 )
                 if not 0 < length <= maximum:

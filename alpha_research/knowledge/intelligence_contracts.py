@@ -6,7 +6,7 @@ import re
 from alpha_research.state.fingerprint import fingerprint_json
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
-KINDS = frozenset({"dataset_taxonomy", "research_direction"})
+KINDS = frozenset({"category_taxonomy", "dataset_taxonomy", "research_direction"})
 
 
 def text_value(value, maximum=512):
@@ -28,14 +28,23 @@ class KnowledgeKey:
     region: str
     delay: int
     universe: str
-    dataset_id: str
+    dataset_id: str | None
     kind: str
     entity_id: str
+    category_id: str | None = None
 
     def __post_init__(self):
         digest_value(self.account_namespace)
         text_value(self.origin)
-        for value in (self.region, self.universe, self.dataset_id):
+        if self.kind == "category_taxonomy":
+            if self.dataset_id is not None or self.category_id is None:
+                raise ValueError("category knowledge target required")
+            target = self.category_id
+        else:
+            if self.category_id is not None or self.dataset_id is None:
+                raise ValueError("dataset knowledge target required")
+            target = self.dataset_id
+        for value in (self.region, self.universe, target):
             if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]+", value) is None:
                 raise ValueError("invalid knowledge scope")
         if type(self.delay) is not int or self.delay not in (0, 1) or self.kind not in KINDS:
@@ -47,15 +56,20 @@ class KnowledgeKey:
         return {"region": self.region, "delay": self.delay, "universe": self.universe}
 
     def payload(self):
-        return {**self.scope, "account_namespace": self.account_namespace, "origin": self.origin,
-                "dataset_id": self.dataset_id, "kind": self.kind, "entity_id": self.entity_id}
+        result = {**self.scope, "account_namespace": self.account_namespace, "origin": self.origin,
+                  "dataset_id": self.dataset_id, "kind": self.kind, "entity_id": self.entity_id}
+        if self.category_id is not None:
+            result["category_id"] = self.category_id
+        return result
 
     @classmethod
     def from_evidence(cls, evidence, kind, entity_id):
-        if evidence.get("kind") != "field_catalog":
-            raise ValueError("verified field catalog evidence required")
+        category = kind == "category_taxonomy"
+        if evidence.get("kind") != ("dataset_catalog" if category else "field_catalog"):
+            raise ValueError("verified platform catalog evidence required")
         return cls(evidence["account_namespace"], evidence["origin"], **evidence["scope"],
-                   dataset_id=evidence["dataset_id"], kind=kind, entity_id=entity_id)
+                   dataset_id=None if category else evidence["dataset_id"], kind=kind,
+                   entity_id=entity_id, category_id=evidence["category_id"] if category else None)
 
 
 def proposal(key, evidence, body, producer):
@@ -90,3 +104,8 @@ class EvidencePublisher(Protocol):
 class RetainedFieldDirectory(Protocol):
     def field_partition(self, *, region, delay, universe, dataset_id,
                         refresh=False, retain=False) -> dict: ...
+
+
+class RetainedCategoryDirectory(Protocol):
+    def category_partition(self, *, region, delay, universe, category_id,
+                           refresh=False, retain=False) -> dict: ...
