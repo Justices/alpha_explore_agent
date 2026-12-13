@@ -36,12 +36,17 @@ METADATA_KEYS = {"unit": "units", "update_frequency": "updateFrequency",
 USES = ("signal", "auxiliary", "metadata", "unknown")
 
 
-def semantic_inputs(context):
+def semantic_definition_inputs(context):
+    """Stable source facts for historical mechanism identity, independent of probes."""
     description = context.dataset_selection.get("description")
     require_source_descriptions(description, context.fields)
     return {"contract": PROFILE_CONTRACT, "dataset_id": context.dataset_id,
             "scope": context.scope, "dataset_description": description,
-            "fields": _field_summaries(context.fields), **project_field_diagnostics(context)}
+            "fields": _field_summaries(context.fields)}
+
+
+def semantic_inputs(context):
+    return {**semantic_definition_inputs(context), **project_field_diagnostics(context)}
 
 
 def _diagnostic_projection(inputs, ids=None):

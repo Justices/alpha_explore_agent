@@ -307,6 +307,13 @@ class BatchRecoveryService:
             ).decision
         else:
             plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        from alpha_research.workflows.regular.field_diagnostics import measured_contract
+        if measured_contract(context):
+            from alpha_research.workflows.regular.field_probe_plan import validate_plan
+            locked = BatchRepository(batch_dir).get().probe_plan_sha256
+            if locked is None or hashlib.sha256(plan_path.read_bytes()).hexdigest() != locked:
+                raise ResearchError("diagnostic recovery requires the original locked probe plan")
+            validate_plan(context, plan)
         probes = plan.get("probes")
         if not isinstance(probes, list):
             raise ResearchError("probe plan is unreadable")

@@ -77,6 +77,7 @@ def load_field_diagnostics(context):
         return _load_measured(_parent_context(context))
     if getattr(context, "field_diagnostics_contract", None) != CONTRACT:
         return None
+    context = _parent_context(context)
     path = _path(context)
     if any(p.is_symlink() for p in (path, *path.parents)):
         raise BatchRecoveryRequired("field profile path is untrusted")

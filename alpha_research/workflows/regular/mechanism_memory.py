@@ -9,7 +9,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
-from alpha_research.workflows.regular.semantic_analysis import semantic_inputs
+from alpha_research.workflows.regular.semantic_analysis import semantic_definition_inputs
 
 HISTORY_LIMIT = 12
 HISTORY_SCAN_LIMIT = 24
@@ -112,7 +112,7 @@ def _child_observations(context, field_plan, child_entry):
 
 
 def build_memory(context, field_plan, structure, completed):
-    source_sha = fingerprint_json(semantic_inputs(context))
+    source_sha = fingerprint_json(semantic_definition_inputs(context))
     observations, missing = [], []
     for child in completed:
         try:
@@ -223,7 +223,7 @@ def _verified_source(directory, context=None):
             or (context.memory_account_namespace is not None
                 and prior.memory_account_namespace != context.memory_account_namespace)):
         raise ResearchError("incompatible historical research identity")
-    prior_inputs = semantic_inputs(prior)
+    prior_inputs = semantic_definition_inputs(prior)
     prior_sha = fingerprint_json(prior_inputs)
     if stored.get("source_sha256") != prior_sha or stored.get("research_id") != prior.research_id:
         raise ResearchError("mechanism memory source changed")
@@ -250,7 +250,7 @@ def publish_history(batch):
 
 def _history(context, source_sha):
     from alpha_research.workflows.regular.mechanism_sharing import published_sources, publication_valid
-    current_inputs = semantic_inputs(context)
+    current_inputs = semantic_definition_inputs(context)
     candidates = [(path, None, None) for path in context.batch_dir.parent.iterdir()]
     candidates.extend(published_sources(context))
     candidates.sort(key=lambda item: item[0].name, reverse=True)
@@ -297,7 +297,7 @@ def _history(context, source_sha):
 
 def prepare_history(context):
     path = context.batch_dir / "mechanism_history_snapshot.json"
-    source_sha = fingerprint_json(semantic_inputs(context))
+    source_sha = fingerprint_json(semantic_definition_inputs(context))
     if path.is_symlink():
         raise BatchRecoveryRequired("mechanism history path is symlinked")
     if path.exists():

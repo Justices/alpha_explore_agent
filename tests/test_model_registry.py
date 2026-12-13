@@ -33,12 +33,15 @@ class ModelRegistryTests(unittest.TestCase):
         items = describe_registry(registry())
         self.assertFalse(items["provider_invoked"])
         self.assertEqual({x["id"] for x in items["entries"]}, {
-            "codex", "claude-code", "antigravity", "deepseek", "glm", "kimi",
+            "codex", "codex-ephemeral", "claude-code", "antigravity", "deepseek", "glm", "kimi",
         })
         self.assertEqual({x["kind"] for x in items["entries"]},
                          {"agent_runtime", "llm_api"})
         self.assertNotIn('"api_key":', json.dumps(items))
         self.assertEqual(registry()["entries"]["claude-code"]["provider"], "claude_cli")
+        entries = registry()["entries"]
+        self.assertEqual(entries["codex-ephemeral"], {**entries["codex"], "session": "ephemeral"})
+        self.assertEqual(entries["codex"]["session"], "research")
 
     def test_glm_uses_bigmodel_mainland_openai_sdk_endpoint(self):
         entries = registry()["entries"]
@@ -196,7 +199,7 @@ class ModelRegistryTests(unittest.TestCase):
                 rc=research_main(["--state-root", td, "models", "list"])
             self.assertEqual(rc,0)
             rendered=json.loads(output.getvalue())
-            self.assertEqual(len(rendered["entries"]),6)
+            self.assertEqual({row["id"] for row in rendered["entries"]}, set(registry()["entries"]))
             self.assertFalse(rendered["provider_invoked"])
 
     def test_cli_inspect_assigns_llm_api_and_agent_runtime_without_calls(self):
