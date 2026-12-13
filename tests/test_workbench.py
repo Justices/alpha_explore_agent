@@ -1033,6 +1033,56 @@ class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
         self.assertIsNone(args.executor)
 
 
+class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
+    def test_first_profile_request_initializes_the_shared_account_runtime(self):
+        opened = []
+        with TemporaryDirectory() as root:
+            account = SimpleNamespace(
+                client=SimpleNamespace(catalog_account="offline@example.invalid",
+                    base_url="https://api.worldquantbrain.com"),
+                state_root=Path(root),
+                snapshot_root=Path(root) / "knowledge")
+            def open_workspace(workspace, credentials=None):
+                opened.append(credentials)
+                workspace.transport = SimpleNamespace(account=account)
+                workspace.application = object()
+                return workspace.application
+
+            with patch.object(http_handler.WorkbenchWorkspace, "open", open_workspace), \
+                 patch("alpha_research.application.queries.data_profiles.DataProfiles.query",
+                       return_value={"source": "LOCAL_CACHE_ONLY", "kind": "scopes",
+                                     "scopes": [], "items": [], "total": 0}):
+                server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+                port = server.server_address[1]
+                server.RequestHandlerClass = handler_for(["--state-root", root], port)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    origin = f"http://127.0.0.1:{port}"
+                    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                        conn.request("POST", "/api/credentials",
+                            json.dumps({"username": "offline@example.invalid", "password": "offline-secret"}),
+                            {"Origin": origin, "Content-Type": "application/json"})
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        cookie = response.getheader("Set-Cookie").split(";", 1)[0]
+                        response.read()
+                    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                        conn.request("GET", "/api/data-profiles?kind=scopes",
+                            headers={"Cookie": cookie})
+                        response = conn.getresponse()
+                        payload = json.loads(response.read())
+                    self.assertEqual(response.status, 200, payload)
+                    self.assertEqual(payload["source"], "LOCAL_CACHE_ONLY")
+                    self.assertEqual(len(opened), 1)
+                    self.assertEqual(opened[0]["username"], "offline@example.invalid")
+                finally:
+                    server.shutdown()
+                    server.RequestHandlerClass.workspace_resources.close()
+                    server.server_close()
+                    thread.join(timeout=3)
+
+
 class WorkbenchPlanEndpointTests(unittest.TestCase):
     def test_read_only_preflight_does_not_require_model_roles(self):
         entered = threading.Event()
