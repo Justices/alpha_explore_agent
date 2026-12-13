@@ -326,7 +326,7 @@ class SimulationDispatcher:
                                     name="regular-group-dispatch")
             self._consumer.start()
 
-    def wait_slot(self):
+    def wait_slot(self, *, ready_head=False):
         if not self.deferred:
             return  # Serial submission is admitted by the shared Simulation coordinator.
         deadline = time.monotonic() + 1200
@@ -344,13 +344,20 @@ class SimulationDispatcher:
                     waiting = True
                 self.collect(wait_seconds=2)
             else:
-                slots = self.gateway.call("simulation_slots")
+                slots = self.gateway.call("simulation_slots", include_diagnostics=True)
                 if (
                     not isinstance(slots, dict)
                     or slots.get("limit") != MAX_SLOTS
                     or type(slots.get("available")) is not int
                 ):
                     raise ResearchError("simulation slot state unavailable")
+                sample = {"task_reserved": self.slots, "account_pending": slots.get("pending"),
+                          "available": slots["available"], "ready_head": int(ready_head),
+                          "queued": self.queued_count, "in_flight": len(self.jobs),
+                          **{key: slots.get(key) for key in ("task_pending",
+                              "task_receipt_recorded", "task_unconfirmed")}}
+                write_pipeline_progress("回测槽位观测", phase="slot_capacity_sample",
+                                        workflow=self.workflow, metrics=sample)
                 if slots["available"] > 0:
                     return slots
                 if not self.jobs and self.failed:
@@ -369,10 +376,15 @@ class SimulationDispatcher:
                     else:
                         write_progress("当前任务暂无可用回测槽位，等待回测完成或恢复")
                     waiting = True
+                blocked_started = time.monotonic()
                 if self.jobs:
                     self.collect(wait_seconds=2)
                 else:
                     time.sleep(2)
+                write_pipeline_progress("回测槽位阻塞等待（起点采样）",
+                                        phase="slot_blocked_interval", workflow=self.workflow,
+                                        metrics={**sample, "wait_ms": round(
+                                            (time.monotonic() - blocked_started) * 1000, 3)})
             if time.monotonic() >= deadline:
                 raise BatchRecoveryRequired(
                     "simulation slot wait timed out; reconcile pending jobs"
@@ -406,7 +418,7 @@ class SimulationDispatcher:
             write_progress(f"第 {entry['group']} 组完整信号家族超出剩余表达式预算，未提交")
             return False
         slot_started = time.monotonic()
-        slot_snapshot = self.wait_slot()
+        slot_snapshot = self.wait_slot(ready_head=True)
         write_pipeline_progress("回测槽位已就绪", phase="slot_ready", workflow=self.workflow,
                                 metrics={"wait_ms": round((time.monotonic() - slot_started) * 1000, 3),
                                          "queued": self.queued_count, "in_flight": len(self.jobs),
