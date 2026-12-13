@@ -163,6 +163,33 @@ class CatalogOnDemandTests(unittest.TestCase):
                 self.read(task, "get_operators", {}, case="case_2")
         self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
 
+    def test_operator_observations_distinguish_lookup_sources_and_failure(self):
+        first = self.task("first")
+        self.read(first, "get_operators", {})
+        self.read(first, "get_operators", {})
+        self.read(first, "get_operators", {}, case="case_2")
+        second = self.task("second")
+        self.read(second, "get_operators", {})
+        with patch.object(self.account.snapshots, "CATALOG_MAX_AGE", timedelta(seconds=-1)):
+            with self.assertRaises(PlatformError):
+                self.read(first, "get_operators", {}, case="case_3")
+
+        def metrics(task):
+            return {row["kind"]: row for row in task.observations.snapshot()
+                    if row["endpoint"] == "OPERATORS"}
+
+        observed = metrics(first)
+        self.assertEqual(observed["catalog_lookup"]["count"], 4)
+        self.assertEqual(observed["catalog_lookup"]["errors"], 1)
+        for kind in ("catalog_platform_fetch", "catalog_case_hit", "catalog_task_hit"):
+            self.assertEqual(observed[kind]["count"], 1)
+        self.assertNotIn("catalog_shared_hit", observed)
+        other = metrics(second)
+        self.assertEqual(other["catalog_lookup"]["count"], 1)
+        self.assertEqual(other["catalog_shared_hit"]["count"], 1)
+        self.assertNotIn("catalog_platform_fetch", other)
+        self.assertEqual([call[:2] for call in self.client.calls], [("GET", "/operators")])
+
     def test_concurrent_tasks_share_one_fetch_and_keep_separate_references(self):
         first, second = self.task("first"), self.task("second")
         start = Barrier(2)
