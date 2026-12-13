@@ -33,14 +33,16 @@ def save_simulation_failure(collector, request, paths, progress, failure):
                 proof = terminal_failure_evidence(marker, read_platform_json(marker), progress)
                 if proof is not None:
                     progress["terminal_failure"] = proof
+                    return proof
             except PlatformError:
                 pass  # Missing evidence must retain occupancy.
 
     # Preserve an already verified historical observation before replacing
     # last_failure with an incomplete observation from another recovery read.
-    remember_terminal()
+    previous_terminal = remember_terminal()
 
     def persist():
+        nonlocal previous_terminal
         # Publish a new immutable observation before moving the progress pointer.
         # Interrupted pointer writes must leave its previous digest valid.
         target = output.with_name(f"{output.stem}.failure.{uuid4().hex}.json")
@@ -54,10 +56,11 @@ def save_simulation_failure(collector, request, paths, progress, failure):
         }
         # Timestamp only the first newly verified full terminal observation.
         # An older proof without timing remains unknown, not backdated.
-        had_terminal = progress.get("terminal_failure") is not None
-        remember_terminal()
-        if not had_terminal and progress.get("terminal_failure") is not None:
+        verified = remember_terminal()
+        if verified is not None and verified != previous_terminal:
             progress["terminal_capacity_observed_at"] = datetime.now(timezone.utc).isoformat()
+            progress["terminal_capacity_evidence_sha256"] = verified["evidence_sha256"]
+        previous_terminal = verified
         atomic_write_json(paths["progress"], progress)
 
     persist()  # Preserve the parent even if a subsequent child read is interrupted.
