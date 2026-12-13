@@ -5,6 +5,7 @@ from alpha_research.agents.decisions import (
     DecisionRequest,
     DecisionResult,
 )
+from alpha_research.agents.backend_validation import uses_codex_research_thread
 from alpha_research.agents.model_contracts import (
     ProviderRequest,
     ProviderResponse,
@@ -431,10 +432,7 @@ class ModelInvocationService:
                     selected_role, selected_backend, config.get("model"), call_id, task_label)
         write_progress(f"正在请求模型决策 · {task_label}")
         try:
-            if (
-                config.get("provider") == "codex_cli"
-                and config.get("session", "research") == "research"
-            ):
+            if uses_codex_research_thread(config, task):
                 # Stable research thread namespace; routed roles use independent
                 # sessions to prevent context leakage.
                 thread_path = self._thread_path(identity.research_id, selected_role)
@@ -442,7 +440,8 @@ class ModelInvocationService:
                     ProviderRequest.create(task, context, thread_path=thread_path, call_id=call_id)
                 )
             else:
-                # Explicit Codex session=ephemeral does not create a thread.
+                # Ephemeral Codex calls (including opted-in semantic calls) do
+                # not create or advance the persistent research usage journal.
                 provider_response = self.model.complete(
                     ProviderRequest.create(task, context)
                 )

@@ -143,6 +143,57 @@ class TestConfiguredModelClient(unittest.TestCase):
                 {"11111111-1111-4111-8111-111111111111"},
             )
 
+    def test_codex_semantic_ephemeral_does_not_advance_persistent_thread(self):
+        commands = []
+        persistent_thread = "11111111-1111-4111-8111-111111111111"
+        ephemeral_thread = "22222222-2222-4222-8222-222222222222"
+
+        def run(command, **kwargs):
+            commands.append(command)
+            ephemeral = "--ephemeral" in command
+            events = [
+                {"type": "thread.started", "thread_id": ephemeral_thread if ephemeral else persistent_thread},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": '{"ok":true}'}},
+                {"type": "turn.completed", "usage": {
+                    "input_tokens": 18 if "resume" in command else 9, "output_tokens": 0}},
+            ]
+            return CompletedProcess(command, 0, "\\n".join(map(json.dumps, events)), "")
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch("shutil.which", return_value=sys.executable),
+            patch("subprocess.run", side_effect=run),
+        ):
+            recorder = build_model_invocations(build_model_provider(
+                {"provider": "codex_cli", "session": "semantic_ephemeral"}), Path(root))
+            identity = DecisionIdentity.create(research_id="regular:hybrid")
+            for index, task in enumerate(("analyze_dataset_semantics", "plan_probes",
+                                          "analyze_field_semantics", "construct_batch")):
+                result = recorder.invoke(DecisionRequest.create(task, {"packet": index}, identity=identity))
+                self.assertEqual(result.decision, {"ok": True})
+            self.assertEqual(len(commands), 4)
+            self.assertIn("--ephemeral", commands[0])
+            self.assertIn("--ephemeral", commands[2])
+            self.assertNotIn("resume", commands[0])
+            self.assertNotIn("resume", commands[2])
+            self.assertNotIn("--ephemeral", commands[1])
+            self.assertNotIn("resume", commands[1])
+            self.assertEqual(commands[3][-2:], [persistent_thread, "-"])
+            threads = list((Path(root) / "codex_threads").glob("*/thread.json"))
+            self.assertEqual(len(threads), 1)
+            self.assertEqual(json.loads(threads[0].read_text(encoding="utf-8"))["thread_id"],
+                             persistent_thread)
+            records = [json.loads(path.read_text(encoding="utf-8")) for path in
+                       (Path(root) / "logs" / "model_calls").glob("*.record.json")]
+            self.assertEqual(len(records), 4)
+            by_task = {row["task"]: row for row in records}
+            for task in ("analyze_dataset_semantics", "analyze_field_semantics"):
+                self.assertIsNone(by_task[task].get("codex_thread_id"))
+                self.assertEqual(by_task[task]["token_in"], 9)
+            for task in ("plan_probes", "construct_batch"):
+                self.assertEqual(by_task[task]["codex_thread_id"], persistent_thread)
+                self.assertEqual(by_task[task]["token_in"], 9)
+
     def test_unknown_codex_thread_creation_blocks_a_second_start(self):
         with (
             tempfile.TemporaryDirectory() as root,

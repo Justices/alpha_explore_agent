@@ -836,3 +836,9 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 基线 31b626e；算子与原生六场景专项的本地关闭结论保留。现有共享 Runtime 的原 POST marker 附加 admission_ready_at/post_started_at；同一 progress 的 SUBMITTED/COMPLETE 写入附加 receipt_recorded_at/capacity_completed_at；首次完整 terminal evidence 写入附加 terminal_capacity_observed_at 及对应已验证 evidence_sha256，后续不完整诊断不得延长已释放时段。无需额外平台请求或新账本文件；原 ledger.pending/submissions 判定、配额、幂等、连接前失败证明与恢复机制不改变。
 
 复用 SubmissionLedger.records 的本地扫描，新增 retained_occupancy_timing：按当前账户与唯一 task owner 聚合保留 marker 的占用、未确认回执、已记录回执、最终准入到 marker 的时间；pending 至查询时间，已结算至记录的完成时间或与终态证明绑定的时间，单次 batch marker 计一槽。校验 attempt/request/receipt identity、状态、URL 形状、时区及时间顺序。时间缺失或不一致不作估算，部分扫描失败返回 unavailable。仅任务详情 API 输出 retained_occupancy_timing，不增加 task-list 轮询扫描；无 Runtime/账号不返回伪造数据。它是保留记录的本地 wall-clock 积分，含停机未结算时间，不是平台物理运行时长。已清除的 connect-timeout marker、删除记录、准入之前未观测的合法 idle 区间不在其中；正常 POST 传输期也属于未确认回执，不能等同于已知 OUTCOME_UNKNOWN。连续实际合法容量利用率仍需要真实外部占用/可用性观测，不得将采样或本地账本冒充该实测指标。离线需求条件利用率沿用固定合成 fixture。新增真实替身 Runtime 成功/失联、终态证据绑定及 deterministic 积分/缺失/倒序/账户隔离测试。以上仅源码施工；真实 BRAIN/model/Alpha 提交及主分支合并均未发生。
+
+### 字段预研及语义调用重复开销整改（2026-12-13）
+
+基线 d0ba08b。探针计划的有界内存 memo 规范化为与已批准 probe identity 等价的字段定义、scope、实际探针 settings；动态筛选统计仍参与 CATALOG_ONLY 决策，旧契约保留完整 scope。完整算子快照指纹、账号、证据 TTL 与锁内二次读取不变；不将 memo 命中等同于平台实测命中。Dataset 语义新增精确请求缓存，仅新批次可复用，绑定账号、完整稳定输入、调用会话与来源摘要，部分批次的已验证 Dataset 和完整字段包可供后续新批次复用；已开放恢复批次仍走原模型 journal。新增 semantic_dataset_cache 观测与工作台展示，不作为研究准入证据。
+
+新增可选模型注册 codex-semantic-ephemeral（session=semantic_ephemeral）。仅 analyze_dataset_semantics / analyze_field_semantics 走既有 Codex ephemeral 路径，其他任务保留 research/role 固定线程及累计 usage journal；不改模型逻辑请求、提示词或源证据，不改默认 codex 注册。新模式由用户在新任务显式选择，配置与 route fingerprint 隔离，不迁移已封存任务；不得自动切换在途任务或用缓存绕过未知模型调用。新增替身 CLI 命令、会话隔离、用量及精确缓存测试；当前提交尚待离线 CI。真实模型 Token 节约、缓存命中率及研究质量须在同样本/模型/规则下另行授权验证。无真实 BRAIN、模型调用、Alpha 提交或 main 合并。

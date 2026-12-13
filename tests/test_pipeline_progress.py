@@ -84,6 +84,7 @@ class PipelineProgressTest(unittest.TestCase):
             {"phase": "model_failed", "metrics": {"elapsed_ms": 40}},
             {"phase": "semantic_packet_cache", "metrics": {"cache_hits": 1}},
             {"phase": "semantic_packet_cache", "metrics": {"cache_misses": 1}},
+            {"phase": "semantic_dataset_cache", "metrics": {"cache_hits": 1}},
             {"phase": "batch_qualified", "workflow": "super", "metrics": {"readback_delay_ms": 80}},
             {"phase": "batch_qualified", "workflow": "optimization", "metrics": {"readback_delay_ms": 100}},
             {"phase": "unknown", "metrics": {"secret": 123}},
@@ -93,6 +94,8 @@ class PipelineProgressTest(unittest.TestCase):
         self.assertEqual(summary["observations"], 7)
         self.assertEqual(summary["model"], {"returned": 2, "failed": 1,
             "usage_known": 1, "usage_unknown": 2, "token_in": 20, "token_out": 5})
+        self.assertEqual(summary["cache"]["semantic_dataset_cache"],
+                         {"cache_hits": 1, "cache_misses": 0, "saved_reuses": 0})
         self.assertEqual(summary["cache"]["semantic_packet_cache"],
                          {"cache_hits": 1, "cache_misses": 1, "saved_reuses": 0})
         self.assertEqual(summary["durations"]["batch_qualified.readback_delay_ms"],

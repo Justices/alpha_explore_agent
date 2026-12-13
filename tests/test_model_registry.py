@@ -33,7 +33,7 @@ class ModelRegistryTests(unittest.TestCase):
         items = describe_registry(registry())
         self.assertFalse(items["provider_invoked"])
         self.assertEqual({x["id"] for x in items["entries"]}, {
-            "codex", "codex-ephemeral", "claude-code", "antigravity", "deepseek", "glm", "kimi",
+            "codex", "codex-ephemeral", "codex-semantic-ephemeral", "claude-code", "antigravity", "deepseek", "glm", "kimi",
         })
         self.assertEqual({x["kind"] for x in items["entries"]},
                          {"agent_runtime", "llm_api"})
@@ -42,6 +42,7 @@ class ModelRegistryTests(unittest.TestCase):
         entries = registry()["entries"]
         self.assertEqual(entries["codex-ephemeral"], {**entries["codex"], "session": "ephemeral"})
         self.assertEqual(entries["codex"]["session"], "research")
+        self.assertEqual(entries["codex-semantic-ephemeral"], {**entries["codex"], "session": "semantic_ephemeral"})
 
     def test_glm_uses_bigmodel_mainland_openai_sdk_endpoint(self):
         entries = registry()["entries"]

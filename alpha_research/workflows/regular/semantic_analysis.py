@@ -305,6 +305,8 @@ def _dataset_cache_read(context, request, inputs):
             return None
         record = read_json(path)
         if (not isinstance(record, dict) or record.get("contract") != DATASET_CACHE_CONTRACT
+                or "account_namespace" not in record
+                or record["account_namespace"] != getattr(context, "memory_account_namespace", None)
                 or record.get("request") != request
                 or record.get("request_sha256") != fingerprint_json(request)
                 or not _text(record.get("origin_research_id"))):
@@ -334,6 +336,7 @@ def _dataset_cache_publish(context, request, row, call):
                 return
             atomic_write_json(path, {
                 "contract": DATASET_CACHE_CONTRACT, "request": request,
+                "account_namespace": getattr(context, "memory_account_namespace", None),
                 "request_sha256": fingerprint_json(request), "dataset": row,
                 "dataset_sha256": fingerprint_json(row), "call": call,
                 "origin_research_id": context.research_id,
@@ -450,6 +453,10 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         stable = record.get("request_policy") == STABLE_REQUEST_POLICY
         # An open checkpoint may already have dispatched this exact call.
         cached = _dataset_cache_read(context, request, inputs) if stable and not resumed else None
+        if stable and not resumed:
+            write_pipeline_progress("Dataset 语义缓存状态", phase="semantic_dataset_cache", workflow=workflow,
+                                    metrics={"cache_hits": int(cached is not None),
+                                             "cache_misses": int(cached is None)})
         if cached is not None:
             row, call = cached
         else:

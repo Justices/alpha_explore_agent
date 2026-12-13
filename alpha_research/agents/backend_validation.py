@@ -30,6 +30,17 @@ def backend_kind(provider):
     raise AgentConfigError(f"unsupported backend provider: {provider}")
 
 
+def uses_codex_research_thread(config, task):
+    """The opt-in hybrid mode isolates self-contained semantic decisions only."""
+    if config.get("provider") != "codex_cli":
+        return False
+    session = config.get("session", "research")
+    return session == "research" or (
+        session == "semantic_ephemeral"
+        and task not in {"analyze_dataset_semantics", "analyze_field_semantics"}
+    )
+
+
 def validate_backend(name, spec):
     """Validate one named registry/backend definition before routing."""
     if not isinstance(name, str) or not name or not isinstance(spec, dict):
@@ -62,7 +73,7 @@ def validate_backend(name, spec):
         }
         if (set(spec) - allowed
                 or spec.get("sandbox", "read-only") != "read-only"
-                or spec.get("session", "research") not in {"research", "ephemeral"}):
+                or spec.get("session", "research") not in {"research", "ephemeral", "semantic_ephemeral"}):
             raise AgentConfigError(
                 "Codex research backend requires read-only sandbox and a valid session mode")
     if provider == "claude_cli":

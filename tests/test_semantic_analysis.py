@@ -88,6 +88,35 @@ class SemanticAnalysisTests(unittest.TestCase):
             with self.assertRaises(ResearchError):
                 validate_record(saved, semantic_inputs(second), complete=True)
 
+    def test_dataset_cache_rejects_wrong_account_or_tampered_payload(self):
+        from alpha_research.workflows.regular.semantic_analysis import (
+            _dataset_cache_path, _dataset_request, stable_semantic_inputs,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            first.memory_account_namespace = "a" * 64
+            model = Mock()
+            model.decide.side_effect = decision
+            with self.assertRaises(ResearchError):
+                prepare_semantics(first, model, None, stopped=lambda: model.decide.call_count >= 1)
+            request = _dataset_request(stable_semantic_inputs(semantic_inputs(first)))
+            original = read_json(_dataset_cache_path(first, request))
+            second = context(Path(directory) / "b")
+            second.memory_account_namespace = "b" * 64
+            # A record copied into another account's path is not valid there.
+            atomic_write_json(_dataset_cache_path(second, request), original)
+            model.reset_mock()
+            with self.assertRaises(ResearchError):
+                prepare_semantics(second, model, None, stopped=lambda: model.decide.call_count >= 1)
+            self.assertEqual(model.decide.call_args.args[0], "analyze_dataset_semantics")
+            original["dataset"]["description_excerpt"] = "fabricated excerpt"
+            atomic_write_json(_dataset_cache_path(first, request), original)
+            third = context(Path(directory) / "c")
+            third.memory_account_namespace = first.memory_account_namespace
+            model.reset_mock()
+            prepare_semantics(third, model, None)
+            self.assertEqual(model.decide.call_count, 3)
+
     def test_dataset_cache_does_not_override_an_open_checkpoint(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "a")
