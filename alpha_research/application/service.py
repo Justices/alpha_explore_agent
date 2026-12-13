@@ -1,6 +1,7 @@
 """Shared research application boundary for CLI and Workbench adapters."""
 
 from uuid import uuid4
+from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS, validate_cognition_admission
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION, require_current_research_contract
 from dataclasses import replace
 from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
@@ -142,10 +143,15 @@ class ResearchApplication:
         configuration_snapshot=None,
         workspace_binding=None,
     ):
-        if type(slots) is not int or not 1 <= slots <= 8:
-            raise ValueError("simulation slots must be an integer from 1 to 8")
-        if workflow != "regular" and slots != 1:
-            raise ValueError("Super, Optimization and planning use one slot")
+        if workflow in COGNITION_WORKFLOWS:
+            validate_cognition_admission(workflow, command, selection, slots)
+            if workspace_binding is not None and workspace_binding.layout != "isolated":
+                raise ValueError("cognition requires its own workspace")
+        else:
+            if type(slots) is not int or not 1 <= slots <= 8:
+                raise ValueError("simulation slots must be an integer from 1 to 8")
+            if workflow != "regular" and slots != 1:
+                raise ValueError("Super, Optimization and planning use one slot")
         if (
             not isinstance(command, (list, tuple))
             or not command
@@ -175,6 +181,8 @@ class ResearchApplication:
                 "recover-workflow",
                 "recover-task",
             },
+            "data_cognition": {"cognition-data"},
+            "research_cognition": {"cognition-research"},
             "regular_plan": {"plan-regular"},
             "super_plan": {"plan-super"},
             "optimization_plan": {"plan-optimization"},

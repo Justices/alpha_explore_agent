@@ -205,6 +205,12 @@ class TaskSupervisor:
                         None,
                     )
                     if row is None:
+                        # Different resource class: zero-slot cognition neither
+                        # bypasses another eligible Simulation task nor waits for remote slots.
+                        row = next((item for item in recoverable if item["status"] == "queued"
+                                    and (item["slots"] == 0) != (self.tasks.load(task_id)["slots"] == 0)
+                                    and self.admission.inspect(item)["can_admit"]), None)
+                    if row is None:
                         logger.debug("等待任务容量准入", extra={"task_id": task_id})
                         return
                     task_id = row["task_id"]

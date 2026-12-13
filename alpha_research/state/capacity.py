@@ -17,8 +17,9 @@ class SlotAllocator:
         self._active = {}
         self._closed = False
 
-    def acquire(self, task, slots, *, timeout=1200, stopped=lambda: False):
-        if type(slots) is not int or not 1 <= slots <= self.limit:
+    def acquire(self, task, slots, *, timeout=1200, stopped=lambda: False, cognition=False):
+        if (type(slots) is not int or type(cognition) is not bool
+                or (slots != 0 if cognition else not 1 <= slots <= self.limit)):
             raise SlotAdmissionError("invalid research slot allocation")
         ticket = (task, slots)
         deadline = monotonic() + timeout
@@ -36,10 +37,11 @@ class SlotAllocator:
                 while True:
                     if self._closed or stopped():
                         raise SlotAdmissionError("research admission stopped")
-                    if (
-                        self._waiting[0] == ticket
-                        and sum(self._active.values()) + slots <= self.limit
-                    ):
+                    eligible = next((item for item in self._waiting
+                                     if (item[1] == 0) == cognition), None)
+                    if (eligible == ticket
+                            and (sum(value == 0 for value in self._active.values()) < 2 if cognition
+                                 else sum(self._active.values()) + slots <= self.limit)):
                         self._active[task] = slots
                         return
                     remaining = deadline - monotonic()
@@ -86,6 +88,8 @@ def effective_capacity(allocations, platform, limit=8):
 def can_allocate(task, slots, allocations, platform, limit=8):
     if task in allocations:
         return False
+    if slots == 0:
+        return sum(value == 0 for value in allocations.values()) < 2 and not platform["by_task"].get(task, 0)
     if sum(allocations.values()) + slots > limit:
         return False
     # Recovery may reclaim its own already occupied remote slots. It cannot

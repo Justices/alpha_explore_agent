@@ -3,6 +3,7 @@
 from alpha_research.state.capacity import can_allocate, effective_capacity
 from alpha_research.domain.tasks import AdmittedExecution
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS, validate_cognition_admission
 
 
 class AdmissionService:
@@ -11,6 +12,8 @@ class AdmissionService:
         self.tasks = tasks
 
     def inspect(self, row):
+        if row["slots"] == 0 or row.get("workflow") in COGNITION_WORKFLOWS:
+            validate_cognition_admission(row["workflow"], row["active_args"], row.get("models"), row["slots"])
         allocations = self.runtime.allocator.snapshot()["allocations"]
         platform = self.runtime.capacity_snapshot()
         lock = self.tasks.execution_lock(row["task_id"])
@@ -35,6 +38,7 @@ class AdmissionService:
             timeout=0,
             stopped=lambda: self.runtime.closing.is_set()
             or self.tasks.stop_path(task_id).exists(),
+            **({"cognition": True} if row["slots"] == 0 else {}),
         )
         return AdmittedExecution(
             task_id,

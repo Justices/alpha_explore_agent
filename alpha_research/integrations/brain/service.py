@@ -175,8 +175,8 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 state = workspace / "state"
             else:
                 state = self.server.state_root
-            if mode == "regular" and task_id is None:
-                raise ValueError("mutating connection requires isolated task")
+            if mode == "regular" and (task_id is None or type(slots) is not int or slots < 1):
+                raise ValueError("mutating connection requires positive admitted Simulation capacity")
             stop_signals = StopSignals(state)
             stop_signals.global_flag = self.server.state_root / "stop.flag"
             stop_signals.launch_flag = (

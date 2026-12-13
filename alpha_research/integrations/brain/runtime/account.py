@@ -224,7 +224,7 @@ class BrainAccountRuntime:
         with self._lock:
             if (task_id in self._task_connections
                     or any(session.binding.task_id == task_id for session in self._sessions.values())
-                    or self.allocator.snapshot()["allocations"].get(task_id, 0)):
+                    or task_id in self.allocator.snapshot()["allocations"]):
                 raise ValueError("研究的回测连接或槽位仍在运行，请等待退出后删除")
             yield
 
