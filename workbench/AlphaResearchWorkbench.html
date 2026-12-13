@@ -934,7 +934,7 @@ function profilePage(){
    '<label>搜索<input id="profile-search" maxlength="200" value="'+esc(state.q)+'" placeholder="ID / 名称 / 描述"></label><button data-act="profile-search">查询</button>'+
    (prepare?'<button data-act="profile-prepare" '+(!state.scope||!state.dataset||profilePreparing?"disabled":"")+'>预先准备字段目录</button>':"")+'</div>';
  let body=filters+'<div class="toolbar">仅浏览本地证据；未知不等于零，历史观测不等于当前实测。'+(d?.scope_scan_limited?" · 范围扫描已达上限":"")+'</div>';
- if(prepare)body+='<div class="toolbar">实测预研按 Field ID 排序选择 MATRIX/VECTOR 字段，优先复用缓存，只执行缺失且支持的探针；单任务占一个回测槽。目录准备不回测。</div>'+
+ if(prepare)body+='<div class="toolbar">实测预研偏移从 0 开始，按字段画像中的「预研序号」选择 MATRIX/VECTOR 字段；GROUP 不计入序号。优先复用缓存，只执行缺失且支持的探针；单任务占一个回测槽。目录准备不回测。</div>'+
  '<div class="profile-query"><label>起始偏移<input id="prestudy-offset" type="number" min="0" step="1" value="'+esc(prestudyState.offset)+'"></label><label>字段数量（1–100）<input id="prestudy-count" type="number" min="1" max="100" step="1" value="'+esc(prestudyState.count)+'"></label><label>探针表达式预算（1–1200）<input id="prestudy-budget" type="number" min="1" max="1200" step="1" value="'+esc(prestudyState.budget)+'"></label><button class="primary" data-act="profile-measure" '+(!state.scope||!state.dataset||profilePreparing?"disabled":"")+'>启动实测预研</button></div>';
  if(state.loading)return panel("数据画像",body+blank("正在读取","正在查询本地知识缓存。"));
  if(state.error)return panel("数据画像",body+blank("无法读取",esc(state.error),'<button data-act="profile-search">重试</button>'));
@@ -942,7 +942,7 @@ function profilePage(){
  if(kind==="fields")body+='<div class="toolbar">诊断观测使用平台组合掩码的 Long/Short count，不等同于原始字段分布统计，也不能单独证明数据发布时间或无前视。</div>';
  if(kind==="scopes")body+=table(["Region","Delay","Universe","数据集数量","目录状态","更新时间"],d.items.map(r=>[r.region,r.delay,r.universe,r.dataset_count,profileStatus[r.status]||r.status,r.observed_at].map(profileText)));
  else if(kind==="datasets")body+=table(["Dataset","类别","目录字段数","已缓存字段数","覆盖率","AlphaCount","字段缓存状态","字段更新时间"],d.items.map(r=>[r.id,r.category,r.field_count,r.cached_field_count,r.coverage,r.alpha_count,profileStatus[r.fields_status]||r.fields_status,r.fields_observed_at].map(profileText)));
- else body+=table(["Field ID / 描述","类型","Coverage / DateCoverage","AlphaCount","单位","画像版本状态","六维诊断"],d.items.map(r=>[esc(r.id)+'<div style="color:var(--muted)">'+profileText(r.description)+'</div>',profileText(r.type),profileText(r.coverage)+" / "+profileText(r.date_coverage),profileText(r.alpha_count),profileText(r.units),profileText(profileStatus[r.profile_status]||r.profile_status)+'<div>'+profileText(r.profile_observed_at)+'</div>'+profileScope(r),'<div class="profile-diag">'+profileDiagnostics(r)+'</div>']));
+ else body+=table(["Field ID / 描述","预研序号","类型","Coverage / DateCoverage","AlphaCount","单位","画像版本状态","六维诊断"],d.items.map(r=>[esc(r.id)+'<div style="color:var(--muted)">'+profileText(r.description)+'</div>',r.prestudy_eligible?String(r.prestudy_index):"不参与",profileText(r.type),profileText(r.coverage)+" / "+profileText(r.date_coverage),profileText(r.alpha_count),profileText(r.units),profileText(profileStatus[r.profile_status]||r.profile_status)+'<div>'+profileText(r.profile_observed_at)+'</div>'+profileScope(r),'<div class="profile-diag">'+profileDiagnostics(r)+'</div>']));
  if(kind!=="scopes")body+='<div class="profile-query"><button data-act="profile-prev" '+(d.page<=1?"disabled":"")+'>上一页</button><span>第 '+d.page+' 页 / 共 '+d.total+' 条</span><button data-act="profile-next" '+(d.page*d.page_size>=d.total?"disabled":"")+'>下一页</button></div>';
  return panel("数据画像",body);
 }
