@@ -75,16 +75,17 @@ class WorkbenchWorkspace:
     def account(self):
         return self.transport.account if self.transport is not None else None
 
-    def queries(self):
+    def queries(self, runtime=None):
         return QueryService(
-            root=self.root, tasks=TaskRepository(self.root), runtime=self.account
+            root=self.root, tasks=TaskRepository(self.root),
+            runtime=self.account if runtime is None else runtime
         )
 
     @contextmanager
-    def read_queries(self):
+    def read_queries(self, runtime=None):
         """Close status-reader handles before local deletion can move their files."""
         with self._lock:
-            yield self.queries()
+            yield self.queries(runtime)
 
     def snapshot(self):
         with self._lock:
