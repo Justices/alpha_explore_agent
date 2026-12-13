@@ -13,7 +13,9 @@ import math
 
 _current = ContextVar("brain_runtime_observations", default=None)
 _KINDS = frozenset({"http_request", "transport_attempt", "transport_operation",
-                    "retry_wait", "session_lock_wait"})
+                    "retry_wait", "session_lock_wait", "catalog_lookup",
+                    "catalog_case_hit", "catalog_task_hit", "catalog_shared_hit",
+                    "catalog_platform_fetch"})
 _METHODS = frozenset({"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
 _ENDPOINTS = frozenset({"UNKNOWN", "OTHER", "SIMULATION_STATUS", "SIMULATIONS",
     "ALPHA_RECORDSET", "ALPHA_CORRELATION", "ALPHA_SUBRESOURCE", "ALPHA_DETAILS",
