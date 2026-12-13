@@ -1,4 +1,8 @@
 """Deterministic six-dimensional diagnostic plans; no model or HTTP calls."""
+import json
+import math
+from functools import lru_cache
+
 from alpha_research.expressions.validator import validate
 from alpha_research.knowledge.field_probe_cache import probe_identity, valid_observation
 from alpha_research.state.fingerprint import fingerprint_json
@@ -66,20 +70,44 @@ def _runner_probe(row, identity):
 
 
 def candidates(context):
-    settings = platform_settings(context.scope, probe=True)
-    operators = set(context.operators)
-    catalog = {f["id"]: {"dataset": context.dataset_id, "type": f["type"]} for f in context.fields}
+    # Only canonical inputs enter the bounded memo. Return independent
+    # objects because callers persist and extend their own plans.
+    inputs = {"scope": context.scope, "fields": context.fields,
+              "operators": sorted(context.operators),
+              "operator_catalog": context.operator_catalog,
+              "dataset_id": context.dataset_id, "account": context.memory_account_namespace}
+    key = json.dumps(inputs, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return json.loads(_candidate_json(key))
+
+
+@lru_cache(maxsize=8)
+def _candidate_json(key):
+    inputs = json.loads(key)
+    scope, fields = inputs["scope"], inputs["fields"]
+    dataset, account = inputs["dataset_id"], inputs["account"]
+    settings = platform_settings(scope, probe=True)
+    operators = set(inputs["operators"])
+    definitions = inputs["operator_catalog"]
+    definitions_digest = fingerprint_json(definitions)
+    catalog = {f["id"]: {"dataset": dataset, "type": f["type"]} for f in fields}
     entries = []
-    for field in context.fields:
+    for field in fields:
         for index, row in enumerate(templates(field, operators)):
-            identity = probe_identity(account=context.memory_account_namespace, dataset=context.dataset_id,
-                scope=context.scope, field=field, probe=row, settings=settings,
-                operator_catalog=context.operator_catalog)
-            verdict = validate(row["expression"], context.dataset_id, catalog, operators,
-                               operator_definitions=context.operator_catalog)
+            identity = probe_identity(account=account, dataset=dataset,
+                scope=scope, field=field, probe=row, settings=settings,
+                operator_catalog=definitions, operator_definitions_sha256=definitions_digest)
+            verdict = validate(row["expression"], dataset, catalog, operators,
+                               operator_definitions=definitions)
             supported = verdict["verdict"] == "PASS" and verdict["fields"] == [field["id"]]
             entries.append((index, _runner_probe(row, identity), supported))
-    return [(probe, supported) for _, probe, supported in sorted(entries, key=lambda entry: entry[0])]
+    return json.dumps([(probe, supported) for _, probe, supported in
+                       sorted(entries, key=lambda entry: entry[0])],
+                      ensure_ascii=False, allow_nan=False)
+
+
+def _catalog_has_coverage(field):
+    value = field.get("coverage")
+    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
 
 
 def build_plan(context, repository, owner, *, remaining=None, duplicate=None):
@@ -91,6 +119,7 @@ def build_plan(context, repository, owner, *, remaining=None, duplicate=None):
     platform_ready = ("NONE" in context.scope.get("_supported_neutralizations", [])
                       and settings.get("nan_handling") == "OFF")
     probes, reused, skipped = [], [], []
+    fields = {row["id"]: row for row in context.fields}
     for probe, supported in candidates(context):
         identity = probe["probe_identity"]
         hit = repository.lookup(identity, ttl_days=policy["ttl_days"])
@@ -98,7 +127,9 @@ def build_plan(context, repository, owner, *, remaining=None, duplicate=None):
             reused.append({"probe_key": probe["probe_key"], "record": hit})
             continue
         status = None
-        if not supported or not platform_ready:
+        if probe["dimension"] == "nominal_coverage" and _catalog_has_coverage(fields[probe["field_id"]]):
+            status = "CATALOG_ONLY"
+        elif not supported or not platform_ready:
             status = "UNSUPPORTED"
         elif len(probes) >= allowance:
             status = "BUDGET_SKIPPED"
@@ -130,6 +161,7 @@ def validate_plan(context, plan):
         raise BatchRecoveryRequired("deterministic diagnostic plan identity changed")
     expected = {p["probe_key"]: (p, supported) for p, supported in candidates(context)}
     seen = set()
+    fields = {row["id"]: row for row in context.fields}
     for kind in ("probes", "reused_observations", "skipped_observations"):
         rows = plan.get(kind)
         if not isinstance(rows, list):
@@ -146,7 +178,9 @@ def validate_plan(context, plan):
                 raise BatchRecoveryRequired("cached diagnostic evidence changed")
             if kind == "skipped_observations" and (
                     any(row.get(k) != probe[k] for k in ("field_id", "dimension", "parameter", "adapter"))
-                    or row.get("status") not in ("UNSUPPORTED", "BUDGET_SKIPPED", "DUPLICATE_UNRESOLVED", "CLAIM_PENDING")):
+                    or row.get("status") not in ("UNSUPPORTED", "BUDGET_SKIPPED", "DUPLICATE_UNRESOLVED", "CLAIM_PENDING", "CATALOG_ONLY")
+                    or (row.get("status") == "CATALOG_ONLY" and
+                        (probe["dimension"] != "nominal_coverage" or not _catalog_has_coverage(fields[probe["field_id"]])))):
                 raise BatchRecoveryRequired("diagnostic skip evidence changed")
     if seen != set(expected) or len(plan["probes"]) > context.field_diagnostic_policy["max_probes"]:
         raise BatchRecoveryRequired("diagnostic plan coverage or allowance changed")

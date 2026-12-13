@@ -14,7 +14,8 @@ PROBE_CONTRACT = "field_probe_v1"
 _DYNAMIC = {"coverage", "dateCoverage", "zeroFraction", "alphaCount", "userCount", "valueScore"}
 
 
-def probe_identity(*, account, dataset, scope, field, probe, settings, operator_catalog):
+def probe_identity(*, account, dataset, scope, field, probe, settings, operator_catalog,
+                   operator_definitions_sha256=None):
     definition = {k: v for k, v in field.items() if k not in _DYNAMIC}
     return {"contract": PROBE_CONTRACT, "account_namespace": account,
             "platform_origin": "https://api.worldquantbrain.com",
@@ -23,7 +24,8 @@ def probe_identity(*, account, dataset, scope, field, probe, settings, operator_
             "dimension": probe["dimension"], "parameter": probe["parameter"],
             "adapter": probe["adapter"], "expression": probe["expression"],
             "settings": settings,
-            "operator_definitions_sha256": fingerprint_json(operator_catalog)}
+            "operator_definitions_sha256": (operator_definitions_sha256
+                if operator_definitions_sha256 is not None else fingerprint_json(operator_catalog))}
 
 
 def _safe(path):

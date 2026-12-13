@@ -111,7 +111,6 @@ def _locked_plan(context):
     if digest is None or file_sha256(path) != digest:
         raise BatchRecoveryRequired("locked field diagnostic plan changed")
     plan = read_json(path)
-    validate_plan(context, plan)
     return plan, digest
 
 
@@ -176,8 +175,10 @@ def finalize_field_probes(context, plan, simulation):
     write_pipeline_progress("六维字段画像已冻结", phase="field_diagnostics_cache",
         workflow="ppa" if context.research_type == "PPA" else "regular",
         metrics={"fields": len(profiles), "cache_hits": len(plan["reused_observations"]),
-                 "cache_misses": len(plan["probes"]) + len(plan["skipped_observations"]),
-                 "diagnostic_probes": len(plan["probes"]), "profile_cache_hits": hits})
+                 "cache_misses": len(plan["probes"]) + sum(row["status"] != "CATALOG_ONLY" for row in plan["skipped_observations"]),
+                 "diagnostic_probes": len(plan["probes"]), "profile_cache_hits": hits,
+                 "catalog_only": sum(row["status"] == "CATALOG_ONLY" for row in plan["skipped_observations"]),
+                 "diagnostic_skipped": sum(row["status"] != "CATALOG_ONLY" for row in plan["skipped_observations"])})
     return _load_measured(context)
 
 

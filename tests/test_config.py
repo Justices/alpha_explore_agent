@@ -80,6 +80,15 @@ class SystemConfigTests(unittest.TestCase):
             load_config(self.path)
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
 
+    def test_explicit_diagnostic_budget_survives_reload(self):
+        save_config({"scope": {"region": "USA"}, "field_diagnostics": {
+            "max_probes": 12, "production_reserve": 6, "ttl_days": 3}}, self.path)
+        self.assertEqual(load_config(self.path)["field_diagnostics"],
+                         {"max_probes": 12, "production_reserve": 6, "ttl_days": 3})
+        with self.assertRaises(ConfigError):
+            save_config({"field_diagnostics": {"max_probes": -1}}, self.path)
+        self.assertEqual(load_config(self.path)["field_diagnostics"]["max_probes"], 12)
+
     def test_explicit_missing_path_can_remain_missing(self):
         with self.assertRaises(FileNotFoundError):
             load_config(self.path, initialize=False)

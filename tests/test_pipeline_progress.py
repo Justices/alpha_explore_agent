@@ -101,6 +101,24 @@ class PipelineProgressTest(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(summary))
 
 
+    def test_diagnostic_and_model_cache_telemetry_preserves_unknowns(self):
+        from alpha_research.application.queries.progress import observed_pipeline_metrics
+        events = [
+            {"phase": "model_completed", "metrics": {"token_in": 100, "token_out": 5,
+                 "cached_input_tokens": 80, "uncached_input_tokens": 20}},
+            {"phase": "model_completed", "metrics": {"token_in": 10, "token_out": 1}},
+            {"phase": "model_completed", "metrics": {"token_in": 10, "token_out": 1,
+                 "cached_input_tokens": 9, "uncached_input_tokens": 9}},
+            {"phase": "field_diagnostics_cache", "metrics": {"fields": 10, "cache_hits": 6,
+                 "diagnostic_probes": 2, "catalog_only": 10, "diagnostic_skipped": 4}},
+        ]
+        summary = observed_pipeline_metrics(events)
+        self.assertEqual(summary["model_cache"], {"known": 1, "unknown": 2,
+            "cached_input_tokens": 80, "uncached_input_tokens": 20, "hit_rate": .8})
+        self.assertEqual(summary["field_diagnostics"]["diagnostic_probes"], 2)
+        self.assertEqual(summary["field_diagnostics"]["catalog_only"], 10)
+        self.assertIsNone(observed_pipeline_metrics([])["model_cache"]["hit_rate"])
+
     def test_native_intent_projection_uses_owner_and_not_regular_groups(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

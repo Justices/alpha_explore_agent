@@ -50,7 +50,8 @@ class DiagnosticPlanPolicy:
         # blocked the entire campaign before probe_plan.json was persisted.
         # Derive the requirement from code and canonicalize the saved plan.
         required_dimensions = {
-            field_id: list(REQUIRED_FIELD_DIMENSIONS) for field_id in core_fields
+            field_id: ([] if deterministic else list(REQUIRED_FIELD_DIMENSIONS))
+            for field_id in core_fields
         }
         probe_plan.pop("required_dimensions", None)
         probe_plan.pop("requirement_reason", None)

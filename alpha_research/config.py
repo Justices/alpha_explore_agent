@@ -76,7 +76,7 @@ DEFAULT_CONFIG = {
     },
 }
 
-# The Scope is the only user-controlled configuration section.
+# Scope and bounded diagnostic policy are user-controlled; gates remain system-owned.
 SCOPE_KEYS = {"scope"}
 
 
@@ -138,7 +138,7 @@ def _persisted_config(effective: dict) -> dict:
 
 
 def save_config(cfg: dict, path=None) -> None:
-    """Persist Scope over canonical business defaults; fixed sections are ignored."""
+    """Persist Scope and diagnostic policy over canonical business defaults."""
     target = Path(path) if path is not None else config_path()
     if target.is_symlink() or target.parent.is_symlink():
         raise ConfigError("research configuration symlinks are forbidden")
@@ -150,7 +150,7 @@ def load_config(path=None, *, initialize=True) -> dict:
 
     A missing default config is created automatically. An explicitly supplied
     path can opt out of initialization. Existing fixed sections are never
-    trusted: only Scope is retained and all other sections come from the
+    trusted: only Scope and diagnostic policy are retained; fixed sections come from the
     canonical application defaults. Invalid JSON or Scope fails closed.
     """
     target = Path(path) if path is not None else config_path()

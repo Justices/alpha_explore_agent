@@ -122,11 +122,18 @@ def observed_pipeline_metrics(events):
     models = phases.get("model_completed", []) + phases.get("model_failed", [])
     usage_known = [m for m in models if all(nonnegative(m.get(key)) for key in ("token_in", "token_out"))]
     cache = {}
-    for name in ("semantic_profile_cache", "semantic_packet_cache", "relationship_graph_cache"):
+    for name in ("semantic_profile_cache", "semantic_packet_cache", "relationship_graph_cache", "field_diagnostics_cache"):
         items = phases.get(name, [])
         if items:
             cache[name] = {key: sum(m[key] for m in items if nonnegative(m.get(key)))
                            for key in ("cache_hits", "cache_misses", "saved_reuses")}
+    cache_usage = [m for m in models if all(type(m.get(k)) is int and nonnegative(m[k]) for k in
+                   ("token_in", "cached_input_tokens", "uncached_input_tokens"))
+                   and m["cached_input_tokens"] + m["uncached_input_tokens"] == m["token_in"]]
+    total_cache_input = sum(m["token_in"] for m in cache_usage)
+    cached = sum(m["cached_input_tokens"] for m in cache_usage)
+    diagnostics = phases.get("field_diagnostics_cache", [])
+    latest_diagnostics = diagnostics[-1] if diagnostics else None
     durations = {}
     for phase, items in phases.items():
         for key in ("elapsed_ms", "wait_ms", "readback_delay_ms", "intent_wait_ms", "response_wait_ms"):
@@ -141,5 +148,10 @@ def observed_pipeline_metrics(events):
                       "usage_known": len(usage_known), "usage_unknown": len(models) - len(usage_known),
                       "token_in": sum(m["token_in"] for m in usage_known) if usage_known else None,
                       "token_out": sum(m["token_out"] for m in usage_known) if usage_known else None},
+            "model_cache": {"known": len(cache_usage), "unknown": len(models) - len(cache_usage),
+                            "cached_input_tokens": cached if cache_usage else None,
+                            "uncached_input_tokens": total_cache_input - cached if cache_usage else None,
+                            "hit_rate": cached / total_cache_input if total_cache_input else None},
+            "field_diagnostics": latest_diagnostics,
             "cache": cache, "durations": durations,
             "capacity": sampled_slot_metrics(phases)}

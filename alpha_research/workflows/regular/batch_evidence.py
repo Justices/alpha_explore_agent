@@ -149,6 +149,10 @@ class BatchEvidenceInspector:
         probes = plan.get("probes") if isinstance(plan, dict) else None
         if not isinstance(probes, list) or not probes:
             return False
+        expected_intents = {self.batch_dir / f"probe_{n}_intent.json"
+                            for n in range(1, (len(probes) + 7) // 8 + 1)}
+        if set(self.batch_dir.rglob("*_intent.json")) != expected_intents:
+            return False
         evidence = {
             name
             for name in names
