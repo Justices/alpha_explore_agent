@@ -362,7 +362,10 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
     def test_nonzero_diagnostics_are_verified_before_generation_and_reused(self):
         self._managed_research(max_probes=2)
 
-    def _managed_research(self, *, max_probes):
+    def test_model_free_prestudy_publishes_only_diagnostics(self):
+        self._managed_research(max_probes=2, prestudy=True)
+
+    def _managed_research(self, *, max_probes, prestudy=False):
         from tests import test_research_agent as agent_fixtures
         from alpha_research.application.regular_composition import build_regular_batch_runner
         from alpha_research.workflows.regular.batch_context import BatchSpec
@@ -463,6 +466,39 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             return ProviderResponse.create(result)
 
         self.gateway.call = platform
+        if prestudy:
+            from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
+            from alpha_research.orchestration.recovery.inspection import RecoveryInspector
+            from alpha_research.application.research_requests import ResearchRequestResolver
+            from types import SimpleNamespace
+            agent = build_regular_batch_runner(self.gateway, None, self.config, source_owner.root / "runs")
+            result = agent.execute(BatchSpec("Field diagnostic preparation", dataset_id="risk60", field_research=True,
+                fixed_scope={"region": self.config["scope"]["region"], "delay": 1, "universe": self.config["scope"]["universe"]},
+                prestudy_offset=0, prestudy_count=2, diagnostic_limit=max_probes))
+            batch = Path(result["batch_dir"])
+            self.assertEqual(result["status"], "FIELD_PRESTUDY_COMPLETE")
+            self.assertEqual(result["new_probes"], max_probes)
+            self.assertEqual(result["alpha_ids"], [])
+            self.assertFalse((batch / "field_research_plan.json").exists())
+            self.assertTrue(BatchEvidenceInspector(batch).is_closed())
+            self.assertEqual(RecoveryInspector(source_owner.root).inspect(batch)[2]["status"], "READ_BACK")
+            resolved = ResearchRequestResolver(source_owner.root, self.config)._saved(batch, expected="regular")
+            self.assertFalse(resolved.needs_model)
+            self.assertEqual(resolved.request.max_simulations, max_probes)
+            before = len([p for c,p in self.gateway.calls if c == "simulate_batch"])
+            self.assertEqual(agent.resume(batch), result)
+            self.assertEqual(len([p for c,p in self.gateway.calls if c == "simulate_batch"]), before)
+            from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, probe_cache_scope
+            from alpha_research.workflows.regular.field_probe_plan import build_plan
+            from dataclasses import replace
+            import json
+            context = BatchRepository(batch).load_context()
+            cache = FieldProbeRepository(knowledge, account, context.dataset_id, probe_cache_scope(context))
+            changed = replace(context, scope_json=json.dumps({**context.scope, "decay": 19, "_settings_reason": "different production selection"}))
+            plan = build_plan(changed, cache, {"task_id": receiver.task_id}, remaining=0)
+            self.assertEqual(len(plan["reused_observations"]), max_probes)
+            self.assertEqual(plan["probes"], [])
+            return
         self.model.complete = complete
         expressions = ["rank(signal_a)", "rank(signal_a)-rank(signal_b)",
                        "rank(ts_mean(rank(signal_a)-rank(signal_b),5))"]

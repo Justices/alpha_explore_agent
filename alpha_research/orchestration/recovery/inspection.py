@@ -35,6 +35,39 @@ class RecoveryInspector:
 
     def inspect(self, path):
         if path.is_dir():
+            from alpha_research.state.store import read_json
+            context_record = read_json(path / "batch_context.json")
+            if isinstance(context_record, dict) and context_record.get("field_prestudy") is not None:
+                from alpha_research.workflows.regular.batch_repository import BatchRepository
+                from alpha_research.workflows.regular.field_prestudy import recovery_plan, inspect_result
+                from alpha_research.simulation.repository import IntentRepository
+                from alpha_research.workflows.regular.contracts import platform_settings
+                context = BatchRepository(path).load_context()
+                plan, digest = recovery_plan(context)
+                if (path / "field_prestudy_result.json").exists():
+                    inspect_result(context)
+                    status = "READ_BACK"
+                else:
+                    expected = [path / f"probe_{n}_intent.json" for n in range(1, (len(plan["probes"]) + 7) // 8 + 1)]
+                    existing = set(path.rglob("*_intent.json"))
+                    if not existing or existing != set(expected[:len(existing)]):
+                        raise RecoveryError("field prestudy recovery requires the original diagnostic intent prefix")
+                    intents = IntentRepository(self.state_root)
+                    states = []
+                    for index, ref in enumerate(expected[:len(existing)]):
+                        intent = intents.load(ref).snapshot
+                        group = plan["probes"][index*8:index*8+8]
+                        if (intent["workflow"] != "diagnostic"
+                                or intent["settings"] != platform_settings(context.scope, probe=True)
+                                or intent["request"]["dataset_id"] != context.dataset_id
+                                or [v["expression"] for v in intent["request"]["variants"]] != [p["expression"] for p in group]):
+                            raise RecoveryError("field prestudy diagnostic intent identity changed")
+                        states.append(intent["status"])
+                    if not any(value in self.RECOVERABLE for value in states):
+                        raise RecoveryError("field prestudy recovery requires a submitted diagnostic intent")
+                    status = next((value for value in states if value in self.RECOVERABLE and value != "READ_BACK"), "READ_BACK")
+                return "regular", path, {"status": status}, _canonical_sha256(
+                    {"batch_context": context.to_record(), "probe_plan_sha256": digest})
             intent_path = path / "simulation_intent.json"
             intent = self.journals.read(intent_path, "Regular simulation intent")
             status = intent.get("status")

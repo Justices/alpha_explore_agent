@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -174,6 +174,7 @@ def handler_for(
                 "/api/plan",
                 "/api/tasks",
                 "/api/catalog/pull",
+                "/api/field-prestudy",
             }:
                 self.send_error(404)
                 return

@@ -20,6 +20,8 @@ class WorkbenchCommands:
             return 202, self.workspace.request_stop(request["task_id"])
         if path in {"/api/launch", "/api/plan"}:
             return self.start(path, request, credentials)
+        if path == "/api/field-prestudy":
+            return self.start_prestudy(request, credentials)
         application = self.workspace.open(credentials)
         if path == "/api/catalog/pull":
             return self.pull_catalog(request)
@@ -74,6 +76,29 @@ class WorkbenchCommands:
             operation_id=operation_id,
         )
         return 202, row
+
+    def start_prestudy(self, request, credentials):
+        import re
+        from alpha_research.domain.requests import RegularRequest
+        if set(request) != {"region", "delay", "universe", "dataset_id", "field_offset",
+                            "field_count", "max_simulations", "allow_brain_simulation", "operation_id"}:
+            raise ValueError("字段预研参数无效")
+        operation = request["operation_id"]
+        if (request["allow_brain_simulation"] is not True
+                or not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation)
+                or any(not isinstance(request[k], str) or not re.fullmatch(r"[A-Za-z0-9_-]+", request[k])
+                       for k in ("region", "universe", "dataset_id"))):
+            raise ValueError("字段预研必须明确授权、固定范围和任务标识")
+        resolved = RegularRequest("Field diagnostic preparation", request["region"],
+            dataset_ids=(request["dataset_id"],), delay=request["delay"], universe=request["universe"],
+            max_batches=1, mode="field_prestudy", max_simulations=request["max_simulations"],
+            prestudy_offset=request["field_offset"], prestudy_count=request["field_count"])
+        arguments = ["prestudy-fields", "--region", resolved.region, "--delay", str(resolved.delay),
+            "--universe", resolved.universe, "--dataset", resolved.dataset_ids[0],
+            "--field-offset", str(resolved.prestudy_offset), "--field-count", str(resolved.prestudy_count),
+            "--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"]
+        application = self.workspace.open(credentials)
+        return 202, application.start("regular", arguments, None, 1, operation_id=operation)
 
     def pull_catalog(self, request):
         kind = request.get("kind")
