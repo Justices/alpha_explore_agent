@@ -487,6 +487,50 @@ flowchart LR
 - 模型构造、审核、归因复用角色路由；为每类调用记录排队、执行、输入/输出 token、调用 ID、provider、结果状态。保留完整 seen 的本地去重，投影不减少程序约束。精确保存反馈 snapshot，恢复重放原上下文，不把历史摘要自动当成新证据。
 - 对全算子上下文做 token 实测后，再选择稳定前缀、可检索算子子集或后端支持的缓存；CLI/SDK 不假设具有相同上下文缓存能力，构造阶段不能因算子裁剪错误而损失合法探索空间。
 
+### 4.4 字段六维前置探查与实验准入（2026-12-13 实际运行反馈，设计待实施）
+
+依据用户提供的《平台回测机制.md》§5 六步回测探测协议、存储结构与清洗范式、§7 SOP、§8 AI-Native Pipeline，选择与本仓库现行契约兼容的研究方法，而非导入另一套阈值、模板或运行器。参考源码 2997f6d 的两个 CI workflow（49073962528、49073962621）均成功、8/8 Job 成功，Windows/Linux/macOS 全量 1739 tests，平台特定 skip 保留；用户本地槽位专项 16/16 通过。但实际 Regular analyst10 任务 65d1fc09646747a687e4b0a4cd569098：100 字段前置研究 1190464.938ms，93 个字段未选为 anchor，7 个已选 anchor 最终失败（5 个返回空家族及 unresolved_reason，2 个生成三成员却被静态校验拒绝），0 发布表达式、0 回测组、exit 3/Unresolved。当前结论是前置证据与生产转化问题，不能用离线通过证明真实研究有效。原任务、回执和研究计划保持不变。
+
+**现状与接入点。** `BatchPreparationService.prepare` 在 field_research 路径创建固定池及空 probes；`RegularBatchRunner._advance` 再清空 probes 并先行进入 `FieldPlanService.construct`，绕过已有 `DiagnosticService.collect`。现有 `DiagnosticPlanPolicy` 与 FIELD_EVIDENCE_KEYS 只认可名义覆盖率和非零观测的近似证据，旧恢复兼容的其他维度并未成为已测属性。改造 M4/M5：新契约任务固定全池及目录后，先由确定性策略读取目录/缓存并生成必要的字段探针计划，复用 DiagnosticService、SimulationCoordinator、共享 Runtime、Budget、Intent、原回执及恢复链，再进入语义/图谱/假设冻结和表达式生产。不得重启 plan_probes 对字段池二次选择，不引入独立回测客户端、槽位账本或新的 P/M 阶段。
+
+目标数据流：
+
+```mermaid
+flowchart TD
+  A[固定 Dataset/Scope/字段池及目录证据] --> B[确定性六维字段画像与证据缺口]
+  B --> C[读取精确缓存/批准范围内探针计划]
+  C --> D[原诊断回测通道与读回核验]
+  D --> E[冻结字段画像与风险路由]
+  E --> F[Lead 语义分析与关系图谱]
+  F --> G[Lead 经济假设与比较计划]
+  G --> H[表达式构造与静态校验]
+  H --> I[Executor 实验准入审核]
+  I --> J[原生产/消费与资格反馈]
+```
+
+画像六维固定，探针次数不是固定六次。每个维度均需显式状态（OBSERVED、CATALOG_ONLY、PARTIAL、UNKNOWN、UNSUPPORTED、BUDGET_SKIPPED 或原 Intent 未决）；不得用空值冒充 0，不要求每个字段有完整实测才允许有依据的探索。以下模板为候选研究方法，不是当前账号已验证的 FASTEXPR 语法；实际执行必须通过固定 live operator signatures、literal 语法和诊断 settings 验证。
+
+| 六维 | 确定性采集与诊断方法 | 解释边界 / 传入模型的证据 |
+| --- | --- | --- |
+| nominal_coverage | 保留目录 coverage/dateCoverage；可用经验证的非缺失掩码与每日 Long/Short Count，NONE、Decay=0、保留原 Region/Delay/Universe；原始 x 的计数作为持仓代理 | 非零持仓不等于非缺失；零值仍可能是有效观测；分母与日期须相同，Universe 名称不可替代每日实际可交易标的数 |
+| nonzero_ratio（旧 usable_observations） | 目录 zeroFraction 仅在含义明确时使用；非缺失样本上以正负符号编码 x != 0 与 x == 0 的互补掩码 | 非零比例不证明数据有效性，零可能是经济事件未发生而非缺失；计数与缺失传播未验证则保留 PARTIAL |
+| update_cadence | 目录 updateFrequency/publicationLag（各自来源）；若支持 days_from_last_change 或 ts_std_dev，5/21或22/66 日窗口的变化新鲜度分布，以正负编码区分真假 | 值变化频率不是发布频率，不证明 Delay 1 可用时点，日频持平或供应商回填可产生相似结果；不强判季度/月度 |
+| value_bounds | 目录 units；abs(x) > 1/10/100 或经量纲解释的阈值掩码，多阈值观测 | 经验越界比例不等于全历史数学边界；不能据此推断单位、绝对规模依赖或已归一化 |
+| sign_and_center | x>0、x<0、x==0 的有效样本比例；在可用时观测 ts_median/ts_mean 等历史中心代理 | 当前符号占比与历史中心不同；不得将历史均值大于0当成所有值恒正 |
+| distribution_shape | 优先合法可读的原始 signal 分布/分位数/偏度/峰度证据；缺失时仅用经验证的尾部阈值掩码与时间切片 | rank/quantile 或标准化后的组合表现不能还原原分布，Long/Short 计数不足以证明厚尾/偏度；不支持时明确 UNKNOWN |
+
+**数值与证据契约。** 探针表达式预声明 field、adapter、dimension、threshold/window、question、计算公式、expected readback、settings 和 failure criterion。真假掩码须保留缺失而非隐式置零，只有验证过计数映射与归一化影响后方可解释比例；不得以 Sharpe/Fitness/Returns 判断字段属性或候选资格。NaN/nan 仅在当前语法证据确认后分类为字面量，统一 AST 字段提取、关系绑定、指纹、PPA 计数及审核组件；不得为消除 E_UNKNOWN_FIELD 而全局放开未知标识符。每条观测保留原字段/表达式、scope、适配器、时间窗口、准确单位与原始读回 ref+SHA、样本量/分母、证据类型、局限和状态；目录值与实测值并列而非相互覆盖；跨字段对齐需要独立的共同样本/来源证据，单字段探针不能证明版本口径、财年滚动、共同样本或因果。
+
+**执行与费用。** 全池生成六维画像，但先复用本次目录及精确匹配且仍有效的观测，缺口按研究影响与成本排序。只有显式诊断预算与原任务准入共同允许时执行额外 Simulation；新增诊断表达式上限和生产保留额度为总 max_simulations 的子约束，不得创建额外额度，未配置新增探针预算不默认为 600 次。100 字段×多窗口/多阈值会超过 600 条探针，不能机械全跑。全量探查模式可在明确授权预算后执行；否则保留未测维度。诊断只改变被允许的诊断设置（NONE、Decay=0 等仍需 live settings 验证），不改变用户锁定的生产 settings。组内至多8条，任务原槽位配额和账户8槽约束不变，诊断表达式逐条计费，诊断 provenance 单独标签，不计入生产 Alpha/Candidate、相关性或优化来源池。探针组丢失回执沿用原 Intent 及恢复、预算和占用，绝不重投。完成诊断阶段后才进入 Alpha 表达式生成；未决提交必须核验或保留，不宣称该画像已经实测完成。
+
+**字段类型与规则路由。** 当前生产池只接纳 MATRIX/VECTOR，GROUP 仅在现有规则允许的分组用途内使用，不能因文档建议扩大字段集合。VECTOR 先选经目录证实的适配器，区分平均/总量/事件数/离散度，画像对应实际 adapter 后矩阵，不能将 vec_avg 的分布冒充 vec_sum。SPARSE、ONE_SIDED_POSITIVE、INTEGER_STEP、UNBOUNDED_SCALE、HEAVY_TAILED、LOW_REFRESH 均为有依据的非互斥标签，记录阈值版本与置信状态。由确定性路由生成候选算子方向与约束：低覆盖考虑时序回填与组回填（不能自动把真实零或无事件变成估计）；低变化频率考虑跨周期窗口或新鲜度；规模暴露考虑同 Dataset 经济锚点或自身相对化；单边分布考虑零中心化和 NaN 处理；厚尾考虑 rank、winsorize 等；离散数据考虑变化/平滑及 ties。上述均是待模型选择和解释的建议，不强制模板、252 回填、固定窗口或外层 rank。类别经验、Fast D1、六种风控中性化、双重中性化仅作为经 live settings/field/operator 支持后的候选，禁止自动换 Dataset/Region/Delay/Universe 或覆写固定 settings；SuperAlpha 保持 native，Optimization 保持源分支契约。本文档的 3 字段/8 算子上限仅在现行显式 PPA 适用，其他历史阈值、乘数、绝对绩效提升断言及平台计算顺序不作为本仓库硬规则。
+
+**发送给大模型的证据。** 先固定字段画像 ref+SHA，再把紧凑的结构化 field_diagnostics 投影到 analyze_dataset_semantics/analyze_field_semantics、build_field_relationship_graph、plan_dataset_structures；表达式构造、修复和独立审核只接收目标家族相关字段画像、语义、图谱及证据引用，完整原始回执不重复塞入会话。语义定义缓存与动态观测缓存分开，若语义请求依赖画像版本则缓存键必须含相应证据版本；冻结计划、模型请求、恢复身份绑定同一画像，旧批次不注入新证据。Codex 研究级持久会话改造需先区分每次 prompt 字节/估算大小、provider 报告 token、缓存与历史上下文；按独立诊断/语义包考虑无历史短会话，保留真实调用审计及恢复，不默默改变旧模型路由。首轮结构全池冻结仍有效，不以探针渐进为由提前宣称全池规划完成。
+
+**审核与反馈。** 区分硬性错误（未知字段算子、不合法语法、明确前视泄漏、与原始定义矛盾、关键比较不可执行）与待实验风险（预期收益、参数效果、非关键元数据缺失）；未知时点若是关键依赖仍阻断，不把探针当作无前视证明。先对可合法表达且经济逻辑自洽的实验做研究准入，后按原 RA=0 fail、local self、PC/SC 严格阈值判断 Candidate/Preferred；完整 family 对照要求保留，不允许失败后偷换成基线。对本次 5 个未决假设和 2 个校验失败家族建立失败样本回归；显式零产出原因区分 NO_JUSTIFIED_SIGNAL_HYPOTHESIS、GENERATION_REJECTED、DIAGNOSTIC_UNRESOLVED、BUDGET_EXHAUSTED 与系统异常，不把无产出伪装成研究耗尽或正常回测。
+
+**实施及验收（复用 M1/M4/M5/M6）。** 先实现确定性画像/探针模板与严格证据读取、缓存键和预算/恢复；再接通 RegularBatchRunner 在 FieldPlanService 之前的诊断执行，封存画像版本；最后投影到各模型决策、修复 literal/风险分类、UI 展示及真实失败夹具。M6 离线覆盖目录缺失/零/NaN 区分、六维计数不充分、VECTOR 适配差异、scope/settings/adapter/证据变更、诊断预算为0/不足/未知POST/崩溃恢复、诊断不进入生产资格链、模型只看绑定画像且旧计划重放不变；对照实际 100 字段的首轮诊断与表达式延迟、模型输入和输出、探针与生产表达式消耗分别记录。真实探针语法、Long/Short count 解释及 raw distribution 可用性需另行受限平台验收，不能由该设计或合成测试证明。当前仅设计，未执行真实诊断/Alpha Simulation、未改写现有运行状态、未合并 main。
+
 ### 10.5. 持久化、恢复及并发协议
 
 建议在现有 Repository 内引入增量索引（字段名待实施确认），不维护两份可写真相：
@@ -507,7 +551,7 @@ flowchart LR
 | M1 基线与可观测性 | A03/A04/A14～A17；进度、Runtime、测试夹具 | 明确实际 deferred、可用/预留/未知槽位、首包延迟、队列高低水位、HTTP调用与模型阶段耗时；运行基线可复现；算子修复有专项证据。 |
 | M2 回测生产消费 | A01/A02/A08/A09；producer、groups、dispatcher、field_plan、budget | 动态1～8条完整family组、有限等待、预算感知、增量持久化、背压；首组不依赖 final；恢复不重复POST。 |
 | M3 读回与资格闭环 | A05/A06/A07/A11/A12；recovery、batch_completion、batch_qualification、attribution、mechanism_memory、Case repository | 读回即产生可恢复观测；资格/归因不阻断健康回测；单写者正确处理 pairwise；pending 保持独立；Dataset 最终复盘不重复归因。 |
-| M4 模型与前置研究 | A03/A10/A12/A13；semantic_analysis、relationship_graph、structure_research、signal_context、invocation | 优先缓存/请求投影/调度优化；保持全池规划；增量假设模式仅在明确新契约批准及覆盖验收后开启。 |
+| M4 模型与前置研究 | A03/A10/A12/A13；semantic_analysis、relationship_graph、structure_research、signal_context、invocation | 依据 §4.4 优先确定性六维画像、已有诊断通道与证据投影、会话成本、风险分级和失败样本；保持全池规划；增量假设模式仅在明确新契约批准及覆盖验收后开启。 |
 | M5 统一三流程与任务运行 | A04/A07/A14/A15/A17；Application、Supervisor、Gateway、Super/Optimization、Workbench | 复用共享回测/读回/资格事件与状态投影；native Super/Optimization 不套 Regular group；Controlled 不越权；任务配额策略不变；日志与 UI 同源。 |
 | M6 集中验证及文档收口 | 全部 | 固定提交执行离线专项、全量回归及恢复演练；真实验证另行授权；更新 CURRENT_DESIGN 和 OFFLINE_VALIDATION，关闭已验收条目，其余保留未决。 |
 
