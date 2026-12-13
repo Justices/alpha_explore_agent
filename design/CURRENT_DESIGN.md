@@ -734,3 +734,15 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 ### M5 原生性能基准补齐 Regular 来源（待运行）
 
 在已获用户本地通过确认的 266404a 基准基础上，扩展同一个 tests/benchmark_native_pipeline.py 为 Super、Super-source Optimization、Regular-source Optimization 各正常/丢失响应共六场景。Regular 来源沿用既有 planner 测试的 rank(ts_mean(x,20)) 到 rank(ts_mean(x,30)) 及 performance/source_diagnosis 证据契约；替身提供唯一 Dataset、MATRIX 字段和真实形状算子定义，走实际 source resolver、planner、branch、SimulationCoordinator、qualification 及 control 路径。断言 Regular 使用 simulate_batch、单表达式、原 Dataset 和 source ID，保存 intent 的请求一致；所有场景成功 READ_BACK 或失联 OUTCOME_UNKNOWN，失联 budget reserved=1/used=0、恢复不重发且 intent 字节不变。保留既有固定延迟和离线资格边界。新增两场景及强化断言尚未取得运行结果，不关闭 M5；真实任务合法 ready/unknown 全程积分及 M6 矩阵仍有缺口。无真实模型、Simulation、Alpha 提交或 main 合并。
+
+### M5 原生性能专项本地验收关闭（2026-12-13）
+
+用户提供 58af526 对应的六场景 benchmark JSON，固定模型替身延迟 20ms、模拟服务 80ms。
+
+| 流程 | 正常总耗时 ms | 正常首模拟 ms | 丢失响应总耗时 ms | 丢失响应首模拟 ms | 正常 Gateway 调用 | 正常落盘文件/字节 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Super | 345.249 | 121.720 | 226.559 | 120.597 | 6 | 26/64888 |
+| Optimization Super source | 379.705 | 132.102 | 264.649 | 156.723 | 6 | 34/73418 |
+| Optimization Regular source | 376.152 | 128.768 | 236.071 | 127.841 | 8 | 34/75241 |
+
+六场景每次仅一次替身 simulation；正常三场景 COMPLETED/READ_BACK、budget used=1/reserved=0，丢失响应三场景 BLOCKED/OUTCOME_UNKNOWN、used=0/reserved=1。Regular source 使用 simulate_batch，另外两类使用 simulate_super；正常 Regular source 精确 Dataset/fields 各调用一次。基准完成表示其既定断言通过；JSON 本身不包含 HEAD 或完整测试日志。模型调用来自 scripted recorder 计数，非生产模型 journal；Token null、capacity samples=0 不可解释成零消耗或零占用。原生性能专项 CLOSED_OFFLINE，非真实平台或历史版本性能提升。58af526 的常规 CI 49072880315 与隔离 CI 49072880326 本次查询均 in_progress。M1/M5 整体尚待合法 ready/unknown 全程积分及 M6 矩阵；不得重复建设原生基准或算子专项。无真实模型、Simulation、Alpha 提交、main 合并。
