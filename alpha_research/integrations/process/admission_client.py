@@ -9,7 +9,7 @@ class TaskAdmissionClient:
     def __init__(self, endpoint):
         self.endpoint = Path(endpoint)
 
-    def request(self, operation, **fields):
+    def request(self, operation, *, response_timeout=10, **fields):
         if self.endpoint.is_symlink() or self.endpoint.parent.is_symlink():
             raise ValueError("runtime endpoint symlink forbidden")
         endpoint = json.loads(self.endpoint.read_text(encoding="utf-8"))
@@ -23,6 +23,7 @@ class TaskAdmissionClient:
         with socket.create_connection(
             ("127.0.0.1", endpoint["port"]), timeout=10
         ) as connection:
+            connection.settimeout(response_timeout)
             with connection.makefile("rwb") as stream:
                 payload = {
                     "token": endpoint["token"],

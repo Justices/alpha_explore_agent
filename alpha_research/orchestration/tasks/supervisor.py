@@ -190,6 +190,7 @@ class TaskSupervisor:
                 if not inspection["can_admit"]:
                     # Only explicit recovery may bypass FIFO to reclaim its
                     # own unresolved remote occupancy and unblock the queue.
+                    waiting_for_cognition = row["slots"] == 0
                     recoverable = [self.tasks.load(key) for key in eligible[1:]]
                     row = next(
                         (
@@ -208,7 +209,7 @@ class TaskSupervisor:
                         # Different resource class: zero-slot cognition neither
                         # bypasses another eligible Simulation task nor waits for remote slots.
                         row = next((item for item in recoverable if item["status"] == "queued"
-                                    and (item["slots"] == 0) != (self.tasks.load(task_id)["slots"] == 0)
+                                    and (item["slots"] == 0) != waiting_for_cognition
                                     and self.admission.inspect(item)["can_admit"]), None)
                     if row is None:
                         logger.debug("等待任务容量准入", extra={"task_id": task_id})

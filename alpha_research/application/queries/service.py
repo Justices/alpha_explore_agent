@@ -346,7 +346,7 @@ class QueryService:
             )
             if row["status"] in {"queued", "running", "recovering"}:
                 row["scheduler_state"] = (
-                    "admitted" if row["reserved_slots"] else "waiting"
+                    "admitted" if self.runtime is not None and task_id in allocation["allocations"] else "waiting"
                 )
             if row["status"] == "queued" and not row["contract_compatible"]:
                 row["scheduler_state"] = "incompatible"

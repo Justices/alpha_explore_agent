@@ -145,7 +145,7 @@ class ResearchApplication:
     ):
         if workflow in COGNITION_WORKFLOWS:
             validate_cognition_admission(workflow, command, selection, slots)
-            if workspace_binding is not None and workspace_binding.layout != "isolated":
+            if workspace_binding is not None and workspace_binding.layout == "shared":
                 raise ValueError("cognition requires its own workspace")
         else:
             if type(slots) is not int or not 1 <= slots <= 8:

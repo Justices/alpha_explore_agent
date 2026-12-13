@@ -8,6 +8,8 @@ from threading import Event
 from alpha_research.application.task_composition import build_task_application
 from alpha_research.application.task_control import TaskControlEndpoint
 from alpha_research.application.task_admission import TaskConnectionAdmission
+from alpha_research.application.cognition_evidence import CognitionEvidence
+from alpha_research.integrations.brain.platform_catalog import PlatformCatalog
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.integrations.brain.service import running_service
 from alpha_research.observability import configure_logging, get_logger, failure_detail
@@ -59,7 +61,11 @@ class ResearchServiceHost:
                 launcher=self.launcher,
             )
             self.application.supervisor.open(restore_waiting=self.restore_waiting)
-            self.transport.attach_task_control(TaskControlEndpoint(self.application))
+            account = self.transport.account
+            cognition_evidence = CognitionEvidence(TaskRepository(self.root), PlatformCatalog(account),
+                                                   account.runtime_id, account.allocator)
+            self.transport.attach_task_control(TaskControlEndpoint(self.application,
+                                                                  cognition_evidence=cognition_evidence))
             logger.info("共享 Research Runtime 已就绪")
             return self
         except BaseException as exc:

@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 
 class TaskControlEndpoint:
-    def __init__(self, application):
+    def __init__(self, application, *, cognition_evidence=None):
         self.application = application
+        self.cognition_evidence = cognition_evidence
 
     def handle(self, request):
         if not isinstance(request, dict):
@@ -50,6 +51,10 @@ class TaskControlEndpoint:
                 attached=True,
                 configuration_snapshot=request["configuration"],
             )
+        if operation == "cognition-evidence" and set(request) == {"operation", "task_id", "launch_id"}:
+            if self.cognition_evidence is None:
+                raise ValueError("cognition evidence service unavailable")
+            return self.cognition_evidence.freeze(task_id=request["task_id"], launch_id=request["launch_id"])
         if operation == "status" and set(request) == {"operation", "task_id"}:
             return app.supervisor.tasks.load(request["task_id"])
         if operation == "stop" and set(request) == {"operation", "task_id"}:
