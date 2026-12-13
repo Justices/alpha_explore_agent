@@ -151,6 +151,15 @@ class ModelInvocationService:
         backend_digest = hashlib.sha256(_json_bytes(config)).hexdigest()
         return config, selected_role, selected_backend, route_sha, backend_digest
 
+    def route_fingerprint(self, task):
+        """Public read-only identity for cache dependencies, including prompt rules."""
+        _, _, _, route_sha, backend_digest = self._call_route(task)
+        return hashlib.sha256(_json_bytes({
+            "task": task, "route_sha256": route_sha, "backend_sha256": backend_digest,
+            "instruction": TASK_INSTRUCTIONS.get(task, "Return one JSON object only."),
+            "knowledge_policy": KNOWLEDGE_POLICY, "prompt_layout": PROMPT_LAYOUT_VERSION,
+        })).hexdigest()
+
     def reconcile_saved_call(self, research_id, call_id):
         """Reconcile one successful journaled response without dispatching a model."""
         report, _ = self._reconcile_saved_call(research_id, call_id)

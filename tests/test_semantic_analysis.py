@@ -169,6 +169,61 @@ class SemanticAnalysisTests(unittest.TestCase):
                 self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f1"])
                 self.assertEqual(load_semantics(second, digest), profile)
 
+    def test_managed_semantic_cache_binds_field_notes_rules_and_model_route(self):
+        from alpha_research.agents.reasoner import ResearchReasoner
+        from alpha_research.agents.decisions import DecisionIdentity
+        from alpha_research.state.fingerprint import fingerprint_json
+        from alpha_research.integrations.model.errors import ModelError
+        notes = {}
+        route = {"model": "first"}
+        rules = ["rule A"]
+        knowledge, invocations, packs = Mock(), Mock(), Mock()
+        def build_pack(task, request):
+            ids = request.get("target_field_ids", [])
+            return {"schema_version": 1, "task": task, "l1_rules": list(rules),
+                    "l2_field_notes": [{"field_id": field, "content": notes[field]}
+                                       for field in sorted(ids) if field in notes],
+                    "l2_operator_notes": [], "l3_evidence": [],
+                    "l2_lookup_gaps": {"field_ids": sorted(set(ids) - notes.keys()), "operator_names": []}}
+        knowledge.build_pack.side_effect = build_pack
+        invocations.route_fingerprint.side_effect = lambda task: fingerprint_json([task, route])
+        invocations.invoke.side_effect = lambda req: decision(req.task, req.context)
+        packs.retain.return_value = {"source_ref": "fixture"}
+        reasoner = ResearchReasoner(knowledge, invocations, packs)
+        with tempfile.TemporaryDirectory() as directory:
+            def run(name, *, stopped=lambda: False):
+                ctx = self.independent_context(Path(directory) / name, count=3)
+                identity = DecisionIdentity.create(research_id=ctx.research_id, batch_dir=ctx.batch_dir)
+                return prepare_semantics(ctx, reasoner, identity, stopped=stopped)
+            run("first")
+            self.assertEqual(invocations.invoke.call_count, 2)
+            self.assertEqual(knowledge.build_pack.call_count, 2)
+            notes["f1"] = "New field evidence"
+            invocations.reset_mock()
+            knowledge.reset_mock()
+            run("note")
+            self.assertEqual(invocations.invoke.call_count, 1)
+            actual = invocations.invoke.call_args.args[0].context
+            self.assertEqual(actual["target_field_ids"], ["f1"])
+            self.assertEqual(actual["knowledge_pack"]["l2_field_notes"], [{"field_id": "f1", "content": notes["f1"]}])
+            self.assertEqual(knowledge.build_pack.call_count, 2)
+            rules.append("rule B")
+            invocations.reset_mock()
+            run("rules")
+            self.assertEqual(invocations.invoke.call_count, 2)
+            self.assertEqual(invocations.invoke.call_args.args[0].context["target_field_ids"], ["f0", "f1", "f2"])
+            route["model"] = "second"
+            invocations.reset_mock()
+            with self.assertRaises(ResearchError):
+                run("resume", stopped=lambda: invocations.invoke.call_count >= 1)
+            route["model"] = "third"
+            invocations.reset_mock()
+            knowledge.reset_mock()
+            with self.assertRaisesRegex(ModelError, "frozen semantic model route"):
+                run("resume")
+            invocations.invoke.assert_not_called()
+            knowledge.build_pack.assert_not_called()
+
     def test_independent_policy_does_not_reuse_legacy_packet_as_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "legacy", count=3)

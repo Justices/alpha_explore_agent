@@ -199,7 +199,7 @@ class BatchContext:
                 or any(c not in "0123456789abcdef" for c in self.memory_account_namespace)):
             raise ResearchError("invalid memory account namespace")
         if self.semantic_request_policy is not None and (
-                self.semantic_request_policy != "independent_field_semantics_v1"
+                self.semantic_request_policy != "independent_field_semantics_v2"
                 or self.field_research_version != 3 or self.memory_account_namespace is None):
             raise ResearchError("invalid independent semantic request policy")
         if self.field_metadata_policy not in (None, "optional_enrichment_v1"):

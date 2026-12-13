@@ -8,9 +8,12 @@ from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.progress import write_pipeline_progress
+from alpha_research.workflows.regular.semantic_knowledge import (
+    FIELD, DATASET, enrich_request, project_pack, checked_environment,
+)
 
-POLICY = "independent_field_semantics_v1"
-CACHE_CONTRACT = "semantic_independent_field_v1"
+POLICY = "independent_field_semantics_v2"
+CACHE_CONTRACT = "semantic_independent_field_v2"
 MAX_FIELDS = 8
 TARGET_BYTES = 16384
 INDEPENDENCE = (
@@ -21,23 +24,26 @@ INDEPENDENCE = (
 )
 
 
-def _request(inputs, dataset, ids, index):
+def _request(inputs, dataset, ids, index, environment=None):
     from alpha_research.workflows.regular.semantic_analysis import FIELD_ATTRIBUTES, _diagnostic_projection
     fields = {row["id"]: row for row in inputs["fields"]}
-    return {
+    request = {
         **{key: inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in inputs},
         "dataset_semantics": dataset, "fields": [fields[field] for field in ids],
         "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
         **_diagnostic_projection(inputs, ids), "round_index": index,
         "field_semantic_policy": POLICY, "field_independence_instruction": INDEPENDENCE,
     }
+    return enrich_request(request, environment, FIELD)
 
 
 def _dependency(request, field):
     """Exact logical per-field input; exclude only packet peers and position."""
     return {
         **{key: value for key, value in request.items()
-           if key not in ("fields", "target_field_ids", "field_diagnostics", "round_index")},
+           if key not in ("fields", "target_field_ids", "field_diagnostics", "round_index", "knowledge_pack")},
+        **({"knowledge_pack": project_pack(request["knowledge_pack"], [field])}
+           if "knowledge_pack" in request else {}),
         "fields": [row for row in request["fields"] if row["id"] == field],
         "target_field_ids": [field],
         **({"field_diagnostics": [row for row in request["field_diagnostics"] if row["field_id"] == field]}
@@ -122,7 +128,7 @@ def _publish(context, account, request, row, call):
         return
 
 
-def _entries(inputs, dataset, hits):
+def _entries(inputs, dataset, hits, environment):
     """Freeze cache hits first; pack only misses in source order.
 
     A single oversized field is retained intact, never truncated. The byte
@@ -137,7 +143,7 @@ def _entries(inputs, dataset, hits):
             continue
         trial = pending + [field]
         if pending and (len(trial) > MAX_FIELDS or
-                        len(canonical_json_bytes(_request(inputs, dataset, trial, len(entries)))) > TARGET_BYTES):
+                        len(canonical_json_bytes(_request(inputs, dataset, trial, len(entries), environment))) > TARGET_BYTES):
             entries.append({"kind": "model", "field_ids": pending})
             pending = []
         pending.append(field)
@@ -160,6 +166,7 @@ def validate_field_record(record, inputs, *, complete=False):
         _dataset, _fields, _dataset_request, stable_semantic_inputs,
     )
     from alpha_research.workflows.regular.semantic_evidence import _text
+    environment = checked_environment(record, inputs)
     profile, calls = record.get("profile"), record.get("analysis_calls")
     if not isinstance(profile, dict) or not isinstance(calls, list) or not isinstance(profile.get("fields"), list):
         raise ResearchError("independent semantic checkpoint unreadable")
@@ -175,7 +182,7 @@ def validate_field_record(record, inputs, *, complete=False):
         raise ResearchError("independent Dataset call lineage invalid")
     if "dataset_cache_origin" in calls[0] or "dataset_request_sha256" in calls[0]:
         if (not _text(calls[0].get("dataset_cache_origin"))
-                or calls[0].get("dataset_request_sha256") != fingerprint_json(_dataset_request(stable))):
+                or calls[0].get("dataset_request_sha256") != fingerprint_json(enrich_request(_dataset_request(stable), environment, DATASET))):
             raise ResearchError("semantic Dataset reuse fingerprint changed")
     if plan is None:
         if rows or len(calls) != 1 or record["complete"] or complete or "field_plan_sha256" in record:
@@ -201,10 +208,10 @@ def validate_field_record(record, inputs, *, complete=False):
         seen.update(ids)
         if entry.get("kind") == "cached" and len(ids) == 1:
             hits[ids[0]] = _check_cached(entry.get("evidence"), account,
-                _request(stable, dataset, ids, index), ids[0])
+                _request(stable, dataset, ids, index, environment), ids[0])
         elif entry.get("kind") != "model":
             raise ResearchError("independent semantic field plan kind invalid")
-    if seen != set(sources) or entries != _entries(stable, dataset, hits):
+    if seen != set(sources) or entries != _entries(stable, dataset, hits, environment):
         raise ResearchError("independent semantic field plan differs from frozen packet rules")
     count = len(calls) - 1
     if count > len(entries):
@@ -219,7 +226,7 @@ def validate_field_record(record, inputs, *, complete=False):
             if call != _cached_call(entry) or by_id[ids[0]] != entry["evidence"]["row"]:
                 raise ResearchError("independent cached field lineage changed")
         elif (not _call_valid(call, "analyze_field_semantics", ids)
-              or call.get("field_request_sha256") != fingerprint_json(_request(stable, dataset, ids, index))
+              or call.get("field_request_sha256") != fingerprint_json(_request(stable, dataset, ids, index, environment))
               or any(key in call for key in ("field_cache_origin", "field_cache_key", "origin_field_ids"))):
             raise ResearchError("independent field request lineage changed")
     finished = count == len(entries)
@@ -235,6 +242,7 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
     stable = stable_semantic_inputs(inputs)
     dataset = record["profile"]["dataset"]
     account = inputs["semantic_account_namespace"]
+    environment = checked_environment(record, inputs)
     if "field_plan" not in record:
         hits = {}
         # Open checkpoints must never adopt new shared evidence in place of
@@ -244,11 +252,11 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
                 if stopped():
                     raise ResearchError("stopped before semantic analysis")
                 fid = field["id"]
-                cached = _read(context, account, _request(stable, dataset, [fid], 0), fid)
+                cached = _read(context, account, _request(stable, dataset, [fid], 0, environment), fid)
                 if cached is not None:
                     hits[fid] = cached
         plan = {"contract": POLICY, "account_namespace": account,
-                "dataset_sha256": fingerprint_json(dataset), "entries": _entries(stable, dataset, hits)}
+                "dataset_sha256": fingerprint_json(dataset), "entries": _entries(stable, dataset, hits, environment)}
         record["field_plan"] = plan
         record["field_plan_sha256"] = fingerprint_json(plan)
         validate_record(record, inputs)
@@ -286,7 +294,7 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
         if stopped():
             raise ResearchError("stopped before semantic analysis")
         ids = entries[index]["field_ids"]
-        request = _request(stable, dataset, ids, index)
+        request = _request(stable, dataset, ids, index, environment)
         rows, call = decide("analyze_field_semantics", request, ids,
                             lambda answer: _ordered_fields(answer, request["fields"]))
         call["field_request_sha256"] = fingerprint_json(request)

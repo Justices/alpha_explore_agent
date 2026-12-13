@@ -237,9 +237,10 @@ def _checked_read(path, inputs, *, complete=False):
     return record
 
 
-def _cache_path(context, inputs, *, stable=False):
+def _cache_path(context, inputs, *, stable=False, environment=None):
     # Same Dataset directory only; scope and all stable definitions remain bound.
-    key = (fingerprint_json([inputs.get("semantic_request_policy", STABLE_REQUEST_POLICY), stable_semantic_inputs(inputs)])
+    key = (fingerprint_json([inputs.get("semantic_request_policy", STABLE_REQUEST_POLICY), stable_semantic_inputs(inputs),
+                             *([fingerprint_json(environment)] if environment is not None else [])])
            if stable else fingerprint_json(inputs))
     return context.batch_dir.parent / ".semantic_profiles" / (key + ".json")
 
@@ -360,15 +361,28 @@ def _dataset_cache_publish(context, request, row, call):
 
 
 def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
-    from alpha_research.workflows.regular.semantic_field_plan import POLICY, finish_fields
+    from alpha_research.workflows.regular.semantic_field_plan import POLICY, finish_fields, _request
+    from alpha_research.workflows.regular.semantic_knowledge import (
+        DATASET, capture_environment, check_adapter, enrich_request, dispatch,
+    )
     inputs = semantic_inputs(context)
     selected_policy = inputs.get("semantic_request_policy", STABLE_REQUEST_POLICY)
     path = context.batch_dir / "dataset_semantic_profile.json"
-    cache = _cache_path(context, inputs, stable=True)
     resumed = path.exists() or path.is_symlink()
+    environment = None
     if resumed:
         record = _checked_read(path, inputs)
+        if selected_policy == POLICY:
+            environment = record["semantic_environment"]
+            check_adapter(decisions, environment)
+        cache = _cache_path(context, inputs, stable=True, environment=environment)
     else:
+        if selected_policy == POLICY:
+            stable_inputs = stable_semantic_inputs(inputs)
+            ids = [row["id"] for row in stable_inputs["fields"]]
+            environment = capture_environment(decisions, _dataset_request(stable_inputs),
+                                              _request(stable_inputs, None, ids, 0))
+        cache = _cache_path(context, inputs, stable=True, environment=environment)
         record = None
         # Stable request profiles may be reused when only volatile screening
         # statistics changed. Preserve the original input and model call IDs.
@@ -377,6 +391,8 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
                 original = read_json(cache)
                 if not isinstance(original, dict) or original.get("request_policy") != selected_policy:
                     raise ResearchError("stable semantic cache policy is missing")
+                if selected_policy == POLICY and original.get("semantic_environment") != environment:
+                    raise ResearchError("semantic cache environment differs")
                 origin = original.get("origin_inputs")
                 if not isinstance(origin, dict):
                     raise ResearchError("stable semantic cache origin is missing")
@@ -402,6 +418,10 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
                   "origin_source_sha256": source_sha,
                   "origin_research_id": context.research_id, "complete": False,
                   "profile": {"dataset": None, "fields": []}, "analysis_calls": []}
+        if environment is not None:
+            record["semantic_environment"] = environment
+            record["semantic_environment_sha256"] = fingerprint_json(environment)
+        validate_record(record, inputs)
         atomic_write_json(path, record)
     workflow = "ppa" if getattr(context, "research_type", None) == "PPA" else "regular"
     write_pipeline_progress("语义画像复用状态", phase="semantic_profile_cache", workflow=workflow,
@@ -421,7 +441,8 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         for attempt in range(2):
             if stopped():
                 raise ResearchError("stopped before semantic analysis")
-            result = decisions.decide(task, current, identity=identity)
+            result = (dispatch(decisions, task, current, identity=identity)
+                      if selected_policy == POLICY else decisions.decide(task, current, identity=identity))
             lineage = {"task": task, "field_ids": ids, "call_id": result.call_id,
                        "session_id": result.identity.session_id}
             try:
@@ -463,7 +484,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
             _dataset(row, inputs)
             return row
 
-        request = _dataset_request(request_inputs)
+        request = enrich_request(_dataset_request(request_inputs), environment, DATASET)
         if stopped():
             raise ResearchError("stopped before semantic analysis")
         stable = record.get("request_policy") in (STABLE_REQUEST_POLICY, POLICY)
