@@ -71,6 +71,9 @@ class BrainAccountRuntime:
         self._lock = RLock()
         self._close_lock = Lock()
         self._sessions = {}
+        # Latest closed connection snapshots are bounded and diagnostic only.
+        # A runtime restart or eviction leaves them explicitly unavailable.
+        self._closed_observations = {}
         self._task_connections = set()
         self._retired_tasks = set()
         self._closed = False
@@ -180,12 +183,32 @@ class BrainAccountRuntime:
 
     def _release_connection(self, session_id, binding):
         with self._lock:
-            self._sessions.pop(session_id, None)
+            session = self._sessions.pop(session_id, None)
+            if binding.slots and session is not None and session.observations is not None:
+                key = (binding.task_id, binding.launch_id)
+                self._closed_observations.pop(key, None)
+                self._closed_observations[key] = session.observations.snapshot()
+                while len(self._closed_observations) > 64:
+                    self._closed_observations.pop(next(iter(self._closed_observations)))
             if binding.slots:
                 self._task_connections.discard(binding.task_id)
                 if binding.task_id in self._retired_tasks:
                     self._retired_tasks.discard(binding.task_id)
                     self.allocator.release(binding.task_id)
+
+    def runtime_observations(self, task_id, launch_id):
+        """One exact admitted connection; not a persisted task-lifetime total."""
+        with self._lock:
+            for task in self._sessions.values():
+                if (task.binding.task_id == task_id and task.binding.launch_id == launch_id
+                        and task.observations is not None):
+                    return {"scope": "admitted_connection", "state": "active",
+                            "rows": task.observations.snapshot()}
+            rows = self._closed_observations.get((task_id, launch_id))
+            if rows is not None:
+                return {"scope": "admitted_connection", "state": "closed",
+                        "rows": [dict(row) for row in rows]}
+        return None
 
     def retire_task(self, task_id):
         with self._lock:

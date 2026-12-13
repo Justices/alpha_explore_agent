@@ -13,6 +13,7 @@ from alpha_research.integrations.brain.runtime.qualification_jobs import (
     BEGIN_QUALIFICATION_READ, COLLECT_QUALIFICATION_READ, QUALIFICATION_JOB_COMMANDS,
 )
 from alpha_research.observability import get_logger, log_context, failure_detail
+from alpha_research.integrations.brain.runtime.observations import RuntimeObservations, observation_scope
 
 logger = get_logger(__name__)
 
@@ -57,6 +58,7 @@ class BrainTaskRuntime:
         self.tags = tags
         self.jobs = jobs
         self.qualification_reads = QualificationReadJobs(enabled=bool(binding.slots))
+        self.observations = RuntimeObservations() if binding.slots else None
         self.capacity = capacity
         self._case_factory = case_factory
         self._closing = closing
@@ -86,8 +88,9 @@ class BrainTaskRuntime:
         try:
             # Bind the account worker to its admitted identity, including when
             # the RPC dispatch runs on the shared executor.
-            with log_context(task_id=getattr(self.binding, "task_id", None),
-                             launch_id=getattr(self.binding, "launch_id", None)):
+            with (log_context(task_id=getattr(self.binding, "task_id", None),
+                              launch_id=getattr(self.binding, "launch_id", None)),
+                  observation_scope(self.observations)):
                 try:
                     if command in QUALIFICATION_READ_OPERATIONS:
                         return self.qualification_reads.run_sync(self._dispatch, command, params)

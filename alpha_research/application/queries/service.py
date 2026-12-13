@@ -343,6 +343,15 @@ class QueryService:
             events = self.events(task_id) if row.get("launch_id") else []
             row["pipeline_stages"] = latest_pipeline_stages(events)
             row["pipeline_metrics"] = observed_pipeline_metrics(events)
+            # Account-owned HTTP metrics are not in the child launch log.
+            runtime_observations = None
+            if self.runtime is not None and row.get("launch_id"):
+                reader = getattr(self.runtime, "runtime_observations", None)
+                if callable(reader):
+                    snapshot = reader(task_id, row["launch_id"])
+                    if isinstance(snapshot, dict):
+                        runtime_observations = snapshot
+            row["runtime_observations"] = runtime_observations
         return {
             "enabled": True,
             "observed_at": datetime.now(timezone.utc).isoformat(),

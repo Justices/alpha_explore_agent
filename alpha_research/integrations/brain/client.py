@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from threading import RLock
 from urllib.parse import urljoin, urlsplit
 
@@ -9,6 +10,9 @@ import requests
 
 from alpha_research.state.paths import expand_path
 from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.runtime.observations import (
+    observe_request, record_observation,
+)
 
 
 class BrainHttpClient:
@@ -100,7 +104,8 @@ class BrainHttpClient:
     def _login(self):
         auth = self._auth()
         try:
-            response = self.session.post(
+            response = observe_request(
+                "http_request", "POST", "/authentication", self.session.post,
                 self.base_url + "/authentication",
                 auth=auth,
                 timeout=40,
@@ -122,7 +127,10 @@ class BrainHttpClient:
             return self._account if self._account is not None else self._auth()[0]
 
     def request(self, method, path, *, params=None, json=None):
+        started = time.monotonic()
         with self._session_lock:
+            record_observation("session_lock_wait", method, path,
+                               (time.monotonic() - started) * 1000)
             return self._request_locked(method, path, params=params, json=json)
 
     def _request_locked(self, method, path, *, params=None, json=None):
@@ -132,14 +140,16 @@ class BrainHttpClient:
         if not self.authenticated:
             self._login()
         try:
-            response = self.session.request(
+            response = observe_request(
+                "http_request", method, path, self.session.request,
                 method, url, params=params, json=json, timeout=40, allow_redirects=False
             )
             if response.status_code == 401:
                 self.authenticated = False
                 if method in {"GET", "OPTIONS"}:
                     self._login()
-                    response = self.session.request(
+                    response = observe_request(
+                        "http_request", method, path, self.session.request,
                         method,
                         url,
                         params=params,

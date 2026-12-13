@@ -2,38 +2,15 @@
 
 import time
 from threading import Condition
-from urllib.parse import urlsplit
 import requests
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 from alpha_research.progress import write_progress
 from alpha_research.observability import get_logger, failure_detail
+from alpha_research.integrations.brain.runtime.observations import (
+    endpoint_kind as _endpoint_kind, observe_request, record_observation,
+)
 
 logger = get_logger(__name__)
-
-
-def _endpoint_kind(path):
-    """Only fixed route categories; never log IDs, query strings or URLs."""
-    if not isinstance(path, str):
-        return "UNKNOWN"
-    try:
-        parts = urlsplit(path).path.strip("/").split("/")
-    except ValueError:
-        return "UNKNOWN"
-    root = parts[0]
-    if root == "simulations":
-        return "SIMULATION_STATUS" if len(parts) > 1 else "SIMULATIONS"
-    if root == "alphas" and len(parts) > 1:
-        if len(parts) > 2:
-            if parts[2] == "recordsets":
-                return "ALPHA_RECORDSET"
-            if parts[2] == "correlations":
-                return "ALPHA_CORRELATION"
-            return "ALPHA_SUBRESOURCE"
-        return "ALPHA_DETAILS"
-    if parts[:3] == ["users", "self", "alphas"]:
-        return "USER_ALPHAS"
-    return {"data-fields": "DATA_FIELDS", "data-sets": "DATASETS",
-            "operators": "OPERATORS", "authentication": "AUTHENTICATION"}.get(root, "OTHER")
 
 
 def _json_failure_metadata(response):
@@ -80,7 +57,8 @@ class BrainTransport:
         safe_method = method if isinstance(method, str) and method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "OTHER"
         endpoint = _endpoint_kind(path)
         try:
-            response = self._request(method, path, retry_stop=retry_stop, **kwargs)
+            response = observe_request("transport_operation", method, path, self._request,
+                                       method, path, retry_stop=retry_stop, **kwargs)
             logger.debug("BRAIN HTTP %s endpoint=%s status=%s elapsed_ms=%.1f", safe_method,
                          endpoint, response.status_code, (time.monotonic() - started) * 1000)
             return response
@@ -103,7 +81,8 @@ class BrainTransport:
         read_only = method in {"GET", "OPTIONS"}
         for attempt in range(len(self.retry_delays) + 1):
             try:
-                response = self.client.request(method, path, **kwargs)
+                response = observe_request("transport_attempt", method, path,
+                                           lambda: self.client.request(method, path, **kwargs))
             except Exception as exc:
                 cause = exc.__cause__ if isinstance(exc, PlatformError) else exc
                 # Only the typed requests connect failure proves a write did
@@ -120,7 +99,9 @@ class BrainTransport:
                     delay = self.retry_delays[attempt]
                     logger.warning("BRAIN 网络重试 reason=%s attempt=%s delay_s=%s", code, attempt + 1, delay)
                     write_progress(f"{'连接超时' if unconnected else '平台查询超时或断线'}，{delay} 秒后重试 · {attempt + 1}/{len(self.retry_delays)}")
+                    started_wait = time.monotonic()
                     time.sleep(delay)
+                    record_observation("retry_wait", method, path, (time.monotonic() - started_wait) * 1000)
                     if retry_stop and retry_stop():
                         raise PlatformNetworkError(code) from cause
                     continue
@@ -145,7 +126,9 @@ class BrainTransport:
                     delay = self.retry_delays[attempt]
                 logger.warning("BRAIN HTTP 重试 status=%s attempt=%s delay_s=%s",
                                response.status_code, attempt + 1, delay)
+                started_wait = time.monotonic()
                 time.sleep(delay)
+                record_observation("retry_wait", method, path, (time.monotonic() - started_wait) * 1000)
                 continue
             if not 200 <= response.status_code < 300:
                 raise PlatformError(

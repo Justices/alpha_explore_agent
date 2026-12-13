@@ -206,6 +206,33 @@ class QualificationRPCTests(TestCase):
                 "operation": "get_alpha_details", "params": self.params})["ok"])
             other.shutdown()
 
+    def test_runtime_observations_follow_bound_worker_and_close(self):
+        gateway = self.connect()
+        runtime = self.task()
+        self.assertEqual(gateway.call("get_alpha_details", **self.params)["id"], "A1")
+        active = self.account.runtime_observations(self.task_id, self.launch_id)
+        self.assertEqual(active["state"], "active")
+        self.assertEqual(active["scope"], "admitted_connection")
+        self.assertEqual([(r["kind"], r["method"], r["endpoint"], r["count"])
+                          for r in active["rows"]],
+                         [("transport_attempt", "GET", "ALPHA_DETAILS", 1),
+                          ("transport_operation", "GET", "ALPHA_DETAILS", 1)])
+        self.assertIsNone(self.account.runtime_observations(self.task_id, "wrong"))
+        closed = Event()
+        original = runtime._on_close
+        def retire():
+            original()
+            closed.set()
+        with patch.object(runtime, "_on_close", side_effect=retire):
+            gateway.shutdown()
+            self.assertTrue(closed.wait(5))
+        final = self.account.runtime_observations(self.task_id, self.launch_id)
+        self.assertEqual(final["state"], "closed")
+        self.assertEqual(final["rows"], active["rows"])
+        final["rows"][0]["count"] = 999
+        self.assertEqual(self.account.runtime_observations(
+            self.task_id, self.launch_id)["rows"][0]["count"], 1)
+
     def test_old_runtime_capability_falls_back_to_original_direct_read(self):
         gateway = self.connect()
         gateway.auth_info.pop("qualification_read_jobs_v1")

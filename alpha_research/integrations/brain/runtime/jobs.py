@@ -5,6 +5,7 @@ from threading import RLock
 
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError, PlatformSimulationError
 from alpha_research.observability import get_logger, failure_detail, bind_log_context
+from alpha_research.integrations.brain.runtime.observations import bind_observations
 
 logger = get_logger(__name__)
 
@@ -41,9 +42,10 @@ class SimulationJobs:
             # Registration validates duplicates and capacity before any POST.
             if before_start is not None:
                 before_start()
-            # Each asynchronous collector inherits only the current logging
-            # context; its task admission and capacity remain unchanged.
-            return self.executor.submit(bind_log_context(collector.finish), request, paths, dict(progress))
+            # Carry the exact task's diagnostic and metric owners, not its
+            # business context; capacity/admission remain unchanged.
+            return self.executor.submit(bind_observations(bind_log_context(collector.finish)),
+                                        request, paths, dict(progress))
 
         job_id = self._register(request, create)
         logger.info("Simulation 异步收集任务已登记 batch_id=%s", request["batch_id"])
