@@ -7,7 +7,8 @@ from alpha_research.state.store import (
     read_json,
     verify_prereg,
 )
-from alpha_research.progress import write_progress
+from alpha_research.progress import write_progress, write_pipeline_progress, saved_readback_delay
+import time
 import json
 from alpha_research.workflows.regular.errors import ResearchError
 
@@ -51,6 +52,7 @@ class AttributionService:
 
     def attribute_completed_batch(self, batch_dir, prereg, result, diagnosis):
         """Record the model report separately from the durable simulation receipt."""
+        started = time.monotonic()
         try:
             evidence = []
             # Saved JSON objects may have reordered keys; the receipt owns the
@@ -97,6 +99,12 @@ class AttributionService:
             )
         atomic_write_json(batch_dir / "results.json", result)
         BatchRepository(batch_dir).record_results()
+        write_pipeline_progress("归因结果已保存" if result["attribution_status"] == "complete" else "归因待恢复",
+                                phase="attribution_completed" if result["attribution_status"] == "complete" else "attribution_pending",
+                                workflow="ppa" if prereg.get("research_type") == "PPA" else "regular",
+                                metrics={"elapsed_ms": round((time.monotonic() - started) * 1000, 3),
+                                         "expressions": len(result["alpha_ids"]),
+                                         "readback_delay_ms": saved_readback_delay(batch_dir)})
         return result
 
     def attribute_groups(self, batch_dir, prereg, result, evidence):

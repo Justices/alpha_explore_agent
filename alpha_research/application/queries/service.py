@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from alpha_research.application.queries.research.service import build_status_report
 from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.state.capacity import effective_capacity
-from alpha_research.application.queries.progress import latest_pipeline_stages, recent_progress
+from alpha_research.application.queries.progress import latest_pipeline_stages, recent_progress, observed_pipeline_metrics
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
 from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.qualification.pool import CandidatePool, policy_hash
@@ -20,6 +20,7 @@ from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.domain.research_contract import current_research_contract
+from alpha_research.simulation.intent import SimulationIntent
 
 
 class QueryService:
@@ -338,7 +339,10 @@ class QueryService:
                 pending["by_task"].get(task_id, 0) if self.runtime is not None else None
             )
             row["expression_queue"] = self.expression_queue(task_id)
-            row["pipeline_stages"] = latest_pipeline_stages(self.events(task_id)) if row.get("launch_id") else {}
+            row["native_simulations"] = self.native_simulations(task_id)
+            events = self.events(task_id) if row.get("launch_id") else []
+            row["pipeline_stages"] = latest_pipeline_stages(events)
+            row["pipeline_metrics"] = observed_pipeline_metrics(events)
         return {
             "enabled": True,
             "observed_at": datetime.now(timezone.utc).isoformat(),
@@ -346,6 +350,42 @@ class QueryService:
             **capacity,
             "items": sorted(rows, key=lambda row: row["created_at"], reverse=True),
         }
+
+    def native_simulations(self, task_id):
+        """Read current native intent states, not fabricated Regular groups."""
+        binding = self.tasks.binding(task_id)
+        root = self.tasks.workspace(task_id) / "state" / "research_v1_1"
+        results = {}
+        for workflow, directory in (("super", "super_runs"), ("optimization", "optimization")):
+            folder = root / directory
+            if any(path.is_symlink() for path in (folder, *folder.parents)):
+                continue
+            counts = dict(prepared=0, submitted=0, read_back=0, unresolved=0,
+                          stopped=0, unreadable=0)
+            for path in folder.glob("*_simulation_intent.json"):
+                if binding.layout == "shared":
+                    try:
+                        if path.is_symlink() or not binding.owns(path):
+                            continue
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                        # Never count a record whose task ownership is unverified.
+                        continue
+                try:
+                    if path.is_symlink() or not path.is_file():
+                        raise ValueError("unsafe native intent path")
+                    intent = SimulationIntent.from_record(json.loads(path.read_text(encoding="utf-8")))
+                    if intent.snapshot["workflow"] != workflow:
+                        raise ValueError("native intent workflow mismatch")
+                    bucket = {"PREPARED": "prepared", "POSTING": "submitted",
+                              "RESPONSE_RECEIVED": "submitted", "READ_BACK": "read_back",
+                              "OUTCOME_UNKNOWN": "unresolved",
+                              "STOPPED_BEFORE_SUBMISSION": "stopped"}[intent.status]
+                    counts[bucket] += 1
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    counts["unreadable"] += 1
+            if any(counts.values()):
+                results[workflow] = counts
+        return results
 
     def expression_queue(self, task_id):
         runs = self.tasks.workspace(task_id) / "runs"

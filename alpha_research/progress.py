@@ -22,12 +22,20 @@ _PIPELINE_PHASES = frozenset({
     "readback_ready", "simulation_posting", "simulation_dispatch_ack",
     "simulation_response_received", "simulation_readback_verified",
     "qualification_completed", "qualification_io_ready", "model_completed", "model_failed",
+    "pipeline_mode", "groups_published", "queue_backpressure", "feedback_frozen",
+    "simulation_outcome_unknown", "batch_qualified", "attribution_completed",
+    "attribution_pending", "qualification_evidence_collected", "semantic_profile_cache",
+    "semantic_packet_cache", "relationship_graph_cache",
 })
 _PIPELINE_METRICS = frozenset({
     "elapsed_ms", "wait_ms", "fields", "accepted", "rejected",
     "expressions", "groups", "queued", "in_flight", "task_reserved",
     "account_pending", "task_pending", "available", "token_in", "token_out",
     "candidate_count", "preferred_count", "pending_count",
+    "readback_delay_ms", "intent_wait_ms", "response_wait_ms", "queue_capacity",
+    "deferred", "cache_hits", "cache_misses", "saved_reuses", "feedback_rows",
+    "mechanism_observations", "manifest_bytes", "group_bytes", "write_files",
+    "generation_complete",
 })
 
 
@@ -52,6 +60,38 @@ def pipeline_stage(*, phase, metrics=None, workflow=None):
     return stage
 
 
+def elapsed_since_intent_state(record, status, *, now=None):
+    """Advisory wall-clock delta, including recovery/downtime, not HTTP latency."""
+    try:
+        stamp = next(row["at"] for row in reversed(record.get("history", []))
+                     if row["status"] == status)
+        start = datetime.fromisoformat(stamp)
+        end = now if now is not None else datetime.now().astimezone()
+        if start.tzinfo is None or end.tzinfo is None:
+            return None
+        delta = (end - start).total_seconds() * 1000
+        return round(delta, 3) if math.isfinite(delta) and delta >= 0 else None
+    except (AttributeError, KeyError, TypeError, ValueError, StopIteration, OverflowError):
+        return None
+
+
+def saved_readback_delay(batch_dir):
+    """Best-effort telemetry; never verifies or grants qualification."""
+    return intent_readback_delay(Path(batch_dir) / "simulation_intent.json")
+
+
+def intent_readback_delay(path):
+    try:
+        path = Path(path)
+        if any(part.is_symlink() for part in (path, *path.parents)):
+            return None
+        record = json.loads(path.read_text(encoding="utf-8"))
+        return (elapsed_since_intent_state(record, "READ_BACK")
+                if record.get("status") == "READ_BACK" else None)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def write_pipeline_progress(message, *, phase, metrics=None, workflow=None):
     _write_progress(message, stage=pipeline_stage(phase=phase, metrics=metrics, workflow=workflow))
 
@@ -69,7 +109,7 @@ def _write_progress(message, path=None, *, stage=None):
     path = path or _progress_path.get() or os.environ.get(PROGRESS_ENV)
     if not path:
         return
-    event = {"time": datetime.now().astimezone().isoformat(timespec="seconds"),
+    event = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"),
              "message": message, **(stage or {})}
     try:
         with _progress_write_lock, Path(path).open("a", encoding="utf-8") as stream:

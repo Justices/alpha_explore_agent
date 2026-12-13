@@ -45,6 +45,7 @@ class SimulationDispatcher:
         self.deferred = deferred
         self.execution_context = execution_context
         self.groups = groups
+        self.workflow = "ppa" if getattr(groups.context, "research_type", None) == "PPA" else "regular"
         self.gateway = gateway
         self.simulation = simulation
         self.simulation_cache = simulation_cache
@@ -79,8 +80,10 @@ class SimulationDispatcher:
         self.qualification_io = QualificationPrefetch(
             qualification_reader if deferred else None, capacity=2 * self.slots,
         )
-        write_progress(f"回测流水线 · {'并行生产消费' if deferred else '分阶段执行'} · "
-                       f"任务预留 {self.slots} 槽位 · 队列容量 {self._queue.maxsize} 组")
+        write_pipeline_progress(f"回测流水线 · {'并行生产消费' if deferred else '分阶段执行'}",
+                                phase="pipeline_mode", workflow=self.workflow,
+                                metrics={"deferred": int(deferred), "task_reserved": self.slots,
+                                         "queue_capacity": self._queue.maxsize})
 
     def feedback_snapshot(self):
         """Bounded copy; the producer never owns or blocks a platform reader."""
@@ -195,6 +198,8 @@ class SimulationDispatcher:
 
     def wait_for_refill(self):
         """Produce at the low watermark, independently of any particular job."""
+        started = time.monotonic()
+        paused = False
         while True:
             self._check_consumer()
             if self.stopped() or self._abort.is_set():
@@ -207,7 +212,13 @@ class SimulationDispatcher:
                         self.wait_slot()
                     else:
                         self._await_capacity_confirmation()
+                if paused:
+                    write_pipeline_progress("队列低水位恢复生产", phase="queue_backpressure",
+                                            workflow=self.workflow,
+                                            metrics={"wait_ms": round((time.monotonic() - started) * 1000, 3),
+                                                     "queued": self.queued_count})
                 return
+            paused = True
             self._inventory_changed.wait(0.2)
             self._inventory_changed.clear()
 
@@ -341,7 +352,7 @@ class SimulationDispatcher:
                 ):
                     raise ResearchError("simulation slot state unavailable")
                 if slots["available"] > 0:
-                    return
+                    return slots
                 if not self.jobs and self.failed:
                     raise BatchRecoveryRequired(
                         "remaining capacity belongs to unresolved groups"
@@ -395,11 +406,14 @@ class SimulationDispatcher:
             write_progress(f"第 {entry['group']} 组完整信号家族超出剩余表达式预算，未提交")
             return False
         slot_started = time.monotonic()
-        self.wait_slot()
-        write_pipeline_progress("回测槽位已就绪", phase="slot_ready", workflow="regular",
+        slot_snapshot = self.wait_slot()
+        write_pipeline_progress("回测槽位已就绪", phase="slot_ready", workflow=self.workflow,
                                 metrics={"wait_ms": round((time.monotonic() - slot_started) * 1000, 3),
                                          "queued": self.queued_count, "in_flight": len(self.jobs),
-                                         "task_reserved": self.slots})
+                                         "task_reserved": self.slots,
+                                         **({"account_pending": slot_snapshot.get("pending"),
+                                             "available": slot_snapshot.get("available")}
+                                            if isinstance(slot_snapshot, dict) else {})})
         self.attempted.add(child)
         if self._abort.is_set() or self.stopped():
             raise ResearchError("stopped before preparing simulation group")
@@ -486,7 +500,7 @@ class SimulationDispatcher:
                 return False
             if not self._first_dispatch:
                 self._first_dispatch = True
-                write_pipeline_progress("首个表达式组进入回测执行", phase="first_dispatch", workflow="regular",
+                write_pipeline_progress("首个表达式组进入回测执行", phase="first_dispatch", workflow=self.workflow,
                                         metrics={"elapsed_ms": round((time.monotonic() - self._started_at) * 1000, 3),
                                                  "expressions": len(variants)})
             result = self.simulation.execute(
@@ -630,7 +644,7 @@ class SimulationDispatcher:
         else:
             self._remember_readback(child, raw)
             write_pipeline_progress(f"回测结果已保存 · 可继续分配槽位 · {child.name}",
-                                    phase="readback_ready", workflow="regular",
+                                    phase="readback_ready", workflow=self.workflow,
                                     metrics={"queued": self.queued_count, "in_flight": max(0, len(self.jobs) - 1),
                                              "task_reserved": self.slots})
         finally:

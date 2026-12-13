@@ -62,6 +62,7 @@ class FieldPlanService:
             # belongs inside the drain guard, including evidence/identity reads.
             identity = BatchRepository(batch_dir).decision_identity()
             dataset_id = context.dataset_id
+            workflow = "ppa" if context.research_type == "PPA" else "regular"
             description = context.dataset_selection.get("description")
             settings = platform_settings(context.scope)
             seen = {
@@ -95,7 +96,7 @@ class FieldPlanService:
             structure_plan, pipeline.producer.structure_plan = prepare_plan(
                 context, self.decisions, identity, saved.get("structure_plan"),
                 stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()))
-            write_pipeline_progress("字段语义与假设计划已就绪", phase="structure_ready", workflow="regular",
+            write_pipeline_progress("字段语义与假设计划已就绪", phase="structure_ready", workflow=workflow,
                                     metrics={"elapsed_ms": round((time.monotonic() - preparation_started) * 1000, 3),
                                              "fields": len(core_fields)})
             pipeline.producer.publish(target_fields=core_fields, variants=variants,
@@ -131,6 +132,10 @@ class FieldPlanService:
                             snapshot["mechanism_observations"] = pipeline.recovery.mechanism_feedback(
                                 pipeline.producer.groups, structure_plan, settings)
                         generation["feedback_snapshot"] = snapshot
+                        write_pipeline_progress("后续生成反馈版本已冻结", phase="feedback_frozen",
+                                                workflow=workflow,
+                                                metrics={"feedback_rows": len(snapshot["observations"]),
+                                                         "mechanism_observations": len(snapshot.get("mechanism_observations", []))})
                         pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                                   validation=validation, failures=failures)
                     families = [selected[field] for field in active]
@@ -170,7 +175,7 @@ class FieldPlanService:
                         operators, seen, execution_context=execution_context,
                         stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
                     )
-                    write_pipeline_progress("表达式生成包审核完成", phase="packet_reviewed", workflow="regular",
+                    write_pipeline_progress("表达式生成包审核完成", phase="packet_reviewed", workflow=workflow,
                                             metrics={"elapsed_ms": round((time.monotonic() - packet_started) * 1000, 3),
                                                      "fields": len(active), "accepted": len(accepted),
                                                      "rejected": len(rejected)})

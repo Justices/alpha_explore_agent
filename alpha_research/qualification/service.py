@@ -75,6 +75,7 @@ class QualificationService:
         fallback_details=None,
     ):
         logger.info("开始 Alpha 资格审核 alpha_id=%s workflow=%s", alpha_id, workflow)
+        started = time.monotonic()
         evidence = self.correlations.collect(
             workflow=workflow,
             alpha_id=alpha_id,
@@ -84,6 +85,10 @@ class QualificationService:
             evidence_refs=evidence_refs,
             fallback_details=fallback_details,
         )
+        write_pipeline_progress("资格证据采集完成", phase="qualification_evidence_collected",
+                                workflow=workflow,
+                                metrics={"elapsed_ms": round((time.monotonic() - started) * 1000, 3),
+                                         "expressions": 1})
         return self.qualify(evidence)
 
     def list_candidate_evaluations(self):

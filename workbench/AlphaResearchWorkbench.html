@@ -1766,11 +1766,18 @@ async function refreshTasks(){
     " · 槽位 "+(row.reserved_slots??"待核实")+"/"+row.slots+" · 在途 "+(row.pending_simulations??"待核实");
    card.append(label);
    if(row.contract_compatible===false){const notice=document.createElement("div");notice.textContent="历史执行契约 · 不可续跑；原始回测证据保留";card.append(notice);}
-   if(row.expression_queue){const q=row.expression_queue;const groups=document.createElement("div");groups.textContent="表达式 "+q.published_expressions+" · 组 "+q.published_groups+" · 等待 "+q.waiting+" · 已提交 "+q.submitted+" · 已回读 "+q.read_back+"（待资格 "+(q.qualification_pending??0)+"） · 异常 "+q.unresolved+" · 预算未提交 "+(q.budget_skipped??0);card.append(groups);}
+   if(row.expression_queue&&row.expression_queue.published_groups){const q=row.expression_queue;const groups=document.createElement("div");groups.textContent="表达式 "+q.published_expressions+" · 组 "+q.published_groups+" · 等待 "+q.waiting+" · 已提交 "+q.submitted+" · 已回读 "+q.read_back+"（待资格 "+(q.qualification_pending??0)+"） · 异常 "+q.unresolved+" · 预算未提交 "+(q.budget_skipped??0);card.append(groups);}
+   for(const [kind,n] of Object.entries(row.native_simulations||{})){const info=document.createElement("div");info.textContent=(kind==="super"?"Super":"Optimization")+" 原生意图 · 待提交 "+n.prepared+" · 已进入提交 "+n.submitted+" · 已回读 "+n.read_back+" · 未知 "+n.unresolved+" · 提交前停止 "+n.stopped+" · 不可读 "+n.unreadable;card.append(info);}
    const stages=row.pipeline_stages||{};
-   const stageSpecs=[["structure_ready","语义与假设","elapsed_ms"],["first_dispatch","首组派发","elapsed_ms"],["packet_reviewed","最近生成审核包","elapsed_ms"],["slot_ready","最近槽位等待","wait_ms"],["model_completed","最近模型调用","elapsed_ms"],["qualification_completed","最近资格处理","elapsed_ms"]];
-   const timing=stageSpecs.flatMap(([key,name,metric])=>{const value=stages[key]?.metrics?.[metric];return Number.isFinite(value)?[name+" "+(value/1000).toFixed(2)+"秒"]:[];});
+   const stageSpecs=[["structure_ready","语义与假设","elapsed_ms"],["first_dispatch","首组进入执行","elapsed_ms"],["packet_reviewed","最近生成审核包","elapsed_ms"],["slot_ready","最近槽位等待","wait_ms"],["queue_backpressure","最近生产背压","wait_ms"],["model_completed","最近模型调用","elapsed_ms"],["simulation_readback_verified","最近意图至读回","elapsed_ms"],["qualification_evidence_collected","最近资格取证","elapsed_ms"],["qualification_completed","最近资格处理","elapsed_ms"],["batch_qualified","最近读回至资格落盘","readback_delay_ms"],["attribution_completed","最近读回至归因","readback_delay_ms"]];
+   const timing=stageSpecs.flatMap(([key,name,metric])=>{const value=stages[key]?.metrics?.[metric];return Number.isFinite(value)?[name+(stages[key]?.workflow?"("+stages[key].workflow+")":"")+" "+(value/1000).toFixed(2)+"秒"]:[];});
    if(timing.length){const info=document.createElement("div");info.textContent="本次启动最近观测 · "+timing.join(" · ");card.append(info);}
+   const mode=stages.pipeline_mode?.metrics;
+   if(mode){const info=document.createElement("div");info.textContent=(mode.deferred===1?"并行生产消费":"分阶段执行")+" · 预留 "+(mode.task_reserved??"待核实")+" · 队列上限 "+(mode.queue_capacity??"待核实");card.append(info);}
+   const observed=row.pipeline_metrics;
+   if(observed?.observations){const m=observed.model;const info=document.createElement("div");const usage=m.usage_known?"已报告 Token "+m.token_in+"/"+m.token_out:"Token 未报告";info.textContent="近期日志样本（非任务总量） · 模型返回 "+m.returned+" · 失败 "+m.failed+" · "+usage+" · 未报告用量 "+m.usage_unknown;card.append(info);
+    const cache=Object.entries(observed.cache||{}).map(([key,value])=>({semantic_profile_cache:"语义画像",semantic_packet_cache:"语义包",relationship_graph_cache:"关系图"})[key]+" 命中 "+value.cache_hits+" / 未命中 "+value.cache_misses+" / 恢复复用 "+value.saved_reuses);
+    if(cache.length){const c=document.createElement("div");c.textContent="近期缓存观测 · "+cache.join(" · ");card.append(c);}}
    const latestRead=stages.readback_ready?.metrics||stages.simulation_readback_verified?.metrics;
    if(latestRead){const info=document.createElement("div");info.textContent="最近回读观测 · "+Object.entries(latestRead).filter(([key,value])=>["queued","in_flight","expressions"].includes(key)&&Number.isFinite(value)).map(([key,value])=>({queued:"队列",in_flight:"在途",expressions:"表达式"})[key]+" "+value).join(" · ");card.append(info);}
    if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位 · 队列 "+(row.queue_position??"—");card.append(wait);}

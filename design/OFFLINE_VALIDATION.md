@@ -446,3 +446,14 @@ M3 实现状态：年度预取、资格查询失败隔离、独立读回、增�
 - 同源码 Linux CI 独立复现：collect P50 150.519→25.387ms，max 150.573→25.438ms；资格读取 P50 150.441→151.602ms，两模式各 3 reads，回执一致性断言通过。结合 ed8d200 年度统计局部性能记录、71acb9e 查询失败隔离、a2b53a6 的 RA/PC/SC 与乱序 Pairwise 对照，以及本次全量回归，关闭计划中 M3 的离线功能和局部性能验收。
 - M3 边界：按已有退出条件，验证健康已发布回测能继续收集、资格与未知回测状态分离、原序 Case/Pairwise 与串行对照一致、原有 RA 门禁和回执/恢复/预算约束不变，增量归因与冻结反馈已有专项回归。独立资格 lane 不是新的 Case 所有者；研究线程仍有序等待正式资格，单 HTTP Session 不并行发出请求，不能据局部合成 fixture 推断真实平台吞吐或收益。此次不增加绝对延迟硬阈值，不用真实回测替代离线证据。
 - 下一工作包：M1/M5 集中全流程固定 fixture 性能与指标覆盖核对（首合法组 ready→POST、首 POST、合法槽位占用与未知占用、队列背压、读回→资格/归因/反馈、模型调用与 token、HTTP/重试/锁等待、持久化成本；Regular/PPA/Super/Optimization 原生语义及工作台/CLI 同源），随后 M6 最终集中回归与文档收口。未验证的指标不视为通过；V5 真实平台验证另行授权。本次仅补验收文档，不修改生产代码、不调用真实模型/BRAIN、不提交 Alpha、不合并 main。
+
+
+### M1/M5 集中指标覆盖与固定流水线性能基准（待运行验收）
+
+基线 08907ea（M3 CLOSED_OFFLINE）；本批不改变 research contract、group/intent/receipt、完整配额、RA、相关性、Candidate/Preferred 或 Controlled 授权。现有 progress JSONL 加入毫秒时间、实际 deferred/队列容量/预留与槽位快照、低水位恢复等待、已发布组 payload/manifest 当前字节、冻结反馈行数、语义画像/字段包/关系图缓存命中与未命中（恢复原证据单独计数）、意图 PREPARED→POSTING 与 POSTING→READ_BACK、回读→批次资格落盘、回读→归因及归因未决；共享 QualificationService 增加原生资格取证耗时，Super/Optimization 在原生执行状态持久化后发 batch_qualified，不套用 Regular family。PPA 在可确认 profile 的 Regular 生成、资格批次、归因等事件单独标记；共享 SimulationIntent 的 workflow 仍为 regular，不改旧证据 schema。意图时间包括恢复停顿，不等于实际 HTTP POST/网络延迟；缺少时间、倒序或无法读取的指标保持缺失。进度为辅助观测，不能用于准入、判定完成或释放容量。
+
+Workbench Task List 复用同一 progress 文件，增加最近观测窗口内模型返回/失败、已报告 Token 和缺失用量、缓存命中/未命中/恢复复用、分阶段延迟及 P50/P95 的 API 投影；窗口不是任务终身统计，事件发生次数不是唯一 Alpha、唯一调用或已验证业务结果。原有 expression queue 与真实 account capacity 状态仍来自持久化记录与 Runtime；不混合两类数据。原生资格使用统一阶段，不改 Super selection/combo 或 Optimization 独立分支。新增 tests/test_pipeline_progress.py 专项覆盖缺失/倒序时间、未报告 Token、分布与缓存统计。
+
+新增 `python -m tests.benchmark_research_pipeline`，固定 24 个 synthetic standalone fields、2 槽位、20ms 模型/80ms 模拟服务延迟，同一当前 v3 Regular/PPA 真实 domain services、journal、持久化、simulation coordinator、资格和归因，分别运行兼容串行和 deferred 模式；只有平台/模型端口为替身。比较首个 group-ready 到替身 POST、全程耗时、读回及归因延迟、合成服务占用积分/全程预留容量、最大占用、组/表达式数、模型/替身调用数、合成 provider usage、最终文件数/字节、完全相同表达式与 gate 状态及 READ_BACK/归因。Linux CI 自动运行；不强加未测绝对延迟阈值。此为当前串行对照，不是原历史 HEAD 的实测；模型 usage 是固定合成报告，替身调用数非真实 HTTP；全程预留利用率非仅有 ready 工作时的合法可用槽位利用率，落盘体积非累计写放大。真实 HTTP/429/锁等待现有 debug 日志尚未统一成跨进程可归属计量，完整 ready/未知占用时间积分、冷暖缓存对照、Super/Optimization 端到端性能及最终 M6 故障矩阵仍需补证据。未运行本次 CI/benchmark，不关闭 M1/M5/M6；未执行真实模型、BRAIN、Alpha 提交或合并 main。
+
+补充：Task List 的 native_simulations 仅投影已验证 schema/request fingerprint/合法 transition 的 Super/Optimization intent，按既有 workspace 归属过滤共享任务，无法证明归属的记录不计入；区分 PREPARED、POSTING/RESPONSE_RECEIVED、READ_BACK、OUTCOME_UNKNOWN、STOPPED 与不可读。它不是 Candidate 或平台实时占用证明；Regular 原表达式组队列与 native intent 分开展示。最近窗口还按 workflow 分列事件次数，UI 时延标记原 workflow。新增离线归属/损坏意图投影测试。

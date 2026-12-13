@@ -1,6 +1,7 @@
 """Complete an independent Optimization branch after verified readback."""
 
 from pathlib import Path
+from alpha_research.progress import write_pipeline_progress, intent_readback_delay
 import json
 
 from alpha_research.domain.time import advanced_time
@@ -118,6 +119,9 @@ class OptimizationCompletion:
             candidate_alpha_id=row["alpha_id"],
             **qualification.to_record(),
         )
+        write_pipeline_progress("原生流程资格结果已落盘", phase="batch_qualified",
+                                workflow="optimization", metrics={"expressions": 1,
+                                    "readback_delay_ms": intent_readback_delay(intent_path)})
         return self.result(branch)
 
     def _report(self, branch, audit):

@@ -1,6 +1,7 @@
 """Finish both fresh and recovered Super readbacks through one lifecycle."""
 
 from pathlib import Path
+from alpha_research.progress import write_pipeline_progress, intent_readback_delay
 
 from alpha_research.qualification.pending_audit import record_pending_audit
 from alpha_research.domain.events import emit_execution_event
@@ -72,6 +73,9 @@ class SuperCompletion:
             run_id=run.run_id,
             **qualification.to_record(),
         )
+        write_pipeline_progress("原生流程资格结果已落盘", phase="batch_qualified",
+                                workflow="super", metrics={"expressions": 1,
+                                    "readback_delay_ms": intent_readback_delay(intent_path)})
         return self.result(run)
 
     @staticmethod

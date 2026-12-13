@@ -8,6 +8,7 @@ from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, SemanticDecisionRejected,
 )
 from alpha_research.observability import get_logger
+from alpha_research.progress import write_pipeline_progress
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_ROLES, require_source_descriptions, _check_semantic_row, _text,
@@ -303,6 +304,11 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
                   "origin_research_id": context.research_id, "complete": False,
                   "profile": {"dataset": None, "fields": []}, "analysis_calls": []}
         atomic_write_json(path, record)
+    workflow = "ppa" if getattr(context, "research_type", None) == "PPA" else "regular"
+    write_pipeline_progress("语义画像复用状态", phase="semantic_profile_cache", workflow=workflow,
+                            metrics={"cache_hits": int(record["complete"] and not resumed),
+                                     "cache_misses": int(not record["complete"] and not resumed),
+                                     "saved_reuses": int(resumed)})
     if record["complete"]:
         return copy.deepcopy(record["profile"]), fingerprint_json(record)
 
@@ -378,6 +384,10 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         stable = record.get("request_policy") == STABLE_REQUEST_POLICY
         # Never replace a possibly started model call in a resumed batch.
         cached = _packet_read(context, request) if stable and not resumed else None
+        if stable and not resumed:
+            write_pipeline_progress("语义字段包缓存状态", phase="semantic_packet_cache", workflow=workflow,
+                                    metrics={"cache_hits": int(cached is not None),
+                                             "cache_misses": int(cached is None), "fields": len(ids)})
         if cached is not None:
             rows, call = cached
         else:

@@ -63,3 +63,72 @@ class PipelineProgressTest(unittest.TestCase):
             self.assertEqual(counts["submitted"], 0)
             atomic_write_json(children[1] / "results.json", {"alpha_ids": ["A3"]})
             self.assertEqual(queries.expression_queue("fixture")["qualification_pending"], 0)
+
+
+    def test_intent_observation_latency_distinguishes_missing_and_backwards_time(self):
+        from datetime import datetime, timezone
+        from alpha_research.progress import elapsed_since_intent_state
+        now = datetime(2026, 12, 13, 1, 0, 1, tzinfo=timezone.utc)
+        record = {"history": [{"status": "PREPARED", "at": "2026-12-13T01:00:00+00:00"},
+                              {"status": "POSTING", "at": "2026-12-13T01:00:00.250+00:00"}]}
+        self.assertEqual(elapsed_since_intent_state(record, "POSTING", now=now), 750)
+        self.assertIsNone(elapsed_since_intent_state(record, "READ_BACK", now=now))
+        record["history"][1]["at"] = "2026-12-13T01:00:02+00:00"
+        self.assertIsNone(elapsed_since_intent_state(record, "POSTING", now=now))
+
+    def test_sample_summary_never_turns_unknown_tokens_into_zero(self):
+        from alpha_research.application.queries.progress import observed_pipeline_metrics
+        rows = [
+            {"phase": "model_completed", "metrics": {"elapsed_ms": 10, "token_in": 20, "token_out": 5}},
+            {"phase": "model_completed", "metrics": {"elapsed_ms": 30, "token_in": 15}},
+            {"phase": "model_failed", "metrics": {"elapsed_ms": 40}},
+            {"phase": "semantic_packet_cache", "metrics": {"cache_hits": 1}},
+            {"phase": "semantic_packet_cache", "metrics": {"cache_misses": 1}},
+            {"phase": "batch_qualified", "workflow": "super", "metrics": {"readback_delay_ms": 80}},
+            {"phase": "batch_qualified", "workflow": "optimization", "metrics": {"readback_delay_ms": 100}},
+            {"phase": "unknown", "metrics": {"secret": 123}},
+        ]
+        summary = observed_pipeline_metrics(rows)
+        self.assertEqual(summary["scope"], "recent_launch_log_window")
+        self.assertEqual(summary["observations"], 7)
+        self.assertEqual(summary["model"], {"returned": 2, "failed": 1,
+            "usage_known": 1, "usage_unknown": 2, "token_in": 20, "token_out": 5})
+        self.assertEqual(summary["cache"]["semantic_packet_cache"],
+                         {"cache_hits": 1, "cache_misses": 1, "saved_reuses": 0})
+        self.assertEqual(summary["durations"]["batch_qualified.readback_delay_ms"],
+                         {"samples": 2, "p50_ms": 80, "p95_ms": 100})
+        self.assertIsNone(observed_pipeline_metrics([])["model"]["token_in"])
+        self.assertNotIn("secret", json.dumps(summary))
+
+
+    def test_native_intent_projection_uses_owner_and_not_regular_groups(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from alpha_research.application.queries.service import QueryService
+        from alpha_research.simulation.intent import SimulationIntent
+        from alpha_research.state.store import atomic_write_json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            tasks = Mock()
+            tasks.workspace.return_value = root
+            tasks.binding.return_value = SimpleNamespace(
+                layout="shared", owns=lambda path: not path.name.startswith("foreign"))
+            for workflow, directory, request in (
+                ("super", "super_runs", {"selection": "fixture", "combo": "fixture"}),
+                ("optimization", "optimization", {"variants": [{"expression": "rank(signal)"}]}),
+            ):
+                target = root / "state" / "research_v1_1" / directory
+                intent = SimulationIntent.prepare(workflow=workflow, run_id="r", batch_id="b",
+                                                  request=request, settings={})
+                atomic_write_json(target / "owned_simulation_intent.json", intent.snapshot)
+                atomic_write_json(target / "foreign_simulation_intent.json", intent.snapshot)
+                atomic_write_json(target / "bad_simulation_intent.json", {"status": "READ_BACK"})
+            queries = QueryService(root=root, tasks=tasks)
+            native = queries.native_simulations("fixture")
+            self.assertEqual(set(native), {"super", "optimization"})
+            for counts in native.values():
+                self.assertEqual(counts["prepared"], 1)
+                self.assertEqual(counts["unreadable"], 1)
+                self.assertEqual(counts["read_back"], 0)
+            self.assertEqual(queries.expression_queue("fixture")["published_groups"], 0)

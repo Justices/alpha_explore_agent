@@ -7,7 +7,7 @@ from alpha_research.workflows.regular.errors import ResearchError, BatchRecovery
 from alpha_research.workflows.regular.field_pipeline.common import (
     _sha, GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
 )
-from alpha_research.progress import write_progress
+from alpha_research.progress import write_progress, write_pipeline_progress
 
 
 class ExpressionProducer:
@@ -108,6 +108,21 @@ class ExpressionProducer:
                    if self.generation_progress is not None else {}),
             },
         )
+        # Measure the bytes of this committed manifest and newly registered
+        # group payloads, not all filesystem I/O or prior orphan writes.
+        if new_groups or final:
+            metrics = {"groups": len(new_groups),
+                       "expressions": sum(row["size"] for row in new_groups),
+                       "generation_complete": int(final)}
+            try:
+                metrics.update(manifest_bytes=self.repository.plan_path.stat().st_size,
+                               group_bytes=sum((self.repository.batch / row["ref"]).stat().st_size
+                                               for row in new_groups))
+            except OSError:
+                pass
+            write_pipeline_progress("表达式组索引已持久化", phase="groups_published",
+                                    workflow="ppa" if getattr(self.repository.context, "research_type", None) == "PPA" else "regular",
+                                    metrics=metrics)
         if self.dispatcher.deferred:
             self.dispatcher.publish(new_groups, final=final)
             if new_groups or final:

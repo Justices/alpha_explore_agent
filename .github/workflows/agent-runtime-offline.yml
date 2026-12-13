@@ -61,6 +61,9 @@ jobs:
       - name: Synthetic qualification RPC contention baseline (local socket only)
         if: runner.os == 'Linux'
         run: python -m tests.benchmark_qualification_rpc
+      - name: Fixed Regular and PPA pipeline performance fixture (offline ports)
+        if: runner.os == 'Linux'
+        run: python -m tests.benchmark_research_pipeline
       - name: Mock research CLI smoke (no network)
         run: |
           python -m alpha_research.research_cycle --config config.mock.example.json --fixtures tests/fixtures/research_cycle_simulations.json --research-id R1 --objective "offline demo" --region CHN --state-root .alpha-ci-runtime --durable --max-rounds 1

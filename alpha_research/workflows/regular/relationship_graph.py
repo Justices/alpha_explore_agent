@@ -8,6 +8,7 @@ import copy
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.progress import write_pipeline_progress
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.semantic_analysis import semantic_inputs
@@ -110,8 +111,12 @@ def _publish_graph_cache(cache, record):
 
 def prepare_graph(context, decisions, identity, profile, profile_sha, *, stopped=lambda: False):
     path = context.batch_dir / "field_relationship_graph.json"
+    workflow = "ppa" if getattr(context, "research_type", None) == "PPA" else "regular"
     if path.exists() or path.is_symlink():
-        return load_graph(context, profile, profile_sha)
+        loaded = load_graph(context, profile, profile_sha)
+        write_pipeline_progress("复用原关系图证据", phase="relationship_graph_cache", workflow=workflow,
+                                metrics={"saved_reuses": 1})
+        return loaded
     if stopped():
         raise ResearchError("stopped before field relationship analysis")
     source_sha = fingerprint_json(semantic_inputs(context))
@@ -129,7 +134,11 @@ def prepare_graph(context, decisions, identity, profile, profile_sha, *, stopped
                       "origin": {"research_id": origin["research_id"],
                                  "record_sha256": fingerprint_json(origin)}}
             atomic_write_json(path, record)
+            write_pipeline_progress("关系图缓存命中", phase="relationship_graph_cache", workflow=workflow,
+                                    metrics={"cache_hits": 1})
             return graph, fingerprint_json(record)
+    write_pipeline_progress("关系图缓存未命中", phase="relationship_graph_cache", workflow=workflow,
+                            metrics={"cache_misses": 1})
     decision = decisions.decide("build_field_relationship_graph", {
         "dataset_id": context.dataset_id, "scope": context.scope,
         "semantic_profile": compact_profile(profile),

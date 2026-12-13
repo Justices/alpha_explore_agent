@@ -5,7 +5,7 @@ from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 import hashlib
 import json
 import time
-from alpha_research.progress import write_pipeline_progress
+from alpha_research.progress import write_pipeline_progress, elapsed_since_intent_state
 
 from alpha_research.simulation.receipts import (
     SimulationReadbackError,
@@ -84,7 +84,8 @@ class SimulationCoordinator:
         started = time.monotonic()
         expression_count = 1 if native else len(request.get("variants", []))
         write_pipeline_progress("回测已预登记，进入提交阶段", phase="simulation_posting",
-                                workflow=record["workflow"], metrics={"expressions": expression_count})
+                                workflow=record["workflow"], metrics={"expressions": expression_count,
+                                    "intent_wait_ms": elapsed_since_intent_state(record, "PREPARED")})
         try:
             gateway = PlatformCasePort(self.gateway, CaseBinding(
                 record["metadata"]["runner"]["case_key"], record["metadata"]["runner"]["run_id"]))
@@ -122,6 +123,8 @@ class SimulationCoordinator:
                     self.intents.transition(
                         path, expected_status="POSTING", status="OUTCOME_UNKNOWN"
                     )
+                    write_pipeline_progress("回测提交结果待恢复", phase="simulation_outcome_unknown",
+                                            workflow=record["workflow"], metrics={"expressions": expression_count})
             except Exception as checkpoint_error:
                 exc.add_note(
                     "submission remains unresolved: " + type(checkpoint_error).__name__
@@ -175,6 +178,8 @@ class SimulationCoordinator:
             )
             logger.warning("Simulation 读回不完整 batch_id=%s expected_count=%s",
                            record["batch_id"], expected_count)
+            write_pipeline_progress("回测读回证据不完整", phase="simulation_outcome_unknown",
+                                    workflow=record["workflow"], metrics={"expressions": expected_count})
             raise SimulationReadbackError("simulation readback is incomplete")
         receipt_path = self.intents.resolve(receipt_path)
         if receipt_path.parent != self.intents.resolve(path).parent:
@@ -191,7 +196,9 @@ class SimulationCoordinator:
             self.in_flight.settle(path)
         logger.info("Simulation 读回已核验 batch_id=%s count=%s", record["batch_id"], expected_count)
         write_pipeline_progress("回测读回证据已核验", phase="simulation_readback_verified",
-                                workflow=record["workflow"], metrics={"expressions": expected_count})
+                                workflow=record["workflow"], metrics={"expressions": expected_count,
+                                    "elapsed_ms": elapsed_since_intent_state(record, "POSTING"),
+                                    "response_wait_ms": elapsed_since_intent_state(record, "RESPONSE_RECEIVED")})
         return SimulationReadback(
             json.dumps(rows, ensure_ascii=False, allow_nan=False), receipt_path
         )

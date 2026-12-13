@@ -1,6 +1,7 @@
 """Persist verified results before model attribution."""
 
 from datetime import datetime
+from alpha_research.progress import write_pipeline_progress, elapsed_since_intent_state
 from alpha_research.workflows.regular.qualification_io import YearlyEvidence
 from alpha_research.state.store import (
     atomic_write_json,
@@ -140,6 +141,10 @@ class BatchCompletionService:
         atomic_write_json(batch_dir / "metering.json", metering)
         atomic_write_json(batch_dir / "results.json", result)
         BatchRepository(batch_dir).record_results()
+        write_pipeline_progress("批次资格结果已落盘", phase="batch_qualified",
+                                workflow="ppa" if context.research_type == "PPA" else "regular",
+                                metrics={"expressions": len(alpha_ids),
+                                         "readback_delay_ms": elapsed_since_intent_state(intent, "READ_BACK")})
         emit_execution_event(
             execution_context,
             "regular.batch_results_persisted",

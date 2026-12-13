@@ -2,6 +2,7 @@
 
 import json
 import os
+import math
 
 from alpha_research.progress import pipeline_stage
 
@@ -40,3 +41,58 @@ def latest_pipeline_stages(events):
         if "phase" in stage:
             stages[stage["phase"]] = {"time": event["time"], **stage}
     return stages
+
+
+def observed_pipeline_metrics(events):
+    """Recent launch-log sample, never lifetime counters or admission evidence.
+
+    Counts are occurrences of structured observations; recoveries and re-audits
+    may repeat events. Missing provider usage stays unknown instead of zero.
+    """
+    rows = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        stage = pipeline_stage(phase=event.get("phase"), metrics=event.get("metrics"),
+                               workflow=event.get("workflow"))
+        if "phase" in stage:
+            rows.append(stage)
+    def nonnegative(value):
+        return type(value) in (int, float) and 0 <= value < 10**18
+    def distribution(samples):
+        ordered = sorted(samples)
+        if not ordered:
+            return None
+        return {"samples": len(ordered),
+                "p50_ms": ordered[math.ceil(len(ordered) * .5) - 1],
+                "p95_ms": ordered[math.ceil(len(ordered) * .95) - 1]}
+    phases = {}
+    workflows = {}
+    for row in rows:
+        phases.setdefault(row["phase"], []).append(row["metrics"])
+        if "workflow" in row:
+            counts = workflows.setdefault(row["workflow"], {})
+            counts[row["phase"]] = counts.get(row["phase"], 0) + 1
+    models = phases.get("model_completed", []) + phases.get("model_failed", [])
+    usage_known = [m for m in models if all(nonnegative(m.get(key)) for key in ("token_in", "token_out"))]
+    cache = {}
+    for name in ("semantic_profile_cache", "semantic_packet_cache", "relationship_graph_cache"):
+        items = phases.get(name, [])
+        if items:
+            cache[name] = {key: sum(m[key] for m in items if nonnegative(m.get(key)))
+                           for key in ("cache_hits", "cache_misses", "saved_reuses")}
+    durations = {}
+    for phase, items in phases.items():
+        for key in ("elapsed_ms", "wait_ms", "readback_delay_ms", "intent_wait_ms", "response_wait_ms"):
+            sample = distribution([m[key] for m in items if nonnegative(m.get(key))])
+            if sample:
+                durations[phase + "." + key] = sample
+    return {"scope": "recent_launch_log_window", "observations": len(rows),
+            "phase_counts": {phase: len(items) for phase, items in phases.items()},
+            "workflow_phase_counts": workflows,
+            "model": {"returned": len(phases.get("model_completed", [])),
+                      "failed": len(phases.get("model_failed", [])),
+                      "usage_known": len(usage_known), "usage_unknown": len(models) - len(usage_known),
+                      "token_in": sum(m["token_in"] for m in usage_known) if usage_known else None,
+                      "token_out": sum(m["token_out"] for m in usage_known) if usage_known else None},
+            "cache": cache, "durations": durations}
