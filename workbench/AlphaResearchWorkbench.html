@@ -957,7 +957,7 @@ function profilePage(){
    ((kind==="fields"||kind==="datasets")?'<label>Dataset<select id="profile-dataset" '+(!scope?"disabled":"")+'>'+opts(datasets,state.dataset,"全部 Dataset")+'</select></label>':"")+
    (kind==="fields"?'<label>字段类型<select id="profile-type">'+opts(profileOptions(["MATRIX","VECTOR","GROUP"]),state.fieldType,"全部类型")+'</select></label>':"")+
    '<label>搜索<input id="profile-search" maxlength="200" value="'+esc(state.q)+'" placeholder="ID / 名称 / 描述"></label>')+
-   '<button data-act="profile-search">查询</button><button data-act="profile-refresh" '+(state.loading?"disabled":"")+'>刷新平台目录</button>'+
+   '<button data-act="profile-search">查询</button><button data-act="profile-refresh" '+(state.loading?"disabled":"")+'>'+(kind==="fields"?"刷新当前目录分区":"刷新平台目录")+'</button>'+
    (prepare?'<button data-act="profile-prepare" '+(!scope||!state.dataset||profilePreparing?"disabled":"")+'>准备所选字段目录</button>':"")+'</div>';
  let body=filters+'<div class="toolbar">平台目录是事实来源；有效快照优先复用，缺失按需读取。画像为可选增强；未知不等于零。</div>';
  if(prepare)body+='<div class="toolbar">字段探索按真实字段展示。明确 Field ID 的新预研执行契约尚未接入；下方仍为旧版 Dataset 区间预研，只在指定 Dataset、Delay 1 时可用。</div>'+
@@ -968,7 +968,7 @@ function profilePage(){
  if(!d)return panel("数据认知",body+blank("暂无记录","请选择研究范围后查询。"));
  if(d.observed_at)body+='<div class="toolbar">目录来源：'+profileText(catalogSourceLabel(d.cache_status)||d.cache_status)+' · 目录观测时间：'+profileText(d.observed_at)+'</div>';
  if(kind==="fields"){
-   body+='<div class="toolbar">按 Dataset 分区逐页发现字段；当前分区 '+profileText(d.partition_dataset_id)+' · 已遍历 '+profileText(d.completed_partitions)+' / '+profileText(d.partition_count)+' 个分区 · '+(d.complete?"已到目录末尾":"仍有未遍历范围")+'。跨 Dataset 总数尚未知；分区各自绑定快照，不是全局同一时点快照。'+(d.knowledge_status==="UNAVAILABLE"?" · 本地画像不可读取，平台字段仍可浏览。":"")+'</div>';
+   body+='<div class="toolbar">按 Dataset 分区逐页发现字段；当前分区 '+profileText(d.partition_dataset_id)+' · 已遍历 '+profileText(d.completed_partitions)+' / '+profileText(d.partition_count)+' 个分区 · '+(d.complete?"已到目录末尾":"仍有未遍历范围")+'。跨 Dataset 总数尚未知；分区各自绑定快照，不是全局同一时点快照。刷新只更新当前首个查询分区及 Dataset 目录，后续分区按需读取。'+(d.knowledge_status==="UNAVAILABLE"?" · 本地画像不可读取，平台字段仍可浏览。":"")+'</div>';
    body+='<div class="toolbar">六维诊断仅为画像的一部分。Long/Short count 是组合掩码计数，不等同于原始字段分布。旧版预研序号按指定 Dataset 的可诊断字段排序。</div>';
  }
  if(kind==="categories"){

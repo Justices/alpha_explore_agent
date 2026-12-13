@@ -4,8 +4,6 @@ Each request visits at most one Dataset partition. The cursor binds the
 account, origin, scope, filters, partition list and (within a partition) exact
 snapshot digest. No unverified global field search or total is assumed.
 """
-import hashlib
-import json
 import re
 
 from alpha_research.integrations.brain.common import PlatformError
@@ -27,11 +25,6 @@ def category_matches(value, expected):
     return isinstance(expected, str) and any(
         isinstance(label, str) and label.strip().casefold() == expected.strip().casefold()
         for label in labels)
-
-
-def _digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                     separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def _cursor(value, binding):
@@ -119,7 +112,7 @@ class FieldCatalogQuery:
         origin = runtime.transport.client.base_url
         if not account:
             raise PlatformError("catalog account identity unavailable")
-        binding = _digest({"account": account, "origin": origin, "scope": scope,
+        binding = fingerprint_json({"account": account, "origin": origin, "scope": scope,
                            "category": category, "dataset": dataset_id, "q": q,
                            "type": field_type, "page_size": page_size,
                            "partitions": partitions, "catalog_observed_at": catalog["observed_at"]})

@@ -28,6 +28,16 @@ class WorkbenchArchitectureTests(unittest.TestCase):
                 "platform/models.py", "platform/recovery.py", "process/child.py"):
             self.assertFalse((self.workbench / legacy).exists(), legacy)
 
+    def test_platform_foundation_and_data_cognition_do_not_import_workbench(self):
+        foundation = self.project / "alpha_research" / "integrations" / "brain" / "platform_catalog.py"
+        cognition = self.project / "alpha_research" / "data_intelligence.py"
+        for path in (foundation, cognition):
+            source = path.read_text(encoding="utf-8")
+            self.assertNotIn("from workbench", source)
+            self.assertNotIn("from alpha_research.workflows", source)
+        adapter = (self.workbench / "platform" / "catalog.py").read_text(encoding="utf-8")
+        self.assertIn("SharedPlatformCatalog", adapter)
+
     def test_task_manager_does_not_depend_on_http_entrypoints(self):
         source = (self.project / "alpha_research" / "orchestration" / "tasks" / "supervisor.py").read_text(encoding="utf-8")
         self.assertIn("class TaskSupervisor:", source)

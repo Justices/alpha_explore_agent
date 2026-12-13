@@ -80,6 +80,16 @@ class StructuralProfileTests(unittest.TestCase):
         self.assertEqual(row["taxonomy_status"], "NOT_FOUND")
         self.assertEqual(len(self.calls), 1)
 
+    def test_category_research_taxonomy_does_not_replace_platform_membership(self):
+        taxonomy = Taxonomy([rule("r1", "theme", "First dataset", "exact", "First", "name")])
+        result = self.service.categories(**self.scope, taxonomy=taxonomy)
+        row = result["items"][0]
+        self.assertEqual(row["dataset_count"], 2)
+        self.assertEqual(row["evidence_kind"], "PLATFORM")
+        self.assertEqual(row["research_classification"]["classified_count"], 1)
+        self.assertEqual(row["research_classification"]["unclassified_ids"], ["d2"])
+        self.assertEqual(row["taxonomy_status"], "PROPOSED")
+
     def test_dataset_profiles_use_exact_partition_not_directory_count(self):
         result = self.service.dataset(**self.scope, dataset_id="d1")
         self.assertEqual(result["scanned_field_count"], 3)

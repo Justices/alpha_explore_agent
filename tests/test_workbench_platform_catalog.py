@@ -58,6 +58,20 @@ class PlatformCatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.catalog.datasets("CHN", 1, "TOP3000")
 
+    def test_delay_zero_browse_does_not_expand_regular_admission(self):
+        self.runtime.setting_options.return_value["instrument_options"].append({
+            "InstrumentType": "EQUITY", "Region": "USA", "Delay": 0,
+            "Universe": ["TOP3000"],
+        })
+        result = self.catalog.datasets("USA", 0, "TOP3000")
+        self.assertEqual(result["delay"], 0)
+        self.assertEqual([row["id"] for row in result["datasets"]], ["a"])
+        with self.assertRaises(ValueError):
+            self.catalog.validate_request("regular", {
+                "region": "USA", "delay": 0, "universe": "TOP3000",
+                "dataset_ids": ["a"],
+            })
+
     def test_selected_dataset_revalidated(self):
         self.catalog.datasets("USA", 1, refresh=True)
         with self.assertRaises(ValueError):

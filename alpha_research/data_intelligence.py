@@ -5,6 +5,7 @@ Research classifications are explicitly supplied, versioned rule sets;
 they never change the platform's Category or Field type.
 """
 from collections import Counter, defaultdict
+from types import MappingProxyType
 import re
 
 from alpha_research.state.fingerprint import fingerprint_json
@@ -41,9 +42,10 @@ class Taxonomy:
             checked.append(dict(row))
         if len({row["id"] for row in checked}) != len(checked):
             raise ValueError("duplicate taxonomy rule id")
-        self.rules = tuple(sorted(checked, key=lambda row: row["id"]))
+        checked.sort(key=lambda row: row["id"])
+        self.rules = tuple(MappingProxyType(row) for row in checked)
         self.exclusive_axes = frozenset(exclusive_axes)
-        self.version = fingerprint_json({"rules": self.rules,
+        self.version = fingerprint_json({"rules": checked,
                                          "exclusive_axes": sorted(self.exclusive_axes)})
 
     @staticmethod
@@ -102,7 +104,7 @@ class DataIntelligence:
     def __init__(self, catalog):
         self.catalog = catalog
 
-    def categories(self, *, region, delay, universe, category=None, refresh=False):
+    def categories(self, *, region, delay, universe, category=None, refresh=False, taxonomy=None):
         result = self.catalog.datasets(region, delay, universe, refresh=refresh)
         labels = {row["id"]: row["name"] for row in result["categories"]}
         groups = defaultdict(list)
@@ -121,7 +123,9 @@ class DataIntelligence:
                           "field_count_reported_datasets": len(known),
                           "datasets": [{"id": row["id"], "name": row["name"],
                                         "field_count": row.get("field_count")} for row in datasets],
-                          "evidence_kind": "PLATFORM", "taxonomy_status": "NOT_FOUND"})
+                          "evidence_kind": "PLATFORM",
+                          "taxonomy_status": "PROPOSED" if taxonomy is not None else "NOT_FOUND",
+                          "research_classification": taxonomy.classify(datasets) if taxonomy is not None else None})
         if category is not None and category not in labels and result["complete"]:
             raise ValueError("Category 不属于当前平台数据目录")
         return {"kind": "categories", "source": result["source"],
@@ -130,7 +134,7 @@ class DataIntelligence:
                 "complete": result["complete"], "items": items,
                 "category_count": len(labels), "unique_dataset_count": len(result["datasets"]),
                 "uncategorized_count": result["uncategorized_count"],
-                "taxonomy_status": "NOT_FOUND",
+                "taxonomy_status": "PROPOSED" if taxonomy is not None else "NOT_FOUND",
                 "categories": result["categories"], "datasets": result["datasets"]}
 
     def dataset(self, *, region, delay, universe, dataset_id, refresh=False, taxonomy=None):
