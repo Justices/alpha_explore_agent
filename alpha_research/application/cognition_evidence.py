@@ -5,7 +5,7 @@ another target, ask for a refresh, or obtain a mutable platform connection.
 """
 from pathlib import Path
 from alpha_research.domain.cognition_tasks import CognitionTask, validate_cognition_admission
-from alpha_research.state.sealed import is_sealed_state, write_sealed_json
+from alpha_research.state.sealed import is_sealed_state, write_sealed_json, seal_state
 from alpha_research.state.store import read_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state.fingerprint import fingerprint_json
@@ -26,7 +26,8 @@ def verify_frozen(record, row):
     task = CognitionTask.parse(row["args"])
     partition = record["partition"]
     evidence = partition["evidence"]
-    if (evidence.get("retained") is not True or evidence.get("scope") != task.scope
+    expected_kind = "field_catalog" if task.dataset_id is not None else "dataset_catalog"
+    if (evidence.get("kind") != expected_kind or evidence.get("retained") is not True or evidence.get("scope") != task.scope
             or partition.get("scope") != task.scope
             or evidence.get("sha256") != partition["snapshot_sha256"]
             or any(evidence.get(key) != value for key, value in task.target.items())):
@@ -65,7 +66,6 @@ class CognitionEvidence:
             else:
                 read = self.catalog.field_partition if task.dataset_id is not None else self.catalog.category_partition
                 partition = read(**task.scope, **task.target, retain=True)
-                from alpha_research.state.sealed import seal_state
                 record = seal_state({"schema_version": 1, "task_id": task_id,
                     "command_sha256": fingerprint_json(row["args"]), "partition": partition})
                 verify_frozen(record, row)

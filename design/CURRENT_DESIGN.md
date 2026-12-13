@@ -1209,3 +1209,13 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - 架构与验收：复用既有目录、归档、模型路由/调用 journal、CAS 知识存储及 HTTP 安全边界，无第二执行通路、模型客户端、缓存或调度器。分开语义发现及两认知应用用例，扩充架构端口及测试：增量对照全量、旧证据缺失降级、精确归档核验、方向扫描/陈旧、模型提议/样本支持/虚构字段拒绝、现有离线模型调用到发布。JavaScript 静态语法解析按提交核对；Python 自动化测试与浏览器交互仍待 M6，不关闭 M4/M5。真实模型、BRAIN 请求、Simulation、Alpha 提交未执行。
 
 下一批继续现有 M4/M5，重点补齐既有 supervisor 的零 Simulation 认知任务准入、独立任务身份/模型治理/冻结目录与恢复契约、应用/CLI/Workbench 启动停止及结果投影；再扩展语义画像与真正的关系证据、明确 Field ID 诊断及 M3 双向反馈。不得另建调度器，不改 §10 已验收三工作流和在途任务，不新增阶段或切分支。
+
+### 11.17 M2 / M4 / M5 第四批施工记录：独立认知任务运行接线（2026-12-14）
+
+状态：SOURCE_IMPLEMENTED / OFFLINE_VALIDATION_PENDING。仍在 refactor/configurable-codex-agy-runtime，基线 22fbe78；其两项 GitHub push CI 已完成 success，不能外推为本批验收。提交 02c560b、f815311、8b95819、21dc493、4bd44ca 及本次收口。
+
+- M2：在既有 TaskSupervisor / ResearchApplication / SlotAllocator 中增加 data_cognition、research_cognition 两类严格零 Simulation 槽位任务。现有 1–8 槽位规则和三类工作流不变。零槽位是带身份的 active allocation，不等于未准入；默认并发上限2，和既有8回测槽位独立，按资源类别保持 FIFO（现有远端占用恢复例外保留）。该并发上限是本批保守默认，后续依据实际模型/平台资源评估；不是平台许可。拒绝零槽位连接进入服务端 regular 可写模式；认知 worker 不构造 BRAIN Gateway 或 SimulationCoordinator。
+- M4：统一 CognitionTask 严格命令参数，要求固定 Region/Delay/Universe、单 Category 或 Dataset、明确 allow-model-call 和双角色注册ID，最多100样本。既有配置 pin、TaskRepository、workspace、launch manifest、writer lease、ModelInvocationService/ModelCallLedger、子进程回执及恢复机制复用，不另建任务调度器、模型或 HTTP 客户端。宿主使用同一个共享 PlatformCatalog facade，TaskControlEndpoint 仅允许当前准入任务读取其自身目录并在独立 workspace/state/cognition/catalog.json 封存；请求不得传入新 scope/target 或 refresh。恢复核验原归档快照，保持模型配置指纹与命令、目录及 batch 证据；不替换为最新目录。model-call manifest 与现有 ledger 承担模型调用复用及未知结果阻断。知识发布使用已有 CAS；停止信号在冻结前后、模型调用前和每次知识发布前检查，正在运行的 provider 调用不保证立即取消。成功/冲突结果独立封存 result.json；冲突/部分发布需新决策，不静默覆盖。尚未接入可选认知知识包、更多语义画像、实证经济关系及 M3 研究反馈。
+- M5：CLI cognition-data / cognition-research 接入同一 Standalone/attached execution 及 CLI/Workbench subprocess 路径，原任务恢复必须使用固定命令/ID/模型。POST /api/intelligence/tasks 显式授权、注册模型、operation_id；Category/Dataset 画像与研究方向界面可分别启动任务，公共任务面板区分认知并发与回测槽位，原停止与恢复入口复用。/api/tasks/<task_id>/status 独立返回冻结证据/结果；终态回执仅记录 cognition_result_ref 与 catalog_sha256，绝非 Alpha 候选或回测回执。
+- 验证：新增 tests/test_cognition_tasks.py 覆盖零槽位容量隔离、非法命令/授权拒绝、恢复固定命令、冻结/篡改/旧launch拒绝、停止及工作台准入；现有测试保留。已解析提交后 Workbench script；Python 执行、真实 BRAIN/模型、子进程端到端、并发及恢复全量回归仍需实际证据。未主动执行真实模型、Simulation 或 Alpha 提交，不重开 §10、不切分支或合并 main。
+- 剩余：核验本批 CLI/HTTP/宿主/子进程离线集成及运行契约；完善独立认知可选知识消费、语义画像、关系证据、Field ID 诊断，随后接 M3 双向反馈和 M6 集中验证。不得以源码接线视为完整运行验收。

@@ -2151,7 +2151,7 @@ async function refreshTasks(){
     const stop=document.createElement("button");stop.type="button";stop.textContent=row.stop_requested?"已请求停止":"停止";stop.disabled=!!row.stop_requested;
     stop.onclick=()=>taskAction({action:"stop",task_id:row.task_id});card.append(stop);
    }
-   if(cognition&&row.contract_compatible!==false&&["exited","execution_unknown","cancelled"].includes(row.status)&&row.outcome?.exit_code!==0){
+   if(cognition&&row.contract_compatible!==false&&["exited","execution_unknown","cancelled"].includes(row.status)&&row.outcome?.exit_code!==0&&!["CONFLICT","PARTIAL"].includes(row.outcome?.result_status)){
     const recover=document.createElement("button");recover.type="button";recover.textContent="恢复认知任务";
     recover.onclick=()=>{if(window.confirm("按原模型、范围及冻结证据恢复？未知模型调用仍会阻断自动重试。"))taskAction({action:"recover",task_id:row.task_id,workflow:row.workflow,target:row.task_id});};card.append(recover);
    }

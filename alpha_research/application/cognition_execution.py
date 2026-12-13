@@ -98,7 +98,7 @@ class CognitionCommandApplication:
                 raise ValueError("cognition launch admission mismatch")
             task = CognitionTask.parse(row["args"])
             TaskConfiguration(root=shared, arguments=()).verify(tasks.configuration(task_id), row)
-            if (Path(args.config).resolve() != tasks.configuration(task_id) / "nastu_quant.json"
+            if (args.config is None or Path(args.config).resolve() != tasks.configuration(task_id) / "nastu_quant.json"
                     or Path(registry_path).resolve() != tasks.configuration(task_id) / "model_registry.json"):
                 raise ValueError("cognition configuration path mismatch")
             selected = {"research_lead": row["models"]["lead"], "research_executor": row["models"]["executor"]}
@@ -117,7 +117,7 @@ class CognitionCommandApplication:
                 raise ValueError("untrusted cognition result")
             if result_path.exists():
                 saved = read_json(result_path)
-                if (not is_sealed_state(saved) or saved.get("task_id") != task_id
+                if (not is_sealed_state(saved) or saved.get("schema_version") != 1 or saved.get("task_id") != task_id
                         or saved.get("command_sha256") != fingerprint_json(row["args"])):
                     raise ValueError("invalid saved cognition result")
                 print(json.dumps(saved["report"], ensure_ascii=False))

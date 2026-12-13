@@ -6,9 +6,7 @@ The same immutable command is parsed at admission and at execution.
 from dataclasses import dataclass
 import argparse
 import re
-def digest_value(value):
-    if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
-        raise ValueError("invalid version digest")
+from alpha_research.knowledge.intelligence_contracts import digest_value
 
 COGNITION_WORKFLOWS = frozenset({"data_cognition", "research_cognition"})
 COMMANDS = {"cognition-data": "data_cognition", "cognition-research": "research_cognition"}
