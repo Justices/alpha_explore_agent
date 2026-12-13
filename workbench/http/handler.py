@@ -282,25 +282,39 @@ def handler_for(
                             or not credentials_from_config and credentials is None):
                         self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
                         return
-                    if workspace.account is None:
-                        workspace.open(credentials)
-                    with workspace.read_queries() as queries:
-                        account = workspace.account
-                        if account is None:
-                            self.respond_json(409, {"error": "平台工作区尚未绑定账号"})
-                            return
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size"}
+                    if set(query) - allowed or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("画像查询参数无效")
+                    params = {k: v[0] for k, v in query.items()}
+                    for key in ("delay", "page", "page_size"):
+                        if key in params:
+                            params[key] = int(params[key])
+                    account = workspace.account
+                    client = None
+                    if account is not None:
                         if credentials is not None and credentials["username"] != account.client.catalog_account:
                             self.respond_json(403, {"error": "画像账号与当前工作区不一致"})
                             return
-                        query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                        allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size"}
-                        if set(query) - allowed or any(len(v) != 1 for v in query.values()):
-                            raise ValueError("画像查询参数无效")
-                        params = {k: v[0] for k, v in query.items()}
-                        for key in ("delay", "page", "page_size"):
-                            if key in params:
-                                params[key] = int(params[key])
-                        report = queries.data_profiles(**params)
+                        runtime = account
+                    else:
+                        # Construct an identity-only client. Reading catalog_account
+                        # loads credentials but never authenticates or creates a key.
+                        from types import SimpleNamespace
+                        from alpha_research.integrations.brain.client import BrainHttpClient
+                        from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
+                        client = BrainHttpClient(credentials=credentials)
+                        runtime = SimpleNamespace(
+                            state_root=workspace.root / "state",
+                            snapshot_root=CATALOG_SNAPSHOT_ROOT,
+                            client=client,
+                        )
+                    try:
+                        with workspace.read_queries(runtime=runtime) as queries:
+                            report = queries.data_profiles(**params)
+                    finally:
+                        if client is not None:
+                            client.close()
                     self.respond_json(200, report)
                 except ValueError:
                     self.respond_json(400, {"error": "画像查询参数无效"})
