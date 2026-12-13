@@ -665,3 +665,14 @@ M3 实现状态：年度预取、资格查询失败隔离、独立读回、增�
 ### M3 Socket 验收夹具修正（待复验）
 
 5c82e89 在用户 macOS benchmark 和跨平台 CI 中出现一致的握手失败。Ubuntu 完整回归 [49056508105](https://github.com/Justices/alpha_explore_agent/actions/runs/49056508105) 日志为 1722 tests / 5 errors / 1 skipped，5 项错误均发生在新增 QualificationRPCTests.connect，尚未测量资格 I/O。根因：测试使用非法的 "fixture-task" ID，真实服务 task_stop_flag 调用 task_directory 时要求 32 位小写十六进制，正确拒绝了连接。改为 uuid4().hex 的 task/launch ID、正式 WorkspaceBinding/WorkspaceRegistry、同一 ID 的槽位预留和释放，模拟 supervisor 仅返回精确身份对应的真实 workspace，并断言握手后的 runtime binding。benchmark 复用该夹具，无需修改生产 Gateway、Runtime 准入或禁重放约束。尚无本次复验通过证据，不关闭 M3；无真实模型、BRAIN 回测或提交。
+
+
+### M3 离线验收关闭（2026-12-13）
+
+状态：**M3 CLOSED_OFFLINE**。验收源码 `a14c97ecd49f89e258a44d42d1a5d36bc8796e25`；此前 5c82e89 的五项握手错误已由合法任务身份和 WorkspaceBinding 夹具修复，生产准入不变。本条为当前验收结论，覆盖此前历史记录中的 M3 待复验状态。
+
+- 常规跨平台 CI [49059990586](https://github.com/Justices/alpha_explore_agent/actions/runs/49059990586) 5/5 jobs success（Ubuntu/Windows/macOS 3.11/macOS 3.13/AGY SDK）；独立准入 [49059990581](https://github.com/Justices/alpha_explore_agent/actions/runs/49059990581) 3/3 jobs success。Ubuntu 日志实核 1722 tests / 74.329s / OK (skipped=1)，无 failure/error；不把 skipped 算作通过。新增 RPC 测试包含健康回测收集、重复/越权拒绝、网络错误不重放、旧协议兼容与断连资源回收。
+- 用户 macOS 同一 socket、150ms 合成 GET、每模式三轮：serial collect 155.187/150.580/155.002ms，lane 26.607/29.992/26.521ms；P50 155.002→26.607ms（-82.83%，5.83×），max 155.187→29.992ms（-80.67%）；资格读取 P50 154.874→163.284ms（+8.410ms，+5.43%）；两模式各 3 Alpha detail reads，完成输出代表程序的回执与调用数一致性断言通过。
+- 同源码 Linux CI 独立复现：collect P50 150.519→25.387ms，max 150.573→25.438ms；资格读取 P50 150.441→151.602ms，两模式各 3 reads，回执一致性断言通过。结合 ed8d200 年度统计局部性能记录、71acb9e 查询失败隔离、a2b53a6 的 RA/PC/SC 与乱序 Pairwise 对照，以及本次全量回归，关闭计划中 M3 的离线功能和局部性能验收。
+- M3 边界：按已有退出条件，验证健康已发布回测能继续收集、资格与未知回测状态分离、原序 Case/Pairwise 与串行对照一致、原有 RA 门禁和回执/恢复/预算约束不变，增量归因与冻结反馈已有专项回归。独立资格 lane 不是新的 Case 所有者；研究线程仍有序等待正式资格，单 HTTP Session 不并行发出请求，不能据局部合成 fixture 推断真实平台吞吐或收益。此次不增加绝对延迟硬阈值，不用真实回测替代离线证据。
+- 下一工作包：M1/M5 集中全流程固定 fixture 性能与指标覆盖核对（首合法组 ready→POST、首 POST、合法槽位占用与未知占用、队列背压、读回→资格/归因/反馈、模型调用与 token、HTTP/重试/锁等待、持久化成本；Regular/PPA/Super/Optimization 原生语义及工作台/CLI 同源），随后 M6 最终集中回归与文档收口。未验证的指标不视为通过；V5 真实平台验证另行授权。本次仅补验收文档，不修改生产代码、不调用真实模型/BRAIN、不提交 Alpha、不合并 main。
