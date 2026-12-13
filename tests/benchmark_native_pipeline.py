@@ -106,7 +106,13 @@ def measure(workflow, *, lost_response=False, source_family="SUPER"):
         assert len(intents) == 1
         intent = json.loads(intents[0].read_text(encoding="utf-8"))
         intent_bytes = intents[0].read_bytes()
+        if source_family == "REGULAR":
+            assert intent["request"]["dataset_id"] == "d"
+            assert intent["request"]["origin_alpha_id"] == "SOURCE"
+            assert intent["request"]["variants"][0]["expression"] == "rank(ts_mean(x, 30))"
         if lost_response:
+            assert intent["status"] == "OUTCOME_UNKNOWN"
+            assert result["budget"]["used"] == 0
             assert result["status"] == "BLOCKED", (result.get("failure"), fixture.last_error)
             assert result["budget"]["reserved"] == 1
             with fixture.assertRaises(ResearchControlError):
