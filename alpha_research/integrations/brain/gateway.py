@@ -25,6 +25,10 @@ from alpha_research.integrations.brain.guarded_protocol import (
     READONLY_PROBE_COMMANDS,
     guarded_request_allowed,
 )
+from alpha_research.integrations.brain.runtime.qualification_jobs import (
+    QUALIFICATION_READ_OPERATIONS, QUALIFICATION_JOB_COMMANDS,
+    BEGIN_QUALIFICATION_READ, COLLECT_QUALIFICATION_READ,
+)
 from alpha_research.integrations.brain.catalog_contract import (
     research_catalog_request_allowed,
 )
@@ -148,6 +152,9 @@ class Gateway:
         self._socket = None
         self._stream = None
         self._transport_lock = RLock()
+        # Serial qualification ownership, not the shared frame transport.
+        # Simulation dispatch/collection can proceed while this lock is held.
+        self._qualification_lock = RLock()
 
     @property
     def supports_deferred_simulations(self):
@@ -347,8 +354,61 @@ class Gateway:
                 command = payload.get("cmd")
                 get_logger(__name__).debug(
                     "gateway_rpc command=%s lock_wait_ms=%.3f rpc_ms=%.3f",
-                    command if isinstance(command, str) and command in WHITELIST else "OTHER",
+                    command if isinstance(command, str) and command in WHITELIST | QUALIFICATION_JOB_COMMANDS else "OTHER",
                     (entered - waiting) * 1000, (time.monotonic() - entered) * 1000)
+
+    def _qualification_job_enabled(self, command, params):
+        return (command in QUALIFICATION_READ_OPERATIONS
+                and self._stream is not None and self.supports_deferred_simulations
+                and isinstance(self.auth_info, dict)
+                and self.auth_info.get("qualification_read_jobs_v1") is True
+                and all(isinstance(params.get(key), str) and params[key]
+                        for key in ("case_key", "run_id")))
+
+    def _send_qualification_read(self, command, params):
+        """Release the frame lock between short, nonblocking job polls.
+
+        The original call's client-side gate has already run. The same
+        admitted connection executes the exact operation in its own lane;
+        no new session, read-only/guarded authority or auto-replay.
+        """
+        with self._qualification_lock:
+            if not self._qualification_job_enabled(command, params):
+                raise GatewayError("qualification runtime disconnected; no automatic replay")
+            response = self._send({"cmd": BEGIN_QUALIFICATION_READ,
+                                   "operation": command, "params": params})
+            if response.get("ok") is not True:
+                return response
+            submitted = response.get("result")
+            if (not isinstance(submitted, dict) or submitted.get("status") != "SUBMITTED"
+                    or not isinstance(submitted.get("job_id"), str)
+                    or len(submitted["job_id"]) != 32
+                    or any(c not in "0123456789abcdef" for c in submitted["job_id"])):
+                raise GatewayError("qualification job receipt unavailable; no automatic replay")
+            job_id = submitted["job_id"]
+            started = time.monotonic()
+            polls = 0
+            while True:
+                if self._stream is None:
+                    raise GatewayError("qualification runtime disconnected; no automatic replay")
+                response = self._send({"cmd": COLLECT_QUALIFICATION_READ, "job_id": job_id,
+                                       "wait_seconds": 0.025})
+                polls += 1
+                if response.get("ok") is not True:
+                    return response
+                result = response.get("result")
+                if not isinstance(result, dict) or result.get("job_id") != job_id:
+                    raise GatewayError("qualification job identity mismatch; no automatic replay")
+                if result.get("status") == "COMPLETE" and "result" in result:
+                    get_logger(__name__).debug(
+                        "qualification_rpc command=%s polls=%s elapsed_ms=%.3f",
+                        command, polls, (time.monotonic() - started) * 1000)
+                    return {"ok": True, "result": result["result"]}
+                if result.get("status") != "PENDING":
+                    raise GatewayError("qualification job status unavailable; no automatic replay")
+                # Sleep outside _transport_lock; the dispatcher can use its
+                # existing simulation RPCs and maintain slot ownership.
+                time.sleep(0.025)
 
     def _send_locked(self, payload: dict) -> dict:
         if self._stream is not None:
@@ -451,7 +511,9 @@ class Gateway:
             ) if isinstance(params.get(key), (str, int)) and len(str(params[key])) <= 128
                 and all(c.isalnum() or c in "_-" for c in str(params[key])))
             write_progress(f"正在准备{catalog_label} · {context} · 自动复用或获取")
-        resp = self._send({"cmd": cmd, **params})
+        resp = (self._send_qualification_read(cmd, params)
+                if self._qualification_job_enabled(cmd, params)
+                else self._send({"cmd": cmd, **params}))
         if not resp.get("ok"):
             # Never propagate untrusted provider error bodies: they may
             # contain credentials, request headers or account identifiers.

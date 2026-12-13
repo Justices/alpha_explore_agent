@@ -27,6 +27,7 @@ from alpha_research.integrations.brain.common import (
 from alpha_research.state.store import StopSignals
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.gateway import WHITELIST
+from alpha_research.integrations.brain.runtime.qualification_jobs import QUALIFICATION_JOB_COMMANDS
 from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_COMMANDS, classify_catalog_failure, catalog_failure_stage,
     catalog_exception_kind, safe_catalog_error_source,
@@ -195,7 +196,9 @@ class ResearchConnection(socketserver.StreamRequestHandler):
             runtime = self.server.account.open_task(binding, stop_signals=stop_signals)
             self.request.settimeout(None)
             self.send_frame(
-                {"ok": True, "stage": "ready", "connection_id": uuid4().hex}
+                {"ok": True, "stage": "ready", "connection_id": uuid4().hex,
+                 **({"qualification_read_jobs_v1": True}
+                    if mode == "regular" and binding.slots else {})}
             )
             while True:
                 frame = self.read_frame()
@@ -206,7 +209,9 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 try:
                     if self.server.account.closing.is_set():
                         raise ValueError("shared runtime is shutting down")
-                    if command not in WHITELIST:
+                    if (command not in WHITELIST
+                            and not (mode == "regular" and binding.slots
+                                     and command in QUALIFICATION_JOB_COMMANDS)):
                         raise ValueError("command forbidden")
                     if mode == "read_only" and command not in READONLY_PROBE_COMMANDS:
                         raise ValueError("read-only command forbidden")

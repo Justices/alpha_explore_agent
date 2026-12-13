@@ -8,6 +8,10 @@ from alpha_research.integrations.brain.common import PlatformError, _component
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
+from alpha_research.integrations.brain.runtime.qualification_jobs import (
+    QualificationReadJobs, QUALIFICATION_READ_OPERATIONS,
+    BEGIN_QUALIFICATION_READ, COLLECT_QUALIFICATION_READ, QUALIFICATION_JOB_COMMANDS,
+)
 from alpha_research.observability import get_logger, log_context, failure_detail
 
 logger = get_logger(__name__)
@@ -22,7 +26,7 @@ _LOG_COMMANDS = frozenset({
     "simulate_canary_once", "simulate_super", "resume_simulation_batch",
     "check_local_self_correlation", "check_correlation", "audit_alphas",
     "get_user_alphas", "get_alpha_details", "get_alpha_pnl", "get_alpha_yearly_stats",
-})
+}) | QUALIFICATION_JOB_COMMANDS
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,7 @@ class BrainTaskRuntime:
         self.history = history
         self.tags = tags
         self.jobs = jobs
+        self.qualification_reads = QualificationReadJobs(enabled=bool(binding.slots))
         self.capacity = capacity
         self._case_factory = case_factory
         self._closing = closing
@@ -84,6 +89,8 @@ class BrainTaskRuntime:
             with log_context(task_id=getattr(self.binding, "task_id", None),
                              launch_id=getattr(self.binding, "launch_id", None)):
                 try:
+                    if command in QUALIFICATION_READ_OPERATIONS:
+                        return self.qualification_reads.run_sync(self._dispatch, command, params)
                     return self._dispatch(command, params)
                 except Exception as exc:
                     operation = command if isinstance(command, str) and command in _LOG_COMMANDS else "UNKNOWN"
@@ -100,6 +107,12 @@ class BrainTaskRuntime:
             params = json.loads(json.dumps(params, ensure_ascii=False, allow_nan=False))
         except (TypeError, ValueError) as exc:
             raise PlatformError("platform parameters must be finite JSON") from exc
+        # Internal job commands are available only to the already admitted
+        # ordinary task. Nested operation names are a fixed positive list.
+        if command == BEGIN_QUALIFICATION_READ:
+            return self.qualification_reads.start(params, self._dispatch)
+        if command == COLLECT_QUALIFICATION_READ:
+            return self.qualification_reads.collect(params)
         if command == "research_memory_identity":
             from alpha_research.state.task_workspace import task_identity
             if params:
@@ -213,5 +226,6 @@ class BrainTaskRuntime:
                 self._closed = True
                 while self._active_calls:
                     self._idle.wait()
+            self.qualification_reads.close()
             self.jobs.close()
             self._on_close()

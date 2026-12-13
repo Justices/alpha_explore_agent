@@ -647,3 +647,16 @@ flowchart LR
 新增离线验收：双端点闩锁（PC 等待时 SC 必须推进）、terminal 值复用与缺失读取、RA 失败后旧授权失效、每 batch prepared PnL 转换次数及下一 batch 刷新、精确日期对齐/不可变性、retained 第二次 RA PENDING 及新 Candidate 阻断、真实离线保存 READ_BACK 回执在合成乱序 ready 事件下通过 FieldGroupRecovery 顺序恢复，与同一 fixture 串行 Case/Pairwise/Candidate/Preferred 状态比较并核对原 POST 数和意图字节。测试代码已增加，新提交尚待 CI；不得将已通过的上一 HEAD 当作本次结果。
 
 M3 剩余边界：当前调用者 gateway RPC 整段仍持传输锁，底层 HTTP Session 逐请求串行；双端点等待重叠并不等于资格 RPC 不阻塞回测派发。必须再解决慢相关性/retained 读取时任务内健康回测 RPC 的隔离，或用实测证明现有边界满足退出条件；保持唯一账户 Session、RA fresh 以及 Case 单写者，不能直接用多 Session 绕开授权和锁。M1/M5/M6 全流程指标、故障和性能基线仍待收口。没有真实 BRAIN/模型/提交及 main 合并。
+
+
+### M3 共享 Runtime 资格 I/O lane：短 RPC 登记、独立执行及收集
+
+上一基线 a2b53a6 的常规跨平台 CI [49055637765](https://github.com/Justices/alpha_explore_agent/actions/runs/49055637765) 已完成，Linux/Windows/macOS 3.11/macOS 3.13/AGY 五个 jobs 均 success，包括新增真实离线回执的乱序 Pairwise 对照。独立准入 [49055637766](https://github.com/Justices/alpha_explore_agent/actions/runs/49055637766) 最近查询 macOS/Ubuntu success，Windows 当时尚运行，不计作全部通过。
+
+针对慢 RA/local-self/PC/SC/canonical audit RPC 持有 Gateway transport lock 的瓶颈，本批在已有 BrainTaskRuntime 内增加 QualificationReadJobs，只有已准入、持完整槽位预留的普通共享 Runtime 连接才能协商 qualification_read_jobs_v1。内部 begin/collect 命令仅允许精确 CaseBinding 的 get_alpha_details/get_alpha_yearly_stats/get_alpha_pnl/check_local_self_correlation/check_correlation/audit_alphas；禁止任意嵌套命令、模拟提交、tag、Alpha submission、未绑定调用；原客户端 RA 门禁、Runtime fresh RA/local-self/canonical audit 及 read_only/guarded 正向白名单不变。旧 Runtime 无 capability 时沿用原同步路径，协议 2 无需额外连接、Session 或配置。
+
+每连接最多一个资格读取 worker，执行中和完成未收集均占该 lane，不占 SimulationJobs / 账户回测 executor / 回测槽位；同步原资格命令不能与 lane 并发，Case、retained、Pairwise、Candidate/Preferred、model 仍由原研究所有者有序提交。canonical audit 仅写原 audit evidence。Gateway 先登记，再收集唯一 job ID，单次 collect 等待最多 25ms（服务器上限 50ms），未完成时在 transport lock 外间隔 25ms；模拟派发/读回通过原 socket 的原 RPC 继续，无新平台 POST，不自动重放失联或失败请求。错误经原 envelope 返回明确 recovery_code。任务断开/关闭必须 join 原资格 worker，结束前不释放执行 lease 或 task allocation。唯一 BrainHttpClient 继续逐 HTTP 请求串行，平台网络重试与速率限制未改变；不承诺实际 HTTP 并发。
+
+新增 tests/test_qualification_rpc.py：使用真实本地 TCP/JSONL Gateway/RuntimeTransportServer + FakeClient，无外网、真实模型或真实 Simulation。在 PC 查询闩锁未释放时，验证同一 socket 仍能获取槽位、收集已完成的 simulation job，且不新增槽位或 POST；验证重复/错误 job ID、原同步资格操作竞争拒绝、越权命令和 guarded/read_only 拒绝、旧 capability 同步兼容、原 typed error 不重放、断连先 join 后释放额度。新增 `python -m tests.benchmark_qualification_rpc`：同一固定 150ms 合成 Alpha GET、三轮已完成 job 收集，对照同步兼容模式和当前 lane 的 collect 等待 P50/max、资格耗时、读取次数及结果一致性；加入现有 Linux 离线 CI（无新阶段）。本批 CI 和基准尚待实际结果。
+
+M3 实现状态：年度预取、资格查询失败隔离、独立读回、增量归因/机制反馈、RA 与 PC/SC 顺序、retained 复审、Case 有序提交及共享 Runtime 慢资格 RPC 与健康回测 RPC 解耦均已实现或已有专项覆盖；须等本次 HEAD 的真实 socket 回归与合成对照运行成功再关闭 M3。边界：研究/模型所有者仍串行等待正式资格，已发布库存可独立消费；单 HTTP 请求本身仍需共享 Session 锁，不能把 RPC 隔离解释为平台网络并行或实际吞吐保证。未批准真实 BRAIN 验收，完整流水线性能、M1/M5 指标覆盖及 M6 最终故障回归仍待收口。无真实模型、BRAIN、Alpha 提交或 main 合并。

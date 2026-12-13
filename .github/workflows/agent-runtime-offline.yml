@@ -58,6 +58,9 @@ jobs:
         run: python -m alpha_research --lead codex --executor glm models smoke --role research_lead
       - name: Full offline suite (single run; includes all domain and tests)
         run: python -m unittest discover -s tests -v
+      - name: Synthetic qualification RPC contention baseline (local socket only)
+        if: runner.os == 'Linux'
+        run: python -m tests.benchmark_qualification_rpc
       - name: Mock research CLI smoke (no network)
         run: |
           python -m alpha_research.research_cycle --config config.mock.example.json --fixtures tests/fixtures/research_cycle_simulations.json --research-id R1 --objective "offline demo" --region CHN --state-root .alpha-ci-runtime --durable --max-rounds 1
