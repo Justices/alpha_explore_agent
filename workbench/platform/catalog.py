@@ -8,7 +8,9 @@ from alpha_research.state.store import atomic_write_json
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
-from alpha_research.workflows.regular.scope import dataset_category, category_matches
+from alpha_research.integrations.brain.catalog_discovery import (
+    FieldCatalogQuery, dataset_category, category_matches,
+)
 
 
 CATALOG_TTL = timedelta(days=7)
@@ -186,8 +188,8 @@ class PlatformCatalog:
             raise ValueError(f"自动准备{label}失败（{reason}），请稍后重试") from exc
 
     def datasets(self, region, delay=1, universe=None, category=None, refresh=False):
-        if not isinstance(region, str) or not region or type(delay) is not int or delay != 1:
-            raise ValueError("Regular 数据目录需要有效 Region 与 Delay 1")
+        if not isinstance(region, str) or not region or type(delay) is not int or delay not in (0, 1):
+            raise ValueError("数据目录需要平台有效 Region 与 Delay")
         scopes = self.settings()["scopes"]
         universes = sorted({v for row in scopes if row["region"] == region and row["delay"] == delay
                             for v in row["universes"]})
@@ -246,6 +248,9 @@ class PlatformCatalog:
                 "datasets": [{**item, "categories": sorted(item["categories"]), "universes": sorted(item["universes"])}
                              for item in sorted(datasets.values(), key=lambda row: row["id"])]}
 
+    def fields(self, **params):
+        return FieldCatalogQuery(self.service, self.datasets).query(**params)
+
     def pull_fields(self, region, delay, universe, dataset_ids):
         if (not isinstance(dataset_ids, list) or not dataset_ids
                 or any(not isinstance(value, str) or not value for value in dataset_ids)
@@ -283,6 +288,8 @@ class PlatformCatalog:
             raise ValueError("Region / Delay 不属于平台有效范围")
         if workflow != "regular":
             return
+        if type(delay) is not int or delay != 1:
+            raise ValueError("Regular research supports Delay 1 only")
         universe = request.get("universe")
         if universe is not None and not any(universe in row["universes"] for row in allowed):
             raise ValueError("Universe 不属于所选 Region / Delay")
