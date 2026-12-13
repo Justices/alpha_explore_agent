@@ -13,6 +13,34 @@ research-scope conflicts, the approved scope document takes precedence.
 requirements and historical phase documents live only in Git history. Do not
 inject superseded constraints from them. The user's current request takes precedence.
 
+## Architecture implementation principles
+
+- Apply SRP, OCP, LSP, DIP, ISP and the Law of Demeter to new or modified
+  modules. Treat these as design and review acceptance constraints, not a
+  mandate to maximize class counts, inheritance or abstraction layers.
+- Keep Platform Foundation, Data Intelligence, Research Intelligence and
+  Research Execution independently usable, with cohesive responsibilities.
+  Dependencies on verified platform facts are mandatory; dependencies on
+  cognition knowledge are optional. Missing optional knowledge must not
+  become a general research admission gate.
+- Define consumer-owned, narrow protocols for volatile boundaries; inject
+  implementations at the application composition boundary. Domain code
+  must not depend on Workbench, a concrete provider, storage implementation,
+  or another domain's private workflow. Do not traverse another object's
+  internal runtime/client/repository chain across a boundary.
+- Extend classification, diagnostic, model and knowledge policies through
+  justified extension points. Preserve existing contracts, including error,
+  identity, evidence, budget, stop and recovery behavior for substitutes.
+  Prefer composition over inheritance for unrelated responsibilities.
+- Maintain one owner for each platform fact, cache, simulation intent,
+  budget and knowledge publication rule. Reuse existing infrastructure;
+  avoid duplicated validation, generic manager classes, speculative
+  interfaces and parallel execution paths.
+- Before closing an existing M work package, review changed responsibilities,
+  dependency directions, extension points, substitutability and failure
+  isolation; record actual static/contract-test evidence and outstanding
+  violations under the current design. Do not create additional P/M phases.
+
 ## Model and platform responsibilities
 
 - This project may run a separately configured model provider, including
