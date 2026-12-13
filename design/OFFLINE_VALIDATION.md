@@ -496,3 +496,7 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 ### M1/M5 本地验收补记（2026-12-13）
 
 用户确认 266404ace172be715f562cc0813052835b2e5d7a 本地验收通过（上一轮槽位专项、Regular/PPA benchmark、native benchmark 验收命令）；未提供逐项测试数量、耗时或性能输出，因此仅记录用户确认，不推定指标数值。对应常规离线 CI 49072372808 和独立准入 CI 49072372802 本次查询仍 in_progress，不计作通过。保留原采样口径、Super-source native fixture 及真实平台授权边界；不关闭 M1/M5/M6。
+
+### M5 原生性能基准补齐 Regular 来源（待运行）
+
+在已获用户本地通过确认的 266404a 基准基础上，扩展同一个 tests/benchmark_native_pipeline.py 为 Super、Super-source Optimization、Regular-source Optimization 各正常/丢失响应共六场景。Regular 来源沿用既有 planner 测试的 rank(ts_mean(x,20)) 到 rank(ts_mean(x,30)) 及 performance/source_diagnosis 证据契约；替身提供唯一 Dataset、MATRIX 字段和真实形状算子定义，走实际 source resolver、planner、branch、SimulationCoordinator、qualification 及 control 路径。断言 Regular 使用 simulate_batch、单表达式、原 Dataset 和 source ID，保存 intent 的请求一致；所有场景成功 READ_BACK 或失联 OUTCOME_UNKNOWN，失联 budget reserved=1/used=0、恢复不重发且 intent 字节不变。保留既有固定延迟和离线资格边界。新增两场景及强化断言尚未取得运行结果，不关闭 M5；真实任务合法 ready/unknown 全程积分及 M6 矩阵仍有缺口。无真实模型、Simulation、Alpha 提交或 main 合并。
