@@ -91,7 +91,10 @@ class PipelineProgressTest(unittest.TestCase):
         ]
         summary = observed_pipeline_metrics(rows)
         self.assertEqual(summary["scope"], "recent_launch_log_window")
-        self.assertEqual(summary["observations"], 7)
+        # Eight recognized events; the unknown phase is deliberately excluded.
+        self.assertEqual(summary["observations"], 8)
+        self.assertEqual(summary["phase_counts"]["semantic_dataset_cache"], 1)
+        self.assertNotIn("unknown", summary["phase_counts"])
         self.assertEqual(summary["model"], {"returned": 2, "failed": 1,
             "usage_known": 1, "usage_unknown": 2, "token_in": 20, "token_out": 5})
         self.assertEqual(summary["cache"]["semantic_dataset_cache"],
