@@ -7,6 +7,7 @@ Discovery is read-only and never chooses simulation defaults.
 from datetime import datetime, timezone
 
 from alpha_research.integrations.brain.gateway import GatewayError
+from alpha_research.integrations.brain.catalog_discovery import dataset_category, category_matches
 from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_FAILURE_CODES, CATALOG_FAILURE_STAGES,
 )
@@ -29,21 +30,6 @@ def exact_catalog_scope(row, scope):
     if isinstance(row, dict) and all(row.get(key) == scope[key] for key in SCOPE_KEYS):
         return {key: row[key] for key in SCOPE_KEYS}
     return None
-
-
-def dataset_category(value):
-    if isinstance(value, str) and value:
-        return value
-    if isinstance(value, dict):
-        return value.get("id") or value.get("name")
-    return None
-
-
-def category_matches(value, expected):
-    labels = (value.get("id"), value.get("name")) if isinstance(value, dict) else (value,)
-    return isinstance(expected, str) and any(
-        isinstance(label, str) and label.strip().casefold() == expected.strip().casefold()
-        for label in labels)
 
 
 def _rows(value):
