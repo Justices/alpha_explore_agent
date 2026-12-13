@@ -52,7 +52,12 @@ def save_simulation_failure(collector, request, paths, progress, failure):
             "operation": "READ_SIMULATION", "error_code": code,
             "evidence_ref": str(target), "evidence_sha256": file_sha256(target),
         }
+        # Timestamp only the first newly verified full terminal observation.
+        # An older proof without timing remains unknown, not backdated.
+        had_terminal = progress.get("terminal_failure") is not None
         remember_terminal()
+        if not had_terminal and progress.get("terminal_failure") is not None:
+            progress["terminal_capacity_observed_at"] = datetime.now(timezone.utc).isoformat()
         atomic_write_json(paths["progress"], progress)
 
     persist()  # Preserve the parent even if a subsequent child read is interrupted.
