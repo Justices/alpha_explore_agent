@@ -468,3 +468,17 @@ Workbench Task List 复用同一 progress 文件，增加最近观测窗口内�
 ### M1 算子目录冷暖缓存专项（待当前 HEAD 运行）
 
 基线 9a86650 常规离线 CI [49065759051](https://github.com/Justices/alpha_explore_agent/actions/runs/49065759051) 与隔离准入 [49065759045](https://github.com/Justices/alpha_explore_agent/actions/runs/49065759045) 均 completed/success（本次未核对逐 job 测试数）。本批避免固定引用的重复 journal 读取并增加 Runtime 连接级目录来源观测，保留字节/摘要/身份/有效期的原证据检查。新增 test_catalog_on_demand.py 三项回归及 python -m tests.benchmark_operator_catalog，纳入既有 Linux 离线 CI。预期 cold GET 1；same-case hot 24 次 GET 0、journal 24、归档 0；new-case task pin 24 次 GET 0、journal 72、归档 0；new task shared warm GET 0；reconnect task pin GET 0。预期值来自代码路径与断言，不是本次运行结果。各阶段统计本地耗时（含锁与文件绑定，替身无真实网络），实际 Runtime catalog_lookup 指标不含目录锁等待；新任务共享热缓存仍调用 archive 验证版本，不表示重复写入。当前提交尚未完成 CI 或本地实测，不关闭 M1/M5/M6，不声明真实平台吞吐或 token 收益。未执行真实模型、BRAIN Simulation、Alpha 提交或合并 main。
+
+### M1 算子目录专项离线验收关闭（2026-12-13）
+
+验收源码 HEAD 0603ceb5d72546a51645747b2e63f5786ab81423。用户提供本地专项 24 tests / 1.632s / OK，24 项均通过。用户执行 python3 -m tests.benchmark_operator_catalog，真实本地 AccountRuntime、3 个替身算子、每个热阶段 24 次：
+
+| 场景 | reads | fake GET | archive calls | journal reads | total ms | P50 ms | max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold first case | 1 | 1 | 1 | 4 | 9.053 | 9.053 | 9.053 |
+| same case hot | 24 | 0 | 0 | 24 | 44.120 | 1.727 | 2.744 |
+| new case task pin | 24 | 0 | 0 | 72 | 102.112 | 4.147 | 5.299 |
+| new task shared warm | 1 | 0 | 1 | 4 | 7.189 | 7.189 | 7.189 |
+| reconnected task pin | 1 | 0 | 0 | 3 | 8.876 | 8.876 | 8.876 |
+
+51 次读取、1 次替身 GET，其余 50 次复用，合计 107 次 journal 读取。精确行内容与调用次数断言通过。GitHub Actions 常规离线 [49070843121](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843121) 与隔离准入 [49070843010](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843010) 均 completed/success，本次未逐 job 核查统计。算子专项 CLOSED_OFFLINE，覆盖跨 Case、共享热缓存、重连、并发、篡改、过期、账号隔离和观测来源；不重复建设缓存。此处不是历史版本时间对照、真实 BRAIN 网络或生产吞吐证明。M1/M5/M6 整体尚未关闭，下一工作集中合法 ready/unknown 槽位观测和 native 性能及最终故障矩阵。无真实模型、Simulation、Alpha 提交或 main 合并。
