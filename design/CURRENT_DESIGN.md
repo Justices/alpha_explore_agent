@@ -842,3 +842,7 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 基线 d0ba08b。探针计划的有界内存 memo 规范化为与已批准 probe identity 等价的字段定义、scope、实际探针 settings；动态筛选统计仍参与 CATALOG_ONLY 决策，旧契约保留完整 scope。完整算子快照指纹、账号、证据 TTL 与锁内二次读取不变；不将 memo 命中等同于平台实测命中。Dataset 语义新增精确请求缓存，仅新批次可复用，绑定账号、完整稳定输入、调用会话与来源摘要，部分批次的已验证 Dataset 和完整字段包可供后续新批次复用；已开放恢复批次仍走原模型 journal。新增 semantic_dataset_cache 观测与工作台展示，不作为研究准入证据。
 
 新增可选模型注册 codex-semantic-ephemeral（session=semantic_ephemeral）。仅 analyze_dataset_semantics / analyze_field_semantics 走既有 Codex ephemeral 路径，其他任务保留 research/role 固定线程及累计 usage journal；不改模型逻辑请求、提示词或源证据，不改默认 codex 注册。新模式由用户在新任务显式选择，配置与 route fingerprint 隔离，不迁移已封存任务；不得自动切换在途任务或用缓存绕过未知模型调用。新增替身 CLI 命令、会话隔离、用量及精确缓存测试；当前提交尚待离线 CI。真实模型 Token 节约、缓存命中率及研究质量须在同样本/模型/规则下另行授权验证。无真实 BRAIN、模型调用、Alpha 提交或 main 合并。
+
+### 独立字段语义与有界分包（2026-12-13）
+
+基线 6eb9b99，两套 CI 8/8 通过。新建有账户身份的受管 Regular/PPA 字段研究在 BatchContext 冻结 semantic_request_policy=independent_field_semantics_v1；独立预研、无账户或旧 batch 保留原路径。新增显式逐字段独立分析指令，跨字段关系仍由后续关系图研究；仅新契约的已验证字段可写入独立字段缓存，不拆解历史精确包。键绑定账号、完整稳定字段定义、该字段诊断、Dataset 语义结果、scope、属性 schema 及独立分析指令；保留原请求、调用/会话、来源研究和行指纹，复用结果是已验证来源的经济推断而不是实测信号。Dataset 阶段仍使用完整稳定池及原精确缓存，不压缩源事实。新批次先查字段缓存，将命中证据与未命中字段分包封存后再执行；未命中按原字段顺序、最多8字段、逻辑 JSON 16KiB 软目标分包，单个超长字段原样保留；不把字节数当 Token 或截断来源。恢复只执行已封存的原请求及剩余前缀，不读取新增共享缓存替代可能已启动模型调用。完成画像保持原字段顺序；旧策略及历史请求指纹不变。工作台新增独立字段语义命中观测。新契约的真实推理独立性与 Token/质量收益仍需受限模型对照；当前只进行离线测试，不改变资格、模拟或提交边界。

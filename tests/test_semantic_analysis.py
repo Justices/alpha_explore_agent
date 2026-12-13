@@ -44,6 +44,108 @@ def decision(task, request, **kwargs):
 
 
 class SemanticAnalysisTests(unittest.TestCase):
+    def independent_context(self, path, count=10):
+        from alpha_research.workflows.regular.semantic_field_plan import POLICY
+        ctx = context(path, count)
+        ctx.semantic_request_policy = POLICY
+        ctx.memory_account_namespace = "a" * 64
+        return ctx
+
+    def test_independent_fields_reuse_across_reordered_and_changed_pool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.independent_context(Path(directory) / "a")
+            model = Mock()
+            model.decide.side_effect = decision
+            prepare_semantics(first, model, None)
+            self.assertEqual(model.decide.call_count, 3)
+            second = self.independent_context(Path(directory) / "b")
+            second.fields.reverse()
+            second.fields[3]["description"] = "Changed forecast"
+            second.fields[6]["units"] = "EUR"
+            model.reset_mock()
+            profile, digest = prepare_semantics(second, model, None)
+            self.assertEqual([call.args[0] for call in model.decide.call_args_list],
+                             ["analyze_dataset_semantics", "analyze_field_semantics"])
+            self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f6", "f3"])
+            self.assertEqual([row["field_id"] for row in profile["fields"]],
+                             [row["id"] for row in second.fields])
+            self.assertEqual(load_semantics(second, digest), profile)
+            record = read_json(second.batch_dir / "dataset_semantic_profile.json")
+            self.assertEqual(sum(e["kind"] == "cached" for e in record["field_plan"]["entries"]), 8)
+            self.assertEqual(record["analysis_calls"][1]["field_cache_origin"], first.research_id)
+            record["field_plan"]["entries"][0]["evidence"]["row"]["interpretation"] = "changed"
+            from alpha_research.state.fingerprint import fingerprint_json
+            record["field_plan_sha256"] = fingerprint_json(record["field_plan"])
+            with self.assertRaises(ResearchError):
+                validate_record(record, semantic_inputs(second), complete=True)
+
+    def test_independent_dynamic_packets_resume_frozen_requests(self):
+        from alpha_research.workflows.regular.semantic_field_plan import TARGET_BYTES
+        from alpha_research.state.fingerprint import canonical_json_bytes
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.independent_context(Path(directory) / "a", count=5)
+            for field in first.fields:
+                field["description"] += "x" * 6000
+            model = Mock()
+            model.decide.side_effect = decision
+            with self.assertRaises(ResearchError):
+                prepare_semantics(first, model, None, stopped=lambda: model.decide.call_count >= 2)
+            saved = read_json(first.batch_dir / "dataset_semantic_profile.json")
+            plan = saved["field_plan"]
+            self.assertEqual([e["field_ids"] for e in plan["entries"]],
+                             [["f0", "f1"], ["f2", "f3"], ["f4"]])
+            # Another batch fills shared cache, but cannot change this batch's frozen calls.
+            second = self.independent_context(Path(directory) / "b", count=5)
+            second.fields = copy.deepcopy(first.fields)
+            model.reset_mock()
+            prepare_semantics(second, model, None)
+            model.reset_mock()
+            profile, digest = prepare_semantics(first, model, None)
+            self.assertEqual([call.args[1]["target_field_ids"] for call in model.decide.call_args_list],
+                             [["f2", "f3"], ["f4"]])
+            for call in model.decide.call_args_list:
+                self.assertLessEqual(len(canonical_json_bytes(call.args[1])), TARGET_BYTES)
+            self.assertEqual(load_semantics(first, digest), profile)
+            self.assertEqual(read_json(first.batch_dir / "dataset_semantic_profile.json")["field_plan"], plan)
+
+    def test_independent_field_cache_binds_dataset_analysis_and_account(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.independent_context(Path(directory) / "a", count=3)
+            model = Mock()
+            model.decide.side_effect = decision
+            prepare_semantics(first, model, None)
+            other = self.independent_context(Path(directory) / "b", count=3)
+            other.memory_account_namespace = "b" * 64
+            model.reset_mock()
+            prepare_semantics(other, model, None)
+            self.assertEqual(model.decide.call_count, 2)
+            changed = self.independent_context(Path(directory) / "c", count=3)
+            changed.fields.reverse()
+            model.reset_mock()
+            def revised(task, request, **kwargs):
+                result = decision(task, request, **kwargs)
+                if task == "analyze_dataset_semantics":
+                    result.decision["dataset"]["interpretation"] = "Revised interpretation"
+                return result
+            model.decide.side_effect = revised
+            prepare_semantics(changed, model, None)
+            self.assertEqual(model.decide.call_count, 2)
+            self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f2", "f1", "f0"])
+
+    def test_independent_policy_does_not_reuse_legacy_packet_as_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "legacy", count=3)
+            first.memory_account_namespace = "a" * 64
+            model = Mock()
+            model.decide.side_effect = decision
+            prepare_semantics(first, model, None)
+            second = self.independent_context(Path(directory) / "new", count=3)
+            model.reset_mock()
+            prepare_semantics(second, model, None)
+            self.assertEqual(model.decide.call_count, 1)
+            self.assertEqual(model.decide.call_args.args[0], "analyze_field_semantics")
+            self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f0", "f1", "f2"])
+
     def test_full_pool_packets_and_same_source_reuse(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "a")

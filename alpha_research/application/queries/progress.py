@@ -122,7 +122,7 @@ def observed_pipeline_metrics(events):
     models = phases.get("model_completed", []) + phases.get("model_failed", [])
     usage_known = [m for m in models if all(nonnegative(m.get(key)) for key in ("token_in", "token_out"))]
     cache = {}
-    for name in ("semantic_profile_cache", "semantic_dataset_cache", "semantic_packet_cache", "relationship_graph_cache", "field_diagnostics_cache"):
+    for name in ("semantic_profile_cache", "semantic_dataset_cache", "semantic_field_cache", "semantic_packet_cache", "relationship_graph_cache", "field_diagnostics_cache"):
         items = phases.get(name, [])
         if items:
             cache[name] = {key: sum(m[key] for m in items if nonnegative(m.get(key)))

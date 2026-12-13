@@ -47,8 +47,14 @@ def semantic_definition_inputs(context):
 
 
 def semantic_inputs(context):
+    from alpha_research.workflows.regular.semantic_field_plan import POLICY
+    independent = getattr(context, "semantic_request_policy", None) == POLICY
+    if independent and not _text(getattr(context, "memory_account_namespace", None)):
+        raise ResearchError("independent semantic policy requires account identity")
     return {**semantic_definition_inputs(context), **project_field_diagnostics(context),
-            **({"field_metadata_policy": context.field_metadata_policy} if optional_field_metadata(context) else {})}
+            **({"field_metadata_policy": context.field_metadata_policy} if optional_field_metadata(context) else {}),
+            **({"semantic_request_policy": POLICY, "semantic_account_namespace": context.memory_account_namespace}
+               if independent else {})}
 
 
 def _diagnostic_projection(inputs, ids=None):
@@ -146,15 +152,20 @@ def validate_record(record, inputs, *, complete=False):
             or not _text(record.get("origin_research_id"))
             or type(record.get("complete")) is not bool):
         raise ResearchError("semantic checkpoint does not match captured sources")
+    from alpha_research.workflows.regular.semantic_field_plan import POLICY, validate_field_record
     policy = record.get("request_policy")
+    if (policy == POLICY) != (inputs.get("semantic_request_policy") == POLICY):
+        raise ResearchError("semantic checkpoint request policy changed")
     if policy is not None:
         origin = record.get("origin_inputs")
-        if (policy != STABLE_REQUEST_POLICY or not isinstance(origin, dict)
+        if (policy not in (STABLE_REQUEST_POLICY, POLICY) or not isinstance(origin, dict)
                 or not isinstance(origin.get("fields"), list)
                 or any(not isinstance(row, dict) for row in origin["fields"])
                 or record.get("origin_source_sha256") != fingerprint_json(origin)
                 or stable_semantic_inputs(origin) != stable_semantic_inputs(inputs)):
             raise ResearchError("semantic request source provenance changed")
+    if policy == POLICY:
+        return validate_field_record(record, inputs, complete=complete)
     profile = record.get("profile")
     calls = record.get("analysis_calls")
     if not isinstance(profile, dict) or not isinstance(calls, list):
@@ -225,7 +236,7 @@ def _checked_read(path, inputs, *, complete=False):
 
 def _cache_path(context, inputs, *, stable=False):
     # Same Dataset directory only; scope and all stable definitions remain bound.
-    key = (fingerprint_json([STABLE_REQUEST_POLICY, stable_semantic_inputs(inputs)])
+    key = (fingerprint_json([inputs.get("semantic_request_policy", STABLE_REQUEST_POLICY), stable_semantic_inputs(inputs)])
            if stable else fingerprint_json(inputs))
     return context.batch_dir.parent / ".semantic_profiles" / (key + ".json")
 
@@ -346,7 +357,9 @@ def _dataset_cache_publish(context, request, row, call):
 
 
 def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
+    from alpha_research.workflows.regular.semantic_field_plan import POLICY, finish_fields
     inputs = semantic_inputs(context)
+    selected_policy = inputs.get("semantic_request_policy", STABLE_REQUEST_POLICY)
     path = context.batch_dir / "dataset_semantic_profile.json"
     cache = _cache_path(context, inputs, stable=True)
     resumed = path.exists() or path.is_symlink()
@@ -359,7 +372,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         if not any(item.is_symlink() for item in (cache, *cache.parents)) and cache.is_file():
             try:
                 original = read_json(cache)
-                if not isinstance(original, dict) or original.get("request_policy") != STABLE_REQUEST_POLICY:
+                if not isinstance(original, dict) or original.get("request_policy") != selected_policy:
                     raise ResearchError("stable semantic cache policy is missing")
                 origin = original.get("origin_inputs")
                 if not isinstance(origin, dict):
@@ -370,7 +383,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
                 record = candidate
             except (OSError, ValueError, TypeError, KeyError, ResearchError):
                 record = None
-        if record is None:
+        if record is None and selected_policy != POLICY:
             legacy = _cache_path(context, inputs)
             if not any(item.is_symlink() for item in (legacy, *legacy.parents)) and legacy.is_file():
                 try:
@@ -382,7 +395,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     if record is None:
         source_sha = fingerprint_json(inputs)
         record = {"contract": PROFILE_CONTRACT, "source_sha256": source_sha,
-                  "request_policy": STABLE_REQUEST_POLICY, "origin_inputs": copy.deepcopy(inputs),
+                  "request_policy": selected_policy, "origin_inputs": copy.deepcopy(inputs),
                   "origin_source_sha256": source_sha,
                   "origin_research_id": context.research_id, "complete": False,
                   "profile": {"dataset": None, "fields": []}, "analysis_calls": []}
@@ -439,7 +452,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
 
     # Preserve exact model fingerprints for already open legacy checkpoints.
     request_inputs = (stable_semantic_inputs(inputs)
-                      if record.get("request_policy") == STABLE_REQUEST_POLICY else inputs)
+                      if record.get("request_policy") in (STABLE_REQUEST_POLICY, POLICY) else inputs)
     base = {key: request_inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in request_inputs}
     if record["profile"]["dataset"] is None:
         def validate_dataset(answer):
@@ -450,7 +463,7 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         request = _dataset_request(request_inputs)
         if stopped():
             raise ResearchError("stopped before semantic analysis")
-        stable = record.get("request_policy") == STABLE_REQUEST_POLICY
+        stable = record.get("request_policy") in (STABLE_REQUEST_POLICY, POLICY)
         # An open checkpoint may already have dispatched this exact call.
         cached = _dataset_cache_read(context, request, inputs) if stable and not resumed else None
         if stable and not resumed:
@@ -467,6 +480,10 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         atomic_write_json(path, record)
         if stable and cached is None:
             _dataset_cache_publish(context, request, row, call)
+    if record.get("request_policy") == POLICY:
+        finish_fields(context, inputs, record, decide, path, resumed=resumed, stopped=stopped, workflow=workflow)
+        _publish_cache(cache, record, inputs)
+        return copy.deepcopy(record["profile"]), fingerprint_json(record)
     for offset in range(len(record["profile"]["fields"]), len(inputs["fields"]), PACKET_SIZE):
         packet = request_inputs["fields"][offset:offset + PACKET_SIZE]
         ids = [item["id"] for item in packet]

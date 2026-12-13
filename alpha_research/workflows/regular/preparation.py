@@ -341,6 +341,9 @@ class BatchPreparationService:
                 namespace = capture_memory_namespace(batch_dir, self.gateway)
                 if namespace is not None:
                     captured_inputs["memory_account_namespace"] = namespace
+                    if prestudy is None:
+                        from alpha_research.workflows.regular.semantic_field_plan import POLICY
+                        captured_inputs["semantic_request_policy"] = POLICY
                     from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
                     policy = diagnostic_policy(self.config.get("field_diagnostics"))
                     if not allow_diagnostic_simulations:

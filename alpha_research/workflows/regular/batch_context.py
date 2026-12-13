@@ -157,6 +157,7 @@ class BatchContext:
     field_diagnostics_contract: str | None = None
     field_diagnostic_policy_json: str = "null"
     field_prestudy_json: str = "null"
+    semantic_request_policy: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())
@@ -197,6 +198,10 @@ class BatchContext:
                 or len(self.memory_account_namespace) != 64
                 or any(c not in "0123456789abcdef" for c in self.memory_account_namespace)):
             raise ResearchError("invalid memory account namespace")
+        if self.semantic_request_policy is not None and (
+                self.semantic_request_policy != "independent_field_semantics_v1"
+                or self.field_research_version != 3 or self.memory_account_namespace is None):
+            raise ResearchError("invalid independent semantic request policy")
         if self.field_metadata_policy not in (None, "optional_enrichment_v1"):
             raise ResearchError("unknown field metadata policy")
         if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1", "field_diagnostics_v2", "field_diagnostics_v3"):
@@ -307,6 +312,7 @@ class BatchContext:
             budget_json=_json(record.get("budget_snapshot")),
             memory_account_namespace=record.get("memory_account_namespace"),
             field_metadata_policy=record.get("field_metadata_policy"),
+            semantic_request_policy=record.get("semantic_request_policy"),
             field_diagnostics_contract=record.get("field_diagnostics_contract"),
             field_diagnostic_policy_json=_json(record.get("field_diagnostic_policy")),
             field_prestudy_json=_json(record.get("field_prestudy")),
@@ -341,6 +347,7 @@ class BatchContext:
             "memory_account_namespace",
             "field_diagnostics_contract",
             "field_metadata_policy",
+            "semantic_request_policy",
         ):
             if getattr(self, name) is not None:
                 record[name] = getattr(self, name)
