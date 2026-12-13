@@ -72,7 +72,8 @@ class IntelligenceRepository:
             items.append({"sha256": digest, "current": digest == current,
                           "observed_at": record["evidence"]["observed_at"],
                           "catalog_sha256": record["evidence"]["sha256"],
-                          "producer": record["producer"], "status": record["status"]})
+                          "producer": record["producer"], "status": record["status"],
+                          "catalog_evidence": record["evidence"]})
         end = offset + len(items)
         return {"items": items, "current": current, "total": len(names),
                 "next_offset": end if end < len(names) else None}
@@ -97,6 +98,8 @@ class IntelligenceRepository:
                 directory = self._safe(root / name)
                 pointer = read_json(self._safe(directory / "latest.json"))
                 if pointer is None:
+                    if FS.path(directory / "latest.json").exists():
+                        raise ValueError("knowledge pointer damaged")
                     continue
                 digest = digest_value(pointer["sha256"])
                 record = read_json(self._safe(directory / "versions" / (digest + ".json")))

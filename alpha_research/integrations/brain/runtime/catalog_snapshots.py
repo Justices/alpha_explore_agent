@@ -62,6 +62,9 @@ class CatalogSnapshotRepository:
         return path
 
     def cached(self, path, expected, rows_key):
+        return self._read_snapshot(path, expected, rows_key)
+
+    def _read_snapshot(self, path, expected, rows_key, *, historical=False):
         if path is None:
             return None, None, "缓存不存在"
         try:
@@ -115,7 +118,7 @@ class CatalogSnapshotRepository:
             age = datetime.now(timezone.utc) - fetched
             if age < timedelta(0):
                 return None, None, "快照时间晚于当前时间"
-            if age > self.CATALOG_MAX_AGE:
+            if not historical and age > self.CATALOG_MAX_AGE:
                 return None, None, "缓存已过期"
         except (KeyError, ValueError, TypeError):
             return None, None, "快照时间无效"
@@ -127,6 +130,15 @@ class CatalogSnapshotRepository:
             # Never let a workflow mutate the shared decoded snapshot.
             return deepcopy(snapshot), digest, None
         return snapshot, digest, None
+
+    def verified_archive(self, digest, expected, rows_key):
+        """Historical verification only: no freshness admission or fallback to latest."""
+        path = self.version_path(digest)
+        with self.lease():
+            snapshot, measured, _ = self._read_snapshot(path, expected, rows_key, historical=True)
+        if snapshot is None or measured != digest:
+            raise PlatformError("archived catalog evidence unavailable or damaged")
+        return snapshot
 
     def save(self, query, rows):
         account = self.account_namespace()

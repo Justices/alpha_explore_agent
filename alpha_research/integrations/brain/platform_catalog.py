@@ -162,6 +162,36 @@ class PlatformCatalog:
                              "origin": origin, "scope": scope, "category_id": category_id,
                              "sha256": digest, "retained": retain, "observed_at": observed}}
 
+    def verify_catalog_evidence(self, evidence):
+        """Verify historical source identity and bytes; never refresh or admit work."""
+        runtime = self.service.catalog
+        origin = runtime.transport.client.base_url
+        if evidence.get("origin") != origin or evidence.get("retained") is not True:
+            raise ValueError("catalog evidence origin or retention mismatch")
+        kind = evidence["kind"]
+        if kind not in {"field_catalog", "dataset_catalog"}:
+            raise ValueError("unsupported catalog evidence kind")
+        params = dict(evidence["scope"])
+        command = "get_datafields" if kind == "field_catalog" else "get_datasets"
+        if kind == "field_catalog":
+            params["dataset_id"] = evidence["dataset_id"]
+        query = CatalogQuery.create(command, params, origin)
+        snapshot = runtime.snapshots.verified_archive(evidence["sha256"], query.expected, query.rows_key)
+        metadata = snapshot["metadata"]
+        if (metadata["account_namespace"] != evidence["account_namespace"]
+                or metadata["fetched_at"] != evidence["observed_at"]):
+            raise ValueError("archived catalog evidence identity mismatch")
+        rows = snapshot[query.rows_key]
+        if kind == "dataset_catalog" and not any(
+                dataset_category(row.get("category")) == evidence["category_id"] for row in rows):
+            raise ValueError("archived category membership unavailable")
+        if kind == "field_catalog":
+            for row in rows:
+                owner = row.get("dataset")
+                if (owner.get("id") if isinstance(owner, dict) else owner) != evidence["dataset_id"]:
+                    raise ValueError("archived field membership mismatch")
+        return {"status": "VERIFIED_HISTORICAL", "sha256": evidence["sha256"]}
+
     def pull_fields(self, region, delay, universe, dataset_ids):
         if (not isinstance(dataset_ids, list) or not dataset_ids
                 or any(not isinstance(value, str) or not value for value in dataset_ids)

@@ -82,4 +82,11 @@ class WorkbenchIntelligence:
             partition = self.catalog.field_partition(**scope, dataset_id=dataset_id)
             kind = "research_direction" if direction_id is not None else "dataset_taxonomy"
         key = KnowledgeKey.from_evidence(partition["evidence"], kind, direction_id or "default")
-        return self.repository.history(key, offset=offset, limit=limit)
+        result = self.repository.history(key, offset=offset, limit=limit)
+        for row in result["items"]:
+            evidence = row.pop("catalog_evidence")
+            try:
+                row["evidence_status"] = self.catalog.verify_catalog_evidence(evidence)["status"]
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                row["evidence_status"] = "UNAVAILABLE"
+        return result
