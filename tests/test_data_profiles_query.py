@@ -42,8 +42,9 @@ class DataProfilesQueryTests(unittest.TestCase):
             profile["diagnostics"]["value_bounds"] = {"status": "PARTIAL", "units": "ratio"}
             _, digest, _ = repo.get_or_create(field, profile=profile)
             with patch("alpha_research.application.queries.data_profiles.ProjectLayout.discover",
-                       return_value=SimpleNamespace(catalog_root=lambda state: knowledge)):
+                       return_value=SimpleNamespace(catalog_root=lambda state_root: state_root / "knowledge")):
                 query = DataProfiles(runtime)
+            self.assertEqual(query.profile_root, knowledge)
             self.assertEqual(query.query(kind="scopes")["total"], 1)
             field_rows = query.query(kind="fields")
             row = next(item for item in field_rows["items"] if item["id"] == "x")
