@@ -230,6 +230,10 @@ class PlatformCatalog:
                 item = datasets.setdefault(row["id"], {"id": row["id"], "name": row.get("name") or row["id"],
                                                        "categories": set(), "universes": set()})
                 item["universes"].add(current)
+                if universe is not None:
+                    item.update(description=row.get("description"), field_count=row.get("fieldCount"),
+                                coverage=row.get("coverage"), alpha_count=row.get("alphaCount"),
+                                observed_at=observed)
                 if isinstance(key, str) and key:
                     item["categories"].add(key)
         if not missing and category is not None and category not in categories and category not in categories.values():
