@@ -983,7 +983,7 @@ function profilePage(){
  }
  if(kind==="directions"){
    if(!state.dataset)return panel("研究方向",body+blank("请选择 Dataset","研究方向可以独立于数据画像建设。"));
-   body+='<div class="toolbar">仅展示已经发布的研究方向，未验证不代表无价值，也不代表已可执行。当前是有界知识扫描，不保证跨页同一版本。</div>';
+   body+='<div class="profile-query"><button data-act="profile-launch-cognition">启动独立研究认知</button></div><div class="toolbar">仅展示已经发布的研究方向，未验证不代表无价值，也不代表已可执行。当前是有界知识扫描，不保证跨页同一版本。</div>';
    if(!d.items.length)body+=blank("当前页没有研究方向",d.next_cursor?"仍有未扫描知识，可继续下一页。":"尚未发布研究方向。");
    for(const row of d.items){
      const x=row.direction;
@@ -1004,7 +1004,7 @@ function profilePage(){
      const width=Math.max(0,Math.min(100,100*row.dataset_count/maximum));
      body+='<div style="padding:12px 16px;border-top:1px solid var(--line)"><details><summary>'+profileText(row.name)+' · '+profileText(row.dataset_count)+' 个 Dataset · 目录字段数合计 '+profileText(row.reported_field_count_sum)+'</summary><div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div><div class="toolbar">已知字段数量的 Dataset '+profileText(row.field_count_reported_datasets)+' / '+profileText(row.dataset_count)+'</div>'+(state.category?classificationView(row):'<div class="toolbar">选择该 Category 后读取已发布研究分类。</div>')+table(["Dataset","名称","平台报告字段数","下钻"],row.datasets.map(item=>[profileText(item.id),profileText(item.name),profileText(item.field_count),'<button data-act="profile-open-dataset" data-dataset="'+esc(item.id)+'" data-category="'+esc(row.id)+'">数据集画像</button>']))+'</details></div>';
    }
-   if(state.category&&d.items.length===1){const row=d.items[0];body+='<div class="profile-query"><button data-act="profile-graph">分类关系图</button><button data-act="profile-history">知识历史</button>'+(row.taxonomy_status==="STALE"&&row.taxonomy_sha256?'<button data-act="profile-taxonomy-refresh" data-version="'+esc(row.taxonomy_sha256)+'">增量更新分类</button>':"")+'</div>';}
+   if(state.category&&d.items.length===1){const row=d.items[0];body+='<div class="profile-query"><button data-act="profile-graph">分类关系图</button><button data-act="profile-history">知识历史</button><button data-act="profile-launch-cognition" data-version="'+esc(row.taxonomy_sha256||"")+'">启动独立数据认知</button>'+(row.taxonomy_status==="STALE"&&row.taxonomy_sha256?'<button data-act="profile-taxonomy-refresh" data-version="'+esc(row.taxonomy_sha256)+'">增量更新分类</button>':"")+'</div>';}
    return panel("类别画像",body);
  }
  if(kind==="datasets"&&d.structure){
@@ -1015,7 +1015,7 @@ function profilePage(){
      body+='<div style="padding:8px 16px"><strong>'+profileText(group.type)+'</strong> · '+profileText(group.count)+'<div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div></div>';
    }
    body+=classificationView(structure);
-   body+='<div class="profile-query"><button data-act="profile-open-fields">查看该 Dataset 字段画像</button><button data-act="profile-open-directions">研究方向</button><button data-act="profile-graph">分类关系图</button><button data-act="profile-history">知识历史</button>'+ (structure.taxonomy_status==="STALE"&&structure.taxonomy_sha256?'<button data-act="profile-taxonomy-refresh" data-version="'+esc(structure.taxonomy_sha256)+'">增量更新分类</button>':'')+'</div>';
+   body+='<div class="profile-query"><button data-act="profile-open-fields">查看该 Dataset 字段画像</button><button data-act="profile-open-directions">研究方向</button><button data-act="profile-graph">分类关系图</button><button data-act="profile-history">知识历史</button><button data-act="profile-launch-cognition" data-version="'+esc(structure.taxonomy_sha256||"")+'">启动独立数据认知</button>'+ (structure.taxonomy_status==="STALE"&&structure.taxonomy_sha256?'<button data-act="profile-taxonomy-refresh" data-version="'+esc(structure.taxonomy_sha256)+'">增量更新分类</button>':'')+'</div>';
  }
  if(!d.items.length)body+=blank("当前页无匹配字段或记录",d.next_cursor?"其他 Dataset 分区尚未遍历，可继续下一页。":"请调整筛选条件。");
  else if(kind==="scopes")body+=table(["Region","Delay","Universe","来源","更新时间"],d.items.map(r=>[r.region,r.delay,r.universe,d.cache_status,d.observed_at].map(profileText)));
@@ -1105,6 +1105,41 @@ function cognitionTarget(){
  if(!scope)return null;
  return view==="profileCategories"?(profileState.category?{...scope,category_id:profileState.category}:null):
    (profileState.dataset?{...scope,dataset_id:profileState.dataset}:null);
+}
+let cognitionSubmitting=false;
+async function cognitionLaunchForm(expected){
+ const target=cognitionTarget();
+ if(!target||cognitionSubmitting)return;
+ const workflow=view==="profileDirections"?"research_cognition":"data_cognition";
+ try{
+   const models=await refreshModels();
+   const mode={kind:"cognition-launch",target,workflow,expected,operation:crypto.randomUUID().replaceAll("-","")};
+   show(workflow==="data_cognition"?"启动数据认知":"启动研究认知",
+     '<div class="toolbar">'+profileText([target.region,"D"+target.delay,target.universe,target.dataset_id||target.category_id].join(" / "))+
+     ' · 独立任务 · 0 Simulation 槽位 · 只发布待验证知识。</div>'+
+     field("lead","Lead 模型","","text",true,models)+field("executor","Executor 模型","","text",true,models)+
+     '<label>语义样本上限（1–100）<input name="maximum" type="number" min="1" max="100" value="100" required></label>'+
+     '<label><input type="checkbox" name="allow_model_call" required> 明确授权模型调用，不授权回测或 Alpha 提交</label>',mode);
+   $("#form").querySelector('button[type="submit"]').textContent="启动认知任务";
+ }catch(error){notify(error.message);}
+}
+async function submitCognitionLaunch(form){
+ const mode=editing;
+ if(mode?.kind!=="cognition-launch"||cognitionSubmitting)return;
+ const data=new FormData(form),maximum=Number(data.get("maximum"));
+ if(!data.get("allow_model_call")||!Number.isInteger(maximum)||maximum<1||maximum>100)return;
+ const request={...mode.target,workflow:mode.workflow,lead:data.get("lead"),executor:data.get("executor"),
+    maximum,allow_model_call:true,operation_id:mode.operation};
+ if(mode.workflow==="data_cognition"&&mode.expected)request.expected=mode.expected;
+ cognitionSubmitting=true;
+ const button=form.querySelector('button[type="submit"]');button.disabled=true;
+ try{
+   const response=await fetch("/api/intelligence/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+   const result=await readWorkbenchJson(response);
+   if(!response.ok)throw Error(result.error||"认知任务启动失败");
+   dialog.close();notify("认知任务已接受："+result.task_id.slice(0,8));refreshTasks();
+ }catch(error){$("#form-error").textContent=error.message;}
+ finally{cognitionSubmitting=false;button.disabled=false;}
 }
 let graphPage=null;
 async function openCognitionGraph(target=null,offset=0,version=null){
@@ -1862,6 +1897,9 @@ function invalidateAlphaEvidence(original,next,force=false){
 }
 
 async function submit(e){
+ if(editing?.kind==="cognition-launch"){
+   e.preventDefault();await submitCognitionLaunch(e.currentTarget);return;
+ }
  if(editing?.kind==="credentials"){
    e.preventDefault();
    saveCredentials(e.currentTarget);
@@ -1944,6 +1982,7 @@ document.addEventListener("click",e=>{
  if(act==="profile-open-dataset"){profileState.dataset=b.dataset.dataset;profileState.category=b.dataset.category||"";profileState.q="";view="profileDatasets";refreshProfiles(true);return;}
  if(act==="profile-open-fields"){profileState.q="";view="profileFields";refreshProfiles(true);return;}
  if(act==="profile-open-directions"){profileState.q="";view="profileDirections";refreshProfiles(true);return;}
+ if(act==="profile-launch-cognition"){cognitionLaunchForm(b.dataset.version||null);return;}
  if(act==="profile-graph"){openCognitionGraph();return;}
  if(act==="profile-graph-next"){pageCognitionGraph();return;}
  if(act==="profile-history"||act==="profile-direction-history"){openCognitionHistory(b.dataset.direction||null);return;}
@@ -2073,7 +2112,8 @@ async function refreshTasks(){
    const card=document.createElement("div");
    card.style.cssText="border-top:1px solid #aaa5;padding:8px 0";
    const label=document.createElement("div");
-   label.textContent=row.workflow+" · "+row.task_id.slice(0,8)+" · "+row.status+
+   const cognition=["data_cognition","research_cognition"].includes(row.workflow);
+   label.textContent=(cognition?(row.workflow==="data_cognition"?"数据认知":"研究认知"):row.workflow)+" · "+row.task_id.slice(0,8)+" · "+row.status+
     " · 槽位 "+(row.reserved_slots??"待核实")+"/"+row.slots+" · 在途 "+(row.pending_simulations??"待核实");
    card.append(label);
    if(row.contract_compatible===false){const notice=document.createElement("div");notice.textContent="历史执行契约 · 不可续跑；原始回测证据保留";card.append(notice);}
@@ -2101,15 +2141,19 @@ async function refreshTasks(){
    if(runtime&&Array.isArray(runtime.rows)){const items=runtime.rows;const total=(kind,key)=>items.filter(x=>x.kind===kind).reduce((n,x)=>n+(Number.isFinite(x[key])?x[key]:0),0);const info=document.createElement("div");const hasHttp=items.some(x=>x.kind==="http_request");info.textContent="本次 Runtime 连接（"+(runtime.state==="closed"?"已关闭":"活动")+"） · HTTP "+(hasHttp?total("http_request","count"):"未观测")+" · 429 "+(hasHttp?total("http_request","http_429"):"未观测")+" · 重试等待 "+total("retry_wait","count")+" 次 · Session 锁累计等待 "+(total("session_lock_wait","total_ms")/1000).toFixed(3)+"秒";card.append(info);const operators=items.filter(x=>x.endpoint==="OPERATORS");const operatorCount=(kind,key="count")=>operators.filter(x=>x.kind===kind).reduce((n,x)=>n+(Number.isFinite(x[key])?x[key]:0),0);if(operators.some(x=>x.kind==="catalog_lookup")){const catalog=document.createElement("div");const physical=operators.some(x=>x.kind==="http_request")?operatorCount("http_request"):"无已观测请求";catalog.textContent="算子目录 · 读取 "+operatorCount("catalog_lookup")+" 次（失败 "+operatorCount("catalog_lookup","errors")+"） · Case 命中 "+operatorCount("catalog_case_hit")+" · Task 命中 "+operatorCount("catalog_task_hit")+" · 共享命中 "+operatorCount("catalog_shared_hit")+" · 平台拉取成功 "+operatorCount("catalog_platform_fetch")+" · 实际 HTTP "+physical+" · 读取累计 "+(operatorCount("catalog_lookup","total_ms")/1000).toFixed(3)+"秒（不含目录锁等待）";card.append(catalog);}}
    const latestRead=stages.readback_ready?.metrics||stages.simulation_readback_verified?.metrics;
    if(latestRead){const info=document.createElement("div");info.textContent="最近回读观测 · "+Object.entries(latestRead).filter(([key,value])=>["queued","in_flight","expressions"].includes(key)&&Number.isFinite(value)).map(([key,value])=>({queued:"队列",in_flight:"在途",expressions:"表达式"})[key]+" "+value).join(" · ");card.append(info);}
-   if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent="等待公共槽位 · 队列 "+(row.queue_position??"—");card.append(wait);}
+   if(row.scheduler_state==="waiting"){const wait=document.createElement("div");wait.textContent=(cognition?"等待认知并发额度 · 队列 ":"等待公共槽位 · 队列 ")+(row.queue_position??"—");card.append(wait);}
    if(row.outcome){const outcome=document.createElement("div");outcome.textContent=row.outcome.result_status||row.outcome.status;card.append(outcome);}
    const link=document.createElement("a");
-   link.href="/api/tasks/"+row.task_id+"/status";link.target="_blank";link.rel="noopener";link.textContent="研究状态 / 候选记录";
+   link.href="/api/tasks/"+row.task_id+"/status";link.target="_blank";link.rel="noopener";link.textContent=cognition?"认知结果 / 证据":"研究状态 / 候选记录";
    card.append(link);
    const events=document.createElement("a");events.href="/api/tasks/"+row.task_id+"/events";events.target="_blank";events.rel="noopener";events.textContent=" · 进度";card.append(events);
    if(["queued","running","recovering","execution_unknown"].includes(row.status)){
     const stop=document.createElement("button");stop.type="button";stop.textContent=row.stop_requested?"已请求停止":"停止";stop.disabled=!!row.stop_requested;
     stop.onclick=()=>taskAction({action:"stop",task_id:row.task_id});card.append(stop);
+   }
+   if(cognition&&row.contract_compatible!==false&&["exited","execution_unknown","cancelled"].includes(row.status)&&row.outcome?.exit_code!==0){
+    const recover=document.createElement("button");recover.type="button";recover.textContent="恢复认知任务";
+    recover.onclick=()=>{if(window.confirm("按原模型、范围及冻结证据恢复？未知模型调用仍会阻断自动重试。"))taskAction({action:"recover",task_id:row.task_id,workflow:row.workflow,target:row.task_id});};card.append(recover);
    }
    if(row.contract_compatible!==false&&["exited","execution_unknown"].includes(row.status)&&["regular","super","optimization"].includes(row.workflow)){
     const recover=document.createElement("button");recover.type="button";recover.textContent="恢复 / 回执核对";
