@@ -2,6 +2,7 @@
 
 import re
 import time
+from datetime import datetime, timezone
 from alpha_research.simulation.tags import research_tags
 from alpha_research.state.store import atomic_write_json, file_sha256
 from alpha_research.integrations.brain.common import (
@@ -167,6 +168,7 @@ class SimulationCollector:
             self.history.record_completed(request)
         progress["output_sha256"] = file_sha256(paths["output"])
         progress["status"] = "COMPLETE"
+        progress["capacity_completed_at"] = datetime.now(timezone.utc).isoformat()
         atomic_write_json(paths["progress"], progress)
         if tag_enabled:
             self.tags.apply_completed(rows, progress["request_sha256"])
