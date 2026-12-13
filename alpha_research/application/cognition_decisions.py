@@ -1,0 +1,23 @@
+"""Adapter to the existing governed model journal; not a task scheduler."""
+from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
+
+
+class RecordedCognitionDecisions:
+    TASKS = frozenset({"discover_data_taxonomy", "discover_research_directions"})
+
+    def __init__(self, invocations, *, research_id, allow_model=False):
+        if allow_model is not True:
+            raise ValueError("explicit cognition model authorization required")
+        if not isinstance(research_id, str) or not research_id.startswith("intelligence:"):
+            raise ValueError("independent cognition research identity required")
+        self.invocations = invocations
+        self.identity = DecisionIdentity.for_research(research_id)
+
+    def decide(self, task, context):
+        if task not in self.TASKS:
+            raise ValueError("unsupported cognition decision")
+        result = self.invocations.invoke(DecisionRequest.create(task, context, identity=self.identity))
+        if result.identity.research_id != self.identity.research_id:
+            raise ValueError("cognition decision identity mismatch")
+        return {"decision": result.decision, "call_id": result.call_id,
+                "research_id": self.identity.research_id}

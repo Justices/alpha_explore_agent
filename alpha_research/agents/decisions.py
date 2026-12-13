@@ -11,6 +11,8 @@ from uuid import uuid4
 # Versioned task input limits, including the knowledge pack. These bound bytes,
 # not provider billing or subscription quota. Never silently truncate evidence.
 CONTEXT_BYTE_LIMITS = {
+    "discover_data_taxonomy": 65536,
+    "discover_research_directions": 65536,
     "diagnose_failures": 65536,
     "attribute_results": 65536,
     "optimize_alpha": 131072,

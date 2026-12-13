@@ -8,6 +8,26 @@ REQUIRED_FIELD_DIMENSIONS = ("nominal_coverage",)
 
 
 TASK_INSTRUCTIONS = {
+    "discover_data_taxonomy": (
+        "Analyze the supplied verified directory member sample. Propose economic semantic "
+        "classification axes, reusable deterministic rules and field families where appropriate. "
+        "Never invent fields or claim measured relationships. The sample may not be exhaustive. "
+        "Return exactly {rules, exclusive_axes, rationale, limitations}. Rules are objects "
+        "{id, axis, label, attribute, matcher, value}; attribute is id/name/description/type/units; "
+        "matcher is exact/token/prefix/suffix. Use only patterns with a supporting sample match. "
+        "Use the field_family axis only for justified logical groups of fields, not platform categories. "
+        "Do not include provenance fields: the application binds actual recorded call evidence. "
+        "Leave uncertain members unclassified. No expression generation, model tools or simulation."
+    ),
+    "discover_research_directions": (
+        "Independently propose research directions from supplied platform field descriptions. "
+        "Data taxonomy or prior profiles are optional; no assumption of measured signal efficacy. "
+        "Return exactly {directions, limitations}; each direction has id, name, mechanism, hypothesis, "
+        "falsification, field_roles, methods. Each field_role has role, information_type, candidate_fields. "
+        "Candidate fields must be in the supplied sample; methods are conceptual, not validated operators. "
+        "Distinguish different economic mechanisms rather than cosmetic expression variations. "
+        "Do not claim prediction performance or execution eligibility; do not request simulations."
+    ),
     "optimize_alpha": (
         "Propose exactly one independent optimization candidate for the supplied "
         "existing BRAIN Alpha. Preserve its Region, Delay, Universe and all other "

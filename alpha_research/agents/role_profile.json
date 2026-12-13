@@ -2,6 +2,8 @@
   "provider": "role_router",
   "default_role": "research_lead",
   "task_roles": {
+    "discover_data_taxonomy": "research_lead",
+    "discover_research_directions": "research_lead",
     "select_scope": "research_lead",
     "select_dataset": "research_lead",
     "plan_probes": "research_lead",
