@@ -135,6 +135,8 @@ class BrainTaskRuntime:
             if key not in {"case_key", "run_id"}
         }
         if command == "simulation_slots":
+            if payload.get("include_diagnostics") is True:
+                return self.capacity.snapshot(include_diagnostics=True)
             return self.capacity.snapshot()
         if command == "collect_simulation_job":
             return self.jobs.collect(payload)
