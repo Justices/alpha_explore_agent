@@ -138,6 +138,7 @@ class BatchContext:
     budget_json: str = "null"
     research_contract_version: int | None = None
     memory_account_namespace: str | None = None
+    field_diagnostics_contract: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())
@@ -178,6 +179,10 @@ class BatchContext:
                 or len(self.memory_account_namespace) != 64
                 or any(c not in "0123456789abcdef" for c in self.memory_account_namespace)):
             raise ResearchError("invalid memory account namespace")
+        if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1"):
+            raise ResearchError("unknown field diagnostics contract")
+        if self.field_diagnostics_contract is not None and self.memory_account_namespace is None:
+            raise ResearchError("field diagnostics requires account identity")
         if any((self.execution_id, self.policy_ref, self.policy_sha256)) and not all(
             (self.execution_id, self.policy_ref, self.policy_sha256)
         ):
@@ -254,6 +259,7 @@ class BatchContext:
             policy_sha256=record.get("policy_sha256"),
             budget_json=_json(record.get("budget_snapshot")),
             memory_account_namespace=record.get("memory_account_namespace"),
+            field_diagnostics_contract=record.get("field_diagnostics_contract"),
         )
 
     def to_record(self):
@@ -283,6 +289,7 @@ class BatchContext:
             "policy_sha256",
             "research_contract_version",
             "memory_account_namespace",
+            "field_diagnostics_contract",
         ):
             if getattr(self, name) is not None:
                 record[name] = getattr(self, name)

@@ -24,6 +24,7 @@ from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.structure_research import prepare_plan, inspect_structure_plan
 from alpha_research.workflows.regular.signal_research import construct_signal_packet, skipped_field
+from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 
 
 class FieldPlanService:
@@ -146,6 +147,7 @@ class FieldPlanService:
                         "dataset_description": description, "target_field_ids": active,
                         "signal_research_version": 3, "signal_hypotheses": families,
                         "fields": _field_summaries([field_rows[field] for field in core_fields if field in relevant]),
+                        **project_field_diagnostics(context, relevant),
                         "vector_field_ids": [field for field in core_fields
                                              if field in relevant and catalog[field]["type"] == "VECTOR"],
                         "vector_adapters": vector_adapters, "operator_catalog": operator_catalog,

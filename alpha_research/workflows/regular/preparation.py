@@ -324,6 +324,8 @@ class BatchPreparationService:
                 namespace = capture_memory_namespace(batch_dir, self.gateway)
                 if namespace is not None:
                     captured_inputs["memory_account_namespace"] = namespace
+                    from alpha_research.knowledge.field_profiles import CONTRACT
+                    captured_inputs["field_diagnostics_contract"] = CONTRACT
             if self.origin is not None:
                 captured_inputs.update(self.origin.to_record())
             context = BatchRepository(batch_dir).capture_inputs(

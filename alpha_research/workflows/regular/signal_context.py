@@ -24,6 +24,8 @@ def project_signal_request(request, targets, seen):
     hypotheses = [row for row in request["signal_hypotheses"] if row["anchor_field"] in targets]
     fields = {field for row in hypotheses for field in row["field_ids"]}
     current = {**request, "target_field_ids": targets, "signal_hypotheses": hypotheses}
+    if "field_diagnostics" in request:
+        current["field_diagnostics"] = [row for row in request["field_diagnostics"] if row["field_id"] in fields]
     if "fields" in request:
         current["fields"] = [row for row in request["fields"] if row["id"] in fields]
     if "vector_field_ids" in request:

@@ -12,6 +12,9 @@ from alpha_research.workflows.regular.contracts import has_complete_runner_resea
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_catalog import _field_summaries
 from alpha_research.workflows.regular.signal_research import prepare_signal_variants, validate_signal_progress
+from alpha_research.workflows.regular.field_diagnostics import (
+    prepare_field_diagnostics, load_field_diagnostics, project_field_diagnostics,
+)
 from alpha_research.workflows.regular.semantic_analysis import prepare_semantics, load_semantics, PROFILE_CONTRACT
 from alpha_research.workflows.regular.relationship_graph import (
     prepare_graph, load_graph, compact_profile, validate_hypothesis_graph,
@@ -75,6 +78,10 @@ def load_plan(context, reference, *, current_only=False):
         raise BatchRecoveryRequired("Dataset structure plan input evidence changed")
     if current_only and (context.field_research_version != 3 or record.get("schema_version") != 6):
         raise BatchRecoveryRequired("legacy Dataset plan cannot continue; original evidence retained")
+    if getattr(context, "field_diagnostics_contract", None) is not None:
+        diagnostics = load_field_diagnostics(context)
+        if record.get("field_diagnostics_sha256") != fingerprint_json(diagnostics):
+            raise BatchRecoveryRequired("frozen field diagnostics changed")
     try:
         plan = validate_plan(record.get("plan"), {r["id"] for r in context.fields},
                              version=context.field_research_version,
@@ -136,6 +143,7 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     if path.exists():
         reference = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         return load_plan(context, reference, current_only=True), reference
+    diagnostics = prepare_field_diagnostics(context)
     description = context.dataset_selection.get("description")
     profile, profile_sha = prepare_semantics(context, decisions, identity, stopped=stopped)
     graph, graph_sha = prepare_graph(context, decisions, identity, profile, profile_sha, stopped=stopped)
@@ -146,6 +154,7 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         "objective": context.objective, "dataset_id": context.dataset_id,
         "dataset_description": context.dataset_selection.get("description"),
         "scope": context.scope, "fields": _field_summaries(context.fields),
+        **project_field_diagnostics(context),
         "operator_catalog": context.operator_catalog,
         "prior_campaign_findings": context.prior_research,
         "research_type": context.research_type,
@@ -183,6 +192,7 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         row["mechanism_key"] = mechanism_key(row, context.dataset_id, source_sha)
     atomic_write_json(path, {
         "schema_version": 6, "dataset_id": context.dataset_id,
+        **({"field_diagnostics_sha256": fingerprint_json(diagnostics)} if diagnostics is not None else {}),
         "semantic_contract": PROFILE_CONTRACT,
         "semantic_profile_sha256": profile_sha,
         "relationship_graph_sha256": graph_sha,

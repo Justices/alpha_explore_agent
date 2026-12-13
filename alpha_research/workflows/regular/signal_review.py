@@ -5,6 +5,7 @@ from alpha_research.expressions.economic_review import component_inventory, vali
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.semantic_evidence import _text
+from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 
 REVIEW_CONTRACT = "signal_economic_review_v1"
 def review_input(variant, context):
@@ -13,7 +14,8 @@ def review_input(variant, context):
             "research_type": context.research_type, "field_id": variant["field_id"],
             "expression": variant["expression"], "comparison": variant["comparison"],
             "reason": variant["reason"], "research": research,
-            "components": component_inventory(variant["expression"])}
+            "components": component_inventory(variant["expression"]),
+            **project_field_diagnostics(context, set(research.get("relationship_evidence", {}).get("field_ids", [variant["field_id"]])))}
 
 
 def validate_review(row, request):
