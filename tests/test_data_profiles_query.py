@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from alpha_research.application.queries.data_profiles import DataProfiles
 from alpha_research.knowledge.field_profiles import FieldProfileRepository, catalog_profile
@@ -38,15 +39,20 @@ class DataProfilesQueryTests(unittest.TestCase):
             profile = catalog_profile(field)
             profile["diagnostics"]["value_bounds"] = {"status": "PARTIAL", "units": "ratio"}
             _, digest, _ = repo.get_or_create(field, profile=profile)
-            query = DataProfiles(runtime, profile_root=knowledge)
+            with patch("alpha_research.application.queries.data_profiles.ProjectLayout.discover",
+                       return_value=SimpleNamespace(catalog_root=lambda state: knowledge)):
+                query = DataProfiles(runtime)
             self.assertEqual(query.query(kind="scopes")["total"], 1)
             row = query.query(kind="fields")["items"][0]
             self.assertEqual(row["profile_sha256"], digest)
+            self.assertEqual(row["profile_scope"], scope)
             self.assertEqual(row["diagnostics"]["value_bounds"]["status"], "PARTIAL")
             self.assertEqual(row["diagnostics"]["distribution_shape"]["status"], "UNKNOWN")
             self.assertEqual(query.query(kind="fields", q="absent")["items"], [])
-            self.assertEqual(DataProfiles(runtime, profile_root=knowledge, now=now+timedelta(days=8))
-                             .query(kind="fields")["status"], "STALE")
+            with patch("alpha_research.application.queries.data_profiles.ProjectLayout.discover",
+                       return_value=SimpleNamespace(catalog_root=lambda state: knowledge)):
+                self.assertEqual(DataProfiles(runtime, now=now+timedelta(days=8))
+                                 .query(kind="fields")["status"], "STALE")
             with self.assertRaises(ValueError):
                 query.query(kind="fields", dataset_id="../outside")
             # No namespace key is created or cross-account record exposed.
