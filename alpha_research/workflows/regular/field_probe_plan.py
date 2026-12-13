@@ -4,7 +4,9 @@ import math
 from functools import lru_cache
 
 from alpha_research.expressions.validator import validate
-from alpha_research.knowledge.field_probe_cache import probe_identity, valid_observation
+from alpha_research.knowledge.field_probe_cache import (
+    probe_cache_scope, probe_field_definition, probe_identity, valid_observation,
+)
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
@@ -72,7 +74,11 @@ def _runner_probe(row, identity):
 def candidates(context):
     # Only canonical inputs enter the bounded memo. Return independent
     # objects because callers persist and extend their own plans.
-    inputs = {"scope": context.scope, "fields": context.fields,
+    # Dynamic screening statistics still determine CATALOG_ONLY in build_plan,
+    # but neither they nor production-only settings change a diagnostic template.
+    inputs = {"scope": probe_cache_scope(context),
+              "settings": platform_settings(context.scope, probe=True),
+              "fields": [probe_field_definition(field) for field in context.fields],
               "operators": sorted(context.operators),
               "operator_catalog": context.operator_catalog,
               "dataset_id": context.dataset_id, "account": context.memory_account_namespace,
@@ -86,7 +92,7 @@ def _candidate_json(key):
     inputs = json.loads(key)
     scope, fields = inputs["scope"], inputs["fields"]
     dataset, account = inputs["dataset_id"], inputs["account"]
-    settings = platform_settings(scope, probe=True)
+    settings = inputs["settings"]
     operators = set(inputs["operators"])
     definitions = inputs["operator_catalog"]
     definitions_digest = fingerprint_json(definitions)

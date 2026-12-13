@@ -66,6 +66,43 @@ class SemanticAnalysisTests(unittest.TestCase):
             record = read_json(second.batch_dir / "dataset_semantic_profile.json")
             self.assertEqual(record["analysis_calls"][-1]["packet_cache_origin"], first.research_id)
 
+    def test_fresh_batch_reuses_exact_dataset_and_completed_packet_from_partial_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            model = Mock()
+            model.decide.side_effect = decision
+            with self.assertRaises(ResearchError):
+                prepare_semantics(first, model, None, stopped=lambda: model.decide.call_count >= 2)
+            self.assertEqual(model.decide.call_count, 2)
+            model.reset_mock()
+            second = context(Path(directory) / "b")
+            profile, digest = prepare_semantics(second, model, None)
+            self.assertEqual(model.decide.call_count, 1)
+            self.assertEqual(model.decide.call_args.args[0], "analyze_field_semantics")
+            self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f8", "f9"])
+            saved = read_json(second.batch_dir / "dataset_semantic_profile.json")
+            self.assertEqual(saved["analysis_calls"][0]["dataset_cache_origin"], first.research_id)
+            self.assertEqual(saved["analysis_calls"][1]["packet_cache_origin"], first.research_id)
+            self.assertEqual(load_semantics(second, digest), profile)
+            saved["analysis_calls"][0]["dataset_request_sha256"] = "0" * 64
+            with self.assertRaises(ResearchError):
+                validate_record(saved, semantic_inputs(second), complete=True)
+
+    def test_dataset_cache_does_not_override_an_open_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "a")
+            second = context(Path(directory) / "b")
+            model = Mock()
+            model.decide.side_effect = decision
+            with self.assertRaises(ResearchError):
+                prepare_semantics(first, model, None, stopped=lambda: True)
+            with self.assertRaises(ResearchError):
+                prepare_semantics(second, model, None, stopped=lambda: model.decide.call_count >= 1)
+            model.reset_mock()
+            prepare_semantics(first, model, None)
+            self.assertEqual(model.decide.call_count, 3)
+            self.assertEqual(model.decide.call_args_list[0].args[0], "analyze_dataset_semantics")
+
     def test_stable_semantics_reuses_when_only_screening_statistics_change(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "a")

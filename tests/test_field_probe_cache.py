@@ -2,9 +2,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from types import SimpleNamespace
 
 from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, probe_identity, make_observation
-from alpha_research.workflows.regular.field_probe_plan import templates, diagnostic_policy
+from alpha_research.workflows.regular.field_probe_plan import templates, diagnostic_policy, candidates, _candidate_json
+from alpha_research.workflows.regular.contracts import platform_settings
 
 
 class FieldProbeCacheTests(unittest.TestCase):
@@ -34,6 +36,40 @@ class FieldProbeCacheTests(unittest.TestCase):
         self.assertNotEqual(identity(scope, settings), identity(other, {**settings, "nan_handling": "ON"}))
         self.assertNotEqual(identity(scope, settings), identity(scope, settings, False))
         self.assertNotEqual(identity(scope, settings, False), identity(other, settings, False))
+
+    def test_candidate_memo_reuses_only_equivalent_probe_inputs(self):
+        _candidate_json.cache_clear()
+        self.addCleanup(_candidate_json.cache_clear)
+        scope = {"region": "USA", "delay": 1, "universe": "TOP3000",
+                 "decay": 5, "neutralization": "INDUSTRY", "truncation": 0.08,
+                 "pasteurization": "ON", "unit_handling": "VERIFY",
+                 "nan_handling": "OFF", "max_trade": "OFF", "_settings_reason": "first"}
+        field = {"id": "x", "type": "MATRIX", "coverage": 0.8, "description": "Earnings"}
+        ctx = SimpleNamespace(scope=scope, fields=[field], operators=set(),
+            operator_catalog=[], dataset_id="analyst10", memory_account_namespace="a" * 64,
+            field_diagnostics_contract="field_diagnostics_v3")
+        original = candidates(ctx)
+        self.assertEqual(len(original), 12)
+        expected = probe_identity(account=ctx.memory_account_namespace,
+            dataset=ctx.dataset_id, scope=scope, field=field, probe=templates(field, set())[0],
+            settings=platform_settings(scope, probe=True), operator_catalog=[], shared_scope=True)
+        self.assertEqual(original[0][0]["probe_identity"], expected)
+        ctx.scope = {**scope, "decay": 12, "neutralization": "MARKET", "_settings_reason": "second"}
+        ctx.fields = [{**field, "coverage": 0.9, "alphaCount": 100}]
+        self.assertEqual(candidates(ctx), original)
+        self.assertEqual(_candidate_json.cache_info().hits, 1)
+        self.assertEqual(_candidate_json.cache_info().misses, 1)
+        ctx.fields = [{**field, "description": "Revenue"}]
+        self.assertNotEqual(candidates(ctx), original)
+        ctx.fields = [field]
+        ctx.scope = {**scope, "nan_handling": "ON"}
+        self.assertNotEqual(candidates(ctx), original)
+        ctx.scope = scope
+        ctx.field_diagnostics_contract = "field_diagnostics_v2"
+        legacy = candidates(ctx)
+        ctx.scope = {**scope, "decay": 12}
+        self.assertNotEqual(candidates(ctx), legacy)
+        self.assertEqual(_candidate_json.cache_info().misses, 5)
 
     def test_exact_cache_claim_and_expiration(self):
         with TemporaryDirectory() as root:

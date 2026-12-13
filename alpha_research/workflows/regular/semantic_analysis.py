@@ -22,6 +22,7 @@ PROFILE_CONTRACT = "dataset_semantics_v2"
 PACKET_SIZE = 8
 STABLE_REQUEST_POLICY = "stable_definitions_v1"
 PACKET_CACHE_CONTRACT = "semantic_exact_packet_v1"
+DATASET_CACHE_CONTRACT = "semantic_exact_dataset_v1"
 _DYNAMIC_STATISTICS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
 DATASET_ATTRIBUTES = (
     "data_source", "economic_activity", "generation_mechanism", "information_channel",
@@ -55,6 +56,14 @@ def _diagnostic_projection(inputs, ids=None):
         return {}
     return {"field_diagnostics": [row for row in inputs["field_diagnostics"]
                                   if ids is None or row["field_id"] in ids]}
+
+
+def _dataset_request(inputs):
+    return {
+        **{key: inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in inputs},
+        "fields": inputs["fields"], "attribute_keys": list(DATASET_ATTRIBUTES),
+        **_diagnostic_projection(inputs),
+    }
 
 
 def stable_semantic_inputs(inputs):
@@ -173,6 +182,12 @@ def validate_record(record, inputs, *, complete=False):
                         not _text(call["repair_of_call_id"])
                         or call["repair_of_call_id"] == call["call_id"]))):
                 raise ResearchError("semantic checkpoint call lineage is invalid")
+            if "dataset_cache_origin" in call or "dataset_request_sha256" in call:
+                if (task != "analyze_dataset_semantics" or policy != STABLE_REQUEST_POLICY
+                        or not _text(call.get("dataset_cache_origin"))
+                        or call.get("dataset_request_sha256") != fingerprint_json(
+                            _dataset_request(stable_semantic_inputs(inputs)))):
+                    raise ResearchError("semantic Dataset reuse fingerprint changed")
             if "packet_cache_origin" in call or "packet_request_sha256" in call:
                 if task != "analyze_field_semantics" or policy != STABLE_REQUEST_POLICY:
                     raise ResearchError("unexpected semantic packet reuse")
@@ -271,6 +286,56 @@ def _packet_publish(context, request, rows, call):
                 "contract": PACKET_CACHE_CONTRACT, "request": request,
                 "request_sha256": fingerprint_json(request), "rows": rows,
                 "rows_sha256": fingerprint_json(rows), "call": call,
+                "origin_research_id": context.research_id,
+            })
+    except (WriterLockError, OSError, ValueError):
+        return
+
+
+def _dataset_cache_path(context, request):
+    digest = fingerprint_json([DATASET_CACHE_CONTRACT,
+                               getattr(context, "memory_account_namespace", None), request])
+    return context.batch_dir.parent / ".semantic_packets" / (digest + ".json")
+
+
+def _dataset_cache_read(context, request, inputs):
+    path = _dataset_cache_path(context, request)
+    try:
+        if any(item.is_symlink() for item in (path, *path.parents)) or not path.is_file():
+            return None
+        record = read_json(path)
+        if (not isinstance(record, dict) or record.get("contract") != DATASET_CACHE_CONTRACT
+                or record.get("request") != request
+                or record.get("request_sha256") != fingerprint_json(request)
+                or not _text(record.get("origin_research_id"))):
+            return None
+        row, call = record.get("dataset"), record.get("call")
+        if (not isinstance(call, dict) or call.get("task") != "analyze_dataset_semantics"
+                or call.get("field_ids") != [] or not _text(call.get("call_id"))
+                or not _text(call.get("session_id"))
+                or ("repair_of_call_id" in call and (
+                    not _text(call["repair_of_call_id"]) or call["repair_of_call_id"] == call["call_id"]))
+                or record.get("dataset_sha256") != fingerprint_json(row)):
+            return None
+        _dataset(row, inputs)
+        return row, {**call, "dataset_cache_origin": record["origin_research_id"],
+                     "dataset_request_sha256": record["request_sha256"]}
+    except (OSError, ValueError, TypeError, KeyError, ResearchError):
+        return None
+
+
+def _dataset_cache_publish(context, request, row, call):
+    path = _dataset_cache_path(context, request)
+    try:
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            return
+        with SingleWriterLock(path.with_suffix(".lock")):
+            if path.exists() or path.is_symlink():
+                return
+            atomic_write_json(path, {
+                "contract": DATASET_CACHE_CONTRACT, "request": request,
+                "request_sha256": fingerprint_json(request), "dataset": row,
+                "dataset_sha256": fingerprint_json(row), "call": call,
                 "origin_research_id": context.research_id,
             })
     except (WriterLockError, OSError, ValueError):
@@ -379,14 +444,22 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
             _dataset(row, inputs)
             return row
 
-        row, call = decide("analyze_dataset_semantics",
-                           {**base, "fields": request_inputs["fields"],
-                            "attribute_keys": list(DATASET_ATTRIBUTES),
-                            **_diagnostic_projection(request_inputs)}, [], validate_dataset)
+        request = _dataset_request(request_inputs)
+        if stopped():
+            raise ResearchError("stopped before semantic analysis")
+        stable = record.get("request_policy") == STABLE_REQUEST_POLICY
+        # An open checkpoint may already have dispatched this exact call.
+        cached = _dataset_cache_read(context, request, inputs) if stable and not resumed else None
+        if cached is not None:
+            row, call = cached
+        else:
+            row, call = decide("analyze_dataset_semantics", request, [], validate_dataset)
         record["profile"]["dataset"] = row
         record["analysis_calls"].append(call)
         validate_record(record, inputs)
         atomic_write_json(path, record)
+        if stable and cached is None:
+            _dataset_cache_publish(context, request, row, call)
     for offset in range(len(record["profile"]["fields"]), len(inputs["fields"]), PACKET_SIZE):
         packet = request_inputs["fields"][offset:offset + PACKET_SIZE]
         ids = [item["id"] for item in packet]

@@ -21,9 +21,14 @@ def probe_cache_scope(context):
     return scope
 
 
+def probe_field_definition(field):
+    """Exactly the source definition already bound by probe identities."""
+    return {key: value for key, value in field.items() if key not in _DYNAMIC}
+
+
 def probe_identity(*, account, dataset, scope, field, probe, settings, operator_catalog,
                    operator_definitions_sha256=None, shared_scope=False):
-    definition = {k: v for k, v in field.items() if k not in _DYNAMIC}
+    definition = probe_field_definition(field)
     if shared_scope:
         scope = {key: scope[key] for key in ("region", "delay", "universe")}
     return {"contract": "field_probe_v2" if shared_scope else PROBE_CONTRACT, "account_namespace": account,
@@ -104,7 +109,9 @@ class FieldProbeRepository:
         return _safe(self.root / fingerprint_json(identity["field_id"]) / fingerprint_json(identity))
 
     def lookup(self, identity, *, ttl_days=7, now=None):
-        directory = self._directory(identity)
+        return self._lookup_directory(self._directory(identity), identity, ttl_days=ttl_days, now=now)
+
+    def _lookup_directory(self, directory, identity, *, ttl_days, now=None):
         latest = read_json(_safe(directory / "latest.json"))
         if not isinstance(latest, dict):
             return None
@@ -124,7 +131,8 @@ class FieldProbeRepository:
         claim = _safe(directory / "pending.json")
         try:
             with SingleWriterLock(directory / ".publish.lock"):
-                cached = self.lookup(identity, ttl_days=ttl_days)
+                # Recheck under the lock without recomputing the identity path.
+                cached = self._lookup_directory(directory, identity, ttl_days=ttl_days)
                 if cached is not None:
                     return "cached", cached
                 if FS.path(claim).exists():
