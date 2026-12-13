@@ -420,6 +420,8 @@ def handler_for(
                                 field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
                                 page_size=int(params.get("page_size", "25")), refresh=refresh == "1",
                             )
+                            with workspace.read_queries() as queries:
+                                result = queries.merge_catalog_field_profiles(result)
                         else:
                             result = catalog.datasets(
                                 params.get("region"),
