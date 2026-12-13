@@ -157,7 +157,7 @@ class TestConfiguredModelClient(unittest.TestCase):
                 {"type": "turn.completed", "usage": {
                     "input_tokens": 18 if "resume" in command else 9, "output_tokens": 0}},
             ]
-            return CompletedProcess(command, 0, "\\n".join(map(json.dumps, events)), "")
+            return CompletedProcess(command, 0, "\n".join(map(json.dumps, events)), "")
 
         with (
             tempfile.TemporaryDirectory() as root,
