@@ -75,7 +75,7 @@ def _scalar(row, key):
 class DataProfiles:
     def __init__(self, runtime, *, profile_root=None, now=None):
         self.root = Path(runtime.snapshot_root)
-        self.profile_root = Path(profile_root or ProjectLayout.discover().catalog_root(runtime.state_root))
+        self.profile_root = Path(profile_root or ProjectLayout.discover().catalog_root(Path(runtime.state_root).parent))
         self.now = now or datetime.now(timezone.utc)
         account = getattr(runtime.client, "catalog_account", None)
         self.catalog_account = _namespace(self.root / ".catalog-snapshot-key", account)
