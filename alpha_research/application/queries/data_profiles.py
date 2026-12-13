@@ -173,8 +173,13 @@ class DataProfiles:
         stamp, digest, profile, effective = max(matches, key=lambda row: (row[0], row[1]))
         # This is the latest matching saved profile, not a promise that all
         # constituent probe records remain fresh. Individual timestamps survive.
+        diagnostic_scope = dict(effective)
+        diagnostic_scope.update({"decay": 0, "neutralization": "NONE",
+                                 "instrument_type": "EQUITY", "language": "FASTEXPR",
+                                 "visualization": False})
         return {"profile": profile, "observed_at": stamp.isoformat(), "sha256": digest,
-                "status": _status(stamp.isoformat(), self.now), "effective_scope": effective}
+                "status": _status(stamp.isoformat(), self.now),
+                "effective_scope": diagnostic_scope}
 
     def query(self, *, kind="scopes", region=None, delay=None, universe=None,
               dataset_id=None, q="", page=1, page_size=25):
