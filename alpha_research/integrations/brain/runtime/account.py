@@ -15,6 +15,7 @@ from alpha_research.integrations.brain.runtime.bindings import (
     RuntimeStopToken,
 )
 from alpha_research.integrations.brain.runtime.capacity import TaskSimulationCapacity
+from alpha_research.integrations.brain.runtime.capacity_timing import retained_occupancy_timing
 from alpha_research.integrations.brain.runtime.catalog import CatalogReader
 from alpha_research.integrations.brain.runtime.catalog_snapshots import CatalogSnapshotRepository
 from alpha_research.integrations.brain.runtime.catalog_maintenance import CatalogMaintenanceService
@@ -226,6 +227,18 @@ class BrainAccountRuntime:
                     or self.allocator.snapshot()["allocations"].get(task_id, 0)):
                 raise ValueError("研究的回测连接或槽位仍在运行，请等待退出后删除")
             yield
+
+    def task_occupancy_timing(self, task_id):
+        """On-demand detail projection; avoid a full scan per task-list refresh."""
+        try:
+            # Read only an already established account namespace. Do not create
+            # identity evidence just to render a historical status report.
+            key_path = self.state_root / "platform" / ".catalog-snapshot-key"
+            if not key_path.is_file():
+                return None
+            return retained_occupancy_timing(self.ledger, self.identity.namespace(), task_id)
+        except (OSError, ValueError, TypeError, PlatformError):
+            return None
 
     def capacity_snapshot(self):
         by_task = {}
