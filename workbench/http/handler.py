@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -347,6 +347,7 @@ def handler_for(
             if url.path in {
                 "/api/catalog/settings",
                 "/api/catalog/datasets",
+                "/api/catalog/fields",
                 "/api/slots",
             }:
                 try:
@@ -356,8 +357,11 @@ def handler_for(
                     allowed = (
                         {"refresh"}
                         if url.path == "/api/catalog/settings"
-                        else {"region", "delay", "universe", "category"}
+                        else {"region", "delay", "universe", "category", "refresh"}
                         if url.path == "/api/catalog/datasets"
+                        else {"region", "delay", "universe", "category", "dataset_id",
+                              "q", "field_type", "cursor", "page_size", "refresh"}
+                        if url.path == "/api/catalog/fields"
                         else set()
                     )
                     if set(query) - allowed or any(
@@ -408,12 +412,21 @@ def handler_for(
                         catalog = workspace.catalog
                         if url.path == "/api/catalog/settings":
                             result = catalog.settings(refresh == "1")
+                        elif url.path == "/api/catalog/fields":
+                            result = catalog.fields(
+                                region=params.get("region"), delay=int(params.get("delay", "1")),
+                                universe=params.get("universe"), category=params.get("category") or None,
+                                dataset_id=params.get("dataset_id") or None, q=params.get("q", ""),
+                                field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
+                                page_size=int(params.get("page_size", "25")), refresh=refresh == "1",
+                            )
                         else:
                             result = catalog.datasets(
                                 params.get("region"),
                                 int(params.get("delay", "1")),
                                 params.get("universe") or None,
                                 params.get("category") or None,
+                                refresh=refresh == "1",
                             )
                     self.respond_json(200, result)
                 except ValueError as exc:
