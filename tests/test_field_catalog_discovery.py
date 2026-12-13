@@ -139,6 +139,18 @@ class FieldDiscoveryTests(unittest.TestCase):
         self.save("get_datafields", {**self.scope, "dataset_id": "d1"})
         self.assertTrue(self.repository.version_path(digest).is_file())
 
+    def test_archived_evidence_does_not_substitute_latest(self):
+        evidence = self.query.partitions.read_partition(**self.scope, dataset="d1", retain=True)
+        query = CatalogQuery.create("get_datafields", {**self.scope, "dataset_id": "d1"}, self.origin)
+        digest = evidence["snapshot_sha256"]
+        self.rows["d1"][0]["description"] = "changed"
+        self.save("get_datafields", {**self.scope, "dataset_id": "d1"})
+        historical = self.repository.verified_archive(digest, query.expected, query.rows_key)
+        self.assertEqual(historical[query.rows_key][0]["description"], "description a")
+        self.repository.version_path(digest).write_text("{}", encoding="utf-8")
+        with self.assertRaises(PlatformError):
+            self.repository.verified_archive(digest, query.expected, query.rows_key)
+
     def test_invalid_cursor_and_size(self):
         for cursor in ("bad", "a" * 301):
             with self.assertRaises(ValueError):

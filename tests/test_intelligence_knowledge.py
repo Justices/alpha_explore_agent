@@ -132,6 +132,37 @@ class KnowledgeContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             graph.query(**self.scope, category_id="analyst", limit=1, offset=1, version="wrong")
 
+    def test_incremental_taxonomy_matches_full_reclassification(self):
+        from alpha_research.knowledge.taxonomy import Taxonomy
+        from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
+        first = self.publish()
+        partition = self.partition(**self.scope, dataset_id="d1", retain=True)
+        partition["rows"] = [{"id": "eps_revision", "type": "VECTOR"},
+                             {"id": "new_revision", "type": "MATRIX"}]
+        partition["snapshot_sha256"] = partition["evidence"]["sha256"] = "c" * 64
+        result = TaxonomyRefresh(self.repo, self.repo).refresh(
+            partition, "dataset_taxonomy", expected=first["sha256"], producer="fixture")
+        self.assertEqual(result["status"], "PUBLISHED")
+        self.assertEqual((result["reused"], result["classified"], result["removed"], result["added"]), (1, 1, 1, 1))
+        taxonomy = Taxonomy(self.rules())
+        self.assertEqual(result["classification"], taxonomy.classify(partition["rows"]))
+        history = self.repo.history(self.key())
+        self.assertEqual(history["total"], 2)
+        self.assertEqual(history["current"], result["sha256"])
+
+    def test_independent_direction_list(self):
+        direction = {"name": "Revision", "mechanism": "Information diffusion",
+                     "hypothesis": "Potential underreaction", "falsification": "No effect",
+                     "field_roles": [{"role": "primary", "information_type": "revision",
+                                      "candidate_fields": ["eps_revision"]}], "methods": ["ranking"]}
+        self.research.publish_direction(**self.scope, dataset_id="d1", direction_id="revision",
+                                        direction=direction, producer="fixture")
+        partition = self.partition(**self.scope, dataset_id="d1")
+        self.assertEqual(self.repo.directions(partition)["items"][0]["direction_id"], "revision")
+        self.assertEqual(self.repo.directions(partition)["items"][0]["status"], "AVAILABLE")
+        partition["snapshot_sha256"] = "d" * 64
+        self.assertEqual(self.repo.directions(partition)["items"][0]["status"], "STALE")
+
     def test_optional_knowledge_error_does_not_block_profile(self):
         def unavailable(key):
             raise OSError("fixture")

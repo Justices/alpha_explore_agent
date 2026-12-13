@@ -42,7 +42,9 @@ class WorkbenchArchitectureTests(unittest.TestCase):
         for name in ("data_intelligence.py", "research_intelligence.py",
                      "knowledge/taxonomy.py", "knowledge/taxonomy_publication.py",
                      "knowledge/intelligence_contracts.py", "knowledge/taxonomy_query.py",
-                     "knowledge/classification_graph.py"):
+                     "knowledge/classification_graph.py", "knowledge/taxonomy_refresh.py",
+                     "knowledge/cognition_discovery.py", "knowledge/taxonomy_discovery.py",
+                     "knowledge/direction_discovery.py"):
             source = (self.project / "alpha_research" / name).read_text(encoding="utf-8")
             self.assertNotIn("from workbench", source)
             self.assertNotIn("from alpha_research.integrations", source)

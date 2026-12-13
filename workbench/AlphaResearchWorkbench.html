@@ -11,7 +11,7 @@
 #research-tasks-content{padding:0 12px 12px}
 .evaluation-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 17px;border-top:1px solid var(--line);scroll-margin-bottom:50vh}.evaluation-controls label{display:flex;align-items:center;gap:7px;color:var(--muted)}.evaluation-controls input{width:76px}.evaluation-controls .page-count{color:var(--muted)}.audit-view{padding-bottom:50vh}button:disabled{cursor:default;opacity:.45}button:disabled:hover{border-color:var(--line)}
 .profile-nav summary{cursor:pointer;padding:9px 12px;color:var(--muted);font-weight:600}.profile-nav button{padding-left:28px}.profile-query{display:flex;gap:10px;flex-wrap:wrap;padding:12px 16px;align-items:end}.profile-query label{display:flex;flex-direction:column;gap:4px;color:var(--muted)}.profile-query select,.profile-query input{max-width:340px}.profile-diag{min-width:180px;white-space:normal}.profile-diag details{margin:4px 0}.profile-diag summary{cursor:pointer}</style></head>
-<body><aside class="sidebar"><div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div><div class="navlabel">研究空间</div><nav aria-label="工作台导航"><button data-view="board" class="active"><span>▦</span> 研究总览</button><button data-view="cases"><span>◈</span> 研究任务</button><button data-view="compare"><span>▥</span> 指标对比</button><button data-view="audit"><span>◎</span> 审核与优选</button><details class="profile-nav" open><summary>数据认知</summary><button data-view="profileFields">字段画像</button><button data-view="profileCategories">类别画像</button><button data-view="profileDatasets">数据集画像</button><button data-view="profileScopes">研究范围</button><button data-view="profilePrepare">字段画像探索</button></details></nav><div class="sidebarfoot"><span class="dot"></span> 证据记录模式<small>WorldQuant BRAIN · Research</small></div></aside>
+<body><aside class="sidebar"><div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div><div class="navlabel">研究空间</div><nav aria-label="工作台导航"><button data-view="board" class="active"><span>▦</span> 研究总览</button><button data-view="cases"><span>◈</span> 研究任务</button><button data-view="compare"><span>▥</span> 指标对比</button><button data-view="audit"><span>◎</span> 审核与优选</button><details class="profile-nav" open><summary>数据认知</summary><button data-view="profileFields">字段画像</button><button data-view="profileCategories">类别画像</button><button data-view="profileDatasets">数据集画像</button><button data-view="profileScopes">研究范围</button><button data-view="profilePrepare">字段画像探索</button></details><details class="profile-nav" open><summary>研究认知</summary><button data-view="profileDirections">研究方向</button></details></nav><div class="sidebarfoot"><span class="dot"></span> 证据记录模式<small>WorldQuant BRAIN · Research</small></div></aside>
 <div class="main"><header><div>研究空间 <span class="sep">/</span> <strong id="crumb">研究总览</strong></div><div class="header-actions"><span id="credential-status" role="status"></span><span id="launch-status" role="status"></span><button id="import" class="quiet">导入</button><button id="export" class="quiet">导出</button><button id="new-case">＋ 新建研究记录</button><button id="brain-credentials" hidden>BRAIN 凭证</button><button class="primary" id="launch-campaign" hidden>启动 Regular</button><button id="launch-super" hidden>启动 Super</button><button id="launch-optimization" hidden>启动 Alpha 优化</button></div></header>
 <main><section class="hero"><div class="eyebrow">WORLDQUANT BRAIN / RESEARCH DESK</div><h1 id="heading">Alpha 研究工作台</h1><p id="description">管理研究范围、回测证据与候选审计，追踪每条 Alpha 的研究决策。</p></section><div id="content"></div><footer>ALPHA LAB <span>·</span> 项目模式将研究记录保存到 state-root；独立文件模式保存在当前浏览器。支持 JSON 导入与导出，平台审计结果由 Agent 提供。</footer></main></div>
 <dialog id="editor"><form id="form"><div class="dialog-head"><h2 id="form-title"></h2><button type="button" id="close" class="quiet" aria-label="关闭">✕</button></div><div id="fields"></div><p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" id="cancel" class="quiet">取消</button><button class="primary" type="submit">保存记录</button></div></form></dialog><input id="file" type="file" accept=".json,application/json" hidden><div id="toast" role="status"></div><script>"use strict";
@@ -19,7 +19,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const labels = {regular:"Regular Alpha",super:"Super Alpha",optimization:"指定 Alpha 优化"};
 const pages = {board:["研究总览","Alpha 研究工作台","管理研究范围、回测证据与候选审计，追踪每条 Alpha 的研究决策。"],cases:["研究任务","研究任务","保留用户硬约束、平台有效组合、预算与研究分支。"],compare:["指标对比","回测指标对比","选择最多四条 Alpha，逐项比较已记录的回测指标。"],audit:["审核与优选","审核与优选","从终态 RA 证据开始，依次核对相关性、Candidate 和 Preferred 结果。"]};
-Object.assign(pages,{profileFields:["数据画像 / 字段","字段画像","按平台范围、分类、Dataset 或字段类型浏览真实字段及已有画像。"],profileCategories:["数据认知 / 类别","类别画像","按平台原生 Category 展示 Dataset 分布、已知规模与下钻关系。"],profileDatasets:["数据画像 / 数据集","数据集画像","查询平台数据集及元数据；后续接入数据集研究分类与关系图谱。"],profileScopes:["数据画像 / 研究范围","研究范围","读取平台支持的 Region / Delay / Universe 并独立联动选择。"],profilePrepare:["数据画像 / 预研","字段预研","展示条件匹配字段，支持只读目录准备；实测使用现有受管预研契约。"]});
+Object.assign(pages,{profileFields:["数据画像 / 字段","字段画像","按平台范围、分类、Dataset 或字段类型浏览真实字段及已有画像。"],profileDirections:["研究认知 / 方向","研究方向","按平台范围与 Dataset 查询已发布经济假设、字段角色及证据；不执行 Alpha 回测。"],profileCategories:["数据认知 / 类别","类别画像","按平台原生 Category 展示 Dataset 分布、已知规模与下钻关系。"],profileDatasets:["数据画像 / 数据集","数据集画像","查询平台数据集及元数据；后续接入数据集研究分类与关系图谱。"],profileScopes:["数据画像 / 研究范围","研究范围","读取平台支持的 Region / Delay / Universe 并独立联动选择。"],profilePrepare:["数据画像 / 预研","字段预研","展示条件匹配字段，支持只读目录准备；实测使用现有受管预研契约。"]});
 const phases = {scope:"范围验证",hypothesis:"假设与构建",simulation:"回测证据",review:"审核",closed:"复盘归档"};
 const metrics = {sharpe:"Sharpe",fitness:"Fitness",turnover:"Turnover",drawdown:"Drawdown",coverage:"Coverage",robustness:"Robustness",costs:"Transaction costs",local:"本地自相关",prod:"生产相关性",self:"平台自相关",pairwise:"最大组内相关性",weight:"最大权重"};
 const DEFAULT_QUALIFICATION_POLICY = {
@@ -899,7 +899,7 @@ function audit(){
    ?table(["手工 Alpha","RA fail count","本地 SC","PC / SC","组内相关性","结论","下一步","操作"],rows)
    :blank("等待手工 Alpha 审计记录","Agent 实际审核结果在下方只读展示；缺失或未终结的证据保持待补。")))+liveAudit+livePreferred;
 }
-const profileViews={profileFields:"fields",profileDatasets:"datasets",profileCategories:"categories",profileScopes:"scopes",profilePrepare:"fields"};
+const profileViews={profileFields:"fields",profileDatasets:"datasets",profileCategories:"categories",profileDirections:"directions",profileScopes:"scopes",profilePrepare:"fields"};
 let profileState={data:null,error:null,loading:false,request:0,region:"",delay:"",universe:"",category:"",dataset:"",fieldType:"",q:"",page:1,kind:null,settings:null,catalog:null,cursors:[null]};
 let profilePreparing=false;
 const prestudyState={offset:"0",count:"20",budget:"24",payload:null,operation:null};
@@ -964,9 +964,9 @@ function profilePage(){
    '<label>Delay<select id="profile-delay" '+(!state.region?"disabled":"")+'>'+opts(profileOptions(choices.delays),state.delay,"请选择 Delay")+'</select></label>'+
    '<label>Universe<select id="profile-universe" '+(state.delay===""?"disabled":"")+'>'+opts(profileOptions(choices.universes),state.universe,"请选择 Universe")+'</select></label>'+
    (kind==="scopes"?"":'<label>Category<select id="profile-category" '+(!scope?"disabled":"")+'>'+opts(categories,state.category,"全部类别")+'</select></label>'+
-   ((kind==="fields"||kind==="datasets")?'<label>Dataset<select id="profile-dataset" '+(!scope?"disabled":"")+'>'+opts(datasets,state.dataset,"全部 Dataset")+'</select></label>':"")+
+   ((kind==="fields"||kind==="datasets"||kind==="directions")?'<label>Dataset<select id="profile-dataset" '+(!scope?"disabled":"")+'>'+opts(datasets,state.dataset,"全部 Dataset")+'</select></label>':"")+
    (kind==="fields"?'<label>字段类型<select id="profile-type">'+opts(profileOptions(["MATRIX","VECTOR","GROUP"]),state.fieldType,"全部类型")+'</select></label>':"")+
-   '<label>搜索<input id="profile-search" maxlength="200" value="'+esc(state.q)+'" placeholder="ID / 名称 / 描述"></label>')+
+   '<label>搜索本页<input id="profile-search" maxlength="200" value="'+esc(state.q)+'" placeholder="ID / 名称 / 描述"></label>')+
    '<button data-act="profile-search">查询</button><button data-act="profile-refresh" '+(state.loading?"disabled":"")+'>'+(kind==="fields"?"刷新当前目录分区":"刷新平台目录")+'</button>'+
    (prepare?'<button data-act="profile-prepare" '+(!scope||!state.dataset||profilePreparing?"disabled":"")+'>准备所选字段目录</button>':"")+'</div>';
  let body=filters+'<div class="toolbar">平台目录是事实来源；有效快照优先复用，缺失按需读取。画像为可选增强；未知不等于零。</div>';
@@ -981,6 +981,21 @@ function profilePage(){
    body+='<div class="toolbar">按 Dataset 分区逐页发现字段；当前分区 '+profileText(d.partition_dataset_id)+' · 已遍历 '+profileText(d.completed_partitions)+' / '+profileText(d.partition_count)+' 个分区 · '+(d.complete?"已到目录末尾":"仍有未遍历范围")+'。跨 Dataset 总数尚未知；分区各自绑定快照，不是全局同一时点快照。刷新只更新当前首个查询分区及 Dataset 目录，后续分区按需读取。'+(d.knowledge_status==="UNAVAILABLE"?" · 本地画像不可读取，平台字段仍可浏览。":"")+'</div>';
    body+='<div class="toolbar">六维诊断仅为画像的一部分。Long/Short count 是组合掩码计数，不等同于原始字段分布。旧版预研序号按指定 Dataset 的可诊断字段排序。</div>';
  }
+ if(kind==="directions"){
+   if(!state.dataset)return panel("研究方向",body+blank("请选择 Dataset","研究方向可以独立于数据画像建设。"));
+   body+='<div class="toolbar">仅展示已经发布的研究方向，未验证不代表无价值，也不代表已可执行。当前是有界知识扫描，不保证跨页同一版本。</div>';
+   if(!d.items.length)body+=blank("当前页没有研究方向",d.next_cursor?"仍有未扫描知识，可继续下一页。":"尚未发布研究方向。");
+   for(const row of d.items){
+     const x=row.direction;
+     body+='<details style="padding:12px 16px;border-top:1px solid var(--line)"><summary>'+profileText(x.name)+' · '+profileText(row.direction_id)+' · '+profileText(row.status)+'</summary>'+
+       '<div class="toolbar">机制：'+profileText(x.mechanism)+'</div><div class="toolbar">假设：'+profileText(x.hypothesis)+'</div><div class="toolbar">证伪条件：'+profileText(x.falsification)+'</div>'+
+       table(["字段角色","信息类型","候选字段"],x.field_roles.map(r=>[profileText(r.role),profileText(r.information_type),profileText(r.candidate_fields.join(", "))]))+
+       '<div class="toolbar">方法：'+profileText(x.methods.join(", "))+' · '+profileText(x.execution_status)+' · '+profileText(row.sha256.slice(0,12))+'</div>'+
+       '<button data-act="profile-direction-history" data-direction="'+esc(row.direction_id)+'">历史证据</button></details>';
+   }
+   body+='<div class="profile-query"><button data-act="profile-prev" '+(state.page<=1?"disabled":"")+'>上一页</button><span>第 '+state.page+' 页 · 当前扫描 '+profileText(d.scanned)+' 条</span><button data-act="profile-next" '+(!d.next_cursor?"disabled":"")+'>下一页</button></div>';
+   return panel("研究方向",body);
+ }
  if(kind==="categories"){
    const maximum=Math.max(1,...d.items.map(row=>row.dataset_count));
    body+='<div class="toolbar">平台原生类别 '+profileText(d.category_count)+' · 唯一 Dataset '+profileText(d.unique_dataset_count)+' · 未知类别 '+profileText(d.uncategorized_count)+'。下方为平台归属结构，不代表已经完成经济研究分类。</div>';
@@ -989,6 +1004,7 @@ function profilePage(){
      const width=Math.max(0,Math.min(100,100*row.dataset_count/maximum));
      body+='<div style="padding:12px 16px;border-top:1px solid var(--line)"><details><summary>'+profileText(row.name)+' · '+profileText(row.dataset_count)+' 个 Dataset · 目录字段数合计 '+profileText(row.reported_field_count_sum)+'</summary><div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div><div class="toolbar">已知字段数量的 Dataset '+profileText(row.field_count_reported_datasets)+' / '+profileText(row.dataset_count)+'</div>'+(state.category?classificationView(row):'<div class="toolbar">选择该 Category 后读取已发布研究分类。</div>')+table(["Dataset","名称","平台报告字段数","下钻"],row.datasets.map(item=>[profileText(item.id),profileText(item.name),profileText(item.field_count),'<button data-act="profile-open-dataset" data-dataset="'+esc(item.id)+'" data-category="'+esc(row.id)+'">数据集画像</button>']))+'</details></div>';
    }
+   if(state.category&&d.items.length===1){const row=d.items[0];body+='<div class="profile-query"><button data-act="profile-graph">分类关系图</button><button data-act="profile-history">知识历史</button>'+(row.taxonomy_status==="STALE"&&row.taxonomy_sha256?'<button data-act="profile-taxonomy-refresh" data-version="'+esc(row.taxonomy_sha256)+'">增量更新分类</button>':"")+'</div>';}
    return panel("类别画像",body);
  }
  if(kind==="datasets"&&d.structure){
@@ -999,7 +1015,7 @@ function profilePage(){
      body+='<div style="padding:8px 16px"><strong>'+profileText(group.type)+'</strong> · '+profileText(group.count)+'<div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div></div>';
    }
    body+=classificationView(structure);
-   body+='<div class="profile-query"><button data-act="profile-open-fields">查看该 Dataset 字段画像</button></div>';
+   body+='<div class="profile-query"><button data-act="profile-open-fields">查看该 Dataset 字段画像</button><button data-act="profile-open-directions">研究方向</button><button data-act="profile-graph">分类关系图</button><button data-act="profile-history">知识历史</button>'+ (structure.taxonomy_status==="STALE"&&structure.taxonomy_sha256?'<button data-act="profile-taxonomy-refresh" data-version="'+esc(structure.taxonomy_sha256)+'">增量更新分类</button>':'')+'</div>';
  }
  if(!d.items.length)body+=blank("当前页无匹配字段或记录",d.next_cursor?"其他 Dataset 分区尚未遍历，可继续下一页。":"请调整筛选条件。");
  else if(kind==="scopes")body+=table(["Region","Delay","Universe","来源","更新时间"],d.items.map(r=>[r.region,r.delay,r.universe,d.cache_status,d.observed_at].map(profileText)));
@@ -1037,7 +1053,20 @@ async function refreshProfiles(reset=false,refresh=false){
    const params=new URLSearchParams(scope);
    if(state.category)params.set("category",state.category);
    if(refresh)params.set("refresh","1");
-   if(kind==="fields"){
+   if(kind==="directions"){
+     const directory=await catalogFetch("/api/catalog/datasets?"+params);
+     if(!current())return;
+     state.catalog=directory;
+     if(!state.dataset){state.data={items:[],scanned:0,next_cursor:null};return;}
+     if(!directory.datasets.some(row=>row.id===state.dataset))throw Error("所选 Dataset 不属于当前范围");
+     const query=new URLSearchParams({...scope,dataset_id:state.dataset});
+     const cursor=state.cursors[state.page-1];
+     if(cursor)query.set("after",cursor);
+     const result=await catalogFetch("/api/research-intelligence/directions?"+query);
+     if(!current())return;
+     const needle=state.q.toLowerCase();
+     state.data={...result,items:result.items.filter(row=>[row.direction_id,row.direction.name,row.direction.hypothesis].some(x=>String(x||"").toLowerCase().includes(needle)))};
+   }else if(kind==="fields"){
      if(state.dataset)params.set("dataset_id",state.dataset);
      if(state.fieldType)params.set("field_type",state.fieldType);
      params.set("q",state.q);
@@ -1070,6 +1099,62 @@ async function refreshProfiles(reset=false,refresh=false){
    }
  }catch(error){if(current()){state.error=error.message;state.data=null;}}
  finally{if(current()){state.loading=false;render();}}
+}
+function cognitionTarget(){
+ const scope=selectedProfileScope();
+ if(!scope)return null;
+ return view==="profileCategories"?(profileState.category?{...scope,category_id:profileState.category}:null):
+   (profileState.dataset?{...scope,dataset_id:profileState.dataset}:null);
+}
+let graphPage=null;
+async function openCognitionGraph(target=null,offset=0,version=null){
+ target=target||cognitionTarget();
+ if(!target)return;
+ const query=new URLSearchParams({...target,offset,limit:12});
+ if(version)query.set("version",version);
+ try{
+   const result=await catalogFetch("/api/data-profiles/graph?"+query);
+   graphPage={target,next:result.next_offset,version:result.version};
+   const nodes=new Map(result.nodes.map(n=>[n.id,n]));
+   const labels=id=>profileText(nodes.get(id)?.label||id);
+   const native=result.edges.filter(e=>e.type==="PLATFORM_CONTAINS");
+   const inferred=result.edges.filter(e=>e.type==="CLASSIFIED_AS");
+   let body='<div class="toolbar">平台归属为事实，研究分类为推断。共 '+profileText(result.member_count)+' 个成员 · 当前分类 '+profileText(result.taxonomy_status)+' · 截断分类边 '+profileText(result.omitted_classification_edges)+'</div>';
+   for(const edge of native){
+     const groups=inferred.filter(e=>e.source===edge.target);
+     body+='<div style="padding:12px;border-bottom:1px solid var(--line)"><strong>'+labels(edge.source)+'</strong> → '+labels(edge.target)+
+       (groups.length?groups.map(g=>'<div style="margin:6px 0 0 18px;color:var(--muted)">↳ '+profileText(nodes.get(g.target)?.axis)+' / '+labels(g.target)+' · 规则 '+profileText(g.rule_ids.join(", "))+'</div>').join(""):'<div style="margin-left:18px">尚无研究分类</div>')+'</div>';
+   }
+   if(result.next_offset!==null)body+='<button data-act="profile-graph-next">下一组成员</button>';
+   show("分类关系图谱 · 证据树",body,null);
+ }catch(error){notify(error.message);}
+}
+function pageCognitionGraph(){
+ if(graphPage&&graphPage.next!==null)openCognitionGraph(graphPage.target,graphPage.next,graphPage.version);
+}
+async function openCognitionHistory(directionId){
+ const target=cognitionTarget();
+ if(!target)return;
+ const query=new URLSearchParams({...target,...(directionId?{direction_id:directionId}:{})});
+ try{
+   const result=await catalogFetch("/api/intelligence/history?"+query);
+   const rows=result.items.map(r=>[profileText(r.sha256.slice(0,12)),r.current?"当前":"历史",profileText(r.observed_at),profileText(r.producer),profileText(r.evidence_status)]);
+   show("知识历史",'<div class="toolbar">共 '+profileText(result.total)+' 个版本，显示前 '+rows.length+' 个。历史核验不代表当前可执行。</div>'+table(["版本","状态","平台观测时间","来源","历史证据"],rows),null);
+ }catch(error){notify(error.message);}
+}
+async function refreshCognitionTaxonomy(expected){
+ const target=cognitionTarget();
+ if(!target||profilePreparing||!expected)return;
+ if(!window.confirm("使用现有规则按当前平台目录增量更新分类？不调用模型，不提交回测。"))return;
+ profilePreparing=true;
+ try{
+   const response=await fetch("/api/data-intelligence/refresh-taxonomy",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({...target,producer:"workbench-refresh",expected})});
+   const result=await readWorkbenchJson(response);
+   if(!response.ok)throw Error(result.status==="CONFLICT"?"知识版本已经变化，请重新查询。":result.error||"分类更新失败");
+   notify("分类更新："+result.status+"；复用 "+result.reused+"，重新分类 "+result.classified+"，删除 "+result.removed);
+ }catch(error){notify(error.message);}
+ finally{profilePreparing=false;if(profileViews[view])await refreshProfiles(true);}
 }
 async function prepareProfileCatalog(){
  const state=profileState;
@@ -1855,9 +1940,14 @@ document.addEventListener("click",e=>{
  if(!act)return;
  if(act.startsWith("evaluation-")){evaluationAction(act,id);return;}
  if(act==="profile-search"||act==="profile-refresh"){profileState.q=$("#profile-search")?.value??profileState.q;resetProfilePage();refreshProfiles(false,act==="profile-refresh");return;}
- if(act==="profile-prev"||act==="profile-next"){const p=profileState;if(act==="profile-next"&&profileViews[view]==="fields"){if(!p.data?.next_cursor)return;p.cursors[p.page]=p.data.next_cursor;}p.page=Math.max(1,p.page+(act==="profile-next"?1:-1));refreshProfiles();return;}
+ if(act==="profile-prev"||act==="profile-next"){const p=profileState;if(act==="profile-next"&&["fields","directions"].includes(profileViews[view])){if(!p.data?.next_cursor)return;p.cursors[p.page]=p.data.next_cursor;}p.page=Math.max(1,p.page+(act==="profile-next"?1:-1));refreshProfiles();return;}
  if(act==="profile-open-dataset"){profileState.dataset=b.dataset.dataset;profileState.category=b.dataset.category||"";profileState.q="";view="profileDatasets";refreshProfiles(true);return;}
  if(act==="profile-open-fields"){profileState.q="";view="profileFields";refreshProfiles(true);return;}
+ if(act==="profile-open-directions"){profileState.q="";view="profileDirections";refreshProfiles(true);return;}
+ if(act==="profile-graph"){openCognitionGraph();return;}
+ if(act==="profile-graph-next"){pageCognitionGraph();return;}
+ if(act==="profile-history"||act==="profile-direction-history"){openCognitionHistory(b.dataset.direction||null);return;}
+ if(act==="profile-taxonomy-refresh"){refreshCognitionTaxonomy(b.dataset.version);return;}
  if(act==="profile-prepare"){prepareProfileCatalog();return;}
  if(act==="profile-measure"){startFieldPrestudy();return;}
  const a=data.alphas.find(x=>x.id===id),c=findCase(id);
