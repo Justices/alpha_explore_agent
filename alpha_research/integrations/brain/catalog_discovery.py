@@ -11,6 +11,7 @@ import re
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 def dataset_category(value):
@@ -91,7 +92,9 @@ class FieldCatalogQuery:
                   "partition_count": len(partitions), "completed_partitions": partition,
                   "datasets": catalog["datasets"], "categories": catalog["categories"],
                   "observed_at": None, "snapshot_sha256": None,
-                  "cache_status": None, "page_size": page_size}
+                  "cache_status": None, "page_size": page_size,
+                  "scan_mode": "sequential_dataset_partitions",
+                  "consistency": "partition_snapshot", "remaining_partitions": len(partitions) - partition}
         if not partitions:
             if cursor is not None:
                 raise ValueError("字段目录游标无效")
@@ -138,7 +141,14 @@ class FieldCatalogQuery:
         if offset > len(matches) or (offset and offset == len(matches)):
             raise ValueError("字段目录游标无效")
         end = min(offset + page_size, len(matches))
+        eligible = sorted(row["id"] for row in rows
+                          if row.get("type") in ("MATRIX", "VECTOR")
+                          and isinstance(row.get("description"), str) and row["description"].strip())
+        indexes = {field_id: index for index, field_id in enumerate(eligible)}
         items = [{"id": row["id"], "dataset_id": dataset,
+                  "definition_sha256": fingerprint_json(row),
+                  "prestudy_eligible": row["id"] in indexes,
+                  "prestudy_index": indexes.get(row["id"]),
                   "category_ids": selected["categories"], "type": row.get("type"),
                   "description": row.get("description"), "coverage": row.get("coverage"),
                   "date_coverage": row.get("dateCoverage"), "alpha_count": row.get("alphaCount"),
@@ -154,6 +164,8 @@ class FieldCatalogQuery:
             completed = partition + 1
         return {**result, "items": items, "partition_dataset_id": dataset,
                 "partition_total": len(matches), "completed_partitions": completed,
+                "remaining_partitions": len(partitions) - completed,
+                "prestudy_field_count": len(eligible),
                 "total": len(matches) if len(partitions) == 1 else None,
                 "complete": next_cursor is None, "next_cursor": next_cursor,
                 "snapshot_sha256": digest, "observed_at": snapshot["metadata"]["fetched_at"],
