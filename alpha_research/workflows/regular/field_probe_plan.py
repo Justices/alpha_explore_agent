@@ -75,7 +75,8 @@ def candidates(context):
     inputs = {"scope": context.scope, "fields": context.fields,
               "operators": sorted(context.operators),
               "operator_catalog": context.operator_catalog,
-              "dataset_id": context.dataset_id, "account": context.memory_account_namespace}
+              "dataset_id": context.dataset_id, "account": context.memory_account_namespace,
+              "shared_scope": getattr(context, "field_diagnostics_contract", None) == "field_diagnostics_v3"}
     key = json.dumps(inputs, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return json.loads(_candidate_json(key))
 
@@ -95,7 +96,8 @@ def _candidate_json(key):
         for index, row in enumerate(templates(field, operators)):
             identity = probe_identity(account=account, dataset=dataset,
                 scope=scope, field=field, probe=row, settings=settings,
-                operator_catalog=definitions, operator_definitions_sha256=definitions_digest)
+                operator_catalog=definitions, operator_definitions_sha256=definitions_digest,
+                shared_scope=inputs["shared_scope"])
             verdict = validate(row["expression"], dataset, catalog, operators,
                                operator_definitions=definitions)
             supported = (verdict["verdict"] == "PASS" and verdict["fields"] == [field["id"]]

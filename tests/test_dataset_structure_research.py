@@ -507,9 +507,9 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             self.assertTrue(all(p["settings"]["neutralization"] == "NONE" for p in diagnostic_calls))
             self.assertTrue(all(row["status"] == "PARTIAL" for row in (item["record"] for item in profile["measurements"])))
             self.assertTrue(all(not a.startswith("P") for a in result["alpha_ids"]))
-            from alpha_research.knowledge.field_probe_cache import FieldProbeRepository
+            from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, probe_cache_scope
             from alpha_research.workflows.regular.field_probe_plan import build_plan, validate_plan
-            cache = FieldProbeRepository(knowledge, account, context.dataset_id, context.scope)
+            cache = FieldProbeRepository(knowledge, account, context.dataset_id, probe_cache_scope(context))
             reused = build_plan(context, cache, {"task_id": receiver.task_id}, remaining=3)
             validate_plan(context, reused)
             self.assertEqual(len(reused["reused_observations"]), max_probes)

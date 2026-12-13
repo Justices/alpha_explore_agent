@@ -14,10 +14,19 @@ PROBE_CONTRACT = "field_probe_v1"
 _DYNAMIC = {"coverage", "dateCoverage", "zeroFraction", "alphaCount", "userCount", "valueScore"}
 
 
+def probe_cache_scope(context):
+    scope = context.scope
+    if getattr(context, "field_diagnostics_contract", None) == "field_diagnostics_v3":
+        return {key: scope[key] for key in ("region", "delay", "universe")}
+    return scope
+
+
 def probe_identity(*, account, dataset, scope, field, probe, settings, operator_catalog,
-                   operator_definitions_sha256=None):
+                   operator_definitions_sha256=None, shared_scope=False):
     definition = {k: v for k, v in field.items() if k not in _DYNAMIC}
-    return {"contract": PROBE_CONTRACT, "account_namespace": account,
+    if shared_scope:
+        scope = {key: scope[key] for key in ("region", "delay", "universe")}
+    return {"contract": "field_probe_v2" if shared_scope else PROBE_CONTRACT, "account_namespace": account,
             "platform_origin": "https://api.worldquantbrain.com",
             "dataset_id": dataset, "scope": scope, "field_id": field["id"],
             "field_definition_sha256": fingerprint_json(definition),

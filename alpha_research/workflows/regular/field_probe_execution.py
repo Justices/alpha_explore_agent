@@ -1,5 +1,5 @@
 """Use the existing diagnostic simulation coordinator and verified readbacks."""
-from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, make_observation
+from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, make_observation, probe_cache_scope
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.project_layout import ProjectLayout
@@ -18,7 +18,7 @@ def repository(context):
     root, _ = task_identity(owner.root)
     knowledge = ProjectLayout.discover().catalog_root(root)
     cache = FieldProbeRepository(knowledge, context.memory_account_namespace,
-                                 context.dataset_id, context.scope)
+                                 context.dataset_id, probe_cache_scope(context))
     claim = {"task_id": owner.task_id, "research_id": context.research_id,
              "batch_ref": str(context.batch_dir), "account_namespace": context.memory_account_namespace}
     return cache, claim, owner

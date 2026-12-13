@@ -89,7 +89,7 @@ class BatchEvidenceInspector:
                     or result.get("candidate_status") != "NO_SIGNAL_HYPOTHESIS"
                     or (self.batch_dir / "execution").exists()
                     or (any(self.batch_dir.rglob("*_intent.json"))
-                        and not (batch.context.field_diagnostics_contract == "field_diagnostics_v2"
+                        and not (batch.context.field_diagnostics_contract in ("field_diagnostics_v2", "field_diagnostics_v3")
                                  and self._completed_probes(allow_results=True)))):
                 return False
             return not inspect_structure_plan(batch.context, plan)["relationships"]

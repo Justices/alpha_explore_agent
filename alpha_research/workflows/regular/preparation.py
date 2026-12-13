@@ -336,7 +336,7 @@ class BatchPreparationService:
                     policy = diagnostic_policy(self.config.get("field_diagnostics"))
                     if not allow_diagnostic_simulations:
                         policy["max_probes"] = 0
-                    captured_inputs["field_diagnostics_contract"] = "field_diagnostics_v2"
+                    captured_inputs["field_diagnostics_contract"] = "field_diagnostics_v3"
                     captured_inputs["field_diagnostic_policy"] = policy
             if self.origin is not None:
                 captured_inputs.update(self.origin.to_record())

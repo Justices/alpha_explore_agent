@@ -183,11 +183,11 @@ class BatchContext:
             raise ResearchError("invalid memory account namespace")
         if self.field_metadata_policy not in (None, "optional_enrichment_v1"):
             raise ResearchError("unknown field metadata policy")
-        if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1", "field_diagnostics_v2"):
+        if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1", "field_diagnostics_v2", "field_diagnostics_v3"):
             raise ResearchError("unknown field diagnostics contract")
         if self.field_diagnostics_contract is not None and self.memory_account_namespace is None:
             raise ResearchError("field diagnostics requires account identity")
-        if self.field_diagnostics_contract == "field_diagnostics_v2":
+        if self.field_diagnostics_contract in ("field_diagnostics_v2", "field_diagnostics_v3"):
             from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
             if self.field_diagnostic_policy is None or diagnostic_policy(self.field_diagnostic_policy) != self.field_diagnostic_policy:
                 raise ResearchError("field diagnostic policy is missing or invalid")

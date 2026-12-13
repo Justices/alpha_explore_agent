@@ -20,6 +20,21 @@ class FieldProbeCacheTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             diagnostic_policy({"max_probes": -1})
 
+    def test_shared_scope_ignores_production_only_settings_but_not_probe_settings(self):
+        scope = {"region": "USA", "delay": 1, "universe": "TOP3000", "decay": 5,
+                 "neutralization": "INDUSTRY", "_settings_reason": "first"}
+        field = {"id": "x", "type": "MATRIX"}
+        def identity(scope, settings, shared=True):
+            return probe_identity(account="a" * 64, dataset="analyst10", scope=scope,
+                field=field, probe=templates(field, set())[0], settings=settings,
+                operator_catalog=[], shared_scope=shared)
+        settings = {"decay": 0, "neutralization": "NONE", "nan_handling": "OFF"}
+        other = {**scope, "decay": 12, "neutralization": "MARKET", "_settings_reason": "second"}
+        self.assertEqual(identity(scope, settings), identity(other, settings))
+        self.assertNotEqual(identity(scope, settings), identity(other, {**settings, "nan_handling": "ON"}))
+        self.assertNotEqual(identity(scope, settings), identity(scope, settings, False))
+        self.assertNotEqual(identity(scope, settings, False), identity(other, settings, False))
+
     def test_exact_cache_claim_and_expiration(self):
         with TemporaryDirectory() as root:
             scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}

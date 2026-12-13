@@ -15,7 +15,7 @@ from alpha_research.workflows.regular.field_probe_execution import collect_verif
 
 
 def measured_contract(context):
-    return getattr(context, "field_diagnostics_contract", None) == "field_diagnostics_v2"
+    return getattr(context, "field_diagnostics_contract", None) in ("field_diagnostics_v2", "field_diagnostics_v3")
 
 
 def _parent_context(context):
@@ -169,7 +169,7 @@ def finalize_field_probes(context, plan, simulation):
         _, digest, hit = repository.get_or_create(field, profile=profile)
         refs.append({"field_id": field["id"], "sha256": digest})
         hits += int(hit)
-    record = {**_record(context), "contract": "field_diagnostics_v2",
+    record = {**_record(context), "contract": context.field_diagnostics_contract,
               "probe_plan_sha256": plan_sha, "measurements": measurements,
               "profiles": profiles, "shared_profiles": refs}
     atomic_write_json(path, seal_state(record))
@@ -191,7 +191,7 @@ def _load_measured(context):
     plan, plan_sha = _locked_plan(context)
     expected = _record(context)
     if (not isinstance(record, dict) or not is_sealed_state(record)
-            or record.get("contract") != "field_diagnostics_v2"
+            or record.get("contract") != context.field_diagnostics_contract
             or record.get("probe_plan_sha256") != plan_sha
             or any(record.get(k) != v for k, v in expected.items() if k not in ("contract", "profiles"))
             or not isinstance(record.get("measurements"), list)):
