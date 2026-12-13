@@ -1,0 +1,141 @@
+"""Offline contracts for field-first, account-bound platform discovery."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+from alpha_research.integrations.brain.catalog_discovery import FieldCatalogQuery
+from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+from alpha_research.integrations.brain.runtime.catalog_snapshots import CatalogSnapshotRepository
+
+
+class FieldDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.account = "a" * 64
+        self.origin = "https://example.invalid"
+        self.repository = CatalogSnapshotRepository(
+            Path(self.directory.name), SimpleNamespace(namespace=lambda *args: self.account))
+        self.calls = []
+        self.rows = {
+            "d1": [self.field("d1", "a"), self.field("d1", "b"), self.field("d1", "c", "VECTOR")],
+            "d2": [self.field("d2", "a"), self.field("d2", "z")],
+        }
+        self.service = SimpleNamespace(
+            catalog=SimpleNamespace(snapshots=self.repository,
+                                    transport=SimpleNamespace(client=SimpleNamespace(base_url=self.origin))),
+            catalog_maintenance=SimpleNamespace(prepare=self.prepare, pull=self.pull),
+        )
+        self.query = FieldCatalogQuery(self.service, self.datasets)
+        self.scope = {"region": "USA", "delay": 0, "universe": "TOP3000"}
+
+    @staticmethod
+    def field(dataset, name, kind="MATRIX"):
+        return {"id": name, "dataset": {"id": dataset}, "type": kind,
+                "description": "description " + name, "coverage": 0.0}
+
+    def datasets(self, region, delay, universe, category, refresh=False):
+        rows = [{"id": "d1", "name": "First", "categories": ["analyst"]},
+                {"id": "d2", "name": "Second", "categories": ["fundamental"]}]
+        return {"complete": True, "observed_at": "2026-12-13T00:00:00+00:00",
+                "datasets": [row for row in rows if category is None or category in row["categories"]],
+                "categories": [{"id": "analyst", "name": "Analyst"},
+                               {"id": "fundamental", "name": "Fundamental"}]}
+
+    def save(self, command, params):
+        query = CatalogQuery.create(command, params, self.origin)
+        with self.repository.lease():
+            self.repository.save(query, self.rows[params["dataset_id"]])
+
+    def prepare(self, command, params):
+        self.calls.append(("prepare", params["dataset_id"]))
+        self.save(command, params)
+        return self.rows[params["dataset_id"]]
+
+    def pull(self, command, params):
+        self.calls.append(("pull", params["dataset_id"]))
+        self.save(command, params)
+        return self.rows[params["dataset_id"]]
+
+    def get(self, **params):
+        return self.query.query(**self.scope, **params)
+
+    def test_partition_pagination_and_warm_cache(self):
+        pages = []
+        cursor = None
+        while True:
+            result = self.get(cursor=cursor, page_size=2)
+            pages.append(result)
+            cursor = result["next_cursor"]
+            if cursor is None:
+                break
+            self.assertLess(len(pages), 4)
+        self.assertEqual([(r["dataset_id"], r["id"]) for p in pages for r in p["items"]],
+                         [("d1", "a"), ("d1", "b"), ("d1", "c"), ("d2", "a"), ("d2", "z")])
+        self.assertEqual(self.calls, [("prepare", "d1"), ("prepare", "d2")])
+        self.assertFalse(pages[0]["complete"])
+        self.assertTrue(pages[-1]["complete"])
+        self.assertEqual(pages[-1]["completed_partitions"], 2)
+        self.assertIsNone(pages[-1]["total"])
+        again = self.get(dataset_id="d1")
+        self.assertEqual(again["total"], 3)
+        self.assertEqual(again["cache_status"], "research_snapshot")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_filtered_empty_partition_still_has_continuation(self):
+        first = self.get(q="description z")
+        self.assertEqual(first["items"], [])
+        self.assertIsNotNone(first["next_cursor"])
+        second = self.get(q="description z", cursor=first["next_cursor"])
+        self.assertEqual([r["id"] for r in second["items"]], ["z"])
+        self.assertTrue(second["complete"])
+
+    def test_category_type_and_legacy_index(self):
+        result = self.get(category="analyst", field_type="VECTOR")
+        self.assertEqual([r["id"] for r in result["items"]], ["c"])
+        self.assertEqual(result["items"][0]["prestudy_index"], 2)
+        self.assertEqual(result["items"][0]["coverage"], 0.0)
+        self.assertEqual(result["prestudy_field_count"], 3)
+        self.assertEqual(len(result["items"][0]["definition_sha256"]), 64)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(self.calls, [("prepare", "d1")])
+
+    def test_cursor_bound_to_filters_account_and_snapshot(self):
+        first = self.get(dataset_id="d1", page_size=1)
+        cursor = first["next_cursor"]
+        with self.assertRaises(ValueError):
+            self.get(dataset_id="d1", page_size=1, q="b", cursor=cursor)
+        self.account = "b" * 64
+        with self.assertRaises(ValueError):
+            self.get(dataset_id="d1", page_size=1, cursor=cursor)
+        self.account = "a" * 64
+        self.rows["d1"][1]["description"] = "changed definition"
+        self.save("get_datafields", {**self.scope, "dataset_id": "d1"})
+        with self.assertRaises(ValueError):
+            self.get(dataset_id="d1", page_size=1, cursor=cursor)
+
+    def test_refresh_and_invalid_membership(self):
+        self.get(dataset_id="d1")
+        result = self.get(dataset_id="d1", refresh=True)
+        self.assertEqual(result["cache_status"], "catalog_prepared")
+        self.assertEqual(self.calls, [("prepare", "d1"), ("pull", "d1")])
+        self.rows["d2"][0]["dataset"] = {"id": "wrong"}
+        with self.assertRaises(PlatformError):
+            self.get(dataset_id="d2")
+        with self.assertRaises(ValueError):
+            self.get(dataset_id="not-present")
+
+    def test_invalid_cursor_and_size(self):
+        for cursor in ("bad", "a" * 301):
+            with self.assertRaises(ValueError):
+                self.get(cursor=cursor)
+        with self.assertRaises(ValueError):
+            self.get(page_size=101)
+        with self.assertRaises(ValueError):
+            self.get(refresh=True, cursor="anything")
+
+
+if __name__ == "__main__":
+    unittest.main()
