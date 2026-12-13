@@ -234,11 +234,15 @@ class DataProfiles:
             if snap is None:
                 return base
             base.update(observed_at=snap["observed_at"], status=snap["status"])
-            eligible_ids = sorted(r["id"] for r in snap["rows"]
+            def belongs_to_dataset(row):
+                dataset = row.get("dataset") or {}
+                return (dataset.get("id") if isinstance(dataset, dict) else dataset) == dataset_id
+            dataset_fields = [row for row in snap["rows"] if belongs_to_dataset(row)]
+            eligible_ids = sorted(r["id"] for r in dataset_fields
                                   if r.get("type") in ("MATRIX", "VECTOR"))
             prestudy_index = {field_id: index for index, field_id in enumerate(eligible_ids)}
             base["prestudy_field_count"] = len(eligible_ids)
-            rows = sorted((r for r in snap["rows"] if r.get("type") in ("MATRIX", "VECTOR", "GROUP")
+            rows = sorted((r for r in dataset_fields if r.get("type") in ("MATRIX", "VECTOR", "GROUP")
                            and needle in (r["id"] + " " + str(r.get("description") or "")).casefold()), key=lambda r: r["id"])
         base["total"] = len(rows)
         rows = rows[(page - 1) * page_size:page * page_size]
