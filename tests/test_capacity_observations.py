@@ -69,3 +69,21 @@ class CapacityObservationTests(TestCase):
         zero = event("slot_blocked_interval", wait_ms=50, available=0, task_pending=1,
                      task_receipt_recorded=1, task_unconfirmed=0)
         self.assertEqual(observed_pipeline_metrics([zero])["capacity"]["estimated_unconfirmed_slot_ms"], 0)
+
+    def test_fixture_published_demand_integral_distinguishes_idle_from_no_demand(self):
+        from tests.benchmark_research_pipeline import published_demand_metrics
+        from datetime import datetime, timezone
+        def published(at, count):
+            return {"phase": "groups_published", "time": datetime.fromtimestamp(
+                at, tz=timezone.utc).isoformat(), "metrics": {"groups": count}}
+        result = published_demand_metrics(
+            [published(1, 2), published(10, 1)],
+            [(2, 4), (3, 5), (11, 12)], 2)
+        # Two idle demand slots from 1->2, one from 2->3,
+        # no demand in the 5->10 gap, one from 10->11.
+        self.assertEqual(result["synthetic_service_slot_seconds"], 5)
+        self.assertEqual(result["idle_slot_seconds_with_published_demand"], 4)
+        self.assertEqual(result["published_backlog_group_seconds"], 4)
+        self.assertAlmostEqual(result["demand_conditioned_slot_utilization"], 5 / 9, places=6)
+        with self.assertRaises(AssertionError):
+            published_demand_metrics([published(2, 1)], [(1, 3)], 2)
