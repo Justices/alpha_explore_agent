@@ -5,7 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.qualification.correlation import parse_pnl_recordset, pairwise_pnl_correlation
+from alpha_research.qualification.correlation import (
+    parse_pnl_recordset, pairwise_pnl_correlation, prepare_pnl_series, correlate_prepared_pnl,
+)
 from alpha_research.qualification.gates import local_self_correlation_state, parse_correlations
 
 
@@ -22,6 +24,20 @@ class TestLocalPairwise(unittest.TestCase):
         self.assertAlmostEqual(result["correlation"], 1.0)
         self.assertEqual(result["observations"], 3)
         self.assertEqual(result["source"], "daily_pnl")
+
+    def test_prepared_series_preserves_alignment_and_directional_window(self):
+        left = pnl([0, 2, 3, 8, 9])
+        right = pnl([0, 3, 8, 10, 17])
+        right["records"][2][0] = "2024-01-06"
+        a, b = prepare_pnl_series(left), prepare_pnl_series(right)
+        for window in (None, 4):
+            self.assertEqual(correlate_prepared_pnl(a, b, window_years=window),
+                             pairwise_pnl_correlation(left, right, window_years=window))
+        measured = correlate_prepared_pnl(a, b)
+        self.assertEqual(measured["observations"], 2)
+        self.assertAlmostEqual(measured["correlation"], -1.0)
+        with self.assertRaises(TypeError):
+            a.changes[a.latest] = None
 
     def test_large_finite_pnl_does_not_overflow_the_denominator(self):
         result = pairwise_pnl_correlation(pnl([0, 1e77, 3e77, 6e77]),

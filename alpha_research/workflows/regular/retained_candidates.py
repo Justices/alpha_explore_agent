@@ -11,6 +11,7 @@ from alpha_research.qualification.gates import (
     evaluate_candidate,
     local_self_correlation_state,
     parse_correlations,
+    prefilter_ra_details,
 )
 from alpha_research.qualification.ppa import ppa_gate_kwargs
 from alpha_research.state.store import atomic_write_json, verify_prereg
@@ -111,12 +112,8 @@ class RetainedCandidateService:
                             "reason": type(exc).__name__,
                             "limit": self_limit,
                         }
-                    latest = (
-                        local_self.get("ra_details")
-                        if isinstance(local_self, dict)
-                        else None
-                    )
-                    if isinstance(latest, dict) and latest.get("id") == alpha_id:
+                    latest = prefilter_ra_details(alpha_id, details, local_self)
+                    if isinstance(local_self, dict) and "ra_details" in local_self:
                         details = latest
                         is_data = details.get("is")
                         checks = {
@@ -226,6 +223,7 @@ class RetainedCandidateService:
             if item.get("status") == "PAIRWISE_CONFLICT":
                 continue
             verdict = None
+            ra_rechecked = False
             try:
                 prior_dir = Path(item["batch"]).resolve()
                 if not prior_dir.is_relative_to(self.runs_root.resolve()):
@@ -288,17 +286,9 @@ class RetainedCandidateService:
                     self_corr_max=self_limit,
                     batch_id=Path(batch_dir).name,
                 )
-                state["local_self"] = local_self
-                self.case_evidence.register_alpha_state(alpha_id, state)
-                detail = (
-                    (
-                        local_self.get("ra_details")
-                        if isinstance(local_self, dict)
-                        else None
-                    )
-                    or (prechecks.get(alpha_id) or {}).get("prefilter_details")
-                    or (prechecks.get(alpha_id) or {}).get("details")
-                )
+                previous = ((prechecks.get(alpha_id) or {}).get("prefilter_details")
+                            or (prechecks.get(alpha_id) or {}).get("details"))
+                detail = prefilter_ra_details(alpha_id, previous, local_self)
                 if not isinstance(detail, dict) or detail.get("id") != alpha_id:
                     raise ResearchError("retained live read-back is unavailable")
                 checks = {"checks": (detail.get("is") or {}).get("checks")}
@@ -324,7 +314,23 @@ class RetainedCandidateService:
                     local_self=local_self,
                     **ppa_gate_kwargs(prereg, expression),
                 )
-                if local_self_correlation_state(local_self, self_limit) == "pass":
+                # The second prefilter can discover a newly failed/pending
+                # RA after refresh_retained. Commit that state before any PC/SC.
+                if not verdict["correlation_allowed"]:
+                    failed = verdict["ra_fail_count"]
+                    item["ra_rejected"] = bool(failed)
+                    item["retained_unverified"] = not bool(failed)
+                    if not failed and alpha_id not in unresolved:
+                        unresolved.append(alpha_id)
+                    state = {"state": "RA_FAILED" if failed else "RA_UNAVAILABLE",
+                             "ra_fail_count": failed if failed else None,
+                             "ra_readable": bool(failed), "self_corr_max": self_limit}
+                else:
+                    state["local_self"] = local_self
+                self.case_evidence.register_alpha_state(alpha_id, state)
+                ra_rechecked = True
+                if (verdict["correlation_allowed"]
+                        and local_self_correlation_state(local_self, self_limit) == "pass"):
                     raw = gateway.call(
                         "check_correlation",
                         alpha_id=alpha_id,
@@ -417,6 +423,16 @@ class RetainedCandidateService:
                 if verdict.get("ra_fail_count"):
                     item["ra_rejected"] = True
             except Exception as exc:
+                # An incomplete re-audit must not leave a gateway authorization
+                # or an apparently verified retained comparator behind.
+                if not ra_rechecked:
+                    item["retained_unverified"] = True
+                    if alpha_id not in unresolved:
+                        unresolved.append(alpha_id)
+                    self.case_evidence.register_alpha_state(
+                        alpha_id, {"state": "RA_UNAVAILABLE", "ra_fail_count": None,
+                                   "ra_readable": False,
+                                   "self_corr_max": self.config["gate"]["self_corr_max"]})
                 if not isinstance(verdict, dict):
                     verdict = {
                         "status": "PENDING_FULL_AUDIT",

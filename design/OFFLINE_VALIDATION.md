@@ -406,3 +406,14 @@ fixtures that assumed old execution. No live model or BRAIN operation invoked.
 本次新增 QualificationReadPending，仅当正式资格第一次读取 Alpha details 时收到明确 NETWORK_READ_UNAVAILABLE 且尚未写入 Case/gate 才允许隔离。在 deferred 组内，已有合法回测可继续派发并读回，禁止同轮重复资格读取；研究所有者保持原有顺序，暂停该组和后续资格提交，避免遗漏 contender、改变 pairwise 或将未完成组提升为 Candidate。父 results 分别记录 pending_groups（未知回测）与 pending_qualification_groups（回测已读回、资格未完成），后者保持 Campaign reservation 并要求显式恢复，不另占回测槽位、不重发。未明确网络读错误、连接不可用、ID 或来源不匹配仍按原阻断逻辑处理。停止、预算耗尽不能把待资格状态覆盖为完成/partial。Workbench 已读回中附带待资格组计数（以子 results 是否已落盘为观测，不是正式资格证据），不增加槽位计数。新增闩锁测试注入第1组资格查询失败，第2/3组仍 POST/readback，原意图字节不变，恢复按 1/2/3 资格顺序且不重投；另验证异常类型与无 Case 写入及 UI 投影。待本提交 CI，不宣称测试已通过。
 
 工程选择：继续保留 RA fresh details、retained/local self、平台相关性及 pairwise 的同一 Case 所有者有序取证与提交。只读年度统计可重叠，不能用旧 RA 或脱离 contender 版本的 PC/SC 结果作为准入；完整资格 I/O 独立调度、相关性/retained 实测成本、两组 pairwise 冲突一致性与全流程性能基线仍未关闭。此次不新增真实调用、不放宽 RA、相关性或授权、不合并 main。
+
+
+### M3 RA/相关性取证收口：独立 PC/SC 等待、PnL 快照复用、有序提交
+
+基线 71acb9e：常规离线 CI [49054145324](https://github.com/Justices/alpha_explore_agent/actions/runs/49054145324) 5/5 jobs success。独立准入 [49054145271](https://github.com/Justices/alpha_explore_agent/actions/runs/49054145271) 本次查询：authority-contract-offline (macos-latest, 3.13)=success；authority-contract-offline (windows-latest, 3.11)=success；authority-contract-offline (ubuntu-latest, 3.11)=success。本批继续原资格链，不引入新的平台会话或研究阶段。AlphaAuditReader 在独立 fresh RA 与完整本地 self 门禁之后，PC 和 SC 均缺 terminal 平台检查值时使用最多两个只读 worker，各端点原有五次轮询上限/Retry-After 不变，允许等待重叠。仅一个端点缺值直接读取，均有值则零额外相关性 GET。worker 不写 Case、不提交 Alpha、不做 pairwise、不共享可变 audit cache，返回值仍由原所有者顺序归并；异常独立保留另一端证据、任务退出前 join。共享 BrainHttpClient 继续串行化单 Session 请求，不宣称两个 HTTP 请求物理同时发出。
+
+完整 PnL 的 date/interval 转换与原始 payload 在已有同 batch/fresh canonical audit 缓存生命周期内一同保存；prepared series 不可变、无持久化、无跨新审核快照复用，不缓存缺失 PnL 或最终相关性 verdict；计算仍使用原有日期交集、四年窗口和数学方法，每个 PnL 文件完整性校验/证据绑定不变。新的 batch 或 canonical audit 重新取证，未减少必要的新鲜 RA GET。local self 返回实际 fresh RA details，正式所有者验证 Alpha identity 及 RA state 一致；初始 prefilter 与 retained 第二次 prefilter 均禁止矛盾快照，retained 第二次 RA 失败/未结算时撤销授权、相应剔除或标记未核实，未结算必须阻止新 Candidate。已确认 RA 后仅相关性不可用仍保留已知指标失败与原比较语义；不把网络读取失败当作 RA 失败。Runtime check_platform 发现 fresh RA 失效时撤销旧 local-self 授权，不得稍后仅凭旧 prefilter 请求 PC/SC。canonical audit 仅比较资格相关快照字段，fresh details 继续用于最终 reconciliation。
+
+新增离线验收：双端点闩锁（PC 等待时 SC 必须推进）、terminal 值复用与缺失读取、RA 失败后旧授权失效、每 batch prepared PnL 转换次数及下一 batch 刷新、精确日期对齐/不可变性、retained 第二次 RA PENDING 及新 Candidate 阻断、真实离线保存 READ_BACK 回执在合成乱序 ready 事件下通过 FieldGroupRecovery 顺序恢复，与同一 fixture 串行 Case/Pairwise/Candidate/Preferred 状态比较并核对原 POST 数和意图字节。测试代码已增加，新提交尚待 CI；不得将已通过的上一 HEAD 当作本次结果。
+
+M3 剩余边界：当前调用者 gateway RPC 整段仍持传输锁，底层 HTTP Session 逐请求串行；双端点等待重叠并不等于资格 RPC 不阻塞回测派发。必须再解决慢相关性/retained 读取时任务内健康回测 RPC 的隔离，或用实测证明现有边界满足退出条件；保持唯一账户 Session、RA fresh 以及 Case 单写者，不能直接用多 Session 绕开授权和锁。M1/M5/M6 全流程指标、故障和性能基线仍待收口。没有真实 BRAIN/模型/提交及 main 合并。

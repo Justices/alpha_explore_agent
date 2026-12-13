@@ -1475,6 +1475,48 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(parse_correlations(raw)["prod"], 0.4)
         self.assertEqual(sum(call[1] == path for call in self.client.calls), 2)
 
+    def test_pc_sc_read_waits_overlap_without_parallel_case_writes(self):
+        self.runtime.dispatch(
+            "check_local_self_correlation",
+            {"alpha_id": "A1", "self_corr_max": 0.7, "batch_id": "batch_1"},
+        )
+        reader = self.runtime.services.audit
+        prod_started, self_started = threading.Event(), threading.Event()
+        worker_ids = []
+        def endpoint(alpha_id, name):
+            self.assertEqual(alpha_id, "A1")
+            worker_ids.append(threading.get_ident())
+            if name == "prod":
+                prod_started.set()
+                self.assertTrue(self_started.wait(5), "SC read must progress while PC waits")
+                return {"max": 0.4}
+            self.assertTrue(prod_started.wait(5))
+            self_started.set()
+            return {"count": 1, "next": None,
+                    "schema": {"properties": [{"name": "alphaId"}, {"name": "correlation"}]},
+                    "records": [["B1", 0.5]]}
+        with patch.object(reader, "_correlation_data", side_effect=endpoint) as read:
+            raw = self.runtime.dispatch(
+                "check_correlation", {"alpha_id": "A1", "self_corr_max": 0.7,
+                                      "batch_id": "batch_1", "contender_ids": ["B1"]},
+            )
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(len(set(worker_ids)), 2)
+        self.assertNotIn(threading.get_ident(), worker_ids)
+        self.assertEqual(parse_correlations(raw)["prod"], 0.4)
+        self.assertEqual(parse_correlations(raw)["self"], 0.5)
+
+    def test_fresh_ra_failure_revokes_old_prefilter_authorization(self):
+        params = {"alpha_id": "A1", "self_corr_max": 0.7, "batch_id": "batch_1"}
+        self.assertEqual(self.runtime.dispatch("check_local_self_correlation", params)["status"], "pass")
+        self.client.ra_result = "FAIL"
+        with self.assertRaises(PlatformError):
+            self.runtime.dispatch("check_correlation", params)
+        self.client.ra_result = "PASS"
+        with self.assertRaises(PlatformError):
+            self.runtime.dispatch("check_correlation", params)
+        self.assertFalse(any("/correlations/" in call[1] for call in self.client.calls))
+
     def test_terminal_platform_check_values_are_reused_after_local_prefilter(self):
         self.client.correlation_checks = [
             {"name": "PROD_CORRELATION", "result": "PASS", "value": 0.35},
@@ -1645,6 +1687,24 @@ class TestIndependentRuntime(unittest.TestCase):
         self.assertEqual(
             sum(call[1] == "/alphas/B1/recordsets/pnl" for call in self.client.calls), 2
         )
+
+    def test_prepared_pnl_reused_only_within_current_batch(self):
+        from alpha_research.qualification.correlation import prepare_pnl_series
+        self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])
+        params = {"self_corr_max": 0.7, "batch_id": "batch_1"}
+        with patch("alpha_research.integrations.brain.runtime.audit.prepare_pnl_series",
+                   wraps=prepare_pnl_series) as prepare:
+            for alpha_id in ("A1", "A2"):
+                self.runtime.dispatch("check_local_self_correlation",
+                                      {**params, "alpha_id": alpha_id})
+            self.runtime.dispatch("check_correlation",
+                                  {**params, "alpha_id": "A2", "contender_ids": ["A1", "B1"]})
+            self.assertEqual(prepare.call_count, 3)
+            self.client.pnl["B1"] = deepcopy(self.client.pnl["A2"])
+            result = self.runtime.dispatch("check_local_self_correlation",
+                                           {**params, "batch_id": "batch_2", "alpha_id": "A2"})
+            self.assertEqual(result["status"], "fail")
+            self.assertEqual(prepare.call_count, 5)
 
     def test_local_self_cache_retries_incomplete_pnl_within_batch(self):
         self.client.pnl["A2"] = deepcopy(self.client.pnl["A1"])

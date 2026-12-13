@@ -15,6 +15,7 @@ from alpha_research.qualification.gates import (
     evaluate_candidate,
     local_self_correlation_state,
     parse_correlations,
+    prefilter_ra_details,
 )
 from alpha_research.qualification.ppa import ppa_gate_kwargs
 import json
@@ -190,10 +191,14 @@ class RegularBatchQualification:
                 }
             prefilters[alpha_id] = prefilter
             evidence["local_self_correlation"] = prefilter
-            latest = (
-                prefilter.get("ra_details") if isinstance(prefilter, dict) else None
-            )
-            if isinstance(latest, dict) and latest.get("id") == alpha_id:
+            try:
+                latest = prefilter_ra_details(alpha_id, evidence["details"], prefilter)
+            except Exception:
+                self.case_evidence.register_alpha_state(
+                    alpha_id, {"state": "RA_UNAVAILABLE", "ra_fail_count": None,
+                               "ra_readable": False, "self_corr_max": self_limit})
+                raise
+            if isinstance(prefilter, dict) and "ra_details" in prefilter:
                 evidence["previous_details"] = evidence["details"]
                 evidence["details"] = latest
                 latest_is = latest.get("is")

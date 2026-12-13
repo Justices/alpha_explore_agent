@@ -169,6 +169,23 @@ def ra_correlation_check_state(detail):
     return "pending" if "PENDING" in states else "pass"
 
 
+def prefilter_ra_details(alpha_id, previous, prefilter):
+    """Resolve a fresh prefilter RA snapshot, rejecting inconsistent identity/state.
+
+    Legacy ports may omit both fields. A port that declares fresh RA state
+    must not contradict the supplied snapshot or use an unrelated Alpha.
+    """
+    if not isinstance(prefilter, dict):
+        return previous
+    latest = prefilter.get("ra_details", previous)
+    if not isinstance(latest, dict) or latest.get("id") != alpha_id:
+        raise GateOrderError("local self prefilter RA identity mismatch")
+    if ("ra_state" in prefilter
+            and prefilter["ra_state"] != ra_correlation_check_state(latest)):
+        raise GateOrderError("local self prefilter RA snapshot is inconsistent")
+    return latest
+
+
 def _two_year(is_data, rows):
     values = []
     if "sharpe_2y" in is_data:

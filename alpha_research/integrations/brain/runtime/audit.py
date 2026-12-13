@@ -1,5 +1,7 @@
 """AlphaAuditReader owns its injected platform capabilities."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
 import hashlib
 import json
@@ -7,8 +9,8 @@ import math
 from pathlib import Path
 import time
 from alpha_research.qualification.correlation import (
-    pairwise_pnl_correlation,
-    parse_pnl_recordset,
+    correlate_prepared_pnl,
+    prepare_pnl_series,
 )
 from alpha_research.qualification.gates import (
     local_self_correlation_state,
@@ -63,10 +65,23 @@ class AlphaAuditReader:
             payload = self.transport.json(
                 self.transport.request("GET", f"/alphas/{alpha_id}/recordsets/pnl")
             )
-            if cache is None or not parse_pnl_recordset(payload):
+            if cache is None:
+                return payload
+            prepared = prepare_pnl_series(payload)
+            if prepared is None:
                 return payload
             pnls[alpha_id] = payload
+            cache.setdefault("prepared_pnls", {})[alpha_id] = prepared
         return pnls[alpha_id]
+
+    @staticmethod
+    def _compare_pnl(alpha_id, target, other, other_pnl, cache, *, window_years=None):
+        # The raw and prepared views have exactly the same batch/audit lifetime.
+        # Never cache missing/incomplete data or the final correlation verdict.
+        prepared = (cache or {}).get("prepared_pnls", {})
+        left = prepared.get(alpha_id) or prepare_pnl_series(target)
+        right = prepared.get(other) or prepare_pnl_series(other_pnl)
+        return correlate_prepared_pnl(left, right, window_years=window_years)
 
     def local_self(self, alpha_id, limit, *, cache=None):
         """Compare the Alpha against the complete same-region non-PPAC OS pool."""
@@ -108,8 +123,9 @@ class AlphaAuditReader:
                 raise PlatformError("Alpha region is unavailable")
             ra_state = ra_correlation_check_state(details)
             result["ra_state"] = ra_state
-            if ra_state != "pass":
-                result["ra_details"] = details
+            # Expose the actual fresh RA/metric snapshot even on PASS.
+            # The Case owner must not evaluate an earlier, different snapshot.
+            result["ra_details"] = details
             if ra_state != "pass":
                 result["reason"] = "ra_checks_" + ra_state
                 return result
@@ -156,7 +172,8 @@ class AlphaAuditReader:
         for other in comparators:
             try:
                 other_pnl = self._get_pnl(other, cache)
-                evidence = pairwise_pnl_correlation(target, other_pnl, window_years=4)
+                evidence = self._compare_pnl(alpha_id, target, other, other_pnl, cache,
+                                             window_years=4)
                 if evidence is None:
                     raise PlatformError("local self PnL comparison is unavailable")
                 evidence["alpha_id"] = other
@@ -204,6 +221,42 @@ class AlphaAuditReader:
                 time.sleep(delay)
         raise PlatformError("platform correlation is still pending")
 
+    def _individual_correlations(self, alpha_id, platform_checks):
+        """Collect PC and SC after the caller's fresh RA/local-self gates.
+
+        The two read-only endpoints are independent. Their Retry-After waits
+        can overlap; the existing account HTTP session still serializes actual
+        requests. Workers never own Case state, caches, audit files or POSTs.
+        """
+        endpoints = (("production", "prod", "PROD_CORRELATION"),
+                     ("self", "self", "SELF_CORRELATION"))
+        checks, missing = {}, []
+
+        def read(endpoint):
+            try:
+                return {"correlation_data": self._correlation_data(alpha_id, endpoint)}
+            except PlatformError as exc:
+                return {"correlation_data": None, "error": type(exc).__name__}
+
+        for name, endpoint, check_name in endpoints:
+            check = terminal_correlation_check(platform_checks, check_name)
+            if check is not None:
+                checks[name] = {"platform_check": check}
+            else:
+                missing.append((name, endpoint))
+        if len(missing) == 2:
+            # Join both workers before returning even on an unexpected error.
+            # Each context is independent; no concurrent writer is introduced.
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="brain-corr-read") as pool:
+                futures = {name: pool.submit(copy_context().run, read, endpoint)
+                           for name, endpoint in missing}
+                for name, _ in missing:
+                    checks[name] = futures[name].result()
+        elif missing:
+            name, endpoint = missing[0]
+            checks[name] = read(endpoint)
+        return {name: checks[name] for name, _, _ in endpoints}
+
     def correlations(self, alpha_id, contender_ids=None, *, cache=None):
         if contender_ids is None:
             contender_ids = []
@@ -219,20 +272,7 @@ class AlphaAuditReader:
         details = self._recent_alpha_details.get(alpha_id) or {}
         is_data = details.get("is") if isinstance(details, dict) else None
         platform_checks = is_data.get("checks") if isinstance(is_data, dict) else None
-        checks = {}
-        for name, endpoint, check_name in (
-            ("production", "prod", "PROD_CORRELATION"),
-            ("self", "self", "SELF_CORRELATION"),
-        ):
-            check = terminal_correlation_check(platform_checks, check_name)
-            if check is not None:
-                checks[name] = {"platform_check": check}
-                continue
-            try:
-                data = self._correlation_data(alpha_id, endpoint)
-                checks[name] = {"correlation_data": data}
-            except PlatformError as exc:
-                checks[name] = {"correlation_data": None, "error": type(exc).__name__}
+        checks = self._individual_correlations(alpha_id, platform_checks)
         pairs, unavailable = {}, []
         if others:
             try:
@@ -245,7 +285,7 @@ class AlphaAuditReader:
                     continue
                 try:
                     other_pnl = self._get_pnl(other, cache)
-                    evidence = pairwise_pnl_correlation(target, other_pnl)
+                    evidence = self._compare_pnl(alpha_id, target, other, other_pnl, cache)
                     if evidence is None:
                         raise PlatformError("case PnL correlation is unavailable")
                     evidence["alpha_pnl"] = self._save_pnl_evidence(alpha_id, target)
@@ -420,9 +460,13 @@ class AlphaAuditReader:
                     if same_batch:
                         self._local_self_results[alpha_id] = local_self
                     latest_details = local_self.get("ra_details")
-                    if isinstance(latest_details, dict) and latest_details != details:
+                    if isinstance(latest_details, dict):
+                        # Only qualification-relevant facts determine whether
+                        # the earlier receipt-bound audit snapshot changed.
+                        if any(latest_details.get(key) != details.get(key)
+                               for key in ("id", "type", "settings", "regular", "is")):
+                            pending.append("ra_changed_during_prefilter")
                         details = latest_details
-                        pending.append("ra_changed_during_prefilter")
                     if local_self.get("ra_state") == "fail":
                         failures.append("ra_failed_count")
                     local_state = local_self_correlation_state(
@@ -532,8 +576,12 @@ class AlphaAuditReader:
             self.transport.request("GET", f"/alphas/{alpha_id}")
         )
         if not isinstance(details, dict) or details.get("id") != alpha_id:
+            self._local_self_results.pop(alpha_id, None)
+            self._recent_alpha_details.pop(alpha_id, None)
             raise PlatformError("Alpha details are unavailable for correlation")
         if ra_correlation_check_state(details) != "pass":
+            self._local_self_results.pop(alpha_id, None)
+            self._recent_alpha_details.pop(alpha_id, None)
             raise PlatformError(
                 "PC/SC correlation is forbidden until RA checks all PASS"
             )

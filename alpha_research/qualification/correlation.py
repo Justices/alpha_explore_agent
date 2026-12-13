@@ -1,6 +1,8 @@
 """Calculate case correlations from complete, aligned cumulative PnL evidence."""
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 import math
+from types import MappingProxyType
 
 
 def parse_pnl_recordset(payload):
@@ -37,24 +39,41 @@ def parse_pnl_recordset(payload):
     return result
 
 
+@dataclass(frozen=True)
+class PreparedPnl:
+    """Immutable transformation of a complete, already-read recordset."""
+    latest: date
+    changes: MappingProxyType
+
+
+def prepare_pnl_series(payload):
+    series = parse_pnl_recordset(payload)
+    if not series:
+        return None
+    days = sorted(series)
+    changes = {days[i]: (days[i - 1], series[days[i]] - series[days[i - 1]])
+               for i in range(1, len(days))}
+    return PreparedPnl(days[-1], MappingProxyType(changes))
+
+
 def pairwise_pnl_correlation(left_payload, right_payload, *, window_years=None):
     """Correlate daily changes over matching date intervals, with provenance."""
-    left, right = parse_pnl_recordset(left_payload), parse_pnl_recordset(right_payload)
-    if not left or not right:
+    return correlate_prepared_pnl(prepare_pnl_series(left_payload),
+                                  prepare_pnl_series(right_payload),
+                                  window_years=window_years)
+
+
+def correlate_prepared_pnl(left, right, *, window_years=None):
+    """Pure calculation; callers retain the exact raw evidence separately."""
+    if not isinstance(left, PreparedPnl) or not isinstance(right, PreparedPnl):
         return None
-
-    def changes(series):
-        days = sorted(series)
-        return {days[i]: (days[i - 1], series[days[i]] - series[days[i - 1]])
-                for i in range(1, len(days))}
-
-    left_changes, right_changes = changes(left), changes(right)
+    left_changes, right_changes = left.changes, right.changes
     common = sorted(day for day in left_changes.keys() & right_changes.keys()
                     if left_changes[day][0] == right_changes[day][0])
     if window_years is not None:
         if type(window_years) is not int or window_years <= 0:
             return None
-        latest = max(left)
+        latest = left.latest
         try:
             cutoff = latest.replace(year=latest.year - window_years)
         except ValueError:

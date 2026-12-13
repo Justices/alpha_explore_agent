@@ -2158,6 +2158,78 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(state["contenders"]["A2"]["status"], "PAIRWISE_CONFLICT")
         self.assertEqual(second["candidate_status"], "PENDING_FULL_GATE")
 
+    def test_out_of_order_readback_commits_match_serial_case_pairwise_results(self):
+        """Real saved READ_BACK receipts and gate owner; synthetic ready events."""
+        from unittest.mock import Mock
+        from alpha_research.workflows.regular.batch_repository import BatchRepository
+        from alpha_research.workflows.regular.field_pipeline.recovery import FieldGroupRecovery
+        from alpha_research.state.store import read_json
+
+        def build(label):
+            root = Path(self.tmp.name) / label / "runs"
+            root.mkdir(parents=True)
+            gateway = FakeGateway(root)
+            gateway.single_ids = ["A1", "A2"]
+            gateway.full_details = True
+            gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.45]]}
+            model = ScriptedModel(deepcopy(self.model.decisions))
+            agent = build_regular_batch_runner(gateway, model, deepcopy(self.config), root)
+            return agent, gateway, model
+
+        def execute(agent, model, field):
+            model.decisions["construct_batch"]["variants"] = [
+                {"expression": f"rank({field})", "reason": "independent level control"}]
+            return agent.execute(BatchSpec("ordered pairwise fixture", dataset_id="risk60"))
+
+        serial, serial_gateway, serial_model = build("serial")
+        execute(serial, serial_model, "signal_a")
+        expected = execute(serial, serial_model, "signal_b")
+        expected_case = read_json(Path(expected["case_path"]))
+
+        queued, gateway, model = build("queued")
+        children = []
+        with patch.object(queued.recovery.completion, "complete",
+                          side_effect=ResearchError("fixture holds back qualification")):
+            for field in ("signal_a", "signal_b"):
+                with self.assertRaisesRegex(ResearchError, "fixture holds back qualification"):
+                    execute(queued, model, field)
+                child = queued.active_batch_path
+                self.assertEqual(read_json(child / "simulation_intent.json")["status"], "READ_BACK")
+                self.assertFalse((child / "results.json").exists())
+                children.append(child)
+        original = [(child / "simulation_intent.json").read_bytes() for child in children]
+        contexts = [BatchRepository(child).load_context() for child in children]
+        repository = Mock()
+        repository.child.side_effect = lambda group: children[group - 1]
+        repository.child_context.side_effect = lambda entry: contexts[entry["group"] - 1]
+        dispatcher = Mock(deferred=True, execution_context=None)
+        dispatcher.stopped.return_value = False
+        dispatcher.budget_skipped.return_value = set()
+        dispatcher.ready_readbacks.return_value = {children[1]}
+        recovery = FieldGroupRecovery(repository=repository, dispatcher=dispatcher,
+                                      recovery=queued.recovery, case_evidence=queued.case_evidence,
+                                      batches=queued.batches)
+        entries = [{"group": 1}, {"group": 2}]
+        with patch.object(queued.recovery, "recover", wraps=queued.recovery.recover) as recover:
+            recovery.qualify_ready_prefix(entries)
+            recover.assert_not_called()
+            dispatcher.ready_readbacks.return_value = set(children)
+            recovery.qualify_ready_prefix(entries)
+            recovery.qualify_ready_prefix(entries)
+            self.assertEqual([call.args[0] for call in recover.call_args_list], children)
+        actual = read_json(children[1] / "results.json")
+        actual_case = read_json(Path(actual["case_path"]))
+        self.assertEqual({key: item["status"] for key, item in actual_case["contenders"].items()},
+                         {key: item["status"] for key, item in expected_case["contenders"].items()})
+        self.assertEqual(actual["gate"]["A2"]["status"], expected["gate"]["A2"]["status"])
+        self.assertEqual(actual["candidate_status"], expected["candidate_status"])
+        self.assertEqual(actual["gate"]["A2"].get("preferred_status"),
+                         expected["gate"]["A2"].get("preferred_status"))
+        self.assertEqual(actual["gate"]["A2"]["status"], "PAIRWISE_CONFLICT")
+        self.assertEqual([sum(name == "simulate_batch" for name, _ in port.calls)
+                          for port in (serial_gateway, gateway)], [2, 2])
+        self.assertEqual([(child / "simulation_intent.json").read_bytes() for child in children], original)
+
     def test_retained_contender_ra_is_rechecked_before_new_pairwise_comparison(self):
         self.gateway.single_ids = ["A1", "A2"]
         self.gateway.full_details = True
@@ -2302,6 +2374,43 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 for item in evidence["pending"]
             )
         )
+
+    def test_retained_second_prefilter_ra_pending_blocks_pc_sc_and_new_candidate(self):
+        self.gateway.single_ids = ["A1", "A2"]
+        self.gateway.full_details = True
+        self.gateway.correlation_by_alpha = {"A1": [["OTHER", 0.3]], "A2": [["A1", 0.2]]}
+        self.model.decisions["construct_batch"]["variants"] = [
+            {"expression": "rank(signal_a)", "reason": "baseline"}]
+        agent = build_regular_batch_runner(self.gateway, self.model, self.config, Path(self.tmp.name))
+        first = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
+        self.assertEqual(first["gate"]["A1"]["status"], "CANDIDATE")
+        self.model.decisions["construct_batch"]["variants"] = [
+            {"expression": "rank(signal_b)", "reason": "independent control"}]
+        original = self.gateway.call
+        reads = 0
+        def call(command, **params):
+            nonlocal reads
+            result = original(command, **params)
+            if command == "check_local_self_correlation" and params["alpha_id"] == "A1":
+                reads += 1
+                if reads == 2:
+                    latest = self.gateway._details("A1")
+                    latest["is"]["checks"][0]["result"] = "PENDING"
+                    return {**result, "ra_state": "pending", "ra_details": latest}
+            return result
+        before = len(self.gateway.calls)
+        with patch.object(self.gateway, "call", side_effect=call):
+            second = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60"))
+        self.assertEqual(reads, 2)
+        self.assertFalse(any(name == "check_correlation" and params["alpha_id"] == "A1"
+                             for name, params in self.gateway.calls[before:]))
+        case = json.loads(Path(second["case_path"]).read_text(encoding="utf-8"))
+        self.assertTrue(case["contenders"]["A1"]["retained_unverified"])
+        self.assertNotEqual(case["contenders"]["A1"]["status"], "CANDIDATE")
+        self.assertNotEqual(second["gate"]["A2"]["status"], "CANDIDATE")
+        self.assertIn("retained_contender_unverified:A1", second["gate"]["A2"]["pending"])
+        states = json.loads((Path(self.tmp.name) / "alpha_states.json").read_text(encoding="utf-8"))
+        self.assertEqual(states["A1"]["state"], "RA_UNAVAILABLE")
 
     def test_retained_candidate_stays_candidate_only_after_complete_reaudit(self):
         self.gateway.single_ids = ["A1", "A2"]
