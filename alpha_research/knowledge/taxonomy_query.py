@@ -1,0 +1,27 @@
+"""Optional taxonomy query: only current exact evidence can enrich a view."""
+from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, KnowledgeKey
+from alpha_research.knowledge.taxonomy import Taxonomy
+
+
+class TaxonomyQuery:
+    def __init__(self, knowledge: KnowledgeReader):
+        self.knowledge = knowledge
+
+    def read(self, partition, kind):
+        result = {"taxonomy_status": "NOT_FOUND", "research_classification": None}
+        try:
+            key = KnowledgeKey.from_evidence(partition["evidence"], kind, "default")
+            saved = self.knowledge.latest(key)
+            result["taxonomy_status"] = saved["status"]
+            if saved["status"] == "AVAILABLE":
+                result["taxonomy_sha256"] = saved["sha256"]
+                record = saved["record"]
+                if record["evidence"]["sha256"] == partition["snapshot_sha256"]:
+                    taxonomy = Taxonomy(**record["body"]["specification"])
+                    result["research_classification"] = taxonomy.classify(partition["rows"])
+                    result["taxonomy_status"] = "PROPOSED"
+                else:
+                    result["taxonomy_status"] = "STALE"
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            result["taxonomy_status"] = "UNAVAILABLE"
+        return result

@@ -41,7 +41,8 @@ class WorkbenchArchitectureTests(unittest.TestCase):
     def test_intelligence_domain_ports_do_not_import_concrete_runtime_or_workbench(self):
         for name in ("data_intelligence.py", "research_intelligence.py",
                      "knowledge/taxonomy.py", "knowledge/taxonomy_publication.py",
-                     "knowledge/intelligence_contracts.py"):
+                     "knowledge/intelligence_contracts.py", "knowledge/taxonomy_query.py",
+                     "knowledge/classification_graph.py"):
             source = (self.project / "alpha_research" / name).read_text(encoding="utf-8")
             self.assertNotIn("from workbench", source)
             self.assertNotIn("from alpha_research.integrations", source)

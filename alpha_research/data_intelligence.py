@@ -2,7 +2,8 @@
 from collections import Counter, defaultdict
 from typing import Protocol
 from alpha_research.knowledge.taxonomy import Taxonomy
-from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, KnowledgeReader, RetainedCategoryDirectory
+from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, RetainedCategoryDirectory
+from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 
 
 class DatasetDirectory(Protocol):
@@ -24,7 +25,7 @@ class DataIntelligence:
                  categories: RetainedCategoryDirectory | None = None):
         self.datasets = datasets
         self.fields = fields
-        self.knowledge = knowledge
+        self.taxonomies = TaxonomyQuery(knowledge) if knowledge is not None else None
         self.category_source = categories
 
     def categories(self, *, region, delay, universe, category=None, refresh=False, taxonomy=None):
@@ -49,11 +50,15 @@ class DataIntelligence:
                           "evidence_kind": "PLATFORM",
                           "taxonomy_status": "PROPOSED" if taxonomy is not None else "NOT_FOUND",
                           "research_classification": taxonomy.classify(datasets) if taxonomy is not None else None})
-        if category is not None and items and taxonomy is None and self.knowledge is not None and self.category_source is not None:
+        if category is not None and items and taxonomy is None and self.taxonomies is not None and self.category_source is not None:
             try:
                 partition = self.category_source.category_partition(region=region, delay=delay, universe=universe,
                                                                     category_id=category)
-                items[0].update(self._classification(partition, "category_taxonomy"))
+                if (partition["observed_at"] != result["observed_at"]
+                        or {row["id"] for row in partition["rows"]} != {row["id"] for row in items[0]["datasets"]}):
+                    items[0]["taxonomy_status"] = "STALE"
+                else:
+                    items[0].update(self.taxonomies.read(partition, "category_taxonomy"))
             except (OSError, ValueError, TypeError, KeyError, RuntimeError):
                 items[0]["taxonomy_status"] = "UNAVAILABLE"
         if category is not None and category not in labels and result["complete"]:
@@ -84,26 +89,6 @@ class DataIntelligence:
         if taxonomy is not None:
             result["research_classification"] = taxonomy.classify(rows)
             result["taxonomy_status"] = "PROPOSED"
-        elif self.knowledge is not None:
-            result.update(self._classification(evidence, "dataset_taxonomy"))
-        return result
-
-
-    def _classification(self, partition, kind):
-        result = {"taxonomy_status": "NOT_FOUND", "research_classification": None}
-        try:
-            key = KnowledgeKey.from_evidence(partition["evidence"], kind, "default")
-            saved = self.knowledge.latest(key)
-            result["taxonomy_status"] = saved["status"]
-            if saved["status"] == "AVAILABLE":
-                result["taxonomy_sha256"] = saved["sha256"]
-                record = saved["record"]
-                if record["evidence"]["sha256"] == partition["snapshot_sha256"]:
-                    taxonomy = Taxonomy(**record["body"]["specification"])
-                    result["research_classification"] = taxonomy.classify(partition["rows"])
-                    result["taxonomy_status"] = "PROPOSED"
-                else:
-                    result["taxonomy_status"] = "STALE"
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            result["taxonomy_status"] = "UNAVAILABLE"
+        elif self.taxonomies is not None:
+            result.update(self.taxonomies.read(evidence, "dataset_taxonomy"))
         return result

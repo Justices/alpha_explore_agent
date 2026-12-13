@@ -943,6 +943,16 @@ function profileScope(row){
  const values=keys.filter(k=>scope[k]!==undefined&&scope[k]!==null).map(k=>esc(k)+"="+esc(String(scope[k])));
  return values.length?'<details><summary>查看探针设置</summary><div>'+values.join(" · ")+'</div></details>':"未知";
 }
+function classificationView(row){
+ const c=row.research_classification;
+ let body='<div class="toolbar">研究分类状态：'+profileText(row.taxonomy_status)+' · 知识版本 '+profileText(row.taxonomy_sha256?.slice(0,12))+'。推断规则不是平台事实。</div>';
+ if(!c)return body;
+ body+='<div class="toolbar">已分类唯一成员 '+profileText(c.classified_count)+' / '+profileText(c.scanned_count)+' · 未分类 '+profileText(c.unclassified_ids.length)+' · 冲突 '+profileText(c.conflicts.length)+'</div>';
+ body+=table(["分类轴","研究标签","唯一成员数","成员预览"],c.groups.map(g=>[profileText(g.axis),profileText(g.label),profileText(g.count),'<details><summary>查看前 50 个</summary>'+g.member_ids.slice(0,50).map(profileText).join("<br>")+'</details>']));
+ if(c.unclassified_ids.length)body+='<details style="padding:12px 16px"><summary>未分类成员（前 50 个）</summary>'+c.unclassified_ids.slice(0,50).map(profileText).join("<br>")+'</details>';
+ if(c.conflicts.length)body+='<details style="padding:12px 16px"><summary>排他轴冲突（前 50 个）</summary>'+c.conflicts.slice(0,50).map(r=>profileText(r.id)+" · "+profileText(r.axis)+" · "+profileText(r.labels.join(", "))).join("<br>")+'</details>';
+ return body;
+}
 function profilePage(){
  const state=profileState,kind=profileViews[view],d=state.kind===kind?state.data:null;
  if(!localAgent)return panel("数据认知",blank("请通过本地工作台服务打开","独立 HTML 不读取平台目录。"));
@@ -977,7 +987,7 @@ function profilePage(){
    if(!d.items.length)body+=blank("没有匹配的类别","请调整筛选条件。");
    else for(const row of d.items){
      const width=Math.max(0,Math.min(100,100*row.dataset_count/maximum));
-     body+='<div style="padding:12px 16px;border-top:1px solid var(--line)"><details><summary>'+profileText(row.name)+' · '+profileText(row.dataset_count)+' 个 Dataset · 目录字段数合计 '+profileText(row.reported_field_count_sum)+'</summary><div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div><div class="toolbar">经济研究分类：尚无已发布规则 · 已知字段数量的 Dataset '+profileText(row.field_count_reported_datasets)+' / '+profileText(row.dataset_count)+'</div>'+table(["Dataset","名称","平台报告字段数","下钻"],row.datasets.map(item=>[profileText(item.id),profileText(item.name),profileText(item.field_count),'<button data-act="profile-open-dataset" data-dataset="'+esc(item.id)+'" data-category="'+esc(row.id)+'">数据集画像</button>']))+'</details></div>';
+     body+='<div style="padding:12px 16px;border-top:1px solid var(--line)"><details><summary>'+profileText(row.name)+' · '+profileText(row.dataset_count)+' 个 Dataset · 目录字段数合计 '+profileText(row.reported_field_count_sum)+'</summary><div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div><div class="toolbar">已知字段数量的 Dataset '+profileText(row.field_count_reported_datasets)+' / '+profileText(row.dataset_count)+'</div>'+(state.category?classificationView(row):'<div class="toolbar">选择该 Category 后读取已发布研究分类。</div>')+table(["Dataset","名称","平台报告字段数","下钻"],row.datasets.map(item=>[profileText(item.id),profileText(item.name),profileText(item.field_count),'<button data-act="profile-open-dataset" data-dataset="'+esc(item.id)+'" data-category="'+esc(row.id)+'">数据集画像</button>']))+'</details></div>';
    }
    return panel("类别画像",body);
  }
@@ -988,14 +998,7 @@ function profilePage(){
      const width=Math.max(0,Math.min(100,100*group.count/maximum));
      body+='<div style="padding:8px 16px"><strong>'+profileText(group.type)+'</strong> · '+profileText(group.count)+'<div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div></div>';
    }
-   const classification=structure.research_classification;
-   body+='<div class="toolbar">研究分类状态：'+profileText(structure.taxonomy_status)+' · 知识版本 '+profileText(structure.taxonomy_sha256?.slice(0,12))+'。推断规则不是平台事实。</div>';
-   if(classification){
-     body+='<div class="toolbar">已分类唯一字段 '+profileText(classification.classified_count)+' / '+profileText(classification.scanned_count)+' · 未分类 '+profileText(classification.unclassified_ids.length)+' · 冲突 '+profileText(classification.conflicts.length)+'</div>';
-     body+=table(["分类轴","研究标签","唯一成员数","成员"],classification.groups.map(g=>[profileText(g.axis),profileText(g.label),profileText(g.count),'<details><summary>查看字段</summary>'+g.member_ids.map(profileText).join("<br>")+'</details>']));
-     if(classification.unclassified_ids.length)body+='<details style="padding:12px 16px"><summary>未分类字段</summary>'+classification.unclassified_ids.map(profileText).join("<br>")+'</details>';
-     if(classification.conflicts.length)body+='<details style="padding:12px 16px"><summary>排他轴冲突</summary>'+classification.conflicts.map(r=>profileText(r.id)+" · "+profileText(r.axis)+" · "+profileText(r.labels.join(", "))).join("<br>")+'</details>';
-   }
+   body+=classificationView(structure);
    body+='<div class="profile-query"><button data-act="profile-open-fields">查看该 Dataset 字段画像</button></div>';
  }
  if(!d.items.length)body+=blank("当前页无匹配字段或记录",d.next_cursor?"其他 Dataset 分区尚未遍历，可继续下一页。":"请调整筛选条件。");

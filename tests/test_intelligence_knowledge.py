@@ -7,7 +7,8 @@ import unittest
 from alpha_research.data_intelligence import DataIntelligence
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
-from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication
+from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
+from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.research_intelligence import ResearchIntelligence
 
 
@@ -104,6 +105,32 @@ class KnowledgeContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.research.publish_direction(**self.scope, dataset_id="d1", direction_id="other",
                                             direction=direction, producer="fixture")
+
+    def test_category_taxonomy_and_graph(self):
+        def category_partition(*, region, delay, universe, category_id, refresh=False, retain=False):
+            return {"rows": [{"id": "analyst1", "name": "revision"},
+                             {"id": "analyst2", "name": "other"}],
+                    "snapshot_sha256": self.digest, "observed_at": "2026-01-01T00:00:00+00:00",
+                    "evidence": {"kind": "dataset_catalog", "account_namespace": self.account,
+                                 "origin": "https://example.invalid", "scope": self.scope,
+                                 "category_id": category_id, "sha256": self.digest,
+                                 "retained": retain, "observed_at": "2026-01-01T00:00:00+00:00"}}
+        categories = SimpleNamespace(category_partition=category_partition)
+        rules = self.rules()
+        rules[0]["attribute"] = "name"
+        receipt = CategoryTaxonomyPublication(categories, self.repo).publish(
+            **self.scope, category_id="analyst", rules=rules, producer="fixture")
+        self.assertEqual(receipt["status"], "PUBLISHED")
+        self.assertEqual(receipt["classification"]["classified_count"], 1)
+        graph = ClassificationGraph(self.fields, categories, self.repo)
+        page = graph.query(**self.scope, category_id="analyst", limit=1)
+        self.assertEqual({edge["evidence_kind"] for edge in page["edges"]}, {"PLATFORM", "SEMANTIC_INFERRED"})
+        self.assertEqual(page["next_offset"], 1)
+        final = graph.query(**self.scope, category_id="analyst", limit=1, offset=1, version=page["version"])
+        self.assertEqual(len(final["edges"]), 1)
+        self.assertIsNone(final["next_offset"])
+        with self.assertRaises(ValueError):
+            graph.query(**self.scope, category_id="analyst", limit=1, offset=1, version="wrong")
 
     def test_optional_knowledge_error_does_not_block_profile(self):
         def unavailable(key):

@@ -4,6 +4,7 @@ No task admission or Research Agent orchestration is invoked by these
 manual publication and query use cases.
 """
 from alpha_research.data_intelligence import DataIntelligence
+from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
@@ -19,6 +20,7 @@ class WorkbenchIntelligence:
         self.category_taxonomy = CategoryTaxonomyPublication(catalog, self.repository)
         self.taxonomy = TaxonomyPublication(catalog, self.repository)
         self.research = ResearchIntelligence(catalog, self.repository)
+        self.graph = ClassificationGraph(catalog, catalog, self.repository)
 
     def publish(self, path, request):
         common = {"region", "delay", "universe", "dataset_id", "producer", "expected"}
