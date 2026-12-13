@@ -317,12 +317,15 @@ class SimulationSubmissionService:
             raise PlatformError(
                 "all eight simulation slots are occupied; reconcile or wait for a slot"
             )
+        # All admission and capacity checks above passed under the gate.
+        admission_ready_at = datetime.now(timezone.utc).isoformat()
         attempt_id = uuid4().hex
         atomic_write_json(
             paths["post_started"],
             {
                 "submission_attempt_id": attempt_id,
                 "post_started_at": datetime.now(timezone.utc).isoformat(),
+                "admission_ready_at": admission_ready_at,
                 "request_sha256": progress["request_sha256"],
                 "receipt_sha256": progress["receipt_sha256"],
                 "account_namespace": account,
