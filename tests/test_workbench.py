@@ -1071,6 +1071,7 @@ class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
                     client_factory.assert_called_once_with(credentials={
                         "username": "offline@example.invalid", "password": "offline-secret"})
                     self.assertEqual(closed, [True])
+                    self.assertFalse((Path(root) / "state" / "platform" / ".catalog-snapshot-key").exists())
                 finally:
                     server.shutdown()
                     server.RequestHandlerClass.workspace_resources.close()
