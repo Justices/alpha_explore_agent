@@ -1,0 +1,54 @@
+import hashlib
+import hmac
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+from alpha_research.application.queries.data_profiles import DataProfiles
+from alpha_research.knowledge.field_profiles import FieldProfileRepository, catalog_profile
+from alpha_research.state.store import atomic_write_json
+
+
+class DataProfilesQueryTests(unittest.TestCase):
+    def test_account_scoped_catalog_and_profile_read_only(self):
+        with TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            knowledge, state = root / "knowledge", root / "state"
+            knowledge.mkdir()
+            (state / "platform").mkdir(parents=True)
+            key, profile_key = b"a" * 32, b"b" * 32
+            (knowledge / ".catalog-snapshot-key").write_bytes(key)
+            (state / "platform/.catalog-snapshot-key").write_bytes(profile_key)
+            account = hmac.new(key, b"reader", hashlib.sha256).hexdigest()
+            profile_account = hmac.new(profile_key, b"reader", hashlib.sha256).hexdigest()
+            now = datetime.now(timezone.utc)
+            scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}
+            runtime = SimpleNamespace(snapshot_root=knowledge, state_root=state,
+                client=SimpleNamespace(catalog_account="reader", base_url="https://api.worldquantbrain.com"))
+            field = {"id": "x", "type": "MATRIX", "coverage": 0.8}
+            fields = knowledge / "data_fields/USA/1/TOP3000/analyst10.json"
+            meta = {**scope, "instrument_type": "EQUITY", "account_namespace": account,
+                    "complete": True, "count": 1, "fetched_at": now.isoformat()}
+            atomic_write_json(fields, {"metadata": {**meta, "dataset": "analyst10",
+                "source": runtime.client.base_url + "/data-fields"}, "fields": [field]})
+            repo = FieldProfileRepository(knowledge, account_namespace=profile_account,
+                        dataset_id="analyst10", scope=scope)
+            profile = catalog_profile(field)
+            profile["diagnostics"]["value_bounds"] = {"status": "PARTIAL", "units": "ratio"}
+            _, digest, _ = repo.get_or_create(field, profile=profile)
+            query = DataProfiles(runtime, profile_root=knowledge)
+            self.assertEqual(query.query(kind="scopes")["total"], 1)
+            row = query.query(kind="fields")["items"][0]
+            self.assertEqual(row["profile_sha256"], digest)
+            self.assertEqual(row["diagnostics"]["value_bounds"]["status"], "PARTIAL")
+            self.assertEqual(row["diagnostics"]["distribution_shape"]["status"], "UNKNOWN")
+            self.assertEqual(query.query(kind="fields", q="absent")["items"], [])
+            self.assertEqual(DataProfiles(runtime, profile_root=knowledge, now=now+timedelta(days=8))
+                             .query(kind="fields")["status"], "STALE")
+            with self.assertRaises(ValueError):
+                query.query(kind="fields", dataset_id="../outside")
+            # No namespace key is created or cross-account record exposed.
+            runtime.client.catalog_account = "different"
+            self.assertEqual(DataProfiles(runtime, profile_root=knowledge).query(kind="scopes")["items"], [])

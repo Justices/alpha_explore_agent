@@ -204,6 +204,12 @@ class QueryService:
             path.with_name(f"{campaign_id}_summary.json").read_text(encoding="utf-8")
         )
 
+    def data_profiles(self, **params):
+        if self.runtime is None:
+            raise ValueError("平台工作区尚未绑定账号")
+        from alpha_research.application.queries.data_profiles import DataProfiles
+        return DataProfiles(self.runtime).query(**params)
+
     def evaluation_history(self, **params):
         return evaluation_history(self.root, self.tasks, **params)
 

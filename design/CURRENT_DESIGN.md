@@ -561,6 +561,8 @@ M1/M5 显示字段数、六维命中/部分命中/miss/过期/不支持、实际
 
 **用户补充确认（2026-12-13）：辅助字段信息不是研究准入门禁。** 新逐字段 Regular/PPA 批次绑定 optional_enrichment_v1。字段 ID、Dataset 归属、可用字段类型及平台合法性仍是硬约束；已知违反原预筛阈值的字段仍排除，但缺失覆盖率、日期覆盖率、Alpha 数等统计不作阈值失败，缺失描述用 null excerpt 和明确不确定性表达。六维诊断、单位、更新频率、边界及分布等均为可选增强，不因 UNKNOWN/PARTIAL/UNSUPPORTED/BUDGET_SKIPPED 或缺少描述而拒绝可执行、可证伪的条件性实验；未知事实不得伪造。跨字段对齐无法建立时优先独立字段研究，保留完整家族和静态门禁，不以无意义基线或虚假信号填充。已封存旧任务保留原契约；已发未知探针 POST 的占用、恢复、预算及资格门禁不因诊断可选而放松。
 
+**工作台数据画像与独立字段预研（用户补充确认）。** 一级「数据画像」，二级「字段画像」「数据集画像」「研究范围」「字段预研」。Region/Delay/Universe 作为组合，不拆成没有独立证据的统计面板。查询仅使用当前账号已存在的目录/画像，分页搜索，明确目录值、未知及历史观测；不自动拉取平台，不占回测槽位，不调用模型。字段预研先复用明确选择的目录准备接口；后续实测预研应作为受管的诊断专用任务，显式选择固定范围、Dataset、字段集合、诊断预算和槽位，复用 DiagnosticService、共享 FieldProbeRepository、SimulationCoordinator、Intent 与预算恢复；仅执行缺失诊断，封存画像及原回执，不生成信号家族、不调用 Lead/Executor、不做 RA/相关性及 Candidate。不得另建回测客户端或把普通 Regular 的零产出当预研成功。已实现目录预研与查询页，不宣称独立实测任务已接通。
+
 **审核与反馈。** 区分硬性错误（未知字段算子、不合法语法、明确前视泄漏、与原始定义矛盾、关键比较不可执行）与待实验风险（预期收益、参数效果、非关键元数据缺失）；未知时点若是关键依赖仍阻断，不把探针当作无前视证明。先对可合法表达且经济逻辑自洽的实验做研究准入，后按原 RA=0 fail、local self、PC/SC 严格阈值判断 Candidate/Preferred；完整 family 对照要求保留，不允许失败后偷换成基线。对本次 5 个未决假设和 2 个校验失败家族建立失败样本回归；显式零产出原因区分 NO_JUSTIFIED_SIGNAL_HYPOTHESIS、GENERATION_REJECTED、DIAGNOSTIC_UNRESOLVED、BUDGET_EXHAUSTED 与系统异常，不把无产出伪装成研究耗尽或正常回测。
 
 **实施及验收（复用 M1/M4/M5/M6）。** 先实现共享 knowledge/data_fields 字段级 Cache-Aside、确定性画像/探针模板与严格证据读取、缓存键、single-flight 和预算/恢复；再接通 RegularBatchRunner 在 FieldPlanService 之前的诊断执行，封存画像版本；最后投影到各模型决策、修复 literal/风险分类、UI 展示及真实失败夹具。M6 离线覆盖目录缺失/零/NaN 区分、六维计数不充分、VECTOR 适配差异、scope/settings/adapter/证据变更、诊断预算为0/不足/未知POST/崩溃恢复、诊断不进入生产资格链、模型只看绑定画像且旧计划重放不变；对照实际 100 字段的首轮诊断与表达式延迟、模型输入和输出、探针与生产表达式消耗分别记录。真实探针语法、Long/Short count 解释及 raw distribution 可用性需另行受限平台验收，不能由该设计或合成测试证明。当前仅设计，未执行真实诊断/Alpha Simulation、未改写现有运行状态、未合并 main。

@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/evaluations", "/api/models", "/api/research-summary"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles"}
 
 
 def _log_route(path):
@@ -274,6 +274,37 @@ def handler_for(
                 )
                 return
             url = urlsplit(self.path)
+            if url.path == "/api/data-profiles":
+                try:
+                    credentials = None if credentials_from_config else self.browser_credentials()
+                    if (credentials_from_config and not workspace.configured_credentials_available()
+                            or not credentials_from_config and credentials is None):
+                        self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
+                        return
+                    with workspace.read_queries() as queries:
+                        account = workspace.account
+                        if account is None:
+                            self.respond_json(409, {"error": "平台工作区尚未绑定账号"})
+                            return
+                        if credentials is not None and credentials["username"] != account.client.catalog_account:
+                            self.respond_json(403, {"error": "画像账号与当前工作区不一致"})
+                            return
+                        query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                        allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size"}
+                        if set(query) - allowed or any(len(v) != 1 for v in query.values()):
+                            raise ValueError("画像查询参数无效")
+                        params = {k: v[0] for k, v in query.items()}
+                        for key in ("delay", "page", "page_size"):
+                            if key in params:
+                                params[key] = int(params[key])
+                        report = queries.data_profiles(**params)
+                    self.respond_json(200, report)
+                except ValueError:
+                    self.respond_json(400, {"error": "画像查询参数无效"})
+                except (OSError, RuntimeError, KeyError, TypeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    self.respond_json(503, {"error": "本地画像暂不可读取"})
+                return
             if url.path == "/api/evaluations":
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
