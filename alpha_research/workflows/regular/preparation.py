@@ -324,8 +324,12 @@ class BatchPreparationService:
                 namespace = capture_memory_namespace(batch_dir, self.gateway)
                 if namespace is not None:
                     captured_inputs["memory_account_namespace"] = namespace
-                    from alpha_research.knowledge.field_profiles import CONTRACT
-                    captured_inputs["field_diagnostics_contract"] = CONTRACT
+                    from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
+                    policy = diagnostic_policy(self.config.get("field_diagnostics"))
+                    if not allow_diagnostic_simulations:
+                        policy["max_probes"] = 0
+                    captured_inputs["field_diagnostics_contract"] = "field_diagnostics_v2"
+                    captured_inputs["field_diagnostic_policy"] = policy
             if self.origin is not None:
                 captured_inputs.update(self.origin.to_record())
             context = BatchRepository(batch_dir).capture_inputs(

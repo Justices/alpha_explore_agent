@@ -139,6 +139,7 @@ class BatchContext:
     research_contract_version: int | None = None
     memory_account_namespace: str | None = None
     field_diagnostics_contract: str | None = None
+    field_diagnostic_policy_json: str = "null"
 
     def __post_init__(self):
         object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())
@@ -179,16 +180,26 @@ class BatchContext:
                 or len(self.memory_account_namespace) != 64
                 or any(c not in "0123456789abcdef" for c in self.memory_account_namespace)):
             raise ResearchError("invalid memory account namespace")
-        if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1"):
+        if self.field_diagnostics_contract not in (None, "catalog_field_profile_v1", "field_diagnostics_v2"):
             raise ResearchError("unknown field diagnostics contract")
         if self.field_diagnostics_contract is not None and self.memory_account_namespace is None:
             raise ResearchError("field diagnostics requires account identity")
+        if self.field_diagnostics_contract == "field_diagnostics_v2":
+            from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
+            if self.field_diagnostic_policy is None or diagnostic_policy(self.field_diagnostic_policy) != self.field_diagnostic_policy:
+                raise ResearchError("field diagnostic policy is missing or invalid")
+        elif self.field_diagnostic_policy is not None:
+            raise ResearchError("unexpected field diagnostic policy")
         if any((self.execution_id, self.policy_ref, self.policy_sha256)) and not all(
             (self.execution_id, self.policy_ref, self.policy_sha256)
         ):
             raise ResearchError(
                 "batch execution and policy evidence must be bound together"
             )
+
+    @property
+    def field_diagnostic_policy(self):
+        return json.loads(self.field_diagnostic_policy_json)
 
     @property
     def scope(self):
@@ -260,6 +271,7 @@ class BatchContext:
             budget_json=_json(record.get("budget_snapshot")),
             memory_account_namespace=record.get("memory_account_namespace"),
             field_diagnostics_contract=record.get("field_diagnostics_contract"),
+            field_diagnostic_policy_json=_json(record.get("field_diagnostic_policy")),
         )
 
     def to_record(self):
@@ -293,6 +305,8 @@ class BatchContext:
         ):
             if getattr(self, name) is not None:
                 record[name] = getattr(self, name)
+        if self.field_diagnostic_policy is not None:
+            record["field_diagnostic_policy"] = self.field_diagnostic_policy
         if self.budget_snapshot is not None:
             record["budget_snapshot"] = self.budget_snapshot
         if self.field_research_version != 1:

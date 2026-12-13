@@ -290,6 +290,9 @@ class BatchRecoveryService:
                 raise ResearchError(
                     "diagnostic intents are missing their original plan"
                 )
+            from alpha_research.workflows.regular.field_diagnostics import measured_contract
+            if measured_contract(context):
+                return RecoveredDiagnostics(context=context, results_json="[]", probe_plan_json="{}")
             plan = (
                 _decision := self.decisions.decide(
                     "plan_probes",

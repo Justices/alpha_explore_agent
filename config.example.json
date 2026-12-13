@@ -61,5 +61,10 @@
     "max_calls": 80,
     "max_reported_tokens": 250000,
     "failover": "manual"
+  },
+  "field_diagnostics": {
+    "max_probes": 0,
+    "production_reserve": 3,
+    "ttl_days": 7
   }
 }

@@ -18,6 +18,11 @@ from alpha_research.domain.research_contract import require_current_research_con
 
 
 from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.field_diagnostics import (
+    finalize_field_probes, measured_contract,
+)
+from alpha_research.workflows.regular.field_probe_execution import plan_field_probes
+from alpha_research.workflows.regular.field_probe_plan import validate_plan as validate_diagnostic_plan
 
 
 class RegularBatchRunner:
@@ -223,8 +228,13 @@ class RegularBatchRunner:
         probe_results = (
             [] if recovered_probe_results is None else recovered_probe_results
         )
-        if field_research:
+        deterministic = field_research and measured_contract(context)
+        if deterministic and not (batch_dir / "probe_plan.json").exists():
+            probe_plan = plan_field_probes(context, self.simulation, self.diagnostics.simulation_cache)
+        elif field_research and not deterministic:
             probe_plan = {**probe_plan, "probes": []}
+        if deterministic:
+            validate_diagnostic_plan(context, probe_plan)
         core_fields, required_dimensions, probes, rejection = (
             self.probe_policy.validate(
                 probe_plan,
@@ -236,9 +246,10 @@ class RegularBatchRunner:
                 batch_dir,
                 recovered_count=len(probe_results),
                 resuming=resume_batch_dir is not None,
+                deterministic=deterministic,
             )
         )
-        if rejection and resume_batch_dir is None:
+        if rejection and resume_batch_dir is None and not deterministic:
             write_progress("将表达式校验结果返回模型，修订字段诊断计划一次")
             probe_plan = (
                 _decision := self.decisions.decide(
@@ -286,6 +297,14 @@ class RegularBatchRunner:
             ),
             probe_plan_ref=str(batch_dir / "probe_plan.json"),
         )
+        if deterministic:
+            self.diagnostics.collect(
+                probes=probes, probe_results=probe_results, scope=scope, dataset_id=dataset_id,
+                batch_dir=batch_dir, platform_case_key=platform_case_key, platform_run_id=platform_run_id,
+                execution_context=execution_context, core_fields=core_fields, field_rows=field_rows,
+                catalog=catalog, required_dimensions=required_dimensions,
+            )
+            finalize_field_probes(context, probe_plan, self.simulation)
         if field_research:
             field_plan = self.field_plans.construct(
                 batch_dir,

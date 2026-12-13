@@ -37,7 +37,7 @@ _PIPELINE_METRICS = frozenset({
     "deferred", "cache_hits", "cache_misses", "saved_reuses", "feedback_rows",
     "mechanism_observations", "manifest_bytes", "group_bytes", "write_files",
     "generation_complete", "task_receipt_recorded", "task_unconfirmed",
-    "ready_head", "diagnostic_probes", "cached_input_tokens", "uncached_input_tokens", "prompt_bytes",
+    "ready_head", "profile_cache_hits", "diagnostic_probes", "cached_input_tokens", "uncached_input_tokens", "prompt_bytes",
 })
 
 

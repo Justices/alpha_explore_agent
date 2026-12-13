@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 
@@ -61,7 +62,7 @@ def _component(value):
 
 
 def _safe(path):
-    return not any(p.is_symlink() for p in (path, *path.parents))
+    return not any(FS.path(p).is_symlink() for p in (path, *path.parents))
 
 
 class FieldProfileRepository:
@@ -79,8 +80,8 @@ class FieldProfileRepository:
                      / _component(str(scope["delay"])) / _component(scope["universe"])
                      / _component(dataset_id) / "profiles" / fingerprint_json(self.identity))
 
-    def get_or_create(self, field):
-        profile = catalog_profile(field)
+    def get_or_create(self, field, *, profile=None):
+        profile = catalog_profile(field) if profile is None else profile
         record = {"identity": self.identity, "source_sha256": fingerprint_json(field),
                   "profile": profile}
         digest = fingerprint_json(record)
@@ -96,7 +97,7 @@ class FieldProfileRepository:
                     raise ValueError("untrusted field profile path")
                 if read_json(path) == record:
                     return profile, digest, True
-                if path.exists():
+                if FS.path(path).exists():
                     raise ValueError("immutable field profile is damaged")
                 atomic_write_json(path, record)
                 latest = directory / "latest.json"

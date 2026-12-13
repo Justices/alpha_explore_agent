@@ -1,0 +1,47 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+from tempfile import TemporaryDirectory
+from pathlib import Path
+
+from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, probe_identity, make_observation
+from alpha_research.workflows.regular.field_probe_plan import templates, diagnostic_policy
+
+
+class FieldProbeCacheTests(unittest.TestCase):
+    def test_six_dimensions_and_vector_adapter(self):
+        field = {"id": "x", "type": "MATRIX"}
+        probes = templates(field, set())
+        self.assertEqual(len(probes), 12)
+        self.assertEqual(len({p["dimension"] for p in probes}), 6)
+        vector = {**field, "type": "VECTOR"}
+        self.assertEqual(templates(vector, set()), [])
+        self.assertTrue(all(p["adapter"] == "vec_avg" for p in templates(vector, {"vec_avg"})))
+        self.assertEqual(diagnostic_policy()["max_probes"], 0)
+        with self.assertRaises(ValueError):
+            diagnostic_policy({"max_probes": -1})
+
+    def test_exact_cache_claim_and_expiration(self):
+        with TemporaryDirectory() as root:
+            scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}
+            cache = FieldProbeRepository(Path(root).resolve(), "a" * 64, "analyst10", scope)
+            field = {"id": "x", "type": "MATRIX", "coverage": 0.8}
+            probe = templates(field, set())[0]
+            def identity(row):
+                return probe_identity(account="a" * 64, dataset="analyst10", scope=scope,
+                    field=row, probe=probe, settings={"neutralization": "NONE"}, operator_catalog=[])
+            key = identity(field)
+            self.assertEqual(key, identity({**field, "coverage": 0.9}))
+            owner = {"task_id": "first"}
+            self.assertEqual(cache.claim_or_lookup(key, owner, ttl_days=7), ("claimed", None))
+            self.assertEqual(cache.claim_or_lookup(key, {"task_id": "second"}, ttl_days=7), ("pending", None))
+            now = datetime.now(timezone.utc)
+            source = {"account_namespace": "a" * 64, **{k: "1" * 64 for k in
+                       ("receipt_sha256", "response_sha256", "intent_sha256")}}
+            record = make_observation(key, {"expression": probe["expression"], "alpha_id": "a1",
+                "success": True, "details": {"is": {"longCount": 2, "shortCount": 0}}},
+                source, now.isoformat())
+            self.assertEqual(record["status"], "PARTIAL")
+            cache.publish(key, record, owner)
+            self.assertEqual(cache.lookup(key, now=now), record)
+            self.assertEqual(cache.claim_or_lookup(key, {"task_id": "second"}, ttl_days=7), ("cached", record))
+            self.assertIsNone(cache.lookup(key, now=now + timedelta(days=8)))

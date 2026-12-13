@@ -19,7 +19,7 @@ class DiagnosticPlanPolicy:
 
     def validate(self, probe_plan, catalog, operators, operator_catalog,
                              dataset_id, scope, batch_dir, *, recovered_count=0,
-                             resuming=False):
+                             resuming=False, deterministic=False):
         probes = probe_plan.get("probes")
         if not isinstance(probes, list):
             write_progress("字段诊断计划缺少有效的 probes 列表")
@@ -38,6 +38,9 @@ class DiagnosticPlanPolicy:
                 write_progress(f"已归档未提交回测的无效探针草稿 · {batch_dir}")
             raise ResearchError("probe plan must choose live core fields")
         supported_dimensions = set(FIELD_EVIDENCE_KEYS)
+        if deterministic:
+            from alpha_research.knowledge.field_profiles import DIMENSIONS
+            supported_dimensions.update(DIMENSIONS)
         if resuming:
             supported_dimensions.update(("refresh_rate", "scale_units", "typical_level", "distribution"))
         # Required field evidence is a deterministic research policy, not a

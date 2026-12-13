@@ -88,7 +88,9 @@ class BatchEvidenceInspector:
                     or result.get("alpha_ids") != [] or result.get("child_batches") != []
                     or result.get("candidate_status") != "NO_SIGNAL_HYPOTHESIS"
                     or (self.batch_dir / "execution").exists()
-                    or any(self.batch_dir.rglob("*_intent.json"))):
+                    or (any(self.batch_dir.rglob("*_intent.json"))
+                        and not (batch.context.field_diagnostics_contract == "field_diagnostics_v2"
+                                 and self._completed_probes(allow_results=True)))):
                 return False
             return not inspect_structure_plan(batch.context, plan)["relationships"]
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ResearchError):
@@ -131,13 +133,13 @@ class BatchEvidenceInspector:
         except (OSError, ValueError, TypeError, KeyError):
             return False
 
-    def _completed_probes(self):
+    def _completed_probes(self, *, allow_results=False):
         names = {path.name for path in self.batch_dir.iterdir()}
         if names.intersection(
             {
                 "simulation_intent.json",
                 "simulation_raw.json",
-                "results.json",
+                *(("results.json",) if not allow_results else ()),
                 "gate.json",
                 "void.json",
             }

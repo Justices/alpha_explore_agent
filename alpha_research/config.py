@@ -1,6 +1,6 @@
 """System-owned research defaults with a user-selectable research Scope.
 
-Only the scope section is configurable. Gate thresholds, preference
+Scope and the bounded field-diagnostic budget are configurable. Gate thresholds, preference
 criteria, authentication mechanism, knowledge layout and model governance are
 owned by the application and reconstructed from DEFAULT_CONFIG on load.
 """
@@ -56,6 +56,7 @@ DEFAULT_CONFIG = {
         "require_sub_universe_pass": True,
     },
     "probe": {"windows": [5, 66]},
+    "field_diagnostics": {"max_probes": 0, "production_reserve": 3, "ttl_days": 7},
     "exec": {"multisim_wait_threshold_s": 1200},
     "auth": {"mode": "auto", "credential_env": "BRAIN_CREDENTIALS_FILE"},
     "model": load_role_profile(),
@@ -122,6 +123,11 @@ def _canonical_config(raw: dict) -> dict:
             raise ConfigError(f"research scope value must be finite: {key}")
     effective = default_config()
     effective["scope"].update(scope)
+    from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
+    try:
+        effective["field_diagnostics"] = diagnostic_policy(raw.get("field_diagnostics"))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     return effective
 
 
