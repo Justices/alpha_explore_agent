@@ -983,10 +983,18 @@ function profilePage(){
  }
  if(kind==="datasets"&&d.structure){
    const structure=d.structure,maximum=Math.max(1,structure.scanned_field_count);
-   body+='<div class="toolbar">已读取 Dataset 全量字段目录 '+profileText(structure.scanned_field_count)+' 条 · 字段快照 '+profileText(structure.snapshot_sha256?.slice(0,12))+' · 以下为平台存储类型分类；经济语义分类规则尚未发布。</div>';
+   body+='<div class="toolbar">已读取 Dataset 全量字段目录 '+profileText(structure.scanned_field_count)+' 条 · 字段快照 '+profileText(structure.snapshot_sha256?.slice(0,12))+' · 以下为平台存储类型分类；经济语义分类见独立研究分类区。</div>';
    for(const group of structure.storage_type_groups){
      const width=Math.max(0,Math.min(100,100*group.count/maximum));
      body+='<div style="padding:8px 16px"><strong>'+profileText(group.type)+'</strong> · '+profileText(group.count)+'<div style="margin:8px 0;height:8px;background:var(--line);border-radius:4px"><div style="height:8px;border-radius:4px;background:#548b9f;width:'+width+'%"></div></div></div>';
+   }
+   const classification=structure.research_classification;
+   body+='<div class="toolbar">研究分类状态：'+profileText(structure.taxonomy_status)+' · 知识版本 '+profileText(structure.taxonomy_sha256?.slice(0,12))+'。推断规则不是平台事实。</div>';
+   if(classification){
+     body+='<div class="toolbar">已分类唯一字段 '+profileText(classification.classified_count)+' / '+profileText(classification.scanned_count)+' · 未分类 '+profileText(classification.unclassified_ids.length)+' · 冲突 '+profileText(classification.conflicts.length)+'</div>';
+     body+=table(["分类轴","研究标签","唯一成员数","成员"],classification.groups.map(g=>[profileText(g.axis),profileText(g.label),profileText(g.count),'<details><summary>查看字段</summary>'+g.member_ids.map(profileText).join("<br>")+'</details>']));
+     if(classification.unclassified_ids.length)body+='<details style="padding:12px 16px"><summary>未分类字段</summary>'+classification.unclassified_ids.map(profileText).join("<br>")+'</details>';
+     if(classification.conflicts.length)body+='<details style="padding:12px 16px"><summary>排他轴冲突</summary>'+classification.conflicts.map(r=>profileText(r.id)+" · "+profileText(r.axis)+" · "+profileText(r.labels.join(", "))).join("<br>")+'</details>';
    }
    body+='<div class="profile-query"><button data-act="profile-open-fields">查看该 Dataset 字段画像</button></div>';
  }

@@ -38,6 +38,19 @@ class WorkbenchArchitectureTests(unittest.TestCase):
         adapter = (self.workbench / "platform" / "catalog.py").read_text(encoding="utf-8")
         self.assertIn("SharedPlatformCatalog", adapter)
 
+    def test_intelligence_domain_ports_do_not_import_concrete_runtime_or_workbench(self):
+        for name in ("data_intelligence.py", "research_intelligence.py",
+                     "knowledge/taxonomy.py", "knowledge/taxonomy_publication.py",
+                     "knowledge/intelligence_contracts.py"):
+            source = (self.project / "alpha_research" / name).read_text(encoding="utf-8")
+            self.assertNotIn("from workbench", source)
+            self.assertNotIn("from alpha_research.integrations", source)
+            self.assertNotIn("from alpha_research.workflows", source)
+            self.assertNotIn("from alpha_research.knowledge.intelligence_repository", source)
+        query = (self.project / "alpha_research/integrations/brain/catalog_discovery.py").read_text(encoding="utf-8")
+        self.assertNotIn("self.service", query)
+        self.assertNotIn(".transport.client", query)
+
     def test_task_manager_does_not_depend_on_http_entrypoints(self):
         source = (self.project / "alpha_research" / "orchestration" / "tasks" / "supervisor.py").read_text(encoding="utf-8")
         self.assertIn("class TaskSupervisor:", source)

@@ -129,6 +129,16 @@ class FieldDiscoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.get(dataset_id="not-present")
 
+    def test_retain_exact_field_evidence(self):
+        evidence = self.query.partitions.read_partition(**self.scope, dataset="d1", retain=True)
+        self.assertTrue(evidence["evidence"]["retained"])
+        self.assertEqual(evidence["evidence"]["account_namespace"], self.account)
+        digest = evidence["snapshot_sha256"]
+        self.assertTrue(self.repository.version_path(digest).is_file())
+        self.rows["d1"][0]["description"] = "new definition"
+        self.save("get_datafields", {**self.scope, "dataset_id": "d1"})
+        self.assertTrue(self.repository.version_path(digest).is_file())
+
     def test_invalid_cursor_and_size(self):
         for cursor in ("bad", "a" * 301):
             with self.assertRaises(ValueError):
