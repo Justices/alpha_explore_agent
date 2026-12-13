@@ -61,6 +61,9 @@ jobs:
       - name: Synthetic qualification RPC contention baseline (local socket only)
         if: runner.os == 'Linux'
         run: python -m tests.benchmark_qualification_rpc
+      - name: Cold and warm operator catalog benchmark (offline transport)
+        if: runner.os == 'Linux'
+        run: python -m tests.benchmark_operator_catalog
       - name: Fixed Regular and PPA pipeline performance fixture (offline ports)
         if: runner.os == 'Linux'
         run: python -m tests.benchmark_research_pipeline
