@@ -25,6 +25,18 @@
 
 模型 Token 用量默认只统计，不因累计数值自动暂停研究。Codex 持久会话按本次新增用量计数，避免重复累加线程总量；原始报告和更正证据均保留。
 
+## 字段画像和提前预研
+
+工作台「数据画像」包含字段画像、数据集画像、研究范围和字段预研。查询只读本地账号绑定的缓存。目录准备只获取元数据；实测预研必须手动确认预算，复用受管任务、原诊断和恢复流程，不调用模型、不生成候选、不自动提交 Alpha。
+
+等价 CLI（仅在明确允许真实诊断回测时执行，示例预算上限为 24 条表达式）：
+
+```bash
+python -m alpha_research --state-root .alpha-runtime prestudy-fields --region USA --delay 1 --universe TOP3000 --dataset analyst10 --field-offset 0 --field-count 20 --max-simulations 24 --allow-brain-simulation
+```
+
+字段以 ID 排序分批选择，每任务至多 100 字段和 1200 条探针，一个回测槽；目录变更后偏移不保证仍指向同一批字段，实际字段集合在任务中冻结。只有相同账号、字段定义、范围、实际诊断设置和算子快照下的有效证据才复用。结果保留未知、过期和预算未覆盖维度，不能以诊断完成证明原始数据分布、收益或提交资格。当前新入口仍需通过最新提交的完整离线验收及后续受限平台验证。
+
 ## 本地工作台与运行日志
 
 从 checkout 根目录执行 `python -m workbench.serve --port 8765 --state-root .alpha-runtime --credentials-from-config`，访问 `http://127.0.0.1:8765/`。配置凭证模式仍须预设 `BRAIN_CREDENTIALS_FILE`。默认 INFO 日志实时输出至启动控制台（stderr）和 `.alpha-runtime/state/logs/runtime/workbench.log`，包括受管研究子进程。Windows CMD 可先执行 `set ALPHA_LOG_LEVEL=DEBUG`，macOS/Linux 可先执行 `export ALPHA_LOG_LEVEL=DEBUG`，查看轮询和容量等待。业务进度 JSONL 和封存退出回执保持原契约；原始未结构化子进程诊断不输出敏感文本，CLI stdout 仍为机器可读结果。日志配置、轮转与安全边界详见[系统设计](design/CURRENT_DESIGN.md)。

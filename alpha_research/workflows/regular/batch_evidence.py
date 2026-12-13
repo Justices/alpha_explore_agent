@@ -115,6 +115,7 @@ class BatchEvidenceInspector:
                     "simulation_intent.json",
                     "simulation_raw.json",
                     "results.json",
+                    "field_prestudy_result.json",
                     "gate.json",
                     "field_research_plan.json",
                     "execution",

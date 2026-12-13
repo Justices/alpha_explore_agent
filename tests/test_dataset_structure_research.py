@@ -470,7 +470,6 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
             from alpha_research.orchestration.recovery.inspection import RecoveryInspector
             from alpha_research.application.research_requests import ResearchRequestResolver
-            from types import SimpleNamespace
             agent = build_regular_batch_runner(self.gateway, None, self.config, source_owner.root / "runs")
             result = agent.execute(BatchSpec("Field diagnostic preparation", dataset_id="risk60", field_research=True,
                 fixed_scope={"region": self.config["scope"]["region"], "delay": 1, "universe": self.config["scope"]["universe"]},
@@ -491,7 +490,6 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, probe_cache_scope
             from alpha_research.workflows.regular.field_probe_plan import build_plan
             from dataclasses import replace
-            import json
             context = BatchRepository(batch).load_context()
             cache = FieldProbeRepository(knowledge, account, context.dataset_id, probe_cache_scope(context))
             changed = replace(context, scope_json=json.dumps({**context.scope, "decay": 19, "_settings_reason": "different production selection"}))
