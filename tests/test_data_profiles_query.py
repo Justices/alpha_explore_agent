@@ -30,10 +30,11 @@ class DataProfilesQueryTests(unittest.TestCase):
                 client=SimpleNamespace(catalog_account="reader", base_url="https://api.worldquantbrain.com"))
             field = {"id": "x", "type": "MATRIX", "coverage": 0.8}
             fields = knowledge / "data_fields/USA/1/TOP3000/analyst10.json"
+            group_field = {"id": "group", "type": "GROUP", "description": "Group classification"}
             meta = {**scope, "instrument_type": "EQUITY", "account_namespace": account,
-                    "complete": True, "count": 1, "fetched_at": now.isoformat()}
+                    "complete": True, "count": 2, "fetched_at": now.isoformat()}
             atomic_write_json(fields, {"metadata": {**meta, "dataset": "analyst10",
-                "source": runtime.client.base_url + "/data-fields"}, "fields": [field]})
+                "source": runtime.client.base_url + "/data-fields"}, "fields": [field, group_field]})
             repo = FieldProfileRepository(knowledge, account_namespace=profile_account,
                         dataset_id="analyst10", scope=scope)
             profile = catalog_profile(field)
@@ -43,7 +44,14 @@ class DataProfilesQueryTests(unittest.TestCase):
                        return_value=SimpleNamespace(catalog_root=lambda state: knowledge)):
                 query = DataProfiles(runtime)
             self.assertEqual(query.query(kind="scopes")["total"], 1)
-            row = query.query(kind="fields")["items"][0]
+            field_rows = query.query(kind="fields")
+            row = next(item for item in field_rows["items"] if item["id"] == "x")
+            group_row = next(item for item in field_rows["items"] if item["id"] == "group")
+            self.assertEqual(field_rows["prestudy_field_count"], 1)
+            self.assertTrue(row["prestudy_eligible"])
+            self.assertEqual(row["prestudy_index"], 0)
+            self.assertFalse(group_row["prestudy_eligible"])
+            self.assertIsNone(group_row["prestudy_index"])
             self.assertEqual(row["profile_sha256"], digest)
             self.assertEqual(row["profile_scope"], scope)
             self.assertEqual(row["diagnostics"]["value_bounds"]["status"], "PARTIAL")
