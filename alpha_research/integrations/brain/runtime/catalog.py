@@ -1,5 +1,10 @@
 """Prepare catalogs on demand and retain each case's exact evidence version."""
+import time
+
 from alpha_research.progress import write_progress
+from alpha_research.integrations.brain.runtime.observations import (
+    observe_request, record_observation,
+)
 from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.catalog_fetch import fetch_catalog
@@ -74,6 +79,19 @@ class CatalogReader:
 
 
     def read(self, command, params):
+        if command == "get_operators":
+            return observe_request("catalog_lookup", "GET", "/operators",
+                                   self._read, command, params)
+        return self._read(command, params)
+
+    def _read(self, command, params):
+        operator_started = time.monotonic() if command == "get_operators" else None
+
+        def record_source(kind):
+            if operator_started is not None:
+                record_observation(kind, "GET", "/operators",
+                                   (time.monotonic() - operator_started) * 1000)
+
         with catalog_stage("CATALOG_CASE"):
             root = None if self.workspace.binding is None else self.workspace.require_case()
         with catalog_stage("CATALOG_SCOPE"):
@@ -88,7 +106,9 @@ class CatalogReader:
                 snapshot, path, _ = pinned
                 if command != "get_operators":
                     write_progress(f"{query.label} · 命中缓存（本研究固定版本） · {snapshot['metadata']['count']} 条 · {path}")
-                return self._rows(query, snapshot)
+                rows = self._rows(query, snapshot)
+                record_source("catalog_case_hit")
+                return rows
             # A new case binds the task's immutable version, not the latest
             # account catalog. Existing cases always keep their own evidence.
             task_root = self.operator_root if command == "get_operators" else None
@@ -102,10 +122,13 @@ class CatalogReader:
                     if root is not None:
                         with catalog_stage("CATALOG_REFERENCE_WRITE"):
                             self._pin_version(root, query, snapshot, path, digest)
-                    return self._rows(query, snapshot)
+                    rows = self._rows(query, snapshot)
+                    record_source("catalog_task_hit")
+                    return rows
             path = self.snapshots.path_for(query.relative)
             snapshot, digest, reason = self.snapshots.cached(path, query.expected, query.rows_key)
-        if snapshot is None:
+        fetched = snapshot is None
+        if fetched:
             scope = "/".join(str(query.expected[key]) for key in ("region", "delay", "universe")
                              if key in query.expected)
             write_progress(f"{query.label} {scope} · {reason} · agent 正在从 BRAIN 获取")
@@ -128,6 +151,7 @@ class CatalogReader:
                     self._pin_version(task_root, query, snapshot, path, digest)
                 if root is not None:
                     self._pin_version(root, query, snapshot, path, digest)
+        record_source("catalog_platform_fetch" if fetched else "catalog_shared_hit")
         return rows
 
     @staticmethod
