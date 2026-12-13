@@ -702,3 +702,17 @@ Workbench Task List 复用同一 progress 文件，增加最近观测窗口内�
 普通已准入 Runtime 连接中，get_operators 记录 catalog_lookup（包含 Reader 内耗时及异常，不含前置目录 lease 等待）与成功来源 catalog_case_hit、catalog_task_hit、catalog_shared_hit、catalog_platform_fetch；使用原固定 OPERATORS endpoint 分类与 bounded per-connection 统计，不保存账号/路径/正文，不影响准入。platform_fetch 是成功完成的目录获取与绑定，不等于 HTTP 尝试次数；实际 http_request 单独计量。Workbench 使用同一 QueryService 连接快照展示两者，未观测 HTTP 不冒充平台调用证据；失败不计为命中或成功获取。新增观测隔离与失败测试。
 
 新增 python -m tests.benchmark_operator_catalog（同一真实本地 AccountRuntime、替身平台端口，Linux 现有离线 CI 自动执行）：首次冷缓存、同 Case 热缓存、24 个新 Case 任务级 pin、新任务共享热缓存、原任务断线重连，分别记录替身 GET、归档方法调用、journal 读取及 P50/max/total；断言精确行内容与调用数，不设机器相关的绝对耗时阈值。归档调用不等于新写入版本；当前基准不是历史代码实测或真实 HTTP 吞吐证明。上述源码和测试已施工，尚待本 HEAD 回归及基准输出；M1/M5 的合法 ready/unknown 槽位积分、native 流程性能和 M6 故障矩阵仍未完成。不改变任务配额、研究授权、RA/相关性门禁、真实回测与提交边界。
+
+### M1 算子目录专项离线验收关闭（2026-12-13）
+
+验收源码 HEAD 0603ceb5d72546a51645747b2e63f5786ab81423。用户提供本地专项 24 tests / 1.632s / OK，24 项均通过。用户执行 python3 -m tests.benchmark_operator_catalog，真实本地 AccountRuntime、3 个替身算子、每个热阶段 24 次：
+
+| 场景 | reads | fake GET | archive calls | journal reads | total ms | P50 ms | max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold first case | 1 | 1 | 1 | 4 | 9.053 | 9.053 | 9.053 |
+| same case hot | 24 | 0 | 0 | 24 | 44.120 | 1.727 | 2.744 |
+| new case task pin | 24 | 0 | 0 | 72 | 102.112 | 4.147 | 5.299 |
+| new task shared warm | 1 | 0 | 1 | 4 | 7.189 | 7.189 | 7.189 |
+| reconnected task pin | 1 | 0 | 0 | 3 | 8.876 | 8.876 | 8.876 |
+
+51 次读取、1 次替身 GET，其余 50 次复用，合计 107 次 journal 读取。精确行内容与调用次数断言通过。GitHub Actions 常规离线 [49070843121](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843121) 与隔离准入 [49070843010](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843010) 均 completed/success，本次未逐 job 核查统计。算子专项 CLOSED_OFFLINE，覆盖跨 Case、共享热缓存、重连、并发、篡改、过期、账号隔离和观测来源；不重复建设缓存。此处不是历史版本时间对照、真实 BRAIN 网络或生产吞吐证明。M1/M5/M6 整体尚未关闭，下一工作集中合法 ready/unknown 槽位观测和 native 性能及最终故障矩阵。无真实模型、Simulation、Alpha 提交或 main 合并。
