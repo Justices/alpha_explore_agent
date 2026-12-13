@@ -25,7 +25,8 @@ _PIPELINE_PHASES = frozenset({
     "pipeline_mode", "groups_published", "queue_backpressure", "feedback_frozen",
     "simulation_outcome_unknown", "batch_qualified", "attribution_completed",
     "attribution_pending", "qualification_evidence_collected", "semantic_profile_cache",
-    "semantic_packet_cache", "relationship_graph_cache",
+    "semantic_packet_cache", "relationship_graph_cache", "slot_capacity_sample",
+    "slot_blocked_interval",
 })
 _PIPELINE_METRICS = frozenset({
     "elapsed_ms", "wait_ms", "fields", "accepted", "rejected",
@@ -35,7 +36,8 @@ _PIPELINE_METRICS = frozenset({
     "readback_delay_ms", "intent_wait_ms", "response_wait_ms", "queue_capacity",
     "deferred", "cache_hits", "cache_misses", "saved_reuses", "feedback_rows",
     "mechanism_observations", "manifest_bytes", "group_bytes", "write_files",
-    "generation_complete",
+    "generation_complete", "task_receipt_recorded", "task_unconfirmed",
+    "ready_head",
 })
 
 
