@@ -59,7 +59,8 @@ class DataProfilesQueryTests(unittest.TestCase):
             self.assertNotIn("z", {item["id"] for item in field_rows["items"]})
             self.assertIsNone(group_row["prestudy_index"])
             self.assertEqual(row["profile_sha256"], digest)
-            self.assertEqual(row["profile_scope"], scope)
+            self.assertEqual(row["profile_scope"], {**scope, "decay": 0, "neutralization": "NONE",
+                "instrument_type": "EQUITY", "language": "FASTEXPR", "visualization": False})
             self.assertEqual(row["diagnostics"]["value_bounds"]["status"], "PARTIAL")
             self.assertEqual(row["diagnostics"]["distribution_shape"]["status"], "UNKNOWN")
             self.assertEqual(query.query(kind="fields", q="absent")["items"], [])
