@@ -518,3 +518,40 @@ Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample
 基线 31b626e；算子与原生六场景专项的本地关闭结论保留。现有共享 Runtime 的原 POST marker 附加 admission_ready_at/post_started_at；同一 progress 的 SUBMITTED/COMPLETE 写入附加 receipt_recorded_at/capacity_completed_at；首次完整 terminal evidence 写入附加 terminal_capacity_observed_at 及对应已验证 evidence_sha256，后续不完整诊断不得延长已释放时段。无需额外平台请求或新账本文件；原 ledger.pending/submissions 判定、配额、幂等、连接前失败证明与恢复机制不改变。
 
 复用 SubmissionLedger.records 的本地扫描，新增 retained_occupancy_timing：按当前账户与唯一 task owner 聚合保留 marker 的占用、未确认回执、已记录回执、最终准入到 marker 的时间；pending 至查询时间，已结算至记录的完成时间或与终态证明绑定的时间，单次 batch marker 计一槽。校验 attempt/request/receipt identity、状态、URL 形状、时区及时间顺序。时间缺失或不一致不作估算，部分扫描失败返回 unavailable。仅任务详情 API 输出 retained_occupancy_timing，不增加 task-list 轮询扫描；无 Runtime/账号不返回伪造数据。它是保留记录的本地 wall-clock 积分，含停机未结算时间，不是平台物理运行时长。已清除的 connect-timeout marker、删除记录、准入之前未观测的合法 idle 区间不在其中；正常 POST 传输期也属于未确认回执，不能等同于已知 OUTCOME_UNKNOWN。连续实际合法容量利用率仍需要真实外部占用/可用性观测，不得将采样或本地账本冒充该实测指标。离线需求条件利用率沿用固定合成 fixture。新增真实替身 Runtime 成功/失联、终态证据绑定及 deterministic 积分/缺失/倒序/账户隔离测试。以上仅源码施工；真实 BRAIN/model/Alpha 提交及主分支合并均未发生。
+
+## M6 集中验收入口（2026-12-13；固定源码待 CI）
+
+本次将 CURRENT_DESIGN §10.7 已有17项场景映射到现有测试，不另建阶段或重复执行一套平行测试。以下列出已核对模块/代表方法；同一 HEAD 的完整 suite、Linux 四个 benchmark、macOS CLI、AGY SDK 与独立准入均成功后再审查退出条件。不能把已存在的测试方法、较旧提交的成功日志或未执行的新测试认定为本 HEAD 已通过。
+
+| §10.7 场景 | 已有验证入口（tests/ 下模块） | 核对重点 |
+| --- | --- | --- |
+| 首个 family 不等待 final | test_signal_family_grouping.test_first_packet_published_before_final；test_continuous_expression_queue.test_start_waits_for_inventory_and_slots_consume_while_model_is_busy | 发布与派发早于生成完成 |
+| 3+3+3 完整家族 | test_signal_family_grouping.test_three_comparisons_do_not_split_at_eight；test_standalone_and_tail | 单组至多8且不拆 family |
+| 槽位耗尽及健康槽补货 | test_shared_research_scheduler.test_full_reservations_only/test_unknown_slots_are_not_reallocated；test_field_group_isolation.test_completed_sibling_keeps_refilling_while_unknown_stays_occupied；test_terminal_simulation_capacity | 固定配额与未知占用隔离；须注意这些是组合证据，不单独证明真实八槽同一时序 |
+| 生产高水位/低水位 | test_continuous_expression_queue.test_full_inventory_pauses_model_calls_until_consumer_takes_work | 闩锁验证背压 |
+| 低库存/无合法信号 | test_signal_hypothesis_contract.test_no_hypothesis_no_production_and_no_incomplete_family；test_dataset_semantic_evidence.test_no_hypothesis_can_be_recorded_without_fabricating_field_semantics；test_field_group_isolation.test_all_unknown_slots_block_replenishment_before_another_model_packet | 无信号与容量不足分离 |
+| 有限预算完整尾组 | test_signal_family_grouping.test_finite_budget_groups_keep_each_family_independent/test_budget_skipped_prefix_does_not_block_readback；test_simulation_budget | 不拆分、扣费、恢复 |
+| 增量反馈 | test_campaign_continuous.test_field_child_readbacks_supply_partial_feedback；test_signal_feedback；test_dataset_structure_research.test_attribution_can_see_a_parent_in_another_model_packet | 保存反馈与证据匹配 |
+| 慢资格及健康回测 | test_qualification_rpc.test_slow_correlation_does_not_hold_simulation_rpc_or_change_capacity；test_field_group_isolation.test_qualification_read_failure_does_not_abort_healthy_dispatch_or_repost_on_resume；test_qualification_io | 独立读回、失败隔离 |
+| pairwise 顺序一致性 | test_research_agent.test_out_of_order_readback_commits_match_serial_case_pairwise_results | 与参考顺序一致 |
+| RA、PC/SC 和 Preferred | test_candidate_pool.test_failed_ra_never_requests_correlations/test_strict_correlation_boundary；test_research_agent.test_ra_pending_discovered_by_prefilter_keeps_candidate_pending；test_retained_second_prefilter_ra_pending_blocks_pc_sc_and_new_candidate | 不跳过门禁 |
+| 连接前失败、丢失响应、未知槽位、读回 | test_independent_runtime.test_connect_proof_survives_crash_before_progress_checkpoint/test_old_connect_proof_cannot_release_a_later_unknown_post/test_interrupted_poll_resumes_saved_location_without_reposting；test_async_simulation_recovery；test_capacity_observations；test_terminal_simulation_capacity | 原占用、回执及时间统计不改变重放语义 |
+| 崩溃阶段与幂等 | test_continuous_expression_queue.test_resume_finishes_the_original_pool_without_changing_published_groups；test_campaign_pending_recovery；test_model_budget_recovery.test_crash_before_terminal_manifest_sync_uses_global_response_once；test_research_agent.test_attribution_retries_only_the_unfinished_group；test_independent_runtime.test_interrupted_result_write_is_verified_by_polling_not_reposting | 代表性故障点；逐个持久化写边界完整故障覆盖仍需日志及源码对照，不把代表测试当穷举 |
+| 停止、关闭与预算 | test_continuous_expression_queue.test_construct_setup_failure_drains_an_already_started_pipeline；test_independent_runtime.test_stop_cli_waits_for_inflight_post_then_blocks_later_posts；test_campaign_coverage；test_simulation_budget | 已发排空/保留、未发不得越权 |
+| 算子缓存 | test_catalog_on_demand；benchmark_operator_catalog | 既有本地关闭证据及本 HEAD 重跑 |
+| 固定字段池与关系 | test_research_agent.test_campaign_samples_at_most_100_verified_fields_and_reuses_pool；test_dataset_structure_research；test_field_relationship_graph；test_semantic_analysis | 缓存来源与覆盖 |
+| 三流程/PPA/可替换模型 | benchmark_research_pipeline、benchmark_native_pipeline、test_full_mock_orchestration、test_orchestration_domain_mock_cli、test_model_governance、现有 Registry/AGY/独立准入 CI | 所有外部端口为替身；保留真实 provider 另行授权 |
+| 三平台、工作台及 CLI | test_workbench、test_pipeline_progress、test_capacity_observations、现有 Windows/Ubuntu/macOS 3.11/3.13 全量 suite | 静态资源与 API，不替代人工浏览器/真实平台验收 |
+
+固定版本命令（在已安装开发依赖的隔离 checkout 执行）：
+
+```bash
+python -m compileall -q alpha_research tests
+python -m unittest discover -s tests -v
+python -m tests.benchmark_qualification_rpc
+python -m tests.benchmark_operator_catalog
+python -m tests.benchmark_research_pipeline
+python -m tests.benchmark_native_pipeline
+```
+
+现有 agent-runtime-offline.yml 已按上述方式运行（benchmarks 仅 Linux；macOS 另有 prepared-domain CLI），不添加重复 CI。历史源码 0603ceb 的 Ubuntu job 150943784001 实际日志 1731 tests/92.582s/OK(skipped=1)，同 run 49070843121 的 Windows、macOS 两版本与 AGY job 均成功；这仅证明历史源码。58af526 与 31b626e 的 push CI 已被后续 push 取消，不作为成功证据。当前本批提交未完成 CI，不关闭 M6。M1/M5 源码建设已覆盖上述本地指标，但最终退出条件及外部真实可合法占用时间积分仍不可凭离线结果认定。后续仅处理本 HEAD 回归失败或明确缺失的验收契约，不因性能数字未经真实验证而扩展新模块。无真实外部调用或 main 合并。
