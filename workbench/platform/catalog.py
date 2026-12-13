@@ -5,8 +5,30 @@ from alpha_research.integrations.brain.platform_catalog import (
 )
 
 
-class PlatformCatalog(SharedPlatformCatalog):
-    """Compatibility entry point; workflow-specific admission stays here."""
+class PlatformCatalog:
+    """Explicit composition adapter; workflow admission is not a catalog subtype."""
+
+    def __init__(self, service):
+        self.catalog = SharedPlatformCatalog(service)
+        self.root = self.catalog.root
+
+    def settings(self, refresh=False):
+        return self.catalog.settings(refresh)
+
+    def datasets(self, region, delay=1, universe=None, category=None, refresh=False):
+        return self.catalog.datasets(region, delay, universe, category, refresh)
+
+    def fields(self, **params):
+        return self.catalog.fields(**params)
+
+    def field_partition(self, **params):
+        return self.catalog.field_partition(**params)
+
+    def pull_fields(self, region, delay, universe, dataset_ids):
+        return self.catalog.pull_fields(region, delay, universe, dataset_ids)
+
+    def pull_operators(self):
+        return self.catalog.pull_operators()
 
     def validate_request(self, workflow, request):
         region = request.get("region")

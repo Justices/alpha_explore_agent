@@ -28,7 +28,9 @@ class FieldDiscoveryTests(unittest.TestCase):
                                     transport=SimpleNamespace(client=SimpleNamespace(base_url=self.origin))),
             catalog_maintenance=SimpleNamespace(prepare=self.prepare, pull=self.pull),
         )
-        self.query = FieldCatalogQuery(self.service, self.datasets)
+        from alpha_research.integrations.brain.field_partition import FieldPartitionReader
+        reader = FieldPartitionReader(self.repository, self.origin, self.service.catalog_maintenance)
+        self.query = FieldCatalogQuery(reader, self.datasets)
         self.scope = {"region": "USA", "delay": 0, "universe": "TOP3000"}
 
     @staticmethod

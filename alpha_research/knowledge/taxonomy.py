@@ -1,0 +1,89 @@
+"""Pure deterministic classification; no platform or workflow dependency."""
+from collections import defaultdict
+from types import MappingProxyType
+import re
+from alpha_research.state.fingerprint import fingerprint_json
+
+
+class Taxonomy:
+    """Deterministic, non-executable research classification rule set.
+
+    A source reference/digest binds a rule's declared provenance, but does not
+    by itself verify its economic meaning. This class does not publish knowledge.
+    """
+    ATTRIBUTES = frozenset({"id", "name", "description", "type", "units"})
+    MATCHERS = frozenset({"exact", "token", "prefix", "suffix"})
+
+    def __init__(self, rules, *, exclusive_axes=()):
+        if not isinstance(rules, list) or len(rules) > 256:
+            raise ValueError("taxonomy requires at most 256 rules")
+        if not isinstance(exclusive_axes, (list, tuple)) or any(
+                not isinstance(axis, str) or not axis or len(axis) > 120
+                for axis in exclusive_axes):
+            raise ValueError("invalid exclusive taxonomy axes")
+        expected = {"id", "axis", "label", "attribute", "matcher", "value",
+                    "source_ref", "source_sha256"}
+        checked = []
+        for row in rules:
+            if not isinstance(row, dict) or set(row) != expected:
+                raise ValueError("invalid taxonomy rule shape")
+            if any(not isinstance(v, str) or not v.strip() or len(v) > 512
+                   for v in row.values()):
+                raise ValueError("invalid taxonomy rule value")
+            if (row["attribute"] not in self.ATTRIBUTES or row["matcher"] not in self.MATCHERS
+                    or re.fullmatch(r"[0-9a-f]{64}", row["source_sha256"]) is None):
+                raise ValueError("unsupported taxonomy rule or provenance")
+            checked.append(dict(row))
+        if len({row["id"] for row in checked}) != len(checked):
+            raise ValueError("duplicate taxonomy rule id")
+        checked.sort(key=lambda row: row["id"])
+        self.rules = tuple(MappingProxyType(row) for row in checked)
+        self.exclusive_axes = frozenset(exclusive_axes)
+        self.version = fingerprint_json({"rules": checked,
+                                         "exclusive_axes": sorted(self.exclusive_axes)})
+
+    @staticmethod
+    def _matches(rule, item):
+        raw = item.get(rule["attribute"])
+        if not isinstance(raw, str):
+            return False
+        text, value = raw.casefold(), rule["value"].casefold()
+        matcher = rule["matcher"]
+        if matcher == "exact":
+            return text == value
+        if matcher == "prefix":
+            return text.startswith(value)
+        if matcher == "suffix":
+            return text.endswith(value)
+        # The tokenizer is fixed code, not a user-supplied regular expression.
+        return value in re.findall(r"[^\W_]+", text)
+
+    def classify(self, rows):
+        identities = set()
+        groups = defaultdict(set)
+        assignments, conflicts, unclassified = {}, [], []
+        for item in rows:
+            identity = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(identity, str) or not identity or identity in identities:
+                raise ValueError("invalid or duplicate taxonomy member identity")
+            identities.add(identity)
+            matches = [rule for rule in self.rules if self._matches(rule, item)]
+            axes = defaultdict(set)
+            for rule in matches:
+                axes[rule["axis"]].add(rule["label"])
+                groups[(rule["axis"], rule["label"])].add(identity)
+            if not matches:
+                unclassified.append(identity)
+            assignments[identity] = [{"axis": axis, "label": label,
+                                      "rule_ids": sorted(rule["id"] for rule in matches
+                                                         if rule["axis"] == axis and rule["label"] == label)}
+                                     for axis, labels in sorted(axes.items()) for label in sorted(labels)]
+            for axis, labels in axes.items():
+                if axis in self.exclusive_axes and len(labels) > 1:
+                    conflicts.append({"id": identity, "axis": axis, "labels": sorted(labels)})
+        return {"rule_version": self.version, "evidence_kind": "SEMANTIC_INFERRED",
+                "scanned_count": len(identities), "classified_count": len(identities) - len(unclassified),
+                "unclassified_ids": sorted(unclassified), "conflicts": conflicts,
+                "assignments": assignments,
+                "groups": [{"axis": axis, "label": label, "count": len(ids),
+                            "member_ids": sorted(ids)} for (axis, label), ids in sorted(groups.items())]}

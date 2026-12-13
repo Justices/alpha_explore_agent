@@ -433,7 +433,7 @@ def handler_for(
                                 raise ValueError("请选择完整的平台研究范围")
                             scope = {"region": params["region"], "delay": int(params["delay"]),
                                      "universe": params["universe"], "refresh": refresh == "1"}
-                            intelligence = DataIntelligence(catalog)
+                            intelligence = DataIntelligence(catalog, catalog)
                             if params.get("kind") == "categories" and not params.get("dataset_id"):
                                 result = intelligence.categories(**scope, category=params.get("category") or None)
                             elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):

@@ -51,7 +51,8 @@ class StructuralProfileTests(unittest.TestCase):
                          {"id": "d3", "name": "Third", "categories": [], "field_count": 3}]
         self.categories = [{"id": "analyst", "name": "Analyst"}]
         self.calls = []
-        self.service = DataIntelligence(SimpleNamespace(datasets=self.catalog, field_partition=self.partition))
+        self.service = DataIntelligence(SimpleNamespace(datasets=self.catalog),
+                                        SimpleNamespace(field_partition=self.partition))
 
     def catalog(self, region, delay, universe, refresh=False):
         self.calls.append(("datasets", region, delay, universe, refresh))

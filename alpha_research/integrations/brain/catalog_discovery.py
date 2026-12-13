@@ -7,7 +7,7 @@ snapshot digest. No unverified global field search or total is assumed.
 import re
 
 from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+from typing import Protocol
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -42,50 +42,17 @@ def _cursor(value, binding):
     return partition, offset, digest
 
 
+class PartitionSource(Protocol):
+    def identity(self) -> tuple[str, str]: ...
+    def read_partition(self, *, region, delay, universe, dataset, refresh=False, pinned=None) -> dict: ...
+
+
 class FieldCatalogQuery:
     """No model, simulation, task admission or independent HTTP client."""
 
-    def __init__(self, service, datasets):
-        self.service = service
+    def __init__(self, partitions: PartitionSource, datasets):
+        self.partitions = partitions
         self.datasets = datasets
-
-    def read_partition(self, *, region, delay, universe, dataset, refresh=False, pinned=None):
-        """Read a verified Dataset partition after caller proves membership."""
-        runtime = self.service.catalog
-        repository = runtime.snapshots
-        origin = runtime.transport.client.base_url
-        params = {"region": region, "delay": delay, "universe": universe,
-                  "dataset_id": dataset}
-        query = CatalogQuery.create("get_datafields", params, origin)
-        path = repository.path_for(query.relative)
-        # Maintenance itself owns the shared catalog lease. Do not nest it.
-        with repository.lease():
-            snapshot, digest, _ = repository.cached(path, query.expected, query.rows_key)
-        source = "research_snapshot"
-        if snapshot is None or refresh:
-            if pinned is not None:
-                raise ValueError("字段目录快照已失效，请从首页重新查询")
-            maintain = self.service.catalog_maintenance
-            if refresh:
-                maintain.pull("get_datafields", params)
-            else:
-                maintain.prepare("get_datafields", params)
-            source = "catalog_prepared"
-            with repository.lease():
-                snapshot, digest, _ = repository.cached(path, query.expected, query.rows_key)
-        if snapshot is None or digest is None:
-            raise PlatformError("field catalog snapshot unavailable")
-        if pinned is not None and pinned != digest:
-            raise ValueError("字段目录快照已变化，请从首页重新查询")
-        rows = snapshot[query.rows_key]
-        # Do not silently accept a row whose declared Dataset differs.
-        for row in rows:
-            owner = row.get("dataset")
-            owner = owner.get("id") if isinstance(owner, dict) else owner
-            if owner != dataset:
-                raise PlatformError("field catalog dataset identity mismatch")
-        return {"rows": rows, "snapshot_sha256": digest,
-                "observed_at": snapshot["metadata"]["fetched_at"], "cache_status": source}
 
     def query(self, *, region, delay, universe, dataset_id=None, category=None,
               q="", field_type=None, cursor=None, page_size=25, refresh=False):
@@ -106,12 +73,7 @@ class FieldCatalogQuery:
             partitions = [row for row in partitions if row["id"] == dataset_id]
             if not partitions:
                 raise ValueError("Dataset 不属于当前范围")
-        runtime = self.service.catalog
-        repository = runtime.snapshots
-        account = repository.account_namespace()
-        origin = runtime.transport.client.base_url
-        if not account:
-            raise PlatformError("catalog account identity unavailable")
+        account, origin = self.partitions.identity()
         binding = fingerprint_json({"account": account, "origin": origin, "scope": scope,
                            "category": category, "dataset": dataset_id, "q": q,
                            "type": field_type, "page_size": page_size,
@@ -134,7 +96,7 @@ class FieldCatalogQuery:
             raise ValueError("字段目录游标无效")
         selected = partitions[partition]
         dataset = selected["id"]
-        evidence = self.read_partition(region=region, delay=delay, universe=universe,
+        evidence = self.partitions.read_partition(region=region, delay=delay, universe=universe,
                                        dataset=dataset, refresh=refresh, pinned=pinned)
         rows, digest = evidence["rows"], evidence["snapshot_sha256"]
         needle = q.casefold()
