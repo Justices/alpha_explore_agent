@@ -252,6 +252,10 @@ class CatalogSnapshotRepository:
                 or reference.get("fetched_at") != snapshot["metadata"]["fetched_at"]):
             write_progress(f"原研究目录证据不可用 · {reason or '摘要或获取时间不匹配'}")
             raise PlatformError("pinned catalog evidence is unavailable")
-        if remember:
+        # The caller holds the catalog lease. A matching journal entry was
+        # already read and verified above; only legacy, unjournaled references
+        # need a second read/write to register their evidence. Keep all byte,
+        # digest, account, scope and expiry checks on every referenced read.
+        if remember and key not in pins:
             self._remember(root, relative, reference)
         return snapshot, path, digest
