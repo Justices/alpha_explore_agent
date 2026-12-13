@@ -211,6 +211,36 @@ class SemanticAnalysisTests(unittest.TestCase):
             self.assertFalse(saved["complete"])
             self.assertEqual(model.decide.call_count, 4)
 
+    def test_optional_source_metadata_keeps_field_packet_and_unknowns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = context(Path(directory) / "optional", count=2)
+            first.field_metadata_policy = "optional_enrichment_v1"
+            first.fields[0].pop("description")
+            first.fields[0].pop("units")
+            first.dataset_selection["description"] = None
+            model = Mock()
+            def optional_decision(task, request, **kwargs):
+                self.assertEqual(request["field_metadata_policy"], "optional_enrichment_v1")
+                if task == "analyze_dataset_semantics":
+                    payload = {"dataset": {"description_excerpt": None, "interpretation": "Dataset definition unknown",
+                        "uncertainties": ["Dataset description missing"], "attributes": dict.fromkeys(DATASET_ATTRIBUTES)}}
+                else:
+                    payload = {"fields": [{"field_id": row["id"], "description_excerpt": row.get("description"),
+                        "interpretation": "Observed numeric field; economic meaning uncertain",
+                        "semantic_role": "unknown", "signal_use": "unknown",
+                        "uncertainties": ["Publication timing and meaning require research"],
+                        "attributes": dict.fromkeys(FIELD_ATTRIBUTES)} for row in request["fields"]]}
+                return SimpleNamespace(decision=payload, call_id=task, identity=SimpleNamespace(session_id="test-session"))
+            model.decide.side_effect = optional_decision
+            profile, digest = prepare_semantics(first, model, None)
+            self.assertEqual(len(profile["fields"]), 2)
+            self.assertIsNone(profile["fields"][0]["description_excerpt"])
+            self.assertEqual(load_semantics(first, digest), profile)
+            record = read_json(first.batch_dir / "dataset_semantic_profile.json")
+            record["profile"]["fields"][0]["description_excerpt"] = "invented"
+            with self.assertRaises(ResearchError):
+                validate_record(record, semantic_inputs(first), complete=True)
+
     def test_missing_source_stops_before_model(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "a")

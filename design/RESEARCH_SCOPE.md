@@ -267,9 +267,15 @@ treat a missing correlation as zero or a completed simulation as qualification.
 The current implementation, task allocation, cache, state and recovery
 contracts, and release boundaries are maintained in [Current Design](CURRENT_DESIGN.md).
 
-For newly captured signal plans, economic hypotheses must trace to the
-captured Dataset description and exact descriptions of every used field.
-Distinguish source text, inferred semantic roles and uncertainty, and explain
-each field's role in the predictive mechanism. Missing source descriptions
-remain unresolved, not evidence of no signal. Source binding is a prerequisite,
-not a substitute for empirical testing or qualification.
+For newly captured signal plans, field identity, Dataset membership, supported
+storage type and platform/operator constraints remain mandatory. Descriptions,
+coverage statistics when absent, units, update timing, six-dimensional probes,
+and derived field profiles are optional research enrichment, not completeness
+gates. Known violations of the approved screening limits still exclude a field.
+Bind available source text exactly; represent missing excerpts as null and
+state uncertainty. Do not invent economic facts from an identifier or assume
+alignment, publication timing or a directional signal. Where an executable,
+falsifiable conditional experiment can be designed, missing enrichment alone
+must not prevent expression generation or admission. Explicit contradictions,
+invalid expressions, unknown submission safety and Candidate qualification
+requirements remain blocking. Previously captured plans retain their contract.

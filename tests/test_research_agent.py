@@ -893,6 +893,17 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
                 path.with_name("empty.json"), rejected, "risk60", scope
             )
 
+    def test_optional_field_statistics_do_not_exclude_unmeasured_fields(self):
+        from alpha_research.workflows.regular.field_catalog import _campaign_field_pool, _catalog
+        scope = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
+        field = {"id": "unknown_stats", "type": "MATRIX", "dataset": {"id": "risk60"}}
+        other = {**field, "id": "known_low", "coverage": .49}
+        foreign = {**field, "id": "foreign", "dataset": {"id": "other"}}
+        result = _campaign_field_pool(Path(self.tmp.name) / "optional.json",
+            [field, other, foreign], "risk60", scope, allow_missing_metadata=True)
+        self.assertEqual(result, [field])
+        self.assertEqual(set(_catalog(result, "risk60", allow_missing_metadata=True)), {"unknown_stats"})
+
     def test_missing_effective_settings_are_selected_and_live_validated(self):
         for key in ("decay", "truncation", "pasteurization"):
             self.config["scope"][key] = None
