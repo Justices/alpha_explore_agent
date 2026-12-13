@@ -107,6 +107,20 @@ class PipelineProgressTest(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(summary))
 
 
+    def test_independent_field_cache_telemetry_counts_fields_not_model_calls(self):
+        from alpha_research.application.queries.progress import observed_pipeline_metrics
+        summary = observed_pipeline_metrics([
+            {"phase": "semantic_field_cache", "metrics": {"fields": 10, "cache_hits": 8, "cache_misses": 2}},
+            {"phase": "semantic_field_cache", "metrics": {"fields": 5, "cache_hits": 5, "cache_misses": 0}},
+            {"phase": "model_completed", "metrics": {"elapsed_ms": 10}},
+        ])
+        self.assertEqual(summary["observations"], 3)
+        self.assertEqual(summary["phase_counts"]["semantic_field_cache"], 2)
+        self.assertEqual(summary["cache"]["semantic_field_cache"],
+                         {"cache_hits": 13, "cache_misses": 2, "saved_reuses": 0})
+        self.assertEqual(summary["model"]["returned"], 1)
+        self.assertIsNone(summary["model"]["token_in"])
+
     def test_diagnostic_and_model_cache_telemetry_preserves_unknowns(self):
         from alpha_research.application.queries.progress import observed_pipeline_metrics
         events = [

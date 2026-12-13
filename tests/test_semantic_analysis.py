@@ -132,6 +132,43 @@ class SemanticAnalysisTests(unittest.TestCase):
             self.assertEqual(model.decide.call_count, 2)
             self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f2", "f1", "f0"])
 
+    def test_independent_cache_hits_commit_as_one_checkpoint(self):
+        from unittest.mock import patch
+        from alpha_research.workflows.regular import semantic_field_plan
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.independent_context(Path(directory) / "a")
+            model = Mock()
+            model.decide.side_effect = decision
+            prepare_semantics(first, model, None)
+            second = self.independent_context(Path(directory) / "b")
+            second.fields.reverse()
+            model.reset_mock()
+            with patch.object(semantic_field_plan, "atomic_write_json",
+                              wraps=semantic_field_plan.atomic_write_json) as writes:
+                profile, digest = prepare_semantics(second, model, None)
+            self.assertEqual(model.decide.call_count, 1)  # Dataset input order changed.
+            self.assertEqual(writes.call_count, 2)  # Frozen plan + entire cached prefix.
+            self.assertEqual(load_semantics(second, digest), profile)
+
+    def test_independent_cache_invalidates_only_changed_field_diagnostics(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            first = self.independent_context(Path(directory) / "a", count=3)
+            second = self.independent_context(Path(directory) / "b", count=3)
+            first.test_diagnostics = [{"field_id": row["id"], "observation": 1} for row in first.fields]
+            second.test_diagnostics = copy.deepcopy(first.test_diagnostics)
+            second.test_diagnostics[1]["observation"] = 2
+            model = Mock()
+            model.decide.side_effect = decision
+            with patch("alpha_research.workflows.regular.semantic_analysis.project_field_diagnostics",
+                       side_effect=lambda ctx: {"field_diagnostics": ctx.test_diagnostics}):
+                prepare_semantics(first, model, None)
+                model.reset_mock()
+                profile, digest = prepare_semantics(second, model, None)
+                self.assertEqual(model.decide.call_count, 2)
+                self.assertEqual(model.decide.call_args.args[1]["target_field_ids"], ["f1"])
+                self.assertEqual(load_semantics(second, digest), profile)
+
     def test_independent_policy_does_not_reuse_legacy_packet_as_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             first = context(Path(directory) / "legacy", count=3)

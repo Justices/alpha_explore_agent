@@ -165,7 +165,10 @@ def validate_record(record, inputs, *, complete=False):
                 or stable_semantic_inputs(origin) != stable_semantic_inputs(inputs)):
             raise ResearchError("semantic request source provenance changed")
     if policy == POLICY:
-        return validate_field_record(record, inputs, complete=complete)
+        try:
+            return validate_field_record(record, inputs, complete=complete)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ResearchError("independent semantic evidence is malformed") from exc
     profile = record.get("profile")
     calls = record.get("analysis_calls")
     if not isinstance(profile, dict) or not isinstance(calls, list):

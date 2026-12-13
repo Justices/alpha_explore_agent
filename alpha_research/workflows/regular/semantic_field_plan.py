@@ -258,24 +258,38 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
                 metrics={"cache_hits": len(hits), "cache_misses": len(stable["fields"]) - len(hits),
                          "fields": len(stable["fields"])})
     entries = record["field_plan"]["entries"]
-    for index in range(len(record["analysis_calls"]) - 1, len(entries)):
-        if stopped():
-            raise ResearchError("stopped before semantic analysis")
-        entry = entries[index]
-        ids = entry["field_ids"]
-        if entry["kind"] == "cached":
-            rows, call = [entry["evidence"]["row"]], _cached_call(entry)
-        else:
-            request = _request(stable, dataset, ids, index)
-            rows, call = decide("analyze_field_semantics", request, ids,
-                                lambda answer: _ordered_fields(answer, request["fields"]))
-            call["field_request_sha256"] = fingerprint_json(request)
+    cursor = len(record["analysis_calls"]) - 1
+
+    def checkpoint(rows, calls, next_cursor):
         merged = {row["field_id"]: row for row in record["profile"]["fields"] + rows}
         record["profile"]["fields"] = [merged[row["id"]] for row in inputs["fields"] if row["id"] in merged]
-        record["analysis_calls"].append(call)
-        record["complete"] = index + 1 == len(entries)
+        record["analysis_calls"].extend(calls)
+        record["complete"] = next_cursor == len(entries)
         validate_record(record, inputs)
         atomic_write_json(path, record)
-        if entry["kind"] == "model":
-            for row in rows:
-                _publish(context, account, request, row, call)
+
+    # All cached entries precede model packets and have already been frozen.
+    # Apply their rows and individual provenance together; no repeated fsync
+    # or full-plan validation per hit, no external operation to reconcile.
+    cached_rows, cached_calls = [], []
+    while cursor < len(entries) and entries[cursor]["kind"] == "cached":
+        if stopped():
+            raise ResearchError("stopped before semantic analysis")
+        entry = entries[cursor]
+        cached_rows.append(entry["evidence"]["row"])
+        cached_calls.append(_cached_call(entry))
+        cursor += 1
+    if cached_calls:
+        checkpoint(cached_rows, cached_calls, cursor)
+
+    for index in range(cursor, len(entries)):
+        if stopped():
+            raise ResearchError("stopped before semantic analysis")
+        ids = entries[index]["field_ids"]
+        request = _request(stable, dataset, ids, index)
+        rows, call = decide("analyze_field_semantics", request, ids,
+                            lambda answer: _ordered_fields(answer, request["fields"]))
+        call["field_request_sha256"] = fingerprint_json(request)
+        checkpoint(rows, [call], index + 1)
+        for row in rows:
+            _publish(context, account, request, row, call)
