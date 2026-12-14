@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { issueResearchAction, readSummary, listModels, readCampaignPage } from '../../shared/api/research.js'
@@ -79,6 +80,7 @@ async function openSummary(row){
   catch(e){error.value=e.message}
   finally{busy.value=false}
 }
+const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"mono"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"预算"},{"key":"c5","label":"操作","required":true}]
 </script>
 <template>
   <StatePanel title="Regular Campaign 管理 · 范围、预算与续跑" :empty="false">
@@ -87,22 +89,21 @@ async function openSummary(row){
     <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
     <p class="notice">此处迁移旧版 Campaign 管理：显示用户硬约束、Dataset 子任务、覆盖率、预算与失败证据。恢复与持续研究沿用原任务模型快照；缺少快照时禁止猜测。删除只作用于本地研究证据，不会撤销已发送的平台请求。</p>
     <p v-if="campaignPage && !campaigns.length" class="notice">当前查询没有匹配的 Regular Campaign 记录。</p>
-    <div v-if="campaigns.length" class="scroll"><table>
-      <thead><tr><th>Campaign</th><th>状态</th><th>批次完成 / 尝试</th><th>覆盖率</th><th>预算</th><th>操作</th></tr></thead>
-      <tbody><tr v-for="row in campaigns" :key="campaignId(row)">
-        <td class="mono">{{ campaignId(row) }}</td><td>{{ row.status||'未知' }} <span v-if="row.contract_compatible===false" class="tag warn">旧契约不可续跑</span></td>
-        <td>{{ row.batches_completed??'未知' }} / {{ row.batches_attempted??'未知' }}</td>
-        <td>{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</td>
-        <td>{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</td>
-        <td><div class="actions">
+    <DataTable v-if="campaigns.length" :columns="campaignColumns" :rows="campaigns" :row-key="row=>campaignId(row)+':'+(row.task_id||'')+':'+(row.path||'')" layout-key="campaigns" label="Campaign 管理">
+      <template #cell-c0="{row}">{{ campaignId(row) }}</template>
+      <template #cell-c1="{row}">{{ row.status||'未知' }} <span v-if="row.contract_compatible===false" class="tag warn">旧契约不可续跑</span></template>
+      <template #cell-c2="{row}">{{ row.batches_completed??'未知' }} / {{ row.batches_attempted??'未知' }}</template>
+      <template #cell-c3="{row}">{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</template>
+      <template #cell-c4="{row}">{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</template>
+      <template #cell-c5="{row}"><div class="actions">
           <button v-if="row.has_summary" type="button" :disabled="busy" @click="openSummary(row)">查看复盘</button>
           <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
           <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
           <button v-if="!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
-        </div></td>
-      </tr><tr v-for="row in campaigns" :key="campaignId(row)+':detail'"><td colspan="6"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
-    </table></div>
+        </div></template>
+      <template #detail="{row}"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
+    </DataTable>
     <PaginationControls :result="campaignPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <section v-if="adoptTarget" class="panel" aria-label="历史 Campaign 接续设置">
       <h3>接续历史 Campaign · {{ campaignId(adoptTarget) }}</h3>

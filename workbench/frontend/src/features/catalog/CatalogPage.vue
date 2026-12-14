@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
@@ -263,6 +264,7 @@ async function refreshCurrentTaxonomy(target,expected){
 
 onMounted(()=>{if(store.credentials?.configured)loadSettings()})
 onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();graphController?.abort()})
+const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mono"},{"key":"c1","label":"类别"},{"key":"c2","label":"所属 Universe"},{"key":"c3","label":"字段数（平台报告）"},{"key":"c4","label":"操作","required":true}]
 </script>
 <template>
   <StatePanel title="平台目录 · Region / Delay / Universe" :error="''" :empty="false">
@@ -296,14 +298,13 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     <p v-if="prepareNotice" class="notice" role="status">{{ prepareNotice }}</p>
     <p v-if="prepareError" class="notice error" role="alert">{{ prepareError }}</p>
     <FilterBar v-if="!isCognition && ready" v-model:query="datasetQuery" :direction="datasetDirection" :busy="catalogLoading" placeholder="Dataset ID / 名称 / Category" sort-label="Dataset ID" @search="searchDatasets" @order="orderDatasets" @refresh="loadDatasets(false)" />
-    <div v-if="!isCognition && catalog?.complete && datasetRows.length" class="scroll">
-      <table><thead><tr><th>Dataset</th><th>类别</th><th>所属 Universe</th><th>字段数（平台报告）</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="row in datasetRows" :key="row.id">
-          <td class="mono">{{ row.id }} · {{ row.name || '未知' }}</td><td>{{ row.categories?.join('、') || '未知' }}</td>
-          <td>{{ row.universes?.join('、') || '未知' }}</td><td>{{ row.field_count ?? '未报告' }}</td>
-          <td><div class="actions"><button type="button" @click="chooseDataset(row.id)">查看画像</button><button type="button" :disabled="preparingDataset!==''" @click="prepareDatasetFields(row.id)">{{ preparingDataset===row.id?'准备中…':'准备字段目录' }}</button></div></td>
-        </tr></tbody></table>
-    </div>
+    <DataTable v-if="!isCognition && catalog?.complete && datasetRows.length" :columns="datasetColumns" :rows="datasetRows" row-key="id" layout-key="datasets" label="Dataset 目录">
+      <template #cell-c0="{row}">{{ row.id }} · {{ row.name || '未知' }}</template>
+      <template #cell-c1="{row}">{{ row.categories?.join('、') || '未知' }}</template>
+      <template #cell-c2="{row}">{{ row.universes?.join('、') || '未知' }}</template>
+      <template #cell-c3="{row}">{{ row.field_count ?? '未报告' }}</template>
+      <template #cell-c4="{row}"><div class="actions"><button type="button" @click="chooseDataset(row.id)">查看画像</button><button type="button" :disabled="preparingDataset!==''" @click="prepareDatasetFields(row.id)">{{ preparingDataset===row.id?'准备中…':'准备字段目录' }}</button></div></template>
+    </DataTable>
     <p v-else-if="catalog?.complete && !datasets.length" class="notice">平台返回了完整但无匹配的数据集目录。</p>
     <p v-else-if="!isCognition && catalog?.complete && !datasetRows.length" class="notice">当前搜索无匹配 Dataset。</p>
     <PaginationControls v-if="!isCognition && catalog?.complete" :result="catalog" :page-size="datasetSize" :busy="catalogLoading" @page="goDatasetPage" @size="resizeDatasets" />

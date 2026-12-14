@@ -978,3 +978,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - E/F Vue 状态收口：route-aware read policy、无全局全量 Agent/手工快照、执行证据分页、总览预览、重复表移除。未执行；前端 mock 和跨路由回归素材继续补齐。
+
+
+- E 公共表格：DataTable 的列显示/列宽/粘性表头/逐行详情与核心八表迁移已施工；行键明确区分 Campaign/执行记录归属。SRP UI 表格与业务操作分离，OCP slots 扩展列，LSP 原内容及事件保留待浏览器回归，DIP/ISP 不访问平台/存储，LoD 只消费 props。未运行构建或测试；特殊 Field/Graph 表尚未统一。

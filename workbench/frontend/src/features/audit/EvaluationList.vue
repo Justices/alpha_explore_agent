@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
@@ -39,6 +40,7 @@ function changeSize(size){pageSize.value=size;page.value=1}
 function changeSort(){page.value=1}
 function flip(){direction.value=direction.value==='desc'?'asc':'desc';page.value=1}
 function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
+const evaluationColumns=[{"key":"c0","label":"Alpha","required":true,"class":"mono"},{"key":"c1","label":"更新时间"},{"key":"c2","label":"流程"},{"key":"c3","label":"证据来源"},{"key":"c4","label":"审核状态"},{"key":"c5","label":"RA fail count"},{"key":"c6","label":"Sharpe / Fitness / Turnover"},{"key":"c7","label":"Drawdown / Coverage / Robustness / Costs"},{"key":"c8","label":"PC / SC / Pairwise"},{"key":"c9","label":"本地自相关预检"},{"key":"c10","label":"资格 / 版本"},{"key":"c11","label":"失败 / 待补","class":"wrap"},{"key":"c12","label":"审核与证据明细","required":true}]
 </script>
 <template>
   <StatePanel :title="title" :error="''" :loading="false" :empty="false">
@@ -55,24 +57,22 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
       <button type="button" :disabled="busy" @click="load">刷新</button>
       <span class="muted">缺失指标不推断、不补零</span>
     </div>
-    <div v-if="rows && result.length" class="scroll">
-      <table>
-        <thead><tr><th>Alpha</th><th>更新时间</th><th>流程</th><th>证据来源</th><th>审核状态</th><th>RA fail count</th><th>Sharpe / Fitness / Turnover</th><th>Drawdown / Coverage / Robustness / Costs</th><th>PC / SC / Pairwise</th><th>本地自相关预检</th><th>资格 / 版本</th><th>失败 / 待补</th><th>审核与证据明细</th></tr></thead>
-        <tbody><tr v-for="(row,index) in result" :key="row.id || row.alpha_id + ':' + index">
-          <td class="mono">{{ text(row.alpha_id) }}</td><td>{{ time(row) }}</td><td>{{ text(row.workflow) }}</td>
-          <td>{{ evidenceOrigin(row) }}</td><td>{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</td>
-          <td>{{ text(row.ra_fail_count) }}</td>
-          <td>{{ text(row.metrics?.sharpe) }} / {{ text(row.metrics?.fitness) }} / {{ text(row.metrics?.turnover) }}</td>
-          <td>{{ text(row.metrics?.drawdown) }} / {{ text(row.metrics?.coverage) }} / {{ text(row.metrics?.robustness) }} / {{ text(row.metrics?.costs) }}</td>
-          <td>{{ text(row.correlations?.prod) }} / {{ text(row.correlations?.self) }} / {{ text(row.correlations?.pairwise) }}</td>
-          <td>{{ text(row.evidence_refs?.local_self_correlation?.status) }} / {{ text(row.evidence_refs?.local_self_correlation?.value) }} / {{ text(row.evidence_refs?.local_self_correlation?.limit) }}</td>
-          <td>{{ row.policy_current===false?'策略已过期':row.policy_current===true?'策略一致':'版本待核验' }}
-            · {{ row.evidence_origin==='OFFLINE_DOMAIN_MOCK'?'模拟':row.qualified===true?'服务端符合':row.qualified===false?'不符合':'未判定' }}</td>
-          <td class="wrap">失败：{{ (row.failures||[]).join('、')||'—' }}；待补：{{ (row.pending||[]).join('、')||'—' }}</td>
-          <td><details><summary>审核 / 证据明细</summary><pre class="detail">{{ refs(row) }}</pre></details></td>
-        </tr></tbody>
-      </table>
-    </div>
+    <DataTable v-if="rows && result.length" :columns="evaluationColumns" :rows="result" :row-key="(row,index)=>(row.task_id||'')+':'+(row.path||row.id||row.alpha_id||index)" :layout-key="'evaluation-'+props.kind" label="审核历史">
+      <template #cell-c0="{row,index}">{{ text(row.alpha_id) }}</template>
+      <template #cell-c1="{row,index}">{{ time(row) }}</template>
+      <template #cell-c2="{row,index}">{{ text(row.workflow) }}</template>
+      <template #cell-c3="{row,index}">{{ evidenceOrigin(row) }}</template>
+      <template #cell-c4="{row,index}">{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</template>
+      <template #cell-c5="{row,index}">{{ text(row.ra_fail_count) }}</template>
+      <template #cell-c6="{row,index}">{{ text(row.metrics?.sharpe) }} / {{ text(row.metrics?.fitness) }} / {{ text(row.metrics?.turnover) }}</template>
+      <template #cell-c7="{row,index}">{{ text(row.metrics?.drawdown) }} / {{ text(row.metrics?.coverage) }} / {{ text(row.metrics?.robustness) }} / {{ text(row.metrics?.costs) }}</template>
+      <template #cell-c8="{row,index}">{{ text(row.correlations?.prod) }} / {{ text(row.correlations?.self) }} / {{ text(row.correlations?.pairwise) }}</template>
+      <template #cell-c9="{row,index}">{{ text(row.evidence_refs?.local_self_correlation?.status) }} / {{ text(row.evidence_refs?.local_self_correlation?.value) }} / {{ text(row.evidence_refs?.local_self_correlation?.limit) }}</template>
+      <template #cell-c10="{row,index}">{{ row.policy_current===false?'策略已过期':row.policy_current===true?'策略一致':'版本待核验' }}
+            · {{ row.evidence_origin==='OFFLINE_DOMAIN_MOCK'?'模拟':row.qualified===true?'服务端符合':row.qualified===false?'不符合':'未判定' }}</template>
+      <template #cell-c11="{row,index}">失败：{{ (row.failures||[]).join('、')||'—' }}；待补：{{ (row.pending||[]).join('、')||'—' }}</template>
+      <template #cell-c12="{row,index}"><details><summary>审核 / 证据明细</summary><pre class="detail">{{ refs(row) }}</pre></details></template>
+    </DataTable>
     <PaginationControls :result="rows" :page-size="pageSize" :busy="busy" :sizes="[10,20,50,100]" @page="go" @size="changeSize" />
   </StatePanel>
 

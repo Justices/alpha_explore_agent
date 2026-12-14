@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
@@ -62,6 +63,8 @@ function detail(row){
   },null,2)
 }
 function clearFilters(){Object.assign(filters,defaults)}
+const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono"},{"key":"c1","label":"Workflow / Region"},{"key":"c2","label":"Candidate"},{"key":"c3","label":"Preferred"},{"key":"c4","label":"RA fail count"},{"key":"c5","label":"本地 SC 预检"},{"key":"c6","label":"Sharpe / Fitness"},{"key":"c7","label":"Turnover / Drawdown"},{"key":"c8","label":"PC / SC"},{"key":"c9","label":"评估证据"},{"key":"c10","label":"对比","required":true}]
+const manualColumns=[{"key":"c0","label":"名称 / Alpha ID","required":true},{"key":"c1","label":"Workflow / Region"},{"key":"c2","label":"手工记录中的审核字段"},{"key":"c3","label":"Sharpe / Fitness"},{"key":"c4","label":"Turnover / Drawdown"},{"key":"c5","label":"证据"},{"key":"c6","label":"对比","required":true}]
 </script>
 <template>
   <StatePanel title="候选筛选 · 仅浏览，不计算资格" :error="''" :loading="false" :empty="false">
@@ -95,19 +98,20 @@ function clearFilters(){Object.assign(filters,defaults)}
     <p v-if="agentLoading" class="notice">读取当前页…</p>
     <p v-if="agentAvailable && !visibleAgents.length" class="notice">当前筛选没有匹配的 Agent Alpha。</p>
     <p v-if="!agentAvailable" class="notice">Candidate 池状态未知；本区不展示手工记录替代结果。</p>
-    <div v-if="agentAvailable && visibleAgents.length" class="scroll"><table>
-      <thead><tr><th>Alpha ID</th><th>Workflow / Region</th><th>Candidate</th><th>Preferred</th><th>RA fail count</th><th>本地 SC 预检</th><th>Sharpe / Fitness</th><th>Turnover / Drawdown</th><th>PC / SC</th><th>评估证据</th><th>对比</th></tr></thead>
-      <tbody><tr v-for="row in visibleAgents" :key="row.key">
-        <td class="mono">{{ row.alphaId }}</td><td>{{ row.workflow || '—' }} / {{ row.region || '—' }}</td>
-        <td>{{ row.status || '未知' }}</td><td>{{ row.preferred || '未知' }}</td><td>{{ getValue(row,'ra') }}</td>
-        <td>{{ row.localSelfStatus }} / {{ getValue(row,'localSelf.value') }}</td>
-        <td>{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</td>
-        <td>{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</td>
-        <td>{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</td>
-        <td>{{ row.evidenceAvailable ? '唯一 SHA 匹配' : '评估明细待核验' }}</td>
-        <td><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></td>
-      </tr><tr v-for="row in visibleAgents" :key="row.key+':details'"><td colspan="11"><details><summary>{{ row.alphaId }} · 研究与证据详情</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
-    </table></div>
+    <DataTable v-if="agentAvailable && visibleAgents.length" :columns="agentColumns" :rows="visibleAgents" row-key="key" layout-key="candidate-agent" label="Agent Candidate 池">
+      <template #cell-c0="{row}">{{ row.alphaId }}</template>
+      <template #cell-c1="{row}">{{ row.workflow || '—' }} / {{ row.region || '—' }}</template>
+      <template #cell-c2="{row}">{{ row.status || '未知' }}</template>
+      <template #cell-c3="{row}">{{ row.preferred || '未知' }}</template>
+      <template #cell-c4="{row}">{{ getValue(row,'ra') }}</template>
+      <template #cell-c5="{row}">{{ row.localSelfStatus }} / {{ getValue(row,'localSelf.value') }}</template>
+      <template #cell-c6="{row}">{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</template>
+      <template #cell-c7="{row}">{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</template>
+      <template #cell-c8="{row}">{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</template>
+      <template #cell-c9="{row}">{{ row.evidenceAvailable ? '唯一 SHA 匹配' : '评估明细待核验' }}</template>
+      <template #cell-c10="{row}"><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></template>
+      <template #detail="{row}"><details><summary>{{ row.alphaId }} · 研究与证据详情</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
+    </DataTable>
     <PaginationControls :result="agentAvailable?agentPage:null" :page-size="agentSize" :busy="agentLoading" @page="goAgent" @size="resizeAgent" />
   </StatePanel>
 
@@ -117,17 +121,16 @@ function clearFilters(){Object.assign(filters,defaults)}
     <p v-if="manualLoading" class="notice">读取当前页…</p>
     <p v-else-if="!manualPage" class="notice">手工项目记录不可读取。</p>
     <p v-else-if="!visibleManual.length" class="notice">当前筛选没有匹配的手工 Alpha。</p>
-    <div v-if="manualPage && visibleManual.length" class="scroll"><table>
-      <thead><tr><th>名称 / Alpha ID</th><th>Workflow / Region</th><th>手工记录中的审核字段</th><th>Sharpe / Fitness</th><th>Turnover / Drawdown</th><th>证据</th><th>对比</th></tr></thead>
-      <tbody><tr v-for="row in visibleManual" :key="row.key">
-        <td>{{ row.name }}<div class="mono muted">{{ row.alphaId || '未绑定' }}</div></td><td>{{ row.workflow || '—' }} / {{ row.region || '—' }}</td>
-        <td>{{ row.status }} / {{ row.preferred || '—' }}</td>
-        <td>{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</td>
-        <td>{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</td>
-        <td>手工 · 非权威</td>
-        <td><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.name+' 对比'" @change="toggle(row)" /></td>
-      </tr><tr v-for="row in visibleManual" :key="row.key+':details'"><td colspan="7"><details><summary>{{ row.name }} · 研究材料详情</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
-    </table></div>
+    <DataTable v-if="manualPage && visibleManual.length" :columns="manualColumns" :rows="visibleManual" row-key="key" layout-key="candidate-manual" label="手工 Alpha 成果">
+      <template #cell-c0="{row}">{{ row.name }}<div class="mono muted">{{ row.alphaId || '未绑定' }}</div></template>
+      <template #cell-c1="{row}">{{ row.workflow || '—' }} / {{ row.region || '—' }}</template>
+      <template #cell-c2="{row}">{{ row.status }} / {{ row.preferred || '—' }}</template>
+      <template #cell-c3="{row}">{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</template>
+      <template #cell-c4="{row}">{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</template>
+      <template #cell-c5="{row}">手工 · 非权威</template>
+      <template #cell-c6="{row}"><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.name+' 对比'" @change="toggle(row)" /></template>
+      <template #detail="{row}"><details><summary>{{ row.name }} · 研究材料详情</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
+    </DataTable>
     <PaginationControls :result="manualPage" :page-size="manualSize" :busy="manualLoading" @page="goManual" @size="resizeManual" />
   </StatePanel>
 </template>

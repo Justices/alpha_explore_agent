@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, reactive, ref, toRaw, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { saveRecords,readRecordPage } from '../../shared/api/records.js'
@@ -155,6 +156,7 @@ async function importRecords(event){
   } catch(e) { if(!error.value)error.value='导入失败：'+e.message }
   finally{snapshot.value=null;busy.value=false}
 }
+const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","label":"Alpha ID"},{"key":"c2","label":"关联任务"},{"key":"c3","label":"回测证据"},{"key":"c4","label":"操作","required":true}]
 </script>
 <template>
   <RecordCaseEditor v-if="editingCase" :case-record="editingCase" @save="updateCase" @cancel="closeEditor" />
@@ -243,12 +245,13 @@ async function importRecords(event){
     <PaginationControls :result="casePage" :page-size="caseSize" :busy="caseLoading||busy" @page="goCase" @size="resizeCase" />
     <h3 class="subheading">手工 Alpha（{{ alphaPage?.total ?? '未知' }}）</h3>
     <FilterBar v-model:query="alphaSearch" :direction="alphaDirection" :busy="alphaLoading||busy" placeholder="Alpha ID / 名称 / 任务" sort-label="记录 ID" @search="searchAlpha" @order="orderAlpha" @refresh="refreshAlphas" />
-    <div v-if="alphaRows.length" class="scroll"><table><thead><tr><th>名称</th><th>Alpha ID</th><th>关联任务</th><th>回测证据</th><th>操作</th></tr></thead>
-      <tbody><tr v-for="a in alphaRows" :key="a.id">
-        <td>{{ a.name }}</td><td>{{ a.alphaId || '未绑定' }}</td>
-        <td>{{ a.case_name || '不存在' }}</td>
-        <td>{{ a.receipt_present ? '仅有手工引用' : '待补' }}</td><td><button type="button" :disabled="busy||editorOpen||alphaLoading" @click="openEditor('alpha',a)">编辑与审核证据</button></td>
-      </tr></tbody></table></div>
+    <DataTable v-if="alphaRows.length" :columns="alphaColumns" :rows="alphaRows" row-key="id" layout-key="manual-alpha" label="手工 Alpha 记录">
+      <template #cell-c0="{row: a}">{{ a.name }}</template>
+      <template #cell-c1="{row: a}">{{ a.alphaId || '未绑定' }}</template>
+      <template #cell-c2="{row: a}">{{ a.case_name || '不存在' }}</template>
+      <template #cell-c3="{row: a}">{{ a.receipt_present ? '仅有手工引用' : '待补' }}</template>
+      <template #cell-c4="{row: a}"><button type="button" :disabled="busy||editorOpen||alphaLoading" @click="openEditor('alpha',a)">编辑与审核证据</button></template>
+    </DataTable>
     <PaginationControls :result="alphaPage" :page-size="alphaSize" :busy="alphaLoading||busy" @page="goAlpha" @size="resizeAlpha" />
   </StatePanel>
   <p class="notice">手工研究任务和 Alpha 的创建/编辑均为本地研究记录，不会启动 Agent 或 Simulation；所有硬约束、字段与审核信息按原记录契约保存。列表分页；打开编辑时读取完整原始快照及 ETag，冲突不自动覆盖。</p>

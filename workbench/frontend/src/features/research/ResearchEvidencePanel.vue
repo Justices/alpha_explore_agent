@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -26,6 +27,7 @@ async function recover(row){
   }catch(e){actionError.value=e.message+'。请先回读任务与原回执，不要直接重发。'}
   finally{busy.value=false}
 }
+const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":"c1","label":"来源 Alpha","class":"mono"},{"key":"c2","label":"执行状态"},{"key":"c3","label":"Candidate / Preferred"},{"key":"c4","label":"策略"},{"key":"c5","label":"候选 Alpha","class":"mono"},{"key":"c6","label":"范围"},{"key":"c7","label":"符合范围 Alpha"},{"key":"c8","label":"未解决"},{"key":"c9","label":"目标 / 改动","class":"wrap"},{"key":"c10","label":"Simulation"},{"key":"c11","label":"Alpha 提交"},{"key":"c12","label":"来源完整性"},{"key":"c13","label":"Sharpe"},{"key":"c14","label":"Fitness"},{"key":"c15","label":"Turnover"},{"key":"c16","label":"Returns"},{"key":"c17","label":"Drawdown"},{"key":"c18","label":"Margin"},{"key":"c19","label":"Weight"},{"key":"c20","label":"恢复","required":true}]
 </script>
 <template>
   <p v-if="actionMessage" class="notice" role="status">{{ actionMessage }}</p>
@@ -36,26 +38,30 @@ async function recover(row){
     <p v-if="loading&&!result" class="notice">正在读取执行证据页…</p>
     <p class="notice">此处展示 Agent 已保存的运行、来源快照和候选分支证据。指标变化不代表审核通过；Simulation 与 Alpha 提交标记按原记录显示，未知保持未记录。</p>
     <p v-if="result&&!rows.length" class="notice">当前查询没有匹配的 Super / Optimization 执行证据。</p>
-    <div v-if="rows.length" class="scroll research-evidence-table"><table>
-      <thead><tr><th>类型 / ID</th><th>来源 Alpha</th><th>执行状态</th><th>Candidate / Preferred</th><th>策略</th><th>候选 Alpha</th><th>范围</th><th>符合范围 Alpha</th><th>未解决</th><th>目标 / 改动</th><th>Simulation</th><th>Alpha 提交</th><th>来源完整性</th><th>Sharpe</th><th>Fitness</th><th>Turnover</th><th>Returns</th><th>Drawdown</th><th>Margin</th><th>Weight</th><th>恢复</th></tr></thead>
-      <tbody>
-        <template v-for="row in rows" :key="row.key">
-          <tr>
-            <td>{{ row.kind }}<div class="mono muted">{{ row.id }}</div></td>
-            <td class="mono">{{ row.sourceAlphaId }}</td><td>{{ row.status }}</td>
-            <td>{{ row.candidateStatus }} / {{ row.preferredStatus }}</td><td>{{ row.policyStatus }}</td>
-            <td class="mono">{{ row.candidateAlphaId }}</td><td>{{ row.scope }}</td>
-            <td>{{ row.eligibleAlphaCount }}</td><td>{{ row.unresolvedCount }}</td>
-            <td class="wrap">{{ row.objective }}<div class="muted">{{ row.changes }}</div></td>
-            <td>{{ row.simulationInvoked }}</td><td>{{ row.submissionInvoked }}</td>
-            <td>{{ row.sourceUnchanged }}</td><td>{{ row.sharpe }}</td><td>{{ row.fitness }}</td>
-            <td>{{ row.turnover }}</td><td>{{ row.returns }}</td><td>{{ row.drawdown }}</td>
-            <td>{{ row.margin }}</td><td>{{ row.weight }}</td><td>{{ row.recoveryStatus }} <button v-if="row.recoverable" type="button" :disabled="busy" @click="recover(row)">{{ row.recoveryAction==='adopt'?'接管回执':'核对回执' }}</button></td>
-          </tr>
-          <tr><td colspan="21"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr>
-        </template>
-      </tbody>
-    </table></div>
+    <DataTable v-if="rows.length" :columns="runtimeColumns" :rows="rows" row-key="key" layout-key="runtime" label="执行证据">
+      <template #cell-c0="{row}">{{ row.kind }}<div class="mono muted">{{ row.id }}</div></template>
+      <template #cell-c1="{row}">{{ row.sourceAlphaId }}</template>
+      <template #cell-c2="{row}">{{ row.status }}</template>
+      <template #cell-c3="{row}">{{ row.candidateStatus }} / {{ row.preferredStatus }}</template>
+      <template #cell-c4="{row}">{{ row.policyStatus }}</template>
+      <template #cell-c5="{row}">{{ row.candidateAlphaId }}</template>
+      <template #cell-c6="{row}">{{ row.scope }}</template>
+      <template #cell-c7="{row}">{{ row.eligibleAlphaCount }}</template>
+      <template #cell-c8="{row}">{{ row.unresolvedCount }}</template>
+      <template #cell-c9="{row}">{{ row.objective }}<div class="muted">{{ row.changes }}</div></template>
+      <template #cell-c10="{row}">{{ row.simulationInvoked }}</template>
+      <template #cell-c11="{row}">{{ row.submissionInvoked }}</template>
+      <template #cell-c12="{row}">{{ row.sourceUnchanged }}</template>
+      <template #cell-c13="{row}">{{ row.sharpe }}</template>
+      <template #cell-c14="{row}">{{ row.fitness }}</template>
+      <template #cell-c15="{row}">{{ row.turnover }}</template>
+      <template #cell-c16="{row}">{{ row.returns }}</template>
+      <template #cell-c17="{row}">{{ row.drawdown }}</template>
+      <template #cell-c18="{row}">{{ row.margin }}</template>
+      <template #cell-c19="{row}">{{ row.weight }}</template>
+      <template #cell-c20="{row}">{{ row.recoveryStatus }} <button v-if="row.recoverable" type="button" :disabled="busy" @click="recover(row)">{{ row.recoveryAction==='adopt'?'接管回执':'核对回执' }}</button></template>
+      <template #detail="{row}"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
+    </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading||busy" @page="go" @size="resize" />
   </StatePanel>
 </template>

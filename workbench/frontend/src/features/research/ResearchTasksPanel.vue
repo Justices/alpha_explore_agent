@@ -1,4 +1,5 @@
 <script setup>
+import DataTable from '../../shared/ui/DataTable.vue'
 import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -78,6 +79,7 @@ async function loadSummary(row) {
   catch(e) { error.value = e.message }
   finally { busy.value = false }
 }
+const taskColumns=[{"key":"c0","label":"任务类型 / ID","required":true,"class":"mono"},{"key":"c1","label":"状态 / 回执"},{"key":"c2","label":"槽位 / 在途"},{"key":"c3","label":"允许操作","required":true}]
 </script>
 
 <template>
@@ -91,16 +93,13 @@ async function loadSummary(row) {
     </div>
     <p v-if="taskPage?.enabled === false" class="notice">监督器未启用，以下仅为持久状态快照。</p>
     <p v-if="taskPage && !tasks.length" class="notice">当前查询没有匹配的受管任务。</p>
-    <div v-if="tasks.length" class="scroll"><table>
-      <thead><tr><th>任务类型 / ID</th><th>状态 / 回执</th><th>槽位 / 在途</th><th>允许操作</th></tr></thead>
-      <tbody><tr v-for="row in tasks" :key="row.task_id">
-        <td class="mono">{{ row.workflow || '未知' }} / {{ row.task_id }}</td>
-        <td>{{ row.status || '未知' }} <span v-if="row.stop_requested" class="tag warn">已请求停止</span>
+    <DataTable v-if="tasks.length" :columns="taskColumns" :rows="tasks" row-key="task_id" layout-key="tasks" label="任务监督器">
+      <template #cell-c0="{row}">{{ row.workflow || '未知' }} / {{ row.task_id }}</template>
+      <template #cell-c1="{row}">{{ row.status || '未知' }} <span v-if="row.stop_requested" class="tag warn">已请求停止</span>
           <span v-if="row.contract_compatible === false" class="tag warn">旧执行契约不可恢复</span>
-          <div v-if="row.outcome" class="muted">{{ row.outcome.result_status || row.outcome.status || '终态待核实' }}</div>
-        </td>
-        <td>{{ row.reserved_slots ?? '未知' }}/{{ row.slots ?? '未知' }} · {{ row.pending_simulations ?? '未知' }}</td>
-        <td><div class="actions">
+          <div v-if="row.outcome" class="muted">{{ row.outcome.result_status || row.outcome.status || '终态待核实' }}</div></template>
+      <template #cell-c2="{row}">{{ row.reserved_slots ?? '未知' }}/{{ row.slots ?? '未知' }} · {{ row.pending_simulations ?? '未知' }}</template>
+      <template #cell-c3="{row}"><div class="actions">
           <a :href="'/api/tasks/' + encodeURIComponent(row.task_id) + '/status'" target="_blank" rel="noopener">详情</a>
           <a :href="'/api/tasks/' + encodeURIComponent(row.task_id) + '/events'" target="_blank" rel="noopener">事件</a>
           <button v-if="active.has(row.status)" type="button" :disabled="busy || row.stop_requested" @click="action('stop',row)">停止</button>
@@ -108,8 +107,9 @@ async function loadSummary(row) {
           <button v-if="canResume(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('resume',row)">续跑 Regular</button>
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="loadSummary(row)">复盘</button>
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="action('delete',row)">删除本地证据</button>
-        </div></td>
-        </tr><tr v-for="row in tasks" :key="row.task_id+':telemetry'"><td colspan="4"><details><summary>完整执行遥测 / 冻结证据 · {{ row.task_id }}</summary><pre class="detail">{{ JSON.stringify({expression_queue:row.expression_queue,native_simulations:row.native_simulations,pipeline_stages:row.pipeline_stages,pipeline_metrics:row.pipeline_metrics,runtime_observations:row.runtime_observations,batch_context:row.batch_context,budget:row.budget,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2) }}</pre></details></td></tr></tbody></table></div>
+        </div></template>
+      <template #detail="{row}"><details><summary>完整执行遥测 / 冻结证据 · {{ row.task_id }}</summary><pre class="detail">{{ JSON.stringify({expression_queue:row.expression_queue,native_simulations:row.native_simulations,pipeline_stages:row.pipeline_stages,pipeline_metrics:row.pipeline_metrics,runtime_observations:row.runtime_observations,batch_context:row.batch_context,budget:row.budget,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2) }}</pre></details></template>
+    </DataTable>
     <PaginationControls :result="taskPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
