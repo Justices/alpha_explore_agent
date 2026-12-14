@@ -40,7 +40,7 @@ const initialRecords={
     preferredStatus:'preferred',preferredRef:'preferred-ref',fields:'close,volume',
     operators:'rank,zscore',idea:'manual hypothesis'}]
 }
-async function mockWorkbenchApi(page){
+async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
   const writes=[]
   let records=structuredClone(initialRecords)
   let etag='"'+'a'.repeat(64)+'"'
@@ -54,7 +54,7 @@ async function mockWorkbenchApi(page){
         status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
       })
       else if(path==='/api/launches')body={items:[]}
-      else if(path==='/api/credentials')body={configured:false,authenticated:false}
+      else if(path==='/api/credentials')body={configured:feedbackEnabled,authenticated:feedbackEnabled}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
         {region:'USA',delay:1,universes:['TOP3000']}
@@ -81,6 +81,21 @@ async function mockWorkbenchApi(page){
       }
       else if(path==='/api/slots')body={available:0}
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
+    }
+    if(request.method()==='POST'&&path==='/api/intelligence/feedback'){
+      const payload=request.postDataJSON()
+      if(payload.action==='inbox')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+        items:[{workflow:'regular',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
+          items:[{sha256:'a'.repeat(64),proposal:{kind:'research_direction',alpha_id:'ALPHA-FB-1',
+            field_ids:['analyst_revision_ratio'],hypothesis:'analyst revisions predict future returns'},
+            publication:{status:'PENDING_REVIEW',review_note:''}}],retry:{generate:{status:'RETRY_REQUIRED'}}}],
+        next_cursor:null,scanned:1,unavailable_records:0,tasks_scanned:1,sources_scanned:1,unavailable_sources:0,
+        consistency:'LIVE_SCAN'
+      })})
+      writes.push({path,method:'POST',payload})
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+        status:payload.action==='retry'?'RETRY_ACCEPTED':'REVIEW_RECORDED'
+      })})
     }
     if(request.method()==='POST'&&path==='/api/workbench-records'){
       const payload=request.postDataJSON()
@@ -283,4 +298,45 @@ test('editing a performance metric preserves terminal RA and invalidates downstr
   for(const key of ['local','prod','self','pairwise'])expect(alpha.metrics[key]).toBeUndefined()
   for(const key of ['localRef','corrRef','pairRef','auditRef','preferredRef','auditStatus','preferredStatus'])
     expect(alpha[key]).toBeNull()
+})
+
+
+test('feedback review requires a note and explicit confirmation, then locks writes until reread',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
+  await page.goto('/vue/#/feedback')
+  await page.getByRole('button',{name:'从首页重新扫描'}).click()
+  await expect(page.getByText(/task-feedback-1/)).toBeVisible()
+  await page.getByText(/research_direction/).click()
+  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await expect(page.getByRole('alert')).toContainText('复核依据不能为空')
+  expect(writes).toHaveLength(0)
+  await page.getByLabel('复核依据（必填）').fill('已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。')
+  page.once('dialog',dialog=>dialog.dismiss())
+  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  expect(writes).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await expect(page.getByRole('status')).toContainText('REVIEW_RECORDED')
+  await expect(page.getByText(/上次写入已发出或结果未知/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'接受为建议性知识'})).toBeDisabled()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
+    action:'accept',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
+    sha256:'a'.repeat(64),review_note:'已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。'
+  }})
+})
+
+test('feedback retry uses the frozen phase and locks further actions after an uncertain write',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
+  await page.goto('/vue/#/feedback')
+  await page.getByRole('button',{name:'从首页重新扫描'}).click()
+  await expect(page.getByText(/task-feedback-1/)).toBeVisible()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'按冻结证据重试'}).click()
+  await expect(page.getByRole('status')).toContainText('RETRY_ACCEPTED')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
+    action:'retry',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',phase:'generate'
+  }})
+  await expect(page.getByRole('button',{name:'按冻结证据重试'})).toBeDisabled()
 })
