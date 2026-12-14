@@ -1349,7 +1349,7 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - **共用边界**：所有前端请求收敛在 `shared/api`；`shared/catalog/scope.js` 与 `shared/ui/ScopePicker.vue` 跨功能复用，不让各 feature 横向访问对方私有实现。没有新增第二个平台客户端、Agent 入口、缓存根、业务准入引擎或研究状态目录。所有菜单由 Router 动态导入，旧 `/` 保持可用，新 `/vue/` 只在已构建产物存在时提供。
 - **安全与保守语义**：研究启动、字段预研及反馈写操作必须由用户在页面显式授权；未知 POST 回执以固定 operation_id、刷新任务及人工核对处理，不以用户端重试覆盖服务端非幂等规则。Field Prestudy 使用实际 `FieldPrestudyGroup` 现有契约（1–16 Dataset、≤100 Field、≤1200 诊断表达式、D1、完整定义 SHA pin），不绕过 account-slot/预算/读回门禁。目录 D0 的只读发现不等于 Regular D0 准入。审计结论不由前端推算。
 - **源码检查**：读取了当前功能分支 33 个前端 JS/Vue 源文件，进行 V8 语法解析及 70 条相对 import 路径存在性核对，均通过。单文件组件检查范围仅限 `script setup` 和模板边界存在，不包括 Vue 模板编译。新增 `node:test` 纯函数用例，但**未实际运行**；没有 `npm run build`、真实浏览器验收或服务端 HTTP 集成证据，不能声明功能验收通过。
-- **剩余不等价点**：大文件 `AlphaResearchWorkbench.html` 并未删除或切换；已有手工 Alpha 复杂编辑/证据失效联动、分类知识发布及图谱下钻、独立认知任务创建、全部旧版表单/错误态兼容和跨平台 UI 行为尚未完工。正式入口切换与旧版下线前必须补齐这些契约和离线/交互验证，不能用静态源码检查替代 §12.5/M6 的退出标准。
+- **剩余不等价点**：大文件 `AlphaResearchWorkbench.html` 并未删除或切换；手工 Case/Alpha 编辑、分类增量更新、Category/Dataset 图谱分页与下钻、独立认知任务启动及 TaskSupervisor 停止/恢复入口已迁入 Vue。仍待完整核对全部旧版表单、错误/空态、图谱证据细节、浏览器交互和跨平台行为。正式入口切换与旧版下线前必须补齐这些契约和离线/交互验证，不能用静态源码检查替代 §12.5/M6 的退出标准。
 
 
 ### 12.7 手工 Alpha 编辑与审核证据失效链迁移（2026-12-14）
@@ -1358,14 +1358,14 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 迁移原有上游依赖次序：定义/设置/字段/算子/Dataset 变化清除所有性能、RA、相关性、Candidate 和 Preferred 证据；性能指标/回执/Alpha ID 变化保留 RA 但清除相关性及后续审计；RA 变化清除相关性及下游；本地预检变化清除平台相关性及下游；平台相关性变化清除 pairwise 和审计；pairwise 变化清除 Candidate/Preferred；Candidate 审计变化清除 Preferred。只做证据失效，不在 UI 重新计算或授予资格。
 - 当前策略阈值与策略 SHA 在编辑器只读；保存仍经既有 ETag/If-Match CAS。版本冲突或保存结果未知时清空当前 ETag 并要求重新读取，不自动重试或覆盖。
 - 新增六组 Node 契约用例覆盖定义、性能、RA、本地预检、平台相关性、Candidate→Preferred 的失效边界；用例已编写但本轮未运行。Vue SFC 模板编译、npm 构建、浏览器交互仍为 PENDING。
-- 剩余差异：手工 Case 编辑、旧版 case 历史/约束表单完整兼容、分类知识发布与图谱下钻、独立认知任务创建和全量旧 UI 错误态仍未迁移；旧 / 保留。不得提前切换主入口。
+- 剩余差异：旧版 Case 历史/约束表单的逐项兼容、全量旧 UI 错误/空态和跨平台交互仍待核对；旧 / 保留。不得提前切换主入口。
 
 
 ### 12.8 手工 Case、分类图谱与独立认知任务接线（2026-12-14）
 
 - 手工 Case 编辑：新增 RecordCaseEditor.vue 与 updateManualCase 纯函数。工作流、创建时有效 Region/Dataset/Category/Delay/Universe/PPA、非空目标及约束保持不可改写；仅编辑名称、阶段、允许补充的目标、范围证据、覆盖、预算和 Optimization 来源元数据。阶段变化只追加 history。Optimization 来源类型/快照/可补 Region 变化时，复用既有 force evidence invalidation 清除关联 Alpha 的全部审核证据；记录仍通过现有 ETag/If-Match 保存。
 - 分类图谱：新增 shared/api/data-intelligence.js 窄适配器，调用既有 GET /api/data-profiles/graph 与 POST /api/data-intelligence/refresh-taxonomy。CatalogPage 以有界分页读取节点/边，支持分类轴、关系类型过滤；Category → Dataset → Field 通过现有目录查询下钻。UI 分别标记 PLATFORM_CONTAINS、CLASSIFIED_AS 与 PROPOSED，不把研究分类或关系假设显示成平台事实。增量更新必须绑定当前 taxonomy SHA，并在用户确认后复用原规则/CAS，不调用模型或 Simulation。
-- 独立认知任务：新增 features/cognition/CognitionLaunchPanel.vue，数据认知从 Category/Dataset 画像启动，研究认知从 Dataset 方向页启动。统一复用 /api/models、/api/intelligence/tasks、原 CognitionTask/checked_selection/TaskSupervisor；必须显式选择 Lead/Executor、1–100 样本和 allow_model_call，逐字段语义/信号模式选项按原工作流边界限制，Simulation 槽位固定为 0。操作标识与完整请求摘要写入当前浏览器 sessionStorage；未知结果冻结原请求、禁止换 operation_id，其他目标在核对旧任务前阻断新提交。会话存储只包含操作 ID、范围、目标和模型 ID，不含凭证。
+- 独立认知任务：新增 features/cognition/CognitionLaunchPanel.vue，数据认知从 Category/Dataset 画像启动，研究认知从 Dataset 方向页启动。统一复用 /api/models、/api/intelligence/tasks、原 CognitionTask/checked_selection/TaskSupervisor；必须显式选择 Lead/Executor、1–100 样本和 allow_model_call，逐字段语义/信号模式选项按原工作流边界限制，Simulation 槽位固定为 0。操作标识与完整非敏感请求体（范围、目标、模型 ID、样本上限、选项和 expected 版本）写入当前浏览器 sessionStorage，不含凭证；未知结果冻结原请求、禁止换 operation_id，其他目标在核对旧任务前阻断新提交。服务端明确返回的 400/401/403/404/405/413/415/422 可解除请求锁并修正；网络错误、408/409/429/5xx 保留原操作标识。用户必须先回读任务列表，显式确认不存在后才能清除待核实标记。Category 启动要求先选定单一 Category 并读取当前版本；Dataset 知识不可用时禁用启动，避免以未知版本覆盖。
 - 任务监督器：停止沿用既有零槽位 TaskSupervisor；认知任务恢复直接把原 task_id 作为 recovery target，后端 TaskRecoveryPlanner 校验原命令、原模型选择和冻结目录，不重新发现范围、不创建 Simulation。未兼容执行契约仍不可恢复。
 - 六原则范围审查：SRP 将表单、API 投影、知识应用及服务端事实各归原模块；OCP 复用现有 graph/refresh/task endpoint 和 supervisor，不新增第二任务通路；LSP 保留原 cognition 命令、零槽位及冻结恢复语义；DIP 仅依赖 shared/api；ISP 分离只读图谱与显式认知/分类更新动作；LoD 前端不读取知识文件、运行时或平台客户端内部。未发现本批需要改变后端准入规则的理由。
 - 本批新增/扩展 Node 契约用例尚未执行；Vue 模板编译、Vite 构建、浏览器交互及 Python HTTP/子进程恢复集成仍为 PENDING。图谱仅覆盖现有分类投影，不声称提供实证经济关系；独立认知任务实际模型运行及发布质量未在本轮执行/验证。旧 / 保留，不切换主入口。

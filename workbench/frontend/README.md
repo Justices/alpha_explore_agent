@@ -32,11 +32,11 @@ npm run build
 | 功能模块 | 入口 | 当前代码覆盖范围 |
 |---|---|---|
 | 总览 | /vue/#/overview | Agent 状态、手工记录、Candidate/Preferred 证据状态只读 |
-| 研究任务 | /vue/#/research | Regular/PPA/Super/Optimization 范围、模型与预算选择，显式授权启动和计划，受管任务停止/回执恢复/Regular 续跑/删除、日志查询 |
+| 研究任务 | /vue/#/research | Regular/PPA/Super/Optimization 范围、模型与预算选择，显式授权启动和计划，受管任务停止/回执恢复/Regular 续跑/认知任务原 task_id 恢复/删除、日志查询 |
 | Alpha 对比 | /vue/#/compare | 并排最多四条，Agent 指标仅显示唯一匹配的非模拟 SHA/ID 审核证据，手工记录另行标记 |
 | 审核优选 | /vue/#/audit | 当前生效策略只读、Candidate/Preferred 历史服务器排序分页，不从前端重算资格 |
-| 手工记录 | /vue/#/records | 新建手工 Case/Alpha、Alpha 指标与审计证据编辑、ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
-| 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录、类型画像、分类图谱下钻与知识增量更新 |
+| 手工记录 | /vue/#/records | 新建/编辑手工 Case、手工 Alpha 指标与审核证据编辑、ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
+| 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录、类型画像、分类图谱分页/分类轴与边过滤/Category→Dataset→Field 下钻、分类增量更新及显式数据认知入口 |
 | 研究认知 | /vue/#/intelligence | 已发布研究方向/方法/信号模式与版本/冲突证据查询；可显式启动独立研究认知任务，不把提议当成信号实测 |
 | 反馈待办 | /vue/#/feedback | 账号来源校验的 inbox、人工复核/拒绝/待补、固定反馈重试（显式确认） |
 | 字段预研 | /vue/#/prestudy | 跨 Dataset 精确 Field SHA Pin、分组预算及用户单次明确授权诊断 Simulation 的受管入口 |
@@ -45,7 +45,7 @@ npm run build
 
 ## 尚未迁移与验收约束
 
-**这不是已经完成验收的新版**。仍在旧 `/` 的功能包括：手工研究 Case 的完整编辑、分类知识发布/图谱的完整交互、独立认知任务创建、全部状态面板细节的可用性核对。手工 Alpha 编辑已在 Vue 迁移，且保留旧版证据失效依赖规则。旧单文件保持原样可回滚，直到原功能全覆盖、跨窗口 CAS 和恢复一致性、异常与安全回归、真实浏览器交互验收满足设计方案，才允许切换 `/`。
+**这不是已经完成验收的新版**。仍在旧 `/` 的功能包括：全部旧版表单与错误/空态的逐项兼容、完整浏览器交互和跨平台回归。手工 Case/Alpha 编辑、分类增量更新、Category/Dataset 图谱下钻及独立认知任务入口已迁入 Vue；知识规则生成/发布由显式认知任务复用服务端 CAS，不提供绕过任务/证据契约的直接写入表单。旧单文件保持原样可回滚，直到原功能全覆盖、跨窗口 CAS 和恢复一致性、异常与安全回归、真实浏览器交互验收满足设计方案，才允许切换 `/`。
 
 可在本地执行源级离线验证（当前尚未实测该命令的最终结果）：
 

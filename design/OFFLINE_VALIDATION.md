@@ -687,3 +687,10 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 新增分类图谱 API 适配及图谱 UI：有界成员分页、版本 pin、分类轴/边类型筛选、Category→Dataset→Field 下钻；平台归属、研究分类、PROPOSED 假设分开显示。新增图谱请求构造器测试，已编写未运行。
 - 新增独立认知启动表单：模型注册双角色、样本上限、显式模型授权、0 Simulation slots；data/research cognition 的目标与扩展选项严格按原服务端命令契约。POST 使用固定 operation_id 和 sessionStorage 恢复；未知结果不换 ID。任务监督器新增 cognition 原 task_id 恢复入口，复用服务端 TaskRecoveryPlanner。
 - 本轮没有执行 npm install、npm run test:contracts、npm run build、Python unittest、HTTP 集成或浏览器交互；所有新增 UI/接口运行验收保持 PENDING。没有发起真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Vue 认知幂等与分类发布安全收口
+
+- CognitionLaunchPanel 将 operation_id 与完整非敏感请求体保存在 sessionStorage；同一 scope/target/workflow/expected 重开时恢复原请求和 ID，不同目标在旧操作核对前阻断。浏览器无法持久化操作标识时不发送 POST。明确拒绝的 400/401/403/404/405/413/415/422 才解除请求锁；网络、408/409/429/5xx 保留原 ID。用户可在回读任务列表后显式确认清除。
+- Category 数据认知启动只在单一 Category 已选中且已读取当前知识版本时开放；Dataset taxonomy 状态为 UNAVAILABLE 时禁用启动。独立认知任务的停止/恢复复用 TaskSupervisor/TaskRecoveryPlanner，恢复目标严格为原 task_id，原命令/模型/冻结目录由服务端核验。
+- 该收口仍未执行模型调用或真实任务；所有新增 Node 测试未运行，Vue SFC 模板编译、npm build、Python HTTP/子进程集成和浏览器交互仍为 PENDING。
