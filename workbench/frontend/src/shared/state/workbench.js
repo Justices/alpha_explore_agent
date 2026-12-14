@@ -2,8 +2,7 @@ import { defineStore } from 'pinia'
 import { readAgentStatus, readRecords, readLaunches, readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
 import { readTasks } from '../api/research.js'
 const readers = {
-  agent: readAgentStatus, recordsResult: readRecords, launches: readLaunches,
-  launchStatus: readLaunchStatus, credentials: readCredentialStatus, tasks: readTasks
+  recordsResult: readRecords, credentials: readCredentialStatus, tasks: readTasks
 }
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
@@ -50,6 +49,8 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
         else { this[key] = null; errors[key] = r.reason?.message || '未知读取错误' }
       })
       this.errors = errors
+      await Promise.all([this.refreshAgentState(), this.refreshLaunchState()])
+      if (sequence !== this.requestSequence) return
       this.refreshedAt = new Date().toLocaleString('zh-CN')
       this.loading = false
     }
