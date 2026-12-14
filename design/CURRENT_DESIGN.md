@@ -1284,3 +1284,58 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - M5：Workbench 原 `/api/intelligence/history` 增加 `view=conflicts` 只读投影，同一 Category/Dataset/Direction 目标与平台目录身份约束；仍对提议版本的历史目录证据作现有核验，响应只显示核验状态。历史面板可切换版本/冲突并分页；不增加知识发布权、模型调用、Simulation 或后台任务。
 - 架构检查：SRP 由知识仓库负责持久记录校验、应用负责平台证据核验、UI 负责展示；OCP 复用已有历史查询的显式视图扩展；LSP 保持默认版本历史响应及原发布结果；DIP 仍从 Workbench 组合注入原仓库与目录；ISP 只增加历史读取能力；LoD 不让 UI 直接读取文件。新增范围内未发现需要跨域直达或第二知识仓库。
 - 这只是 M4 持久知识冲突可见性和 M5 历史面板的一次迭代。M4 逐字段语义、实证关系、研究方法/信号资产、独立任务深入验收；M5 明确 Field ID 跨 Dataset 分组诊断、待办交互与人工浏览器核对；M6 §11.11 全矩阵、跨平台/恢复/性能集中验收仍待推进。当前离线夹具不证明真实平台目录、模型经济判断或真实研究效果。实际测试证据见 OFFLINE_VALIDATION.md。
+
+
+## 12. Workbench Vue 3 模块化迁移方案（2026-12-14，新增批准的前端重构范围）
+
+### 12.1 现状审计与迁移边界
+
+- 本方案以分支 `refactor/configurable-codex-agy-runtime` 的 `workbench/AlphaResearchWorkbench.html` 为源码基准：约 170 KB／2343 行，HTML、样式、DOM 字符串拼装、事件分派、页面状态、API 请求、权限错误处理和候选审核 UI 判断集中在单一文件中。
+- 可识别的页面职责包括：研究总览、研究任务、指标对比、审核与优选、平台数据/字段画像、独立预研、认知任务、反馈待办、凭证与研究启动、Task List。现有后端已经按 `workbench/http`、`application`、`persistence`、`platform` 拆分，不应重新实现一套业务 API。
+- 浏览器 `localStorage` 的独立文件模式与本地 `/api/workbench-records` + `ETag/If-Match` 的项目持久化不是等价能力；迁移不得将后者退化成浏览器存储。
+- 本地 HTTP 约束包括仅监听 `127.0.0.1`、`Host` 检查、写操作 `Origin` 校验、认证/凭证不下发前端、既有 API 端点和审计顺序。前端不得自行宣布 RA/Correlation/Candidate/Preferred 通过或绕过服务端门禁。
+
+### 12.2 目标架构与依赖方向
+
+```text
+workbench/frontend/                        # 前端独立构建边界，无后端业务副本
+  index.html                               # 纯 Vue 挂载
+  vite.config.js, package.json             # Vite/开发代理/产物路径
+  src/
+    main.js
+    app/App.vue                            # Shell/导航/错误呈现
+    app/router.js                          # 页面级动态 import
+    shared/api/http.js                     # 单一 Fetch/JSON/错误语义边界
+    shared/api/workbench.js                # 窄端口：只读状态/记录/启动历史
+    shared/ui/StatePanel.vue               # 通用状态和异常呈现
+    features/overview/{OverviewPage.vue,overview.js}
+    features/research/{ResearchPage.vue,research.js}
+    features/audit/AuditPage.vue
+    styles/base.css
+```
+
+页面组件 → feature 只读投影/composable → shared API port → 当前 `/api/*` → Workbench application/read queries → Agent/平台。禁止视图直连 `fetch`、Agent 运行时、状态文件、Python 模块或 BRAIN；各 feature 不互相读取私有状态。后续写操作沿用当前 `If-Match`、授权及非幂等保护，状态变化由服务端响应驱动，不在浏览器凭空设为 Candidate。
+
+**SOLID/LoD**：页面/投影/API 各有单一变更原因；feature 按稳定接口扩展；只读适配器保持错误与缺失证据语义；上层依赖窄 API 契约而非传输细节；不暴露凭证/写能力给只读页面；所有后端数据访问止于 API。避免为了模块数量制造空抽象、重复 store 或第二套业务规则。
+
+### 12.3 兼容共存、资源服务与安全
+
+1. **试行版本不替换旧入口**：`/` 保留旧完整工作台；新应用以 `/vue/`（仅本地构建产物存在时）运行，两边共用现有 `/api/*` 和后端状态根。新页面可回到旧版完成尚未迁移的操作。
+2. 开发时在 `workbench/frontend` 中启动 Vite，仅监听 `127.0.0.1`；`/api` 代理到本地 Python 服务并将代理请求的 `Host/Origin` 严格设置为当前后端地址，不能放宽 Python 端源校验。生产静态资源路由仅允许 `/vue/` 及 `/vue/assets/`，禁止目录穿越、隐藏文件及任意磁盘访问；构建产物 `dist/` 不入 Git。
+3. Vue Router 使用 Hash History，以适配现有本地 HTTP 服务并避免改写应用 API；Vite base=`/vue/`。缺失构建产物返回明确错误而不是空白/假成功；`/vue/` 不得意外重定向到遗留工作台。
+4. 页面所有显示值来自成功的服务端只读响应；未授权、未配置凭证、网络失败、无记录、证据缺失、待定门禁使用不同状态。不可把未知等同于零或通过。
+5. 不触发 BRAIN/模型/Simulation/Alpha 提交，不改变 Agent 正式运行、提交或恢复语义；开发与只读试行不应自动调用具有写副作用的接口。
+
+### 12.4 迁移顺序与本次最小试行
+
+- **Step A：技术方案先行。** 保留本文件作为唯一权威实施设计，明确资源路径、模块职责、风险与验收。
+- **Step B：独立 Vue 试行。** 建立 Vue 3 + Vite + Vue Router，抽取统一 HTTP 客户端及页面级按需加载；先实现「研究总览」「研究任务」「审核与优选」的**只读**服务端投影。保留 `/` 的全部交互；`/vue/` 明确提示试运行且不支持编辑、启停、提交。
+- **Step C：分业务域迁移。** 依次迁移研究表单及模型选择、任务生命周期、对比与审核、目录画像/认知/反馈，再迁移记录写入和 JSON 导入导出。每块从旧版移除前补齐 API 契约、异常、版本冲突和用户交互回归，不采用“大爆炸”重写。
+- **Step D：切换主入口。** 只有在功能矩阵与本地浏览器验收通过、数据迁移一致、错误处理/安全/恢复兼容时，才把 `/` 切到 Vue，原 HTML 保留至少一个可回滚发布周期；本次不得切换。
+
+### 12.5 本次验收口径、残余风险
+
+- 静态检查：新文件经由模块 import 与 Vue SFC 构建检查；Vite 构建能产出 `dist/index.html` 与独立 asset；Python 路由安全路径与内容类型的单元用例。
+- 离线 HTTP：旧 `/` 仍可用；未构建时 `/vue/` 失败可解释；构建后 `/vue/` 及 CSS/JS 可以读取，`/api/status` 等仍以旧契约服务；`/vue/../` 无法读任意文件。交互：刷新、错误/空态、导航、历史状态只读展示，不把未知/非终态误判为合格。
+- 全量自动化、真实浏览器交互、BRAIN 平台/模型真实性与非幂等动作**不是本次试行通过的推论**，未执行的检查必须保留 PENDING。前端编译依赖 Node 与 npm 安装，本环境无法下载依赖时只报告代码级验证，不声称已构建。
+- 验证证据仍记录在既有 `design/OFFLINE_VALIDATION.md`；不新增 P/M 阶段，不改变现行 M4/M5/M6 验收门槛。
