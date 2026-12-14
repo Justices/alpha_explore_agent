@@ -1537,5 +1537,7 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 正式服务入口已切换为 Vue 3：`workbench/http/handler.py` 的 `/` 从 `workbench/frontend/dist/index.html` 提供页面，`/assets/*` 通过严格资源解析器服务；未构建时返回明确 HTTP 503。
 - `workbench/frontend/vite.config.js` 的 base 与 Vue Router Hash History 均固定为根路径。新版外壳不再提供返回旧版的导航；原 `/vue/` 仅保留 308 兼容重定向，不再是独立部署入口。
 - 旧版页面职责映射：`board` → Overview/Candidates；`cases` → Research/Records/ResearchTasks；`compare` → Candidates/Compare；`audit` → Audit/EvaluationList；字段/类别/数据集/范围画像 → Catalog；字段预研 → FieldPrestudy；研究方向/版本/冲突 → Intelligence；反馈待办 → Feedback；凭证/研究启动 → ResearchLaunchPanel。原 Python API、状态根、凭证、任务监督、恢复、非幂等 operation_id 与 ETag/CAS 契约不变。
-- 旧单文件 `workbench/AlphaResearchWorkbench.html` 已不再参与服务端路由；本节对应的删除提交和 CI 结果将在下方验收记录中补齐。
+- 旧单文件 `workbench/AlphaResearchWorkbench.html` 已从仓库删除；服务端不再有 HTML 回退路径，Python 测试也已移除对旧内联脚本的依赖，并增加断言防止该文件重新引入。
 - 本次改造不调用真实模型、BRAIN、Simulation 或 Alpha 提交；真实平台验证仍需单独授权。
+
+- 当前切换分支：`feat/workbench-vue-root-cutover`；Draft PR 已转为 Ready for review，自动化 CI 结果待回填。
