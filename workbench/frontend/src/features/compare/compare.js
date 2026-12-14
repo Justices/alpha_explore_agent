@@ -1,0 +1,46 @@
+// Only unique, policy-and-evidence-matched non-mock Agent evaluations supply metrics.
+export function agentAlphaRows(status) {
+  const pool=status?.global_alpha_pool
+  if (pool?.status!=='available' || !Array.isArray(pool.entries)) return []
+  const evaluations=Array.isArray(status.current_candidate_evaluations)?status.current_candidate_evaluations:
+    Array.isArray(status.candidate_evaluations)?status.candidate_evaluations:[]
+  return pool.entries.filter(x=>typeof x.alpha_id==='string'&&typeof x.candidate_id==='string').map(row=>{
+    const matches=evaluations.filter(e=>e?.alpha_id===row.alpha_id&&e.candidate_id===row.candidate_id &&
+      e.evidence_origin!=='OFFLINE_DOMAIN_MOCK' && e.evidence_sha256===row.latest_evidence_sha256 &&
+      e.policy_sha256===row.latest_policy_sha256 && /^[0-9a-f]{64}$/.test(e.evidence_sha256||'') &&
+      /^[0-9a-f]{64}$/.test(e.policy_sha256||''))
+    const e=matches.length===1?matches[0]:null
+    const source=(Array.isArray(row.sources)?row.sources:[]).find(x=>x.candidate_id===row.candidate_id)
+    const correlations=e?.correlations||{}
+    const pair=correlations.pairwise&&typeof correlations.pairwise==='object'?Object.values(correlations.pairwise).filter(x=>typeof x==='number'&&Number.isFinite(x)):[]
+    return {id:row.alpha_id,name:row.alpha_id,source:'Agent',alphaId:row.alpha_id,
+      workflow:e?.workflow||source?.workflow,region:e?.region,status:row.candidate_status,preferred:row.preferred_status,
+      ra:e?.ra_fail_count,policy:row.latest_policy_sha256,evidenceAvailable:!!e,
+      reference:e?.candidate_ref||source?.candidate_ref,sourceRef:e?.source_ref||source?.source_ref,receipt:e?.receipt_ref,
+      metrics:e?{...e.metrics,prod:correlations.prod,self:correlations.self,pairwise:pair.length?Math.max(...pair.map(Math.abs)):null}:{}
+    }
+  })
+}
+export function manualAlphaRows(records) {
+  const cases=new Map((records?.cases||[]).map(x=>[x.id,x]))
+  return (records?.alphas||[]).map(a=>{
+    const c=cases.get(a.caseId)
+    return {id:a.id,name:a.name||a.id,source:'手工 · 非权威',workflow:c?.workflow,region:c?.region,
+      alphaId:a.alphaId,status:a.status||'手工录入',preferred:a.preferredStatus,ra:a.raCount,
+      policy:a.policyRef,reference:a.settings,sourceRef:c?.sourceId,receipt:a.receipt,
+      metrics:a.metrics||{},evidenceAvailable:false}
+  })
+}
+export const comparisonFields=[
+  ['source','证据来源'],['workflow','工作流'],['region','区域'],['alphaId','Alpha ID'],
+  ['status','记录中的 Candidate 状态'],['preferred','记录中的 Preferred 状态'],
+  ['ra','RA fail count'],['policy','策略 SHA'],['reference','候选引用'],['receipt','回执引用'],
+  ['metrics.sharpe','Sharpe'],['metrics.fitness','Fitness'],['metrics.turnover','Turnover'],
+  ['metrics.drawdown','Drawdown'],['metrics.coverage','Coverage'],['metrics.robustness','Robustness'],
+  ['metrics.prod','PC'],['metrics.self','SC'],['metrics.pairwise','组内相关性'],
+  ['metrics.weight','Weight'],['metrics.costs','Transaction costs']
+]
+export function getValue(row,path){
+  const value=path.split('.').reduce((obj,key)=>obj?.[key],row)
+  return value===null||value===undefined||value===''||(typeof value==='number'&&!Number.isFinite(value))?'—':String(value)
+}
