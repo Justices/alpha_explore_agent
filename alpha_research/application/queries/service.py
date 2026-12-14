@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report
 from alpha_research.application.queries.evaluations import evaluation_history
+from alpha_research.application.queries.pagination import page_rows, validate_page
 from alpha_research.state.capacity import effective_capacity
 from alpha_research.application.queries.progress import latest_pipeline_stages, recent_progress, observed_pipeline_metrics
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
@@ -156,11 +157,11 @@ class QueryService:
             }
         return row
 
-    def launches(self, *, active=()):
+    def launches(self, *, active=(), limit=50):
         rows = []
         for task in self.tasks.list():
             binding = self.tasks.binding(task["task_id"])
-            for launch in LaunchRepository(self.tasks.logs(task["task_id"])).history():
+            for launch in LaunchRepository(self.tasks.logs(task["task_id"])).history(limit=limit):
                 current = launch["launch_id"] == task["launch_id"]
                 if binding.layout == "shared" and not (
                     current
@@ -191,10 +192,21 @@ class QueryService:
             rows,
             key=lambda row: (
                 row.get("updated_at", row.get("started_at", "")),
-                row["launch_id"],
+                row["launch_id"], row["task_id"],
             ),
             reverse=True,
-        )[:50]
+        )[:limit]
+
+    def launch_history(self, *, active=(), page=1, page_size=20, q=""):
+        validate_page(page, page_size)
+        if not isinstance(q, str) or len(q) > 200:
+            raise ValueError("启动历史搜索无效")
+        rows = self.launches(active=active, limit=None)
+        needle = q.strip().casefold()
+        if needle:
+            rows = [row for row in rows if any(needle in str(row.get(key) or "").casefold()
+                    for key in ("launch_id", "task_id", "workflow", "status"))]
+        return page_rows(rows, page=page, page_size=page_size)
 
     def campaign_summary(self, campaign_id, task_id):
         workspace = self.root

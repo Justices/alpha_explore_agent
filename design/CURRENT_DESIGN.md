@@ -1679,3 +1679,8 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 ### §14.7 Workbench 信息架构首批迁移（D）
 
 导航配置由 `app/navigation.js` 单一拥有，八个业务域、现有能力路由映射：overview→研究总览；catalog→平台数据；data-intelligence/prestudy→数据认知；intelligence→研究认知；research→Alpha 创建；tasks→运行中心（原 research 内的启动历史、Campaign/adopt、任务操作、回执、领域记录）；candidates/audit/compare/records/feedback→研究成果；system→系统管理（原研究表单的本机凭证设置与只读注册中心）。保留旧路由，不新增后端服务；原 research 链接指向创建，运行操作跳转 tasks。Catalog 共用范围校验与只读 API，按 route area 分离平台字段与语义画像，Dataset 下钻只传 scope/ID 并重新核验完整目录。修正原 cognition/graph 面板嵌在 fields 条件内的可见性问题。未迁移完的数据量大列表、细粒度上下文恢复及全量页面验收属于 D/E 待办，不宣称完整产品验收。
+
+
+### §14.8 本地列表服务端分页首批（E）
+
+共享 `application/queries/pagination.py` 校验正整数页码、1–100 page_size、空结果与最后页，evaluation 保持原 rows 响应兼容。启动历史 `/api/launches?page=...&page_size=...&q=...` 从完整合法 LaunchRepository 历史查询（不受旧 50 条窗口限制），先排序/全范围搜索后服务端分页；无参数旧接口保留兼容。前端启动历史仅在运行中心读取有界页，不由全局刷新重复下载固定窗口，支持搜索、页大小、前后页、首末页、异常重试及旧请求取消；审核历史复用统一 PaginationControls。offset 为实时本地记录查询，非冻结快照；服务端目前仍扫描历史文件，索引性能留 profiling，其他大列表（任务、Campaign、Candidate、记录、目录等）未收口，不宣称 E 完成。

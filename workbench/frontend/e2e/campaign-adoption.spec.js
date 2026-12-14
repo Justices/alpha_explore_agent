@@ -11,7 +11,7 @@ test('historical Regular Campaign without Task ID can be adopted with explicit r
       let body={}
       if(path==='/api/status')body={campaigns:[campaign]}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
-      else if(path==='/api/launches')body={items:[]}
+      else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:true,authenticated:true}
       else if(path==='/api/models')body={entries:[
         {id:'lead-model',kind:'llm',provider:'deepseek'},
@@ -59,7 +59,7 @@ test('unassigned historical Campaign evidence can be deleted without inventing a
       let body={}
       if(path==='/api/status')body={campaigns:[campaign]}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
-      else if(path==='/api/launches')body={items:[]}
+      else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:true,authenticated:true}
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:'"'+ 'a'.repeat(64)+'"'},body:JSON.stringify({version:1,cases:[],alphas:[]})

@@ -11,12 +11,12 @@ def generation_failure_kind(row):
     if row.get("review_verdict") == "REJECT":
         return "economic_review_rejected"
     if row.get("review_verdict") == "REVISE":
-        problems = row.get("review_feedback", [])
-        if any(problem.get("verdict") == "REVISE" for problem in problems):
+        problems = row.get("review_feedback")
+        if isinstance(problems, list) and any(isinstance(problem, dict) and problem.get("verdict") == "REVISE" for problem in problems):
             return "review_revision_exhausted"
         return "review_evidence_invalid"
     reason = row.get("reason", "")
-    if reason.startswith(("signal fields or operators rejected:",
+    if isinstance(reason, str) and reason.startswith(("signal fields or operators rejected:",
                           "signal comparison must change structure")):
         return "static_rejected"
     if row.get("unresolved_reason"):

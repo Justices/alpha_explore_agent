@@ -31,7 +31,7 @@ async function installTaskApi(page, tasks = [task]) {
           headers: { ETag: '"' + 'a'.repeat(64) + '"' },
           body: JSON.stringify({ version: 1, cases: [], alphas: [] })
         })
-      } else if (path === '/api/launches') body = { items: [] }
+      } else if (path === '/api/launches') body = {items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if (path === '/api/credentials') body = { configured: true, authenticated: true }
       else if (path === '/api/tasks') body = {
         items: tasks,

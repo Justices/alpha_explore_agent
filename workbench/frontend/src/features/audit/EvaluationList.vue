@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { readEvaluations, sortOptions, evidenceOrigin } from '../../shared/api/evaluations.js'
 const props=defineProps({kind:{type:String,required:true,validator:x=>['candidate','preferred'].includes(x)}})
 const rows=ref(null),error=ref(''),busy=ref(false)
@@ -34,7 +35,7 @@ async function load(){
 watch([page,pageSize,sort,direction],load)
 onMounted(load)
 onUnmounted(()=>{request++;controller?.abort()})
-function changeSize(){page.value=1}
+function changeSize(size){pageSize.value=size;page.value=1}
 function changeSort(){page.value=1}
 function flip(){direction.value=direction.value==='desc'?'asc':'desc';page.value=1}
 function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
@@ -51,11 +52,6 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
         </select>
       </label>
       <button type="button" @click="flip">{{ direction==='desc'?'降序 ↓':'升序 ↑' }}</button>
-      <label>每页
-        <select v-model.number="pageSize" @change="changeSize">
-          <option :value="10">10</option><option :value="20">20</option><option :value="50">50</option><option :value="100">100</option>
-        </select>
-      </label>
       <button type="button" :disabled="busy" @click="load">刷新</button>
       <span class="muted">缺失指标不推断、不补零</span>
     </div>
@@ -77,13 +73,7 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
         </tr></tbody>
       </table>
     </div>
-    <div v-if="rows" class="audit-controls">
-      <span>共 {{ rows.total }} 条 · 第 {{ rows.page }}/{{ rows.total_pages }} 页</span>
-      <button :disabled="busy || page<=1" @click="go(1)">首页</button>
-      <button :disabled="busy || page<=1" @click="go(page-1)">上页</button>
-      <button :disabled="busy || page>=rows.total_pages" @click="go(page+1)">下页</button>
-      <button :disabled="busy || page>=rows.total_pages" @click="go(rows.total_pages)">末页</button>
-    </div>
+    <PaginationControls :result="rows" :page-size="pageSize" :busy="busy" :sizes="[10,20,50,100]" @page="go" @size="changeSize" />
   </StatePanel>
 
 </template>

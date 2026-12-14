@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import math
 
 from alpha_research.application.queries.research.records import record_summaries
+from alpha_research.application.queries.pagination import page_rows, validate_page
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.pool import policy_hash
 
@@ -51,10 +52,7 @@ def evaluation_history(root, tasks, *, kind, page=1, page_size=20,
         raise ValueError("审核列表或排序字段无效")
     if direction not in {"asc", "desc"}:
         raise ValueError("排序方向无效")
-    if type(page) is not int or page < 1:
-        raise ValueError("页码必须是正整数")
-    if type(page_size) is not int or not 1 <= page_size <= 100:
-        raise ValueError("每页条数必须在 1 到 100 之间")
+    validate_page(page, page_size)
 
     current_policy = policy_hash(DEFAULT_CONFIG)
     rows = record_summaries(root, current_policy, f"{kind}_evaluations", limit=None)
@@ -85,10 +83,6 @@ def evaluation_history(root, tasks, *, kind, page=1, page_size=20,
             valued.append((value, row))
     valued.sort(key=lambda item: item[0], reverse=direction == "desc")
     ordered = [row for _, row in valued] + missing
-    total = len(ordered)
-    total_pages = max(1, (total + page_size - 1) // page_size)
-    page = min(page, total_pages)
-    start = (page - 1) * page_size
-    return {"kind": kind, "rows": ordered[start:start + page_size], "total": total,
-            "page": page, "page_size": page_size, "total_pages": total_pages,
+    result = page_rows(ordered, page=page, page_size=page_size)
+    return {"kind": kind, "rows": result.pop("items"), **result,
             "sort": sort, "direction": direction}

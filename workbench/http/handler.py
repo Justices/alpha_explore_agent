@@ -561,6 +561,25 @@ def handler_for(
                     logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(404, {"error": "任务记录不可读取"})
                 return
+            if url.path == "/api/launches" and url.query:
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    if set(query) - {"page", "page_size", "q"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("启动历史查询参数无效")
+                    params = {k: v[0] for k, v in query.items()}
+                    for key in ("page", "page_size"):
+                        if key in params:
+                            params[key] = int(params[key])
+                    with workspace.read_queries() as queries:
+                        report = queries.launch_history(active=workspace.queue()["active"], **params)
+                except ValueError:
+                    self.respond_json(400, {"error": "启动历史查询参数无效"})
+                except (OSError, KeyError, TypeError, RuntimeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    self.respond_json(503, {"error": "启动历史暂不可读取"})
+                else:
+                    self.respond_json(200, report)
+                return
             if self.path in {"/api/launch", "/api/launches"}:
                 try:
                     with workspace.read_queries() as queries:

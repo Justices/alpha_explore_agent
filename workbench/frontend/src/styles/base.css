@@ -10,3 +10,5 @@ a{color:var(--teal)}a:focus-visible,button:focus-visible{outline:2px solid var(-
 /* Product navigation: grouped ownership with independent scroll on desktop. */
 .sidebar nav{min-height:0;overflow-y:auto;overscroll-behavior:contain;gap:12px;padding-bottom:8px}.nav-group{display:grid;gap:3px}.nav-group .navlabel{padding:7px 10px 3px;letter-spacing:.04em}.nav-group a{padding:7px 12px;font-size:13px}.sidebarfoot{flex-shrink:0}.brand{flex-shrink:0}
 @media(max-width:800px){.sidebar nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));overflow:visible;gap:7px}.nav-group .navlabel{display:block}.nav-group a{padding:5px 7px}}
+
+.pagination-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;color:var(--muted)}.pagination-controls label{display:flex;align-items:center;gap:6px}.pagination-controls select{width:auto}.pagination-controls span{margin-right:auto}
