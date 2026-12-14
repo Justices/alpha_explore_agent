@@ -46,14 +46,17 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase=
     intent_path = intents.resolve(intent_path)
     intent = intents.load(intent_path).snapshot
     workflow, run_id, batch_id = (intent[name] for name in ("workflow", "run_id", "batch_id"))
-    if not isinstance(task, dict) or task.get("workflow") != workflow or task.get("deleted_at"):
+    if not isinstance(task, dict) or task.get("task_id") != task_id or task.get("deleted_at"):
         raise ValueError("native feedback task identity mismatch")
+    embedded = task.get("workflow") == "regular" and workflow == "optimization"
+    if task.get("workflow") != workflow and not embedded:
+        raise ValueError("native feedback task workflow mismatch")
     if workflow == "super":
         aggregate = runs.load_super(run_id)
         source_alpha_id = None
     elif workflow == "optimization":
         aggregate = runs.branch_for_intent(intent_path, run_id=run_id)
-        runs.source_details(aggregate.source)
+        source_details = runs.source_details(aggregate.source)
         if not aggregate.source_unchanged_verified:
             raise ValueError("optimization source integrity not verified")
         source_alpha_id = aggregate.source.alpha_id
@@ -104,6 +107,14 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase=
             raise ValueError("native platform ledger definition mismatch")
     elif platform_request.get("dataset_id") != request.get("dataset_id") or platform_request["variants"][0].get("expression") != definition["expression"]:
         raise ValueError("optimization platform ledger definition mismatch")
+    campaign_owner = None
+    if embedded:
+        from alpha_research.workflows.regular.optimization_feedback_owner import campaign_optimization_owner
+        if native or aggregate.source.source_type != "regular":
+            raise ValueError("Regular Campaign must optimize a Regular Alpha")
+        campaign_owner = campaign_optimization_owner(owner, intent_path, run_id=run_id,
+            dataset_id=request.get("dataset_id"), source_alpha_id=source_alpha_id, settings=settings,
+            account_namespace=platform["account_namespace"], source_expression=_code(source_details["regular"]))
     raw = details.get("is")
     metrics = {key: raw[key] for key in _METRICS if isinstance(raw, dict) and key in raw
                and type(raw[key]) in (int, float) and math.isfinite(raw[key])}
@@ -122,6 +133,8 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase=
                        "prereg_ref": execution.prereg_ref, "prereg_sha256": file_sha256(Path(execution.prereg_ref)),
                        "platform": platform["source_refs"], "effective_settings": settings},
             "limitations": ["Historical expression/selection-combo IS observation; not causal, OS or qualification evidence."]}
+    if campaign_owner is not None:
+        value["campaign_owner"] = campaign_owner
     if phase == "qualified":
         qualification, refs = qualification_projection(runs, aggregate, workflow=workflow, alpha_id=row["alpha_id"],
             intent_ref=intent_path, readback_ref=receipt.receipt_ref)

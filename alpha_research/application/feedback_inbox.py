@@ -12,7 +12,8 @@ class FeedbackInbox:
     def sources(owner, workflow):
         root = owner.root
         if workflow == "regular":
-            candidates = (p.parent for p in (root / "runs").glob("*/*/*/*/*/execution/*/intelligence_feedback"))
+            candidates = [p.parent for p in (root / "runs").glob("*/*/*/*/*/execution/*/intelligence_feedback")]
+            candidates.extend((root / "state/research_v1_1/optimization").glob("*_simulation_intent.json"))
         else:
             directory = "super_runs" if workflow == "super" else "optimization"
             candidates = (root / "state" / "research_v1_1" / directory).glob("*_simulation_intent.json")
@@ -57,7 +58,8 @@ class FeedbackInbox:
                     return self._page(items, last, tasks_scanned, sources_scanned, unavailable)
                 sources_scanned += 1
                 last = {"task_id": task_id, "batch_ref": batch_ref, "proposal_cursor": None}
-                service = self.regular if workflow == "regular" else self.native
+                native = batch_ref.endswith("_simulation_intent.json")
+                service = self.native if native else self.regular
                 previous = after_proposal if task_id == after_task and batch_ref == after_batch else None
                 try:
                     result = service.inspect(task_id=task_id, batch_ref=batch_ref, after=previous, limit=limit)
@@ -70,7 +72,8 @@ class FeedbackInbox:
                 retries = {phase: receipt for phase, receipt in result["retry"].items()
                            if receipt["status"] == "RETRY_REQUIRED"}
                 if actionable or retries:
-                    items.append({"task_id": task_id, "workflow": workflow, "batch_ref": batch_ref,
+                    items.append({"task_id": task_id, "workflow": "optimization" if native and workflow == "regular" else workflow,
+                                  "task_workflow": workflow, "batch_ref": batch_ref,
                                   "items": actionable, "retry": retries})
                 if result["next_cursor"] is not None:
                     last["proposal_cursor"] = result["next_cursor"]

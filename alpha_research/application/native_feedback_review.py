@@ -16,7 +16,7 @@ class NativeFeedbackReview:
     def _source(self, task_id, batch_ref):
         task = self.tasks.load(task_id)
         owner = self.tasks.binding(task_id)
-        if task.get("workflow") not in {"super", "optimization"} or task.get("deleted_at") or owner.layout != "isolated":
+        if task.get("workflow") not in {"regular", "super", "optimization"} or task.get("deleted_at") or owner.layout != "isolated":
             raise ValueError("native feedback requires an owned native task")
         if not isinstance(batch_ref, str):
             raise ValueError("native feedback requires a relative intent reference")
