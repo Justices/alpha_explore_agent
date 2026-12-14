@@ -4,6 +4,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import ResearchLaunchPanel from './ResearchLaunchPanel.vue'
 import ResearchTasksPanel from './ResearchTasksPanel.vue'
+import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
 import { taskGroups } from './research.js'
 import './research.css'
 
@@ -13,6 +14,7 @@ const groups = computed(() => taskGroups(store.agent))
 <template>
   <ResearchLaunchPanel />
   <ResearchTasksPanel />
+  <ResearchEvidencePanel />
   <StatePanel title="Agent 领域研究记录" :error="store.errors.agent" :loading="store.loading && !store.agent" :empty="!store.agent">
     <template v-for="group in groups" :key="group.name">
       <h3 class="subheading">{{ group.name }}（{{ group.rows.length }}）</h3>
@@ -36,5 +38,5 @@ const groups = computed(() => taskGroups(store.agent))
         <td>{{ item.status || '未知' }}</td><td>{{ item.campaign_id || '—' }}</td>
       </tr></tbody></table></div>
   </StatePanel>
-  <p class="notice">Vue 迁移中：手工编辑、跨候选对比、字段画像、认知反馈等仍由 <a href="/">旧版完整工作台</a> 提供。尚未切换主入口。</p>
+  <p class="notice">Vue 版仍处于渐进迁移阶段；旧版完整工作台保留作为回滚入口。尚未完成全量表单、异常/空态、浏览器交互及跨平台回归前，不切换主入口。</p>
 </template>

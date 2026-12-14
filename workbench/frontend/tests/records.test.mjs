@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertEnvelope, mergeRecords, emptyRecords, invalidateAlphaEvidence, updateManualCase, caseSourceChanged } from '../src/features/records/records.js'
+import { assertEnvelope, mergeRecords, emptyRecords, createManualCase, createManualAlpha, invalidateAlphaEvidence, updateManualCase, caseSourceChanged } from '../src/features/records/records.js'
 const caseRow={id:'case',name:'Manual',workflow:'regular',phase:'scope',region:'USA'}
 const alphaRow={id:'a',caseId:'case',name:'Signal',metrics:{}}
 test('v1 merge preserves unique IDs and is idempotent',()=>{
@@ -105,4 +105,55 @@ test('optimization source snapshot changes are detectable for linked Alpha evide
   const next=updateManualCase(original,{name:original.name,phase:'scope',sourceType:'super',sourceSnapshot:'sha-new'})
   assert.equal(caseSourceChanged(original,next),true)
   assert.equal(original.sourceId,next.sourceId)
+})
+
+
+test('manual case creation preserves full scope, constraints and research tracking fields',()=>{
+  const row=createManualCase({name:'Regular research',workflow:'regular',region:'usa',dataset:'analyst10, estimate1',
+    category:'analyst',delay:'0',universe:'TOP3000',ppa:true,objective:'revision hypothesis',
+    constraints:'no OTC',scopeEvidence:'platform catalog pin',coverage:'visited 1/2',budget:'1 batch'})
+  assert.equal(row.region,'USA')
+  assert.equal(row.delay,1)
+  assert.equal(row.dataset,'analyst10, estimate1')
+  assert.equal(row.category,'analyst')
+  assert.equal(row.universe,'TOP3000')
+  assert.equal(row.ppa,true)
+  assert.equal(row.constraints,'no OTC')
+  assert.equal(row.scopeEvidence,'platform catalog pin')
+  assert.equal(row.coverage,'visited 1/2')
+  assert.equal(row.budget,'1 batch')
+})
+test('manual Super and Optimization creation keep workflow-specific scope contracts',()=>{
+  const superCase=createManualCase({name:'Super',workflow:'super',region:'USA',delay:'0'})
+  assert.equal(superCase.delay,0)
+  assert.equal(Object.hasOwn(superCase,'dataset'),false)
+  assert.equal(Object.hasOwn(superCase,'ppa'),false)
+  const optimization=createManualCase({name:'Optimization',workflow:'optimization',sourceId:'YPaepL9o',
+    sourceType:'regular',sourceSnapshot:'sha256:source',region:'USA'})
+  assert.equal(optimization.sourceId,'YPaepL9o')
+  assert.equal(optimization.sourceType,'regular')
+  assert.equal(optimization.region,'USA')
+  assert.equal(Object.hasOwn(optimization,'delay'),false)
+  assert.throws(()=>createManualCase({name:'missing region',workflow:'regular'}),/Region/)
+  assert.throws(()=>createManualCase({name:'missing source',workflow:'optimization'}),/来源 Alpha ID/)
+})
+test('manual Alpha creation retains fields, operators and three research rationales',()=>{
+  const parent=manualCase()
+  const row=createManualAlpha({caseId:parent.id,name:'Detailed Alpha',alphaId:'A1',dataset:'analyst10',
+    category:'analyst',delay:'1',universe:'TOP3000',expression:'rank(close)',fields:'f1,f2',
+    operators:'rank,zscore',operatorCount:'3',idea:'revision momentum',
+    dataReason:'analyst estimates are forward looking',operatorReason:'rank normalizes cross-section',
+    economics:'underreaction to revisions',settings:'USA/D1/TOP3000',receipt:'intent-1',units:'daily'},
+    [parent])
+  assert.equal(row.fields,'f1,f2')
+  assert.equal(row.operators,'rank,zscore')
+  assert.equal(row.dataReason,'analyst estimates are forward looking')
+  assert.equal(row.operatorReason,'rank normalizes cross-section')
+  assert.equal(row.economics,'underreaction to revisions')
+  assert.equal(row.operatorCount,3)
+  assert.equal(row.auditStatus,'pending')
+})
+test('manual Alpha creation rejects a Dataset outside the Case hard constraint',()=>{
+  const parent={...manualCase(),dataset:'analyst10'}
+  assert.throws(()=>createManualAlpha({caseId:parent.id,name:'outside',dataset:'other'},[parent]),/超出研究任务硬约束/)
 })

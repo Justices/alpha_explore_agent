@@ -702,6 +702,28 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - Agent 候选指标继续要求唯一 Candidate ID + Alpha ID + policy SHA + evidence SHA 匹配且非 `OFFLINE_DOMAIN_MOCK`。池不可读时不以手工记录补位。手工详情保留字段、算子、Idea、数据/算子理由、经济含义、设置和单位；手工状态不视为 Agent 资格。
 - 新增候选筛选纯函数契约用例，已编写未运行。Vue SFC 模板编译、npm 测试、Vite 构建、浏览器交互和跨平台回归均 PENDING。未触发真实模型、BRAIN、Simulation 或 Alpha 提交。
 
+
+## 2026-12-14 · 手工 Case / Alpha 创建字段补齐
+
+- 手工 Case 创建现覆盖 Regular 固定 D1、Dataset/Category/Universe/PPA、Super 可选 Delay、Optimization 来源快照、额外硬约束、范围证据、覆盖与预算；编辑器只读展示创建时锁定范围。
+- 手工 Alpha 创建现覆盖有效范围、字段、算子、PPA 调用次数、Idea、Rationale for data used、Rationale for operators used、经济含义/失效条件、设置、回执和单位。子 Alpha 的范围字段受 Case 硬约束校验。
+- 新增 4 组纯函数契约用例，提交后由 `Workbench frontend offline verification` 自动执行 `npm run test:contracts` 和 `npm run build`；未触发模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Super / Optimization 执行证据面板
+
+- 新增只读 `ResearchEvidencePanel`，从 `/api/status` 现有 Super Runs、Optimization Sources、Candidate Branches 投影读取，不新增 API。
+- 展示策略版本、范围、候选指标变化、执行副作用标记、来源完整性、恢复状态、失败/待补项与证据引用；未知布尔值保持“未记录”。
+- 新增 3 组研究证据投影纯函数测试；等待前端 CI 运行，未触发真实研究操作。
+
+
+## 2026-12-14 · Workbench Frontend CI 通过
+
+- Commit: `a0181c38e2576168e7f1a590c76074da0ce22240`；GitHub Actions Run ID: `49222024714`；workflow: `Workbench frontend offline verification`；结论 SUCCESS。
+- Node `22.14.0`，`npm run test:contracts`：44 tests、44 pass、0 fail；`npm run build`：成功，Vue SFC 模板编译完成，Vite `8.4.2` production assets 构建成功（314 ms）。
+- 覆盖本轮 Candidate 筛选、Super/Optimization 证据投影、手工 Case/Alpha 创建字段、RA/相关性证据失效和研究请求契约。
+- 不代表 Python HTTP 集成、浏览器真实交互、跨平台 UI、真实模型/BRAIN/Simulation 验收通过。无真实平台副作用。前端 lockfile 仍缺失。
+
 ## 2026-12-14 · §11 M4–M6 完整本地施工的离线验收
 
 本记录接续 §11.23 的首轮，不以那一轮局部验证代替整包实现。M4/M5 代码范围及六原则逐项复核见 CURRENT_DESIGN.md §11.24。早期 M4/M5 代码已由本地并行工作提交到 `fdf9130`，Vue 迁移由其后多个提交实现；以下证据针对实际工作树，最终固定源码 SHA 与全量回归结论须在运行结束后补记。没有真实 BRAIN、模型服务、Simulation 或 Alpha 提交。
