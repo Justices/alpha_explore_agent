@@ -1,0 +1,75 @@
+<script setup>
+import { reactive, watch } from 'vue'
+import { invalidateAlphaEvidence } from './records.js'
+
+const props = defineProps({
+  alpha: { type: Object, required: true },
+  caseRecord: { type: Object, required: true }
+})
+const emit = defineEmits(['save','cancel'])
+const metricKeys = ['sharpe','fitness','turnover','drawdown','coverage','robustness','costs','local','prod','self','pairwise','weight']
+const fields = [
+  ['expression','表达式 / Selection / Combo'],['fields','数据字段'],['operators','操作符及组合'],
+  ['idea','Idea'],['dataReason','Rationale for data used'],['operatorReason','Rationale for operators used'],
+  ['economics','经济含义、失效条件与不确定性'],['settings','固定回测设置与预回测证据'],
+  ['receipt','Simulation 回执 / 恢复 ID / 分支引用'],['units','指标单位与口径'],
+  ['raRef','RA 终态证据引用'],['localRef','近四年本地自相关预检证据'],
+  ['corrRef','平台相关性回读证据'],['pairRef','组内去重证据'],['auditRef','Candidate 完整审计引用'],
+  ['preferredRef','Preferred 评估引用'],['submissionNote','人工复核备注']
+]
+const numeric = ['delay','operatorCount','raCount','corrLimit']
+const choices = {
+  raFinal:['pending','pass','fail'],localComplete:['pending','pass','fail'],
+  pairwise:['pending','pass','fail'],auditStatus:['pending','candidate','failed'],
+  preferredStatus:['pending','preferred','failed'],subUniverse:['pending','pass','fail']
+}
+const form = reactive({})
+function reset() {
+  for (const key of Object.keys(form)) delete form[key]
+  Object.assign(form,structuredClone(props.alpha),{metrics:{...(props.alpha.metrics||{})}})
+  for (const key of metricKeys) form['metric_'+key] = props.alpha.metrics?.[key] ?? ''
+}
+watch(() => props.alpha, reset, {immediate:true})
+function submit() {
+  if (!String(form.name || '').trim()) return
+  const next = structuredClone(props.alpha)
+  for (const [key,value] of Object.entries(form)) {
+    if (key === 'metrics' || key.startsWith('metric_')) continue
+    next[key] = value === '' ? null : numeric.includes(key) ? Number(value) : value
+  }
+  next.metrics = {...(props.alpha.metrics||{})}
+  for (const key of metricKeys) {
+    const value = form['metric_'+key]
+    if (value === '' || value == null) delete next.metrics[key]
+    else next.metrics[key] = Number(value)
+  }
+  invalidateAlphaEvidence(props.alpha,next)
+  emit('save',next)
+}
+</script>
+
+<template>
+  <section class="panel record-editor">
+    <div class="panel-head"><h2>编辑 Alpha 与审核证据</h2><button type="button" @click="emit('cancel')">取消</button></div>
+    <p class="notice">修改定义、指标或上游审核证据时，系统按原有依赖链自动失效下游证据。前端不会计算或提升 Candidate / Preferred。</p>
+    <form class="form-grid" @submit.prevent="submit">
+      <label>记录名称<input v-model="form.name" required /></label>
+      <label>BRAIN Alpha ID<input v-model="form.alphaId" /></label>
+      <template v-if="caseRecord.workflow==='regular'">
+        <label>Dataset<input v-model="form.dataset" /></label><label>Category<input v-model="form.category" /></label>
+        <label>Delay<input v-model="form.delay" type="number" min="0" /></label><label>Universe<input v-model="form.universe" /></label>
+      </template>
+      <label v-if="caseRecord.ppa">PPA 操作符调用次数<input v-model="form.operatorCount" type="number" min="0" /></label>
+      <label v-for="[key,label] in fields" :key="key" class="full">{{ label }}<textarea v-model="form[key]" rows="2" /></label>
+      <h3 class="full">回测指标（原始口径）</h3>
+      <label v-for="key in metricKeys" :key="key">{{ key }}<input v-model="form['metric_'+key]" type="number" step="any" /></label>
+      <h3 class="full">RA 与相关性门禁证据</h3>
+      <label>RA fail count<input v-model="form.raCount" type="number" min="0" /></label>
+      <label>RA 终态<select v-model="form.raFinal"><option value="pending">待补</option><option value="pass">通过</option><option value="fail">失败</option></select></label>
+      <label>当前相关性阈值（只读）<input :value="form.corrLimit ?? '未记录'" readonly /></label>
+      <label>策略 SHA-256（只读）<input :value="form.policyRef ?? '未记录'" readonly /></label>
+      <label v-for="key in ['localComplete','pairwise','auditStatus','preferredStatus','subUniverse']" :key="key">{{ key }}<select v-model="form[key]"><option v-for="value in choices[key]" :key="value" :value="value">{{ value }}</option></select></label>
+      <div class="actions full"><button type="submit" class="primary">保存并按依赖链失效证据</button><button type="button" @click="emit('cancel')">取消</button></div>
+    </form>
+  </section>
+</template>
