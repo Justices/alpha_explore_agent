@@ -1,0 +1,5 @@
+.prestudy-actions{display:flex;flex-wrap:wrap;align-items:end;gap:10px;padding:12px 17px}
+.prestudy-actions label,.prestudy-group label{display:grid;gap:4px}
+.prestudy-actions input,.prestudy-actions select,.prestudy-group input{font:inherit;border:1px solid var(--line);background:#0e1725;color:var(--text);border-radius:7px;padding:8px}
+.prestudy-group{padding:12px 18px;border-top:1px solid var(--line)}
+.prestudy-group strong{display:block;margin-bottom:6px}.prestudy-group details{margin:8px 0}
