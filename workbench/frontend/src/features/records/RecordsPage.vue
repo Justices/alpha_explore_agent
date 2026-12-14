@@ -183,6 +183,7 @@ async function importRecords(event){
     <div v-if="cases.length" class="cards">
       <article v-for="c in cases" :key="c.id" class="card">
         <h3>{{ c.name }}</h3><p>{{ c.workflow }} · {{ c.region || '区域待核对' }} · {{ c.phase }}</p>
+        <p>{{ [c.dataset?'Dataset '+c.dataset:'',c.category?'Category '+c.category:'',c.delay!=null?'D'+c.delay:'',c.universe?'Universe '+c.universe:'',c.ppa?'PPA':''].filter(Boolean).join(' · ') || (c.workflow==='optimization'?'来源 Alpha '+(c.sourceId||'待补'):'范围待补') }}</p>
         <p>{{ c.objective || '研究目标待补' }}</p>
         <p>关联 Alpha：{{ alphas.filter(a=>a.caseId===c.id).length }}</p>
         <div class="actions"><button type="button" :disabled="!ready || busy" @click="editingCase=structuredClone(c)">查看与编辑研究任务</button></div>
