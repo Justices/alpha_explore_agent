@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import { researchEvidenceRows } from './research-evidence.js'
+import './research-evidence.css'
 const store=useWorkbenchStore()
 const rows=computed(()=>researchEvidenceRows(store.agent))
 function detail(row){return JSON.stringify({details:row.details,references:row.refs},null,2)}

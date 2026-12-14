@@ -40,7 +40,7 @@ export function researchEvidenceRows(status){
     const details=Object.fromEntries(DETAIL_KEYS.filter(key=>row[key]!==undefined&&row[key]!==null)
       .map(key=>[key,row[key]]))
     return {
-      key:String(row.run_id||row.branch_id||row.id||kind+':'+index),
+      key:kind+':'+String(row.run_id||row.branch_id||row.id||index),
       kind,workflow,id:row.run_id||row.branch_id||row.id||'—',
       sourceAlphaId:row.source_alpha_id||'—',status:row.status||'—',
       candidateStatus:row.candidate_status||'—',preferredStatus:row.preferred_status||'—',
