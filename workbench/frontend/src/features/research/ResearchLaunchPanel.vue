@@ -37,6 +37,7 @@ const catalogStatus = computed(() => !catalog.value ? '目录尚未读取' : cat
   ? '有效目录 · ' + (catalog.value.cache_status || '来源未标记')
   : '目录不完整：' + (catalog.value.missing_universes || []).join('、'))
 const canEditCredentials = computed(() => store.credentials?.source === 'browser_session')
+watch(() => store.slots, value => { if (value) slots.value = value }, { immediate:true })
 
 async function refreshOptions(force = false) {
   if (!store.credentials?.configured) return
