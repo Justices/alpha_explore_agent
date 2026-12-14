@@ -1428,3 +1428,18 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - GitHub Actions `Generate frontend dependency lock` Run `49223909923` SUCCESS：npm lock generation、`npm ci`、44/44 Node tests、Vite build 均通过；前端主 CI 之后改为 `npm ci`，本次后续提交等待新 run 复核。
 - 分支与 main 的四个近期 Workbench 变更逐文件核对：`RecordAlphaEditor.vue` 完全相同；main 的 `records.test.mjs` 测试名称均包含在功能分支扩展版；功能分支 `RecordsPage.vue` 保留 main 的编辑器接线并增加完整范围创建；CSS 分支版本保留并扩展主分支样式。故不 cherry-pick 重复改动、不做大规模 merge/rebase。
 - 仍未关闭：浏览器真实交互、Python Workbench HTTP/ETag/CAS 集成、Windows/macOS UI、全量旧版逐项对照。无真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+### 12.14 Playwright 浏览器交互回归（2026-12-14）
+
+- 锁定 `@playwright/test` 1.66.0；`playwright.config.js` 启动 Vite production preview（4173，`/vue/`），不是开发服务器。GitHub Actions 在 Chromium 中运行 `e2e/workbench.spec.js`，测试使用 `page.route('**/api/**')` 提供明确 mock 响应，非记录写请求全部拒绝；不启动 Python 服务，不创建 BRAIN session。
+- 3 项实际浏览器用例通过：①九个 Vue 路由顺序导航、无页面异常、无 API 写操作；②Agent Candidate 搜索过滤、四条选择上限、禁用第五条、通过 Router query 进入 Compare 并显示四条指标；③创建 Regular 手工 Case 与 Alpha，核验 D1/PPA/字段/算子/三段研究说明，并逐次断言 POST `/api/workbench-records` 的 `If-Match` 使用最新 64 位 ETag（a→b）。
+- 固定提交 `7ab8c89f2404b27d33bf063b1e09e546641b6045` 的 `Generate frontend dependency lock` Run `49226369598` SUCCESS：44/44 Node tests、Vite 8.4.2 production build、3/3 Playwright tests。生成的 Playwright 1.66.0 lockfile 已由 Actions Bot 提交，lockfileVersion 3。
+- 本次浏览器 E2E 是前端交互与请求构造验收；后端真实 HTTP/ETag CAS、认证/Origin、错误/冲突恢复、全旧版功能逐项兼容及 Chromium 以外浏览器仍待独立验证。测试未执行任何 BRAIN、模型、Simulation 或 Alpha 提交。
+
+
+### 12.15 Python 三平台全量离线回归（2026-12-14）
+
+- 在包含前端锁定/CI paths 隔离的提交 `96ad49aebf7b70a4e8971f34f340a50ec6dd6bf3` 上，`Configurable research runtime offline verification` Run `49223909787` 5/5 jobs success：Ubuntu Python 3.11、Windows Python 3.11、macOS Python 3.11/3.13 各运行 `unittest discover -s tests -v`，均为 1854 tests、0 failures/errors；AGY SDK config contract job success。Windows 有 3 项平台特定 skip，其他全量任务各 1 项 skip。
+- `isolated readiness verification` Run `49223909761` 3/3 jobs success：Ubuntu Python 3.11、Windows Python 3.11、macOS Python 3.13 全量 1854 tests；Ubuntu 同时完成 Docker Compose config、Authority Docker build 和 disposable mTLS startup/durable Stop rehearsal。
+- 两条 workflow 均清空 BRAIN/模型凭证；只验证离线/合成契约，不代表真实平台可用性。paths 过滤已验证不会被本轮 Vue-only 更新取消。

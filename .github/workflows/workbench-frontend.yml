@@ -8,6 +8,11 @@ on:
     paths:
       - "workbench/frontend/src/**"
       - "workbench/frontend/tests/**"
+      - "workbench/frontend/e2e/**"
+      - "workbench/frontend/playwright.config.js"
+      - "workbench/frontend/index.html"
+      - "workbench/frontend/vite.config.js"
+      - ".github/workflows/workbench-frontend.yml"
   pull_request:
     paths:
       - "workbench/frontend/**"
@@ -23,7 +28,7 @@ concurrency:
 jobs:
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,3 +47,17 @@ jobs:
       - name: Compile Vue and build production assets
         working-directory: workbench/frontend
         run: npm run build
+      - name: Install Chromium for browser tests
+        working-directory: workbench/frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run mocked browser interaction tests against production preview
+        working-directory: workbench/frontend
+        run: npm run test:e2e
+      - name: Upload Playwright diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results-${{ github.run_id }}
+          path: workbench/frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

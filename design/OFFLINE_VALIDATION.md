@@ -753,3 +753,16 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - `agent-runtime-offline.yml` / `authority-readiness.yml` 加入 Python 源码、测试、配置、部署及自身 workflow 的 paths 过滤，避免 UI-only 提交取消 Python 跨平台回归。
 - 正式前端 workflow 已切换 `npm ci`、npm 精确版本校验和 lockfile cache；该 workflow 新配置的最终 Run 结果需在本次提交后单独核对。
 - 仍待真实浏览器交互、Python Workbench HTTP/ETag/CAS、跨平台 UI 回归；无真实 BRAIN、模型、Simulation、Alpha 提交。
+
+
+## 2026-12-14 · Playwright 浏览器回归与依赖锁定
+
+- Commit `7ab8c89f2404b27d33bf063b1e09e546641b6045`；`Generate frontend dependency lock` Run `49226369598` SUCCESS。Node 22.14.0/npm 10.9.2；lockfileVersion 3，`@playwright/test` 1.66.0；`npm ci` 成功；Node contract 44/44；Vite 8.4.2 production build 成功；Playwright Chromium 3/3 passed。
+- Playwright 实测：九个页面导航且无浏览器 pageerror/非记录写请求；Candidate 搜索、四条选择上限、Compare query 传递及四列展示；手工 Regular Case/Alpha 创建，字段/算子/Idea/数据与算子理由/经济含义回填，以及连续两次记录 POST 的 If-Match ETag 从 a64 正确更新到 b64。
+- E2E API 全部由 Playwright route mock 响应，非记录写操作返回 403；不是 Python Workbench 后端联调，不代表服务端 CAS/Origin/认证及真实 BRAIN 已验收。首次两轮浏览器运行暴露了 preview 启动路径和严格 locator 断言问题，已修复后在固定提交通过。
+
+## 2026-12-14 · Python 跨平台全量离线验收
+
+- `Configurable research runtime offline verification` Run `49223909787`：5/5 jobs success。Ubuntu 3.11、Windows 3.11、macOS 3.11、macOS 3.13 各 `Ran 1854 tests`，均 `OK`；Windows `skipped=3`，其他 `skipped=1`；AGY SDK contract success。
+- `isolated readiness verification` Run `49223909761`：3/3 jobs success。Ubuntu 3.11、Windows 3.11、macOS 3.13 全量 1854 tests 均 `OK`；Ubuntu Docker Compose config、Authority Docker build、disposable mTLS startup/durable Stop rehearsal 完成。
+- 环境变量清空 BRAIN 和模型凭证；没有真实模型、BRAIN、Simulation 或 Alpha 提交。全量离线通过不等于真实平台运行验证。

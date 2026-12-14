@@ -48,14 +48,16 @@ npm run build
 
 **这不是已经完成验收的新版**。仍在旧 `/` 的功能包括：全部旧版表单与错误/空态的逐项兼容、完整浏览器交互和跨平台回归。手工 Case/Alpha 编辑、分类增量更新、Category/Dataset 图谱下钻及独立认知任务入口已迁入 Vue；知识规则生成/发布由显式认知任务复用服务端 CAS，不提供绕过任务/证据契约的直接写入表单。旧单文件保持原样可回滚，直到原功能全覆盖、跨窗口 CAS 和恢复一致性、异常与安全回归、真实浏览器交互验收满足设计方案，才允许切换 `/`。
 
-本分支已通过 GitHub Actions `Generate frontend dependency lock`：Node 22.14.0 / npm 10.9.2 生成并提交 `package-lock.json`（lockfileVersion 3），随后执行 `npm ci`、44/44 契约测试及 Vite 8.4.2 生产构建均成功。正式 `Workbench frontend offline verification` 已切换到 `npm ci` 与 lockfile 缓存；Python Workbench HTTP 集成、真实浏览器交互和跨平台 UI 回归仍为 PENDING。可在本地执行：
+本分支已锁定 Node 22.14.0 / npm 10.9.2 与 `package-lock.json`（lockfileVersion 3），正式 CI 使用 `npm ci`。GitHub Actions 已执行 44/44 Node 契约测试、Vite 8.4.2 生产构建和 3 项 Chromium Playwright 浏览器测试。浏览器测试使用 mock API，覆盖九个模块导航、候选筛选/四条对比、手工 Case/Alpha 创建及 If-Match ETag 请求；不代表 Python HTTP 后端集成或全部旧版交互兼容已经验收。可在本地执行：
 
 ```bash
 cd workbench/frontend
 npm run test:contracts
 npm run build
+npx playwright install chromium
+npm run test:e2e
 ```
 
-已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；不会调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts` 与 `npm run build`。需要安装 Node 22.14.0 与 npm 10.9.2（见 `package.json` 的 `packageManager`），使用 `npm ci` 严格安装已锁定依赖。本分支前端 CI 已实际执行 Node 契约测试与 Vue/Vite 生产构建；**Python HTTP 集成、真实浏览器交互和跨平台 UI 回归仍未运行，状态为 PENDING**。源码静态检查不能替代这些运行验收。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
+已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；Playwright 测试使用浏览器 API route mock，不调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts`、`npm run build` 和 `npm run test:e2e`。需要安装 Node 22.14.0 与 npm 10.9.2（见 `package.json` 的 `packageManager`），使用 `npm ci` 严格安装已锁定依赖。本分支已完成所列页面与表单的 Chromium mock-browser 交互回归；**Python Workbench HTTP/ETag 服务端集成、全量旧版逐项兼容、跨平台浏览器 UI 回归仍为 PENDING**。源码静态检查不能替代这些运行验收。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
 
 平台真实证据原则：Region、Dataset、Field、算子和授权均从现有 Python 端读取；目录源/时效明确展示；未知不等于零，不以静态示例代替实测，不自行提升 Candidate/Preferred。所有会真实调用平台的动作都必须由用户在页面明确确认，且继续接受服务端所有准入、恢复、配额及 CAS 校验。
