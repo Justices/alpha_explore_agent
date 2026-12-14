@@ -1530,3 +1530,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 展开明细直接呈现服务端原始 metrics、correlations、gate_evidence、evidence_refs、thresholds、failures、pending 与 SHA/引用，不由前端重新计算资格。Pairwise 若为对象映射则 JSON 展示，避免 `[object Object]` 丢失内容。
 - 新增 Audit 页面 Playwright 浏览器用例，使用受控只读 mock 验证指标、预检与门禁引用可见；Candidate 与 Preferred 两个面板各自异步读取，不改变 API 契约。
 - GitHub Actions Run `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux、Windows、macOS Chromium 各 7/7；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Vue/Vite build SUCCESS。
+
+
+### 12.19 反馈待办人工复核与固定阶段重试浏览器验收（2026-12-14）
+
+- `workbench/frontend/e2e/workbench.spec.js` 新增两项真实 Chromium UI 交互（API 受控 mock）：人工复核必须填写非空依据并接受显式 `window.confirm`，取消确认不得产生写请求；确认后核对请求包含原 task_id、batch_ref、proposal SHA 与 review_note，回执后进入 unknown/需回读锁定态，禁止同页继续写入。
+- 固定阶段重试只使用服务端返回的原 `source.retry` 阶段与 task_id/batch_ref，必须再次显式确认；收到回执后所有写操作锁定，要求重新扫描原反馈，不允许盲目重发。测试断言 payload 精确匹配冻结阶段。
+- GitHub Actions `Workbench frontend offline verification` Run `49244973841` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、9/9 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48 contracts、Vite build、9/9 Chromium mock-browser；macOS 同样全部通过。
+- 首轮失败是 Playwright 严格定位器命中多个相同文本节点；已按 heading、`.feedback-proposal summary` 和 `p.notice[role=status]` 精确定位后重新运行全矩阵通过。没有放宽断言或跳过测试。
+- 反馈写操作仍只由现有后端校验账号来源、冻结提议与发布状态；浏览器用例使用 Mock API，不执行真实知识发布、模型、BRAIN、Simulation 或 Alpha 提交。

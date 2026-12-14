@@ -849,3 +849,12 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - Candidate / Preferred 历史列表新增 Drawdown、Coverage、Robustness、Transaction Costs、Pairwise 和本地自相关预检字段；展开明细保留服务端 metrics、correlations、gate_evidence、evidence_refs、thresholds、failures、pending 和 SHA。
 - Run ID `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux/Windows/macOS Chromium 各 7/7；Python HTTP + ETag/CAS 1/1；Vue/Vite build SUCCESS。
+
+
+## 2026-12-14 · 反馈人工复核与固定阶段重试 E2E 通过
+
+- GitHub Actions Run `49244973841` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite 8.4.2 production build；Chromium mock-browser 9/9；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
+- 新增覆盖：空复核依据阻止提交；取消 confirm 不产生写操作；确认后 payload 绑定原 task_id、batch_ref、proposal SHA 和 review_note；反馈重试绑定服务端冻结 phase；写入回执后 UI 锁定，需重新扫描才允许继续。未执行真实反馈发布或任何平台操作。
