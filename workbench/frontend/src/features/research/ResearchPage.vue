@@ -34,13 +34,5 @@ const groups = computed(() => taskGroups(store.agent))
       </table></div>
     </template>
   </StatePanel>
-  <StatePanel title="本地启动历史" :error="store.errors.launches" :loading="store.loading && !store.launches" :empty="!store.launches || !store.launches.length">
-    <div class="scroll"><table>
-      <thead><tr><th>启动 ID</th><th>工作流</th><th>状态</th><th>关联 Campaign</th></tr></thead>
-      <tbody><tr v-for="(item,index) in store.launches || []" :key="item.launch_id || index">
-        <td class="mono">{{ item.launch_id || '—' }}</td><td>{{ item.workflow || '—' }}</td>
-        <td>{{ item.status || '未知' }}</td><td>{{ item.campaign_id || '—' }}</td>
-      </tr></tbody></table></div>
-  </StatePanel>
   <p class="notice">Vue 版仍处于渐进迁移阶段；旧版完整工作台保留作为回滚入口。尚未完成全量表单、异常/空态、浏览器交互及跨平台回归前，不切换主入口。</p>
 </template>

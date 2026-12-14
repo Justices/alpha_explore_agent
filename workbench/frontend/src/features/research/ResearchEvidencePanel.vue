@@ -25,7 +25,7 @@ async function recover(row){
 <template>
   <p v-if="actionMessage" class="notice" role="status">{{ actionMessage }}</p>
   <p v-if="actionError" class="notice error" role="alert">{{ actionError }}</p>
-  <StatePanel title="Super / Optimization 执行证据 · 只读" :error="store.errors.agent||''" :loading="store.loading&&!store.agent" :empty="!rows.length">
+  <StatePanel title="Super / Optimization 执行证据与回执恢复" :error="store.errors.agent||''" :loading="store.loading&&!store.agent" :empty="!rows.length">
     <p class="notice">此处展示 Agent 已保存的运行、来源快照和候选分支证据。指标变化不代表审核通过；Simulation 与 Alpha 提交标记按原记录显示，未知保持未记录。</p>
     <p v-if="!rows.length" class="notice">当前 Agent 状态没有可读取的 Super / Optimization 执行证据。</p>
     <div v-else class="scroll research-evidence-table"><table>
