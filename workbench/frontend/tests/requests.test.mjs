@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeResearchRequest } from '../src/features/research/requests.js'
+import { makeResearchRequest, isResearchRequestReady } from '../src/features/research/requests.js'
 const f = { workflow:'regular',region:'USA',category:'',universe:'',objective:'alpha',
   lead:'model-a',executor:'model-b',ppa:true,continuous:true,simulation_slots:'2',
   max_batches:'',max_simulations:'',max_iterations:'1',delay:'',alpha_id:'' }
@@ -27,4 +27,12 @@ test('bad budgets and omitted required fields fail locally', () => {
   assert.throws(()=>makeResearchRequest({...f,workflow:'optimization'},[],'research'))
   assert.throws(()=>makeResearchRequest({...f,workflow:'super',max_iterations:'21'},[],'research'))
   assert.throws(()=>makeResearchRequest({...f,workflow:'super',delay:'-1'},[],'plan'))
+})
+
+test('research launch requires both model roles and workflow-specific required fields', () => {
+  assert.equal(isResearchRequestReady({...f,lead:'',executor:'model-b'},['analyst10'],'research'), false)
+  assert.equal(isResearchRequestReady({...f,lead:'model-a',executor:'model-b'},['analyst10'],'research'), true)
+  assert.equal(isResearchRequestReady({...f,workflow:'super',objective:''},[],'plan'), false)
+  assert.equal(isResearchRequestReady({...f,workflow:'optimization',alpha_id:''},[],'plan'), false)
+  assert.equal(isResearchRequestReady({...f,workflow:'optimization',alpha_id:'A123'},[],'plan'), true)
 })

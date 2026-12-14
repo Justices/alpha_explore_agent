@@ -49,3 +49,8 @@ export function makeResearchRequest(f, datasets = [], kind = 'plan') {
   }
   return p
 }
+
+export function isResearchRequestReady(form, datasets = [], kind = 'plan') {
+  try { makeResearchRequest(form, datasets, kind); return true }
+  catch { return false }
+}

@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import { listModels, platformSettings, platformDatasets, readSlots, issuePlan, issueLaunch, saveCredentials } from '../../shared/api/research.js'
-import { makeResearchRequest } from './requests.js'
+import { makeResearchRequest, isResearchRequestReady } from './requests.js'
 
 const store = useWorkbenchStore()
 const form = reactive({
@@ -31,6 +31,8 @@ const scopeReady = computed(() => form.workflow === 'optimization'
 const ready = computed(() => !busy.value && !requiresReview.value &&
   store.credentials?.configured === true && !optionsLoading.value &&
   scopeReady.value && (form.workflow !== 'regular' || (catalog.value?.complete === true && datasets.value.length > 0 && !catalogLoading.value)))
+const planReady = computed(() => ready.value && isResearchRequestReady(form, selected.value, 'plan'))
+const researchReady = computed(() => ready.value && models.value.length > 0 && isResearchRequestReady(form, selected.value, 'research'))
 const catalogStatus = computed(() => !catalog.value ? '目录尚未读取' : catalog.value.complete
   ? '有效目录 · ' + (catalog.value.cache_status || '来源未标记')
   : '目录不完整：' + (catalog.value.missing_universes || []).join('、'))
@@ -80,7 +82,7 @@ function newOperation(kind,payload) {
   return {...payload, operation_id:operation.id}
 }
 async function submit(kind) {
-  if (!ready.value) return
+  if (kind === 'plan' ? !planReady.value : !researchReady.value) return
   error.value = ''
   let payload
   try { payload = makeResearchRequest(form, selected.value, kind) }
@@ -213,8 +215,8 @@ onMounted(() => { refreshOptions(); loadDatasets() })
     </div>
     <div class="actions launch-actions">
       <button type="button" :disabled="busy || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</button>
-      <button type="button" :disabled="!ready" @click="submit('plan')">范围预检（无 Simulation）</button>
-      <button type="button" class="primary" :disabled="!ready || !models.length" @click="submit('research')">{{ busy ? '创建中…' : '启动研究（可能真实回测）' }}</button>
+      <button type="button" :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</button>
+      <button type="button" class="primary" :disabled="!researchReady" @click="submit('research')">{{ busy ? '创建中…' : '启动研究（可能真实回测）' }}</button>
     </div>
     <p class="notice">可用槽位 {{ slots?.available ?? '未知' }}；最终以服务端调度为准。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
