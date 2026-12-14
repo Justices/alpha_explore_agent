@@ -15,7 +15,7 @@ async function recover(row){
   if(!window.confirm('按原任务和冻结的 Simulation Intent 核对平台回执；不会重新发起 Simulation。确认继续？'))return
   busy.value=true;actionError.value='';actionMessage.value=''
   try{
-    const result=await issueResearchAction({action:'recover',id:row.simulationIntentRef,workflow:row.workflow,task_id:row.taskId})
+    const result=await issueResearchAction({action:row.recoveryAction,id:row.simulationIntentRef,workflow:row.workflow,...(row.taskId?{task_id:row.taskId}:{})})
     actionMessage.value='回执核对请求已受理：'+(result.status||'状态待核实')
     await store.refresh()
   }catch(e){actionError.value=e.message+'。请先回读任务与原回执，不要直接重发。'}
@@ -42,7 +42,7 @@ async function recover(row){
             <td>{{ row.simulationInvoked }}</td><td>{{ row.submissionInvoked }}</td>
             <td>{{ row.sourceUnchanged }}</td><td>{{ row.sharpe }}</td><td>{{ row.fitness }}</td>
             <td>{{ row.turnover }}</td><td>{{ row.returns }}</td><td>{{ row.drawdown }}</td>
-            <td>{{ row.margin }}</td><td>{{ row.weight }}</td><td>{{ row.recoveryStatus }} <button v-if="row.recoverable" type="button" :disabled="busy" @click="recover(row)">核对回执</button></td>
+            <td>{{ row.margin }}</td><td>{{ row.weight }}</td><td>{{ row.recoveryStatus }} <button v-if="row.recoverable" type="button" :disabled="busy" @click="recover(row)">{{ row.recoveryAction==='adopt'?'接管回执':'核对回执' }}</button></td>
           </tr>
           <tr><td colspan="21"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr>
         </template>
