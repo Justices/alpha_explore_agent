@@ -341,10 +341,11 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
 </template>
     <template v-else-if="tab==='categories' && structure">
       <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 未分类 {{ structure.uncategorized_count ?? '未知' }}；原生归属不代表经济研究分类。</p>
+      <p v-if="!category" class="notice">选择一个具体 Category 并重新查询后，才会读取该类别的当前知识版本并启用独立数据认知与增量更新。</p>
       <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
         <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
         <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
-        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button type="button" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知</button><button v-if="row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
+        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
       </article></div>
       <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
     </template>
@@ -356,7 +357,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
         </div>
       </div>
       <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
-      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
+      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
     </template>
     <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
   </StatePanel>

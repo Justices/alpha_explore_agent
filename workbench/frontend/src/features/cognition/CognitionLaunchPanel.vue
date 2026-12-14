@@ -113,7 +113,19 @@ async function submit(){
     try{await store.refresh()}catch{}
     emit('started',result)
   }catch(e){
-    error.value=e.message+'。操作标识保持不变；如结果未知，先核对任务列表，再使用相同请求恢复，不要创建新的重复任务。'
+    const rejected=[400,401,403,404,405,413,415,422].includes(e.status)
+    if(rejected){
+      try{
+        sessionStorage.removeItem(STORAGE_KEY)
+        attemptedSignature.value=''
+        operationId.value=newOperationId()
+        error.value=e.message+'。服务端明确拒绝了请求，可以修正参数后重新提交。'
+      }catch{
+        error.value=e.message+'。无法清除原操作标记；请勿更换 operation_id。'
+      }
+    }else{
+      error.value=e.message+'。操作标识保持不变；如结果未知，先核对任务列表，再使用相同请求恢复，不要创建新的重复任务。'
+    }
     try{await store.refresh()}catch{}
   }finally{busy.value=false}
 }
