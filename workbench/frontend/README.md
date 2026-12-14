@@ -48,7 +48,7 @@ npm run build
 
 **这不是已经完成验收的新版**。仍在旧 `/` 的功能包括：全部旧版表单与错误/空态的逐项兼容、完整浏览器交互和跨平台回归。手工 Case/Alpha 编辑、分类增量更新、Category/Dataset 图谱下钻及独立认知任务入口已迁入 Vue；知识规则生成/发布由显式认知任务复用服务端 CAS，不提供绕过任务/证据契约的直接写入表单。旧单文件保持原样可回滚，直到原功能全覆盖、跨窗口 CAS 和恢复一致性、异常与安全回归、真实浏览器交互验收满足设计方案，才允许切换 `/`。
 
-本分支已锁定 Node 22.14.0 / npm 10.9.2 与 `package-lock.json`（lockfileVersion 3），正式 CI 使用 `npm ci`。GitHub Actions 分别执行 Node 契约测试、Vite 生产构建、mock API Chromium 浏览器测试，以及使用临时目录和空凭证启动真实 Python Workbench HTTP 服务的跨会话 ETag CAS 浏览器测试。浏览器测试分为两层：mock API 用例覆盖九个模块导航、候选筛选/四条对比、手工 Case/Alpha 创建/编辑、JSON 导入导出冲突、审核历史、反馈人工复核/固定阶段重试；真实 HTTP 用例启动 Python Workbench Handler 与临时 State Root，验证 ETag、428 缺少前置条件、412 过期版本及双窗口 CAS 冲突。仍不代表全部旧版交互兼容已经验收。可在本地执行：
+本分支已锁定 Node 22.14.0 / npm 10.9.2 与 `package-lock.json`（lockfileVersion 3），正式 CI 使用 `npm ci`。GitHub Actions 分别执行 Node 契约测试、Vite 生产构建、mock API Chromium 浏览器测试，以及使用临时目录和空凭证启动真实 Python Workbench HTTP 服务的跨会话 ETag CAS 浏览器测试。浏览器测试分为两层：mock API 用例覆盖九个模块导航、候选筛选/四条对比、手工 Case/Alpha 创建/编辑、JSON 导入导出冲突、审核历史、反馈人工复核/固定阶段重试、独立研究认知模型授权；真实 HTTP 用例启动 Python Workbench Handler 与临时 State Root，验证 ETag、428 缺少前置条件、412 过期版本及双窗口 CAS 冲突。仍不代表全部旧版交互兼容已经验收。可在本地执行：
 
 ```bash
 cd workbench/frontend

@@ -858,3 +858,12 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Windows：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
 - macOS：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
 - 新增覆盖：空复核依据阻止提交；取消 confirm 不产生写操作；确认后 payload 绑定原 task_id、batch_ref、proposal SHA 和 review_note；反馈重试绑定服务端冻结 phase；写入回执后 UI 锁定，需重新扫描才允许继续。未执行真实反馈发布或任何平台操作。
+
+
+## 2026-12-14 · 独立研究认知授权 E2E 通过
+
+- GitHub Actions Run `49245750171` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite build；Chromium mock-browser 10/10；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
+- 新增用例验证完整研究范围与 Dataset 选择、Lead/Executor 注册项、maximum、研究方法/信号模式选项；未明确勾选模型调用授权时按钮禁用；授权后请求携带 `allow_model_call=true` 和唯一 32 位 operation_id。请求被 Mock API 拦截，没有真实模型或 BRAIN 调用。

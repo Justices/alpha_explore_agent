@@ -1539,3 +1539,11 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - GitHub Actions `Workbench frontend offline verification` Run `49244973841` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、9/9 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48 contracts、Vite build、9/9 Chromium mock-browser；macOS 同样全部通过。
 - 首轮失败是 Playwright 严格定位器命中多个相同文本节点；已按 heading、`.feedback-proposal summary` 和 `p.notice[role=status]` 精确定位后重新运行全矩阵通过。没有放宽断言或跳过测试。
 - 反馈写操作仍只由现有后端校验账号来源、冻结提议与发布状态；浏览器用例使用 Mock API，不执行真实知识发布、模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+### 12.20 独立研究认知模型授权浏览器验收（2026-12-14）
+
+- 新增 Chromium 端到端用例，从研究认知页选择平台 Region/Delay/Universe/Dataset，打开独立 Research Cognition 任务授权面板，选择已注册 Lead/Executor 与样本上限，并验证未勾选“明确授权本次模型调用”时启动按钮保持禁用。
+- 勾选授权后通过受控 Mock API 发出唯一 `/api/intelligence/tasks` 请求；核验 workflow、完整范围、Dataset、maximum、Lead/Executor、`allow_model_call=true`、研究方法/信号模式选项及 32 位 operation_id。该用例没有连接模型提供方或 BRAIN。
+- GitHub Actions `Workbench frontend offline verification` Run `49245750171` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、10/10 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48、build、10/10；macOS 同样全部通过。
+- 此测试证明 UI 显式模型调用授权与请求构造，不证明真实模型执行、知识发布或经济假设有效。无 Simulation/Alpha 提交或平台写操作。
