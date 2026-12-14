@@ -654,8 +654,10 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 
 ## 2026-12-14 · Vue 3 Workbench 只读试行施工记录
 
-- 基线：`refactor/configurable-codex-agy-runtime` 的旧版 `workbench/AlphaResearchWorkbench.html`（约 170 KB / 2343 行）；施工前已审阅现有 `workbench/http/handler.py` 及 `AGENTS.md`，并先将渐进迁移方案写入 `CURRENT_DESIGN.md` §12（commit `901560dd8e21b5aa7b1d1e920e6079b0fc9b8993`）。
+- 基线：`refactor/configurable-codex-agy-runtime` 的旧版 `workbench/AlphaResearchWorkbench.html`（187095 字节（UTF-8）/ 2343 行）；施工前已审阅现有 `workbench/http/handler.py` 及 `AGENTS.md`，并先将渐进迁移方案写入 `CURRENT_DESIGN.md` §12（commit `901560dd8e21b5aa7b1d1e920e6079b0fc9b8993`）。
 - 已提交试行代码（commit `86589ad94b4e6c2f29b80f8f1c4d96fc237eeb15`）：Vue 3 SFC + Router + Pinia / Vite 入口，统一 GET JSON 客户端、页面级按需导入、研究总览/任务/审计只读投影、保留旧版链接；Python 原 HTTP Handler 仅增加 `/vue/` 及 `/vue/assets/` 路径，静态文件选择在独立 `vue_assets.py`；旧 `/` 路由未更改。
 - 安全复核：写操作 Origin/Host 校验仍由 Python 原服务控制；本地 Vite 代理拒绝替外部 Origin 冒充；静态路径白名单、编码路径/隐藏文件/符号链接拒绝；不向浏览器暴露凭证，前端试行无写 API。SRP 以页面/投影/状态/API/HTTP 静态适配划界；OCP 仅扩展静态路由；LSP 不替换旧主入口；DIP/ISP 依赖窄只读 API；LoD 不越层读取 runtime/状态目录。
 - 已新增纯离线单元用例 `tests/test_workbench_vue_assets.py`（已写入仓库）。**本轮工具环境不具备 npm 依赖下载及直接运行该分支本地副本的条件，未执行 `npm run build`、新测试或人工浏览器回归；全部仍为 PENDING，不因提交代码判定验收通过。** GitHub Actions 如已触发属于仓库自动 CI，结果须单独核验。
 - 未迁移：创建/编辑、启动停止恢复、数据目录、研究认知、指标对比、导入导出、全部写接口；继续使用旧 `/`。未触发 BRAIN/真实模型/Simulation/Alpha 提交。切换主入口仍须满足 §12.5 和既有 M6 集中验收。
+
+- 对已提交 Vue 前端 13 个 JS / Vue script 源文件进行了 V8 语法解析，全部通过；对 `overviewCounts` 的证据未知/零值区分、实际计数及 `taskGroups` 历史契约不可恢复投影执行了 3 组离线纯函数断言，通过。**该验证不等于 Vue SFC 模板编译、npm 构建、Python HTTP 集成或真实浏览器验收。**

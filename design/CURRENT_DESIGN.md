@@ -1290,7 +1290,7 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 
 ### 12.1 现状审计与迁移边界
 
-- 本方案以分支 `refactor/configurable-codex-agy-runtime` 的 `workbench/AlphaResearchWorkbench.html` 为源码基准：约 170 KB／2343 行，HTML、样式、DOM 字符串拼装、事件分派、页面状态、API 请求、权限错误处理和候选审核 UI 判断集中在单一文件中。
+- 本方案以分支 `refactor/configurable-codex-agy-runtime` 的 `workbench/AlphaResearchWorkbench.html` 为源码基准：187095 字节（UTF-8）／2343 行，HTML、样式、DOM 字符串拼装、事件分派、页面状态、API 请求、权限错误处理和候选审核 UI 判断集中在单一文件中。
 - 可识别的页面职责包括：研究总览、研究任务、指标对比、审核与优选、平台数据/字段画像、独立预研、认知任务、反馈待办、凭证与研究启动、Task List。现有后端已经按 `workbench/http`、`application`、`persistence`、`platform` 拆分，不应重新实现一套业务 API。
 - 浏览器 `localStorage` 的独立文件模式与本地 `/api/workbench-records` + `ETag/If-Match` 的项目持久化不是等价能力；迁移不得将后者退化成浏览器存储。
 - 本地 HTTP 约束包括仅监听 `127.0.0.1`、`Host` 检查、写操作 `Origin` 校验、认证/凭证不下发前端、既有 API 端点和审计顺序。前端不得自行宣布 RA/Correlation/Candidate/Preferred 通过或绕过服务端门禁。
