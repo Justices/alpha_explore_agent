@@ -543,7 +543,7 @@ account_scope_key 绑定不透明账户 namespace、平台 origin、instrument t
 
 M1/M5 显示字段数、六维命中/部分命中/miss/过期/不支持、实际新探针数、复用节省的诊断表达式数、当前诊断阶段及原预算；不将缓存 hit 计入新回测。M6 增加不同随机字段池重叠复用、全命中零 Simulation、仅缺失维度补测、跨 scope/账户/适配器不命中、目录动态统计变化保留来源、时效/损坏、并发同键与失联防重投、latest 更新不影响已冻结任务等用例。以上为正式缓存契约补充，尚未实现或运行验收。
 
-**执行与费用。** 全池生成六维画像，但先复用本次目录及精确匹配且仍有效的观测，缺口按研究影响与成本排序。只有显式诊断预算与原任务准入共同允许时执行额外 Simulation；新增诊断表达式上限和生产保留额度为总 max_simulations 的子约束，不得创建额外额度，未配置新增探针预算不默认为 600 次。100 字段×多窗口/多阈值会超过 600 条探针，不能机械全跑。全量探查模式可在明确授权预算后执行；否则保留未测维度。诊断只改变被允许的诊断设置（NONE、Decay=0 等仍需 live settings 验证），不改变用户锁定的生产 settings。组内至多8条，任务原槽位配额和账户8槽约束不变，诊断表达式逐条计费，诊断 provenance 单独标签，不计入生产 Alpha/Candidate、相关性或优化来源池。探针组丢失回执沿用原 Intent 及恢复、预算和占用，绝不重投。完成诊断阶段后才进入 Alpha 表达式生成；未决提交必须核验或保留，不宣称该画像已经实测完成。
+**执行与费用。** 全池生成六维画像，但先复用本次目录及精确匹配且仍有效的观测，缺口按研究影响与成本排序。Regular 生产研究只有显式诊断预算与原任务准入共同允许时执行额外 Simulation；新增诊断表达式上限和生产保留额度为总 max_simulations 的子约束，不得创建额外额度，未配置新增探针预算不默认为 600 次。独立、显式授权的 `prestudy-fields` 使用所选字段数与确定性模板数计算任务内部上限，无需用户手填表达式预算；最多 100 字段、1200 条候选表达式，目录证据、缓存和不支持的模板会减少实际提交。新计划优先每字段各维度的一条代表探针，再补额外窗口或阈值；旧冻结计划按原身份恢复。诊断只改变被允许的诊断设置（NONE、Decay=0 等仍需 live settings 验证），不改变用户锁定的生产 settings。组内至多8条，任务原槽位配额和账户8槽约束不变，诊断表达式逐条计费，诊断 provenance 单独标签，不计入生产 Alpha/Candidate、相关性或优化来源池。探针组丢失回执沿用原 Intent 及恢复、预算和占用，绝不重投。完成诊断阶段后才进入 Alpha 表达式生成；未决提交必须核验或保留，不宣称该画像已经实测完成。
 
 **字段类型与规则路由。** 当前生产池只接纳 MATRIX/VECTOR，GROUP 仅在现有规则允许的分组用途内使用，不能因文档建议扩大字段集合。VECTOR 先选经目录证实的适配器，区分平均/总量/事件数/离散度，画像对应实际 adapter 后矩阵，不能将 vec_avg 的分布冒充 vec_sum。SPARSE、ONE_SIDED_POSITIVE、INTEGER_STEP、UNBOUNDED_SCALE、HEAVY_TAILED、LOW_REFRESH 均为有依据的非互斥标签，记录阈值版本与置信状态。由确定性路由生成候选算子方向与约束：低覆盖考虑时序回填与组回填（不能自动把真实零或无事件变成估计）；低变化频率考虑跨周期窗口或新鲜度；规模暴露考虑同 Dataset 经济锚点或自身相对化；单边分布考虑零中心化和 NaN 处理；厚尾考虑 rank、winsorize 等；离散数据考虑变化/平滑及 ties。上述均是待模型选择和解释的建议，不强制模板、252 回填、固定窗口或外层 rank。类别经验、Fast D1、六种风控中性化、双重中性化仅作为经 live settings/field/operator 支持后的候选，禁止自动换 Dataset/Region/Delay/Universe 或覆写固定 settings；SuperAlpha 保持 native，Optimization 保持源分支契约。本文档的 3 字段/8 算子上限仅在现行显式 PPA 适用，其他历史阈值、乘数、绝对绩效提升断言及平台计算顺序不作为本仓库硬规则。
 
@@ -1589,7 +1589,7 @@ Vue 3 是 Workbench 唯一正式前端，服务端根路径 `/` 提供 Vite 构�
 | `versions` / `conflicts` | `IntelligencePage` | 版本历史、发布冲突、证据分页 |
 | `feedbackInbox` | `FeedbackPage` | 反馈来源核验、人工决定、固定证据重试 |
 | 手工 Case / Alpha CRUD、JSON 导入导出 | `RecordsPage`、编辑器组件 | ETag/CAS 保存、合并导入、证据失效规则 |
-| 字段预研 | `FieldPrestudyPage` | 明确 Field ID 与定义 SHA pin、跨 Dataset 预算、受管任务回执 |
+| 字段预研 | `FieldPrestudyPage` | 明确 Field ID 与定义 SHA pin、按探针模板推导内部上限、受管任务回执 |
 
 ### 13.1 迁移约束
 
@@ -1608,3 +1608,17 @@ Vue 3 是 Workbench 唯一正式前端，服务端根路径 `/` 提供 Vite 构�
 - Workbench frontend Run `49267168843` SUCCESS：Node contracts 52/52、Vite build、Ubuntu / Windows / macOS Chromium 各 20/20，Python HTTP + ETag/CAS 1/1。
 - Configurable runtime offline Run `49265050582` 与 authority readiness Run `49265050475` 均 SUCCESS；Ubuntu、Windows、macOS 的完整离线/authority 验收通过。
 - 真实模型、BRAIN、Simulation、Alpha 提交和生产平台写操作不属于本轮验收范围，均未执行。
+
+### 13.3 字段预研的自动探针上限与维度优先顺序（2026-12-15）
+
+独立字段预研不再让新 Workbench 请求填写模拟次数。请求只固定范围、精确 Field ID 与定义摘要以及真实 Simulation 授权；`FieldPrestudyGroup` 根据探针策略拥有的每字段 12 条候选模板推导每 Dataset 和总任务内部上限，仍遵守 100 字段、1200 表达式、单任务槽位、账户八槽、Intent 与回执恢复约束。CLI 省略 `--max-simulations` 时采用同一推导；旧显式预算请求及其封存任务继续按原身份回放。实际平台请求只来自冻结计划中受支持、未命中缓存且未由目录事实满足的探针，不因上限而补跑无意义表达式。
+
+确定性计划先为每字段的六个维度安排一条代表模板，再安排额外窗口或阈值。六维不是六次回测；当前模板按维度为 1+1+3+3+3+1 条。目录 `coverage` 可满足名义覆盖维度而无需模拟。Long/Short count 是经过平台组合处理后的掩码代理，当前记录维持 `PARTIAL`，不能据此推断原始字段完整分布、精确覆盖率、发布时点或 Alpha 绩效。外部《平台回测机制.md》的六维方法用作诊断问题参考，其中必须回填、固定阈值或从持仓计数推出原始字段性质的断言，不替代本项目批准的范围和证据边界。
+
+职责核对：探针模板、选择顺序和每字段上限由 `field_probe_plan` 拥有；Workbench 只冻结字段选择并展示推导值；Request/Application 将推导值带入原 SimulationBudget，不建立新执行路径。旧已冻结计划只按探针身份集合核验，选择顺序调整不改其 Intent。六原则核对：SRP 的预算推导与平台提交分属策略和原协调器；OCP 沿用既有模板集合和准入；LSP 保留旧显式预算及恢复语义；DIP/ISP 没有给只读 UI 新增平台写权限；LoD 通过现有请求和任务服务，不读取存储内部结构。剩余限制：六维探针仍只提供 `PARTIAL` 代理证据，真实平台的 count 映射和原始分布未验收；详见 `OFFLINE_VALIDATION.md`。
+
+### 13.4 Workbench 的 nvm 运行环境（2026-12-15）
+
+Workbench 的 Python 启动入口通过独立 `workbench.runtime_environment` 选择已安装的最新稳定格式 nvm Node 版本，将其 bin 目录置于本进程 PATH 首位。候选 nvm 根目录来自 `NVM_DIR`、现有 PATH 中的 nvm 目录和当前用户 `~/.nvm`，无需绑定某台机器或某个版本；Windows 和未安装 nvm 的环境保持原 PATH。模型本地检查与真实 CLI 子进程继承同一进程环境，避免 Node 22 的 PATH 未安装 Codex、而用户终端的新版 nvm 已安装 Codex 时两个角色都误报 CLI 不可用。只改变 Workbench 进程及其子进程，不修改用户 shell、凭证或研究状态。现有服务需要重启后才能采用新的启动环境。
+
+六原则核对：SRP 将 nvm 发现和 PATH 选择交给单一 Workbench 环境模块，入口只负责应用环境；OCP 新版本目录按数值版本自动选择，无固定分支；LSP 没有 nvm 或在 Windows 时保留原环境和 CLI 错误语义；DIP/ISP 模型检查仍只依赖传入环境及既有 CLI 解析合同；LoD 不穿透模型适配器内部，也不改其执行路径。当前修复只证明本地 CLI 发现一致，不证明 Codex 远程认证或模型调用成功。

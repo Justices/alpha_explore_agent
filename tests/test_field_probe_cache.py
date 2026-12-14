@@ -5,7 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, probe_identity, make_observation
-from alpha_research.workflows.regular.field_probe_plan import templates, diagnostic_policy, candidates, _candidate_json
+from alpha_research.workflows.regular.field_probe_plan import (
+    MAX_PROBES_PER_FIELD, templates, diagnostic_policy, candidates, _candidate_json)
 from alpha_research.workflows.regular.contracts import platform_settings
 
 
@@ -13,7 +14,7 @@ class FieldProbeCacheTests(unittest.TestCase):
     def test_six_dimensions_and_vector_adapter(self):
         field = {"id": "x", "type": "MATRIX"}
         probes = templates(field, set())
-        self.assertEqual(len(probes), 12)
+        self.assertEqual(len(probes), MAX_PROBES_PER_FIELD)
         self.assertEqual(len({p["dimension"] for p in probes}), 6)
         vector = {**field, "type": "VECTOR"}
         self.assertEqual(templates(vector, set()), [])
@@ -70,6 +71,23 @@ class FieldProbeCacheTests(unittest.TestCase):
         ctx.scope = {**scope, "decay": 12}
         self.assertNotEqual(candidates(ctx), legacy)
         self.assertEqual(_candidate_json.cache_info().misses, 5)
+
+    def test_candidate_order_covers_dimensions_before_extra_windows(self):
+        scope = {"region": "USA", "delay": 1, "universe": "TOP3000",
+                 "decay": 0, "neutralization": "NONE", "truncation": 0.08,
+                 "pasteurization": "ON", "unit_handling": "VERIFY",
+                 "nan_handling": "OFF", "max_trade": "OFF"}
+        ctx = SimpleNamespace(scope=scope,
+            fields=[{"id": "a", "type": "MATRIX"}, {"id": "b", "type": "MATRIX"}],
+            operators=set(), operator_catalog=[], dataset_id="analyst10",
+            memory_account_namespace="a" * 64,
+            field_diagnostics_contract="field_diagnostics_v3")
+        first = [probe for probe, _ in candidates(ctx)[:12]]
+        self.assertEqual({probe["field_id"] for probe in first}, {"a", "b"})
+        for field_id in ("a", "b"):
+            self.assertEqual({probe["dimension"] for probe in first if probe["field_id"] == field_id},
+                {"nominal_coverage", "nonzero_ratio", "update_cadence",
+                 "value_bounds", "sign_and_center", "distribution_shape"})
 
     def test_exact_cache_claim_and_expiration(self):
         with TemporaryDirectory() as root:

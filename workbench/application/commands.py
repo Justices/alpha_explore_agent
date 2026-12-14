@@ -133,13 +133,17 @@ class WorkbenchCommands:
     def start_prestudy(self, request, credentials):
         import re
         from alpha_research.domain.requests import RegularRequest
+        from alpha_research.workflows.regular.field_probe_plan import MAX_PROBES_PER_FIELD
 
         if isinstance(request, dict) and "groups" in request:
             from workbench.application.prestudy_group import FieldPrestudyGroup
             application = self.workspace.open(credentials)
             return 202, FieldPrestudyGroup(self.workspace.root, self.workspace.catalog, application).start(request)
-        common = {"region", "delay", "universe", "dataset_id", "max_simulations",
+        common = {"region", "delay", "universe", "dataset_id",
                   "allow_brain_simulation", "operation_id"}
+        explicit_limit = "max_simulations" in request
+        if explicit_limit:
+            common.add("max_simulations")
         selection = set(request) - common
         if not common <= set(request) or selection not in ({"field_offset", "field_count"}, {"field_refs"}):
             raise ValueError("字段预研参数无效")
@@ -149,9 +153,11 @@ class WorkbenchCommands:
                 or any(not isinstance(request[k], str) or not re.fullmatch(r"[A-Za-z0-9_-]+", request[k])
                        for k in ("region", "universe", "dataset_id"))):
             raise ValueError("字段预研必须明确授权、固定范围和任务标识")
+        selected_count = len(request["field_refs"]) if "field_refs" in request else request["field_count"]
+        limit = request["max_simulations"] if explicit_limit else selected_count * MAX_PROBES_PER_FIELD
         resolved = RegularRequest("Field diagnostic preparation", request["region"],
             dataset_ids=(request["dataset_id"],), delay=request["delay"], universe=request["universe"],
-            max_batches=1, mode="field_prestudy", max_simulations=request["max_simulations"],
+            max_batches=1, mode="field_prestudy", max_simulations=limit,
             prestudy_offset=request.get("field_offset"), prestudy_count=request.get("field_count"),
             prestudy_fields=request.get("field_refs"))
         arguments = ["prestudy-fields", "--region", resolved.region, "--delay", str(resolved.delay),

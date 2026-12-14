@@ -12,7 +12,8 @@ def register_research_commands(sub, path_argument):
     selection = prestudy.add_mutually_exclusive_group(required=True)
     selection.add_argument("--field-count", type=int)
     selection.add_argument("--field-ref", action="append", help="exact FIELD_ID=definition_SHA256; repeat for each field")
-    prestudy.add_argument("--max-simulations", type=int, required=True)
+    prestudy.add_argument("--max-simulations", type=int,
+                          help="legacy explicit cap; omitted uses the full deterministic probe template")
     prestudy.add_argument("--simulation-slots", type=int, choices=[1], default=1)
     prestudy.add_argument("--allow-brain-simulation", action="store_true", required=True)
     prestudy.add_argument("--brain-credentials-stdin", action="store_true", help=argparse.SUPPRESS)

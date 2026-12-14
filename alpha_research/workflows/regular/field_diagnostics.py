@@ -173,7 +173,7 @@ def finalize_field_probes(context, plan, simulation):
               "probe_plan_sha256": plan_sha, "measurements": measurements,
               "profiles": profiles, "shared_profiles": refs}
     atomic_write_json(path, seal_state(record))
-    write_pipeline_progress("六维字段画像已冻结", phase="field_diagnostics_cache",
+    write_pipeline_progress("六维字段画像已封存（含未测状态）", phase="field_diagnostics_cache",
         workflow="ppa" if context.research_type == "PPA" else "regular",
         metrics={"fields": len(profiles), "cache_hits": len(plan["reused_observations"]),
                  "cache_misses": len(plan["probes"]) + sum(row["status"] != "CATALOG_ONLY" for row in plan["skipped_observations"]),

@@ -91,8 +91,12 @@ class ResearchRequestResolver:
         if command == "prestudy-fields":
             if getattr(args, "allow_brain_simulation", False) is not True:
                 raise ValueError("field prestudy requires explicit simulation authorization")
+            from alpha_research.workflows.regular.field_probe_plan import MAX_PROBES_PER_FIELD
+            selected_count = len(args.field_ref) if getattr(args, "field_ref", None) else args.field_count
+            limit = args.max_simulations if args.max_simulations is not None else (
+                selected_count * MAX_PROBES_PER_FIELD if selected_count is not None else None)
             request = RegularRequest(objective="Field diagnostic preparation", mode="field_prestudy",
-                max_batches=1, max_simulations=args.max_simulations,
+                max_batches=1, max_simulations=limit,
                 prestudy_offset=(0 if args.field_offset is None and not getattr(args, "field_ref", None) else args.field_offset),
                 prestudy_count=args.field_count, prestudy_fields=getattr(args, "field_ref", None),
                 **regular_scope(args, self.config))

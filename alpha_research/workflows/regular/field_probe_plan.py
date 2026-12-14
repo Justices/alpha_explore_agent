@@ -12,6 +12,7 @@ from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 PLAN_CONTRACT = "deterministic_field_probes_v1"
+MAX_PROBES_PER_FIELD = 12
 DEFAULT_POLICY = {"max_probes": 0, "production_reserve": 3, "ttl_days": 7}
 
 
@@ -109,8 +110,14 @@ def _candidate_json(key):
             supported = (verdict["verdict"] == "PASS" and verdict["fields"] == [field["id"]]
                          and not any(w["code"] == "W_OPERATOR_SIGNATURE_UNVERIFIED" for w in verdict["warnings"]))
             entries.append((index, _runner_probe(row, identity), supported))
+    # Cover distinct diagnostic questions before spending a limited budget on
+    # additional windows or thresholds for a question already represented.
+    # The order does not change probe identities or frozen historical plans.
+    first_pass = (0, 1, 2, 5, 8, 11)
+    priority = {index: position for position, index in enumerate(
+        first_pass + tuple(index for index in range(MAX_PROBES_PER_FIELD) if index not in first_pass))}
     return json.dumps([(probe, supported) for _, probe, supported in
-                       sorted(entries, key=lambda entry: entry[0])],
+                       sorted(entries, key=lambda entry: priority[entry[0]])],
                       ensure_ascii=False, allow_nan=False)
 
 

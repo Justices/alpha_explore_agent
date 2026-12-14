@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasets, catalogFields } from '../../shared/api/catalog.js'
 import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
@@ -11,7 +11,7 @@ import './prestudy.css'
 
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=ref(null),dataset=ref('')
-const selection=ref({}),budgets=reactive({}),budgetTotal=ref('24')
+const selection=ref({})
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
 const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blocked=ref(false)
@@ -20,11 +20,13 @@ const operation={fingerprint:'',id:''}
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes)&&String(scope.value.delay)==='1')
 const datasets=computed(()=>directory.value?.complete?directory.value.datasets:[])
 const selectedCount=computed(()=>prestudySelectionCount(selection.value))
+const firstPassEstimate=computed(()=>selectedCount.value*6)
+const fullTemplateEstimate=computed(()=>selectedCount.value*12)
 const groups=computed(()=>Object.entries(selection.value).filter(([,items])=>Object.keys(items||{}).length).sort(([a],[b])=>a.localeCompare(b)))
 const selectedForCurrent=computed(()=>selection.value[dataset.value]||{})
 const rows=computed(()=>fields.value?.items||[])
 const payloadPreview=computed(()=>{
-  try{return makePrestudyRequest(scope.value,selection.value,budgets,budgetTotal.value)}
+  try{return makePrestudyRequest(scope.value,selection.value)}
   catch(e){return {error:e.message}}
 })
 function clearFields(){
@@ -44,7 +46,6 @@ async function loadScope(){
 async function loadDirectory(){
   const gen=++directoryGeneration;directoryAbort?.abort();directoryAbort=new AbortController()
   directory.value=null;dataset.value='';selection.value={}
-  for(const key of Object.keys(budgets))delete budgets[key]
   clearFields()
   if(!validScope.value||!store.credentials?.configured)return
   directoryLoading.value=true;error.value=''
@@ -85,10 +86,9 @@ function toggleField(item) {
   const next={...selection.value}
   if(Object.keys(update).length)next[dataset.value]=update
   else delete next[dataset.value]
-  if(!Object.hasOwn(budgets,dataset.value)&&Object.keys(next).length===1)budgets[dataset.value]=budgetTotal.value
   selection.value=next
 }
-function clearSelection(){selection.value={};for(const key of Object.keys(budgets))delete budgets[key]}
+function clearSelection(){selection.value={}}
 function retryPage(){queryFields({cursor:cursors.value[page.value],number:page.value})}
 function operationRequest(body){
   const fingerprint=JSON.stringify(body)
@@ -98,9 +98,9 @@ function operationRequest(body){
 async function submit(){
   if(busy.value||blocked.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
   let request
-  try{request=makePrestudyRequest(scope.value,selection.value,budgets,budgetTotal.value)}
+  try{request=makePrestudyRequest(scope.value,selection.value)}
   catch(e){error.value=e.message;return}
-  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段执行至多 '+request.max_simulations_total+' 条 BRAIN 真实诊断 Simulation？本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要、各 Dataset 预算与账号槽位？'))return
+  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+fullTemplateEstimate.value+' 条候选表达式，目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
   busy.value=true;error.value='';message.value=''
   try{
     const result=await issueFieldPrestudy(operationRequest(request))
@@ -123,7 +123,7 @@ onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;se
 </script>
 <template>
   <StatePanel title="明确 Field ID 的跨 Dataset 预研" :error="''" :empty="false">
-    <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每 Dataset 独立单槽任务。可跨 Dataset 选择 1–100 个 Field、最多 16 个 Dataset、总计不超过 1200 条诊断表达式。所有真实 Simulation 必须在最后一步明确授权。</p>
+    <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每 Dataset 独立单槽任务。可跨 Dataset 选择 1–100 个 Field、最多 16 个 Dataset。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="settingsLoading || directoryLoading" class="notice">正在核验当前范围目录…</p>
@@ -166,13 +166,10 @@ onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;se
       </div>
     </div>
     <h3 class="subheading">已选择 {{ selectedCount }} 个明确字段 / {{ groups.length }} 个 Dataset</h3>
-    <div class="prestudy-actions">
-      <label>Simulation 总预算（1–1200）<input v-model="budgetTotal" type="number" min="1" max="1200" step="1" /></label>
-      <button type="button" :disabled="busy" @click="clearSelection">清空选择</button>
-    </div>
+    <p v-if="selectedCount" class="notice">已选字段 {{ selectedCount }} 个；每字段有六个诊断维度、最多 12 条候选表达式。首轮每维一条最多 {{ firstPassEstimate }} 条，完整模板最多 {{ fullTemplateEstimate }} 条。目录证据、缓存命中和不支持的模板会减少实际提交量；未取得的观测仍显示未测状态。</p>
+    <div class="prestudy-actions"><button type="button" :disabled="busy" @click="clearSelection">清空选择</button></div>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
       <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段</strong>
-      <label>该 Dataset 预算 <input v-model="budgets[datasetId]" type="number" min="1" max="1200" step="1" placeholder="必须明确分配" /></label>
       <details><summary>查看字段 pin</summary><p v-for="(digest,id) in items" :key="id" class="mono">{{ id }} · {{ digest.slice(0,12) }}</p></details>
     </div>
     <p v-if="payloadPreview.error" class="notice warn-text">请求暂不可提交：{{ payloadPreview.error }}</p>

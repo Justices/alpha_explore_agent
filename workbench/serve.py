@@ -1,6 +1,7 @@
 """Local Workbench server bootstrap and public module composition."""
 
 import argparse
+import os
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +18,7 @@ from alpha_research.application.task_configuration import (
 )
 from workbench.http.handler import handler_for
 from alpha_research.observability import configure_logging, get_logger, failure_detail
+from workbench.runtime_environment import workbench_environment
 
 logger = get_logger("workbench.serve")
 
@@ -40,7 +42,11 @@ if __name__ == "__main__":
         help="Use BRAIN_CREDENTIALS_FILE instead of browser credentials",
     )
     args = parser.parse_args()
+    runtime_env, selected_nvm = workbench_environment(os.environ)
+    os.environ.update(runtime_env)
     configure_logging()
+    if selected_nvm is not None:
+        logger.info("Workbench nvm Node selected version=%s", selected_nvm.parent.name)
     state_root = (
         expand_path(args.state_root).resolve()
         if args.state_root

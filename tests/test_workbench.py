@@ -959,6 +959,20 @@ class WorkbenchRecordStoreTests(unittest.TestCase):
 
 
 class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
+    def test_prestudy_without_budget_derives_full_template_limit(self):
+        started = []
+        application = SimpleNamespace(start=lambda *args, **kwargs: started.append(args) or {
+            "task_id": "a" * 32, "workflow": "regular", "status": "queued"})
+        workspace = SimpleNamespace(open=lambda supplied: application,
+                                    arguments=(), root=Path("/tmp/state"))
+        request = {"region": "USA", "delay": 1, "universe": "TOP3000",
+                   "dataset_id": "analyst10", "field_offset": 0, "field_count": 20,
+                   "allow_brain_simulation": True, "operation_id": "a" * 32}
+        status, _ = WorkbenchCommands(workspace).execute("/api/field-prestudy", request, None)
+        self.assertEqual(status, 202)
+        command = started[0][1]
+        self.assertEqual(command[command.index("--max-simulations") + 1], "240")
+
     def test_workbench_admits_only_bounded_model_free_field_prestudy(self):
         started = []
         application = SimpleNamespace(start=lambda *args, **kwargs: started.append((args, kwargs)) or {
@@ -1016,6 +1030,8 @@ class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
             self.assertEqual(resolved.request.mode, "field_prestudy")
             self.assertEqual(resolved.request.dataset_ids, ("analyst10",))
             self.assertEqual(resolved.request.prestudy_count, 20)
+            args.max_simulations = None
+            self.assertEqual(ResearchRequestResolver(root, config).resolve(args).request.max_simulations, 240)
 
 
     def test_cli_requires_explicit_simulation_authorization_for_prestudy(self):

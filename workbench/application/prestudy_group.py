@@ -14,6 +14,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
 from alpha_research.state.store import read_json
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.workflows.regular.field_probe_plan import MAX_PROBES_PER_FIELD
 
 
 class FieldPrestudyGroup:
@@ -23,10 +24,12 @@ class FieldPrestudyGroup:
         self.application = application
 
     def start(self, request):
-        required = {"region", "delay", "universe", "groups", "max_simulations_total",
-                    "allow_brain_simulation", "operation_id"}
+        required = {"region", "delay", "universe", "groups", "allow_brain_simulation", "operation_id"}
+        legacy_budget = isinstance(request, dict) and "max_simulations_total" in request
+        if legacy_budget:
+            required.add("max_simulations_total")
         if not isinstance(request, dict) or set(request) != required or request["allow_brain_simulation"] is not True:
-            raise ValueError("跨 Dataset 预研需要明确范围、分组预算和回测授权")
+            raise ValueError("跨 Dataset 预研需要明确范围、字段分组和回测授权")
         region, delay, universe, operation = (request[key] for key in
                                               ("region", "delay", "universe", "operation_id"))
         if (type(delay) is not int or delay != 1 or not isinstance(operation, str)
@@ -39,7 +42,10 @@ class FieldPrestudyGroup:
             raise ValueError("跨 Dataset 预研需要 1–16 个明确分组")
         planned, dataset_ids, field_count = [], set(), 0
         for group in groups:
-            if not isinstance(group, dict) or set(group) != {"dataset_id", "field_refs", "max_simulations"}:
+            expected_group = {"dataset_id", "field_refs"}
+            if legacy_budget:
+                expected_group.add("max_simulations")
+            if not isinstance(group, dict) or set(group) != expected_group:
                 raise ValueError("字段预研分组参数无效")
             dataset_id = group["dataset_id"]
             if (not isinstance(dataset_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,120}", dataset_id) is None
@@ -48,9 +54,10 @@ class FieldPrestudyGroup:
             dataset_ids.add(dataset_id)
             refs = field_refs(group["field_refs"])
             field_count += len(refs)
+            limit = group["max_simulations"] if legacy_budget else len(refs) * MAX_PROBES_PER_FIELD
             resolved = RegularRequest("Field diagnostic preparation", region, dataset_ids=(dataset_id,),
                 delay=delay, universe=universe, max_batches=1, mode="field_prestudy",
-                max_simulations=group["max_simulations"], prestudy_fields=refs)
+                max_simulations=limit, prestudy_fields=refs)
             command = ["prestudy-fields", "--region", resolved.region, "--delay", "1",
                        "--universe", resolved.universe, "--dataset", dataset_id]
             for field_id, digest in refs:
@@ -59,14 +66,16 @@ class FieldPrestudyGroup:
             planned.append({"dataset_id": dataset_id, "task_id": uuid5(UUID(hex=operation), dataset_id).hex,
                             "field_refs": [list(ref) for ref in refs],
                             "max_simulations": resolved.max_simulations, "command": command})
-        if (field_count > 100 or type(request["max_simulations_total"]) is not int
-                or not 1 <= request["max_simulations_total"] <= 1200
-                or request["max_simulations_total"] != sum(row["max_simulations"] for row in planned)):
-            raise ValueError("最多 100 个字段；总预算必须等于各 Dataset 显式预算之和")
+        derived_total = sum(row["max_simulations"] for row in planned)
+        if field_count > 100 or derived_total > 1200:
+            raise ValueError("最多 100 个字段与 1200 条诊断表达式")
+        if legacy_budget and (type(request["max_simulations_total"]) is not int
+                or request["max_simulations_total"] != derived_total):
+            raise ValueError("总预算必须等于各 Dataset 显式预算之和")
         planned.sort(key=lambda row: row["dataset_id"])
-        manifest = {"schema_version": 1, "operation_id": operation,
+        manifest = {"schema_version": 1 if legacy_budget else 2, "operation_id": operation,
                     "scope": {"region": region, "delay": delay, "universe": universe},
-                    "max_simulations_total": request["max_simulations_total"], "groups": planned}
+                    "max_simulations_total": derived_total, "groups": planned}
         folder = self.root / "state" / "field_prestudy_groups"
         path = folder / (operation + ".json")
         if any(item.is_symlink() for item in (path, *path.parents)):
@@ -101,4 +110,4 @@ class FieldPrestudyGroup:
                               "status": row["status"], "max_simulations": group["max_simulations"]})
         status = "PARTIAL" if any(row["status"] == "ADMISSION_PENDING" for row in tasks) else "ADMITTED"
         return {"group_id": operation, "status": status, "tasks": tasks,
-                "max_simulations_total": request["max_simulations_total"], "field_count": field_count}
+                "max_simulations_total": derived_total, "field_count": field_count}

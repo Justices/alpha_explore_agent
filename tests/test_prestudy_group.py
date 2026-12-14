@@ -99,6 +99,19 @@ class FieldPrestudyGroupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different prestudy group"):
             self.group.start(changed)
 
+    def test_budgetless_request_derives_full_probe_cap_and_replays(self):
+        body = request(self.catalog)
+        body.pop("max_simulations_total")
+        for group in body["groups"]:
+            group.pop("max_simulations")
+        first = self.group.start(body)
+        self.assertEqual(first["max_simulations_total"], 24)
+        self.assertTrue(all(row["max_simulations"] == 12 for row in first["tasks"]))
+        self.assertTrue(all(call[1][-3:-1] == ["--max-simulations", "12"]
+                            for call in self.application.calls))
+        self.catalog.rows.clear()
+        self.assertEqual(self.group.start(body)["tasks"], first["tasks"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -897,4 +897,17 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Authority readiness Run `49265050475` SUCCESS：Ubuntu、Windows、macOS 三个平台的 authority contract offline 全部通过；完整套件 1852 项，按平台现有用例跳过少量标记项。
 - 文档规范检查 `test_documentation_links` 已包含在完整 Python 离线套件中并通过；Vue 映射已并入 `CURRENT_DESIGN.md`，独立迁移矩阵已删除。
 - 所有浏览器与 Python 离线测试均使用 Mock / 临时目录和空凭证；没有真实模型调用、BRAIN 研究、Simulation、Alpha 提交或生产平台写操作。
+
+## 2026-12-15 · 字段预研自动探针上限与顺序核对
+
+- 源因定位：2026-12-15 的 8 字段预研任务带有 `--max-simulations 24`，由 Vue 预研页原先预填的总预算及单 Dataset 自动带入产生；它限制诊断表达式数量，不限制字段数量。本次旧计划为 24 条新探针、8 条目录覆盖、64 条预算跳过，8 个字段后三个维度均为 UNKNOWN。
+- 新请求不含用户预算字段；服务端以每字段 12 条候选模板推导内部上限，目录事实、共享缓存及不支持的模板减少实际提交。CLI 省略上限时同样推导，旧显式预算和冻结回执继续可核验。新计划先覆盖六个维度，再追加多窗口和多阈值。UI 显示字段数、候选表达式规模与明确真实 Simulation 授权，日志标明画像含未测状态。
+- 实际运行：`python -m unittest tests.test_field_probe_cache tests.test_prestudy_group -q`，9 项通过；`tests.test_workbench.WorkbenchFieldPrestudyAdmissionTests`，5 项通过；`tests.test_dataset_structure_research.DatasetStructureEndToEndTests.test_model_free_prestudy_publishes_only_diagnostics`，1 项通过；前端 `npm run test:contracts`，52 项通过；`npm run build` 成功；旧真实批次的 `validate_plan` 本地只读核对覆盖 96 个探针身份；`git diff --check` 通过。
+- 较广的 `tests.test_workbench` 曾运行 38 项，2 项失败、5 项报错，集中在 `/tmp` 路径为符号链接引起的 writer/recovery 夹具问题及两个既有 launch 状态预期；该套件不能计为通过。随后受影响的字段预研测试类单独 5 项通过。未调用真实 BRAIN、模型、Simulation 或 Alpha 提交；平台 count 映射和原始分布仍待证据核验，六维输出保持 PARTIAL/UNKNOWN 边界。
+
+## 2026-12-15 · Workbench nvm 版本选择
+
+- 根因核验：运行中的 Workbench PID 47997 从 Node v22.14.0 的 nvm bin 启动，该目录有 `node` 而没有 `codex`；当前终端的 `codex` 位于 Node v26.7.0 的 nvm bin。使用旧 PATH 调用原本地检查时，Lead 和 Executor 都是 `CLI executable not found`。
+- 修复在 Workbench 启动前选择最新已安装的 nvm Node，并把对应 bin 前置于进程 PATH；没有 nvm 或 Windows 环境保持原样。`python -m unittest tests.test_workbench_runtime_environment tests.test_cli_resolution -q`，6 项通过；`git diff --check` 通过。验证仅解析本地可执行文件，没有调用模型、BRAIN 或 Simulation。
+- 旧服务 PID 47997 已自行正常退出，任务目录只有 5 个 `exited` 任务，没有运行中的受管研究。以原 `--port 8765 --state-root .alpha-runtime` 参数重启后，新服务 PID 29325 日志确认选择 nvm Node v26.7.0；其进程 PATH 可解析 `codex` 和 `node`，HTTP 根路径返回 200。该运行核验不等于 Codex 远程认证成功；浏览器会话凭证需在服务重启后重新提供。
 - 本批仅使用离线契约和 Mock API；不调用真实模型、BRAIN、Simulation 或 Alpha 提交。
