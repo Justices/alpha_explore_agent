@@ -642,3 +642,11 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 核对专项日志：test_historical_field_feedback_reads_only_original_archive、test_embedded_optimization_inbox_dispatches_native_review、test_native_workflows_produce_review_publish_and_consume 在七套完整回归均通过；Ubuntu 还明确核对发布重试、拒绝与补证归档、账号/scope/source 隔离、资格版本不匹配、证据篡改拒绝、可选知识降级及独立认知消费。闭环依据当前受管隔离工作区的原始证据及合成平台回执，而非真实平台效果。六大设计原则的本次适配变更审查见 CURRENT_DESIGN.md §11.22；全仓库架构与跨模块验收仍归 M6。
 
 未执行真实 BRAIN/模型/Simulation/Alpha 提交，未合并 main；真实经济归因与平台兼容验证仍需单独授权。后续 M4/M5/M6 按既定 §11.10 继续，不以此结论扩大或重新开启 M3。
+
+## 2026-12-14 — §11 M4–M6 本地迭代首轮
+
+本轮对应 CURRENT_DESIGN.md §11.23，仅对知识冲突查询与工作台历史展示进行局部施工。起点 HEAD `3b27028`；原有 validator 两处工作区改动未纳入本轮。`IntelligenceRepository.conflicts` 校验精确实体的 CAS 冲突、不可变版本及当前指针；Workbench 历史查询可选择冲突视图，继续核验历史目录证据。没有更新 M3 已关闭的固定源码结论。
+
+实际运行：首次 `python -m unittest tests.test_intelligence_knowledge -v` 用默认 Windows `%TEMP%` 时，深层知识文件超过该进程可用的普通路径长度，出现旧测试读写及 TemporaryDirectory 清理错误；不计通过。将本次测试进程 TEMP/TMP 指向同卷短临时根后，知识及架构专项 14 tests、Workbench 41 tests、数据认知及认知任务 15 tests，三组均 0 failures / 0 errors。Workbench 命令负例打印了预期 argparse 错误，但整体 41 tests 为 OK。Node 解析 Workbench 内联脚本成功（1 个 script）；`git diff --check` 通过。专项含冲突版本绑定、账户隔离、损坏/缺失拒绝及应用历史证据状态。未执行完整 unittest、实际浏览器操作、跨平台 CI 或真实平台/模型调用；这些验收仍为 PENDING。六项原则的本次变更检查见 §11.23，不能由相关测试推断全仓库通过。
+
+当前状态：M4/M5 局部代码已施工，M6 未启动集中验收。下一轮按 §11.10/§11.11 继续补齐剩余领域能力、工作台交互和固定 HEAD 验收。没有真实 Simulation、Alpha 提交或 main 合并。

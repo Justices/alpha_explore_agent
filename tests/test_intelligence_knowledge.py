@@ -64,6 +64,53 @@ class KnowledgeContracts(unittest.TestCase):
         self.assertEqual(updated["sha256"], conflict["sha256"])
         self.assertEqual(self.repo.version(self.key(), first["sha256"])["status"], "AVAILABLE")
 
+    def test_conflict_history_is_bound_to_versions_and_account(self):
+        first = self.publish()
+        conflict = self.publish("Change")
+        page = self.repo.conflicts(self.key(), limit=1)
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["next_offset"], None)
+        self.assertEqual(page["items"][0]["proposed"], conflict["sha256"])
+        self.assertEqual(page["items"][0]["current_at_conflict"], first["sha256"])
+        self.assertFalse(page["items"][0]["proposed_is_latest"])
+        self.publish("Change", expected=first["sha256"])
+        self.assertTrue(self.repo.conflicts(self.key())["items"][0]["proposed_is_latest"])
+        self.account = "d" * 64
+        self.assertEqual(self.repo.conflicts(self.key())["items"], [])
+
+    def test_conflict_history_rejects_damaged_record_and_missing_proposal(self):
+        self.publish()
+        conflict = self.publish("Change")
+        path = next(self.repo.root.rglob("conflicts/*.json"))
+        original = path.read_bytes()
+        path.write_text("{}", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.repo.conflicts(self.key())
+        path.write_bytes(original)
+        proposal = next(self.repo.root.rglob(conflict["sha256"] + ".json"))
+        proposal.unlink()
+        with self.assertRaises(ValueError):
+            self.repo.conflicts(self.key())
+
+    def test_workbench_conflict_view_verifies_historical_catalog(self):
+        from workbench.application.intelligence import WorkbenchIntelligence
+
+        self.publish()
+        self.publish("Change")
+        catalog = SimpleNamespace(
+            field_partition=self.partition,
+            verify_catalog_evidence=lambda evidence: {"status": "VERIFIED_HISTORICAL"},
+        )
+        app = WorkbenchIntelligence.__new__(WorkbenchIntelligence)
+        app.catalog = catalog
+        app.repository = self.repo
+        result = app.history(**self.scope, dataset_id="d1", view="conflicts")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["evidence_status"], "VERIFIED_HISTORICAL")
+        self.assertNotIn("catalog_evidence", result["items"][0])
+        with self.assertRaises(ValueError):
+            app.history(**self.scope, dataset_id="d1", view="unknown")
+
     def test_profile_optional_knowledge_and_stale_source(self):
         service = DataIntelligence(SimpleNamespace(), self.fields, self.repo)
         self.assertEqual(service.dataset(**self.scope, dataset_id="d1")["taxonomy_status"], "NOT_FOUND")

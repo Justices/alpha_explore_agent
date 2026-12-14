@@ -78,6 +78,42 @@ class IntelligenceRepository:
         return {"items": items, "current": current, "total": len(names),
                 "next_offset": end if end < len(names) else None}
 
+    def conflicts(self, key, *, offset=0, limit=25):
+        """Read durable CAS conflicts for one exact knowledge identity."""
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("invalid knowledge conflict pagination")
+        directory = self._directory(key)
+        latest = self.latest(key)["sha256"]
+        conflicts = self._safe(directory / "conflicts")
+        names = sorted(path.stem for path in FS.path(conflicts).glob("*.json"))
+        items = []
+        for digest in names[offset:offset + limit]:
+            path = self._safe(conflicts / (digest + ".json"))
+            row = read_json(path)
+            if not isinstance(row, dict) or set(row) != {"proposed", "expected", "current"}:
+                raise ValueError("invalid knowledge conflict record")
+            proposed = digest_value(row["proposed"])
+            current = row["current"]
+            expected = row["expected"]
+            if current is not None:
+                digest_value(current)
+            if expected is not None:
+                digest_value(expected)
+            if fingerprint_json(row) != digest:
+                raise ValueError("knowledge conflict checksum mismatch")
+            version = self.version(key, proposed)
+            if version["status"] != "AVAILABLE":
+                raise ValueError("knowledge conflict proposal unavailable")
+            if current is not None and self.version(key, current)["status"] != "AVAILABLE":
+                raise ValueError("knowledge conflict current version unavailable")
+            items.append({"sha256": digest, "proposed": proposed, "expected": expected,
+                          "current_at_conflict": current, "latest": latest,
+                          "proposed_is_latest": proposed == latest,
+                          "catalog_evidence": version["record"]["evidence"]})
+        end = offset + len(items)
+        return {"items": items, "current": latest, "total": len(names),
+                "next_offset": end if end < len(names) else None}
+
     def feedback(self, partition, kind, *, after=None, limit=8):
         """Bounded exact-scope feedback scan; no cross-account or current-state claims."""
         if kind not in {"data_feedback", "research_feedback"}:

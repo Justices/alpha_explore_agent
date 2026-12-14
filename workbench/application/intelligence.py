@@ -71,7 +71,7 @@ class WorkbenchIntelligence:
         return result
 
     def history(self, *, region, delay, universe, dataset_id=None, category_id=None,
-                direction_id=None, offset=0, limit=25):
+                direction_id=None, offset=0, limit=25, view="versions"):
         if (dataset_id is None) == (category_id is None) or (category_id is not None and direction_id is not None):
             raise ValueError("请选择唯一知识目标")
         scope = {"region": region, "delay": delay, "universe": universe}
@@ -82,7 +82,12 @@ class WorkbenchIntelligence:
             partition = self.catalog.field_partition(**scope, dataset_id=dataset_id)
             kind = "research_direction" if direction_id is not None else "dataset_taxonomy"
         key = KnowledgeKey.from_evidence(partition["evidence"], kind, direction_id or "default")
-        result = self.repository.history(key, offset=offset, limit=limit)
+        if view == "versions":
+            result = self.repository.history(key, offset=offset, limit=limit)
+        elif view == "conflicts":
+            result = self.repository.conflicts(key, offset=offset, limit=limit)
+        else:
+            raise ValueError("知识历史视图无效")
         for row in result["items"]:
             evidence = row.pop("catalog_evidence")
             try:

@@ -489,6 +489,7 @@ def handler_for(
                                 dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
                                 direction_id=params.get("direction_id") or None,
                                 offset=int(params.get("offset", "0")), limit=int(params.get("limit", "25")),
+                                view=params.get("view", "versions"),
                             )
                         else:
                             result = catalog.datasets(
