@@ -9,7 +9,8 @@ from alpha_research.state.project_layout import ProjectLayout
 def feedback_command(workspace, request):
     common = {"action", "task_id", "batch_ref"}
     action = request.get("action")
-    extras = {"inspect": {"after", "limit"}, "retry": {"phase"}, "accept": {"sha256", "review_note"}}
+    extras = {"inspect": {"after", "limit"}, "retry": {"phase"}, "accept": {"sha256", "review_note"},
+              "disposition": {"sha256", "decision", "review_note"}}
     if not isinstance(action, str) or action not in extras or set(request) != common | extras[action]:
         raise ValueError("反馈操作参数无效")
     tasks = TaskRepository(workspace.root)

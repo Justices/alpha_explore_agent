@@ -43,12 +43,21 @@ class NativeFeedbackReview:
         runs, path, identity, _ = self._source(task_id, batch_ref)
         return attempt_native_feedback(runs, path, expected_account=identity["memory_account_namespace"])
 
-    def accept(self, *, task_id, batch_ref, sha256, review_note):
+    def _verified_proposal(self, task_id, batch_ref, sha256):
         digest_value(sha256)
-        text_value(review_note, 1200)
         _, path, identity, value = self._source(task_id, batch_ref)
         if fingerprint_json(value) != sha256 or native_store(path).load(sha256) != value:
             raise ValueError("native feedback cannot be reproduced")
+        return path, identity, value
+
+    def disposition(self, *, task_id, batch_ref, sha256, decision, review_note):
+        path, _, value = self._verified_proposal(task_id, batch_ref, sha256)
+        return self.publication.disposition(native_store(path), sha256,
+            decision=decision, review_note=review_note, feedback=value)
+
+    def accept(self, *, task_id, batch_ref, sha256, review_note):
+        text_value(review_note, 1200)
+        path, identity, value = self._verified_proposal(task_id, batch_ref, sha256)
         evidence = {"kind": "native_readback", "scope": value["scope"],
                     "account_namespace": identity["catalog_account_namespace"], "origin": identity["origin"],
                     "sha256": value["source"]["receipt_sha256"], "retained": True,

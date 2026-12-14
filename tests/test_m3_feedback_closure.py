@@ -59,6 +59,31 @@ class FeedbackClosureTests(TestCase):
         with self.assertRaises(ValueError):
             service.accept(store, digest, **{**args, "review_note": "changed"})
 
+    def test_rejected_feedback_never_publishes_and_deferral_is_archived(self):
+        store = FeedbackProposalStore(self.root / "batch")
+        publisher = Mock(wraps=self.repo)
+        service = FeedbackPublication(publisher)
+        value = {"kind": "native_research_feedback", "alpha_id": "A"}
+        digest = store.retain(value)
+        key, record = self.native_record(value)
+        self.assertEqual(service.disposition(store, digest, decision="NEEDS_EVIDENCE",
+            review_note="need context", feedback=value)["status"], "NEEDS_EVIDENCE")
+        publisher.publish.assert_not_called()
+        args = dict(prepare=lambda: record, verify=lambda key, record: None, feedback=value, review_note="reviewed")
+        self.assertEqual(service.accept(store, digest, **args)["status"], "PUBLISHED")
+        self.assertEqual(len(list(store.root.glob("decision-*.json"))), 1)
+        self.assertEqual(self.repo.latest(key)["status"], "AVAILABLE")
+        other = {"kind": "native_research_feedback", "alpha_id": "B"}
+        rejected = store.retain(other)
+        result = service.disposition(store, rejected, decision="REJECTED", review_note="insufficient",
+                                     feedback=other)
+        self.assertEqual(result["status"], "REJECTED")
+        self.assertEqual(service.disposition(store, rejected, decision="REJECTED",
+            review_note="insufficient", feedback=other), result)
+        with self.assertRaises(ValueError):
+            service.accept(store, rejected, **{**args, "feedback": other})
+        self.assertEqual(publisher.publish.call_count, 1)
+
     def test_native_history_scope_account_and_source_filters(self):
         value = {"kind": "native_research_feedback", "workflow": "optimization",
                  "source_alpha_id": "source-A", "definition": {"expression": "rank(a)"},

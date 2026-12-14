@@ -75,7 +75,8 @@ class FeedbackProposalStore:
             review = self.review(digest)
             items.append({"sha256": digest, "proposal": self.load(digest),
                           "publication": ({"status": review["status"], "receipt": review.get("receipt"),
-                                           "reason": review.get("reason")} if review else {"status": "PENDING_REVIEW"})})
+                                           "reason": review.get("reason"),
+                                           "decision": review["record"].get("decision") or review["record"].get("body", {}).get("review", {}).get("decision")} if review else {"status": "PENDING_REVIEW"})})
         retries = {}
         for phase in ("readback", "qualified"):
             record = read_json(self.safe_path("retry-" + phase + ".json"))
@@ -98,7 +99,20 @@ class FeedbackProposalStore:
         return record
 
     def save_review(self, digest, record):
-        write_sealed_json(self.safe_path("review-" + digest_value(digest) + ".json"), record)
+        path = self.safe_path("review-" + digest_value(digest) + ".json")
+        previous = self.review(digest)
+        if previous is not None and previous["record_sha256"] != record["record_sha256"]:
+            # Only a deferred review may be superseded; preserve its exact
+            # decision before advancing the current pointer. Caller holds review lock.
+            if previous["status"] != "NEEDS_EVIDENCE":
+                raise ValueError("feedback review decision is immutable")
+            archived = self.safe_path("decision-" + digest + "-" + previous["record_sha256"] + ".json")
+            if archived.exists():
+                if read_json(archived) != previous:
+                    raise ValueError("feedback review history damaged")
+            else:
+                write_sealed_json(archived, previous)
+        write_sealed_json(path, record)
 
     def retain(self, proposal):
         digest = fingerprint_json(proposal)

@@ -74,9 +74,8 @@ class RegularFeedbackReview:
             raise ValueError("saved qualification unavailable")
         return gate
 
-    def accept(self, *, task_id, batch_ref, sha256, review_note):
+    def _verified_proposal(self, task_id, batch_ref, sha256):
         digest_value(sha256)
-        text_value(review_note, 1200)
         child, context, identity = self._source(task_id, batch_ref)
         staged = FeedbackProposalStore(child).load(sha256)
         gate = self._gate(child) if "gate_ref" in staged["source"] else None
@@ -84,6 +83,16 @@ class RegularFeedbackReview:
         values = regular_feedback_proposals(child, gate=gate)
         if not any(fingerprint_json(value) == sha256 and value == staged for value in values):
             raise ValueError("feedback source changed or cannot be reproduced")
+        return child, context, identity, staged
+
+    def disposition(self, *, task_id, batch_ref, sha256, decision, review_note):
+        child, _, _, staged = self._verified_proposal(task_id, batch_ref, sha256)
+        return self.publication.disposition(FeedbackProposalStore(child), sha256,
+            decision=decision, review_note=review_note, feedback=staged)
+
+    def accept(self, *, task_id, batch_ref, sha256, review_note):
+        text_value(review_note, 1200)
+        child, context, identity, staged = self._verified_proposal(task_id, batch_ref, sha256)
         def verify(key, record):
             if (key.account_namespace != identity["catalog_account_namespace"] or key.origin != identity["origin"]
                     or key.scope != {name: context.scope[name] for name in ("region", "delay", "universe")}

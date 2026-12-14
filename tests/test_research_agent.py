@@ -400,6 +400,10 @@ class FakeGateway:
             }
         if cmd == "get_user_alphas":
             return self.recent_alphas
+        if cmd == "get_pinned_field_evidence":
+            # This fixture owns no persisted case catalog archive. An explicit
+            # miss exercises the optional contract without inventing evidence.
+            return {"status": "NOT_FOUND"}
         raise AssertionError(cmd)
 
 
