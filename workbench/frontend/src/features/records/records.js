@@ -52,3 +52,77 @@ export function createManualAlpha(fields,cases) {
     ...(fields.economics?.trim()?{economics:fields.economics.trim()}:{}),
     raFinal:'pending',auditStatus:'pending',preferredStatus:'pending'}
 }
+
+const METRIC_KEYS = ['sharpe','fitness','turnover','drawdown','coverage','robustness','costs','local','prod','self','pairwise','weight']
+const CORRELATION_METRICS = ['local','prod','self','pairwise']
+const ALL_EVIDENCE = ['raCount','raFinal','raRef','localRef','localComplete','corrRef','pairwise','pairRef','auditStatus','auditRef','preferredStatus','preferredRef','subUniverse']
+const changed = (a,b,keys) => keys.some(k => JSON.stringify(a?.[k] ?? null) !== JSON.stringify(b?.[k] ?? null))
+const changedMetric = (a,b,keys) => keys.some(k => JSON.stringify(a?.metrics?.[k] ?? null) !== JSON.stringify(b?.metrics?.[k] ?? null))
+function clearEvidence(record, metricKeys, fields) {
+  const metrics = {...(record.metrics || {})}
+  metricKeys.forEach(k => delete metrics[k])
+  record.metrics = metrics
+  fields.forEach(k => { record[k] = null })
+}
+
+// Mirrors the legacy editor's evidence dependency graph. This function only
+// invalidates downstream evidence; it never calculates or promotes an audit result.
+export function invalidateAlphaEvidence(original, next, force = false) {
+  if (!original?.id) return next
+  const performanceMetrics = METRIC_KEYS.filter(k => !CORRELATION_METRICS.includes(k))
+  if (force) {
+    clearEvidence(next, METRIC_KEYS, ALL_EVIDENCE)
+    next.alphaId = null; next.settings = null; next.receipt = null
+    return next
+  }
+  const definitionChanged = changed(original,next,['expression','fields','operators','settings','dataset','category','delay','universe','operatorCount','units'])
+  const alphaIdChanged = changed(original,next,['alphaId'])
+  const receiptChanged = changed(original,next,['receipt'])
+  const performanceChanged = changedMetric(original,next,performanceMetrics)
+  if (definitionChanged) {
+    clearEvidence(next,METRIC_KEYS,ALL_EVIDENCE)
+    if (!alphaIdChanged) next.alphaId = null
+    if (!receiptChanged) next.receipt = null
+    return next
+  }
+  if (performanceChanged || receiptChanged || alphaIdChanged) {
+    clearEvidence(next,CORRELATION_METRICS,ALL_EVIDENCE)
+    if ((performanceChanged || alphaIdChanged) && !receiptChanged) next.receipt = null
+    return next
+  }
+  if (changed(original,next,['raCount','raFinal','raRef'])) {
+    clearEvidence(next,CORRELATION_METRICS,['localRef','localComplete','corrRef','pairwise','pairRef','auditStatus','auditRef','preferredStatus','preferredRef','subUniverse'])
+    return next
+  }
+  const policyChanged = changed(original,next,['corrLimit','policyRef'])
+  const localMetricChanged = changedMetric(original,next,['local'])
+  const localEvidenceChanged = changed(original,next,['localRef','localComplete'])
+  if (policyChanged || localMetricChanged || localEvidenceChanged) {
+    clearEvidence(next,['prod','self','pairwise'],['corrRef','pairwise','pairRef','auditStatus','auditRef','preferredStatus','preferredRef','subUniverse'])
+    if ((policyChanged || localMetricChanged) && !changed(original,next,['localRef'])) next.localRef = null
+    if ((policyChanged || localMetricChanged || changed(original,next,['localRef'])) && !changed(original,next,['localComplete'])) next.localComplete = null
+    return next
+  }
+  const platformChanged = changedMetric(original,next,['prod','self']) || changed(original,next,['corrRef'])
+  if (platformChanged) {
+    clearEvidence(next,['pairwise'],['pairwise','pairRef','auditStatus','auditRef','preferredStatus','preferredRef','subUniverse'])
+    if (changedMetric(original,next,['prod','self']) && !changed(original,next,['corrRef'])) next.corrRef = null
+    return next
+  }
+  const pairwiseChanged = changedMetric(original,next,['pairwise']) || changed(original,next,['pairwise','pairRef'])
+  if (pairwiseChanged) {
+    clearEvidence(next,[],['auditStatus','auditRef','preferredStatus','preferredRef','subUniverse'])
+    if (changedMetric(original,next,['pairwise']) && !changed(original,next,['pairRef'])) next.pairRef = null
+    return next
+  }
+  if (changed(original,next,['auditStatus','auditRef'])) {
+    clearEvidence(next,[],['preferredStatus','preferredRef','subUniverse'])
+    return next
+  }
+  if (changed(original,next,['subUniverse'])) {
+    clearEvidence(next,[],['preferredStatus','preferredRef'])
+    return next
+  }
+  if (changed(original,next,['preferredStatus']) && !changed(original,next,['preferredRef'])) next.preferredRef = null
+  return next
+}
