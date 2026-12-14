@@ -69,3 +69,18 @@ test('Preferred evidence is not attached when candidate, Alpha, evidence or poli
   assert.equal(candidate.preferredEvidenceAvailable,false)
   assert.equal(candidate.auditStages.preferred.evidenceMatched,false)
 })
+
+
+test('local self-correlation projection excludes embedded Alpha detail payloads',()=>{
+  const [candidate]=agentAlphaRows({
+    global_alpha_pool:{status:'available',entries:[row]},
+    current_candidate_evaluations:[{...ev,evidence_refs:{local_self_correlation:{
+      status:'pass',value:.2,limit:.7,window_years:4,comparison_count:12,complete:true,
+      ra_details:{id:'A',large_private_payload:'must-not-be-copied'}
+    }}}]
+  })
+  assert.deepEqual(candidate.localSelf,{
+    status:'pass',value:.2,limit:.7,window_years:4,comparison_count:12,complete:true
+  })
+  assert.equal(JSON.stringify(candidate.auditStages).includes('large_private_payload'),false)
+})

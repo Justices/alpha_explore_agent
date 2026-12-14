@@ -18,8 +18,8 @@ export function agentAlphaRows(status) {
       /^[0-9a-f]{64}$/.test(p.policy_sha256||''))
     const preferredEvidence=preferredMatches.length===1?preferredMatches[0]:null
     const correlations=e?.correlations||{}
-    const localSelf=e?.evidence_refs?.local_self_correlation
-    const gate=e?.gate_evidence||{}
+    const localSelfRaw=e?.evidence_refs?.local_self_correlation
+    const localSelf=localSelfRaw&&typeof localSelfRaw==='object'?Object.fromEntries(\n      ['status','value','limit','window_years','comparison_count','complete']\n        .filter(key=>localSelfRaw[key]!==undefined).map(key=>[key,localSelfRaw[key]])) : null\n    const gate=e?.gate_evidence||{}
     const pair=correlations.pairwise&&typeof correlations.pairwise==='object'?Object.values(correlations.pairwise).filter(x=>typeof x==='number'&&Number.isFinite(x)):[]
     return {id:row.alpha_id,name:row.alpha_id,source:'Agent',alphaId:row.alpha_id,candidateId:row.candidate_id,
       workflow:e?.workflow||source?.workflow,region:e?.region||source?.region,status:row.candidate_status,preferred:row.preferred_status,
