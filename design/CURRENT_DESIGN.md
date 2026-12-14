@@ -1507,3 +1507,10 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - `RecordsPage` 与 `RecordAlphaEditor` 统一使用 JSON 数据专用 clone helper：`JSON.parse(JSON.stringify(toRaw(value)))`，同时在 Vue 响应式代理边界先 `toRaw`。适用于当前 v1 JSON 研究记录模型，不用于含循环引用/非 JSON 类型对象。覆盖 Case 编辑打开、Alpha 编辑打开、Alpha 编辑器 reset/submit，以及 Optimization 来源变更的 Alpha 证据失效副本。
 - GitHub Actions Run `49235307972`（commit `3b9113f226feedb0080a618995aeb2ac50fbfdcb`）SUCCESS：Node 契约 47/47；Vite 生产构建成功；Chromium mock-browser 5/5；Windows Chromium 5/5；macOS Chromium 5/5；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1。后端集成使用 CI 临时 State Root 与空凭证，不调用 BRAIN、模型、Simulation 或 Alpha 提交。
 - 本次修复由 Playwright console trace 和 DOM snapshot 定位，属于功能修复；不是放宽 selector 或跳过测试。
+
+
+### 12.14 手工 Case 编辑浏览器回归补齐（2026-12-14）
+
+- 在既有 Alpha 编辑浏览器回归之外，新增 Case 编辑端到端用例：验证编辑器成功打开、Dataset/Delay 锁定范围只读、阶段切换追加 history、coverage 更新通过当前 ETag 原子保存。
+- GitHub Actions Run `49235981907` / commit `5a3172e72d38122f45b574211cda90dc15b8e997` SUCCESS：Linux mock-browser 6/6（含 Case 与 Alpha 编辑）、Windows 6/6、macOS 6/6；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Node 契约 47/47；Vue/Vite 构建成功。
+- 当前浏览器覆盖仍不等于旧单文件全部交互的逐项等价迁移；剩余功能清单继续以旧版入口和原始工作台需求为对照。

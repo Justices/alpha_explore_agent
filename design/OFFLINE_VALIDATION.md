@@ -831,3 +831,9 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
   - macOS Chromium mock-browser：5 passed。
   - Python Workbench HTTP + ETag/CAS browser integration：1 passed。
 - 所有真实 HTTP 测试只使用临时目录和空凭证；没有真实平台写入。
+
+
+## 2026-12-14 · 手工 Case 编辑浏览器回归
+
+- 新增 Case 编辑 E2E：打开编辑器、验证 Dataset/Delay 创建时锁定、修改研究阶段与覆盖、ETag 保存成功、阶段 history 追加。
+- Run ID `49235981907` / commit `5a3172e72d38122f45b574211cda90dc15b8e997`：SUCCESS。Linux/Windows/macOS mock-browser 各 6 passed；Python HTTP + ETag/CAS integration 1 passed；Node contracts 47/47；Vite build SUCCESS。
