@@ -1514,3 +1514,11 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 在既有 Alpha 编辑浏览器回归之外，新增 Case 编辑端到端用例：验证编辑器成功打开、Dataset/Delay 锁定范围只读、阶段切换追加 history、coverage 更新通过当前 ETag 原子保存。
 - GitHub Actions Run `49235981907` / commit `5a3172e72d38122f45b574211cda90dc15b8e997` SUCCESS：Linux mock-browser 6/6（含 Case 与 Alpha 编辑）、Windows 6/6、macOS 6/6；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Node 契约 47/47；Vue/Vite 构建成功。
 - 当前浏览器覆盖仍不等于旧单文件全部交互的逐项等价迁移；剩余功能清单继续以旧版入口和原始工作台需求为对照。
+
+
+### 12.15 Candidate 通用指标筛选与明细完整性（2026-12-14）
+
+- Candidate 看板新增动态指标字段选择及 min/max 区间筛选。指标选项从当前 Agent/手工候选实际存在的有限数值字段聚合，不预置零值；覆盖 Sharpe、Fitness、Turnover、Drawdown、Coverage、Robustness、PC/SC、组内相关性、Weight、Transaction costs 等实际返回字段。
+- 缺失指标在启用阈值时 fail closed；非法边界拒绝匹配。候选详情展开包含完整原始 metrics 对象，不再只呈现表达式/研究说明/证据引用。
+- 保留既有独立 Sharpe/Fitness/Turnover/Drawdown 快捷过滤；通用指标筛选与其 AND 组合。该操作只做浏览过滤，不计算或授予资格。
+- GitHub Actions Run `49236656468` / commit `5ea8f74ce43c203ddf9d9e787dfa450d15749960` SUCCESS：Node contracts 48/48；Linux/Windows/macOS Chromium mock-browser 各 6/6；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Vite build SUCCESS。

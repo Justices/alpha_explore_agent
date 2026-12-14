@@ -837,3 +837,9 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - 新增 Case 编辑 E2E：打开编辑器、验证 Dataset/Delay 创建时锁定、修改研究阶段与覆盖、ETag 保存成功、阶段 history 追加。
 - Run ID `49235981907` / commit `5a3172e72d38122f45b574211cda90dc15b8e997`：SUCCESS。Linux/Windows/macOS mock-browser 各 6 passed；Python HTTP + ETag/CAS integration 1 passed；Node contracts 47/47；Vite build SUCCESS。
+
+
+## 2026-12-14 · Candidate 通用指标筛选验收
+
+- Candidate 页面新增动态指标选择 + 最小/最大值区间，指标字段从实际记录中的数值指标动态发现；缺失值 fail closed，非法输入拒绝匹配；详情展示完整原始 metrics。
+- Run ID `49236656468` / commit `5ea8f74ce43c203ddf9d9e787dfa450d15749960`：SUCCESS；Node 48/48；Linux/Windows/macOS Chromium 各 6/6；Python HTTP/ETag/CAS 1/1；Vue/Vite build SUCCESS。
