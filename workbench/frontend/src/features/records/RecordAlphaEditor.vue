@@ -1,5 +1,7 @@
 <script setup>
-import { reactive, watch } from 'vue'
+import { reactive, toRaw, watch } from 'vue'
+
+const cloneRecord=value=>JSON.parse(JSON.stringify(toRaw(value)))
 import { invalidateAlphaEvidence } from './records.js'
 
 const props = defineProps({
@@ -26,13 +28,13 @@ const choices = {
 const form = reactive({})
 function reset() {
   for (const key of Object.keys(form)) delete form[key]
-  Object.assign(form,structuredClone(props.alpha),{metrics:{...(props.alpha.metrics||{})}})
+  Object.assign(form,cloneRecord(props.alpha),{metrics:{...(props.alpha.metrics||{})}})
   for (const key of metricKeys) form['metric_'+key] = props.alpha.metrics?.[key] ?? ''
 }
 watch(() => props.alpha, reset, {immediate:true})
 function submit() {
   if (!String(form.name || '').trim()) return
-  const next = structuredClone(props.alpha)
+  const next = cloneRecord(props.alpha)
   for (const [key,value] of Object.entries(form)) {
     if (key === 'metrics' || key.startsWith('metric_')) continue
     next[key] = value === '' ? null : numeric.includes(key) ? Number(value) : value

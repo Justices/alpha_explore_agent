@@ -9,6 +9,7 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import './records.css'
 
 const store=useWorkbenchStore()
+const cloneRecord=value=>JSON.parse(JSON.stringify(toRaw(value)))
 const ready=computed(()=>!!store.recordsResult?.records && !!store.recordsResult?.etag && !store.errors.recordsResult)
 const cases=computed(()=>store.records?.cases||[])
 const alphas=computed(()=>store.records?.alphas||[])
@@ -70,7 +71,7 @@ async function updateCase(fields){
     const sourceChanged=nextCase.workflow==='optimization'&&caseSourceChanged(original,nextCase)
     const nextAlphas=sourceChanged
       ?alphas.value.map(alpha=>alpha.caseId===nextCase.id
-        ?invalidateAlphaEvidence(alpha,{...structuredClone(alpha),metrics:{...(alpha.metrics||{})}},true)
+        ?invalidateAlphaEvidence(alpha,{...cloneRecord(alpha),metrics:{...(alpha.metrics||{})}},true)
         :alpha)
       :alphas.value
     await persist({...store.records,
@@ -186,7 +187,7 @@ async function importRecords(event){
         <p>{{ [c.dataset?'Dataset '+c.dataset:'',c.category?'Category '+c.category:'',c.delay!=null?'D'+c.delay:'',c.universe?'Universe '+c.universe:'',c.ppa?'PPA':''].filter(Boolean).join(' · ') || (c.workflow==='optimization'?'来源 Alpha '+(c.sourceId||'待补'):'范围待补') }}</p>
         <p>{{ c.objective || '研究目标待补' }}</p>
         <p>关联 Alpha：{{ alphas.filter(a=>a.caseId===c.id).length }}</p>
-        <div class="actions"><button type="button" :disabled="!ready || busy" @click="editingCase=structuredClone(toRaw(c))">查看与编辑研究任务</button></div>
+        <div class="actions"><button type="button" :disabled="!ready || busy" @click="editingCase=cloneRecord(c)">查看与编辑研究任务</button></div>
       </article>
     </div>
     <p v-else class="notice">当前项目没有手工研究记录。</p>
@@ -195,7 +196,7 @@ async function importRecords(event){
       <tbody><tr v-for="a in alphas" :key="a.id">
         <td>{{ a.name }}</td><td>{{ a.alphaId || '未绑定' }}</td>
         <td>{{ cases.find(c=>c.id===a.caseId)?.name || '不存在' }}</td>
-        <td>{{ a.receipt ? '仅有手工引用' : '待补' }}</td><td><button type="button" :disabled="!ready || busy || !cases.find(c=>c.id===a.caseId)" @click="editingAlpha=structuredClone(toRaw(a))">编辑与审核证据</button></td>
+        <td>{{ a.receipt ? '仅有手工引用' : '待补' }}</td><td><button type="button" :disabled="!ready || busy || !cases.find(c=>c.id===a.caseId)" @click="editingAlpha=cloneRecord(a)">编辑与审核证据</button></td>
       </tr></tbody></table></div>
   </StatePanel>
   <p class="notice">手工研究任务和 Alpha 的创建/编辑均为本地研究记录，不会启动 Agent 或 Simulation；所有硬约束、字段与审核信息按原记录契约保存。旧版保留用于尚未完成的全量浏览器兼容验收。</p>
