@@ -10,6 +10,7 @@ export default createRouter({
     {path:'/catalog',name:'catalog',component:()=>import('../features/catalog/CatalogPage.vue')},
     {path:'/intelligence',name:'intelligence',component:()=>import('../features/intelligence/IntelligencePage.vue')},
     {path:'/feedback',name:'feedback',component:()=>import('../features/feedback/FeedbackPage.vue')},
+    {path:'/prestudy',name:'prestudy',component:()=>import('../features/prestudy/FieldPrestudyPage.vue')},
     {path:'/audit',name:'audit',component:()=>import('../features/audit/AuditPage.vue')},
     {path:'/:pathMatch(.*)*',redirect:'/overview'}
   ]

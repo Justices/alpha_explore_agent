@@ -8,6 +8,7 @@ const pages = {
   overview: ['研究总览', 'Alpha 研究工作台', '读取本地 Agent 和研究记录的真实状态。'],
   research: ['研究任务', '研究任务', '配置研究范围、模型、预算，显式发起预检或研究并核对任务生命周期。'],
   intelligence: ['研究认知', '经济假设与知识资产', '查看已发布研究方向、方法、信号模式与精确来源版本。'],
+  prestudy: ['字段预研', '明确 Field ID 的受管预研', '跨 Dataset 选择字段并精确 pin 定义摘要，显式授权真实诊断 Simulation。'],
   feedback: ['反馈待办', '研究反馈人工复核', '检查真实任务反馈，明确审核决定和冻结证据后续操作。'],
   catalog: ['数据目录', '数据目录与画像', '在有效平台 Region / Delay / Universe 内浏览原生 Dataset、Category 与字段分区，保持画像来源清晰。'],
   records: ['手工记录', '项目研究记录', '使用 ETag 安全管理工作台手工记录与 JSON 导入导出。'],
@@ -29,6 +30,7 @@ onMounted(() => store.refresh())
         <RouterLink to="/catalog">▤　数据目录</RouterLink>
         <RouterLink to="/intelligence">◇　研究认知</RouterLink>
         <RouterLink to="/feedback">◉　反馈待办</RouterLink>
+        <RouterLink to="/prestudy">⌕　字段预研</RouterLink>
         <RouterLink to="/audit">◎　审核与优选</RouterLink>
       </nav>
       <div class="sidebarfoot"><span class="dot"></span> 与现有 Agent 后端共享状态<small>无模拟数据</small></div>
