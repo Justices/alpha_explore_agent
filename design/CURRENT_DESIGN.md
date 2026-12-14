@@ -1397,3 +1397,10 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 该面板只读展示服务端记录，不据此授予资格，不新增恢复或重试动作；恢复仍走现有 TaskSupervisor。缺失布尔值显示“未记录”，不推断为“否”。
 - 六原则：SRP 归 research feature；OCP 复用既有状态投影；LSP 保留缺失证据和未决状态；DIP 依赖 Pinia 状态投影；ISP 只读，不增加写权限；LoD 不读取运行时或状态文件。
 - 新增纯投影契约用例已编写；Vue 构建/测试由独立前端 CI 验收，未触发模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+### 12.12 前端离线 CI 运行证据（2026-12-14）
+
+- GitHub Actions `Workbench frontend offline verification` 在提交 `a0181c38e2576168e7f1a590c76074da0ce22240` 上成功，Run ID `49222024714`。Node `22.14.0`：`npm run test:contracts` 44 tests / 44 pass / 0 fail；`npm run build` 成功，Vue SFC 模板编译通过，Vite `8.4.2` 生产构建完成。
+- 此证据覆盖候选筛选、Agent 评估匹配、手工记录创建/编辑、审核证据失效、研究请求和 Super/Optimization 证据投影纯函数。无 BRAIN/模型/Simulation/Alpha 提交调用。
+- 前端依赖仍使用 `npm install --no-package-lock`，仓库尚无 package-lock，跨时间依赖解析可复现性未解决；CI 仅运行 Ubuntu，浏览器交互、Python HTTP 集成与跨平台 UI 仍为 PENDING。

@@ -715,3 +715,11 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 新增只读 `ResearchEvidencePanel`，从 `/api/status` 现有 Super Runs、Optimization Sources、Candidate Branches 投影读取，不新增 API。
 - 展示策略版本、范围、候选指标变化、执行副作用标记、来源完整性、恢复状态、失败/待补项与证据引用；未知布尔值保持“未记录”。
 - 新增 3 组研究证据投影纯函数测试；等待前端 CI 运行，未触发真实研究操作。
+
+
+## 2026-12-14 · Workbench Frontend CI 通过
+
+- Commit: `a0181c38e2576168e7f1a590c76074da0ce22240`；GitHub Actions Run ID: `49222024714`；workflow: `Workbench frontend offline verification`；结论 SUCCESS。
+- Node `22.14.0`，`npm run test:contracts`：44 tests、44 pass、0 fail；`npm run build`：成功，Vue SFC 模板编译完成，Vite `8.4.2` production assets 构建成功（314 ms）。
+- 覆盖本轮 Candidate 筛选、Super/Optimization 证据投影、手工 Case/Alpha 创建字段、RA/相关性证据失效和研究请求契约。
+- 不代表 Python HTTP 集成、浏览器真实交互、跨平台 UI、真实模型/BRAIN/Simulation 验收通过。无真实平台副作用。前端 lockfile 仍缺失。

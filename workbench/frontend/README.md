@@ -48,7 +48,7 @@ npm run build
 
 **这不是已经完成验收的新版**。仍在旧 `/` 的功能包括：全部旧版表单与错误/空态的逐项兼容、完整浏览器交互和跨平台回归。手工 Case/Alpha 编辑、分类增量更新、Category/Dataset 图谱下钻及独立认知任务入口已迁入 Vue；知识规则生成/发布由显式认知任务复用服务端 CAS，不提供绕过任务/证据契约的直接写入表单。旧单文件保持原样可回滚，直到原功能全覆盖、跨窗口 CAS 和恢复一致性、异常与安全回归、真实浏览器交互验收满足设计方案，才允许切换 `/`。
 
-可在本地执行源级离线验证（当前尚未实测该命令的最终结果）：
+本分支已通过 GitHub Actions `Workbench frontend offline verification`：Node 22.14.0 下 `npm run test:contracts` 44/44 通过，`npm run build` 完成 Vue SFC 编译与 Vite 8.4.2 生产构建。当前 workflow 使用无 lockfile 的 npm semver 解析，依赖树可复现性仍待补齐；Python Workbench HTTP 集成、真实浏览器交互和跨平台 UI 回归仍为 PENDING。可在本地执行：
 
 ```bash
 cd workbench/frontend
@@ -56,6 +56,6 @@ npm run test:contracts
 npm run build
 ```
 
-已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；不会调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts` 与 `npm run build`。需要先安装 Node（符合 `package.json` engines）和 npm 依赖。**尚无 lockfile，构建可复现性待完善**。本次通过 GitHub 读取源码核对了 JavaScript/单文件组件 `script setup` 的语法与相对 import 解析，但 **Vue SFC 模板编译、Vite 构建、Python HTTP 集成、自动化离线测试和浏览器交互均未运行，状态为 PENDING**。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
+已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；不会调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts` 与 `npm run build`。需要先安装 Node（符合 `package.json` engines）和 npm 依赖。**尚无 lockfile，构建可复现性待完善**。本分支前端 CI 已实际执行 Node 契约测试与 Vue/Vite 生产构建；**Python HTTP 集成、真实浏览器交互和跨平台 UI 回归仍未运行，状态为 PENDING**。源码静态检查不能替代这些运行验收。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
 
 平台真实证据原则：Region、Dataset、Field、算子和授权均从现有 Python 端读取；目录源/时效明确展示；未知不等于零，不以静态示例代替实测，不自行提升 Candidate/Preferred。所有会真实调用平台的动作都必须由用户在页面明确确认，且继续接受服务端所有准入、恢复、配额及 CAS 校验。
