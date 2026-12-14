@@ -10,7 +10,7 @@ const base={scope,target:{dataset_id:'analyst10'},workflow:'data_cognition',
 test('cognition request pins scope, target, roles, zero-simulation authorization and operation identity',()=>{
   assert.deepEqual(buildCognitionRequest(base),{
     workflow:'data_cognition',region:'USA',delay:1,universe:'TOP3000',dataset_id:'analyst10',
-    maximum:100,lead:'deepseek-lead',executor:'codex-executor',allow_model_call:true,operation_id:'a'.repeat(32)
+    maximum:100,lead:'deepseek-lead',executor:'codex-executor',allow_model_call:true,operation_id:'a'.repeat(32),include_field_semantics:false
   })
 })
 test('data cognition accepts Category targets but research cognition requires Dataset',()=>{
@@ -28,4 +28,5 @@ test('model permission, sample bounds, operation id and expected version fail cl
   assert.throws(()=>buildCognitionRequest({...base,maximum:101}),/1–100/)
   assert.throws(()=>buildCognitionRequest({...base,operationId:'bad'}),/操作标识/)
   assert.throws(()=>buildCognitionRequest({...base,expected:'bad'}),/版本摘要/)
+  assert.throws(()=>buildCognitionRequest({...base,workflow:'research_cognition',expected:'a'.repeat(64)}),/仅适用于数据认知/)
 })

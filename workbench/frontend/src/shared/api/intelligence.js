@@ -87,14 +87,14 @@ export function buildCognitionRequest({
     throw new Error('逐字段语义仅适用于 Dataset 数据认知')
   if(typeof includeSignalPatterns!=='boolean'||(includeSignalPatterns&&workflow!=='research_cognition'))
     throw new Error('信号模式建议仅适用于研究认知')
-  if(expected!==null&&(typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)))
-    throw new Error('知识版本摘要无效')
+  if(expected!==null&&(workflow!=='data_cognition'||typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)))
+    throw new Error('知识版本摘要仅适用于数据认知，且必须是有效 SHA-256')
   const request={workflow,region:scope.region,delay,universe:scope.universe,
     [targetKey]:targetId,maximum,lead:lead.trim(),executor:executor.trim(),
     allow_model_call:true,operation_id:operationId}
   if(expected)request.expected=expected
-  if(includeFieldSemantics)request.include_field_semantics=true
-  if(includeSignalPatterns)request.include_signal_patterns=true
+  if(workflow==='data_cognition'&&targetKey==='dataset_id')request.include_field_semantics=includeFieldSemantics
+  if(workflow==='research_cognition')request.include_signal_patterns=includeSignalPatterns
   return request
 }
 

@@ -160,7 +160,7 @@ async function submit(){
       </label>
       <label v-if="workflow==='research_cognition'" class="check">
         <input v-model="form.includeSignalPatterns" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
-        生成独立研究方法和信号模式建议（额外模型调用）
+        生成独立研究方法和信号模式建议（额外 1 次模型调用）
       </label>
       <label class="full check">
         <input v-model="form.allowModelCall" type="checkbox" required :disabled="busy||Boolean(attemptedSignature)" />
