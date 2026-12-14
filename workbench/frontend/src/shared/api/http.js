@@ -1,31 +1,21 @@
 export class ApiError extends Error {
-  constructor(status, message) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
+  constructor(status, message) { super(message); this.name = 'ApiError'; this.status = status }
 }
-
-export async function getJson(path, { signal } = {}) {
+async function requestJson(method, path, { body, signal, headers = {} } = {}) {
+  if (!path.startsWith('/api/')) throw new Error('Only local Workbench APIs are allowed')
   const response = await fetch(path, {
-    method: 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: { Accept: 'application/json' },
-    signal
+    method, credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal
   })
-  const contentType = response.headers.get('Content-Type')?.split(';')[0]?.trim()
-  if (contentType?.toLowerCase() !== 'application/json') {
-    throw new ApiError(response.status, '本地服务返回了非 JSON 响应，请检查工作台端口。')
+  if (response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+    throw new ApiError(response.status, '本地服务返回非 JSON 数据，请检查工作台端口与版本。')
   }
-  let body
-  try {
-    body = await response.json()
-  } catch {
-    throw new ApiError(response.status, '工作台接口返回了无效 JSON。')
-  }
-  if (!response.ok) {
-    throw new ApiError(response.status, body?.error || '请求失败（HTTP ' + response.status + '）')
-  }
-  return { body, etag: response.headers.get('ETag') }
+  let result
+  try { result = await response.json() }
+  catch { throw new ApiError(response.status, '工作台接口返回了无效 JSON。') }
+  if (!response.ok) throw new ApiError(response.status, result?.error || '请求失败（HTTP ' + response.status + '）')
+  return { body: result, etag: response.headers.get('ETag') }
 }
+export function getJson(path, options) { return requestJson('GET', path, options) }
+export function postJson(path, body, options) { return requestJson('POST', path, { ...options, body }) }

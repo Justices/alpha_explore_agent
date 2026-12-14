@@ -1,0 +1,51 @@
+// The server is the sole owner of business validation and admission.
+// UI validation prevents obvious omissions; it never grants research eligibility.
+const text = (x, name) => {
+  if (typeof x !== 'string' || !x.trim() || x.includes('\0')) throw new Error(name + '不可为空')
+  return x.trim()
+}
+const optional = x => typeof x === 'string' && x.trim() ? x.trim() : null
+const integer = (x, name, max) => {
+  if (x === '' || x === null || x === undefined || !Number.isSafeInteger(Number(x)) ||
+      Number(x) < 1 || (max && Number(x) > max)) throw new Error(name + '必须为有效正整数' + (max ? '，不超过 ' + max : ''))
+  return Number(x)
+}
+export function makeResearchRequest(f, datasets = [], kind = 'plan') {
+  if (!['plan', 'research'].includes(kind)) throw new Error('操作类型无效')
+  const workflow = f.workflow
+  if (!['regular', 'super', 'optimization'].includes(workflow)) throw new Error('工作流无效')
+  const p = { workflow }
+  if (workflow === 'regular') {
+    p.region = text(f.region, 'Region'); p.delay = 1
+    const ids = [...new Set(datasets)]
+    if (ids.some(x => typeof x !== 'string' || !/^[A-Za-z0-9_-]+$/.test(x))) throw new Error('Dataset ID 无效')
+    if (ids.length) p.dataset_ids = ids
+    for (const k of ['category', 'universe']) if (optional(f[k])) p[k] = optional(f[k])
+    if (kind === 'research') {
+      p.ppa = f.ppa === true; p.continuous = f.continuous === true
+      p.simulation_slots = integer(f.simulation_slots, '槽位', 8)
+      if (f.max_batches !== '') p.max_batches = integer(f.max_batches, '批次预算')
+      if (f.max_simulations !== '') p.max_simulations = integer(f.max_simulations, 'Simulation 预算')
+    }
+  } else if (workflow === 'super') {
+    p.region = text(f.region, 'Region'); p.objective = text(f.objective, '目标')
+    if (f.delay !== '') {
+      const d = Number(f.delay)
+      if (!Number.isSafeInteger(d) || d < 0) throw new Error('Super Delay 无效')
+      p.delay = d
+    }
+    if (kind === 'research') p.max_iterations = integer(f.max_iterations, '迭代轮次', 20)
+  } else {
+    p.alpha_id = text(f.alpha_id, '来源 Alpha ID')
+    if (optional(f.region)) p.region = optional(f.region)
+    if (kind === 'research') {
+      p.objective = text(f.objective, '优化目标')
+      p.max_iterations = integer(f.max_iterations, '迭代轮次', 20)
+    } else if (optional(f.objective)) p.objective = optional(f.objective)
+  }
+  if (kind === 'research') {
+    if (workflow === 'regular') p.objective = text(f.objective, '研究目标')
+    p.lead = text(f.lead, 'Lead 模型'); p.executor = text(f.executor, 'Executor 模型')
+  }
+  return p
+}
