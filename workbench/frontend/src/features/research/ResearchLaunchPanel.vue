@@ -57,10 +57,11 @@ async function loadDatasets({ refresh = false, preserveSelection = false } = {})
   const generation = ++catalogGeneration
   const previousSelection = [...selected.value]
   catalog.value = null
+  catalogError.value = ''
+  catalogLoading.value = false
   if (!preserveSelection) selected.value = []
   if (form.workflow !== 'regular' || !form.region || !store.credentials?.configured) return
   catalogLoading.value = true
-  catalogError.value = ''
   try {
     const rows = await platformDatasetsForScope({
       region:form.region, universe:form.universe, universes:universes.value,
@@ -95,26 +96,28 @@ function selectAllShownDatasets() {
 }
 function clearDatasetSelection() { selected.value = [] }
 async function prepareSelectedFieldCatalog() {
-  if (fieldPreparationBusy.value || !selected.value.length || catalog.value?.complete !== true) return
+  if (fieldPreparationBusy.value || operatorPreparationBusy.value || !selected.value.length || catalog.value?.complete !== true) return
+  const selectedIds=[...selected.value],region=form.region
+  const allowedUniverses=new Set(form.universe?[form.universe]:universes.value)
   const groups = new Map()
-  for (const row of datasets.value.filter(item => selected.value.includes(item.id))) {
-    const targets = form.universe ? [form.universe] : (row.universes || [])
+  for (const row of datasets.value.filter(item => selectedIds.includes(item.id))) {
+    const targets = (form.universe ? [form.universe] : (row.universes || [])).filter(value=>allowedUniverses.has(value))
     for (const universe of targets) {
       if (!groups.has(universe)) groups.set(universe,new Set())
       groups.get(universe).add(row.id)
     }
   }
-  if (!groups.size) { directoryError.value = '所选 Dataset 没有可核验的 Universe 归属，不能准备字段目录'; return }
+  if (!groups.size) { directoryError.value = '所选 Dataset 没有可核验的有效 Universe 归属，不能准备字段目录'; return }
   if (!window.confirm('按平台返回的 Dataset / Universe 归属准备字段目录？仅读取元数据，不调用模型、不发起 Simulation。')) return
   fieldPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
   try {
-    for (const [universe,ids] of groups) await prepareFieldCatalog({region:form.region,delay:1,universe},[...ids])
-    directoryNotice.value = '字段目录准备请求已完成：'+groups.size+' 个 Universe 分区、'+selected.value.length+' 个所选 Dataset。请在目录页面重新读取字段分区。'
+    for (const [universe,ids] of groups) await prepareFieldCatalog({region,delay:1,universe},[...ids])
+    directoryNotice.value = '字段目录准备请求已完成：'+groups.size+' 个 Universe 分区、'+selectedIds.length+' 个所选 Dataset。请在目录页面重新读取字段分区。'
   } catch (e) { directoryError.value = e.message }
   finally { fieldPreparationBusy.value = false }
 }
 async function prepareOperatorDirectory() {
-  if (operatorPreparationBusy.value || !store.credentials?.configured) return
+  if (operatorPreparationBusy.value || fieldPreparationBusy.value || !store.credentials?.configured) return
   if (!window.confirm('准备并缓存 BRAIN 算子目录？仅读取平台元数据，不调用模型、不发起 Simulation。')) return
   operatorPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
   try {
@@ -239,8 +242,8 @@ onMounted(() => { refreshOptions(); loadDatasets() })
             <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
             <button type="button" :disabled="catalogLoading || !catalog?.complete || !shownDatasets.length" @click="selectAllShownDatasets">全选当前搜索结果</button>
             <button type="button" :disabled="!selected.length || fieldPreparationBusy" @click="clearDatasetSelection">清空选择</button>
-            <button type="button" :disabled="!selected.length || !catalog?.complete || fieldPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
-            <button type="button" :disabled="operatorPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</button>
+            <button type="button" :disabled="!selected.length || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
+            <button type="button" :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</button>
           </div>
           <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>
           <p v-if="directoryError" class="notice error" role="alert">{{ directoryError }}</p>

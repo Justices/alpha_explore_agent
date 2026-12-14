@@ -50,11 +50,12 @@ test('Regular launch refreshes all allowed Universes and restores Dataset select
   await expect(page.getByText('analyst10 · Analyst estimates')).toBeVisible()
   await expect(page.getByText('fundamental20 · Fundamentals')).toBeVisible()
 
-  await page.getByRole('button',{name:'刷新 Dataset 目录'}).click()
-  await expect.poll(()=>reads.filter(row=>row.refresh==='1').length).toBe(2)
-
   const analyst=page.getByRole('checkbox',{name:/analyst10/})
   const fundamental=page.getByRole('checkbox',{name:/fundamental20/})
+  await analyst.check()
+  await page.getByRole('button',{name:'刷新 Dataset 目录'}).click()
+  await expect.poll(()=>reads.filter(row=>row.refresh==='1').length).toBe(2)
+  await expect(analyst).toBeChecked()
   await page.getByRole('button',{name:'全选当前搜索结果'}).click()
   await expect(analyst).toBeChecked()
   await expect(fundamental).toBeChecked()
