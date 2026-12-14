@@ -9,7 +9,7 @@ test('Regular dataset catalogs merge every allowed Universe without losing nativ
       datasets:[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000']},
         {id:'shared',name:'Shared',categories:['analyst'],universes:['TOP1000']}]}},
     {universe:'TOP3000',data:{complete:true,cache_status:'brain_api',observed_at:'t1',
-      missing_universes:[],categories:[{id:'analyst',name:'Analyst'}],
+      missing_universes:[],categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],
       datasets:[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']},
         {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]}}
   ])
