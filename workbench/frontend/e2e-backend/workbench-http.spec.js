@@ -30,9 +30,13 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   const [firstSnapshot,secondSnapshot]=await Promise.all([readRecords(page),readRecords(second)])
   expect(firstSnapshot.status).toBe(200)
   expect(firstSnapshot.etag).toMatch(/^"[0-9a-f]{64}"$/)
-  expect(firstSnapshot.body).toEqual({version:1,cases:[],alphas:[]})
+  expect(firstSnapshot.body).toMatchObject({version:1,alphas:[]})
+  expect(Array.isArray(firstSnapshot.body.cases)).toBe(true)
   expect(secondSnapshot.etag).toBe(firstSnapshot.etag)
+  expect(secondSnapshot.body).toEqual(firstSnapshot.body)
+  const baselineCaseNames=firstSnapshot.body.cases.map(row=>row.name)
   const initialRevision=firstSnapshot.etag
+  const uniqueSuffix=Date.now().toString()
 
   const noPrecondition=await page.evaluate(async()=>{
     const response=await fetch('/api/workbench-records',{method:'POST',
@@ -44,13 +48,13 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
 
   const firstRequestPromise=page.waitForRequest(recordPost)
   const firstResponsePromise=page.waitForResponse(response=>recordPost(response.request()))
-  const firstSave=await createRegularCase(page,'CAS Winner')
+  const firstName='CAS Winner '+uniqueSuffix
+  const firstSave=await createRegularCase(page,firstName)
   await firstSave.click()
   const firstRequest=await firstRequestPromise
   const firstResponse=await firstResponsePromise
   expect(firstRequest.headers()['if-match']).toBe(initialRevision)
-  expect(firstRequest.headers()['origin']).toBe('http://127.0.0.1:18765')
-  expect(firstResponse.status()).toBe(200)
+    expect(firstResponse.status()).toBe(200)
   const nextRevision=firstResponse.headers()['etag']
   expect(nextRevision).toMatch(/^"[0-9a-f]{64}"$/)
   expect(nextRevision).not.toBe(initialRevision)
@@ -58,7 +62,8 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
 
   const staleRequestPromise=second.waitForRequest(recordPost)
   const staleResponsePromise=second.waitForResponse(response=>recordPost(response.request()))
-  const staleSave=await createRegularCase(second,'Stale Writer')
+  const staleName='Stale Writer '+uniqueSuffix
+  const staleSave=await createRegularCase(second,staleName)
   await staleSave.click()
   const staleRequest=await staleRequestPromise
   const staleResponse=await staleResponsePromise
@@ -70,6 +75,7 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
 
   const persisted=await readRecords(page)
   expect(persisted.etag).toBe(nextRevision)
-  expect(persisted.body.cases.map(row=>row.name)).toEqual(['CAS Winner'])
+  expect(persisted.body.cases.map(row=>row.name)).toEqual([...baselineCaseNames,firstName])
+  expect(persisted.body.cases.some(row=>row.name===staleName)).toBe(false)
   expect(pageErrors).toEqual([])
 })

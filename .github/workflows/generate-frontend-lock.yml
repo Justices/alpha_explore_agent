@@ -6,6 +6,9 @@ on:
       - refactor/configurable-codex-agy-runtime
     paths:
       - "workbench/frontend/package.json"
+      - "workbench/frontend/e2e-backend/**"
+      - "workbench/frontend/playwright.backend.config.js"
+      - "tests/e2e_workbench_server.py"
       - ".github/workflows/generate-frontend-lock.yml"
 
 permissions:
