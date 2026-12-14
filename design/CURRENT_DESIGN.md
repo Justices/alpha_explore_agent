@@ -1563,7 +1563,7 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - `workbench/frontend/vite.config.js` 的 base 与 Vue Router Hash History 均固定为根路径。新版外壳不再提供返回旧版的导航；原 `/vue/` 仅保留 308 兼容重定向，不再是独立部署入口。
 - 旧版页面职责映射：`board` → Overview/Candidates；`cases` → Research/Records/ResearchTasks；`compare` → Candidates/Compare；`audit` → Audit/EvaluationList；字段/类别/数据集/范围画像 → Catalog；字段预研 → FieldPrestudy；研究方向/版本/冲突 → Intelligence；反馈待办 → Feedback；凭证/研究启动 → ResearchLaunchPanel。原 Python API、状态根、凭证、任务监督、恢复、非幂等 operation_id 与 ETag/CAS 契约不变。
 - 旧单文件 `workbench/AlphaResearchWorkbench.html` 已从仓库删除；服务端无 HTML 回退路径，Python 测试也已移除对旧内联脚本的依赖，并增加断言防止该文件重新引入。
-- 自动化验收结果：WorkBench Frontend CI 的 Node 契约测试、Chromium Mock 浏览器测试、真实 Python HTTP/ETag CAS 浏览器测试，以及 Python 全量离线测试结果将在最终 SHA 固定后回填。
+- 最终 Vue 迁移收尾的自动化验收结果见本章 13.2；入口切换本身不代表真实平台端到端验证。
 - 本次改造不调用真实模型、BRAIN、Simulation 或 Alpha 提交；真实平台验证仍需单独授权。
 
 
@@ -1600,3 +1600,11 @@ Vue 3 是 Workbench 唯一正式前端，服务端根路径 `/` 提供 Vite 构�
 - 认知任务恢复必须遵守旧执行契约：只允许非零退出、执行未知或取消状态；成功退出、CONFLICT、PARTIAL 不显示恢复操作。
 - 平台写操作必须有显式确认；未知回执不得自动重发。手工 Alpha 不得冒充 Agent Candidate / Preferred 证据。
 - 独立 HTML / localStorage 运行模式属于已淘汰部署方式，不作为 Vue 迁移缺口恢复。
+
+
+### 13.2 最终迁移验收（2026-12-14）
+
+- 代码验收提交：`7e6355d4afe388f62ccda9e5c5b5d039352c49a1`；迁移收尾工作保留在 `refactor/configurable-codex-agy-runtime`，未改写落后的 `main`。
+- Workbench frontend Run `49267168843` SUCCESS：Node contracts 52/52、Vite build、Ubuntu / Windows / macOS Chromium 各 20/20，Python HTTP + ETag/CAS 1/1。
+- Configurable runtime offline Run `49265050582` 与 authority readiness Run `49265050475` 均 SUCCESS；Ubuntu、Windows、macOS 的完整离线/authority 验收通过。
+- 真实模型、BRAIN、Simulation、Alpha 提交和生产平台写操作不属于本轮验收范围，均未执行。

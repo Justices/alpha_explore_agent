@@ -891,5 +891,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 恢复没有原 Task ID、但服务端明确标记可接续的历史 Regular Campaign `adopt` 入口；强制选择注册模型与 1–8 槽位，并绑定原 Campaign ID。已有 Task ID 仍走原任务恢复路径。
 - 认知任务恢复条件与旧版执行契约一致：允许 exited / execution_unknown / cancelled 且非零退出；成功退出及 CONFLICT / PARTIAL 不允许恢复。
 - 清理过期迁移提示；将旧版视图到 Vue 模块映射并入 `CURRENT_DESIGN.md`，移除独立迁移矩阵文档，保持规范设计文档清单唯一。
-- 新增多 Universe 目录合并、历史 Campaign 接续、认知任务恢复和浏览器目录操作覆盖。CI 结果待最终提交 SHA 固定后记录。
+- 新增多 Universe 目录合并、历史 Campaign 接续、无 Task ID 的历史 Campaign 本地证据删除、认知任务恢复和浏览器目录操作覆盖。
+- Workbench frontend Run `49267168843` SUCCESS（代码提交 `7e6355d4afe388f62ccda9e5c5b5d039352c49a1`）：Node 契约 52/52；Vite production build 成功；Ubuntu / Windows / macOS Chromium 各 20/20；Ubuntu Python HTTP + ETag/CAS 1/1。
+- Configurable runtime offline Run `49265050582` SUCCESS：Ubuntu、Windows 完整离线套件各 1852 项通过；macOS Python 3.11 / 3.13 prepared-domain mock 完整离线套件各 1852 项通过；AGY SDK contract 通过。
+- Authority readiness Run `49265050475` SUCCESS：Ubuntu、Windows、macOS 三个平台的 authority contract offline 全部通过；完整套件 1852 项，按平台现有用例跳过少量标记项。
+- 文档规范检查 `test_documentation_links` 已包含在完整 Python 离线套件中并通过；Vue 映射已并入 `CURRENT_DESIGN.md`，独立迁移矩阵已删除。
+- 所有浏览器与 Python 离线测试均使用 Mock / 临时目录和空凭证；没有真实模型调用、BRAIN 研究、Simulation、Alpha 提交或生产平台写操作。
 - 本批仅使用离线契约和 Mock API；不调用真实模型、BRAIN、Simulation 或 Alpha 提交。
