@@ -112,3 +112,35 @@ jobs:
           path: workbench/frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  browser-cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: workbench/frontend/package-lock.json
+      - name: Verify pinned npm toolchain
+        run: test "$(npm --version)" = "10.9.2"
+      - name: Install locked frontend dependencies
+        working-directory: workbench/frontend
+        run: npm ci --no-audit --no-fund
+      - name: Run frontend contract tests
+        working-directory: workbench/frontend
+        run: npm run test:contracts
+      - name: Compile Vue and build production assets
+        working-directory: workbench/frontend
+        run: npm run build
+      - name: Install Chromium for browser tests
+        working-directory: workbench/frontend
+        run: npx playwright install chromium
+      - name: Run mocked browser interaction tests against production preview
+        working-directory: workbench/frontend
+        run: npm run test:e2e

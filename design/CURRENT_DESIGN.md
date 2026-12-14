@@ -1459,3 +1459,10 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 在 `Workbench frontend offline verification` 的 `frontend` job 中，mock 浏览器测试后继续运行 `npm run test:e2e:backend`：Ubuntu + Python 3.11 + Node 22.14.0/npm 10.9.2，`npm ci`、`pip install -e .`、安装 Chromium。避免重复安装依赖与重复启动相同测试。
 - Playwright 启动 `tests/e2e_workbench_server.py`：服务绑定 `127.0.0.1:18765`，使用 `TemporaryDirectory` 状态根、初始化独立 research config、空 BRAIN/LLM 凭证，无模型/BRAIN/Simulation/Alpha 提交。测试两个浏览器会话读取相同 ETag，拒绝无 If-Match 写入（428），允许首个 CAS 写入（200），拒绝旧 ETag 写入（412），并确认过期写入未落盘。
 - 该测试验证真实 Python HTTP handler 与本机浏览器之间的记录 CAS；不等于真实平台集成，也不修改用户本地或持久项目数据。CI 首次运行结论待回填。
+
+
+### 12.14 Windows / macOS 浏览器 UI 回归矩阵（2026-12-14）
+
+- 在 `Workbench frontend offline verification` 增加 `browser-cross-platform` matrix：`windows-latest`、`macos-latest`。两平台固定 Node 22.14.0/npm 10.9.2，执行 `npm ci`、Node 契约测试、Vue/Vite 生产构建、安装 Chromium、运行 Playwright mock API 交互测试。
+- 跨平台矩阵不启动 Python 服务、不读取凭证、不执行平台写操作；真实 Python HTTP / ETag CAS 仍由 Ubuntu 主 job 的临时服务集成测试负责。
+- 目标覆盖浏览器导航、候选筛选与四项对比、手工 Case/Alpha 表单及本地 If-Match 请求行为在 Windows/macOS 的兼容性。首轮矩阵结论待 CI 回填。

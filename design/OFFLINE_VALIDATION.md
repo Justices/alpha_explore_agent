@@ -781,3 +781,9 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 在 `frontend` job 中增加真实 Python Workbench HTTP handler + Playwright Chromium 测试，紧接 mock 浏览器交互测试执行。运行目录为临时目录，凭证环境变量为空，服务只绑定 loopback。
 - 验收覆盖：双会话相同版本读取、缺少 If-Match 返回 428、首个写入 CAS 返回 200、过期写入返回 412、过期数据不落盘、页面无未捕获异常。
 - 此项提交后等待 GitHub Actions 首次执行；不把测试设计视为已通过证据。
+
+
+## 2026-12-14 · Windows / macOS 浏览器 UI 回归矩阵
+
+- 新增 `browser-cross-platform` matrix（Windows、macOS），固定 Node/npm，执行 `npm ci`、44 项 Node 契约测试、Vue/Vite 构建及 Chromium mock-browser 交互测试。
+- Python HTTP CAS 集成仍在 Ubuntu job 执行；跨平台矩阵仅使用 Mock API，不读取凭证、不访问 BRAIN、不产生平台副作用。等待首次 CI 结果。
