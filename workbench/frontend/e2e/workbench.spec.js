@@ -306,7 +306,7 @@ test('feedback review requires a note and explicit confirmation, then locks writ
   await page.goto('/vue/#/feedback')
   await page.getByRole('button',{name:'从首页重新扫描'}).click()
   await expect(page.getByRole('heading',{name:'regular · task-feedback-1'})).toBeVisible()
-  await page.getByText(/research_direction/).click()
+  await page.locator('.feedback-proposal summary').click()
   await page.getByRole('button',{name:'接受为建议性知识'}).click()
   await expect(page.getByRole('alert')).toContainText('复核依据不能为空')
   expect(writes).toHaveLength(0)
@@ -333,7 +333,7 @@ test('feedback retry uses the frozen phase and locks further actions after an un
   await expect(page.getByRole('heading',{name:'regular · task-feedback-1'})).toBeVisible()
   page.once('dialog',dialog=>dialog.accept())
   await page.getByRole('button',{name:'按冻结证据重试'}).click()
-  await expect(page.getByRole('status')).toContainText('RETRY_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]')).toContainText('RETRY_ACCEPTED')
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
     action:'retry',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',phase:'generate'
