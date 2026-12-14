@@ -902,7 +902,7 @@ function audit(){
 const profileViews={profileFields:"fields",profileDatasets:"datasets",profileCategories:"categories",profileDirections:"directions",profileScopes:"scopes",profilePrepare:"fields"};
 let profileState={data:null,error:null,loading:false,request:0,region:"",delay:"",universe:"",category:"",dataset:"",fieldType:"",q:"",page:1,kind:null,settings:null,catalog:null,cursors:[null]};
 let profilePreparing=false;
-const prestudyState={offset:"0",count:"20",budget:"24",payload:null,operation:null};
+const prestudyState={budget:"24",payload:null,operation:null,selectionKey:null,selected:new Map()};
 const profileStatus={UNKNOWN:"未知",PARTIAL:"部分证据",CATALOG_ONLY:"仅目录",CACHED:"已缓存",STALE:"历史/过期",FIELD_CACHE_ONLY:"仅字段缓存",EMPTY:"无缓存"};
 const dimensionNames={nominal_coverage:"名义覆盖率",nonzero_ratio:"非零比例",update_cadence:"更新节奏",value_bounds:"数值边界",sign_and_center:"符号与中心",distribution_shape:"分布形态"};
 function selectedProfileScope(){
@@ -959,6 +959,12 @@ function classificationView(row){
  if(c.conflicts.length)body+='<details style="padding:12px 16px"><summary>排他轴冲突（前 50 个）</summary>'+c.conflicts.slice(0,50).map(r=>profileText(r.id)+" · "+profileText(r.axis)+" · "+profileText(r.labels.join(", "))).join("<br>")+'</details>';
  return body;
 }
+function prestudySelection(){
+ const scope=selectedProfileScope(),dataset=profileState.dataset;
+ const key=scope&&dataset?JSON.stringify({...scope,dataset}):null;
+ if(prestudyState.selectionKey!==key){prestudyState.selectionKey=key;prestudyState.selected.clear();}
+ return prestudyState.selected;
+}
 function profilePage(){
  const state=profileState,kind=profileViews[view],d=state.kind===kind?state.data:null;
  if(!localAgent)return panel("数据认知",blank("请通过本地工作台服务打开","独立 HTML 不读取平台目录。"));
@@ -976,8 +982,12 @@ function profilePage(){
    '<button data-act="profile-search">查询</button><button data-act="profile-refresh" '+(state.loading?"disabled":"")+'>'+(kind==="fields"?"刷新当前目录分区":"刷新平台目录")+'</button>'+
    (prepare?'<button data-act="profile-prepare" '+(!scope||!state.dataset||profilePreparing?"disabled":"")+'>准备所选字段目录</button>':"")+'</div>';
  let body=filters+'<div class="toolbar">平台目录是事实来源；有效快照优先复用，缺失按需读取。画像为可选增强；未知不等于零。</div>';
- if(prepare)body+='<div class="toolbar">字段探索按真实字段展示。明确 Field ID 的新预研执行契约尚未接入；下方仍为旧版 Dataset 区间预研，只在指定 Dataset、Delay 1 时可用。</div>'+
- '<div class="profile-query"><label>旧版起始偏移<input id="prestudy-offset" type="number" min="0" step="1" value="'+esc(prestudyState.offset)+'"></label><label>字段数量（1–100）<input id="prestudy-count" type="number" min="1" max="100" step="1" value="'+esc(prestudyState.count)+'"></label><label>探针表达式预算（1–1200）<input id="prestudy-budget" type="number" min="1" max="1200" step="1" value="'+esc(prestudyState.budget)+'"></label><button class="primary" data-act="profile-measure" '+(!scope||scope.delay!==1||!state.dataset||profilePreparing||state.loading?"disabled":"")+'>启动旧版区间预研</button></div>';
+ if(prepare){
+   const selected=prestudySelection();
+   body+='<div class="toolbar">选择单个 Dataset 后，可跨页勾选明确字段；冻结 Field ID 与定义摘要。定义变化时任务拒绝执行，不按偏移替换。Delay 1 才支持实测。已选 '+selected.size+' / 100。</div>'+
+   '<div class="profile-query"><label>探针表达式预算（1–1200）<input id="prestudy-budget" type="number" min="1" max="1200" step="1" value="'+esc(prestudyState.budget)+'"></label><button data-act="profile-clear-fields">清空选择</button><button class="primary" data-act="profile-measure" '+(!scope||scope.delay!==1||!state.dataset||profilePreparing||state.loading||!selected.size?"disabled":"")+'>启动已选字段预研</button></div>';
+   if(selected.size)body+='<details style="padding:12px"><summary>核对已选字段和定义摘要</summary>'+table(["Field ID","定义摘要"],[...selected.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([id,digest])=>[profileText(id),profileText(digest.slice(0,12))]))+'</details>';
+ }
  if(state.loading)return panel("数据认知",body+blank("正在读取","正在查询平台有效目录及可用知识。"));
  if(state.error)return panel("数据认知",body+blank("无法读取",esc(state.error),'<button data-act="profile-search">重试</button>'));
  if(kind!=="scopes"&&!scope)return panel("数据认知",body+blank("请选择研究范围","Region、Delay、Universe 独立选择；选项由平台有效组合联动。"));
@@ -1026,7 +1036,8 @@ function profilePage(){
  if(!d.items.length)body+=blank("当前页无匹配字段或记录",d.next_cursor?"其他 Dataset 分区尚未遍历，可继续下一页。":"请调整筛选条件。");
  else if(kind==="scopes")body+=table(["Region","Delay","Universe","来源","更新时间"],d.items.map(r=>[r.region,r.delay,r.universe,d.cache_status,d.observed_at].map(profileText)));
  else if(kind==="datasets")body+=table(["Dataset","类别","描述","字段数","覆盖率","AlphaCount","目录更新时间"],d.items.map(r=>[r.id,(r.categories||[]).join(", "),r.description,r.field_count,r.coverage,r.alpha_count,r.observed_at].map(profileText)));
- else body+=table(["Dataset / Category","Field ID / 描述","旧版预研序号","类型","Coverage / DateCoverage","AlphaCount","单位","画像版本状态","六维诊断"],d.items.map(r=>[profileText(r.dataset_id)+'<div>'+profileText((r.category_ids||[]).join(", "))+'</div>',esc(r.id)+'<div style="color:var(--muted)">'+profileText(r.description)+'</div>',r.prestudy_eligible?String(r.prestudy_index):"不参与",profileText(r.type),profileText(r.coverage)+" / "+profileText(r.date_coverage),profileText(r.alpha_count),profileText(r.units),profileText(profileStatus[r.profile_status]||r.profile_status)+'<div>'+profileText(r.profile_observed_at)+'</div>'+profileScope(r),'<div class="profile-diag">'+profileDiagnostics(r)+'</div>']));
+ else body+=table(["Dataset / Category","Field ID / 描述",(prepare?"选择字段":"旧版预研序号"),"类型","Coverage / DateCoverage","AlphaCount","单位","画像版本状态","六维诊断"],d.items.map(r=>[profileText(r.dataset_id)+'<div>'+profileText((r.category_ids||[]).join(", "))+'</div>',esc(r.id)+'<div style="color:var(--muted)">'+profileText(r.description)+'</div>',prepare?((state.dataset===r.dataset_id&&scope?.delay===1&&["MATRIX","VECTOR"].includes(r.type)&&/^[0-9a-f]{64}$/.test(r.definition_sha256||""))?
+    '<label><input type="checkbox" data-prestudy-field="'+esc(r.id)+'" '+(prestudySelection().has(r.id)?"checked":"")+' '+(profilePreparing?"disabled":"")+'>'+ (prestudySelection().has(r.id)&&prestudySelection().get(r.id)!==r.definition_sha256?"定义已变更，请重新勾选":"选择")+'</label>':"先选择 Dataset / Delay 1"):(r.prestudy_eligible?String(r.prestudy_index):"不参与"),profileText(r.type),profileText(r.coverage)+" / "+profileText(r.date_coverage),profileText(r.alpha_count),profileText(r.units),profileText(profileStatus[r.profile_status]||r.profile_status)+'<div>'+profileText(r.profile_observed_at)+'</div>'+profileScope(r),'<div class="profile-diag">'+profileDiagnostics(r)+'</div>']));
  if(kind!=="scopes")body+='<div class="profile-query"><button data-act="profile-prev" '+(state.page<=1?"disabled":"")+'>上一页</button><span>第 '+state.page+' 页 / '+(d.total==null?"总数未知":"共 "+d.total+" 条")+'</span><button data-act="profile-next" '+((kind==="fields"?!d.next_cursor:state.page*d.page_size>=d.total)?"disabled":"")+'>下一页</button></div>';
  return panel("数据认知",body);
 }
@@ -1219,12 +1230,10 @@ async function startFieldPrestudy(){
  const scope=selectedProfileScope();
  if(profilePreparing||!scope||!state.dataset)return;
  const {region,delay,universe}=scope;
- const offset=Number(prestudyState.offset),count=Number(prestudyState.count),budget=Number(prestudyState.budget);
- if(!prestudyState.offset.trim()||!prestudyState.count.trim()||!prestudyState.budget.trim()||
-    !Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(count)||count<1||count>100||
-    !Number.isSafeInteger(budget)||budget<1||budget>1200||Number(delay)!==1){notify("请填写有效的 Delay 1 范围、字段区间和预算。");return;}
- if(!window.confirm("启动 "+state.dataset+" 的实测预研？最多发起 "+budget+" 条诊断表达式，不调用模型、不生成候选、不提交 Alpha。"))return;
- const body={region,delay:Number(delay),universe,dataset_id:state.dataset,field_offset:offset,field_count:count,max_simulations:budget,allow_brain_simulation:true};
+ const selected=prestudySelection(),budget=Number(prestudyState.budget);
+ if(!prestudyState.budget.trim()||!Number.isSafeInteger(budget)||budget<1||budget>1200||Number(delay)!==1||selected.size<1||selected.size>100){notify("请选择 1–100 个明确字段及有效预算。");return;}
+ if(!window.confirm("启动 "+state.dataset+" 中 "+selected.size+" 个明确字段的实测预研？最多 "+budget+" 条诊断表达式，不调用模型、不生成候选、不提交 Alpha。"))return;
+ const body={region,delay:Number(delay),universe,dataset_id:state.dataset,field_refs:[...selected.entries()].sort((a,b)=>a[0].localeCompare(b[0])),max_simulations:budget,allow_brain_simulation:true};
  const payload=JSON.stringify(body);
  if(prestudyState.payload!==payload||!prestudyState.operation){prestudyState.payload=payload;prestudyState.operation=crypto.randomUUID().replaceAll("-","");}
  profilePreparing=true;render();
@@ -1996,6 +2005,7 @@ document.addEventListener("click",e=>{
  if(act==="profile-history"||act==="profile-direction-history"){openCognitionHistory(b.dataset.direction||null);return;}
  if(act==="profile-taxonomy-refresh"){refreshCognitionTaxonomy(b.dataset.version);return;}
  if(act==="profile-prepare"){prepareProfileCatalog();return;}
+ if(act==="profile-clear-fields"){prestudySelection().clear();render();return;}
  if(act==="profile-measure"){startFieldPrestudy();return;}
  const a=data.alphas.find(x=>x.id===id),c=findCase(id);
  switch(act){
@@ -2023,9 +2033,20 @@ document.addEventListener("click",e=>{
  }
  render();
 });
-document.addEventListener("input",e=>{const k={"prestudy-offset":"offset","prestudy-count":"count","prestudy-budget":"budget"}[e.target.id];if(k)prestudyState[k]=e.target.value;});
+document.addEventListener("input",e=>{const k={"prestudy-budget":"budget"}[e.target.id];if(k)prestudyState[k]=e.target.value;});
 document.addEventListener("change",e=>{
  const t=e.target;
+ if(t.dataset.prestudyField!==undefined){
+   const row=profileState.data?.items?.find(r=>r.id===t.dataset.prestudyField&&r.dataset_id===profileState.dataset);
+   const selected=prestudySelection();
+   if(!row||view!=="profilePrepare"||profilePreparing)return;
+   if(t.checked){
+     if(selected.size>=100&&!selected.has(row.id)){notify("每个任务最多 100 个字段");t.checked=false;return;}
+     if(!/^[0-9a-f]{64}$/.test(row.definition_sha256||"")){t.checked=false;return;}
+     selected.set(row.id,row.definition_sha256);
+   }else selected.delete(row.id);
+   render();return;
+ }
  if(["profile-region","profile-delay","profile-universe"].includes(t.id)){const p=profileState;p[t.id.slice(8)]=t.value;normalizeProfileScope();p.category="";p.dataset="";p.catalog=null;resetProfilePage();refreshProfiles();return;}
  if(t.id==="profile-category"){const p=profileState;p.category=t.value;if(p.dataset&&!p.catalog?.datasets?.some(row=>row.id===p.dataset&&(!p.category||row.categories.includes(p.category))))p.dataset="";resetProfilePage();refreshProfiles();return;}
  if(t.id==="profile-dataset"||t.id==="profile-type"){profileState[t.id==="profile-dataset"?"dataset":"fieldType"]=t.value;resetProfilePage();refreshProfiles();return;}

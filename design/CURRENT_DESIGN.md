@@ -1219,3 +1219,15 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - M5：CLI cognition-data / cognition-research 接入同一 Standalone/attached execution 及 CLI/Workbench subprocess 路径，原任务恢复必须使用固定命令/ID/模型。POST /api/intelligence/tasks 显式授权、注册模型、operation_id；Category/Dataset 画像与研究方向界面可分别启动任务，公共任务面板区分认知并发与回测槽位，原停止与恢复入口复用。/api/tasks/<task_id>/status 独立返回冻结证据/结果；终态回执仅记录 cognition_result_ref 与 catalog_sha256，绝非 Alpha 候选或回测回执。
 - 验证：新增 tests/test_cognition_tasks.py 覆盖零槽位容量隔离、非法命令/授权拒绝、恢复固定命令、冻结/篡改/旧launch拒绝、停止及工作台准入；现有测试保留。已解析提交后 Workbench script；Python 执行、真实 BRAIN/模型、子进程端到端、并发及恢复全量回归仍需实际证据。未主动执行真实模型、Simulation 或 Alpha 提交，不重开 §10、不切分支或合并 main。
 - 剩余：核验本批 CLI/HTTP/宿主/子进程离线集成及运行契约；完善独立认知可选知识消费、语义画像、关系证据、Field ID 诊断，随后接 M3 双向反馈和 M6 集中验证。不得以源码接线视为完整运行验收。
+
+### 11.18 按四大模块集中施工记录（2026-12-14）
+
+状态：SOURCE_IMPLEMENTED / OFFLINE_VALIDATION_PENDING，原分支基线 70fbb22。其 8 个 CI Job 中 7 个全量回归失败，逐一核验七份日志均为 test_both_workbench_status_entrypoints_use_shared_transport 的 KeyError: workflow；每套 1817 用例，仅此一处异常，AGY SDK Job 通过。0987e22 修复旧查询兼容并将认知结果投影拆分，新增身份/schema 测试。不得将后续被取消的 CI 当作通过。
+
+- 运行体系：保持原查询契约，只有明确认知 workflow 才使用 cognition_status。两个认知引擎的真实端到端启动/恢复仍待验收。
+- M4 认知深化（eb7f801、e9fbfdb）：新冻结任务增加 cognition_schema_version=2，现有知识有界读取并封入原证据，研究认知读有效 taxonomy，数据认知读当前 Dataset 的研究方向；不因知识空、过期、错误阻塞，已冻结任务不重新读取 latest。旧冻结任务保持 v1 prompt/模型任务名和模型角色配置。V2 语义提议包含经济域、生成机制、信息、时间/单位、质量风险、机会等主张及待核实关系，均绑定样本成员及模型记录；语义关系和实测属性分别展示，observations_status=UNKNOWN。分类刷新后语义主张不随规则自动提升为新快照有效。图谱增添 PROPOSED 关系的有界源成员分页。尚未完成独立逐字段语义普查、可用实证关系、研究方法和信号模式专门资产。
+- M3 反馈（deae305）：在既有 Regular V3 verified production readback/qualification 边界，调用 BatchRepository 验证原 prereg/Intent/响应/receipt 后，通过 observed_signal_rows 生成独立 data_feedback/research_feedback 待复核提议；按内容摘要幂等封存于原批次 intelligence_feedback 下，不改资格或 latest，不增加平台请求。写失败只记录类型，保留原证据可重建。只覆盖匹配 V3 信号假设的观测，未完成接收域核验/全局发布、显式重试应用入口、Super/Optimization 或三个工作流的新知识消费；不得标记双向闭环已经完成。
+- M5 明确字段选择（7cc8063 及本次收口）：新增 field_refs / --field-ref FIELD_ID=definition_SHA256；现有 RegularRequest、BatchSpec、BatchContext、prestudy-fields、/api/field-prestudy、单槽/最多100字段及1200表达式预算复用。准备阶段按原目录逐个验证明确 ID 与完整定义摘要，失败拒绝，不换为其他字段；冻结批次记录精确字段与选择版本，恢复读原字段。旧 offset/count 序列化保持原契约；UI 主路径改为同一 Dataset 跨页勾选及预览。当前单 Dataset / Delay 1；跨 Dataset 自动分组执行、跨分区总预算和持久选择仍待实施。未授权真实模拟。
+- 验证：新增兼容查询、可选知识冻结及降级、语义关系非法成员拒绝、反馈幂等及篡改拒绝、非连续字段明确选择/定义变更及原契约测试；提交 HTML JavaScript 解析通过。最终 CI 与 Python 端到端/浏览器交互以实际结果为准。本批无真实 BRAIN/模型/Simulation/Alpha 提交，不新增工作包、不切分支、不合并 main。
+
+继续按 §11.10 既有工作包：核验本次最终 CI，补齐 M3 反馈接收与重试以及三流程可选消费、深化语义和实证关系、明确跨 Dataset 分组诊断并集中验收，保留既有资格/恢复不变量。
