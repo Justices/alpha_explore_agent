@@ -1418,3 +1418,13 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - GitHub Actions `Workbench frontend offline verification` 在提交 `a0181c38e2576168e7f1a590c76074da0ce22240` 上成功，Run ID `49222024714`。Node `22.14.0`：`npm run test:contracts` 44 tests / 44 pass / 0 fail；`npm run build` 成功，Vue SFC 模板编译通过，Vite `8.4.2` 生产构建完成。
 - 此证据覆盖候选筛选、Agent 评估匹配、手工记录创建/编辑、审核证据失效、研究请求和 Super/Optimization 证据投影纯函数。无 BRAIN/模型/Simulation/Alpha 提交调用。
 - 前端依赖仍使用 `npm install --no-package-lock`，仓库尚无 package-lock，跨时间依赖解析可复现性未解决；CI 仅运行 Ubuntu，浏览器交互、Python HTTP 集成与跨平台 UI 仍为 PENDING。
+
+
+### 12.13 前端依赖锁定与 CI 触发隔离（2026-12-14）
+
+- `workbench/frontend/package.json` 声明 `packageManager: npm@10.9.2`；通过专用 `Generate frontend dependency lock` workflow 在 Node 22.14.0/npm 10.9.2 下生成 `package-lock.json`（lockfileVersion 3），由 GitHub Actions Bot 提交到当前功能分支。生成任务使用 `npm ci --ignore-scripts` 验证干净安装，再执行 44 项 Node 契约测试及 Vite 生产构建，全部通过。
+- 正式 `Workbench frontend offline verification` 改用 `npm ci`，并以 package-lock 为缓存键；安装前校验 npm 精确版本，避免 semver 浮动及 lockfile 漂移。新增依赖或修改 package.json 时，锁文件生成工作流自动更新并在生成任务内执行测试与构建。
+- `agent-runtime-offline.yml` 与 `authority-readiness.yml` 增加 Python/部署相关 paths 过滤；Vue/CSS/Node 文档迭代不再触发或取消 Windows/Linux/macOS Python 全量回归。两条 Python 工作流仍在 Python 源码、测试、配置、部署及自身 workflow 变化时触发。
+- GitHub Actions `Generate frontend dependency lock` Run `49223909923` SUCCESS：npm lock generation、`npm ci`、44/44 Node tests、Vite build 均通过；前端主 CI 之后改为 `npm ci`，本次后续提交等待新 run 复核。
+- 分支与 main 的四个近期 Workbench 变更逐文件核对：`RecordAlphaEditor.vue` 完全相同；main 的 `records.test.mjs` 测试名称均包含在功能分支扩展版；功能分支 `RecordsPage.vue` 保留 main 的编辑器接线并增加完整范围创建；CSS 分支版本保留并扩展主分支样式。故不 cherry-pick 重复改动、不做大规模 merge/rebase。
+- 仍未关闭：浏览器真实交互、Python Workbench HTTP/ETag/CAS 集成、Windows/macOS UI、全量旧版逐项对照。无真实模型、BRAIN、Simulation 或 Alpha 提交。

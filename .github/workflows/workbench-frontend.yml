@@ -29,9 +29,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.14.0"
-      - name: Install frontend dependencies
+          cache: npm
+          cache-dependency-path: workbench/frontend/package-lock.json
+      - name: Verify pinned npm toolchain
+        run: test "$(npm --version)" = "10.9.2"
+      - name: Install locked frontend dependencies
         working-directory: workbench/frontend
-        run: npm install --no-audit --no-fund --no-package-lock
+        run: npm ci --no-audit --no-fund
       - name: Run frontend contract tests
         working-directory: workbench/frontend
         run: npm run test:contracts

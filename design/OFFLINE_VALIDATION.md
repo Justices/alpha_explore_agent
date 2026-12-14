@@ -745,3 +745,11 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 §11.11 矩阵对照：DI-01–04 使用既有平台目录/缓存专项及本次 Workbench 浏览器范围检查；DI-05–08 使用 `test_intelligence_knowledge`、`test_cognition_discovery` 和画像专项；DI-09/10 使用 `test_prestudy_group`、字段探针缓存与未知 POST 恢复专项。RI-01–04 使用独立认知任务、研究资产与可选消费专项；RE-01–03 使用原生三流程合成基准及 M3 反馈闭环；K-01–03 使用知识损坏/恢复、冻结任务及模型调用记录专项；UI-01 仅旧版和 Vue 字段预研、反馈待办与静态资产部分已浏览器核对，其余页面交互尚未逐一操作；PERF-01/02 由上述三个 JSON 合成基准提供口径，真实平台/模型成本仍未测量。逐项跨平台结果在当前固定源码上未取得，不将既有 M3 固定 SHA 的 CI 冒充本次 M4–M6 证据。
 
 M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在完整回归、固定源码和跨平台结果落定后评定。实证经济关系、真实 BRAIN/模型兼容和真实研究表现持续为 PENDING，不允许用合成性能或模型文字补足。
+
+
+## 2026-12-14 · 前端依赖锁定与 CI 触发隔离
+
+- 功能分支新增 `packageManager: npm@10.9.2` 与 npm lockfile v3；GitHub Actions `Generate frontend dependency lock` Run `49223909923` SUCCESS。步骤：Node/npm 精确版本校验、lockfile 生成、`npm ci --ignore-scripts` 干净安装、`npm run test:contracts`（44/44，0 failures）、`npm run build`（Vite 8.4.2 成功），最后由 Actions Bot 提交 lockfile。
+- `agent-runtime-offline.yml` / `authority-readiness.yml` 加入 Python 源码、测试、配置、部署及自身 workflow 的 paths 过滤，避免 UI-only 提交取消 Python 跨平台回归。
+- 正式前端 workflow 已切换 `npm ci`、npm 精确版本校验和 lockfile cache；该 workflow 新配置的最终 Run 结果需在本次提交后单独核对。
+- 仍待真实浏览器交互、Python Workbench HTTP/ETag/CAS、跨平台 UI 回归；无真实 BRAIN、模型、Simulation、Alpha 提交。
