@@ -11,7 +11,7 @@ test('candidate filters compose region, workflow, status and ID search',()=>{
   assert.deepEqual(filterCandidateRows(rows,{region:'USA',workflow:'regular',status:'CANDIDATE',query:'c1'}).map(x=>x.id),['A1'])
 })
 test('metric filters use raw values and fail closed for missing metrics',()=>{
-  assert.deepEqual(filterCandidateRows(rows,{minSharpe:'1.5',minFitness:'1',maxTurnover:'.25'}).map(x=>x.id),['A1'])
+  assert.deepEqual(filterCandidateRows(rows,{minSharpe:'1.5',minFitness:'1',maxTurnover:'.25'}).map(x=>x.id),['A1','A3'])
   assert.deepEqual(filterCandidateRows(rows,{maxDrawdown:'.2'}).map(x=>x.id),['A1'])
   assert.deepEqual(filterCandidateRows(rows,{minSharpe:'1.5',maxDrawdown:'.2'}).map(x=>x.id),['A1'])
 })

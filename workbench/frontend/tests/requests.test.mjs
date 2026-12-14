@@ -17,9 +17,11 @@ test('Super native D0 and iteration preserved', () => {
   const r = makeResearchRequest({...f,workflow:'super',delay:'0',max_iterations:'2'},[], 'research')
   assert.equal(r.delay,0); assert.equal(r.max_iterations,2)
 })
-test('Optimization does not invent source Region', () => {
-  const r = makeResearchRequest({...f,workflow:'optimization',alpha_id:'YPaepL9o'},[],'plan')
-  assert.deepEqual(r,{workflow:'optimization',alpha_id:'YPaepL9o',objective:'alpha'})
+test('Optimization omits an absent source Region but preserves an explicit user constraint', () => {
+  const absent = makeResearchRequest({...f,workflow:'optimization',region:'',alpha_id:'YPaepL9o'},[],'plan')
+  assert.deepEqual(absent,{workflow:'optimization',alpha_id:'YPaepL9o',objective:'alpha'})
+  const explicit = makeResearchRequest({...f,workflow:'optimization',region:'USA',alpha_id:'YPaepL9o'},[],'plan')
+  assert.deepEqual(explicit,{workflow:'optimization',alpha_id:'YPaepL9o',region:'USA',objective:'alpha'})
 })
 test('bad budgets and omitted required fields fail locally', () => {
   assert.throws(()=>makeResearchRequest({...f,simulation_slots:'8.5'},[],'research'))

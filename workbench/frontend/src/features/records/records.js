@@ -86,7 +86,8 @@ export function invalidateAlphaEvidence(original, next, force = false) {
     return next
   }
   if (performanceChanged || receiptChanged || alphaIdChanged) {
-    clearEvidence(next,CORRELATION_METRICS,ALL_EVIDENCE)
+    const downstreamOfRa = ALL_EVIDENCE.filter(key => !['raCount','raFinal','raRef'].includes(key))
+    clearEvidence(next,CORRELATION_METRICS,downstreamOfRa)
     if ((performanceChanged || alphaIdChanged) && !receiptChanged) next.receipt = null
     return next
   }
