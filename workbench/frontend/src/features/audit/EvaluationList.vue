@@ -11,7 +11,7 @@ const result=computed(()=>rows.value?.rows||[])
 const isCandidate=computed(()=>props.kind==='candidate')
 const title=computed(()=>isCandidate.value?'Candidate 审核历史 · 只读':'Preferred 复核历史 · 只读')
 function time(x){const v=x?.updated_at||x?.created_at;return !v?'—':Number.isNaN(Date.parse(v))?v:new Date(v).toLocaleString('zh-CN')}
-function text(x){return x==null||x===''?'—':String(x)}
+function text(x){return x==null||x===''?'—':typeof x==='object'?JSON.stringify(x):String(x)}
 function refs(row){
   return JSON.stringify({
     policy_sha256:row.policy_sha256,evidence_sha256:row.evidence_sha256,

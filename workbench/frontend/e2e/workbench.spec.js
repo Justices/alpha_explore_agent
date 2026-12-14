@@ -71,7 +71,7 @@ async function mockWorkbenchApi(page){
           evidence_origin:'PLATFORM',ra_fail_count:0,candidate_status:'CANDIDATE',
           preferred_status:'PENDING_PREFERRED',status:'CANDIDATE',
           metrics:{sharpe:1.6,fitness:1.2,turnover:.2,drawdown:.1,coverage:.9,robustness:.85,costs:.02},
-          correlations:{prod:.3,self:.1,pairwise:.2},
+          correlations:{prod:.3,self:.1,pairwise:{'peer-alpha':.2}},
           gate_evidence:{ra_final:'pass',ra_fail_count:0,correlation_allowed:true},
           evidence_refs:{local_self_correlation:{status:'pass',value:.2,limit:.7,window_years:4,comparison_count:18,complete:true}},
           policy_current:true,qualified:true,thresholds:{sharpe_min:1.58,fitness_min:1},failures:[],pending:[],
@@ -133,6 +133,7 @@ test('audit history exposes all stored metrics and gate evidence without recalcu
   await expect(candidatePanel).toBeVisible()
   await expect(candidatePanel.getByText('0.1 / 0.9 / 0.85 / 0.02')).toBeVisible()
   await expect(candidatePanel.getByText('pass / 0.2 / 0.7')).toBeVisible()
+  await expect(candidatePanel.getByText('{"peer-alpha":0.2}')).toBeVisible()
   const detail=candidatePanel.locator('details').filter({hasText:'审核 / 证据明细'}).first()
   await detail.locator('summary').click()
   await expect(detail.locator('pre.detail')).toContainText('gate_evidence')
