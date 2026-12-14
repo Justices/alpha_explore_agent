@@ -37,5 +37,8 @@ class DataCognition:
         taxonomy = Taxonomy(**proposed["specification"])
         metadata = {name: proposed[name] for name in ("lineage", "rationale", "limitations", "sample_count",
                                                         "total_count", "sample_complete", "catalog_sha256")}
+        for name in ("semantic_profile", "knowledge_hints"):
+            if name in proposed:
+                metadata[name] = proposed[name]
         return publish_classification(self.publisher, key, evidence, taxonomy, partition["rows"],
                                       "model-discovery", expected, discovery=metadata)

@@ -36,9 +36,10 @@ def verify_frozen(record, row):
 
 
 class CognitionEvidence:
-    def __init__(self, tasks, catalog, runtime_id, allocator):
+    def __init__(self, tasks, catalog, runtime_id, allocator, *, hints=None):
         self.tasks, self.catalog = tasks, catalog
         self.runtime_id, self.allocator = runtime_id, allocator
+        self.hints = hints
 
     def _admitted(self, task_id, launch_id):
         row = self.tasks.load(task_id)
@@ -66,6 +67,9 @@ class CognitionEvidence:
             else:
                 read = self.catalog.field_partition if task.dataset_id is not None else self.catalog.category_partition
                 partition = read(**task.scope, **task.target, retain=True)
+                if self.hints is not None:
+                    partition = {**partition, "cognition_schema_version": 2,
+                                 "knowledge_hints": self.hints.read(partition, task.workflow)}
                 record = seal_state({"schema_version": 1, "task_id": task_id,
                     "command_sha256": fingerprint_json(row["args"]), "partition": partition})
                 verify_frozen(record, row)

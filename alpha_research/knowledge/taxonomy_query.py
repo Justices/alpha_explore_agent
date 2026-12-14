@@ -27,6 +27,13 @@ class TaxonomyQuery:
                     else:
                         result["research_classification"] = taxonomy.classify(partition["rows"])
                     result["taxonomy_status"] = "PROPOSED"
+                    discovery = body.get("discovery", {})
+                    if "semantic_profile" in discovery:
+                        if discovery.get("catalog_sha256") == partition["snapshot_sha256"]:
+                            result["semantic_profile"] = discovery["semantic_profile"]
+                            result["semantic_status"] = "PROPOSED"
+                        else:
+                            result["semantic_status"] = "STALE"
                 else:
                     result["taxonomy_status"] = "STALE"
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):

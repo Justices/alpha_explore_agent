@@ -8,6 +8,27 @@ REQUIRED_FIELD_DIMENSIONS = ("nominal_coverage",)
 
 
 TASK_INSTRUCTIONS = {
+    "discover_data_taxonomy_v2": (
+        "Propose economic classifications using the verified directory sample. Optional knowledge is "
+        "inferred, not truth; use it only when relevant. Return exactly {rules, exclusive_axes, rationale, "
+        "limitations, semantic_profile}. Rules have {id, axis, label, attribute, matcher, value}; allowed "
+        "attributes id/name/description/type/units, matchers exact/token/prefix/suffix. Each rule must match "
+        "a sample member. semantic_profile has {claims, relations}; claims have {axis, statement, "
+        "support_member_ids, limitations}; axes economic_domain, generation_mechanism, information_characteristics, "
+        "time_basis, unit_basis, quality_risks, research_opportunities. Relations have {source, target, type, "
+        "mechanism, limitations, verification_question}; types COMPLEMENTS, DERIVED_FROM, REDUNDANT_WITH, LEADS, LAGS. "
+        "Use supplied member IDs only. Relations are hypotheses; no measured correlation, timing, performance "
+        "or unsupported fact. Leave claims/relations empty when evidence is inadequate. No tools or simulations."
+    ),
+    "discover_research_directions_v2": (
+        "Independently propose distinct economic research directions from verified field descriptions. "
+        "Optional knowledge may suggest field roles and mechanisms, but missing or inferred knowledge never "
+        "precludes independent research. Return exactly {directions, limitations}; each direction has id, name, "
+        "mechanism, hypothesis, falsification, field_roles, methods. Each field_role has role, information_type, "
+        "candidate_fields. Candidate fields must be supplied sample members. Methods are conceptual, not validated "
+        "operators. Include falsifiable mechanisms and meaningful differences, not cosmetic expression variations. "
+        "Do not claim prediction efficacy, observed properties or execution eligibility. No tools or simulations."
+    ),
     "discover_data_taxonomy": (
         "Analyze the supplied verified directory member sample. Propose economic semantic "
         "classification axes, reusable deterministic rules and field families where appropriate. "

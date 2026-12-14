@@ -3,7 +3,8 @@ from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 
 
 class RecordedCognitionDecisions:
-    TASKS = frozenset({"discover_data_taxonomy", "discover_research_directions"})
+    TASKS = frozenset({"discover_data_taxonomy", "discover_research_directions",
+                       "discover_data_taxonomy_v2", "discover_research_directions_v2"})
 
     def __init__(self, invocations, *, research_id, batch_dir=None, allow_model=False, stopped=None):
         if allow_model is not True:

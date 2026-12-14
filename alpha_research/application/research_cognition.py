@@ -28,6 +28,8 @@ class ResearchCognition:
         proposed = self.discovery.discover(partition, maximum=maximum)
         metadata = {name: proposed[name] for name in ("lineage", "limitations", "sample_count",
                                                         "total_count", "sample_complete", "catalog_sha256")}
+        if "knowledge_hints" in proposed:
+            metadata["knowledge_hints"] = proposed["knowledge_hints"]
         receipts = []
         for item in proposed["directions"]:
             key = KnowledgeKey.from_evidence(evidence, "research_direction", item["id"])

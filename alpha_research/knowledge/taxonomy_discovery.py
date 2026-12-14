@@ -2,6 +2,7 @@
 from alpha_research.knowledge.cognition_discovery import CognitionDecisionPort, sample_context, _result, _limitations
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.knowledge.taxonomy import Taxonomy
+from alpha_research.knowledge.semantic_claims import semantic_profile
 
 
 class TaxonomyDiscovery:
@@ -12,8 +13,13 @@ class TaxonomyDiscovery:
         context = sample_context(partition, maximum=maximum)
         if not context["members"]:
             raise ValueError("no platform members available")
-        decision, lineage = _result(self.decisions, "discover_data_taxonomy", context)
-        if set(decision) != {"rules", "exclusive_axes", "rationale", "limitations"}:
+        versioned = partition.get("cognition_schema_version") == 2
+        task = "discover_data_taxonomy_v2" if versioned else "discover_data_taxonomy"
+        decision, lineage = _result(self.decisions, task, context)
+        expected = {"rules", "exclusive_axes", "rationale", "limitations"}
+        if versioned:
+            expected.add("semantic_profile")
+        if set(decision) != expected:
             raise ValueError("invalid taxonomy discovery response")
         text_value(decision["rationale"], 4000)
         _limitations(decision["limitations"])
@@ -35,9 +41,13 @@ class TaxonomyDiscovery:
                      for tag in tags for rule_id in tag["rule_ids"]}
         if supported != {rule["id"] for rule in checked}:
             raise ValueError("discovered rule has no supporting sample member")
-        return {"status": "PROPOSED", "specification": taxonomy.specification(),
+        result = {"status": "PROPOSED", "specification": taxonomy.specification(),
                 "classification": taxonomy.classify(partition["rows"]),
                 "lineage": lineage, "rationale": decision["rationale"],
                 "limitations": decision["limitations"], "sample_count": context["sample_count"],
                 "total_count": context["total_count"], "sample_complete": context["sample_complete"],
                 "catalog_sha256": context["catalog_sha256"]}
+        if versioned:
+            result["semantic_profile"] = semantic_profile(decision["semantic_profile"], {row["id"] for row in context["members"]})
+            result["knowledge_hints"] = context["optional_knowledge"]
+        return result

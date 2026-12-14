@@ -1,0 +1,61 @@
+"""Bounded, optional cross-domain knowledge projection for a new frozen task.
+
+Only current, exact catalog-bound knowledge is included. A partial scan,
+missing store or stale knowledge is not a failure of platform admission.
+"""
+from typing import Protocol
+from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, digest_value
+from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
+from alpha_research.state.fingerprint import canonical_json_bytes
+
+
+class DirectionReader(Protocol):
+    def directions(self, partition, *, after=None, limit=25) -> dict: ...
+
+
+class CognitionHints:
+    def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader):
+        self.taxonomies = TaxonomyQuery(taxonomy)
+        self.directions = directions
+
+    def read(self, partition, workflow):
+        if partition["evidence"]["kind"] != "field_catalog":
+            return {"status": "NOT_APPLICABLE", "items": []}
+        try:
+            if workflow == "research_cognition":
+                result = self.taxonomies.read(partition, "dataset_taxonomy")
+                classification = result["research_classification"]
+                if result["taxonomy_status"] != "PROPOSED" or classification is None:
+                    return {"status": result["taxonomy_status"], "items": []}
+                groups = [{"axis": row["axis"], "label": row["label"], "count": row["count"],
+                           "member_ids": row["member_ids"][:12]}
+                          for row in classification["groups"][:24]]
+                payload = {"status": "AVAILABLE", "items": [{"kind": "dataset_taxonomy",
+                    "sha256": digest_value(result["taxonomy_sha256"]), "evidence_kind": "SEMANTIC_INFERRED",
+                    "groups": groups, "classified_count": classification["classified_count"],
+                    "scanned_count": classification["scanned_count"]}],
+                    "partial": len(classification["groups"]) > 24 or any(row["count"] > 12 for row in groups)}
+            elif workflow == "data_cognition":
+                result = self.directions.directions(partition, limit=8)
+                items = []
+                for row in result["items"]:
+                    if row["status"] != "AVAILABLE":
+                        continue
+                    direction = row["direction"]
+                    items.append({"kind": "research_direction", "id": row["direction_id"],
+                                  "sha256": digest_value(row["sha256"]), "evidence_kind": "SEMANTIC_INFERRED",
+                                  "mechanism": direction["mechanism"][:500],
+                                  "field_roles": [{"role": role["role"], "information_type": role["information_type"],
+                                                   "candidate_fields": role["candidate_fields"][:8]}
+                                                  for role in direction["field_roles"][:8]]})
+                partial = bool(result["next_cursor"] or result["unavailable_records"]
+                               or any(row["status"] != "AVAILABLE" for row in result["items"]))
+                payload = {"status": "PARTIAL" if partial else "AVAILABLE" if items else "NOT_FOUND",
+                           "items": items, "partial": partial}
+            else:
+                raise ValueError("unknown cognition workflow")
+            if len(canonical_json_bytes(payload)) > 12000:
+                return {"status": "PARTIAL", "items": [], "reason": "PROJECTION_BYTE_LIMIT"}
+            return payload
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            return {"status": "UNAVAILABLE", "items": []}

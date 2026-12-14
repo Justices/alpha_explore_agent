@@ -14,7 +14,8 @@ class ResearchDirectionDiscovery:
         context = sample_context(partition, maximum=maximum)
         if not context["members"]:
             raise ValueError("no platform fields available")
-        decision, lineage = _result(self.decisions, "discover_research_directions", context)
+        versioned = partition.get("cognition_schema_version") == 2
+        decision, lineage = _result(self.decisions, "discover_research_directions_v2" if versioned else "discover_research_directions", context)
         if set(decision) != {"directions", "limitations"}:
             raise ValueError("invalid research discovery response")
         _limitations(decision["limitations"])
@@ -32,7 +33,10 @@ class ResearchDirectionDiscovery:
             seen.add(identifier)
             checked.append({"id": identifier,
                             **direction_body({key: value for key, value in item.items() if key != "id"}, field_ids)})
-        return {"status": "PROPOSED", "directions": checked, "lineage": lineage,
+        result = {"status": "PROPOSED", "directions": checked, "lineage": lineage,
                 "limitations": decision["limitations"], "sample_count": context["sample_count"],
                 "total_count": context["total_count"], "sample_complete": context["sample_complete"],
                 "catalog_sha256": context["catalog_sha256"]}
+        if versioned:
+            result["knowledge_hints"] = context["optional_knowledge"]
+        return result
