@@ -1,13 +1,17 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { issueTaskAction, issueResearchAction, readSummary } from '../../shared/api/research.js'
+import FilterBar from '../../shared/ui/FilterBar.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
+import { issueTaskAction, issueResearchAction, readSummary, readTaskPage } from '../../shared/api/research.js'
 import { makeDeleteResearchAction } from './requests.js'
 
 const store = useWorkbenchStore()
 const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
-const tasks = computed(() => store.tasks?.items || [])
+const {result:taskPage,items:tasks,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readTaskPage,{interval:2500,canRefresh:()=>!busy.value})
+watch(()=>store.refreshedAt,()=>{if(!queryLoading.value)refresh()})
 const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
 const cognitionWorkflows = new Set(['data_cognition','research_cognition'])
 function isRecoverable(row) {
@@ -76,14 +80,17 @@ async function loadSummary(row) {
 </script>
 
 <template>
-  <StatePanel title="任务监督器 / 公共槽位" :error="store.errors.tasks" :loading="store.loading && !store.tasks" :empty="!store.tasks">
-    <p class="notice">已分配 {{ store.tasks?.scheduler?.reserved ?? '未知' }}/{{ store.tasks?.scheduler?.limit ?? '未知' }} 槽位 · 平台在途 {{ store.tasks?.platform?.pending ?? '未知' }} · 可分配 {{ store.tasks?.scheduler?.effective_available ?? '未知' }}。</p>
-    <div v-if="store.tasks?.queue_paused" class="notice warn-text">当前待启动队列已暂停。
+  <StatePanel title="任务监督器 / 公共槽位" :empty="false">
+    <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Task / Launch / 工作流 / 状态" sort-label="创建时间" @search="search" @order="order" @refresh="refresh" />
+    <p v-if="queryError" class="notice error" role="alert">{{ queryError }}</p>
+    <p v-else-if="queryLoading && !taskPage" class="notice" role="status">正在读取任务页…</p>
+    <p class="notice">已分配 {{ taskPage?.scheduler?.reserved ?? '未知' }}/{{ taskPage?.scheduler?.limit ?? '未知' }} 槽位 · 平台在途 {{ taskPage?.platform?.pending ?? '未知' }} · 可分配 {{ taskPage?.scheduler?.effective_available ?? '未知' }}。</p>
+    <div v-if="taskPage?.queue_paused" class="notice warn-text">当前待启动队列已暂停。
       <button :disabled="busy || !store.credentials?.configured" @click="action('resume-queue')">恢复任务队列</button>
     </div>
-    <p v-if="store.tasks?.enabled === false" class="notice">监督器未启用，以下仅为持久状态快照。</p>
-    <p v-if="!tasks.length" class="notice">当前状态根没有可读取的受管任务。</p>
-    <div v-else class="scroll"><table>
+    <p v-if="taskPage?.enabled === false" class="notice">监督器未启用，以下仅为持久状态快照。</p>
+    <p v-if="taskPage && !tasks.length" class="notice">当前查询没有匹配的受管任务。</p>
+    <div v-if="tasks.length" class="scroll"><table>
       <thead><tr><th>任务类型 / ID</th><th>状态 / 回执</th><th>槽位 / 在途</th><th>允许操作</th></tr></thead>
       <tbody><tr v-for="row in tasks" :key="row.task_id">
         <td class="mono">{{ row.workflow || '未知' }} / {{ row.task_id }}</td>
@@ -102,6 +109,7 @@ async function loadSummary(row) {
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="action('delete',row)">删除本地证据</button>
         </div></td>
         </tr><tr v-for="row in tasks" :key="row.task_id+':telemetry'"><td colspan="4"><details><summary>完整执行遥测 / 冻结证据 · {{ row.task_id }}</summary><pre class="detail">{{ JSON.stringify({expression_queue:row.expression_queue,native_simulations:row.native_simulations,pipeline_stages:row.pipeline_stages,pipeline_metrics:row.pipeline_metrics,runtime_observations:row.runtime_observations,batch_context:row.batch_context,budget:row.budget,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2) }}</pre></details></td></tr></tbody></table></div>
+    <PaginationControls :result="taskPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <details v-if="summary" open><summary>研究复盘（服务端证据）</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>

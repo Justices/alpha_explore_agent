@@ -1,4 +1,5 @@
 import { getJson, postJson } from './http.js'
+import { readPage } from './pagination.js'
 import { catalogSettings, catalogDatasets } from './catalog.js'
 export async function listModels() {
   const { body } = await getJson('/api/models')
@@ -57,6 +58,8 @@ export async function readTasks() {
   if (!Array.isArray(body?.items)) throw new Error('受管任务列表格式无效')
   return body
 }
+export const readTaskPage = options => readPage('/api/tasks', options)
+export const readCampaignPage = options => readPage('/api/campaigns', options)
 export async function readSummary(id, taskId) {
   return (await getJson('/api/research-summary?' + new URLSearchParams({ id, task_id: taskId || '' }))).body
 }

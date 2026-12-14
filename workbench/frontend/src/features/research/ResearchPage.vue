@@ -12,7 +12,7 @@ import './research.css'
 
 const props = defineProps({mode:{type:String,default:'launch'}})
 const store = useWorkbenchStore()
-const groups = computed(() => taskGroups(store.agent))
+const groups = computed(() => taskGroups(store.agent).filter(group=>group.name!=='Regular Campaign'))
 </script>
 <template>
   <template v-if="props.mode==='launch'">

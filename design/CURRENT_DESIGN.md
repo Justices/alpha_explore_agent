@@ -1694,3 +1694,6 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 ### 14.10 E 包任务与 Campaign 查询分页
 
 保留无参数 /api/tasks 兼容；带分页参数时先观察任务状态、全范围搜索/稳定排序，再仅为当前页加载详细执行遥测，账户容量和队列状态不分页。Campaign 复用 ResearchProgressQuery.campaigns 原投影，按已有 WorkspaceBinding 归属规则绑定唯一原任务，返回原模型快照（仅 lead/executor ID）及契约兼容性；不通过当前任务页推测模型。/api/campaigns 独立有界只读入口。Vue 切换与统一查询组件作为本批后续施工，后端兼容路径保留。现有 /api/status 为兼容总览及其他领域记录仍包含全量 Campaign 投影，后续 E 收口时需按视图裁剪；本次尚不宣称全量传输消除。现有任务、回执恢复、删除与 adopt 权限不变。
+
+
+任务/Campaign 两表已切换至 FilterBar、PaginationControls 和 usePagedQuery（请求取消、序列防乱序、错误重试、当前页轮询）；全局刷新移除全量 /api/tasks，任务运行页删除重复 Regular Campaign 领域列表。跨路由查询恢复、其他大列表、/api/status 的按视图裁剪仍为 E 待施工范围。写操作、任务 ID、原模型快照和授权不变。

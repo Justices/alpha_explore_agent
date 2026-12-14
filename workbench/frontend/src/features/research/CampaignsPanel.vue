@@ -1,18 +1,21 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { issueResearchAction, readSummary, listModels } from '../../shared/api/research.js'
+import { issueResearchAction, readSummary, listModels, readCampaignPage } from '../../shared/api/research.js'
 import { makeAdoptResearchAction, makeDeleteResearchAction } from './requests.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import FilterBar from '../../shared/ui/FilterBar.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
 
 const store=useWorkbenchStore()
 const busy=ref(false),error=ref(''),message=ref(''),summary=ref(null),summaryId=ref('')
 const adoptTarget=ref(null),adoptModels=ref([]),adoptLead=ref(''),adoptExecutor=ref(''),adoptSlots=ref('8'),adoptLoading=ref(false)
-const campaigns=computed(()=>Array.isArray(store.agent?.campaigns)?store.agent.campaigns:[])
+const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readCampaignPage,{interval:30000,canRefresh:()=>!busy.value&&!adoptTarget.value})
+watch(()=>store.refreshedAt,()=>{if(!queryLoading.value)refresh()})
 const active=new Set(['queued','running','recovering','execution_unknown'])
 function campaignId(row){return row.campaign_id||row.id||''}
-function taskFor(row){return (store.tasks?.items||[]).find(item=>item.task_id===row.task_id)||{}}
-function modelSnapshot(row){return row.models||taskFor(row).models||{}}
+function modelSnapshot(row){return row.models||{}}
 function canResume(row){const m=modelSnapshot(row);return row.resumable===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
 function canContinue(row){const m=modelSnapshot(row);return row.can_enable_continuation===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
 function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&row.status!=='unreadable'}
@@ -77,10 +80,13 @@ async function openSummary(row){
 }
 </script>
 <template>
-  <StatePanel title="Regular Campaign 管理 · 范围、预算与续跑" :error="store.errors.agent||''" :loading="store.loading&&!store.agent" :empty="!campaigns.length">
+  <StatePanel title="Regular Campaign 管理 · 范围、预算与续跑" :empty="false">
+    <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="Campaign ID" @search="search" @order="order" @refresh="refresh" />
+    <p v-if="queryError" class="notice error" role="alert">{{ queryError }}</p>
+    <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
     <p class="notice">此处迁移旧版 Campaign 管理：显示用户硬约束、Dataset 子任务、覆盖率、预算与失败证据。恢复与持续研究沿用原任务模型快照；缺少快照时禁止猜测。删除只作用于本地研究证据，不会撤销已发送的平台请求。</p>
-    <p v-if="!campaigns.length" class="notice">当前 Agent 状态没有 Regular Campaign 记录。</p>
-    <div v-else class="scroll"><table>
+    <p v-if="campaignPage && !campaigns.length" class="notice">当前查询没有匹配的 Regular Campaign 记录。</p>
+    <div v-if="campaigns.length" class="scroll"><table>
       <thead><tr><th>Campaign</th><th>状态</th><th>批次完成 / 尝试</th><th>覆盖率</th><th>预算</th><th>操作</th></tr></thead>
       <tbody><tr v-for="row in campaigns" :key="campaignId(row)">
         <td class="mono">{{ campaignId(row) }}</td><td>{{ row.status||'未知' }} <span v-if="row.contract_compatible===false" class="tag warn">旧契约不可续跑</span></td>
@@ -96,6 +102,7 @@ async function openSummary(row){
         </div></td>
       </tr><tr v-for="row in campaigns" :key="campaignId(row)+':detail'"><td colspan="6"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
     </table></div>
+    <PaginationControls :result="campaignPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <section v-if="adoptTarget" class="panel" aria-label="历史 Campaign 接续设置">
       <h3>接续历史 Campaign · {{ campaignId(adoptTarget) }}</h3>
       <p class="notice">该记录没有原 Task ID。必须明确选择当前注册的 Lead / Executor 与槽位；后端仍会核验历史证据和恢复所有权。</p>
