@@ -38,15 +38,18 @@ class NativeFeedbackReview:
         return native_store(path).list(after=after, limit=limit)
 
     def retry(self, *, task_id, batch_ref, phase):
-        if phase != "readback":
-            raise ValueError("native feedback currently uses verified readback only")
+        if phase not in {"readback", "qualified"}:
+            raise ValueError("invalid native feedback phase")
         runs, path, identity, _ = self._source(task_id, batch_ref)
-        return attempt_native_feedback(runs, path, expected_account=identity["memory_account_namespace"])
+        return attempt_native_feedback(runs, path, expected_account=identity["memory_account_namespace"], phase=phase)
 
     def _verified_proposal(self, task_id, batch_ref, sha256):
         digest_value(sha256)
-        _, path, identity, value = self._source(task_id, batch_ref)
-        if fingerprint_json(value) != sha256 or native_store(path).load(sha256) != value:
+        runs, path, identity, value = self._source(task_id, batch_ref)
+        staged = native_store(path).load(sha256)
+        if staged.get("source", {}).get("phase") == "qualified":
+            value = native_feedback_proposal(runs, path, expected_account=identity["memory_account_namespace"], phase="qualified")
+        if fingerprint_json(value) != sha256 or staged != value:
             raise ValueError("native feedback cannot be reproduced")
         return path, identity, value
 

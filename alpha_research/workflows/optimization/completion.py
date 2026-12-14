@@ -112,6 +112,7 @@ class OptimizationCompletion:
             branch.record_evaluation(qualification, qualification.policy_sha256)
         )
         self.runs.write_evidence(report_path, self._report(branch, audit))
+        stage_native_feedback(self.runs, intent_path, phase="qualified")
         emit_execution_event(
             execution_context,
             "optimization.qualification_completed",

@@ -15,6 +15,7 @@ from alpha_research.state.sealed import write_sealed_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.knowledge.research_feedback import FeedbackProposalStore
 from alpha_research.observability import get_logger
+from alpha_research.workflows.native_qualification_feedback import qualification_projection
 
 logger = get_logger(__name__)
 _METRICS = ("sharpe", "fitness", "returns", "turnover", "drawdown", "margin")
@@ -29,7 +30,9 @@ def _code(value):
     return value.get("code") if isinstance(value, dict) else value
 
 
-def native_feedback_proposal(runs, intent_path, *, expected_account=None):
+def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase="readback"):
+    if phase not in {"readback", "qualified"}:
+        raise ValueError("invalid native feedback phase")
     root = runs.root
     identity = task_identity(root)
     if identity is None or marker_path(root).exists():
@@ -106,7 +109,7 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None):
                and type(raw[key]) in (int, float) and math.isfinite(raw[key])}
     if not metrics:
         raise ValueError("native readback has no finite IS observations")
-    return {"kind": "native_research_feedback", "workflow": workflow, "task_id": task_id,
+    value = {"kind": "native_research_feedback", "workflow": workflow, "task_id": task_id,
             "account_namespace": platform["account_namespace"], "scope": scope,
             "dataset_id": request.get("dataset_id") if not native else None,
             "research_id": aggregate.research_id, "run_id": run_id,
@@ -119,27 +122,39 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None):
                        "prereg_ref": execution.prereg_ref, "prereg_sha256": file_sha256(Path(execution.prereg_ref)),
                        "platform": platform["source_refs"], "effective_settings": settings},
             "limitations": ["Historical expression/selection-combo IS observation; not causal, OS or qualification evidence."]}
+    if phase == "qualified":
+        qualification, refs = qualification_projection(runs, aggregate, workflow=workflow, alpha_id=row["alpha_id"],
+            intent_ref=intent_path, readback_ref=receipt.receipt_ref)
+        value["qualification_snapshot"] = qualification
+        value["source"].update(refs)
+        value["source"]["phase"] = phase
+        value["hypothesis"] = {name: proposal[name] for name in ("hypothesis", "rationale", "failure_criterion")
+                               if isinstance(proposal.get(name), str)}
+        value["limitations"].append("Qualification is a recorded historical verdict, not causal attribution or fresh eligibility.")
+    return value
 
 
-def attempt_native_feedback(runs, intent_path, *, expected_account=None):
+def attempt_native_feedback(runs, intent_path, *, expected_account=None, phase="readback"):
+    if phase not in {"readback", "qualified"}:
+        raise ValueError("invalid native feedback phase")
     store = native_store(intent_path)
-    path = store.safe_path("retry-readback.json")
-    with SingleWriterLock(store.root / ".retry-readback.lock"):
+    path = store.safe_path("retry-" + phase + ".json")
+    with SingleWriterLock(store.root / (".retry-" + phase + ".lock")):
         try:
-            value = native_feedback_proposal(runs, intent_path, expected_account=expected_account)
+            value = native_feedback_proposal(runs, intent_path, expected_account=expected_account, phase=phase)
             result = {"status": "PENDING_REVIEW", "proposals": [store.retain(value)]}
         except Exception as exc:
             result = {"status": "RETRY_REQUIRED", "reason": type(exc).__name__, "proposals": []}
-        write_sealed_json(path, {"schema_version": 1, "phase": "readback", **result})
+        write_sealed_json(path, {"schema_version": 1, "phase": phase, **result})
         return result
 
 
-def stage_native_feedback(runs, intent_path):
+def stage_native_feedback(runs, intent_path, *, phase="readback"):
     """Optional local outbox; failures never alter native completion."""
     try:
         if task_identity(runs.root) is None or marker_path(runs.root).exists():
             return
-        result = attempt_native_feedback(runs, intent_path)
+        result = attempt_native_feedback(runs, intent_path, phase=phase)
         if result["status"] == "RETRY_REQUIRED":
             logger.warning("原生认知反馈待重试 error_type=%s", result["reason"])
     except Exception as exc:

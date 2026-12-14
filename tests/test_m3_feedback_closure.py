@@ -126,6 +126,35 @@ class FeedbackClosureTests(TestCase):
         self.assertEqual(result["items"], [{"kind": "dataset_taxonomy", "groups": [{"member_ids": ["a"]}]}])
         self.assertEqual(hints["items"][0]["groups"][0]["member_ids"], ["a", "b"])
 
+    def test_native_qualification_projection_rejects_mismatched_revision(self):
+        from alpha_research.workflows.native_qualification_feedback import qualification_projection
+        candidate_path, preferred_path = self.root / "candidate.json", self.root / "preferred.json"
+        identity = {"workflow": "super", "alpha_id": "A", "candidate_id": "C", "candidate_ref": "run",
+                    "policy_sha256": "b" * 64, "evidence_sha256": "c" * 64, "source_ref": "audit",
+                    "failures": [], "pending": [], "updated_at": "2026-01-01T00:00:00+00:00"}
+        refs = {"simulation_intent": "intent", "readback": "receipt"}
+        candidate = {**identity, "status": "CANDIDATE", "preferred_status": "NOT_PREFERRED",
+                     "gate_evidence": {"status": "CANDIDATE", "failures": [], "pending": [],
+                                       "ra_fail_count": 0, "correlation_allowed": True}, "evidence_refs": refs}
+        preferred = {**identity, "status": "NOT_PREFERRED",
+                     "evidence_refs": {**refs, "candidate_record": str(candidate_path)}}
+        atomic_write_json(candidate_path, candidate)
+        atomic_write_json(preferred_path, preferred)
+        from alpha_research.state.store import read_json
+        runs = SimpleNamespace(evidence_path=Path, read_evidence=lambda path: read_json(path))
+        execution = SimpleNamespace(status="candidate_evaluated", candidate_id="C", candidate_status="CANDIDATE",
+            preferred_status="NOT_PREFERRED", policy_sha256="b" * 64, candidate_record_ref=str(candidate_path),
+            preferred_record_ref=str(preferred_path))
+        aggregate = SimpleNamespace(execution=execution, run_id="run")
+        kwargs = dict(workflow="super", alpha_id="A", intent_ref="intent", readback_ref="receipt")
+        result, evidence = qualification_projection(runs, aggregate, **kwargs)
+        self.assertFalse(result["qualification_authority"])
+        self.assertEqual(result["ra_fail_count"], 0)
+        self.assertEqual(evidence["candidate_record_sha256"], file_sha256(candidate_path))
+        atomic_write_json(preferred_path, {**preferred, "evidence_sha256": "d" * 64})
+        with self.assertRaises(ValueError):
+            qualification_projection(runs, aggregate, **kwargs)
+
     def test_platform_ledger_and_consumption_reject_modified_evidence(self):
         owner = SimpleNamespace(root=self.root, layout="isolated", owns=lambda path: path.is_relative_to(self.root))
         tasks = SimpleNamespace(load=lambda task: {}, binding=lambda task: owner)

@@ -68,6 +68,7 @@ class SuperCompletion:
             fallback_details=row["details"],
         )
         run = self.runs.save_super(run.record_evaluation(qualification))
+        stage_native_feedback(self.runs, intent_path, phase="qualified")
         emit_execution_event(
             execution_context,
             "super.qualification_completed",

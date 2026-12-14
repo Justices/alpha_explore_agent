@@ -31,6 +31,8 @@ class NativeResearchKnowledge:
                               "scope": scope, "workflow": value["workflow"],
                               "source_alpha_id": value["source_alpha_id"],
                               "definition": value["definition"], "metrics": value["metrics"],
+                              **({"qualification_snapshot": value["qualification_snapshot"], "hypothesis": value.get("hypothesis", {})}
+                                 if "qualification_snapshot" in value else {}),
                               "sample": "IS", "qualification_authority": False,
                               "causal_effect_proven": False, "limitations": value["limitations"]})
             partial = bool(rejected or result["next_cursor"] or result["unavailable_records"])

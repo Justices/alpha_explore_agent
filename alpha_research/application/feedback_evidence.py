@@ -21,7 +21,7 @@ class ReviewedFeedbackEvidence:
             refs = list((source.get("platform") or body["platform_source"]).values())
             if not refs:
                 return False
-            for name in ("receipt", "prereg", "gate"):
+            for name in ("receipt", "prereg", "gate", "candidate_record", "preferred_record"):
                 if name + "_ref" in source:
                     refs.append({"ref": source[name + "_ref"], "sha256": source[name + "_sha256"]})
             for ref in refs:

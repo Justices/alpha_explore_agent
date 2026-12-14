@@ -41,6 +41,8 @@ class FeedbackHints:
                     observation = value["observation"]
                     item.update(expression=value["expression"], sample="IS",
                                 metrics=observation["metrics"], qualification=observation["qualification"],
+                                **{key: observation[key] for key in ("qualification_status_at_record", "qualification_failures",
+                                                                      "qualification_pending", "ra_fail_count") if key in observation},
                                 limitations=["Historical expression-level result; no causal or qualification authority."])
                 items.append(item)
             partial = bool(rejected or result["next_cursor"] or result["unavailable_records"]
