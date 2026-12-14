@@ -33,7 +33,7 @@ let filterTimer=null
 watch(filters,()=>{
   clearTimeout(filterTimer)
   // Clear stale rows immediately when the query changes; debounce server reads.
-  agentPage.value=null;manualPage.value=null
+  agentQuery.invalidate();manualQuery.invalidate()
   filterTimer=setTimeout(()=>{goAgent(1);goManual(1)},200)
 })
 watch(()=>store.refreshedAt,()=>{if(!agentLoading.value&&!manualLoading.value)refresh()})

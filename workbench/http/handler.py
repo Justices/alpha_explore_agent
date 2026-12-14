@@ -661,6 +661,27 @@ def handler_for(
                     logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "模型注册中心不可用"})
                 return
+            if url.path == "/api/record-page":
+                try:
+                    from workbench.application.record_queries import record_page
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    if set(query) - {"kind", "page", "page_size", "q", "direction"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("手工记录查询参数无效")
+                    params = {key: values[0] for key, values in query.items()}
+                    if "kind" not in params:
+                        raise ValueError("缺少手工记录类型")
+                    for key in ("page", "page_size"):
+                        if key in params:
+                            params[key] = int(params[key])
+                    report = record_page(root, **params)
+                except ValueError as exc:
+                    self.respond_json(400, {"error": str(exc)})
+                except (OSError, KeyError, TypeError, RuntimeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    self.respond_json(503, {"error": "手工记录暂不可读取"})
+                else:
+                    self.respond_json(200, report)
+                return
             if self.path == "/api/workbench-records":
                 try:
                     payload = load_workbench_records(root)

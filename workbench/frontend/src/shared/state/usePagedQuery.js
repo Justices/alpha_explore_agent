@@ -21,6 +21,7 @@ export function usePagedQuery(reader,{interval=0,canRefresh=()=>true,key='',init
     }catch(e){if(id===generation&&e.name!=='AbortError'){result.value=null;error.value=e.message}}
     finally{if(id===generation)loading.value=false}
   }
+  function invalidate(){generation++;controller?.abort();result.value=null;loading.value=false;error.value=''}
   const go=n=>load(n,{clear:true})
   function search(){applied.value=query.value.trim();return go(1)}
   function resize(size){pageSize.value=size;return go(1)}
@@ -31,5 +32,5 @@ export function usePagedQuery(reader,{interval=0,canRefresh=()=>true,key='',init
     if(interval>0)timer=setInterval(()=>{if(!loading.value&&canRefresh())refresh()},interval)
   })
   onUnmounted(()=>{rememberQuery(key,{query:query.value,applied:applied.value,pageSize:pageSize.value,direction:direction.value,page:page.value});disposed=true;generation++;controller?.abort();clearInterval(timer)})
-  return {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh}
+  return {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh,invalidate}
 }

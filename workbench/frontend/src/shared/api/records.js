@@ -1,4 +1,5 @@
-import { postJson } from './http.js'
+import { getJson, postJson } from './http.js'
+import {validatePage} from './pagination.js'
 
 // Optimistic project state CAS. A stale tab must never blindly overwrite records.
 export async function saveRecords(payload, revision) {
@@ -6,4 +7,12 @@ export async function saveRecords(payload, revision) {
   const {body, etag}=await postJson('/api/workbench-records',payload,{headers:{'If-Match':revision}})
   if (!/^"[0-9a-f]{64}"$/.test(etag || '')) throw new Error('保存回执缺少 ETag，状态待核对，禁止直接重试')
   return {body,etag}
+}
+
+export async function readRecordPage(kind,{page=1,pageSize=20,q='',direction='asc',signal}={}){
+  const {body}=await getJson('/api/record-page?'+new URLSearchParams({kind,page:String(page),page_size:String(pageSize),q,direction}),{signal})
+  validatePage(body,pageSize)
+  if(body.kind!==kind||!/^"[0-9a-f]{64}"$/.test(body.revision||'')||!Number.isInteger(body.case_count)||!Number.isInteger(body.alpha_count))
+    throw new Error('手工记录分页契约不匹配')
+  return body
 }
