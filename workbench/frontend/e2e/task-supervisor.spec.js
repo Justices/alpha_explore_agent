@@ -72,7 +72,7 @@ test('regular recovery uses the original task and campaign evidence without resu
       target: 'campaign-regular-001'
     }
   })
-  await expect(page.locator('p.notice[role="status"]')).toContainText('RECOVERY_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'RECOVERY_ACCEPTED' })).toContainText('RECOVERY_ACCEPTED')
 })
 
 test('regular campaign resume preserves the original model snapshot', async ({ page }) => {
@@ -92,7 +92,7 @@ test('regular campaign resume preserves the original model snapshot', async ({ p
       executor: 'codex-cli'
     }
   })
-  await expect(page.locator('p.notice[role="status"]')).toContainText('RESUME_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'RESUME_ACCEPTED' })).toContainText('RESUME_ACCEPTED')
 })
 
 test('local campaign evidence deletion requires the exact campaign id', async ({ page }) => {
@@ -113,5 +113,5 @@ test('local campaign evidence deletion requires the exact campaign id', async ({
       task_id: 'task-regular-001'
     }
   })
-  await expect(page.locator('p.notice[role="status"]')).toContainText('DELETE_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'DELETE_ACCEPTED' })).toContainText('DELETE_ACCEPTED')
 })
