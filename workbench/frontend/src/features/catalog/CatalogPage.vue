@@ -192,6 +192,12 @@ function setGraphAxis(value){
   loadGraph(0,null,0)
 }
 function graphLabel(id){return graphNodeLabels.value[id]||id}
+function fieldProfileDetail(row){
+  return JSON.stringify({profile_status:row.profile_status,profile_scope:row.profile_scope,profile_observed_at:row.profile_observed_at,semantic_status:row.semantic_status,semantic_claims:row.semantic_claims,semantic_observations_status:row.semantic_observations_status,semantic_sha256:row.semantic_sha256,diagnostics:row.diagnostics},null,2)
+}
+function classificationDetail(row){
+  return JSON.stringify({taxonomy_status:row.taxonomy_status,taxonomy_sha256:row.taxonomy_sha256,research_classification:row.research_classification,semantic_status:row.semantic_status,semantic_profile:row.semantic_profile},null,2)
+}
 async function drillGraph(edge){
   if(edge.type!=='PLATFORM_CONTAINS'||!graph.value)return
   const node=graph.value.nodes.find(item=>item.id===edge.target)
@@ -306,7 +312,9 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
           <td class="wrap"><span class="mono">{{ item.dataset_id }} / {{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
           <td>{{ item.type || '未知' }}</td><td>{{ item.coverage ?? '未知' }} / {{ item.date_coverage ?? '未知' }}</td>
           <td>{{ item.alpha_count ?? '未知' }}</td><td class="mono">{{ item.definition_sha256?.slice(0,12) || '未提供' }}</td>
-          <td>{{ item.semantic_status || item.profile_status || '未核验' }}</td>
+          <td>{{ item.semantic_status || item.profile_status || '未核验' }}
+            <details><summary>字段画像 / 六维诊断</summary><pre class="detail">{{ fieldProfileDetail(item) }}</pre></details>
+          </td>
         </tr></tbody></table></div>
       <p v-if="!fields.items.length" class="notice">该分区无匹配字段；后续分区可能仍有结果。</p>
       <div class="catalog-actions">
@@ -358,6 +366,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
       <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
         <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
         <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
+        <details><summary>研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(row) }}</pre></details>
         <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||Boolean(cognitionTarget)||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
       </article></div>
       <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
@@ -370,6 +379,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
         </div>
       </div>
       <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
+      <details><summary>Dataset 研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(structure) }}</pre></details>
       <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="Boolean(cognitionTarget)||structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
     </template>
     <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
