@@ -13,9 +13,9 @@ const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=ref(null),dataset=ref('')
 const selection=ref({}),budgets=reactive({}),budgetTotal=ref('24')
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
-const loading=ref(false),loadingFields=ref(false),busy=ref(false)
+const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
 const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blocked=ref(false)
-let scopeGeneration=0,fieldGeneration=0,scopeAbort=null,fieldAbort=null
+let settingsGeneration=0,directoryGeneration=0,fieldGeneration=0,settingsAbort=null,directoryAbort=null,fieldAbort=null
 const operation={fingerprint:'',id:''}
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes)&&String(scope.value.delay)==='1')
 const datasets=computed(()=>directory.value?.complete?directory.value.datasets:[])
@@ -33,33 +33,33 @@ function clearFields(){
 }
 async function loadScope(){
   if(!store.credentials?.configured)return
-  const gen=++scopeGeneration;scopeAbort?.abort();scopeAbort=new AbortController()
-  loading.value=true;error.value=''
+  const gen=++settingsGeneration;settingsAbort?.abort();settingsAbort=new AbortController()
+  settingsLoading.value=true;error.value=''
   try{
-    const response=await catalogSettings({signal:scopeAbort.signal})
-    if(gen===scopeGeneration)settings.value=response
-  }catch(e){if(gen===scopeGeneration&&e.name!=='AbortError')error.value=e.message}
-  finally{if(gen===scopeGeneration)loading.value=false}
+    const response=await catalogSettings({signal:settingsAbort.signal})
+    if(gen===settingsGeneration)settings.value=response
+  }catch(e){if(gen===settingsGeneration&&e.name!=='AbortError')error.value=e.message}
+  finally{if(gen===settingsGeneration)settingsLoading.value=false}
 }
 async function loadDirectory(){
-  const gen=++scopeGeneration;scopeAbort?.abort();scopeAbort=new AbortController()
+  const gen=++directoryGeneration;directoryAbort?.abort();directoryAbort=new AbortController()
   directory.value=null;dataset.value='';selection.value={}
   for(const key of Object.keys(budgets))delete budgets[key]
   clearFields()
   if(!validScope.value||!store.credentials?.configured)return
-  loading.value=true;error.value=''
+  directoryLoading.value=true;error.value=''
   try{
-    const response=await catalogDatasets(scope.value,{signal:scopeAbort.signal})
-    if(gen===scopeGeneration)directory.value=response
-  }catch(e){if(gen===scopeGeneration&&e.name!=='AbortError')error.value=e.message}
-  finally{if(gen===scopeGeneration)loading.value=false}
+    const response=await catalogDatasets(scope.value,{signal:directoryAbort.signal})
+    if(gen===directoryGeneration)directory.value=response
+  }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError')error.value=e.message}
+  finally{if(gen===directoryGeneration)directoryLoading.value=false}
 }
 watch(scope,loadDirectory)
 watch(dataset,()=>{q.value='';clearFields()})
 watch(q,clearFields)
 watch(()=>store.credentials?.configured,v=>{
   if(v)loadScope()
-  else {scopeGeneration++;fieldGeneration++;scopeAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;selection.value={};clearFields()}
+  else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;selection.value={};clearFields();settingsLoading.value=false;directoryLoading.value=false}
 })
 async function queryFields({cursor=null,number=0}={}){
   if(!validScope.value||!dataset.value||directory.value?.complete!==true)return
@@ -119,15 +119,15 @@ async function inspectBeforeRetry(){
   error.value='已刷新任务状态；重试相同字段与预算时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
 }
 onMounted(()=>{if(store.credentials?.configured)loadScope()})
-onUnmounted(()=>{scopeGeneration++;fieldGeneration++;scopeAbort?.abort();fieldAbort?.abort()})
+onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
 </script>
 <template>
   <StatePanel title="明确 Field ID 的跨 Dataset 预研" :error="''" :empty="false">
     <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每 Dataset 独立单槽任务。可跨 Dataset 选择 1–100 个 Field、最多 16 个 Dataset、总计不超过 1200 条诊断表达式。所有真实 Simulation 必须在最后一步明确授权。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="notice">正在核验当前范围目录…</p>
-    <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="loading || !store.credentials?.configured" />
+    <p v-if="settingsLoading || directoryLoading" class="notice">正在核验当前范围目录…</p>
+    <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="settingsLoading || directoryLoading || !store.credentials?.configured" />
     <p v-if="scope.delay==='0'" class="notice warn-text">Delay 0 可用于浏览，但字段实测仍只能使用 Delay 1。</p>
     <p v-if="directory?.complete===false" class="notice warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
     <div class="prestudy-actions">
