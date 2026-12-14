@@ -34,8 +34,10 @@ const initialRecords={
   cases:[{id:'case-existing',name:'Existing Regular',workflow:'regular',phase:'scope',
     region:'USA',dataset:'analyst10',category:'analyst',delay:1,universe:'TOP3000',ppa:true}],
   alphas:[{id:'manual-existing',caseId:'case-existing',name:'Manual Alpha',
-    alphaId:'MANUAL-1',metrics:{sharpe:1.2,fitness:1,turnover:.3,drawdown:.2},
-    auditStatus:'pending',preferredStatus:'pending',fields:'close,volume',
+    alphaId:'MANUAL-1',metrics:{sharpe:1.2,fitness:1,turnover:.3,drawdown:.2,local:.2,prod:.1,self:.2,pairwise:.1},
+    raCount:0,raFinal:'pass',raRef:'ra-ref',localRef:'local-ref',localComplete:'pass',
+    corrRef:'corr-ref',pairwise:'pass',pairRef:'pair-ref',auditStatus:'candidate',auditRef:'audit-ref',
+    preferredStatus:'preferred',preferredRef:'preferred-ref',fields:'close,volume',
     operators:'rank,zscore',idea:'manual hypothesis'}]
 }
 async function mockWorkbenchApi(page){
@@ -211,4 +213,23 @@ test('JSON export and merge import preserve v1 records and reject ID conflicts w
   })
   await expect(page.locator('.notice[role="alert"]')).toContainText('研究任务存在同 ID 的不同版本')
   expect(writes).toHaveLength(1)
+})
+
+
+test('editing a performance metric preserves terminal RA and invalidates downstream audit evidence',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/vue/#/records')
+  await page.getByRole('button',{name:'编辑与审核证据'}).click()
+  await page.getByLabel('sharpe',{exact:true}).fill('1.9')
+  await page.getByRole('button',{name:'保存并按依赖链失效证据'}).click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  const alpha=writes[0].payload.alphas.find(row=>row.id==='manual-existing')
+  expect(alpha.raCount).toBe(0)
+  expect(alpha.raFinal).toBe('pass')
+  expect(alpha.raRef).toBe('ra-ref')
+  expect(alpha.metrics.sharpe).toBe(1.9)
+  for(const key of ['local','prod','self','pairwise'])expect(alpha.metrics[key]).toBeUndefined()
+  for(const key of ['localRef','corrRef','pairRef','auditRef','preferredRef','auditStatus','preferredStatus'])
+    expect(alpha[key]).toBeNull()
 })
