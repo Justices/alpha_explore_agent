@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report
 from alpha_research.application.queries.evaluations import evaluation_history
+from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
 from alpha_research.application.queries.research.progress import ResearchProgressQuery
 from alpha_research.state.capacity import effective_capacity
@@ -238,6 +239,9 @@ class QueryService:
             # Optional local knowledge cannot suppress verified platform rows.
             return {**result, "knowledge_status": "UNAVAILABLE"}
 
+    def alpha_results(self, **params):
+        return agent_page(self.root, self.tasks, **params)
+
     def evaluation_history(self, **params):
         return evaluation_history(self.root, self.tasks, **params)
 
@@ -287,15 +291,7 @@ class QueryService:
             report["global_alpha_pool"].setdefault("entries", []).extend(
                 {**item, "task_id": task["task_id"]} for item in pool.get("entries", [])
             )
-        pool = report["global_alpha_pool"]
-        grouped = {}
-        for item in pool.get("entries", []):
-            grouped.setdefault(item["alpha_id"], []).append(item)
-        pool["entries"] = [
-            max(rows, key=lambda row: (row["latest_updated_at"], row["candidate_id"]))
-            for rows in grouped.values()
-        ]
-        self._pool_counts(pool)
+        pool = report["global_alpha_pool"] = merge_pool_entries(report["global_alpha_pool"])
         report["candidates"] = [
             row for row in pool["entries"] if row["candidate_status"] == "CANDIDATE"
         ]

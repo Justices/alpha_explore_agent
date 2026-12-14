@@ -1707,3 +1707,8 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 ### 14.12 E/F 目录分页与槽位只读查询
 
 Dataset 浏览入口支持服务端页码、搜索、ID 排序；使用原账号/范围/Category 快照，目录 complete 与页完整性分离，部分目录的计数明确 count_is_partial。保留无分页旧接口供工作流范围发现；新响应只附完整的轻量 ID/name 成员选项供选择器核验，详细行仅当前页。Vue 目录页使用共享筛选与分页控件，切换范围重置查询；字段目录仍用原分区游标。/api/slots 改走 QueryService.slot_status，只读原容量和 queued 任务数量，不生成全任务遥测，不更改调度/认证/预算。平台目录实际网络请求仍由共享缓存 owner 决定。
+
+
+### 14.13 E 成果查询契约
+
+新增 /api/alpha-results，Agent 与手工来源独立。Agent 按原 CandidatePool 及跨 workspace 最新 assessment 合并规则获取唯一 Alpha，先按 Alpha/Candidate/Policy/Evidence 四元组在完整评估历史中查找唯一非 mock 证据，再应用浏览筛选及分页；重复/不匹配证据不提供指标，资格状态不由浏览重新计算。旧 workspace_report 共享 merge_pool_entries，不改变资格门禁。手工来源从原 v1 envelope 只读投影；跨页对比可按最多四个明确 ID 读取，不依赖当前页。支持全范围筛选选项、数值边界，缺失指标不匹配数值条件。全量文件扫描仍在服务端，未新增缓存或第二资格 owner。前端接线待本批后续提交。

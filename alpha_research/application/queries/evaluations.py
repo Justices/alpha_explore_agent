@@ -46,14 +46,10 @@ def _sort_value(row, kind, sort):
     return value if _number(value) else None
 
 
-def evaluation_history(root, tasks, *, kind, page=1, page_size=20,
-                       sort="updated_at", direction="desc"):
-    if kind not in SORT_FIELDS or sort not in SORT_FIELDS[kind]:
-        raise ValueError("审核列表或排序字段无效")
-    if direction not in {"asc", "desc"}:
-        raise ValueError("排序方向无效")
-    validate_page(page, page_size)
-
+def evaluation_rows(root, tasks, kind):
+    """Unbounded evidence input, not an HTTP response; shared roots counted once."""
+    if kind not in SORT_FIELDS:
+        raise ValueError("审核列表类型无效")
     current_policy = policy_hash(DEFAULT_CONFIG)
     rows = record_summaries(root, current_policy, f"{kind}_evaluations", limit=None)
     bindings = [tasks.binding(task["task_id"]) for task in tasks.list()] if tasks is not None else []
@@ -69,6 +65,18 @@ def evaluation_history(root, tasks, *, kind, page=1, page_size=20,
             {**row, "task_id": binding.task_id}
             for row in record_summaries(binding.root, current_policy, f"{kind}_evaluations", limit=None)
         )
+    return rows
+
+
+def evaluation_history(root, tasks, *, kind, page=1, page_size=20,
+                       sort="updated_at", direction="desc"):
+    if kind not in SORT_FIELDS or sort not in SORT_FIELDS[kind]:
+        raise ValueError("审核列表或排序字段无效")
+    if direction not in {"asc", "desc"}:
+        raise ValueError("排序方向无效")
+    validate_page(page, page_size)
+
+    rows = evaluation_rows(root, tasks, kind)
 
     # Stable identities break ties; missing or invalid values stay last in
     # either direction. Sort before slicing, including history older than 200.

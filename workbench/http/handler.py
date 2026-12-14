@@ -18,7 +18,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/campaigns", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -345,6 +345,37 @@ def handler_for(
                 except (OSError, RuntimeError, KeyError, TypeError) as exc:
                     logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "本地画像暂不可读取"})
+                return
+            if url.path == "/api/alpha-results":
+                try:
+                    from alpha_research.application.queries.alpha_results import FILTERS, alpha_page, manual_items
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    if set(query) - (FILTERS | {"source", "page", "page_size", "direction", "ids"}) or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("Alpha 查询参数无效")
+                    params = {key: value[0] for key, value in query.items()}
+                    source = params.pop("source", "agent")
+                    filters = {key: params.pop(key) for key in FILTERS if key in params}
+                    for key in ("page", "page_size"):
+                        if key in params:
+                            params[key] = int(params[key])
+                    if "ids" in params:
+                        params["ids"] = params["ids"].split(",")
+                    if source == "agent":
+                        with workspace.read_queries() as queries:
+                            result = queries.alpha_results(filters=filters, **params)
+                    elif source == "manual":
+                        records = load_workbench_records(root)
+                        result = alpha_page(manual_items(records), filters=filters, **params)
+                        result["revision"] = workbench_revision(records)
+                    else:
+                        raise ValueError("Alpha 来源无效")
+                except ValueError as exc:
+                    self.respond_json(400, {"error": str(exc)})
+                except (OSError, TypeError, KeyError, RuntimeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    self.respond_json(503, {"error": "Alpha 成果暂不可读取"})
+                else:
+                    self.respond_json(200, result)
                 return
             if url.path == "/api/evaluations":
                 try:
