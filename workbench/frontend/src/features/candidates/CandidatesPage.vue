@@ -37,7 +37,8 @@ function detail(row){
     candidate_id:row.candidateId,policy_sha256:row.policy,evidence_sha256:row.evidence,
     expression:row.expression,fields:row.fields,operators:row.operators,idea:row.idea,
     data_reason:row.dataReason,operator_reason:row.operatorReason,economics:row.economics,
-    settings:row.settings,units:row.units,failures:row.failures,pending:row.pending,\n    audit_stages:row.auditStages,preferred_evidence_available:row.preferredEvidenceAvailable,preferred_evidence:row.preferredEvidence,
+    settings:row.settings,units:row.units,failures:row.failures,pending:row.pending,
+    audit_stages:row.auditStages,preferred_evidence_available:row.preferredEvidenceAvailable,preferred_evidence:row.preferredEvidence,
     source_ref:row.sourceRef,candidate_ref:row.reference,receipt_ref:row.receipt
   },null,2)
 }
