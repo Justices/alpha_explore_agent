@@ -92,7 +92,7 @@ async function openSummary(row){
           <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
           <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
-          <button v-if="!active.has(row.status)&&row.status!=='unreadable' type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
+          <button v-if="!active.has(row.status)&&row.status!=='unreadable'" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></td>
       </tr><tr v-for="row in campaigns" :key="campaignId(row)+':detail'"><td colspan="6"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
     </table></div>
