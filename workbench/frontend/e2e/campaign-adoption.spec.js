@@ -36,7 +36,7 @@ test('historical Regular Campaign without Task ID can be adopted with explicit r
   await row.getByRole('button',{name:'接续历史研究'}).click()
   await page.getByLabel('接续 Lead').selectOption('lead-model')
   await page.getByLabel('接续 Executor').selectOption('executor-agent')
-  await page.getByLabel('回测槽位（1–8）').fill('4')
+  await page.getByRole('region',{name:'历史 Campaign 接续设置'}).getByLabel('回测槽位（1–8）').fill('4')
   await page.getByRole('button',{name:'确认接续历史研究'}).click()
   await expect.poll(()=>writes.length).toBe(1)
   expect(writes[0]).toEqual({path:'/api/research',payload:{
