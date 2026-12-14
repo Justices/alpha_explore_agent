@@ -21,7 +21,7 @@ onMounted(() => store.refresh())
 <template>
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>Vue 模块化试行</small></div></div>
+      <div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div>
       <div class="navlabel">研究空间</div>
       <nav aria-label="工作台导航">
         <RouterLink to="/overview">▦　研究总览</RouterLink>
@@ -45,18 +45,17 @@ onMounted(() => store.refresh())
           <span v-else-if="store.errors.credentials" class="tag warn">凭证状态未知</span>
           <span v-else class="tag warn">BRAIN 凭证未配置</span>
           <button type="button" :disabled="store.loading" @click="store.refresh()">{{ store.loading ? '刷新中…' : '刷新状态' }}</button>
-          <a href="/" class="button primary">旧版完整工作台 ↗</a>
         </div>
       </header>
       <main>
         <section class="hero">
-          <div class="eyebrow">WORLDQUANT BRAIN / VUE 3 PILOT</div>
+          <div class="eyebrow">WORLDQUANT BRAIN / ALPHA RESEARCH</div>
           <h1>{{ pages[route.name]?.[1] || 'Alpha 研究工作台' }}</h1>
           <p>{{ pages[route.name]?.[2] || '' }}</p>
         </section>
         <p class="status" role="status">上次读取：{{ store.refreshedAt || '尚未读取' }}。所有真实平台操作需用户在页面中明确授权，执行结果以服务端回执为准。</p>
         <RouterView />
-        <footer>Vue 渐进迁移中 · 与旧版 Workbench 共用后端和研究状态根。</footer>
+        <footer>ALPHA LAB · 本地工作台与 Agent 共用研究状态根。</footer>
       </main>
     </div>
   </div>
