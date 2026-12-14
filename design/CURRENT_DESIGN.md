@@ -1547,3 +1547,11 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 勾选授权后通过受控 Mock API 发出唯一 `/api/intelligence/tasks` 请求；核验 workflow、完整范围、Dataset、maximum、Lead/Executor、`allow_model_call=true`、研究方法/信号模式选项及 32 位 operation_id。该用例没有连接模型提供方或 BRAIN。
 - GitHub Actions `Workbench frontend offline verification` Run `49245750171` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、10/10 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48、build、10/10；macOS 同样全部通过。
 - 此测试证明 UI 显式模型调用授权与请求构造，不证明真实模型执行、知识发布或经济假设有效。无 Simulation/Alpha 提交或平台写操作。
+
+
+### 12.21 受管任务停止操作浏览器验收（2026-12-14）
+
+- 新增 Research Task Supervisor Chromium 交互用例：展示一个运行中的原始 Regular task，用户取消停止确认时不发出写请求；用户明确确认后，只向现有 `/api/tasks` 发送 `{action:'stop', task_id:<原 task_id>}`，不使用 Campaign ID 替代 Task ID。
+- Mock 服务回读 `stop_requested=true` 后，页面显示停止请求已受理并禁用重复停止按钮；测试不把停止请求受理等同任务已终止。
+- GitHub Actions `Workbench frontend offline verification` Run `49246239344` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、11/11 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48、build、11/11；macOS 同样全部通过。
+- 只验证受控 UI 请求与后端状态投影；没有连接真实任务监督器、停止实际 Agent、取消平台 Simulation 或执行真实 BRAIN/模型操作。

@@ -867,3 +867,12 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Windows：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
 - macOS：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
 - 新增用例验证完整研究范围与 Dataset 选择、Lead/Executor 注册项、maximum、研究方法/信号模式选项；未明确勾选模型调用授权时按钮禁用；授权后请求携带 `allow_model_call=true` 和唯一 32 位 operation_id。请求被 Mock API 拦截，没有真实模型或 BRAIN 调用。
+
+
+## 2026-12-14 · 受管任务停止确认 E2E 通过
+
+- GitHub Actions Run `49246239344` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite build；Chromium mock-browser 11/11；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
+- 测试覆盖停止确认取消时无写请求、确认后仅按原 task_id 发送 stop、回读 stop_requested 后禁止重复点击。停止请求受理不等于任务终止。所有任务 API 均由 Mock API 控制，未停止真实任务或触发平台副作用。
