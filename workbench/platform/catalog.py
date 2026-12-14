@@ -24,6 +24,12 @@ class PlatformCatalog:
     def field_partition(self, **params):
         return self.catalog.field_partition(**params)
 
+    def historical_field_partition(self, run_root, *, region, delay, universe, dataset_id):
+        """Delegate historical evidence lookup without refreshing or admitting work."""
+        return self.catalog.historical_field_partition(
+            run_root, region=region, delay=delay, universe=universe, dataset_id=dataset_id,
+        )
+
     def category_partition(self, **params):
         return self.catalog.category_partition(**params)
 
