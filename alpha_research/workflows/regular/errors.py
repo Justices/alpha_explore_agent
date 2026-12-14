@@ -1,5 +1,7 @@
 """Research workflow contract violations shared by validation modules."""
 
+from alpha_research.domain.platform_failures import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
+
 
 class ResearchError(RuntimeError):
     pass
@@ -35,7 +37,6 @@ class QualificationReadPending(BatchRecoveryRequired):
 
 def network_recovery_code(exc):
     """Read only fixed driver codes, never infer recovery safety from text."""
-    from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
@@ -48,7 +49,6 @@ def network_recovery_code(exc):
 
 def recovery_failure_code(exc):
     """Safe diagnostics include terminal failures without treating them as outages."""
-    from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))

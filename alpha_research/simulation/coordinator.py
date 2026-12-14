@@ -37,6 +37,10 @@ class SimulationCoordinator:
     def prepare(self, path, **evidence):
         return self.intents.create(path, **evidence)
 
+    def remaining_budget(self):
+        """Read the existing ledger; this is advisory, not a reservation."""
+        return self.budget.snapshot()["remaining"] if self.budget is not None else None
+
     def check_budget(self, count=1):
         if self.budget is not None:
             self.budget.ensure_available(count)

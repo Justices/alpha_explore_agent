@@ -1660,3 +1660,12 @@ Windows 保留现行 POSIX nvm 自动选择与 Windows 原生 PATH 的区分；�
 ModelInvocationService 消费 InvocationLifecycle 窄契约，由 application/model_factory 组合 ProviderInvocationLifecycle；生命周期适配器只准备 transport request、提取 provider evidence/cache metrics、校验未绑定响应及确认 usage，不调模型、不拥有预算、通用 journal 或重放事务。原 research/batch invocation lock、reserve → intent → complete → outcome → settle → usage acknowledge 顺序保留。Codex thread 路径规则由 codex_usage.codex_thread_path 唯一拥有，旧 correction 与新调用共用，字节级 namespace 不变。ModelError 由共享契约定义，原集成模块 re-export 同一类。独立角色仍按 research ID + role 隔离 persistent thread；ephemeral/SDK 不传 thread/call ID。AST 检查限定 invocation/router 不直接 import concrete provider。没有改变 route fingerprint、provider receipt schema、工具禁用、冻结输入或预算恢复。
 
 B 的状态所有权源码初查：Supervisor 独占 Task 调度、停止/恢复与进程退出核验；Dispatcher 管有序组发布/容量/读回派发，BatchRepository 管 batch 持久化，SimulationCoordinator 管 intent/submit/readback、预算通过 SimulationBudget；CampaignRunner 管 Dataset/round/cursor 和报告；CorrelationCoordinator 管 RA/相关性链。现存 dispatcher/campaign 对具体 BRAIN 错误常量依赖、Supervisor 对 ProcessObserver 的边界、dispatcher feedback 快照及长锁仍需继续按 B-03 追踪，不按行数切分。RoleRouter 每 backend 锁与 invocation research/batch 锁保持不变，已有 model_queue wait_ms 可用于后续分析；没有测量证据不贸然放松串行约束。B 包尚未闭合，B-03、全局依赖审计及运行验证待完成。
+
+
+### 14.5 B 包执行边界收敛
+
+共享 platform-port failure contract 归 domain/platform_failures，BRAIN integration 沿原名称导出相同 class/常量对象，保持安全诊断与序列化代码不变。Regular campaign、dispatcher、errors 改依赖稳定失败契约而非 concrete Gateway/Common/Catalog；保留 code/cause 链、恢复优先级及 unknown POST 的容量策略。Dispatcher 的预算余量从 RegularSimulationService → SimulationCoordinator 公共只读方法获取，原 SimulationBudget 是唯一真实预留/核销者；未配置预算返回 None，不额外储存额度。AST 检查加入这三个 Regular 模块的具体 BRAIN import 禁止规则。
+
+源码追踪的所有权与锁边界：TaskSupervisor.lock 管 queue/pending、任务状态转换、线程登记及停止标志；workspace supervisor lease、execution/launch lease 和 receipt 是跨进程恢复前置条件，ProcessObserver 仅核验只读证据，暂保留原构造方式以免未审计构造方失配。Dispatcher queue(max 2*slots)、capacity condition、producer/abort events 管单批有序发布及背压；feedback_lock 仅保护观察快照、readback_ready 与预算跳过集合，不持锁调用认知反馈；资格预取由 QualificationPrefetch 管理并在 drain finally 关闭。CampaignRunner 管 Dataset/round/cursor、任务内进度及恢复决策，不成为账户调度器；SimulationCoordinator 管 prepare/submit/readback/reconcile；资格链由 CorrelationCoordinator 负责。ModelInvocationService 内 RLock + research/batch 文件锁包围调用事务，RoleRouter backend lock 保护共享实例；不在无测量证据时收窄。上述为受影响路径的静态责任审查，不是全仓图谱运行结果。
+
+B-01 已施工；B-02 保留已具备的角色/路由语义并补 role namespace 验收；B-03 对明确跨界依赖及预算穿透完成定向改造，不按行数机械拆分 Supervisor/Dispatcher/CampaignRunner；B-04 增量 AST 规则及测试已编写。全仓 AST/import/cycle、共享契约及跨平台回归需集中执行后才能宣称 B 验收通过。ProcessObserver 注入及进一步抽取是否有必要由完整构造方与运行验证决定，不作为新增阶段。后续 C/F 优先现有 signal-first 研究漏斗、失败归因及知识/预算边界。

@@ -928,3 +928,11 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 ### B 包：B-01 定向实施、B-02/B-04 部分落实（未执行测试）
 
 基于 A 包提交 `2d7ccccdfc7567684bdbd74bb5b2dc4d91677190`。新增共享 InvocationLifecycle、应用组合的 provider lifecycle、单一 Codex thread path，原错误类同一身份；变更通用调用及 usage correction，保留原 journal、锁、指纹和证据格式。通过逐段源码比对确认 reserve/intent/outcome/settle/ack 的相对顺序不变；旧未绑定调用仍须通过原 verifier 及 thread/usage 证据后才能核销。增补角色 namespace、ephemeral、ModelError identity、AST 边界测试，更新既有 Codex 测试不再依赖 recorder 私有 thread 方法。六原则初查：SRP 拆 provider-specific lifecycle 与通用调用；OCP 新适配走契约；LSP 需原 replay、budget、failure 测试证明；DIP 应用注入且通用服务不依赖具体 provider；ISP 生命周期仅准备/证据，不开放模型/平台权限；LoD correction 使用共享 namespace 函数。所有自动化验证 PENDING；未宣称 B 包验收通过。B-03 与全局依赖图仍在施工范围内。
+
+
+### B 包执行边界增量（施工完成项，验收仍待集中）
+
+- 将既有平台错误类和固定错误码移动到无 transport 依赖的共享契约；原导入名称重导出，不修改错误值和 recovery 逻辑；Regular 三处移除 concrete BRAIN import。
+- SimulationDispatcher 不再直接穿透 coordinator.budget；经只读公共契约访问唯一预算账本。测试增补身份一致、剩余预算及架构规则。没有第二容量或提交路径。
+- 六原则：SRP 错误协议、transport 和工作流职责分离；OCP 新适配可依共享失败契约；LSP 旧类/常量身份保持，实际恢复回归待验证；DIP workflow 依赖 domain；ISP 仅公开余量读接口；LoD 消除 dispatcher 预算穿透。保留现有 ProcessObserver 只读依赖及有理由的锁；不在缺乏全局调用方或性能基准时拆分。
+- 状态：B 定向源码整改 IMPLEMENTED；全局 AST 扫描、模型回放、三流程和停止/恢复/并发专项全部 PENDING；未运行自动化测试或真实平台。下一入口 C/F，验收待 M6。

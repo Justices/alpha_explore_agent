@@ -13,6 +13,9 @@ from alpha_research.observability import get_logger
 from threading import RLock
 from pathlib import Path
 from alpha_research.progress import write_progress
+from alpha_research.domain.platform_failures import (
+    GatewayError, NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES,
+)
 
 from alpha_research.qualification.gates import (
     assert_correlation_allowed,
@@ -93,18 +96,6 @@ READ_ONLY_COMMANDS = {
 # broader Gateway whitelist grows over time.
 # Orchestration production mode defaults to a minimal *positive* read
 # allowlist. Future commands cannot silently become authorized writes.
-class GatewayError(RuntimeError):
-    def __init__(
-        self, message, *, code=None, stage=None, kind=None, phase=None, source=None
-    ):
-        super().__init__(message)
-        self.code = code
-        self.stage = stage
-        self.kind = kind
-        self.phase = phase
-        self.source = source
-
-
 class Gateway:
     def __init__(
         self,
@@ -520,7 +511,6 @@ class Gateway:
             # Never propagate untrusted provider error bodies: they may
             # contain credentials, request headers or account identifiers.
             code = resp.get("error_code")
-            from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
             if isinstance(code, str) and code in NETWORK_FAILURE_MESSAGES:
                 raise GatewayError(NETWORK_FAILURE_MESSAGES[code], code=code)
             if isinstance(code, str) and code in SIMULATION_FAILURE_MESSAGES:

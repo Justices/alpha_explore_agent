@@ -15,8 +15,8 @@ from alpha_research.workflows.regular.intelligence_feedback import attempt_regul
 from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
 )
-from alpha_research.integrations.brain.common import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
-from alpha_research.simulation.budget import SimulationBudget, SimulationBudgetExceeded
+from alpha_research.domain.platform_failures import NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
+from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.workflows.regular.field_pipeline.common import (
     MAX_SLOTS,
     research_slots, _sha,
@@ -93,11 +93,9 @@ class SimulationDispatcher:
             return deepcopy(rows[-24:])
 
     def remaining_budget(self):
-        # The existing ledger remains the only authority for actual charges.
-        budget = getattr(getattr(self.simulation, "coordinator", None), "budget", None)
-        if not isinstance(budget, SimulationBudget):
-            return None
-        return budget.snapshot()["remaining"]
+        # The shared coordinator remains the only owner of actual charges.
+        read_remaining = getattr(self.simulation, "remaining_budget", None)
+        return read_remaining() if callable(read_remaining) else None
 
     def ready_readbacks(self):
         with self._feedback_lock:

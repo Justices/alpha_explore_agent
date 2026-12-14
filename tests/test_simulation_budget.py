@@ -174,6 +174,7 @@ class SimulationBudgetTests(unittest.TestCase):
         batches = build_regular_batch_runner(FakeGateway(self.root), ScriptedModel({}),
             default_config(), self.root / "runs", simulation_budget=budget)
         self.assertIs(batches.simulation.coordinator.budget, budget)
+        self.assertEqual(batches.simulation.remaining_budget(), budget.snapshot()["remaining"])
         child = batches.dataset_reviews.execute_optimization.__self__
         self.assertIs(child.simulation.budget, budget)
 

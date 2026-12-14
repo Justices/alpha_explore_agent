@@ -22,6 +22,10 @@ class RegularSimulationService:
         self.cache = cache
         self.completion = completion
 
+    def remaining_budget(self):
+        """Expose the shared coordinator budget without leaking its internals."""
+        return self.coordinator.remaining_budget()
+
     @staticmethod
     def intent_path(batch_dir, label="production"):
         return Path(batch_dir) / (

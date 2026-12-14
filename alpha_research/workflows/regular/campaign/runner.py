@@ -12,10 +12,11 @@ from alpha_research.state.store import (
 )
 from alpha_research.progress import write_progress
 from alpha_research.observability import get_logger, failure_detail
-from alpha_research.integrations.model.errors import ModelError
-from alpha_research.integrations.brain.gateway import GatewayError
-from alpha_research.integrations.brain.common import ManualCatalogRequired, NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES
-from alpha_research.integrations.brain.catalog_error_codes import CATALOG_FAILURE_CODES
+from alpha_research.agents.model_contracts import ModelError
+from alpha_research.domain.platform_failures import (
+    GatewayError, ManualCatalogRequired, NETWORK_FAILURE_MESSAGES,
+    SIMULATION_FAILURE_MESSAGES, CATALOG_FAILURE_CODES,
+)
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.errors import (
     BatchRecoveryRequired, ResearchError, SemanticDecisionRejected,
