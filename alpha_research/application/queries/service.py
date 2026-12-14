@@ -369,7 +369,13 @@ class QueryService:
         projected = []
         for row in rows:
             owners = [task for task, binding in shared if binding.includes_record(row)]
-            projected.append(attach(row, owners[0]) if len(owners) == 1 else row)
+            if len(owners) == 1:
+                projected.append(attach(row, owners[0]))
+            elif owners:
+                projected.append({**row, "status": "ownership_ambiguous",
+                                  "resumable": False, "can_enable_continuation": False})
+            else:
+                projected.append(row)
         for task, binding in bindings:
             if binding.layout != "shared":
                 projected.extend(attach(row, task) for row in ResearchProgressQuery(binding.root).campaigns())

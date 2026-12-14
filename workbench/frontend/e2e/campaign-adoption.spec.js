@@ -10,6 +10,7 @@ test('historical Regular Campaign without Task ID can be adopted with explicit r
     if(request.method()==='GET'){
       let body={}
       if(path==='/api/status')body={campaigns:[campaign]}
+      else if(path==='/api/campaigns')body={items:[campaign]}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:true,authenticated:true}
@@ -20,6 +21,14 @@ test('historical Regular Campaign without Task ID can be adopted with explicit r
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:'"'+ 'a'.repeat(64)+'"'},body:JSON.stringify({version:1,cases:[],alphas:[]})
       })
+      if((path==='/api/tasks'||path==='/api/campaigns')&&Array.isArray(body.items)){
+        const params=new URL(request.url()).searchParams
+        const needle=(params.get('q')||'').toLowerCase()
+        const rows=body.items.filter(row=>['task_id','campaign_id','status','workflow'].some(k=>String(row[k]||'').toLowerCase().includes(needle)))
+        const size=Number(params.get('page_size')||20),total=rows.length,total_pages=Math.max(1,Math.ceil(total/size))
+        const current=Math.min(Number(params.get('page')||1),total_pages)
+        body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
+      }
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
     if(request.method()==='POST'&&path==='/api/research'){
@@ -58,12 +67,21 @@ test('unassigned historical Campaign evidence can be deleted without inventing a
     if(request.method()==='GET'){
       let body={}
       if(path==='/api/status')body={campaigns:[campaign]}
+      else if(path==='/api/campaigns')body={items:[campaign]}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:true,authenticated:true}
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:'"'+ 'a'.repeat(64)+'"'},body:JSON.stringify({version:1,cases:[],alphas:[]})
       })
+      if((path==='/api/tasks'||path==='/api/campaigns')&&Array.isArray(body.items)){
+        const params=new URL(request.url()).searchParams
+        const needle=(params.get('q')||'').toLowerCase()
+        const rows=body.items.filter(row=>['task_id','campaign_id','status','workflow'].some(k=>String(row[k]||'').toLowerCase().includes(needle)))
+        const size=Number(params.get('page_size')||20),total=rows.length,total_pages=Math.max(1,Math.ceil(total/size))
+        const current=Math.min(Number(params.get('page')||1),total_pages)
+        body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
+      }
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
     if(request.method()==='POST'&&path==='/api/research'){

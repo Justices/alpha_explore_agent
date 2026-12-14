@@ -7,6 +7,7 @@ async function installCatalogApi(page) {
     if(request.method()==='GET'){
       let body={}
       if(path==='/api/status')body={campaigns:[]}
+      else if(path==='/api/campaigns')body={items:[]}
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:'"'+ 'a'.repeat(64)+'"'},body:JSON.stringify({version:1,cases:[],alphas:[]})
       })
@@ -31,6 +32,14 @@ async function installCatalogApi(page) {
         {id:'codex-cli',kind:'agent',provider:'codex'}
       ]}
       else if(path==='/api/slots')body={available:8}
+      if((path==='/api/tasks'||path==='/api/campaigns')&&Array.isArray(body.items)){
+        const params=new URL(request.url()).searchParams
+        const needle=(params.get('q')||'').toLowerCase()
+        const rows=body.items.filter(row=>['task_id','campaign_id','status','workflow'].some(k=>String(row[k]||'').toLowerCase().includes(needle)))
+        const size=Number(params.get('page_size')||20),total=rows.length,total_pages=Math.max(1,Math.ceil(total/size))
+        const current=Math.min(Number(params.get('page')||1),total_pages)
+        body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
+      }
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
     if(request.method()==='POST'&&path==='/api/catalog/pull'){

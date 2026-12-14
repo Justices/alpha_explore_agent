@@ -47,3 +47,21 @@ class LocalQueryPaginationTest(unittest.TestCase):
         self.assertEqual([row["task_id"] for row in page["items"]], ["task-040"])
         service.expression_queue.assert_called_once_with("task-040")
         self.assertEqual(page["scheduler"]["limit"], 8)
+
+
+    def test_search_filters_before_telemetry(self):
+        tasks = Mock()
+        tasks.list.return_value = [
+            {"task_id": f"task-{i:03d}", "created_at": f"{i:03d}",
+             "workflow": "regular" if i % 2 == 0 else "super", "status": "exited"}
+            for i in range(42)
+        ]
+        service = QueryService(root=".", tasks=tasks)
+        service.observed_task = Mock(side_effect=lambda row, active: dict(row))
+        service.expression_queue = Mock(return_value={})
+        service.native_simulations = Mock(return_value={})
+        page = service.task_list({"active": (), "waiting": (), "paused": False},
+                                 page=2, page_size=20, q="SUPER", direction="asc")
+        self.assertEqual(page["total"], 21)
+        self.assertEqual([row["task_id"] for row in page["items"]], ["task-041"])
+        service.expression_queue.assert_called_once_with("task-041")

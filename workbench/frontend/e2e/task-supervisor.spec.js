@@ -24,6 +24,7 @@ async function installTaskApi(page, tasks = [task]) {
     if (request.method() === 'GET') {
       let body = {}
       if (path === '/api/status') body = {}
+      else if(path==='/api/campaigns')body={items:[]}
       else if (path === '/api/workbench-records') {
         return route.fulfill({
           status: 200,
@@ -37,6 +38,14 @@ async function installTaskApi(page, tasks = [task]) {
         items: tasks,
         scheduler: { reserved: 0, limit: 8, effective_available: 8 },
         platform: { pending: 0 }
+      }
+      if((path==='/api/tasks'||path==='/api/campaigns')&&Array.isArray(body.items)){
+        const params=new URL(request.url()).searchParams
+        const needle=(params.get('q')||'').toLowerCase()
+        const rows=body.items.filter(row=>['task_id','campaign_id','status','workflow'].some(k=>String(row[k]||'').toLowerCase().includes(needle)))
+        const size=Number(params.get('page_size')||20),total=rows.length,total_pages=Math.max(1,Math.ceil(total/size))
+        const current=Math.min(Number(params.get('page')||1),total_pages)
+        body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
     }
@@ -142,4 +151,20 @@ test('cognition recovery follows the original exit, cancellation and result-stat
   expect(writes[0]).toEqual({path:'/api/tasks',payload:{
     action:'recover',task_id:'task-cognition-cancelled',workflow:'research_cognition',target:'task-cognition-cancelled'
   }})
+})
+
+
+test('task list reads bounded server pages and searches the complete task inventory', async ({page})=>{
+  const rows=Array.from({length:41},(_,i)=>({...task,task_id:'task-page-'+String(i).padStart(3,'0')}))
+  await installTaskApi(page,rows)
+  await page.goto('/#/tasks')
+  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'任务监督器 / 公共槽位'})})
+  await expect(panel.getByText('共 41 条 · 第 1/3 页')).toBeVisible()
+  await panel.getByRole('button',{name:'末页'}).click()
+  await expect(panel.getByText('共 41 条 · 第 3/3 页')).toBeVisible()
+  await expect(panel.getByText('regular / task-page-040')).toBeVisible()
+  await panel.getByLabel('搜索').fill('task-page-005')
+  await panel.getByRole('button',{name:'查询'}).click()
+  await expect(panel.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
+  await expect(panel.getByText('regular / task-page-005')).toBeVisible()
 })
