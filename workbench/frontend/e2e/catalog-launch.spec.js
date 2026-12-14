@@ -77,3 +77,15 @@ test('Regular launch refreshes all allowed Universes and restores Dataset select
   await expect.poll(()=>writes.filter(row=>row.payload?.kind==='operators').length).toBe(1)
   expect(writes.at(-1).payload).toEqual({kind:'operators'})
 })
+
+
+test('Catalog page force-refreshes the exact selected Region / Delay / Universe partition',async({page})=>{
+  const {reads}=await installCatalogApi(page)
+  await page.goto('/#/catalog')
+  await page.getByLabel('Region').selectOption('USA')
+  await page.getByLabel('Delay').selectOption('1')
+  await page.getByLabel('Universe').selectOption('TOP3000')
+  await expect(page.getByText('analyst10 · Analyst estimates')).toBeVisible()
+  await page.getByRole('button',{name:'刷新 Dataset 目录'}).click()
+  await expect.poll(()=>reads.some(row=>row.universe==='TOP3000'&&row.refresh==='1')).toBe(true)
+})
