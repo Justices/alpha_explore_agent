@@ -7,6 +7,10 @@ from workbench.http.vue_assets import resolve_vue_asset
 
 
 class VueAssetTests(unittest.TestCase):
+    def test_legacy_html_entrypoint_is_removed(self):
+        legacy = Path(__file__).resolve().parents[1] / "workbench" / "AlphaResearchWorkbench.html"
+        self.assertFalse(legacy.exists(), "The Vue Workbench is the only supported frontend")
+
     def test_root_entrypoint_and_fingerprinted_assets(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
