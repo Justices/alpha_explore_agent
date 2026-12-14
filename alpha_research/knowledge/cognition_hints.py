@@ -14,10 +14,11 @@ class DirectionReader(Protocol):
 
 
 class CognitionHints:
-    def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader, *, feedback=None):
+    def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader, *, feedback=None, native_feedback=None):
         self.taxonomies = TaxonomyQuery(taxonomy)
         self.directions = directions
         self.feedback = feedback
+        self.native_feedback = native_feedback
 
     def read(self, partition, workflow):
         if partition["evidence"]["kind"] != "field_catalog":
@@ -64,6 +65,12 @@ class CognitionHints:
             kind = "data_feedback" if workflow == "data_cognition" else "research_feedback"
             result = self.feedback.read(partition, kind)
             payload = {**payload, "feedback": result}
+        if workflow == "research_cognition" and self.native_feedback is not None:
+            evidence = partition["evidence"]
+            identity = {key: evidence[key] for key in ("account_namespace", "origin")}
+            history = self.native_feedback.read(evidence["scope"], identity)
+            payload = {**payload, "scope_history": {**history, "dataset_evidence": False,
+                                                   "scope_only": True}}
         if len(canonical_json_bytes(payload)) > 12000:
             return {"status": "PARTIAL", "items": [], "reason": "PROJECTION_BYTE_LIMIT"}
         return payload

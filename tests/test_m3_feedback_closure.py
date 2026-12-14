@@ -105,6 +105,42 @@ class FeedbackClosureTests(TestCase):
         self.assertFalse(service.capture(scope=SCOPE, family="regular")["items"])
         gateway.call.assert_called_with("research_knowledge_identity")
 
+    def test_independent_research_cognition_receives_scope_only_history(self):
+        from alpha_research.knowledge.cognition_hints import CognitionHints
+        from alpha_research.knowledge.native_feedback_hints import NativeFeedbackHints
+        value = {"kind": "native_research_feedback", "workflow": "super", "source_alpha_id": None,
+                 "definition": {"selection": "1", "combo": "1"}, "metrics": {"sharpe": -0.1},
+                 "limitations": ["IS only"]}
+        key, record = self.native_record(value)
+        self.repo.publish(key, record, expected=None)
+        partition = {"rows": [], "snapshot_sha256": "d" * 64, "evidence": {
+            "kind": "field_catalog", "scope": SCOPE, "dataset_id": "d1",
+            "account_namespace": ACCOUNT, "origin": ORIGIN, "sha256": "d" * 64}}
+        hints = CognitionHints(self.repo, self.repo, native_feedback=NativeFeedbackHints(self.repo, lambda _: True))
+        result = hints.read(partition, "research_cognition")
+        self.assertEqual(result["scope_history"]["items"][0]["workflow"], "super")
+        self.assertFalse(result["scope_history"]["dataset_evidence"])
+        self.assertNotIn("scope_history", hints.read(partition, "data_cognition"))
+
+    def test_feedback_inbox_filters_completed_and_paginates_sources(self):
+        from alpha_research.application.feedback_inbox import FeedbackInbox
+        task_id = "1" * 32
+        owner = SimpleNamespace(root=self.root, layout="isolated", owns=lambda p: p.is_relative_to(self.root))
+        for name in ("a", "b"):
+            (self.root / "runs" / name / "execution" / "child" / "intelligence_feedback").mkdir(parents=True)
+        tasks = SimpleNamespace(list=lambda: [{"task_id": task_id, "workflow": "regular"}], binding=lambda _: owner)
+        regular = Mock()
+        regular.inspect.side_effect = [
+            {"items": [{"publication": {"status": "PENDING_REVIEW"}}, {"publication": {"status": "PUBLISHED"}}],
+             "retry": {}, "next_cursor": None},
+            {"items": [], "retry": {"readback": {"status": "RETRY_REQUIRED"}}, "next_cursor": None}]
+        inbox = FeedbackInbox(tasks, regular, Mock())
+        first = inbox.list(limit=1)
+        self.assertEqual(len(first["items"][0]["items"]), 1)
+        second = inbox.list(limit=1, cursor=first["next_cursor"])
+        self.assertEqual(second["items"][0]["retry"]["readback"]["status"], "RETRY_REQUIRED")
+        self.assertNotEqual(first["items"][0]["batch_ref"], second["items"][0]["batch_ref"])
+
     def test_research_knowledge_missing_or_mismatched_catalog_is_optional(self):
         gateway = Mock()
         service = ResearchKnowledge(self.repo, gateway)
