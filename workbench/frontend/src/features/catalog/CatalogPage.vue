@@ -1,0 +1,226 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useWorkbenchStore } from '../../shared/state/workbench.js'
+import { catalogSettings, catalogDatasets, catalogFields, categoryStructure, datasetStructure } from '../../shared/api/catalog.js'
+import { exactScope } from './scope.js'
+import ScopePicker from './ScopePicker.vue'
+import StatePanel from '../../shared/ui/StatePanel.vue'
+import './catalog.css'
+
+const store=useWorkbenchStore()
+const scope=ref({region:'',delay:'',universe:''})
+const settings=ref(null),catalog=ref(null)
+const category=ref(''),dataset=ref(''),q=ref(''),fieldType=ref('')
+const tab=ref('datasets')
+const fields=ref(null),structure=ref(null)
+const settingsError=ref(''),catalogError=ref(''),contentError=ref('')
+const settingsLoading=ref(false),catalogLoading=ref(false),contentLoading=ref(false)
+const cursors=ref([null]),fieldPage=ref(0)
+let settingsController=null,catalogController=null,contentController=null
+let settingsGen=0,catalogGen=0,contentGen=0
+const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
+const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
+const rawCategories=computed(()=>catalog.value?.categories || [])
+const datasets=computed(()=>catalog.value?.datasets || [])
+const sourceNote=computed(()=>catalog.value
+  ? 'Dataset 目录来源 ' + (catalog.value.cache_status || '未知') + ' · 观测 ' + (catalog.value.observed_at || '未知') +
+      (catalog.value.complete ? ' · 完整' : ' · 部分/缺失：' + (catalog.value.missing_universes || []).join('、'))
+  : 'Dataset 目录未读取，不能视为无数据。')
+function clearContent(){
+  contentGen++;contentController?.abort()
+  fields.value=null;structure.value=null;contentError.value=''
+  cursors.value=[null];fieldPage.value=0;contentLoading.value=false
+}
+async function loadSettings(refresh=false){
+  const generation=++settingsGen
+  settingsController?.abort();settingsController=new AbortController()
+  settingsLoading.value=true;settingsError.value=''
+  try {
+    const data=await catalogSettings({refresh,signal:settingsController.signal})
+    if(generation===settingsGen) {
+      settings.value=data
+      if(!exactScope(scope.value,data.scopes)) scope.value={region:'',delay:'',universe:''}
+    }
+  } catch(e){
+    if(generation===settingsGen && e.name!=='AbortError'){settings.value=null;settingsError.value=e.message}
+  } finally{if(generation===settingsGen)settingsLoading.value=false}
+}
+async function loadDatasets(){
+  const generation=++catalogGen
+  catalogController?.abort();catalogController=new AbortController()
+  catalog.value=null;catalogError.value='';catalogLoading.value=false
+  if(!ready.value) return
+  catalogLoading.value=true
+  try {
+    const data=await catalogDatasets(scopeParams.value,{category:category.value,signal:catalogController.signal})
+    if(generation===catalogGen) {
+      catalog.value=data
+      if(dataset.value && !data.datasets.some(row=>row.id===dataset.value)) dataset.value=''
+    }
+  } catch(e){if(generation===catalogGen && e.name!=='AbortError')catalogError.value=e.message}
+  finally{if(generation===catalogGen)catalogLoading.value=false}
+}
+watch([scope,category],()=>{
+  clearContent()
+  if(!ready.value){category.value='';dataset.value=''}
+  else if(category.value && !rawCategories.value.some(x=>x.id===category.value)) {
+    // Preserve a user-selected category across the independent dataset refresh.
+  }
+  loadDatasets()
+})
+watch([dataset,q,fieldType,tab], clearContent)
+watch(()=>store.credentials?.configured, enabled=>{
+  if(enabled)loadSettings()
+  else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent()}
+})
+function switchScope(value){scope.value=value;category.value='';dataset.value=''}
+async function loadContent({ refresh = false, cursor = null, page = 0 } = {}){
+  if(!ready.value || !store.credentials?.configured) return
+  if(catalogError.value || catalog.value?.complete!==true) {
+    contentError.value='平台 Dataset 目录尚未完整读取，不应将不完整目录用于查询';return
+  }
+  const generation=++contentGen
+  contentController?.abort();contentController=new AbortController()
+  contentLoading.value=true;contentError.value=''
+  try {
+    let result
+    if(tab.value==='fields'){
+      result=await catalogFields(scopeParams.value,{
+        category:category.value,datasetId:dataset.value,q:q.value.trim(),
+        type:fieldType.value,cursor,pageSize:25,refresh,signal:contentController.signal
+      })
+    } else if(tab.value==='categories') {
+      result=await categoryStructure(scopeParams.value,{
+        category:category.value,refresh,signal:contentController.signal
+      })
+    } else if(tab.value==='dataset') {
+      result=await datasetStructure(scopeParams.value,{
+        datasetId:dataset.value,refresh,signal:contentController.signal
+      })
+    } else return
+    if(generation!==contentGen)return
+    if(tab.value==='fields') {
+      fields.value=result;fieldPage.value=page
+      cursors.value=[...cursors.value.slice(0,page),cursor]
+      if(result.next_cursor) cursors.value[page+1]=result.next_cursor
+    } else structure.value=result
+  }catch(e){if(generation===contentGen && e.name!=='AbortError'){contentError.value=e.message;fields.value=null;structure.value=null}}
+  finally{if(generation===contentGen)contentLoading.value=false}
+}
+function nextFields(){
+  if(fields.value?.next_cursor && !contentLoading.value) loadContent({cursor:fields.value.next_cursor,page:fieldPage.value+1})
+}
+function previousFields(){
+  if(fieldPage.value>0 && !contentLoading.value) loadContent({cursor:cursors.value[fieldPage.value-1],page:fieldPage.value-1})
+}
+function refreshContent(){
+  clearContent()
+  loadContent({refresh:true})
+}
+function chooseDataset(id){
+  dataset.value=id
+  tab.value='dataset'
+  clearContent()
+  loadContent()
+}
+onMounted(()=>{if(store.credentials?.configured)loadSettings()})
+onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort()})
+</script>
+<template>
+  <StatePanel title="平台目录 · Region / Delay / Universe" :error="''" :empty="false">
+    <p class="notice">目录为 BRAIN 实际平台事实（可能使用账号绑定的有效本地快照）。D0 可用于目录浏览，但不意味着 Regular 研究允许 D0。平台目录与推断研究语义严格分列。</p>
+    <p v-if="!store.credentials?.configured" class="notice warn-text">请先在“研究任务”中配置 BRAIN 凭证；目录不可用时不会显示伪造示例。</p>
+    <p v-if="settingsError" class="notice error" role="alert">平台范围读取失败：{{ settingsError }}</p>
+    <p v-if="settingsLoading" class="notice">正在读取平台设置…</p>
+    <div class="catalog-actions">
+      <button type="button" :disabled="settingsLoading || !store.credentials?.configured" @click="loadSettings(true)">刷新平台设置</button>
+      <span class="muted">来源 {{ settings?.cache_status || '未知' }} · 观测 {{ settings?.observed_at || '未知' }}</span>
+    </div>
+    <ScopePicker :model-value="scope" :scopes="settings?.scopes || []" :disabled="!store.credentials?.configured || settingsLoading" @update:model-value="switchScope" />
+    <p v-if="!ready" class="notice">请选择完整有效的 Region / Delay / Universe，才能读取对应目录。</p>
+  </StatePanel>
+
+  <StatePanel title="Dataset / Category 目录" :error="''" :empty="false">
+    <div v-if="ready" class="catalog-actions">
+      <label>Category（可选）
+        <select v-model="category" :disabled="catalogLoading">
+          <option value="">全部原生 Category</option>
+          <option v-for="row in rawCategories" :key="row.id" :value="row.id">{{ row.name || row.id }}</option>
+        </select>
+      </label>
+      <button type="button" :disabled="catalogLoading" @click="loadDatasets">重新读取目录</button>
+    </div>
+    <p v-if="catalogError" class="notice error" role="alert">{{ catalogError }}</p>
+    <p v-if="catalogLoading" class="notice">正在读取 Dataset 目录…</p>
+    <p class="notice">{{ sourceNote }}</p>
+    <div v-if="catalog?.complete && datasets.length" class="scroll">
+      <table><thead><tr><th>Dataset</th><th>类别</th><th>所属 Universe</th><th>字段数（平台报告）</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="row in datasets" :key="row.id">
+          <td class="mono">{{ row.id }} · {{ row.name || '未知' }}</td><td>{{ row.categories?.join('、') || '未知' }}</td>
+          <td>{{ row.universes?.join('、') || '未知' }}</td><td>{{ row.field_count ?? '未报告' }}</td>
+          <td><button type="button" @click="chooseDataset(row.id)">查看画像</button></td>
+        </tr></tbody></table>
+    </div>
+    <p v-else-if="catalog?.complete" class="notice">平台返回了完整但无匹配的数据集目录。</p>
+  </StatePanel>
+
+  <StatePanel title="目录画像与字段浏览" :error="''" :empty="false">
+    <div class="catalog-tabs">
+      <button v-for="[id,label] in [['fields','字段目录'],['categories','Category 分布'],['dataset','Dataset 类型画像']]"
+        :key="id" type="button" :class="{primary:tab===id}" @click="tab=id">{{ label }}</button>
+    </div>
+    <div v-if="ready" class="catalog-actions">
+      <label v-if="tab!=='categories'">Dataset
+        <select v-model="dataset">
+          <option value="">{{ tab==='fields'?'按 Dataset 分区顺序扫描':'请选择 Dataset' }}</option>
+          <option v-for="row in datasets" :key="row.id" :value="row.id">{{ row.id }}</option>
+        </select>
+      </label>
+      <label v-if="tab==='fields'">字段类型
+        <select v-model="fieldType">
+          <option value="">全部类型</option>
+          <option v-for="type in ['MATRIX','VECTOR','GROUP']" :key="type">{{ type }}</option>
+        </select>
+      </label>
+      <label v-if="tab==='fields'">字段 ID / 描述<input v-model="q" type="search" maxlength="200" placeholder="筛选目录" /></label>
+      <button :disabled="contentLoading || !catalog?.complete || (tab==='dataset' && !dataset)" @click="loadContent()">查询</button>
+      <button :disabled="contentLoading || !catalog?.complete || (tab==='dataset' && !dataset)" @click="refreshContent">刷新当前分区</button>
+    </div>
+    <p v-if="contentError" class="notice error" role="alert">{{ contentError }}</p>
+    <p v-if="contentLoading" class="notice">正在读取目录分区及可选画像…</p>
+    <template v-if="tab==='fields' && fields">
+      <p class="notice">当前分区 {{ fields.partition_dataset_id || '未知' }} · 已完成 {{ fields.completed_partitions }}/{{ fields.partition_count }} · {{ fields.complete?'已到扫描末尾':'尚有未扫描范围' }} · 分区观测 {{ fields.observed_at || '未知' }} · 来源 {{ fields.cache_status || '未知' }}。跨 Dataset 总数不保证可得，也不保证全局快照同一时点。</p>
+      <div class="scroll"><table><thead><tr><th>Dataset / Field</th><th>类型</th><th>Coverage / Date</th><th>Alpha 数</th><th>字段定义指纹</th><th>语义状态（非平台事实）</th></tr></thead>
+        <tbody><tr v-for="item in fields.items" :key="item.dataset_id+':'+item.id">
+          <td class="wrap"><span class="mono">{{ item.dataset_id }} / {{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
+          <td>{{ item.type || '未知' }}</td><td>{{ item.coverage ?? '未知' }} / {{ item.date_coverage ?? '未知' }}</td>
+          <td>{{ item.alpha_count ?? '未知' }}</td><td class="mono">{{ item.definition_sha256?.slice(0,12) || '未提供' }}</td>
+          <td>{{ item.semantic_status || item.profile_status || '未核验' }}</td>
+        </tr></tbody></table></div>
+      <p v-if="!fields.items.length" class="notice">该分区无匹配字段；后续分区可能仍有结果。</p>
+      <div class="catalog-actions">
+        <button :disabled="fieldPage<=0 || contentLoading" @click="previousFields">上一页</button>
+        <span>第 {{ fieldPage+1 }} 个分区分页</span>
+        <button :disabled="!fields.next_cursor || contentLoading" @click="nextFields">下一页 / 分区</button>
+      </div>
+    </template>
+    <template v-else-if="tab==='categories' && structure">
+      <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 未分类 {{ structure.uncategorized_count ?? '未知' }}；原生归属不代表经济研究分类。</p>
+      <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
+        <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
+        <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
+      </article></div>
+      <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
+    </template>
+    <template v-else-if="tab==='dataset' && structure">
+      <p class="notice">Dataset {{ structure.dataset?.id || dataset }} · 已遍历字段 {{ structure.scanned_field_count ?? '未知' }} · 快照 {{ structure.snapshot_sha256?.slice(0,12) || '未知' }}。存储类型统计不是经济语义分析。</p>
+      <div class="catalog-types">
+        <div v-for="row in structure.storage_type_groups || []" :key="row.type" class="catalog-type">
+          <strong>{{ row.type || '未知类型' }}</strong><span>{{ row.count }}</span>
+        </div>
+      </div>
+      <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
+    </template>
+    <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
+  </StatePanel>
+</template>
