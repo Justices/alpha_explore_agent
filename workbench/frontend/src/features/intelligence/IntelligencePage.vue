@@ -89,7 +89,7 @@ async function loadHistory(id='',view='versions',offset=0){
   }catch(e){if(current===readGen && e.name!=='AbortError')readError.value=e.message}
   finally{if(current===readGen)reading.value=false}
 }
-function openResearchCognition(){if(!ready.value||!store.credentials?.configured)return;cognitionTarget.value={dataset_id:dataset.value};cognitionNotice.value=''}
+function openResearchCognition(){if(!ready.value||!store.credentials?.configured||cognitionTarget.value)return;cognitionTarget.value={dataset_id:dataset.value};cognitionNotice.value=''}
 function cognitionStarted(result){cognitionNotice.value='研究认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在任务监督器中核对。';cognitionTarget.value=null}
 function label(value){return value===undefined||value===null||value===''?'—':String(value)}
 onMounted(()=>{if(store.credentials?.configured)loadSettings()})
@@ -120,12 +120,12 @@ onUnmounted(()=>{settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbor
         </select>
       </label>
       <button type="button" :disabled="!ready || reading" @click="load()">查询已发布知识</button>
-      <button type="button" :disabled="!ready || reading" @click="openResearchCognition()">启动独立研究认知</button>
+      <button type="button" :disabled="!ready || reading || Boolean(cognitionTarget)" @click="openResearchCognition()">启动独立研究认知</button>
     </div>
     <p v-if="cognitionNotice" class="notice" role="status">{{ cognitionNotice }}</p>
     <p class="notice">目录来源 {{ directory?.cache_status || '未知' }} · 观测 {{ directory?.observed_at || '未知' }} · {{ ready?'所选 Dataset 已在当前范围目录内':'未选择合法范围与 Dataset' }}。</p>
   </StatePanel>
-  <CognitionLaunchPanel v-if="cognitionTarget" :scope="scope" :target="cognitionTarget" workflow="research_cognition" @started="cognitionStarted" @cancel="cognitionTarget=null" />
+  <CognitionLaunchPanel v-if="cognitionTarget" :key="['research',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id].join(':')" :scope="scope" :target="cognitionTarget" workflow="research_cognition" @started="cognitionStarted" @cancel="cognitionTarget=null" />
   <StatePanel :title="modeLabel+' · 只读扫描'" :error="''" :empty="false">
     <p v-if="readError" class="notice error" role="alert">{{ readError }}</p>
     <p v-if="reading" class="notice">正在核对当前版本与原始字段目录证据…</p>

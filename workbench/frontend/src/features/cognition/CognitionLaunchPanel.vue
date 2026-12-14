@@ -167,7 +167,7 @@ async function submit(){
         我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作
       </label>
       <p v-if="attemptedSignature" class="notice warn-text full">请求内容和 operation_id 已写入当前浏览器会话并冻结。若提交结果未知，只能核对或重试完全相同的请求。</p>
-      <div v-if="blockedByPending" class="actions full"><button type="button" :disabled="busy" @click="reconcilePending">我已核对任务列表，解除阻断</button></div>
+      <div v-if="blockedByPending||attemptedSignature" class="actions full"><button type="button" :disabled="busy" @click="reconcilePending">我已核对任务列表，清除待核实操作</button></div>
       <p v-if="error" class="notice error full" role="alert">{{ error }}</p>
       <div class="actions full">
         <button type="submit" class="primary" :disabled="!ready&&!attemptedSignature || busy">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</button>

@@ -199,7 +199,7 @@ async function drillGraph(edge){
   }
 }
 function openCognition(target,expected=null){
-  if(!ready.value||!store.credentials?.configured)return
+  if(!ready.value||!store.credentials?.configured||cognitionTarget.value)return
   cognitionTarget.value=target;cognitionExpected.value=expected||null;cognitionNotice.value=''
 }
 async function cognitionStarted(result){
@@ -302,7 +302,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
         <button :disabled="!fields.next_cursor || contentLoading" @click="nextFields">下一页 / 分区</button>
       </div>
     
-  <CognitionLaunchPanel v-if="cognitionTarget" :scope="scopeParams" :target="cognitionTarget" workflow="data_cognition" :expected="cognitionExpected" @started="cognitionStarted" @cancel="cognitionTarget=null" />
+  <CognitionLaunchPanel v-if="cognitionTarget" :key="['data',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id||cognitionTarget.category_id,cognitionExpected||'none'].join(':')" :scope="scopeParams" :target="cognitionTarget" workflow="data_cognition" :expected="cognitionExpected" @started="cognitionStarted" @cancel="cognitionTarget=null" />
   <StatePanel v-if="graphTarget" :title="graphTitle" :error="''" :loading="graphLoading" :empty="false">
     <p class="notice">平台归属边是平台事实；CLASSIFIED_AS 是研究分类推断；PROPOSED 关系是假设，不代表相关性、领先滞后或因果实证。成员 {{ graph?.member_count ?? '未知' }} · 分类状态 {{ graph?.taxonomy_status || '未知' }} · 被截断分类边 {{ graph?.omitted_classification_edges ?? '未知' }}。</p>
     <p v-if="graphError" class="notice error" role="alert">{{ graphError }}</p>
@@ -345,7 +345,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
       <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
         <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
         <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
-        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
+        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||Boolean(cognitionTarget)||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
       </article></div>
       <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
     </template>
@@ -357,7 +357,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
         </div>
       </div>
       <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
-      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
+      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="Boolean(cognitionTarget)||structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
     </template>
     <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
   </StatePanel>
