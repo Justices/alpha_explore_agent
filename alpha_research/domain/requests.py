@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, asdict
 from typing import ClassVar
+from alpha_research.domain.field_selection import validate_selection
 
 
 def _text(value, label):
@@ -32,6 +33,7 @@ class RegularRequest:
     continuous: bool = False
     prestudy_offset: int | None = None
     prestudy_count: int | None = None
+    prestudy_fields: tuple | None = None
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
@@ -71,12 +73,11 @@ class RegularRequest:
             if (self.delay != 1 or not self.dataset_ids or len(self.dataset_ids) != 1
                     or self.ppa_profile or self.diagnosis_id or self.remedy_id
                     or self.allow_remedy_round_overrun or self.continuous
-                    or self.max_batches != 1
-                    or type(self.prestudy_offset) is not int or self.prestudy_offset < 0):
+                    or self.max_batches != 1):
                 raise ValueError("field prestudy requires one exact scope and a bounded field selection")
-            _budget(self.prestudy_count, "field count", 100)
+            object.__setattr__(self, "prestudy_fields", validate_selection(self.prestudy_offset, self.prestudy_count, self.prestudy_fields))
             _budget(self.max_simulations, "diagnostic expression limit", 1200)
-        elif self.prestudy_offset is not None or self.prestudy_count is not None:
+        elif any(value is not None for value in (self.prestudy_offset, self.prestudy_count, self.prestudy_fields)):
             raise ValueError("field selection belongs to diagnostic-only research")
         if self.continuous and self.mode != "campaign":
             raise ValueError("continuous research requires a Campaign")
@@ -142,6 +143,8 @@ def request_record(request: ResearchRequest):
     values = asdict(request)
     if isinstance(request, RegularRequest) and request.dataset_ids is not None:
         values["dataset_ids"] = list(request.dataset_ids)
+    if isinstance(request, RegularRequest) and request.prestudy_fields is None:
+        values.pop("prestudy_fields")
     if isinstance(request, RegularRequest) and request.mode != "field_prestudy":
         values.pop("prestudy_offset")
         values.pop("prestudy_count")

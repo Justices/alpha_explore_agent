@@ -93,7 +93,8 @@ class ResearchRequestResolver:
                 raise ValueError("field prestudy requires explicit simulation authorization")
             request = RegularRequest(objective="Field diagnostic preparation", mode="field_prestudy",
                 max_batches=1, max_simulations=args.max_simulations,
-                prestudy_offset=args.field_offset, prestudy_count=args.field_count,
+                prestudy_offset=(0 if args.field_offset is None and not getattr(args, "field_ref", None) else args.field_offset),
+                prestudy_count=args.field_count, prestudy_fields=getattr(args, "field_ref", None),
                 **regular_scope(args, self.config))
             return ResolvedResearch(request, "regular:" + uuid4().hex)
         if command == "run-campaign":
@@ -195,8 +196,9 @@ class ResearchRequestResolver:
                 dataset_ids=(context["dataset_id"],),
                 mode="field_prestudy" if prestudy is not None else "batch",
                 max_batches=1,
-                prestudy_offset=prestudy["offset"] if prestudy is not None else None,
-                prestudy_count=prestudy["requested_count"] if prestudy is not None else None,
+                prestudy_offset=prestudy.get("offset") if prestudy is not None else None,
+                prestudy_count=prestudy.get("requested_count") if prestudy is not None else None,
+                prestudy_fields=prestudy.get("fields") if prestudy is not None else None,
                 max_simulations=(context.get("field_diagnostic_policy") or {}).get("max_probes") if prestudy is not None else (context.get("budget_snapshot") or {}).get("max_simulations"),
                 ppa_profile=context.get("research_type") == "PPA",
             )

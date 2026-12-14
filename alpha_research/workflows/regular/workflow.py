@@ -35,6 +35,7 @@ class RegularWorkflow:
                 expected_category=request.category,
                 fixed_scope={"region": request.region, "delay": request.delay, "universe": request.universe},
                 prestudy_offset=request.prestudy_offset, prestudy_count=request.prestudy_count,
+                prestudy_fields=request.prestudy_fields,
                 diagnostic_limit=request.max_simulations), execution_context=self.execution_context))
         if request.mode == "case":
             return case_outcome(

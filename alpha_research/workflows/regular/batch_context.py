@@ -8,6 +8,8 @@ from uuid import uuid4
 from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.domain.field_selection import validate_selection, field_refs
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 def _json(value):
@@ -59,6 +61,7 @@ class BatchSpec:
     scope_options: InitVar[dict | None] = None
     dataset_scope_proof: InitVar[dict | None] = None
     prior_research: InitVar[list | None] = None
+    prestudy_fields: tuple | None = None
     _scope_json: str = field(init=False, repr=False)
     _options_json: str = field(init=False, repr=False)
     _proof_json: str = field(init=False, repr=False)
@@ -96,10 +99,13 @@ class BatchSpec:
                 or self.ppa_profile or self.diagnosis_id or self.remedy_id or self.field_pool_path is not None
                 or not self.dataset_id or not isinstance(fixed_scope, dict)
                 or not all(fixed_scope.get(k) is not None for k in ("region", "delay", "universe"))
-                or type(self.prestudy_offset) is not int or self.prestudy_offset < 0
-                or type(self.prestudy_count) is not int or not 1 <= self.prestudy_count <= 100
                 or type(self.diagnostic_limit) is not int or not 1 <= self.diagnostic_limit <= 1200):
             raise ResearchError("field prestudy must be explicitly bounded and diagnostic-only")
+        if self.diagnostic_only:
+            try:
+                object.__setattr__(self, "prestudy_fields", validate_selection(self.prestudy_offset, self.prestudy_count, self.prestudy_fields))
+            except ValueError as exc:
+                raise ResearchError("invalid field prestudy selection") from exc
         if self.field_pool_path is not None:
             object.__setattr__(
                 self, "field_pool_path", Path(self.field_pool_path).resolve()
@@ -107,7 +113,7 @@ class BatchSpec:
 
     @property
     def diagnostic_only(self):
-        return any(v is not None for v in (self.prestudy_offset, self.prestudy_count, self.diagnostic_limit))
+        return any(v is not None for v in (self.prestudy_offset, self.prestudy_count, self.diagnostic_limit, self.prestudy_fields))
 
     @property
     def scope_override(self):
@@ -218,14 +224,26 @@ class BatchContext:
             selection = self.field_prestudy
             if (not self.field_research or self.research_type != "REGULAR" or self.execution_group is not None
                     or self.field_diagnostics_contract != "field_diagnostics_v3"
-                    or not isinstance(selection, dict) or set(selection) != {"offset", "requested_count", "selected_count", "available_count"}
+                    or not isinstance(selection, dict)
+                    or self.field_diagnostic_policy["production_reserve"] != 0
+                    or not 1 <= self.field_diagnostic_policy["max_probes"] <= 1200):
+                raise ResearchError("invalid frozen field prestudy selection")
+            if set(selection) == {"mode", "fields", "selected_count", "available_count"}:
+                try:
+                    refs = field_refs(selection["fields"])
+                except ValueError as exc:
+                    raise ResearchError("invalid frozen field references") from exc
+                actual = tuple(sorted((row["id"], fingerprint_json(row)) for row in self.fields))
+                if (selection["mode"] != "explicit" or refs != actual
+                        or type(selection["selected_count"]) is not int or type(selection["available_count"]) is not int
+                        or selection["selected_count"] != len(actual) or selection["available_count"] < len(actual)):
+                    raise ResearchError("frozen explicit field definitions changed")
+            elif (set(selection) != {"offset", "requested_count", "selected_count", "available_count"}
                     or any(type(v) is not int for v in selection.values())
                     or selection["offset"] < 0 or not 1 <= selection["requested_count"] <= 100
                     or selection["selected_count"] != len(self.fields)
                     or not 1 <= len(self.fields) <= selection["requested_count"]
-                    or selection["offset"] + len(self.fields) > selection["available_count"]
-                    or self.field_diagnostic_policy["production_reserve"] != 0
-                    or not 1 <= self.field_diagnostic_policy["max_probes"] <= 1200):
+                    or selection["offset"] + len(self.fields) > selection["available_count"]):
                 raise ResearchError("invalid frozen field prestudy selection")
         if any((self.execution_id, self.policy_ref, self.policy_sha256)) and not all(
             (self.execution_id, self.policy_ref, self.policy_sha256)

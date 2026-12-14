@@ -26,6 +26,7 @@ from alpha_research.workflows.regular.field_catalog import (
 )
 from alpha_research.domain.events import emit_execution_event
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+from alpha_research.workflows.regular.explicit_field_selection import select_explicit_fields
 from alpha_research.workflows.regular.batch_context import BatchContext, PreparedBatch
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 
@@ -282,11 +283,14 @@ class BatchPreparationService:
             prestudy = None
             if spec.diagnostic_only:
                 ordered = sorted(fields, key=lambda row: row["id"])
-                fields = ordered[spec.prestudy_offset:spec.prestudy_offset + spec.prestudy_count]
-                if not fields:
-                    raise ResearchError("field prestudy selection is empty")
-                prestudy = {"offset": spec.prestudy_offset, "requested_count": spec.prestudy_count,
-                            "selected_count": len(fields), "available_count": len(ordered)}
+                if spec.prestudy_fields is not None:
+                    fields, prestudy = select_explicit_fields(ordered, spec.prestudy_fields)
+                else:
+                    fields = ordered[spec.prestudy_offset:spec.prestudy_offset + spec.prestudy_count]
+                    if not fields:
+                        raise ResearchError("field prestudy selection is empty")
+                    prestudy = {"offset": spec.prestudy_offset, "requested_count": spec.prestudy_count,
+                                "selected_count": len(fields), "available_count": len(ordered)}
             # Bind this case to the task's shared operator snapshot. The
             # runtime resolves and pins the version; no per-Dataset fetch.
             operator_rows = _rows(gateway.call("get_operators", **context))

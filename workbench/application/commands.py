@@ -119,8 +119,10 @@ class WorkbenchCommands:
     def start_prestudy(self, request, credentials):
         import re
         from alpha_research.domain.requests import RegularRequest
-        if set(request) != {"region", "delay", "universe", "dataset_id", "field_offset",
-                            "field_count", "max_simulations", "allow_brain_simulation", "operation_id"}:
+        common = {"region", "delay", "universe", "dataset_id", "max_simulations",
+                  "allow_brain_simulation", "operation_id"}
+        selection = set(request) - common
+        if not common <= set(request) or selection not in ({"field_offset", "field_count"}, {"field_refs"}):
             raise ValueError("字段预研参数无效")
         operation = request["operation_id"]
         if (request["allow_brain_simulation"] is not True
@@ -131,11 +133,16 @@ class WorkbenchCommands:
         resolved = RegularRequest("Field diagnostic preparation", request["region"],
             dataset_ids=(request["dataset_id"],), delay=request["delay"], universe=request["universe"],
             max_batches=1, mode="field_prestudy", max_simulations=request["max_simulations"],
-            prestudy_offset=request["field_offset"], prestudy_count=request["field_count"])
+            prestudy_offset=request.get("field_offset"), prestudy_count=request.get("field_count"),
+            prestudy_fields=request.get("field_refs"))
         arguments = ["prestudy-fields", "--region", resolved.region, "--delay", str(resolved.delay),
-            "--universe", resolved.universe, "--dataset", resolved.dataset_ids[0],
-            "--field-offset", str(resolved.prestudy_offset), "--field-count", str(resolved.prestudy_count),
-            "--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"]
+            "--universe", resolved.universe, "--dataset", resolved.dataset_ids[0]]
+        if resolved.prestudy_fields is None:
+            arguments.extend(["--field-offset", str(resolved.prestudy_offset), "--field-count", str(resolved.prestudy_count)])
+        else:
+            for field_id, digest in resolved.prestudy_fields:
+                arguments.extend(["--field-ref", field_id + "=" + digest])
+        arguments.extend(["--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"])
         application = self.workspace.open(credentials)
         return 202, application.start("regular", arguments, None, 1, operation_id=operation)
 
