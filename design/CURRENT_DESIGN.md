@@ -1499,3 +1499,11 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - Windows/macOS：各 47/47 Node contracts、Vue/Vite build、3/3 Chromium mock-browser 测试通过。
 - Candidate 看板现按固定顺序展示 RA 终态/fail count、本地 SC 预检、平台 PC/SC 与 pairwise、Agent Candidate 完整审计、preferred-v1 复核；Preferred 记录必须按 Candidate ID、Alpha ID、Evidence SHA、Policy SHA 唯一匹配。
 - 本地 SC 投影只保留 status/value/limit/window_years/comparison_count/complete，不把内嵌 Alpha `ra_details` 全量载入前端，避免无关大对象膨胀。此改动不改变任何资格判断。
+
+
+### 12.13 记录编辑浏览器兼容性与真实 HTTP 集成验收（2026-12-14）
+
+- Playwright 真实浏览器失败现场确认记录编辑入口直接调用 `structuredClone()`，运行环境不提供该全局函数，触发 `TypeError: structuredClone is not a function`，因此 Case/Alpha 编辑器无法挂载。仅做 `toRaw()` 不能解决浏览器缺少 API 的问题。
+- `RecordsPage` 与 `RecordAlphaEditor` 统一使用 JSON 数据专用 clone helper：`JSON.parse(JSON.stringify(toRaw(value)))`，同时在 Vue 响应式代理边界先 `toRaw`。适用于当前 v1 JSON 研究记录模型，不用于含循环引用/非 JSON 类型对象。覆盖 Case 编辑打开、Alpha 编辑打开、Alpha 编辑器 reset/submit，以及 Optimization 来源变更的 Alpha 证据失效副本。
+- GitHub Actions Run `49235307972`（commit `3b9113f226feedb0080a618995aeb2ac50fbfdcb`）SUCCESS：Node 契约 47/47；Vite 生产构建成功；Chromium mock-browser 5/5；Windows Chromium 5/5；macOS Chromium 5/5；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1。后端集成使用 CI 临时 State Root 与空凭证，不调用 BRAIN、模型、Simulation 或 Alpha 提交。
+- 本次修复由 Playwright console trace 和 DOM snapshot 定位，属于功能修复；不是放宽 selector 或跳过测试。

@@ -60,6 +60,6 @@ python -m pip install -e .
 npm run test:e2e:backend
 ```
 
-已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；Playwright 测试使用浏览器 API route mock，不调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts`、`npm run build`、`npm run test:e2e` 和 `npm run test:e2e:backend`。后端浏览器用例启动真实本地 HTTP 服务，但使用临时状态目录和空凭证环境。需要安装 Node 22.14.0 与 npm 10.9.2（见 `package.json` 的 `packageManager`），使用 `npm ci` 严格安装已锁定依赖。本分支已完成所列页面与表单的 Chromium mock-browser 交互回归；**Python Workbench HTTP/ETag 服务端集成现纳入独立 CI job；以最近一次 backend-http job 成功记录为验收依据。全量旧版逐项兼容、跨平台浏览器 UI 回归仍为 PENDING**。源码静态检查不能替代这些运行验收。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
+已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；Playwright 测试使用浏览器 API route mock，不调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts`、`npm run build`、`npm run test:e2e` 和 `npm run test:e2e:backend`。后端浏览器用例启动真实本地 HTTP 服务，但使用临时状态目录和空凭证环境。需要安装 Node 22.14.0 与 npm 10.9.2（见 `package.json` 的 `packageManager`），使用 `npm ci` 严格安装已锁定依赖。本分支所列页面与表单的 Chromium mock-browser 交互回归已通过 Linux、Windows、macOS 三个平台；真实 Python Workbench HTTP/ETag CAS 浏览器集成已通过临时目录测试。**全量旧版逐项兼容仍为 PENDING**。源码静态检查不能替代这些运行验收。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
 
 平台真实证据原则：Region、Dataset、Field、算子和授权均从现有 Python 端读取；目录源/时效明确展示；未知不等于零，不以静态示例代替实测，不自行提升 Candidate/Preferred。所有会真实调用平台的动作都必须由用户在页面明确确认，且继续接受服务端所有准入、恢复、配额及 CAS 校验。

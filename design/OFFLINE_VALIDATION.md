@@ -817,3 +817,17 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Run `49232376793`：SUCCESS。Ubuntu 47/47 contracts、build、mock-browser 3/3、真实 Python HTTP CAS 1/1；Windows/macOS 各 47/47 contracts、build、mock-browser 3/3。
 - 新增审核阶段纯投影用例：本地 SC 原始预检摘要只保留状态、值、阈值、窗口、比较数和完整性，不复制内嵌 RA Alpha 详情对象；Preferred 明细只有 exact candidate/Alpha/evidence/policy SHA match 才关联。
 - 页面不重算或授予资格，缺失值继续显示未记录。未执行真实平台写操作。
+
+
+## 2026-12-14 · Records 编辑器浏览器兼容性修复及全链路 CI
+
+- Root cause：`structuredClone is not a function`，在记录编辑入口的 Vue click handler 抛错，编辑器未挂载。`toRaw` alone 不解决运行环境缺失全局 API 的问题。
+- 修复：`RecordsPage.vue`、`RecordAlphaEditor.vue` 使用 JSON clone helper，并在响应式代理边界先 `toRaw`；覆盖编辑器打开、reset、submit 和 Optimization 来源变化的 Alpha 副本。
+- GitHub Actions Run ID `49235307972` / commit `3b9113f226feedb0080a618995aeb2ac50fbfdcb`：SUCCESS。
+  - Node 契约测试：47 passed / 0 failed。
+  - Vue SFC + Vite production build：SUCCESS。
+  - Linux Chromium mock-browser：5 passed。
+  - Windows Chromium mock-browser：5 passed。
+  - macOS Chromium mock-browser：5 passed。
+  - Python Workbench HTTP + ETag/CAS browser integration：1 passed。
+- 所有真实 HTTP 测试只使用临时目录和空凭证；没有真实平台写入。
