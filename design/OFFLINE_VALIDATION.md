@@ -923,3 +923,8 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - A-04：Runtime 保留完整三平台、AGY、合成基准；Authority 保留独立安全/容器/mTLS/发布门禁，完整回归改手动输入；前端保留跨平台、添加手动触发及安装包检查，历史 recovery workflow 保留。静态检查纳入 CI，但未在当前工作区运行。
 - 六原则源码审查：SRP 保留资产解析/打包/测试/CI 职责；OCP 新增测试/构建检查不另建服务；LSP 不变更运行态 CLI 与平台契约；DIP/ISP 无新增上层对具体提供者依赖；LoD 不访问新私有运行时状态。此结论限本批静态源码改动，不是动态合规证明。
 - 状态：A 源码实施及分支核对已提交后为 IMPLEMENTED；所有自动化、静态脚本全库运行、wheel/sdist 实际验证、跨平台回归 PENDING。没有执行真实模型、BRAIN、Simulation、Alpha 提交或平台写操作。下一包 B：核对 invocation/router/composition、状态所有权及现有 AST 检查，定向解耦。
+
+
+### B 包：B-01 定向实施、B-02/B-04 部分落实（未执行测试）
+
+基于 A 包提交 `2d7ccccdfc7567684bdbd74bb5b2dc4d91677190`。新增共享 InvocationLifecycle、应用组合的 provider lifecycle、单一 Codex thread path，原错误类同一身份；变更通用调用及 usage correction，保留原 journal、锁、指纹和证据格式。通过逐段源码比对确认 reserve/intent/outcome/settle/ack 的相对顺序不变；旧未绑定调用仍须通过原 verifier 及 thread/usage 证据后才能核销。增补角色 namespace、ephemeral、ModelError identity、AST 边界测试，更新既有 Codex 测试不再依赖 recorder 私有 thread 方法。六原则初查：SRP 拆 provider-specific lifecycle 与通用调用；OCP 新适配走契约；LSP 需原 replay、budget、failure 测试证明；DIP 应用注入且通用服务不依赖具体 provider；ISP 生命周期仅准备/证据，不开放模型/平台权限；LoD correction 使用共享 namespace 函数。所有自动化验证 PENDING；未宣称 B 包验收通过。B-03 与全局依赖图仍在施工范围内。

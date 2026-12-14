@@ -1,4 +1,6 @@
 """Durable per-call deltas for Codex CLI's cumulative thread counters."""
+import hashlib
+from pathlib import Path
 import re
 from uuid import UUID
 
@@ -7,6 +9,13 @@ from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state.filesystem import LocalFileSystem
+
+
+def codex_thread_path(state_root, research_id, role):
+    """Keep the existing research/role namespace and persisted layout."""
+    namespace = research_id if role is None else f"{research_id}:role:{role}"
+    key = hashlib.sha256(namespace.encode("utf-8")).hexdigest()
+    return Path(state_root) / "codex_threads" / key / "thread.json"
 
 
 class CodexUsageJournal:

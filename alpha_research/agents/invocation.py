@@ -5,9 +5,9 @@ from alpha_research.agents.decisions import (
     DecisionRequest,
     DecisionResult,
 )
-from alpha_research.agents.backend_validation import uses_codex_research_thread
 from alpha_research.agents.model_contracts import (
-    ProviderRequest,
+    InvocationLifecycle,
+    ModelError,
     ProviderResponse,
     ProviderReceipt,
 )
@@ -25,31 +25,28 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 from alpha_research.state.fingerprint import canonical_json_bytes as _json_bytes
-from alpha_research.integrations.model.errors import ModelError
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.integrations.model.evidence import check_trusted_path
 from alpha_research.integrations.model.evidence import read_trusted_json
 from alpha_research.integrations.model.sessions import index_path as _session_index_path
 from alpha_research.integrations.model.sessions import merge_index
 from alpha_research.integrations.model.replay import replay_batch_call
-from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
-from alpha_research.integrations.model.unbound import UnboundCallVerifier
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 from alpha_research.integrations.model.prompt_layout import PROMPT_LAYOUT_VERSION
-from alpha_research.integrations.model.usage_metrics import receipt_cache_metrics
 
 
 class ModelInvocationService:
     """Record each model input/output and append a hash-indexed audit line."""
 
-    def __init__(self, model, *, journal, budget=None, in_flight=None):
+    def __init__(self, model, *, journal, lifecycle: InvocationLifecycle, budget=None, in_flight=None):
         self.model = model
         # Serialize this service's append/settlement operations. Identity is
         # an immutable request value, never shared mutable session state.
         self._call_lock = RLock()
         self.state_root = journal.logs_root.parent
         self.journal = journal
+        self.lifecycle = lifecycle
         self.budget = budget
         self.in_flight = in_flight
 
@@ -71,16 +68,6 @@ class ModelInvocationService:
     def _research_call_lock_path(self, research_id):
         digest = hashlib.sha256(research_id.encode("utf-8")).hexdigest()
         return self.state_root / "logs" / "model_research" / (digest + ".invoke.lock")
-
-    def _thread_path(self, research_id, role):
-        namespace = research_id if role is None else f"{research_id}:role:{role}"
-        key = hashlib.sha256(namespace.encode("utf-8")).hexdigest()
-        return self.state_root / "codex_threads" / key / "thread.json"
-
-    def _acknowledge_usage(self, research_id, role, call_id, payload):
-        evidence = payload.get("usage_evidence")
-        if evidence is not None:
-            CodexUsageJournal(self._thread_path(research_id, role)).acknowledge(call_id, evidence)
 
     @staticmethod
     def _usage(receipt):
@@ -198,12 +185,11 @@ class ModelInvocationService:
             ):
                 raise ModelError("saved call audit identity mismatch")
             if record["batch_ref"].startswith("session:"):
-                verifier = UnboundCallVerifier(self.journal)
-                batch = verifier.batch_owner(research_id, record)
+                batch = self.lifecycle.unbound_owner(research_id, record)
                 if batch is None:
                     if expected is not None:
                         raise ModelError("saved unbound call does not belong to the requested batch")
-                    return self._reconcile_unbound_call_locked(research_id, record, verifier)
+                    return self._reconcile_unbound_call_locked(research_id, record)
             else:
                 batch = check_trusted_path(record["batch_ref"], label="call owner")
             if not batch.is_relative_to(self.state_root.parent) or not batch.is_dir():
@@ -231,25 +217,19 @@ class ModelInvocationService:
                     research_id, record, batch, paths
                 )
 
-    def _reconcile_unbound_call_locked(self, research_id, record, verifier):
+    def _reconcile_unbound_call_locked(self, research_id, record):
         task, call_id = record["task"], record["call_id"]
         _, role, backend, route_sha, backend_digest = self._call_route(task)
-        payload = verifier.verify(research_id, record, task=task, role=role,
-                                  backend=backend, route_sha=route_sha)
-        # Validate the counter receipt before modifying the budget. The same
-        # research lock excludes calls while the two ledgers are reconciled.
-        thread_path = self._thread_path(research_id, role)
-        binding = read_trusted_json(thread_path, label="Codex thread binding")
-        if binding != {"status": "bound", "thread_id": payload["usage_evidence"]["thread_id"]}:
-            raise ModelError("saved unbound response differs from its research thread")
-        usage = CodexUsageJournal(thread_path)
-        if usage.evidence(call_id) != payload["usage_evidence"]:
-            raise ModelError("saved unbound response differs from its usage observation")
+        # The provider lifecycle verifies its original counter/binding before
+        # changing the general budget; the research lock is still held.
+        payload = self.lifecycle.verify_unbound(
+            research_id, record, task=task, role=role, backend=backend, route_sha=route_sha
+        )
         self.budget.reconcile_verified_response(research_id, call_id, task=task,
             role=role, backend=backend, backend_sha256=backend_digest, success=True,
             token_in=payload["token_in"], token_out=payload["token_out"],
             publish_evidence=lambda: self.journal.recover_unbound_audit(record, payload))
-        self._acknowledge_usage(research_id, role, call_id, payload)
+        self.lifecycle.acknowledge(research_id, role, call_id, payload)
         return ({"call_id": call_id, "task": task, "batch_ref": record["batch_ref"],
                  "budget": self.budget.status(research_id)},
                 DecisionResult.create(DecisionIdentity.create(record["session_id"],
@@ -302,7 +282,7 @@ class ModelInvocationService:
                 token_out=payload.get("token_out"),
                 publish_evidence=publish_evidence,
             )
-            self._acknowledge_usage(research_id, role, verified_call_id, payload)
+            self.lifecycle.acknowledge(research_id, role, verified_call_id, payload)
 
         replay = replay_batch_call(
             batch,
@@ -363,7 +343,7 @@ class ModelInvocationService:
                     token_in=payload.get("token_in"),
                     token_out=payload.get("token_out"),
                 )
-            self._acknowledge_usage(identity.research_id, selected_role, recovered_call_id, payload)
+            self.lifecycle.acknowledge(identity.research_id, selected_role, recovered_call_id, payload)
 
         replay = replay_batch_call(
             identity.batch_dir,
@@ -441,19 +421,11 @@ class ModelInvocationService:
                     selected_role, selected_backend, config.get("model"), call_id, task_label)
         write_progress(f"正在请求模型决策 · {task_label}")
         try:
-            if uses_codex_research_thread(config, task):
-                # Stable research thread namespace; routed roles use independent
-                # sessions to prevent context leakage.
-                thread_path = self._thread_path(identity.research_id, selected_role)
-                provider_response = self.model.complete(
-                    ProviderRequest.create(task, context, thread_path=thread_path, call_id=call_id)
-                )
-            else:
-                # Ephemeral Codex calls (including opted-in semantic calls) do
-                # not create or advance the persistent research usage journal.
-                provider_response = self.model.complete(
-                    ProviderRequest.create(task, context)
-                )
+            provider_request = self.lifecycle.request(
+                config, task, context, research_id=identity.research_id,
+                role=selected_role, call_id=call_id,
+            )
+            provider_response = self.model.complete(provider_request)
             if not isinstance(provider_response, ProviderResponse):
                 raise ModelError("provider returned no invocation response")
             receipt = provider_response.receipt
@@ -483,12 +455,10 @@ class ModelInvocationService:
             error = exc
             return_value = None
         latency_ms = round((time.perf_counter() - started) * 1000, 3)
-        if receipt is not None and isinstance(receipt.usage, dict):
-            usage_evidence = receipt.usage.get("codex_usage")
-            if isinstance(usage_evidence, dict):
-                response_payload["usage_evidence"] = usage_evidence
-        cache_metrics = receipt_cache_metrics(receipt.usage if receipt is not None else None,
-                                              provider=config.get("provider"))
+        usage_evidence = self.lifecycle.usage_evidence(receipt)
+        if usage_evidence is not None:
+            response_payload["usage_evidence"] = usage_evidence
+        cache_metrics = self.lifecycle.cache_metrics(receipt, config=config)
         if cache_metrics:
             response_payload["cache_metrics"] = cache_metrics
         request_metadata = receipt.request_metadata if receipt is not None else None
@@ -518,7 +488,7 @@ class ModelInvocationService:
                 token_in=token_in,
                 token_out=token_out,
             )
-        self._acknowledge_usage(identity.research_id, selected_role, call_id, response_payload)
+        self.lifecycle.acknowledge(identity.research_id, selected_role, call_id, response_payload)
         if self.in_flight is not None:
             self.in_flight.settle(global_record)
         if error is not None:

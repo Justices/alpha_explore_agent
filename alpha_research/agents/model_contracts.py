@@ -2,6 +2,15 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
+from typing import Protocol
+
+
+class ModelError(RuntimeError):
+    """Shared error contract for provider, invocation and journal failures."""
+
+    def __init__(self, message, *, receipt=None):
+        super().__init__(message)
+        self.receipt = receipt
 
 
 @dataclass(frozen=True)
@@ -76,3 +85,19 @@ class ProviderResponse:
     @property
     def decision(self):
         return json.loads(self.decision_json)
+
+
+class InvocationLifecycle(Protocol):
+    """Provider evidence policy required by the recorded invocation service.
+
+    A lifecycle prepares an immutable transport request and verifies or
+    acknowledges its provider-owned evidence. It does not dispatch calls,
+    reserve/settle model budget, or publish the general invocation journal.
+    """
+
+    def request(self, config, task, context, *, research_id, role, call_id) -> ProviderRequest: ...
+    def usage_evidence(self, receipt: ProviderReceipt | None) -> dict | None: ...
+    def cache_metrics(self, receipt: ProviderReceipt | None, *, config) -> dict: ...
+    def acknowledge(self, research_id, role, call_id, payload) -> None: ...
+    def unbound_owner(self, research_id, record) -> Path | None: ...
+    def verify_unbound(self, research_id, record, *, task, role, backend, route_sha) -> dict: ...

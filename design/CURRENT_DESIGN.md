@@ -1653,3 +1653,10 @@ Workbench 的 Python 启动入口通过独立 `workbench.runtime_environment` �
 ### 14.3 A 包首批实现
 
 Windows 保留现行 POSIX nvm 自动选择与 Windows 原生 PATH 的区分；真实 POSIX shell fixture 仅 POSIX 运行，Windows 原生 exe 解析独立使用注入 which 检查，不宣称新增 nvm-windows 支持。Vue 预构建 dist 为可选 package data，先构建再打包；无 dist 为 CLI-only、工作台明确 503，正式工作台发行必须从 sdist 生成 wheel 并在安装目录解析 index 和引用资产。Runtime offline 为全量跨平台回归权威；Authority 默认专项，手动 release full_regression 可保留全量；前端保留三平台，并补打包安装检查、手动入口。静态架构脚本纳入 Runtime Linux CI；旧 recovery workflow 原分支触发保留。上述源码修改及测试定义尚未实际执行。main 独有四提交的 Records 文件在开发分支已有对应更完整实现，见验收记录，正式集成仍待 G 包。
+
+
+### 14.4 B 包模型调用边界首批施工
+
+ModelInvocationService 消费 InvocationLifecycle 窄契约，由 application/model_factory 组合 ProviderInvocationLifecycle；生命周期适配器只准备 transport request、提取 provider evidence/cache metrics、校验未绑定响应及确认 usage，不调模型、不拥有预算、通用 journal 或重放事务。原 research/batch invocation lock、reserve → intent → complete → outcome → settle → usage acknowledge 顺序保留。Codex thread 路径规则由 codex_usage.codex_thread_path 唯一拥有，旧 correction 与新调用共用，字节级 namespace 不变。ModelError 由共享契约定义，原集成模块 re-export 同一类。独立角色仍按 research ID + role 隔离 persistent thread；ephemeral/SDK 不传 thread/call ID。AST 检查限定 invocation/router 不直接 import concrete provider。没有改变 route fingerprint、provider receipt schema、工具禁用、冻结输入或预算恢复。
+
+B 的状态所有权源码初查：Supervisor 独占 Task 调度、停止/恢复与进程退出核验；Dispatcher 管有序组发布/容量/读回派发，BatchRepository 管 batch 持久化，SimulationCoordinator 管 intent/submit/readback、预算通过 SimulationBudget；CampaignRunner 管 Dataset/round/cursor 和报告；CorrelationCoordinator 管 RA/相关性链。现存 dispatcher/campaign 对具体 BRAIN 错误常量依赖、Supervisor 对 ProcessObserver 的边界、dispatcher feedback 快照及长锁仍需继续按 B-03 追踪，不按行数切分。RoleRouter 每 backend 锁与 invocation research/batch 锁保持不变，已有 model_queue wait_ms 可用于后续分析；没有测量证据不贸然放松串行约束。B 包尚未闭合，B-03、全局依赖审计及运行验证待完成。

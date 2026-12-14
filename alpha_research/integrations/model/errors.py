@@ -1,7 +1,5 @@
-"""Canonical model-adapter and model-journal error."""
+"""Re-export the shared model error for existing adapter/journal callers."""
 
+from alpha_research.agents.model_contracts import ModelError
 
-class ModelError(RuntimeError):
-    def __init__(self, message, *, receipt=None):
-        super().__init__(message)
-        self.receipt = receipt
+__all__ = ["ModelError"]

@@ -6,8 +6,7 @@ model transport. The router itself never invokes a BRAIN tool or simulation.
 from threading import Lock
 
 from alpha_research.agents.configuration import RoleRoutingConfig
-from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse
-from alpha_research.integrations.model.errors import ModelError
+from alpha_research.agents.model_contracts import ModelError, ProviderRequest, ProviderResponse
 
 
 class RoleRouter:

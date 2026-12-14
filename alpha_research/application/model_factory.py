@@ -6,6 +6,7 @@ from alpha_research.agents.router import RoleRouter
 from alpha_research.agents.invocation import ModelInvocationService
 from alpha_research.agents.governance import ModelCallLedger
 from alpha_research.integrations.model.journal import ModelCallJournal
+from alpha_research.integrations.model.invocation_lifecycle import ProviderInvocationLifecycle
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.providers.cli import (
     CLI_COMMANDS,
@@ -61,10 +62,12 @@ def build_model_runtime(config):
 
 
 def build_model_invocations(model, state_root, *, governance=None, in_flight=None):
+    journal = ModelCallJournal(state_root)
     return ModelInvocationService(
         model,
         in_flight=in_flight,
-        journal=ModelCallJournal(state_root),
+        journal=journal,
+        lifecycle=ProviderInvocationLifecycle(journal),
         budget=ModelCallLedger(state_root, governance)
         if governance is not None
         else None,

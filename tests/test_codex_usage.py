@@ -7,7 +7,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 from pathlib import Path
 
-from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
+from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal, codex_thread_path
 from alpha_research.integrations.model.providers.executable import CliModelError
 
 
@@ -143,7 +143,7 @@ class CodexUsageTests(unittest.TestCase):
                 self.assertTrue(replay.replayed)
                 self.assertEqual(recorder.budget.status("R1")["reported_tokens"], 1050)
                 self.assertEqual(recorder.budget.status("R1")["attempts"], 1)
-                thread_path = recorder._thread_path("R1", None)
+                thread_path = codex_thread_path(recorder.state_root, "R1", None)
                 before = thread_path.with_name("usage.json").read_bytes()
                 recorder.invoke(request)
                 self.assertEqual(thread_path.with_name("usage.json").read_bytes(), before)
@@ -191,7 +191,7 @@ class CodexUsageTests(unittest.TestCase):
                     self.assertEqual(report["budget"]["reported_tokens"], 1050)
                     self.assertEqual(report["budget"]["attempts"], 1)
                 self.assertEqual(evidence, {path: path.read_bytes() for path in evidence})
-                self.assertEqual(CodexUsageJournal(recorder._thread_path("R1", None)).before_call(self.thread, "f"*32),
+                self.assertEqual(CodexUsageJournal(codex_thread_path(recorder.state_root, "R1", None)).before_call(self.thread, "f"*32),
                                  {"input_tokens": 1000, "output_tokens": 50})
                 self.assertEqual(run.call_count, 1)
 
@@ -229,7 +229,7 @@ class CodexUsageTests(unittest.TestCase):
                 recorder.reconcile_saved_call("R1", call_id)
             self.assertEqual(recorder.budget.read("R1"), before)
             with self.assertRaisesRegex(CliModelError, "settlement"):
-                CodexUsageJournal(recorder._thread_path("R1", None)).before_call(self.thread, "f"*32)
+                CodexUsageJournal(codex_thread_path(recorder.state_root, "R1", None)).before_call(self.thread, "f"*32)
             self.assertEqual(run.call_count, 1)
 
 

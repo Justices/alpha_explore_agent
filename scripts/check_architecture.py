@@ -75,6 +75,8 @@ def scan():
                     graph[module].add(target)
                 if module.startswith(("alpha_research.state.", "alpha_research.knowledge.")) and target.startswith(("alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "workbench")):
                     errors.append(f"{module}: infrastructure depends on application/control plane {target}")
+                if module in {"alpha_research.agents.invocation", "alpha_research.agents.router"} and target.startswith("alpha_research.integrations.model.providers"):
+                    errors.append(f"{module}: generic invocation depends on concrete provider {target}")
                 if module.startswith("alpha_research.integrations.") and target.startswith(("alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench")):
                     errors.append(f"{module}: integration depends on upper layer {target}")
     index, low, stack, active, cycles = {}, {}, [], set(), []

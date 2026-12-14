@@ -9,7 +9,7 @@ from alpha_research.integrations.model.evidence import read_trusted_json, check_
 from alpha_research.integrations.model.journal import ModelCallJournal
 from alpha_research.integrations.model.replay import replay_batch_call
 from alpha_research.integrations.model.sessions import index_path, merge_index
-from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
+from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal, codex_thread_path
 from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json
@@ -53,9 +53,7 @@ class ModelUsageCorrectionService:
                 "native_usage_events": events}
 
     def _thread_path(self, research_id, role, thread_id):
-        namespace = research_id if role is None else f"{research_id}:role:{role}"
-        key = hashlib.sha256(namespace.encode()).hexdigest()
-        path = self.root / "codex_threads" / key / "thread.json"
+        path = codex_thread_path(self.root, research_id, role)
         binding = read_trusted_json(path, label="Codex thread binding")
         if binding != {"status": "bound", "thread_id": thread_id}:
             raise ValueError("Codex research thread binding differs from usage evidence")

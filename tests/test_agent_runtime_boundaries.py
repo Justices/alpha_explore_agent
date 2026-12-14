@@ -10,6 +10,7 @@ from alpha_research.agents.decisions import (
 )
 from alpha_research.agents.model_contracts import ProviderRequest
 from alpha_research.application.model_factory import build_model_provider
+import ast
 import json
 import tempfile
 import unittest
@@ -50,6 +51,45 @@ def routes():
 
 
 class AgentRuntimeBoundaryTests(unittest.TestCase):
+    def test_invocation_and_router_do_not_import_concrete_providers(self):
+        root = Path(__file__).resolve().parents[1] / "alpha_research" / "agents"
+        for name in ("invocation.py", "router.py"):
+            tree = ast.parse((root / name).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                targets = ([node.module or ""] if isinstance(node, ast.ImportFrom)
+                           else [alias.name for alias in node.names]
+                           if isinstance(node, ast.Import) else [])
+                for target in targets:
+                    self.assertFalse(target.startswith("alpha_research.integrations.model.providers"),
+                                     f"{name}: {target}")
+
+    def test_provider_lifecycle_preserves_role_namespace_and_ephemeral_contract(self):
+        from alpha_research.integrations.model.invocation_lifecycle import ProviderInvocationLifecycle
+        from alpha_research.integrations.model.journal import ModelCallJournal
+        from alpha_research.integrations.model.errors import ModelError
+        from alpha_research.agents.model_contracts import ModelError as SharedModelError
+        self.assertIs(ModelError, SharedModelError)
+        with tempfile.TemporaryDirectory() as directory:
+            lifecycle = ProviderInvocationLifecycle(ModelCallJournal(Path(directory)))
+            config = {"provider": "codex_cli"}
+            call_id = "a" * 32
+            lead = lifecycle.request(config, "sample_task", {}, research_id="R1",
+                                     role="research_lead", call_id=call_id)
+            executor = lifecycle.request(config, "sample_task", {}, research_id="R1",
+                                         role="research_executor", call_id=call_id)
+            self.assertNotEqual(lead.thread_path, executor.thread_path)
+            self.assertEqual(lead.call_id, call_id)
+            self.assertEqual(lead.thread_path.name, "thread.json")
+            for spec, task in (
+                ({"provider": "codex_cli", "session": "ephemeral"}, "sample_task"),
+                ({"provider": "codex_cli", "session": "semantic_ephemeral"}, "analyze_field_semantics"),
+                ({"provider": "openai_sdk"}, "sample_task"),
+            ):
+                request = lifecycle.request(spec, task, {}, research_id="R1",
+                                            role="research_lead", call_id=call_id)
+                self.assertIsNone(request.thread_path)
+                self.assertIsNone(request.call_id)
+
     def test_resolved_nested_backend_state_cannot_mutate_router(self):
         router = RoleRouter(routes(), backend_factory=build_model_provider)
         first = router.route_for("sample_task")
