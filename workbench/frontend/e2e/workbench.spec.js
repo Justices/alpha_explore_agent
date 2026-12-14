@@ -61,7 +61,24 @@ async function mockWorkbenchApi(page){
       ]}
       else if(path==='/api/catalog/datasets')body={source:'BRAIN',complete:true,datasets:[],categories:[],missing_universes:[]}
       else if(path==='/api/models')body={entries:[]}
-      else if(path==='/api/evaluations')body={rows:[],page:1,total:0,total_pages:1}
+      else if(path==='/api/evaluations'){
+        const kind=url.searchParams.get('kind')||'candidate'
+        const pageNumber=Number(url.searchParams.get('page')||1)
+        const pageSize=Number(url.searchParams.get('page_size')||20)
+        const sort=url.searchParams.get('sort')||'updated_at'
+        const direction=url.searchParams.get('direction')||'desc'
+        body={kind,rows:[{id:'evaluation-1',alpha_id:'AGENT-1',workflow:'regular',
+          evidence_origin:'PLATFORM',ra_fail_count:0,candidate_status:'CANDIDATE',
+          preferred_status:'PENDING_PREFERRED',status:'CANDIDATE',
+          metrics:{sharpe:1.6,fitness:1.2,turnover:.2,drawdown:.1,coverage:.9,robustness:.85,costs:.02},
+          correlations:{prod:.3,self:.1,pairwise:.2},
+          gate_evidence:{ra_final:'pass',ra_fail_count:0,correlation_allowed:true},
+          evidence_refs:{local_self_correlation:{status:'pass',value:.2,limit:.7,window_years:4,comparison_count:18,complete:true}},
+          policy_current:true,qualified:true,failures:[],pending:[],
+          policy_sha256:policySha,evidence_sha256:'1'.repeat(64),
+          source_ref:'source.json',candidate_ref:'candidate.json'}],
+          page:pageNumber,page_size:pageSize,total:1,total_pages:1,sort,direction}
+      }
       else if(path==='/api/slots')body={available:0}
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
@@ -107,6 +124,18 @@ test('all migrated routes render without issuing platform writes',async({page})=
   }
   expect(writes).toEqual([])
   expect(pageErrors).toEqual([])
+})
+
+test('audit history exposes all stored metrics and gate evidence without recalculating qualification',async({page})=>{
+  await mockWorkbenchApi(page)
+  await page.goto('/vue/#/audit')
+  await expect(page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})).toBeVisible()
+  await expect(page.getByText('0.1 / 0.9 / 0.85 / 0.02')).toBeVisible()
+  await expect(page.getByText('pass / 0.2 / 0.7')).toBeVisible()
+  const detail=page.locator('details').filter({hasText:'审核 / 证据明细'}).first()
+  await detail.locator('summary').click()
+  await expect(detail.locator('pre.detail')).toContainText('gate_evidence')
+  await expect(detail.locator('pre.detail')).toContainText('thresholds')
 })
 
 test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
