@@ -13,33 +13,102 @@ research-scope conflicts, the approved scope document takes precedence.
 requirements and historical phase documents live only in Git history. Do not
 inject superseded constraints from them. The user's current request takes precedence.
 
-## Architecture implementation principles
+## Architecture implementation principles (mandatory)
 
-- Apply SRP, OCP, LSP, DIP, ISP and the Law of Demeter to new or modified
-  modules. Treat these as design and review acceptance constraints, not a
-  mandate to maximize class counts, inheritance or abstraction layers.
+These six principles are standing engineering requirements for **all future
+code design, implementation, extension, refactoring, bug fixes and code
+reviews** in this repository, not just the current M work packages or the
+cognition modules. Apply them to every affected layer and boundary, including
+domain, application, orchestration, workflows, integrations, infrastructure,
+CLI, Workbench and tests. They are acceptance constraints, not optional
+recommendations or a mandate to maximize class counts, inheritance or
+abstraction layers.
+
+### Six design principles
+
+- **SRP — Single Responsibility Principle:** Give each module, class and
+  service a cohesive responsibility and a clear reason to change. Separate
+  domain decisions, application coordination, platform I/O, persistence,
+  transport and presentation according to their actual ownership. A
+  coordinating use case must not absorb the algorithms or storage details
+  owned by other modules.
+- **OCP — Open/Closed Principle:** At justified extension points, extend
+  behavior through stable contracts, registered strategies or composition
+  rather than scattering new type checks and special cases through the core
+  workflow. Changes to the authoritative business or platform rule belong
+  to its owner; do not mechanically prohibit necessary modifications or
+  introduce speculative abstraction.
+- **LSP — Liskov Substitution Principle:** A replacement implementation must
+  preserve the contract's preconditions, postconditions, invariants,
+  observable behavior, error semantics, side effects, identity, evidence,
+  budget, authorization, stop and recovery guarantees. Validate replacements
+  with shared contract tests, including negative paths. Do not use inheritance
+  solely for code reuse or require callers to recognize concrete subtypes
+  to obtain correct behavior.
+- **DIP — Dependency Inversion Principle:** High-level research and domain
+  policies depend on stable, consumer-owned contracts, not concrete HTTP
+  clients, model providers, repositories, UI or another domain's internals.
+  Inject adapters at the application composition boundary. Keep dependency
+  directions explicit and avoid cyclic dependencies. Prefer ordinary pure
+  functions where no variable boundary requires an abstraction.
+- **ISP — Interface Segregation Principle:** Expose narrow interfaces based
+  on each consumer's actual use cases and permissions. Separate read,
+  mutation, simulation, credential and recovery capabilities where their
+  responsibilities differ. Do not force consumers or test doubles to
+  implement unrelated operations or give read-only modules unnecessary
+  write authority.
+- **LoD — Law of Demeter:** Collaborate through the owning module's public
+  contract. Do not reach through runtime/client/repository object chains,
+  private fields, storage layouts or another domain's internal workflows.
+  Encapsulate internal structure behind the appropriate owner without
+  creating pass-through layers that add no meaningful boundary.
+
+### Repository-specific invariants
+
 - Keep Platform Foundation, Data Intelligence, Research Intelligence and
   Research Execution independently usable, with cohesive responsibilities.
   Dependencies on verified platform facts are mandatory; dependencies on
   cognition knowledge are optional. Missing optional knowledge must not
   become a general research admission gate.
-- Define consumer-owned, narrow protocols for volatile boundaries; inject
-  implementations at the application composition boundary. Domain code
-  must not depend on Workbench, a concrete provider, storage implementation,
-  or another domain's private workflow. Do not traverse another object's
-  internal runtime/client/repository chain across a boundary.
-- Extend classification, diagnostic, model and knowledge policies through
-  justified extension points. Preserve existing contracts, including error,
-  identity, evidence, budget, stop and recovery behavior for substitutes.
-  Prefer composition over inheritance for unrelated responsibilities.
-- Maintain one owner for each platform fact, cache, simulation intent,
-  budget and knowledge publication rule. Reuse existing infrastructure;
-  avoid duplicated validation, generic manager classes, speculative
-  interfaces and parallel execution paths.
-- Before closing an existing M work package, review changed responsibilities,
-  dependency directions, extension points, substitutability and failure
-  isolation; record actual static/contract-test evidence and outstanding
-  violations under the current design. Do not create additional P/M phases.
+- Maintain one authoritative owner for each platform fact, cache, simulation
+  intent, budget and knowledge publication rule. Reuse existing
+  infrastructure; avoid duplicated validation, generic manager classes,
+  speculative interfaces and parallel execution paths.
+- Prefer composition over inheritance for unrelated responsibilities.
+  Extend classification, diagnostic, model and knowledge policies through
+  justified extension points without weakening existing execution,
+  qualification, evidence, authorization or recovery contracts.
+
+### Mandatory design, review and acceptance gates
+
+- Before a substantive code change, inspect the existing design and affected
+  call paths. Identify responsibility owners, module boundaries, dependency
+  directions, public contracts, justified extension points and affected
+  invariants. Use the current design rather than inventing a competing
+  architecture; record material architectural changes in
+  `design/CURRENT_DESIGN.md`.
+- During implementation, review the affected code against all six principles,
+  including existing violations in the touched path. Do not introduce or
+  worsen a violation. Correct relevant violations within the authorized
+  scope; record any unresolved violation, impact and required remediation
+  explicitly instead of silently expanding scope or claiming compliance.
+- Before declaring a code change or work package complete, review changed
+  responsibilities, dependency directions, extension points, substitutability,
+  interface boundaries, encapsulation and failure isolation. Use relevant
+  source/import checks, contract tests and integration or recovery tests as
+  appropriate. Review all six principles; mark genuinely inapplicable
+  checks with a reason rather than claiming blanket compliance.
+- Record actual verification evidence and outstanding violations in the
+  existing review/acceptance records under the current design. A structural
+  change, source inspection, authored test or queued CI run is not proof of
+  a passed runtime contract. If test execution is deferred or unauthorized,
+  retain the corresponding validation as pending. Do not mark an affected
+  exit condition satisfied without its required evidence.
+- These gates apply to every subsequent work package and maintenance change.
+  Keep the existing P/M phase structure and authorization boundaries;
+  do not create additional phases, execute unauthorized tests or real
+  platform operations, or weaken the research contract to satisfy a
+  structural principle.
 
 ## Model and platform responsibilities
 
