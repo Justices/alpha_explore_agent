@@ -796,3 +796,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Windows：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3。
 - macOS：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3。
 - 运行均使用锁定 npm 依赖；跨平台浏览器测试只使用 Mock API。Python HTTP 测试使用临时状态根和空凭证。没有模型、BRAIN、Simulation、Alpha 提交或生产平台写操作。
+
+
+## 2026-12-14 · Browser / HTTP CI 自动验收证据
+
+- Run `49229132682`：SUCCESS。44/44 contracts；Vite production build；mock browser 3/3；真实 Python HTTP + 双会话 ETag CAS 1/1。
+- Run `49229516975`：SUCCESS。Ubuntu 主 job、Windows browser matrix、macOS browser matrix 全部成功；Windows/macOS 各 44/44 contracts、build、3/3 browser tests；Ubuntu 真实 HTTP CAS 1/1。
+- 仍需做完整旧版交互逐项映射；跨平台 Python HTTP server 进程管理和真实平台端到端不在此范围内。

@@ -1475,3 +1475,10 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - Windows `windows-latest`：44/44 Node 契约测试、生产构建、3/3 mock Chromium 浏览器测试通过。
 - macOS `macos-latest`：44/44 Node 契约测试、生产构建、3/3 mock Chromium 浏览器测试通过。
 - 这证明当前迁移页面的核心浏览器交互在三平台运行器上可用；不代表全部旧版功能已迁移，也不代表真实平台凭证、BRAIN、模型、Simulation 或 Alpha 提交已经验收。
+
+
+### 12.16 前端与真实 HTTP/CAS 自动验收结果（2026-12-14）
+
+- GitHub Actions Run `49229132682`（Commit `00a48d56a89d83e0830650ef8f0d9bc0968a6ff0`）SUCCESS：44/44 Node 契约测试、Vite build、3/3 mock Chromium 交互测试、1/1 Python Workbench HTTP 双会话 ETag CAS 测试通过。
+- Run `49229516975`（Commit `2859dac3e48c4625eb7c42ea82ca18ee68cc86e3`）SUCCESS：Ubuntu 主 job 与 Windows/macOS browser-cross-platform 两个矩阵 job 全部通过。Windows/macOS 各完成 44/44 Node contracts、生产构建、3/3 Chromium mock-browser 测试；Ubuntu 再次完成 1/1 真实 Python HTTP CAS。
+- 已有测试覆盖九个 Vue 路由、Agent Candidate 的证据匹配、四 Alpha 对比、手工 Case/Alpha 创建及 ETag CAS。尚未覆盖全量旧版每个交互、全平台真实后端服务和真实 BRAIN/模型行为。
