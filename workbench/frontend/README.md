@@ -1,16 +1,16 @@
-# Vue 3 模块化 Workbench（只读试行）
+# Alpha Research Workbench — Vue 3 渐进式模块化
 
-这是对 `AlphaResearchWorkbench.html` 的渐进式重构试行，而不是另起一套量化业务平台。权威设计见 `design/CURRENT_DESIGN.md` §12。
+本目录是对 `workbench/AlphaResearchWorkbench.html` 的业务模块拆分，**不是新的 Agent/平台 API**。工作台仍然访问现有 `workbench/http/handler.py` 的 `/api/*`，后端是平台事实、候选审核、锁、凭证、恢复与非幂等 Simulation 的唯一授权方。权威设计：`design/CURRENT_DESIGN.md` §12。
 
-## 使用
+## 启动
 
-先从仓库根目录启动已有 Python Workbench 后端（不自动触发 BRAIN 请求）：
+从仓库根目录，在一个终端启动 Python 工作台服务：
 
 ```bash
 python workbench/serve.py --port 8765
 ```
 
-然后在另一个终端：
+另一个终端进入 Vue 项目：
 
 ```bash
 cd workbench/frontend
@@ -18,20 +18,43 @@ npm install
 npm run dev
 ```
 
-本地开发访问 `http://127.0.0.1:5173/vue/`。开发代理把同源 API 路由转发到 `127.0.0.1:8765`；不要暴露开发服务到公网。
-
-构建并由 Python 服务提供预览资源：
+开发访问 `http://127.0.0.1:5173/vue/`（Vite 的 `/api` 开发代理固定转到 `127.0.0.1:8765`）。构建及本地预览：
 
 ```bash
 cd workbench/frontend
 npm run build
 ```
 
-打开 `http://127.0.0.1:8765/vue/`；旧版始终在 `http://127.0.0.1:8765/`。构建产物未生成时 Vue 入口返回 503，并不会自动代替旧工作台。
+已构建时访问 `http://127.0.0.1:8765/vue/`；原版仍在 `http://127.0.0.1:8765/`。**不要把端口绑定到公网**。Vue 预览尚未构建时服务返回明确的 503，不暗中替换旧版页面。
 
-## 已覆盖与未覆盖
+## 业务模块与契约
 
-- 已覆盖：Vue Shell、Hash 路由、统一只读 API 端口、独立错误/空态、Agent 总览、研究任务和审核证据。
-- 未覆盖：编辑、启动/停止/恢复、模型/凭证写入、指标对比、目录画像/认知/反馈、JSON 导入导出、记录版本化写入与提交动作；这些使用旧版。
-- 试行页面所有数值来自当前服务端，未知指标显示「—」，不得据此推断通过 Candidate/Preferred。前端只读 API 不改变 RA/相关性门禁。
-- 本仓库尚未提交 npm lockfile；首次依赖安装与真实构建/浏览器验证是独立验收项，未通过前不切换主入口。
+| 功能模块 | 入口 | 当前代码覆盖范围 |
+|---|---|---|
+| 总览 | /vue/#/overview | Agent 状态、手工记录、Candidate/Preferred 证据状态只读 |
+| 研究任务 | /vue/#/research | Regular/PPA/Super/Optimization 范围、模型与预算选择，显式授权启动和计划，受管任务停止/回执恢复/Regular 续跑/删除、日志查询 |
+| Alpha 对比 | /vue/#/compare | 并排最多四条，Agent 指标仅显示唯一匹配的非模拟 SHA/ID 审核证据，手工记录另行标记 |
+| 审核优选 | /vue/#/audit | 当前生效策略只读、Candidate/Preferred 历史服务器排序分页，不从前端重算资格 |
+| 手工记录 | /vue/#/records | 新建手工 Case/Alpha，ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
+| 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录与类型画像 |
+| 研究认知 | /vue/#/intelligence | 已发布研究方向/方法/信号模式与版本/冲突证据只读查询；不把提议当成信号实测 |
+| 反馈待办 | /vue/#/feedback | 账号来源校验的 inbox、人工复核/拒绝/待补、固定反馈重试（显式确认） |
+| 字段预研 | /vue/#/prestudy | 跨 Dataset 精确 Field SHA Pin、分组预算及用户单次明确授权诊断 Simulation 的受管入口 |
+
+职责划分：`src/app` 持有外壳和按需路由；`src/features` 按业务领域独立呈现和封装纯请求投影；`src/shared/api` 是唯一 HTTP 客户端；`src/shared/catalog` / `src/shared/ui` 承载共享范围和展示组件；`src/shared/state` 用 Pinia 维护多接口状态。禁止页面直连 BRAIN、Python 状态文件或 Agent 内部实现。
+
+## 尚未迁移与验收约束
+
+**这不是已经完成验收的新版**。仍在旧 `/` 的功能包括：已有手工 Alpha 的复杂编辑与关联证据失效链、分类知识发布/图谱的完整交互、独立认知任务创建、全部状态面板细节的可用性核对。旧单文件保持原样可回滚，直到原功能全覆盖、跨窗口 CAS 和恢复一致性、异常与安全回归、真实浏览器交互验收满足设计方案，才允许切换 `/`。
+
+可在本地执行源级离线验证（当前尚未实测该命令的最终结果）：
+
+```bash
+cd workbench/frontend
+npm run test:contracts
+npm run build
+```
+
+已有 Node 原生 `node:test` 纯请求/候选证据匹配/记录合并/目录范围/字段预研契约用例；不会调用 BRAIN。需要先安装 Node（符合 `package.json` engines）和 npm 依赖。**尚无 lockfile，构建可复现性待完善**。本次通过 GitHub 读取源码核对了 JavaScript/单文件组件 `script setup` 的语法与相对 import 解析，但 **Vue SFC 模板编译、Vite 构建、Python HTTP 集成、自动化离线测试和浏览器交互均未运行，状态为 PENDING**。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
+
+平台真实证据原则：Region、Dataset、Field、算子和授权均从现有 Python 端读取；目录源/时效明确展示；未知不等于零，不以静态示例代替实测，不自行提升 Candidate/Preferred。所有会真实调用平台的动作都必须由用户在页面明确确认，且继续接受服务端所有准入、恢复、配额及 CAS 校验。

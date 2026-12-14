@@ -661,3 +661,13 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 未迁移：创建/编辑、启动停止恢复、数据目录、研究认知、指标对比、导入导出、全部写接口；继续使用旧 `/`。未触发 BRAIN/真实模型/Simulation/Alpha 提交。切换主入口仍须满足 §12.5 和既有 M6 集中验收。
 
 - 对已提交 Vue 前端 13 个 JS / Vue script 源文件进行了 V8 语法解析，全部通过；对 `overviewCounts` 的证据未知/零值区分、实际计数及 `taskGroups` 历史契约不可恢复投影执行了 3 组离线纯函数断言，通过。**该验证不等于 Vue SFC 模板编译、npm 构建、Python HTTP 集成或真实浏览器验收。**
+
+
+## 2026-12-14 · Vue 工作台模块迁移批次（增量验收证据）
+
+- 施工基线：前序 Vue 只读试行后继续在 `refactor/configurable-codex-agy-runtime`；此批工程涉及 `shared/api`、`shared/state`、按需 `features`、路由/导航、纯函数契约用例，**未覆盖/删除旧 HTML**，未修改 Agent 既有平台准入、Simulation/Alpha 提交边界。
+- 新代码覆盖：三研究工作流与 PPA 的操作表单、任务监督器控制、审计/指标对比、手工记录 CAS 导入导出、平台目录和结构画像、已发布研究认知、反馈 inbox/复核、跨 Dataset 精确 Field 预研。所有平台读写均通过本地 Workbench 的既有 API，Vue 只做用户输入和服务端状态展示。
+- 对照源码契约：研究模型列表确认为 `/api/models.entries`；字段目录是单 Dataset 分区扫描，游标绑定完整范围/账号/快照，非全局数量；反馈 Inbox 分页游标实际为 `{task_id,batch_ref,proposal_cursor}` 复合对象（已修正初版前端误判为字符串的问题）；字段预研的 `FieldPrestudyGroup` 严格要求 D1、32 字节十六进制 operation ID、显式用户授权、单组字段摘要列表和总/分组预算一致。
+- 离线源级检查：分 4 批从最新功能分支读取 33 个前端 JS/Vue 脚本；33/33 V8 语法解析通过，相对 import 路径 70/70 存在。曾因仅对 JS/Vue 建索引而把三个 CSS 引入标成缺失，改为全 Git tree 建索引后重查通过；不是实际模块构建。已针对纯函数做少量内存断言，添加 Node `node:test` 用例但**未运行 node 测试命令**。
+- 六原则静态复核：SRP 以 API、状态、纯请求转换、展示按领域分离；OCP 新增路由与独立 feature；LSP 后端原合同与旧入口均不替换；DIP/ISP 页面使用窄 API 客户端而非后端内部对象；LoD 页面不能访问 Python、运行状态文件或 BRAIN。以上为源码层观察，不构成所有运行场景的充分证明。
+- **待验证（PENDING）**：npm lockfile 与依赖安装、Vue SFC 编译、`npm run build`、`npm run test:contracts`、Python HTTP/认证/Origin/ETag/恢复与完整 UI 回归、浏览器交互和跨平台表现。自动 GitHub CI 运行状态需要按最终 SHA 单独核验；未据此声明测试通过。真实平台/BRAIN、模型、回测和 Alpha 提交在本批均未执行。

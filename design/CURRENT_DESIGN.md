@@ -1339,3 +1339,14 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 离线 HTTP：旧 `/` 仍可用；未构建时 `/vue/` 失败可解释；构建后 `/vue/` 及 CSS/JS 可以读取，`/api/status` 等仍以旧契约服务；`/vue/../` 无法读任意文件。交互：刷新、错误/空态、导航、历史状态只读展示，不把未知/非终态误判为合格。
 - 全量自动化、真实浏览器交互、BRAIN 平台/模型真实性与非幂等动作**不是本次试行通过的推论**，未执行的检查必须保留 PENDING。前端编译依赖 Node 与 npm 安装，本环境无法下载依赖时只报告代码级验证，不声称已构建。
 - 验证证据仍记录在既有 `design/OFFLINE_VALIDATION.md`；不新增 P/M 阶段，不改变现行 M4/M5/M6 验收门槛。
+
+
+### 12.6 Vue 迁移的实际施工与验证状态（2026-12-14）
+
+本节补记已在 `refactor/configurable-codex-agy-runtime` 实际提交的增量工程，不改变 §12 的权威架构、M4/M5/M6 阶段或切换门槛：
+
+- **前端业务域**：`features/research`（三研究流程与 PPA、研究计划、模型/凭证选择、受管任务控制）、`features/compare`（唯一匹配权威候选指纹，手工数据不充作 Agent 结果）、`features/audit`（服务器分页历史及策略证据）、`features/records`（ETag CAS、新建手工记录、v1 JSON 非覆盖合并）、`features/catalog`（平台有效 Region/Delay/Universe + Dataset/Category/Field 分区查询与结构画像）、`features/intelligence`（已发布方向/方法/信号与知识历史只读）、`features/feedback`（显式人工决定及固定来源重试）、`features/prestudy`（明确 Field ID/定义 SHA 冻结及预算精确分配）。
+- **共用边界**：所有前端请求收敛在 `shared/api`；`shared/catalog/scope.js` 与 `shared/ui/ScopePicker.vue` 跨功能复用，不让各 feature 横向访问对方私有实现。没有新增第二个平台客户端、Agent 入口、缓存根、业务准入引擎或研究状态目录。所有菜单由 Router 动态导入，旧 `/` 保持可用，新 `/vue/` 只在已构建产物存在时提供。
+- **安全与保守语义**：研究启动、字段预研及反馈写操作必须由用户在页面显式授权；未知 POST 回执以固定 operation_id、刷新任务及人工核对处理，不以用户端重试覆盖服务端非幂等规则。Field Prestudy 使用实际 `FieldPrestudyGroup` 现有契约（1–16 Dataset、≤100 Field、≤1200 诊断表达式、D1、完整定义 SHA pin），不绕过 account-slot/预算/读回门禁。目录 D0 的只读发现不等于 Regular D0 准入。审计结论不由前端推算。
+- **源码检查**：读取了当前功能分支 33 个前端 JS/Vue 源文件，进行 V8 语法解析及 70 条相对 import 路径存在性核对，均通过。单文件组件检查范围仅限 `script setup` 和模板边界存在，不包括 Vue 模板编译。新增 `node:test` 纯函数用例，但**未实际运行**；没有 `npm run build`、真实浏览器验收或服务端 HTTP 集成证据，不能声明功能验收通过。
+- **剩余不等价点**：大文件 `AlphaResearchWorkbench.html` 并未删除或切换；已有手工 Alpha 复杂编辑/证据失效联动、分类知识发布及图谱下钻、独立认知任务创建、全部旧版表单/错误态兼容和跨平台 UI 行为尚未完工。正式入口切换与旧版下线前必须补齐这些契约和离线/交互验证，不能用静态源码检查替代 §12.5/M6 的退出标准。
