@@ -8,10 +8,35 @@ const readers = {
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
     agent: null, recordsResult: null, launches: null, launchStatus: null, credentials: null, tasks: null,
-    errors: {}, loading: false, refreshedAt: null, requestSequence: 0
+    errors: {}, loading: false, refreshedAt: null, requestSequence: 0,
+    launchRequestSequence: 0, agentRequestSequence: 0
   }),
   getters: { records: s => s.recordsResult?.records ?? null },
   actions: {
+    async refreshLaunchState() {
+      const sequence = ++this.launchRequestSequence
+      const results = await Promise.allSettled([readLaunchStatus(), readLaunches()])
+      if (sequence !== this.launchRequestSequence) return
+      const errors = { ...this.errors }
+      if (results[0].status === 'fulfilled') { this.launchStatus = results[0].value; delete errors.launchStatus }
+      else { this.launchStatus = null; errors.launchStatus = results[0].reason?.message || '启动状态读取失败' }
+      if (results[1].status === 'fulfilled') { this.launches = results[1].value; delete errors.launches }
+      else { this.launches = null; errors.launches = results[1].reason?.message || '启动历史读取失败' }
+      this.errors = errors
+    },
+    async refreshAgentState() {
+      const sequence = ++this.agentRequestSequence
+      try {
+        const value = await readAgentStatus()
+        if (sequence !== this.agentRequestSequence) return
+        this.agent = value
+        const errors = { ...this.errors }; delete errors.agent; this.errors = errors
+      } catch (error) {
+        if (sequence !== this.agentRequestSequence) return
+        this.agent = null
+        this.errors = { ...this.errors, agent: error?.message || 'Agent 状态读取失败' }
+      }
+    },
     async refresh() {
       const sequence = ++this.requestSequence
       this.loading = true
