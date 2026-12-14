@@ -287,6 +287,9 @@ def operator_signature(name, definition):
             continue
         key, separator, default = part.partition("=")
         key = key.strip()
+        numbered = re.fullmatch(r"([A-Za-z_][A-Za-z_]*)\s+([0-9]+)", key)
+        if numbered:
+            key = numbered.group(1) + numbered.group(2)
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or key in names:
             return None
         if separator:

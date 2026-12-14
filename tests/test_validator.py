@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.expressions.validator import load_catalog, load_operators, regular_operator_names, validate
+from alpha_research.expressions.validator import load_catalog, load_operators, regular_operator_names, operator_signature, validate
 
 FIX = Path(__file__).parent / "fixtures"
 CATALOG = load_catalog(str(FIX / "catalog_risk60.json"))
@@ -124,6 +124,12 @@ class TestRejections(unittest.TestCase):
 
 
 class TestLiveOperatorEvidence(unittest.TestCase):
+    def test_numbered_parameter_with_space_preserves_live_arity(self):
+        definition = "if_else(input1, input2, input 3)"
+        self.assertEqual(operator_signature("if_else", definition)["names"],
+                         ["input1", "input2", "input3"])
+        self.assertIsNone(operator_signature("if_else", "if_else(input1, input 3, input3)"))
+
     def setUp(self):
         self.catalog = {"signal_a": {"type": "MATRIX", "dataset": "analyst69"}}
         self.operators = [
