@@ -110,11 +110,11 @@ async function submit(){
   try{
     const result=await startCognitionTask(request)
     try{sessionStorage.removeItem(STORAGE_KEY)}catch{}
-    await store.refresh()
+    try{await store.refresh()}catch{}
     emit('started',result)
   }catch(e){
     error.value=e.message+'。操作标识保持不变；如结果未知，先核对任务列表，再使用相同请求恢复，不要创建新的重复任务。'
-    await store.refresh()
+    try{await store.refresh()}catch{}
   }finally{busy.value=false}
 }
 </script>
