@@ -276,25 +276,28 @@ def handler_for(
             if self.headers.get("Host") != f"127.0.0.1:{port}":
                 self.send_error(403)
                 return
-            if self.path == "/":
-                self.respond(
-                    200,
-                    "text/html; charset=utf-8",
-                    (WORKBENCH / "AlphaResearchWorkbench.html").read_bytes(),
-                )
-                return
             url = urlsplit(self.path)
-            if url.path in {"/vue", "/vue/"} or url.path.startswith("/vue/assets/"):
+            if url.path in {"/vue", "/vue/"}:
+                # Keep the former preview URL as a one-way compatibility alias.
+                self.send_response(308)
+                self.send_header("Location", "/")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if url.path == "/" or url.path.startswith("/assets/"):
                 try:
                     path, content_type = resolve_vue_asset(self.path)
                     self.respond(200, content_type, path.read_bytes())
                 except ValueError:
-                    self.respond(404, "text/plain; charset=utf-8", "Vue 静态资源路径无效".encode("utf-8"))
+                    self.respond(404, "text/plain; charset=utf-8", "工作台静态资源路径无效".encode("utf-8"))
                 except (FileNotFoundError, OSError):
-                    code = 503 if url.path in {"/vue", "/vue/"} else 404
-                    self.respond(code, "text/plain; charset=utf-8",
-                                 ("Vue 试行版尚未构建：请在 workbench/frontend 运行 npm install 和 npm run build"
-                                  if code == 503 else "Vue 静态资源不存在").encode("utf-8"))
+                    code = 503 if url.path == "/" else 404
+                    message = (
+                        "Vue 工作台尚未构建：请在 workbench/frontend 运行 npm ci 和 npm run build"
+                        if code == 503 else "工作台静态资源不存在"
+                    )
+                    self.respond(code, "text/plain; charset=utf-8", message.encode("utf-8"))
                 return
             if url.path == "/api/data-profiles":
                 try:

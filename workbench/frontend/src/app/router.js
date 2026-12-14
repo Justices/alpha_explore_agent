@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 export default createRouter({
-  history:createWebHashHistory('/vue/'),
+  history:createWebHashHistory('/'),
   routes:[
     {path:'/',redirect:'/overview'},
     {path:'/overview',name:'overview',component:()=>import('../features/overview/OverviewPage.vue')},

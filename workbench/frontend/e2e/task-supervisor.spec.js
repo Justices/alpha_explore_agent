@@ -58,7 +58,7 @@ test('regular recovery uses the original task and campaign evidence without resu
     if (dialog.type() === 'prompt') await dialog.accept('campaign-regular-001')
     else await dialog.accept()
   })
-  await page.goto('/vue/#/research')
+  await page.goto('/#/research')
   const row = page.locator('tr').filter({ hasText: 'task-regular-001' })
   await expect(row.getByRole('button', { name: '回执恢复' })).toBeVisible()
   await row.getByRole('button', { name: '回执恢复' }).click()
@@ -72,13 +72,13 @@ test('regular recovery uses the original task and campaign evidence without resu
       target: 'campaign-regular-001'
     }
   })
-  await expect(page.locator('p.notice[role="status"]')).toContainText('RECOVERY_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'RECOVERY_ACCEPTED' })).toContainText('RECOVERY_ACCEPTED')
 })
 
 test('regular campaign resume preserves the original model snapshot', async ({ page }) => {
   const writes = await installTaskApi(page)
   page.on('dialog', async dialog => { await dialog.accept() })
-  await page.goto('/vue/#/research')
+  await page.goto('/#/research')
   const row = page.locator('tr').filter({ hasText: 'task-regular-001' })
   await row.getByRole('button', { name: '续跑 Regular' }).click()
   await expect.poll(() => writes.length).toBe(1)
@@ -92,7 +92,7 @@ test('regular campaign resume preserves the original model snapshot', async ({ p
       executor: 'codex-cli'
     }
   })
-  await expect(page.locator('p.notice[role="status"]')).toContainText('RESUME_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'RESUME_ACCEPTED' })).toContainText('RESUME_ACCEPTED')
 })
 
 test('local campaign evidence deletion requires the exact campaign id', async ({ page }) => {
@@ -101,7 +101,7 @@ test('local campaign evidence deletion requires the exact campaign id', async ({
     if (dialog.type() === 'prompt') await dialog.accept('campaign-regular-001')
     else await dialog.accept()
   })
-  await page.goto('/vue/#/research')
+  await page.goto('/#/research')
   const row = page.locator('tr').filter({ hasText: 'task-regular-001' })
   await row.getByRole('button', { name: '删除本地证据' }).click()
   await expect.poll(() => writes.length).toBe(1)
@@ -113,5 +113,5 @@ test('local campaign evidence deletion requires the exact campaign id', async ({
       task_id: 'task-regular-001'
     }
   })
-  await expect(page.locator('p.notice[role="status"]')).toContainText('DELETE_ACCEPTED')
+  await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'DELETE_ACCEPTED' })).toContainText('DELETE_ACCEPTED')
 })

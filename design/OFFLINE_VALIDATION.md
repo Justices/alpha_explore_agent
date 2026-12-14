@@ -876,3 +876,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Windows：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
 - macOS：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
 - 测试覆盖停止确认取消时无写请求、确认后仅按原 task_id 发送 stop、回读 stop_requested 后禁止重复点击。停止请求受理不等于任务终止。所有任务 API 均由 Mock API 控制，未停止真实任务或触发平台副作用。
+
+
+## 2026-12-14 · Vue 工作台单一正式入口与旧 HTML 淘汰
+
+- 代码变更：`workbench/AlphaResearchWorkbench.html` 已从仓库删除；Python Handler 的 `/` 提供 Vue 构建产物，`/assets/*` 提供指纹资源，旧 `/vue/` 地址 308 重定向到根入口。
+- 验收覆盖：旧内联脚本行为测试迁移为 Vue Node 契约/Playwright 测试；增加审核历史排序、分页、每页条数及 Candidate/Preferred 独立状态测试；增加 Campaign 删除必须绑定原 Task ID 的契约测试。
+- 此处记录的最终 CI Run 与最终提交 SHA 待全部平台回归完成后补齐。无真实模型、BRAIN、Simulation 或 Alpha 提交。
