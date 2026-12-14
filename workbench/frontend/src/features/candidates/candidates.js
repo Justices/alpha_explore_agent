@@ -17,11 +17,14 @@ export function filterCandidateRows(rows,filters={}){
     if(query&&!([row.id,row.name,row.alphaId,row.candidateId].some(value=>String(value||'').toLowerCase().includes(query))))return false
     if(filters.metric){
       const actual=row.metrics?.[filters.metric]
-      if((filters.minMetric!==undefined&&filters.minMetric!==null&&String(filters.minMetric).trim()!=='' )||
-        (filters.maxMetric!==undefined&&filters.maxMetric!==null&&String(filters.maxMetric).trim()!=='')){
+      const hasMin=String(filters.minMetric??'').trim()!==''
+      const hasMax=String(filters.maxMetric??'').trim()!==''
+      if(hasMin||hasMax){
         if(typeof actual!=='number'||!Number.isFinite(actual))return false
-        if(String(filters.minMetric??'').trim()!==''&&actual<Number(filters.minMetric))return false
-        if(String(filters.maxMetric??'').trim()!==''&&actual>Number(filters.maxMetric))return false
+        const min=hasMin?Number(filters.minMetric):null,max=hasMax?Number(filters.maxMetric):null
+        if((hasMin&&!Number.isFinite(min))||(hasMax&&!Number.isFinite(max)))return false
+        if(hasMin&&actual<min)return false
+        if(hasMax&&actual>max)return false
       }
     }
     for(const [filterKey,metric,direction] of metricRules){
