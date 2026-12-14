@@ -6,6 +6,7 @@ on:
       - refactor/configurable-codex-agy-runtime
       - feat/workbench-vue-root-cutover
     paths:
+      - "scripts/check_architecture.py"
       - "alpha_research/**"
       - "tests/**"
       - "config*.json"
@@ -61,6 +62,9 @@ jobs:
         run: python -m pip install -e .
       - name: Compile
         run: python -m compileall -q alpha_research tests
+      - name: Static architecture audit
+        if: runner.os == 'Linux'
+        run: python scripts/check_architecture.py
       - name: Registry CLI smoke (no provider or BRAIN calls)
         run: |
           python -m alpha_research models list

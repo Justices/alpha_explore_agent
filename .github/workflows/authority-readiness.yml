@@ -15,6 +15,11 @@ on:
       - "MANIFEST.in"
       - ".github/workflows/authority-readiness.yml"
   workflow_dispatch:
+    inputs:
+      full_regression:
+        description: Run the full offline suite for release evidence
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,5 +89,6 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_research_final_release.py' -v
       - name: Production release remains negative
         run: python -m unittest discover -s tests -p 'test_research_release_gate.py' -v
-      - name: Full offline regression (all business modules)
+      - name: Full offline regression (release evidence only)
+        if: github.event_name == 'workflow_dispatch' && inputs.full_regression
         run: python -m unittest discover -s tests -v

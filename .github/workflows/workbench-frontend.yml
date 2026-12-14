@@ -15,14 +15,13 @@ on:
       - "workbench/frontend/e2e-backend/**"
       - "workbench/frontend/playwright.config.js"
       - "workbench/frontend/playwright.backend.config.js"
-      - "workbench/frontend/e2e-backend/**"
       - "tests/e2e_workbench_server.py"
       - "pyproject.toml"
-      - "workbench/frontend/playwright.backend.config.js"
+      - "MANIFEST.in"
+      - "setup.py"
       - "workbench/frontend/index.html"
       - "workbench/frontend/vite.config.js"
       - ".github/workflows/workbench-frontend.yml"
-      - "tests/e2e_workbench_server.py"
       - "workbench/serve.py"
       - "workbench/http/**"
       - "workbench/persistence/**"
@@ -33,7 +32,7 @@ on:
       - "alpha_research/state/paths.py"
       - "alpha_research/state/store.py"
       - "alpha_research/observability.py"
-      - "pyproject.toml"
+  workflow_dispatch:
   pull_request:
     paths:
       - "workbench/frontend/**"
@@ -50,6 +49,8 @@ on:
       - "alpha_research/state/store.py"
       - "alpha_research/observability.py"
       - "pyproject.toml"
+      - "MANIFEST.in"
+      - "setup.py"
 
 permissions:
   contents: read
@@ -94,6 +95,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Build and verify distributable Workbench assets (sdist to wheel)
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build
+          python -m pip install --target "$RUNNER_TEMP/alpha-wheel" dist/*.whl
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$RUNNER_TEMP/alpha-wheel" python -c 'import re; from workbench.http.vue_assets import resolve_vue_asset; index, _ = resolve_vue_asset("/"); urls = re.findall(r"(?:src|href)=\x22(/assets/[^\x22]+)\x22", index.read_text(encoding="utf-8")); assert urls, "missing built assets"; [resolve_vue_asset(url) for url in urls]'
       - name: Install local Workbench Python package
         run: python -m pip install -e .
       - name: Install Chromium for browser tests

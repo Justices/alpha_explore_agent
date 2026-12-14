@@ -1,4 +1,4 @@
 include AGENTS.md
 include design/RESEARCH_SCOPE.md
 include setup.py
-include workbench/AlphaResearchWorkbench.html
+recursive-include workbench/frontend/dist *.html *.js *.css *.svg *.png *.woff2

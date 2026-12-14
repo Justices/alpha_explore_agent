@@ -911,3 +911,15 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 修复在 Workbench 启动前选择最新已安装的 nvm Node，并把对应 bin 前置于进程 PATH；没有 nvm 或 Windows 环境保持原样。`python -m unittest tests.test_workbench_runtime_environment tests.test_cli_resolution -q`，6 项通过；`git diff --check` 通过。验证仅解析本地可执行文件，没有调用模型、BRAIN 或 Simulation。
 - 旧服务 PID 47997 已自行正常退出，任务目录只有 5 个 `exited` 任务，没有运行中的受管研究。以原 `--port 8765 --state-root .alpha-runtime` 参数重启后，新服务 PID 29325 日志确认选择 nvm Node v26.7.0；其进程 PATH 可解析 `codex` 和 `node`，HTTP 根路径返回 200。该运行核验不等于 Codex 远程认证成功；浏览器会话凭证需在服务重启后重新提供。
 - 本批仅使用离线契约和 Mock API；不调用真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-15 整体优化 A 包施工记录（验证待执行）
+
+基线 `cda04f6a9dc28205d000f12a7cdd9187a76f5f9f`。用户要求先完成大工作包代码施工，不主动运行自动化测试。保留旧 Run 49342632711/49342632826 Windows 失败，Run 49342632787 macOS 取消等原证据，不能视为当前修复已通过。
+
+- A-01：已按源码核对 POSIX nvm 与 Windows 分界；平台特有正向测试仅适用 POSIX，增加 Windows 原生 exe/环境不变的注入测试。未改变生产 CLI resolver；Windows 实机与 npm shim 验证仍待集中执行。
+- A-02：已去除旧 HTML 配置；预构建 Vue dist 可进入 sdist/wheel、无 dist 保留 CLI-only；新增前端 CI 隔离安装解析 index/引用资产检查，规则资源仍沿 setup.py 原所有者。实际构建/安装未运行。
+- A-03：main 独有四提交的 compare 为 diverged，ahead 4/behind 2009（以开发分支为 base）。逐文件读回：RecordAlphaEditor.vue 的主分支 structuredClone 已在开发分支替换为 Vue toRaw JSON 克隆；RecordsPage.vue 的创建、编辑、CAS/证据失效已在开发分支扩展且不再跳旧版；records.css 的 main 行均存在于开发分支；records.test.mjs 的原测试场景在扩展套件存在。暂不直接移植/合并，G 包保留最终语义回归和集成确认。
+- A-04：Runtime 保留完整三平台、AGY、合成基准；Authority 保留独立安全/容器/mTLS/发布门禁，完整回归改手动输入；前端保留跨平台、添加手动触发及安装包检查，历史 recovery workflow 保留。静态检查纳入 CI，但未在当前工作区运行。
+- 六原则源码审查：SRP 保留资产解析/打包/测试/CI 职责；OCP 新增测试/构建检查不另建服务；LSP 不变更运行态 CLI 与平台契约；DIP/ISP 无新增上层对具体提供者依赖；LoD 不访问新私有运行时状态。此结论限本批静态源码改动，不是动态合规证明。
+- 状态：A 源码实施及分支核对已提交后为 IMPLEMENTED；所有自动化、静态脚本全库运行、wheel/sdist 实际验证、跨平台回归 PENDING。没有执行真实模型、BRAIN、Simulation、Alpha 提交或平台写操作。下一包 B：核对 invocation/router/composition、状态所有权及现有 AST 检查，定向解耦。

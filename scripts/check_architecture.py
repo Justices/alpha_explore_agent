@@ -108,6 +108,11 @@ def scan():
     data = project.get("tool", {}).get("setuptools", {}).get("package-data", {})
     for package, patterns in data.items():
         for pattern in patterns:
+            # The checkout and CLI-only distributions may omit the optional
+            # prebuilt Vue bundle. If present, both declared resources must exist.
+            if (package == "workbench" and pattern in {"frontend/dist/index.html", "frontend/dist/assets/*"}
+                    and not (ROOT / "workbench/frontend/dist").exists()):
+                continue
             if not list((ROOT / package.replace(".", "/")).glob(pattern)):
                 errors.append(f"missing package resource: {package}/{pattern}")
     for entry in ("alpha_research/__main__.py", "alpha_research/cli.py", "workbench/serve.py"):

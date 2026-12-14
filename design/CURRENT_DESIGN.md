@@ -1622,3 +1622,34 @@ Vue 3 是 Workbench 唯一正式前端，服务端根路径 `/` 提供 Vite 构�
 Workbench 的 Python 启动入口通过独立 `workbench.runtime_environment` 选择已安装的最新稳定格式 nvm Node 版本，将其 bin 目录置于本进程 PATH 首位。候选 nvm 根目录来自 `NVM_DIR`、现有 PATH 中的 nvm 目录和当前用户 `~/.nvm`，无需绑定某台机器或某个版本；Windows 和未安装 nvm 的环境保持原 PATH。模型本地检查与真实 CLI 子进程继承同一进程环境，避免 Node 22 的 PATH 未安装 Codex、而用户终端的新版 nvm 已安装 Codex 时两个角色都误报 CLI 不可用。只改变 Workbench 进程及其子进程，不修改用户 shell、凭证或研究状态。现有服务需要重启后才能采用新的启动环境。
 
 六原则核对：SRP 将 nvm 发现和 PATH 选择交给单一 Workbench 环境模块，入口只负责应用环境；OCP 新版本目录按数值版本自动选择，无固定分支；LSP 没有 nvm 或在 Windows 时保留原环境和 CLI 错误语义；DIP/ISP 模型检查仍只依赖传入环境及既有 CLI 解析合同；LoD 不穿透模型适配器内部，也不改其执行路径。当前修复只证明本地 CLI 发现一致，不证明 Codex 远程认证或模型调用成功。
+
+
+## 14. 整体架构与工作台优化实施约定（2026-12-15，已批准）
+
+依据固定审查 HEAD `cda04f6a9dc28205d000f12a7cdd9187a76f5f9f`，执行用户批准的 A–G 整改工作包，挂接既有 M1–M6，不新建 P/M 阶段、不重做已关闭范围。遵守 AGENTS.md、RESEARCH_SCOPE、§10/11/13 的权威状态、冻结证据、资格、恢复与授权约束。仅施工及源码审查，自动化测试集中留到大工作包完成后，当前不主动执行或触发 CI；保留待运行测试及历史证据。无真实模型/Simulation/Alpha 提交/平台写入授权，不合并 main、不改写历史。每包记录代码变更、六原则审查、未决项、实际证据；IMPLEMENTED 不等于 VERIFIED_OFFLINE。以下是增量目标，不描述尚未实现的能力。
+
+| 工作包 | 映射 | 施工交付与验收 |
+| --- | --- | --- |
+| A | M1/M6 | Windows 原生 CLI/POSIX nvm 契约；可选预构建 Vue sdist/wheel；main 独有改动核对；权威跨平台 CI、Authority 专项与交付检查。 |
+| B | M2/M4/M5 | 实际依赖图、状态读写/锁清单；通用 invocation 保留 identity、预算、journal、replay，具体 Codex thread/usage 由适配能力处理；角色上下文独立；Supervisor/Dispatcher/Campaign 的责任边界按证据收敛；AST 检查及明确例外。 |
+| C | M4，M2/M3 回归 | 现有 Signal-first 漏斗、可证伪假设及完整实验家族，独立审核与有界反馈；区分科学无信号、构造/校验失败、审核拒绝和技术失败；以 analyst10 历史无产出为对照，不强制产出或复杂度。 |
+| D | M5 | 工作台整体产品设计：全功能页面迁移矩阵、唯一主归属、导航/详情/上下文关联、路由与安全边界；CLI/UI 共用应用契约。 |
+| E | M5 | 逐表盘点；共享 DataTable、FilterBar、Pagination、查询 composable；有界服务端分页、全局筛选/排序、稳定键、空/错/重试、乱序防护、查询恢复；跨页选择只在适用场景启用。 |
+| F | M1/M4/M5，M3 回归 | 认知独立、证据类型与知识 CAS；复用目录 pin/cache；区分逻辑查询与真实 HTTP；可选预研总预算、组预算与预览，默认自动推导保持；模型/研究/缓存成本同口径观测。 |
+| G | M6 | 真实 Python HTTP + 隔离替身端到端（非真实平台）；三流程、任务恢复、资格、认知、分页、CAS、安全、打包；固定 SHA 三平台验证、文档收口、main 集成方案单独确认。 |
+
+顺序 A → B → C/F → D/E → G，D 的信息架构设计可提前并行；C/F 先稳定可选知识和反馈契约。各包集中施工，未授权验证记 PENDING，不以已编写测试或旧 SHA 通过作为验收。
+
+### 14.1 工作台目标信息架构及分页契约
+
+八个逻辑一级模块（不要求新增后端服务）：研究总览（全局资源、进度、效率）；平台数据中心（设置、Category/Dataset/Field、Operator、目录版本）；数据认知中心（版图、类别/数据集/字段画像、分类、FieldFamily、预研、图谱）；研究认知中心（机制、方向、假设、模式、方法、知识版本）；Alpha 研究中心（Regular，PPA 作为其显式 profile，Super，Optimization）；任务运行中心（Task/Campaign/Batch、回测、模型调用、停止/恢复）；研究成果中心（实验、Candidate、Preferred、对比、手工记录、归因与反馈）；系统管理（注册中心、策略、资源、日志、健康）。每个现有入口须列出旧路由、功能、目标路由、页面 owner、真实 API、状态/权限及迁移验收；不丢既有功能、不恢复 HTML。Dataset/Field 详情可带固定 scope 下钻至认知、研究发起、历史实验及证据；知识仍为可选，不自动发起真实实验。
+
+所有大列表使用统一服务端有界查询，默认 20 条/页、20/50/100 可选（平台更小上限明确展示）。本地查询可用稳定唯一键 tie-breaker 的 offset/page，平台/实时目录可用绑定账号、scope、排序及快照版本的 cursor；总数未知用 null，部分覆盖明确 complete/缺失分区，不用当前窗口冒充全量。现有 API 契约优先兼容；候选统一字段 items/page_size/page/total/total_pages 或 items/next_cursor/has_more/snapshot_ref/complete；校验排序与过滤白名单。选择、删除、筛选变更、旧响应、错误、重试及返回列表状态恢复均须检查；不能先下载全部记录再在浏览器分页。小型固定枚举及图谱/实时流可按理由使用其他有界交互。列管理、导出为适用场景增量，不阻塞分页。WorkBench 页面真实 HTTP 验收至少覆盖 0/1/19/20/21/100/101、跨页排序、空值、scope/账号切换、部分目录、非法游标与跨页选择。
+
+### 14.2 研究及执行不变量
+
+保留单一 BRAIN Runtime/Client、Supervisor、Simulation Intent/Receipt、原预算与八槽，未知 POST 不重投、不释放未经核实的容量。原 RA 完整终结且零失败后才进入相关性，本地 SC、平台 PC/SC 严格阈值、Pairwise 及 Candidate/Preferred 分离不变。Regular 单 Dataset/Delay 1、PPA 显式启用、Super native、Optimization 原始来源保持。认知独立可运行、缺失知识不阻断合法研究；不以模型文字或技术失败冒充经济证伪。已有算子 51 逻辑读取/1 替身 GET 证据按原 SHA 解释，不重建缓存。字段预研默认每字段最多 12、100 字段、16 Dataset、1200 总上限保持，新增可选总预算只降低新任务上限；不得改旧 manifest。
+
+### 14.3 A 包首批实现
+
+Windows 保留现行 POSIX nvm 自动选择与 Windows 原生 PATH 的区分；真实 POSIX shell fixture 仅 POSIX 运行，Windows 原生 exe 解析独立使用注入 which 检查，不宣称新增 nvm-windows 支持。Vue 预构建 dist 为可选 package data，先构建再打包；无 dist 为 CLI-only、工作台明确 503，正式工作台发行必须从 sdist 生成 wheel 并在安装目录解析 index 和引用资产。Runtime offline 为全量跨平台回归权威；Authority 默认专项，手动 release full_regression 可保留全量；前端保留三平台，并补打包安装检查、手动入口。静态架构脚本纳入 Runtime Linux CI；旧 recovery workflow 原分支触发保留。上述源码修改及测试定义尚未实际执行。main 独有四提交的 Records 文件在开发分支已有对应更完整实现，见验收记录，正式集成仍待 G 包。

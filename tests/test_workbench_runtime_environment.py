@@ -20,6 +20,7 @@ class WorkbenchRuntimeEnvironmentTests(unittest.TestCase):
             file.chmod(0o755)
         return directory
 
+    @unittest.skipIf(os.name == "nt", "native POSIX nvm executable fixture")
     def test_old_nvm_path_selects_newest_installed_node_and_codex(self):
         with TemporaryDirectory() as folder:
             root = Path(folder) / ".nvm"
@@ -44,3 +45,27 @@ class WorkbenchRuntimeEnvironmentTests(unittest.TestCase):
             self._node(root, "v26.7.0", codex=True)
             self.assertEqual(workbench_environment(environment, home=Path(folder), windows=True),
                              (environment, None))
+
+    def test_windows_uses_native_codex_without_rewriting_path(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            self._node(root / ".nvm", "v26.7.0", codex=True)
+            native = root / "codex.exe"
+            native.touch()
+            environment = {"PATH": str(root)}
+            updated, selected = workbench_environment(environment, home=root, windows=True)
+            self.assertIsNone(selected)
+            self.assertEqual(updated, environment)
+            self.assertIsNot(updated, environment)
+            calls = []
+
+            def which(name, *, path):
+                calls.append((name, path))
+                return str(native) if name == "codex.exe" else None
+
+            self.assertEqual(
+                resolve_cli_executable("codex_cli", "codex", updated,
+                                       windows=True, which=which),
+                str(native),
+            )
+            self.assertEqual(calls, [("codex.exe", str(root))])
