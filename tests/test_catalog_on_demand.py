@@ -310,6 +310,29 @@ class CatalogOnDemandTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [])
         self.assertEqual(self.reference_path(task).read_bytes(), before)
 
+    def test_historical_field_feedback_reads_only_original_archive(self):
+        task = self.task("first")
+        original = self.read(task)
+        root = task.case(CaseBinding("case_1", "run_1")).workspace.run_root
+        reference = json.loads(self.reference_path(task).read_text(encoding="utf-8"))
+        updated = deepcopy(original)
+        updated[0]["description"] = "new field definition"
+        with self.account.snapshots.lease():
+            self.account.snapshots.save(self.query, updated)
+        self.client.calls.clear()
+        catalog = PlatformCatalog(self.account)
+        with patch.object(self.account.snapshots, "CATALOG_MAX_AGE", timedelta(0)):
+            historical = catalog.historical_field_partition(root, **self.fields)
+            self.assertEqual(historical["rows"], original)
+            self.assertEqual(historical["snapshot_sha256"], reference["sha256"])
+            self.assertTrue(historical["evidence"]["retained"])
+            with self.assertRaises(PlatformError):
+                self.read(task)
+        (root / "catalog-pins.json").unlink()
+        with self.assertRaises(PlatformError):
+            catalog.historical_field_partition(root, **self.fields)
+        self.assertEqual(self.client.calls, [])
+
     def test_missing_case_reference_cannot_rebind_to_new_catalog(self):
         task = self.task("first")
         original = self.read(task)
