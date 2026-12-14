@@ -1,0 +1,159 @@
+import { test, expect } from '@playwright/test'
+
+const policySha='f'.repeat(64)
+function agentStatus(){
+  const entries=Array.from({length:5},(_,index)=>{
+    const alphaId='AGENT-'+(index+1),candidateId='candidate-'+(index+1)
+    return {alpha_id:alphaId,candidate_id:candidateId,candidate_status:'CANDIDATE',
+      preferred_status:'PENDING',latest_policy_sha256:policySha,
+      latest_evidence_sha256:String(index+1).repeat(64),
+      sources:[{candidate_id:candidateId,workflow:'regular',region:'USA'}]}
+  })
+  return {
+    global_alpha_pool:{status:'available',candidate_count:5,preferred_count:0,entries},
+    current_candidate_evaluations:entries.map((row,index)=>({
+      alpha_id:row.alpha_id,candidate_id:row.candidate_id,evidence_origin:'PLATFORM',
+      evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,
+      workflow:'regular',region:'USA',ra_fail_count:0,
+      metrics:{sharpe:1.5+index/10,fitness:1.1,turnover:.2,drawdown:.1},
+      correlations:{prod:.3,self:.1,pairwise:{'peer':.2}},
+      expression:'rank(close)',fields:['close'],operators:['rank'],
+      idea:'analyst revision persistence',data_reason:'forward-looking analyst estimates',
+      operator_reason:'cross-sectional rank normalization',economics:'underreaction to revisions'
+    }))
+  }
+}
+const initialRecords={
+  version:1,
+  cases:[{id:'case-existing',name:'Existing Regular',workflow:'regular',phase:'scope',
+    region:'USA',dataset:'analyst10',category:'analyst',delay:1,universe:'TOP3000',ppa:true}],
+  alphas:[{id:'manual-existing',caseId:'case-existing',name:'Manual Alpha',
+    alphaId:'MANUAL-1',metrics:{sharpe:1.2,fitness:1,turnover:.3,drawdown:.2},
+    auditStatus:'pending',preferredStatus:'pending',fields:'close,volume',
+    operators:'rank,zscore',idea:'manual hypothesis'}]
+}
+async function mockWorkbenchApi(page){
+  const writes=[]
+  let records=structuredClone(initialRecords)
+  let etag='"'+'a'.repeat(64)+'"'
+  let revision=0
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname
+    if(request.method()==='GET'){
+      let body={}
+      if(path==='/api/status')body=agentStatus()
+      else if(path==='/api/workbench-records')return route.fulfill({
+        status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
+      })
+      else if(path==='/api/launches')body={items:[]}
+      else if(path==='/api/credentials')body={configured:false,authenticated:false}
+      else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
+      else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
+        {region:'USA',delay:1,universes:['TOP3000']}
+      ]}
+      else if(path==='/api/catalog/datasets')body={source:'BRAIN',complete:true,datasets:[],categories:[],missing_universes:[]}
+      else if(path==='/api/models')body={entries:[]}
+      else if(path==='/api/slots')body={available:0}
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
+    }
+    if(request.method()==='POST'&&path==='/api/workbench-records'){
+      const payload=request.postDataJSON()
+      writes.push({path,headers:request.headers(),payload})
+      records=payload
+      revision++
+      etag='"'+String.fromCharCode(97+revision).repeat(64)+'"'
+      return route.fulfill({status:200,contentType:'application/json',headers:{ETag:etag},
+        body:JSON.stringify({case_count:records.cases.length,alpha_count:records.alphas.length})})
+    }
+    writes.push({path,method:request.method()})
+    return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'E2E mock rejects all non-record writes'})})
+  })
+  return writes
+}
+
+test('all migrated routes render without issuing platform writes',async({page})=>{
+  const writes=await mockWorkbenchApi(page),pageErrors=[]
+  page.on('pageerror',error=>pageErrors.push(error.message))
+  await page.goto('/vue/#/overview')
+  await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
+  const routes=[
+    ['研究任务','研究任务'],
+    ['候选看板','Agent Candidate 与手工 Alpha'],
+    ['指标对比','指标对比'],
+    ['手工记录','项目研究记录'],
+    ['数据目录','数据目录与画像'],
+    ['研究认知','经济假设与知识资产'],
+    ['反馈待办','研究反馈人工复核'],
+    ['字段预研','明确 Field ID 的受管预研'],
+    ['审核与优选','候选审核']
+  ]
+  for(const [label,title] of routes){
+    await page.locator('aside nav').getByRole('link',{name:new RegExp(label)}).click()
+    await expect(page.locator('main h1')).toHaveText(title)
+  }
+  expect(writes).toEqual([])
+  expect(pageErrors).toEqual([])
+})
+
+test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
+  await mockWorkbenchApi(page)
+  await page.goto('/vue/#/candidates')
+  await expect(page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})).toBeVisible()
+  await page.getByPlaceholder('搜索标识').fill('AGENT-1')
+  await expect(page.getByRole('checkbox',{name:'选择 AGENT-1 对比'})).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'选择 AGENT-2 对比'})).toHaveCount(0)
+  await page.getByPlaceholder('搜索标识').fill('')
+  for(let i=1;i<=4;i++)await page.getByRole('checkbox',{name:'选择 AGENT-'+i+' 对比'}).check()
+  await expect(page.getByRole('checkbox',{name:'选择 AGENT-5 对比'})).toBeDisabled()
+  await page.getByRole('button',{name:'对比所选（4/4）'}).click()
+  await expect(page.locator('main h1')).toHaveText('指标对比')
+  await expect(page.getByText('已选择 4/4')).toBeVisible()
+  for(let i=1;i<=4;i++)await expect(page.getByText('AGENT-'+i,{exact:true})).toBeVisible()
+})
+
+test('manual Case and Alpha creation use the latest ETag and preserve research fields',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/vue/#/records')
+  await page.getByRole('button',{name:'新建手工任务'}).click()
+  await page.getByLabel('任务名称').fill('E2E Regular')
+  await page.getByLabel('Region').fill('usa')
+  await page.getByLabel('Dataset ID（可多个，逗号分隔）').fill('analyst10')
+  await page.getByLabel('Category（可选）').fill('analyst')
+  await page.getByLabel('Universe（可选）').fill('TOP3000')
+  await page.getByLabel('显式 PPA Profile').check()
+  await page.getByLabel('研究目标').fill('analyst revision persistence')
+  await page.getByRole('button',{name:'保存手工任务'}).click()
+  await expect(page.getByRole('status')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
+  const createdCase=writes[0].payload.cases.find(row=>row.name==='E2E Regular')
+  expect(createdCase).toMatchObject({workflow:'regular',region:'USA',dataset:'analyst10',
+    category:'analyst',delay:1,universe:'TOP3000',ppa:true})
+
+  await page.getByRole('button',{name:'新建手工 Alpha'}).click()
+  await page.getByLabel('关联研究任务').selectOption({label:'E2E Regular / regular'})
+  await page.getByLabel('Alpha 名称').fill('E2E Alpha')
+  await page.getByLabel('BRAIN Alpha ID（可选）').fill('E2E-BRAIN-ALPHA')
+  await page.getByLabel('有效 Dataset（可选）').fill('analyst10')
+  await page.getByLabel('有效 Category（可选）').fill('analyst')
+  await page.getByLabel('有效 Delay（可选）').fill('1')
+  await page.getByLabel('有效 Universe（可选）').fill('TOP3000')
+  await page.getByLabel('表达式 / Selection / Combo').fill('rank(close)')
+  await page.getByLabel('数据字段').fill('close,volume')
+  await page.getByLabel('操作符及组合').fill('rank,zscore')
+  await page.getByLabel('PPA 操作符调用次数').fill('3')
+  await page.getByLabel('Idea').fill('revision persistence')
+  await page.getByLabel('Rationale for data used').fill('forward-looking estimates')
+  await page.getByLabel('Rationale for operators used').fill('cross-sectional normalization')
+  await page.getByLabel('经济含义、失效条件与不确定性').fill('underreaction to revisions')
+  await page.getByRole('button',{name:'保存手工 Alpha（审核待补）'}).click()
+  await expect(page.getByRole('status')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(2)
+  expect(writes[1].headers['if-match']).toBe('"'+ 'b'.repeat(64)+'"')
+  const createdAlpha=writes[1].payload.alphas.find(row=>row.name==='E2E Alpha')
+  expect(createdAlpha).toMatchObject({alphaId:'E2E-BRAIN-ALPHA',dataset:'analyst10',
+    category:'analyst',delay:1,universe:'TOP3000',operatorCount:3,
+    fields:'close,volume',operators:'rank,zscore',
+    dataReason:'forward-looking estimates',operatorReason:'cross-sectional normalization',
+    economics:'underreaction to revisions',raFinal:'pending',auditStatus:'pending'})
+})

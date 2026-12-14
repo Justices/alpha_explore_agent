@@ -6,8 +6,8 @@ on:
       - main
       - refactor/configurable-codex-agy-runtime
     paths:
-      - "workbench/frontend/**"
-      - ".github/workflows/workbench-frontend.yml"
+      - "workbench/frontend/src/**"
+      - "workbench/frontend/tests/**"
   pull_request:
     paths:
       - "workbench/frontend/**"
