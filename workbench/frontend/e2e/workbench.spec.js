@@ -74,7 +74,7 @@ async function mockWorkbenchApi(page){
           correlations:{prod:.3,self:.1,pairwise:.2},
           gate_evidence:{ra_final:'pass',ra_fail_count:0,correlation_allowed:true},
           evidence_refs:{local_self_correlation:{status:'pass',value:.2,limit:.7,window_years:4,comparison_count:18,complete:true}},
-          policy_current:true,qualified:true,failures:[],pending:[],
+          policy_current:true,qualified:true,thresholds:{sharpe_min:1.58,fitness_min:1},failures:[],pending:[],
           policy_sha256:policySha,evidence_sha256:'1'.repeat(64),
           source_ref:'source.json',candidate_ref:'candidate.json'}],
           page:pageNumber,page_size:pageSize,total:1,total_pages:1,sort,direction}

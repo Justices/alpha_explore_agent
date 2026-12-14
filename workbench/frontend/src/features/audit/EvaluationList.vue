@@ -61,8 +61,7 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
     </div>
     <div v-if="rows && result.length" class="scroll">
       <table>
-        <thead><tr><th>Alpha</th><th>更新时间</th><th>流程</th><th>证据来源</th><th>RA fail count</th>
-          <th>审核状态</th><th>RA fail count</th><th>Sharpe / Fitness / Turnover</th><th>Drawdown / Coverage / Robustness / Costs</th><th>PC / SC / Pairwise</th><th>本地自相关预检</th><th>资格 / 版本</th><th>失败 / 待补</th><th>审核与证据明细</th></tr></thead>
+        <thead><tr><th>Alpha</th><th>更新时间</th><th>流程</th><th>证据来源</th><th>审核状态</th><th>RA fail count</th><th>Sharpe / Fitness / Turnover</th><th>Drawdown / Coverage / Robustness / Costs</th><th>PC / SC / Pairwise</th><th>本地自相关预检</th><th>资格 / 版本</th><th>失败 / 待补</th><th>审核与证据明细</th></tr></thead>
         <tbody><tr v-for="(row,index) in result" :key="row.id || row.alpha_id + ':' + index">
           <td class="mono">{{ text(row.alpha_id) }}</td><td>{{ time(row) }}</td><td>{{ text(row.workflow) }}</td>
           <td>{{ evidenceOrigin(row) }}</td><td>{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</td>
