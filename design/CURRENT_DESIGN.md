@@ -1490,3 +1490,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 从 `preferred_evaluations` 关联 Preferred 明细时，必须同时匹配 candidate_id、alpha_id、evidence_sha256、policy_sha256，且排除 OFFLINE_DOMAIN_MOCK；非唯一或不匹配不挂接 Preferred 明细。
 - 展示顺序固定为 RA 终态与 fail count → 本地自相关预检 → 平台 PC/SC 与组内相关性 → Agent Candidate 完整审计 → preferred-v1 复核。前端不重新计算阈值、不授予资格；缺失显示未记录，平台资格仍由后端政策和证据决定。
 - 新增两组纯投影契约用例，等待 CI 验证。无后端资格规则变化，无模型/BRAIN/Simulation/Alpha 提交调用。
+
+
+### 12.18 Candidate 五阶段证据展示验收通过（2026-12-14）
+
+- Commit `08fd051b950d8b6a65185bff65896b914afac068`，GitHub Actions Run `49232376793` 全部成功。
+- Ubuntu：47/47 Node contracts、Vue/Vite build、3/3 Chromium mock-browser 测试、1/1 真实 Python HTTP 双会话 ETag CAS 测试通过。
+- Windows/macOS：各 47/47 Node contracts、Vue/Vite build、3/3 Chromium mock-browser 测试通过。
+- Candidate 看板现按固定顺序展示 RA 终态/fail count、本地 SC 预检、平台 PC/SC 与 pairwise、Agent Candidate 完整审计、preferred-v1 复核；Preferred 记录必须按 Candidate ID、Alpha ID、Evidence SHA、Policy SHA 唯一匹配。
+- 本地 SC 投影只保留 status/value/limit/window_years/comparison_count/complete，不把内嵌 Alpha `ra_details` 全量载入前端，避免无关大对象膨胀。此改动不改变任何资格判断。

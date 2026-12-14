@@ -810,3 +810,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Candidate 看板增加 RA Gate、本地 SC 预检、平台 PC/SC 与组内相关性、Candidate 完整审计、preferred-v1 五阶段的有序证据明细；只读投影服务端 `gate_evidence`、`evidence_refs`、`correlations`、`failures/pending` 与 `preferred_evaluations`。
 - Preferred 关联强制 candidate_id + alpha_id + evidence SHA + policy SHA 唯一匹配，并排除 OFFLINE_DOMAIN_MOCK；无匹配时不显示为已核验。
 - 新增两组 Node 契约用例，提交后由前端 CI 执行。前端不计算/提升 Candidate 或 Preferred 资格。
+
+
+## 2026-12-14 · Candidate 五阶段证据 UI 验收通过
+
+- Run `49232376793`：SUCCESS。Ubuntu 47/47 contracts、build、mock-browser 3/3、真实 Python HTTP CAS 1/1；Windows/macOS 各 47/47 contracts、build、mock-browser 3/3。
+- 新增审核阶段纯投影用例：本地 SC 原始预检摘要只保留状态、值、阈值、窗口、比较数和完整性，不复制内嵌 RA Alpha 详情对象；Preferred 明细只有 exact candidate/Alpha/evidence/policy SHA match 才关联。
+- 页面不重算或授予资格，缺失值继续显示未记录。未执行真实平台写操作。
