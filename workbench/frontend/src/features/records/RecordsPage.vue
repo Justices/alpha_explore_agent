@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, toRaw, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { saveRecords } from '../../shared/api/records.js'
 import { assertEnvelope, mergeRecords, createManualCase, createManualAlpha, updateManualCase, caseSourceChanged, invalidateAlphaEvidence } from './records.js'
@@ -186,7 +186,7 @@ async function importRecords(event){
         <p>{{ [c.dataset?'Dataset '+c.dataset:'',c.category?'Category '+c.category:'',c.delay!=null?'D'+c.delay:'',c.universe?'Universe '+c.universe:'',c.ppa?'PPA':''].filter(Boolean).join(' · ') || (c.workflow==='optimization'?'来源 Alpha '+(c.sourceId||'待补'):'范围待补') }}</p>
         <p>{{ c.objective || '研究目标待补' }}</p>
         <p>关联 Alpha：{{ alphas.filter(a=>a.caseId===c.id).length }}</p>
-        <div class="actions"><button type="button" :disabled="!ready || busy" @click="editingCase=structuredClone(c)">查看与编辑研究任务</button></div>
+        <div class="actions"><button type="button" :disabled="!ready || busy" @click="editingCase=structuredClone(toRaw(c))">查看与编辑研究任务</button></div>
       </article>
     </div>
     <p v-else class="notice">当前项目没有手工研究记录。</p>
@@ -195,7 +195,7 @@ async function importRecords(event){
       <tbody><tr v-for="a in alphas" :key="a.id">
         <td>{{ a.name }}</td><td>{{ a.alphaId || '未绑定' }}</td>
         <td>{{ cases.find(c=>c.id===a.caseId)?.name || '不存在' }}</td>
-        <td>{{ a.receipt ? '仅有手工引用' : '待补' }}</td><td><button type="button" :disabled="!ready || busy || !cases.find(c=>c.id===a.caseId)" @click="editingAlpha=structuredClone(a)">编辑与审核证据</button></td>
+        <td>{{ a.receipt ? '仅有手工引用' : '待补' }}</td><td><button type="button" :disabled="!ready || busy || !cases.find(c=>c.id===a.caseId)" @click="editingAlpha=structuredClone(toRaw(a))">编辑与审核证据</button></td>
       </tr></tbody></table></div>
   </StatePanel>
   <p class="notice">手工研究任务和 Alpha 的创建/编辑均为本地研究记录，不会启动 Agent 或 Simulation；所有硬约束、字段与审核信息按原记录契约保存。旧版保留用于尚未完成的全量浏览器兼容验收。</p>
