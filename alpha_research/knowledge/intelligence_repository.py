@@ -131,6 +131,14 @@ class IntelligenceRepository:
                             "status": row["status"], "direction": row["body"]} for row in result["items"]]
         return result
 
+    def research_assets(self, partition, kind, *, after=None, limit=25):
+        if kind not in {"research_method", "signal_pattern"}:
+            raise ValueError("unsupported research asset kind")
+        result = self._scan_partition(partition, kind, after=after, limit=limit)
+        result["items"] = [{"id": row["entity_id"], "sha256": row["sha256"],
+                            "status": row["status"], "asset": row["body"]} for row in result["items"]]
+        return result
+
     def _scan_partition(self, partition, kind, *, after=None, limit=25):
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("invalid direction page size")

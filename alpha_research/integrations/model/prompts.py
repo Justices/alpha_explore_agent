@@ -8,6 +8,24 @@ REQUIRED_FIELD_DIMENSIONS = ("nominal_coverage",)
 
 
 TASK_INSTRUCTIONS = {
+    "discover_research_patterns_v1": (
+        "Using only the supplied frozen Dataset field sample and proposed research directions, return exactly "
+        "{methods, patterns, limitations}. Each method has {id, name, purpose, preconditions, limitations}. "
+        "Each pattern has {id, name, direction_id, field_ids, construction, expected_behavior, falsification, "
+        "limitations}. Use only supplied direction and field IDs; at most 8 distinct fields per pattern. "
+        "Describe conceptual methods and signal construction, not an executable expression or an approved "
+        "operator. State uncertainty and a testable failure criterion. Do not claim observed performance, "
+        "causality, platform validity or Candidate status. No tools or simulations."
+    ),
+    "discover_field_semantics_v1": (
+        "Review only the supplied verified field definition. Return exactly {claims, limitations}. "
+        "Each claim has {axis, statement, limitations}; axes are economic_domain, generation_mechanism, "
+        "information_characteristics, time_basis, unit_basis, quality_risks, research_opportunities. "
+        "Use at most one claim per axis. Treat descriptions as source facts and economic interpretations as "
+        "uncertain hypotheses. Leave claims empty when the definition does not support an interpretation. "
+        "Do not assert observed distribution, release timing, causality, predictiveness or Alpha performance. "
+        "Do not invent fields, request tools or simulations."
+    ),
     "discover_data_taxonomy_v2": (
         "Propose economic classifications using the verified directory sample. Optional knowledge is "
         "inferred, not truth; use it only when relevant. Return exactly {rules, exclusive_axes, rationale, "

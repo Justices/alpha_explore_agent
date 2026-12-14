@@ -76,6 +76,8 @@ class FeedbackProposalStore:
             items.append({"sha256": digest, "proposal": self.load(digest),
                           "publication": ({"status": review["status"], "receipt": review.get("receipt"),
                                            "reason": review.get("reason"),
+                                           "review_note": (review["record"].get("note") or
+                                                           review["record"].get("body", {}).get("review", {}).get("note")),
                                            "decision": review["record"].get("decision") or review["record"].get("body", {}).get("review", {}).get("decision")} if review else {"status": "PENDING_REVIEW"})})
         retries = {}
         for phase in ("readback", "qualified", "analysis", "data"):

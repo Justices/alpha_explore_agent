@@ -6,6 +6,8 @@ projection in their existing immutable input evidence.
 from typing import Protocol
 from alpha_research.knowledge.cognition_hints import CognitionHints
 from alpha_research.knowledge.feedback_hints import FeedbackHints
+from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
+from alpha_research.knowledge.research_asset_hints import ResearchAssetHints
 from alpha_research.knowledge.research_hint_projection import project_research_hints
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
@@ -18,6 +20,8 @@ class ResearchKnowledge:
     def __init__(self, knowledge, gateway: PinnedPartitionReader, *, verify=None):
         self.hints = CognitionHints(knowledge, knowledge)
         self.feedback = FeedbackHints(knowledge, verify=verify)
+        self.field_semantics = FieldSemanticQuery(knowledge)
+        self.assets = ResearchAssetHints(knowledge)
         self.gateway = gateway
 
     def capture(self, *, scope, dataset_id, binding, fields):
@@ -36,8 +40,15 @@ class ResearchKnowledge:
             data = self.hints.read(partition, "research_cognition")
             research = self.hints.read(partition, "data_cognition")
             feedback = self.feedback.read(partition, "research_feedback", field_ids=allowed)
-            items = data["items"] + research["items"] + feedback["items"]
-            statuses = {"data": data["status"], "research": research["status"], "feedback": feedback["status"]}
+            try:
+                semantics = self.field_semantics.hints(partition, fields)
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                semantics = {"status": "UNAVAILABLE", "items": []}
+            assets = self.assets.read(partition, allowed)
+            items = data["items"] + research["items"] + feedback["items"] + semantics["items"] + assets["items"]
+            statuses = {"data": data["status"], "research": research["status"],
+                        "feedback": feedback["status"], "field_semantics": semantics["status"],
+                        "research_assets": assets["status"]}
             partial = any(status in {"PARTIAL", "STALE", "UNAVAILABLE"} for status in statuses.values())
             result = project_research_hints({"status": "PARTIAL" if partial else "AVAILABLE" if items else "NOT_FOUND",
                 "items": items, "catalog_sha256": partition["snapshot_sha256"],

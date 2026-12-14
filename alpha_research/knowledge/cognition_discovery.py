@@ -38,7 +38,7 @@ def sample_context(partition, *, maximum=100):
                "sample_complete": len(members) == len(rows)}
     if len(canonical_json_bytes(context)) > 60000:
         raise ValueError("cognition sample exceeds evidence budget; choose a smaller sample")
-    if partition.get("cognition_schema_version") == 2:
+    if partition.get("cognition_schema_version") in (2, 3):
         hints = partition.get("knowledge_hints", {"status": "NOT_FOUND", "items": []})
         enriched = {**context, "optional_knowledge": hints}
         context = enriched if len(canonical_json_bytes(enriched)) <= 60000 else {

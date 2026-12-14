@@ -5,6 +5,7 @@ manual publication and query use cases.
 """
 from alpha_research.data_intelligence import DataIntelligence
 from alpha_research.knowledge.classification_graph import ClassificationGraph
+from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
@@ -23,6 +24,21 @@ class WorkbenchIntelligence:
         self.taxonomy_refresh = TaxonomyRefresh(self.repository, self.repository, verify=catalog.verify_catalog_evidence)
         self.research = ResearchIntelligence(catalog, self.repository)
         self.graph = ClassificationGraph(catalog, catalog, self.repository)
+        self.field_semantics = FieldSemanticQuery(self.repository)
+
+    def enrich_fields(self, result):
+        if not result.get("items"):
+            return result
+        scope, dataset_id = result["scope"], result["partition_dataset_id"]
+        try:
+            partition = self.catalog.field_partition(**scope, dataset_id=dataset_id)
+            if partition["snapshot_sha256"] != result["snapshot_sha256"]:
+                raise ValueError("field query and semantic evidence snapshots differ")
+            items = self.field_semantics.read(partition, result["items"])
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            items = [{**row, "semantic_status": "UNAVAILABLE", "semantic_sha256": None,
+                      "semantic_claims": [], "semantic_observations_status": "UNKNOWN"} for row in result["items"]]
+        return {**result, "items": items}
 
     def publish(self, path, request):
         common = {"region", "delay", "universe", "dataset_id", "producer", "expected"}
@@ -69,6 +85,11 @@ class WorkbenchIntelligence:
             if result["record"]["evidence"]["sha256"] != partition["snapshot_sha256"]:
                 return {**result, "status": "STALE"}
         return result
+
+    def assets(self, *, region, delay, universe, dataset_id, kind, after=None, limit=25):
+        partition = self.catalog.field_partition(region=region, delay=delay, universe=universe,
+                                                  dataset_id=dataset_id)
+        return self.repository.research_assets(partition, kind, after=after, limit=limit)
 
     def history(self, *, region, delay, universe, dataset_id=None, category_id=None,
                 direction_id=None, offset=0, limit=25, view="versions"):

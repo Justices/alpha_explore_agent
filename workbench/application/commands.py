@@ -92,7 +92,7 @@ class WorkbenchCommands:
         from alpha_research.domain.cognition_tasks import CognitionTask, COGNITION_WORKFLOWS
         common = {"workflow", "region", "delay", "universe", "maximum", "lead", "executor",
                   "allow_model_call", "operation_id"}
-        target = set(request) - common
+        target = set(request) - common - {"include_field_semantics", "include_signal_patterns"}
         if (not common <= set(request) or request["workflow"] not in COGNITION_WORKFLOWS
                 or request["allow_model_call"] is not True
                 or type(request["delay"]) is not int or type(request["maximum"]) is not int
@@ -100,6 +100,12 @@ class WorkbenchCommands:
                 or not re.fullmatch(r"[0-9a-f]{32}", request["operation_id"])):
             raise ValueError("认知任务需要明确模型授权、范围和任务标识")
         data = request["workflow"] == "data_cognition"
+        include_field_semantics = request.get("include_field_semantics", False)
+        include_signal_patterns = request.get("include_signal_patterns", False)
+        if type(include_field_semantics) is not bool or (include_field_semantics and not data):
+            raise ValueError("逐字段语义仅适用于数据认知")
+        if type(include_signal_patterns) is not bool or (include_signal_patterns and data):
+            raise ValueError("信号模式仅适用于研究认知")
         if target not in ({"dataset_id"}, {"category_id"}, {"dataset_id", "expected"}, {"category_id", "expected"}) or (
                 not data and target != {"dataset_id"}):
             raise ValueError("认知任务目标无效")
@@ -111,6 +117,10 @@ class WorkbenchCommands:
                    "--region", request["region"], "--delay", str(request["delay"]), "--universe", request["universe"],
                    "--dataset" if name == "dataset_id" else "--category", request[name],
                    "--sample-size", str(request["maximum"]), "--allow-model-call"]
+        if include_field_semantics:
+            command.append("--include-field-semantics")
+        if include_signal_patterns:
+            command.append("--include-signal-patterns")
         if request.get("expected") is not None:
             from alpha_research.knowledge.intelligence_contracts import digest_value
             command.extend(["--expected", digest_value(request["expected"])])
@@ -123,6 +133,11 @@ class WorkbenchCommands:
     def start_prestudy(self, request, credentials):
         import re
         from alpha_research.domain.requests import RegularRequest
+
+        if isinstance(request, dict) and "groups" in request:
+            from workbench.application.prestudy_group import FieldPrestudyGroup
+            application = self.workspace.open(credentials)
+            return 202, FieldPrestudyGroup(self.workspace.root, self.workspace.catalog, application).start(request)
         common = {"region", "delay", "universe", "dataset_id", "max_simulations",
                   "allow_brain_simulation", "operation_id"}
         selection = set(request) - common

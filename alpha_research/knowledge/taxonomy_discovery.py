@@ -13,7 +13,7 @@ class TaxonomyDiscovery:
         context = sample_context(partition, maximum=maximum)
         if not context["members"]:
             raise ValueError("no platform members available")
-        versioned = partition.get("cognition_schema_version") == 2
+        versioned = partition.get("cognition_schema_version") in (2, 3)
         task = "discover_data_taxonomy_v2" if versioned else "discover_data_taxonomy"
         decision, lineage = _result(self.decisions, task, context)
         expected = {"rules", "exclusive_axes", "rationale", "limitations"}

@@ -6,6 +6,8 @@ missing store or stale knowledge is not a failure of platform admission.
 from typing import Protocol
 from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, digest_value
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
+from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
+from alpha_research.knowledge.research_asset_hints import ResearchAssetHints
 from alpha_research.state.fingerprint import canonical_json_bytes
 
 
@@ -16,6 +18,8 @@ class DirectionReader(Protocol):
 class CognitionHints:
     def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader, *, feedback=None, native_feedback=None):
         self.taxonomies = TaxonomyQuery(taxonomy)
+        self.field_semantics = FieldSemanticQuery(taxonomy)
+        self.assets = ResearchAssetHints(directions)
         self.directions = directions
         self.feedback = feedback
         self.native_feedback = native_feedback
@@ -61,6 +65,20 @@ class CognitionHints:
             return {"status": "UNAVAILABLE", "items": []}
 
     def _with_feedback(self, partition, workflow, payload):
+        if workflow == "research_cognition":
+            try:
+                semantics = self.field_semantics.hints(partition, partition["rows"])
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                semantics = {"status": "UNAVAILABLE", "items": [], "partial": True}
+            if semantics["items"]:
+                payload = {**payload, "items": payload["items"] + semantics["items"],
+                           "status": "PARTIAL" if payload["status"] != "AVAILABLE" or semantics["partial"]
+                           else "AVAILABLE"}
+            assets = self.assets.read(partition, {row["id"] for row in partition["rows"]})
+            if assets["items"]:
+                payload = {**payload, "items": payload["items"] + assets["items"],
+                           "status": "PARTIAL" if payload["status"] != "AVAILABLE" or assets["partial"]
+                           else "AVAILABLE"}
         if self.feedback is not None:
             kind = "data_feedback" if workflow == "data_cognition" else "research_feedback"
             result = self.feedback.read(partition, kind)

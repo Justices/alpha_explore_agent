@@ -53,6 +53,7 @@ class FeedbackClosureTests(TestCase):
         args = dict(prepare=prepare, verify=lambda key, record: None, feedback=value, review_note="reviewed")
         self.assertEqual(service.accept(store, digest, **args)["status"], "RETRY_REQUIRED")
         self.assertEqual(store.list()["items"][0]["publication"]["status"], "RETRY_REQUIRED")
+        self.assertEqual(store.list()["items"][0]["publication"]["review_note"], "reviewed")
         self.assertEqual(service.accept(store, digest, **args)["status"], "PUBLISHED")
         prepare.assert_called_once()
         self.assertEqual(publisher.publish.call_args_list[0], publisher.publish.call_args_list[1])
@@ -68,6 +69,7 @@ class FeedbackClosureTests(TestCase):
         key, record = self.native_record(value)
         self.assertEqual(service.disposition(store, digest, decision="NEEDS_EVIDENCE",
             review_note="need context", feedback=value)["status"], "NEEDS_EVIDENCE")
+        self.assertEqual(store.list()["items"][0]["publication"]["review_note"], "need context")
         publisher.publish.assert_not_called()
         args = dict(prepare=lambda: record, verify=lambda key, record: None, feedback=value, review_note="reviewed")
         self.assertEqual(service.accept(store, digest, **args)["status"], "PUBLISHED")

@@ -1,0 +1,104 @@
+"""Cross-Dataset prestudy uses the existing task admission and sealed identity."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.sealed import is_sealed_state
+from alpha_research.state.store import read_json
+from workbench.application.prestudy_group import FieldPrestudyGroup
+
+
+SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000"}
+
+
+class Catalog:
+    def __init__(self):
+        self.rows = {name: {"id": name + "_field", "type": "MATRIX", "dataset": name,
+                            "description": "recorded field"} for name in ("analyst10", "fundamental6")}
+        self.calls = []
+
+    def field_partition(self, *, region, delay, universe, dataset_id):
+        self.calls.append(dataset_id)
+        return {"scope": dict(SCOPE), "evidence": {"dataset_id": dataset_id},
+                "rows": [self.rows[dataset_id]]}
+
+
+class Application:
+    def __init__(self):
+        self.calls = []
+        self.pending = set()
+
+    def start(self, workflow, command, selection, slots, *, operation_id):
+        self.calls.append((workflow, command, selection, slots, operation_id))
+        if "--dataset" in command and command[command.index("--dataset") + 1] in self.pending:
+            raise RuntimeError("slot unavailable")
+        return {"task_id": operation_id, "status": "RUNNING"}
+
+
+def request(catalog):
+    groups = []
+    for name in ("analyst10", "fundamental6"):
+        row = catalog.rows[name]
+        groups.append({"dataset_id": name, "field_refs": [[row["id"], fingerprint_json(row)]],
+                       "max_simulations": 12})
+    return {**SCOPE, "groups": groups, "max_simulations_total": 24,
+            "allow_brain_simulation": True, "operation_id": "a" * 32}
+
+
+class FieldPrestudyGroupTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(self.temporary.cleanup)
+        self.catalog = Catalog()
+        self.application = Application()
+        self.group = FieldPrestudyGroup(self.temporary.name, self.catalog, self.application)
+
+    def test_admits_exact_fields_and_retries_same_child_ids_without_new_catalog(self):
+        body = request(self.catalog)
+        first = self.group.start(body)
+        self.assertEqual(first["status"], "ADMITTED")
+        self.assertEqual(first["field_count"], 2)
+        self.assertEqual(len({row["task_id"] for row in first["tasks"]}), 2)
+        self.assertEqual(self.catalog.calls, ["analyst10", "fundamental6"])
+        sealed = read_json(Path(self.temporary.name) / "state" / "field_prestudy_groups" / ("a" * 32 + ".json"))
+        self.assertTrue(is_sealed_state(sealed))
+        self.catalog.rows.clear()
+        second = self.group.start(body)
+        self.assertEqual(second["tasks"], first["tasks"])
+        self.assertEqual(self.catalog.calls, ["analyst10", "fundamental6"])
+        self.assertEqual([call[-1] for call in self.application.calls[:2]],
+                         [call[-1] for call in self.application.calls[2:]])
+
+    def test_rejects_bad_definition_or_budget_before_any_child(self):
+        bad = request(self.catalog)
+        bad["groups"][1]["field_refs"][0][1] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "definition changed"):
+            self.group.start(bad)
+        self.assertEqual(self.application.calls, [])
+        bad = request(self.catalog)
+        bad["max_simulations_total"] = 25
+        with self.assertRaisesRegex(ValueError, "total|总预算"):
+            self.group.start(bad)
+        self.assertEqual(self.application.calls, [])
+
+    def test_partial_admission_preserves_group_for_exact_retry(self):
+        body = request(self.catalog)
+        self.application.pending.add("fundamental6")
+        first = self.group.start(body)
+        self.assertEqual(first["status"], "PARTIAL")
+        self.assertEqual(first["tasks"][1]["status"], "ADMISSION_PENDING")
+        self.application.pending.clear()
+        second = self.group.start(body)
+        self.assertEqual(second["status"], "ADMITTED")
+        self.assertEqual([row["task_id"] for row in first["tasks"]],
+                         [row["task_id"] for row in second["tasks"]])
+        changed = request(self.catalog)
+        changed["groups"][0]["max_simulations"] = 11
+        changed["max_simulations_total"] = 23
+        with self.assertRaisesRegex(ValueError, "different prestudy group"):
+            self.group.start(changed)
+
+
+if __name__ == "__main__":
+    unittest.main()

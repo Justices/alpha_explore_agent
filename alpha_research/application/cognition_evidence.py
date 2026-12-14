@@ -25,6 +25,8 @@ def verify_frozen(record, row):
         raise ValueError("frozen cognition evidence is invalid")
     task = CognitionTask.parse(row["args"])
     partition = record["partition"]
+    if (task.include_field_semantics or task.include_signal_patterns) and partition.get("cognition_schema_version") != 3:
+        raise ValueError("additional cognition assets require frozen v3 evidence")
     evidence = partition["evidence"]
     expected_kind = "field_catalog" if task.dataset_id is not None else "dataset_catalog"
     if (evidence.get("kind") != expected_kind or evidence.get("retained") is not True or evidence.get("scope") != task.scope
@@ -67,9 +69,11 @@ class CognitionEvidence:
             else:
                 read = self.catalog.field_partition if task.dataset_id is not None else self.catalog.category_partition
                 partition = read(**task.scope, **task.target, retain=True)
-                if self.hints is not None:
-                    partition = {**partition, "cognition_schema_version": 2,
-                                 "knowledge_hints": self.hints.read(partition, task.workflow)}
+                if self.hints is not None or task.include_field_semantics or task.include_signal_patterns:
+                    partition = {**partition, "cognition_schema_version": 3 if task.include_field_semantics
+                                 or task.include_signal_patterns else 2,
+                                 "knowledge_hints": self.hints.read(partition, task.workflow) if self.hints is not None
+                                 else {"status": "NOT_FOUND", "items": []}}
                 record = seal_state({"schema_version": 1, "task_id": task_id,
                     "command_sha256": fingerprint_json(row["args"]), "partition": partition})
                 verify_frozen(record, row)

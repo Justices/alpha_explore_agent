@@ -11,7 +11,7 @@
 #research-tasks-content{padding:0 12px 12px}
 .evaluation-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 17px;border-top:1px solid var(--line);scroll-margin-bottom:50vh}.evaluation-controls label{display:flex;align-items:center;gap:7px;color:var(--muted)}.evaluation-controls input{width:76px}.evaluation-controls .page-count{color:var(--muted)}.audit-view{padding-bottom:50vh}button:disabled{cursor:default;opacity:.45}button:disabled:hover{border-color:var(--line)}
 .profile-nav summary{cursor:pointer;padding:9px 12px;color:var(--muted);font-weight:600}.profile-nav button{padding-left:28px}.profile-query{display:flex;gap:10px;flex-wrap:wrap;padding:12px 16px;align-items:end}.profile-query label{display:flex;flex-direction:column;gap:4px;color:var(--muted)}.profile-query select,.profile-query input{max-width:340px}.profile-diag{min-width:180px;white-space:normal}.profile-diag details{margin:4px 0}.profile-diag summary{cursor:pointer}</style></head>
-<body><aside class="sidebar"><div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div><div class="navlabel">研究空间</div><nav aria-label="工作台导航"><button data-view="board" class="active"><span>▦</span> 研究总览</button><button data-view="cases"><span>◈</span> 研究任务</button><button data-view="compare"><span>▥</span> 指标对比</button><button data-view="audit"><span>◎</span> 审核与优选</button><details class="profile-nav" open><summary>数据认知</summary><button data-view="profileFields">字段画像</button><button data-view="profileCategories">类别画像</button><button data-view="profileDatasets">数据集画像</button><button data-view="profileScopes">研究范围</button><button data-view="profilePrepare">字段画像探索</button></details><details class="profile-nav" open><summary>研究认知</summary><button data-view="profileDirections">研究方向</button></details></nav><div class="sidebarfoot"><span class="dot"></span> 证据记录模式<small>WorldQuant BRAIN · Research</small></div></aside>
+<body><aside class="sidebar"><div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div><div class="navlabel">研究空间</div><nav aria-label="工作台导航"><button data-view="board" class="active"><span>▦</span> 研究总览</button><button data-view="cases"><span>◈</span> 研究任务</button><button data-view="compare"><span>▥</span> 指标对比</button><button data-view="audit"><span>◎</span> 审核与优选</button><details class="profile-nav" open><summary>数据认知</summary><button data-view="profileFields">字段画像</button><button data-view="profileCategories">类别画像</button><button data-view="profileDatasets">数据集画像</button><button data-view="profileScopes">研究范围</button><button data-view="profilePrepare">字段画像探索</button></details><details class="profile-nav" open><summary>研究认知</summary><button data-view="profileDirections">研究方向</button><button data-view="feedbackInbox">反馈待复核</button></details></nav><div class="sidebarfoot"><span class="dot"></span> 证据记录模式<small>WorldQuant BRAIN · Research</small></div></aside>
 <div class="main"><header><div>研究空间 <span class="sep">/</span> <strong id="crumb">研究总览</strong></div><div class="header-actions"><span id="credential-status" role="status"></span><span id="launch-status" role="status"></span><button id="import" class="quiet">导入</button><button id="export" class="quiet">导出</button><button id="new-case">＋ 新建研究记录</button><button id="brain-credentials" hidden>BRAIN 凭证</button><button class="primary" id="launch-campaign" hidden>启动 Regular</button><button id="launch-super" hidden>启动 Super</button><button id="launch-optimization" hidden>启动 Alpha 优化</button></div></header>
 <main><section class="hero"><div class="eyebrow">WORLDQUANT BRAIN / RESEARCH DESK</div><h1 id="heading">Alpha 研究工作台</h1><p id="description">管理研究范围、回测证据与候选审计，追踪每条 Alpha 的研究决策。</p></section><div id="content"></div><footer>ALPHA LAB <span>·</span> 项目模式将研究记录保存到 state-root；独立文件模式保存在当前浏览器。支持 JSON 导入与导出，平台审计结果由 Agent 提供。</footer></main></div>
 <dialog id="editor"><form id="form"><div class="dialog-head"><h2 id="form-title"></h2><button type="button" id="close" class="quiet" aria-label="关闭">✕</button></div><div id="fields"></div><p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" id="cancel" class="quiet">取消</button><button class="primary" type="submit">保存记录</button></div></form></dialog><input id="file" type="file" accept=".json,application/json" hidden><div id="toast" role="status"></div><script>"use strict";
@@ -19,7 +19,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const labels = {regular:"Regular Alpha",super:"Super Alpha",optimization:"指定 Alpha 优化"};
 const pages = {board:["研究总览","Alpha 研究工作台","管理研究范围、回测证据与候选审计，追踪每条 Alpha 的研究决策。"],cases:["研究任务","研究任务","保留用户硬约束、平台有效组合、预算与研究分支。"],compare:["指标对比","回测指标对比","选择最多四条 Alpha，逐项比较已记录的回测指标。"],audit:["审核与优选","审核与优选","从终态 RA 证据开始，依次核对相关性、Candidate 和 Preferred 结果。"]};
-Object.assign(pages,{profileFields:["数据画像 / 字段","字段画像","按平台范围、分类、Dataset 或字段类型浏览真实字段及已有画像。"],profileDirections:["研究认知 / 方向","研究方向","按平台范围与 Dataset 查询已发布经济假设、字段角色及证据；不执行 Alpha 回测。"],profileCategories:["数据认知 / 类别","类别画像","按平台原生 Category 展示 Dataset 分布、已知规模与下钻关系。"],profileDatasets:["数据画像 / 数据集","数据集画像","查询平台数据集及元数据；后续接入数据集研究分类与关系图谱。"],profileScopes:["数据画像 / 研究范围","研究范围","读取平台支持的 Region / Delay / Universe 并独立联动选择。"],profilePrepare:["数据画像 / 预研","字段预研","展示条件匹配字段，支持只读目录准备；实测使用现有受管预研契约。"]});
+Object.assign(pages,{profileFields:["数据画像 / 字段","字段画像","按平台范围、分类、Dataset 或字段类型浏览真实字段及已有画像。"],profileDirections:["研究认知 / 方向","研究方向","按平台范围与 Dataset 查询已发布经济假设、字段角色及证据；不执行 Alpha 回测。"],feedbackInbox:["研究认知 / 反馈","反馈待复核","查看已核验来源的研究反馈，明确接受、拒绝、待补证据或重试发布。"],profileCategories:["数据认知 / 类别","类别画像","按平台原生 Category 展示 Dataset 分布、已知规模与下钻关系。"],profileDatasets:["数据画像 / 数据集","数据集画像","查询平台数据集及元数据；后续接入数据集研究分类与关系图谱。"],profileScopes:["数据画像 / 研究范围","研究范围","读取平台支持的 Region / Delay / Universe 并独立联动选择。"],profilePrepare:["数据画像 / 预研","字段预研","展示条件匹配字段，支持只读目录准备；实测使用现有受管预研契约。"]});
 const phases = {scope:"范围验证",hypothesis:"假设与构建",simulation:"回测证据",review:"审核",closed:"复盘归档"};
 const metrics = {sharpe:"Sharpe",fitness:"Fitness",turnover:"Turnover",drawdown:"Drawdown",coverage:"Coverage",robustness:"Robustness",costs:"Transaction costs",local:"本地自相关",prod:"生产相关性",self:"平台自相关",pairwise:"最大组内相关性",weight:"最大权重"};
 const DEFAULT_QUALIFICATION_POLICY = {
@@ -44,6 +44,7 @@ let launchState, launchTimer, launchSubmitting = false, launchHistory = [], laun
 let currentSlotState = null;
 let credentialsSubmitting = false;
 let modelOptions = null;
+let feedbackInboxState={data:null,cursor:null,loading:false,error:"",generation:0,submitting:false};
 const credentialEndpointUnavailable = "当前端口的工作台服务不支持凭证接口。请打开新版服务启动时显示的地址。";
 
 async function readWorkbenchJson(response){
@@ -902,7 +903,7 @@ function audit(){
 const profileViews={profileFields:"fields",profileDatasets:"datasets",profileCategories:"categories",profileDirections:"directions",profileScopes:"scopes",profilePrepare:"fields"};
 let profileState={data:null,error:null,loading:false,request:0,region:"",delay:"",universe:"",category:"",dataset:"",fieldType:"",q:"",page:1,kind:null,settings:null,catalog:null,cursors:[null]};
 let profilePreparing=false;
-const prestudyState={budget:"24",payload:null,operation:null,selectionKey:null,selected:new Map()};
+const prestudyState={budget:"24",payload:null,operation:null,selectionKey:null,selected:new Map(),groupBudgets:new Map()};
 const profileStatus={UNKNOWN:"未知",PARTIAL:"部分证据",CATALOG_ONLY:"仅目录",CACHED:"已缓存",STALE:"历史/过期",FIELD_CACHE_ONLY:"仅字段缓存",EMPTY:"无缓存"};
 const dimensionNames={nominal_coverage:"名义覆盖率",nonzero_ratio:"非零比例",update_cadence:"更新节奏",value_bounds:"数值边界",sign_and_center:"符号与中心",distribution_shape:"分布形态"};
 function selectedProfileScope(){
@@ -936,6 +937,14 @@ function profileDiagnostics(row){
    return '<details><summary>'+esc(label)+' · '+profileText(profileStatus[d.status]||d.status)+'</summary><div>'+facts+'</div>'+observations+(reasons?'<div>未测原因：'+reasons+'</div>':"")+'</details>';
  }).join("");
 }
+function fieldSemantics(row){
+ const status=row.semantic_status||"NOT_FOUND";
+ if(status!=="PROPOSED")return profileText(status);
+ const claims=(row.semantic_claims||[]).map(claim=>'<div><strong>'+profileText(claim.axis)+'</strong> · '+
+   profileText(claim.statement)+'<div class="muted">局限：'+profileText(claim.limitations)+'</div></div>').join("");
+ return '<details><summary>语义推断 · '+(row.semantic_claims||[]).length+' 项</summary>'+claims+
+   '<div class="muted">实测属性：'+profileText(row.semantic_observations_status)+' · 版本 '+profileText(row.semantic_sha256?.slice(0,12))+'</div></details>';
+}
 function profileScope(row){
  const scope=row.profile_scope;
  if(!scope||typeof scope!=="object")return "未知";
@@ -960,10 +969,17 @@ function classificationView(row){
  return body;
 }
 function prestudySelection(){
- const scope=selectedProfileScope(),dataset=profileState.dataset;
- const key=scope&&dataset?JSON.stringify({...scope,dataset}):null;
- if(prestudyState.selectionKey!==key){prestudyState.selectionKey=key;prestudyState.selected.clear();}
+ const scope=selectedProfileScope(),key=scope?JSON.stringify(scope):null;
+ if(prestudyState.selectionKey!==key){prestudyState.selectionKey=key;prestudyState.selected.clear();prestudyState.groupBudgets.clear();}
  return prestudyState.selected;
+}
+function prestudyDatasetSelection(dataset){
+ const groups=prestudySelection();
+ if(!groups.has(dataset))groups.set(dataset,new Map());
+ return groups.get(dataset);
+}
+function prestudySelectedCount(){
+ return [...prestudySelection().values()].reduce((count,fields)=>count+fields.size,0);
 }
 function profilePage(){
  const state=profileState,kind=profileViews[view],d=state.kind===kind?state.data:null;
@@ -983,10 +999,11 @@ function profilePage(){
    (prepare?'<button data-act="profile-prepare" '+(!scope||!state.dataset||profilePreparing?"disabled":"")+'>准备所选字段目录</button>':"")+'</div>';
  let body=filters+'<div class="toolbar">平台目录是事实来源；有效快照优先复用，缺失按需读取。画像为可选增强；未知不等于零。</div>';
  if(prepare){
-   const selected=prestudySelection();
-   body+='<div class="toolbar">选择单个 Dataset 后，可跨页勾选明确字段；冻结 Field ID 与定义摘要。定义变化时任务拒绝执行，不按偏移替换。Delay 1 才支持实测。已选 '+selected.size+' / 100。</div>'+
-   '<div class="profile-query"><label>探针表达式预算（1–1200）<input id="prestudy-budget" type="number" min="1" max="1200" step="1" value="'+esc(prestudyState.budget)+'"></label><button data-act="profile-clear-fields">清空选择</button><button class="primary" data-act="profile-measure" '+(!scope||scope.delay!==1||!state.dataset||profilePreparing||state.loading||!selected.size?"disabled":"")+'>启动已选字段预研</button></div>';
-   if(selected.size)body+='<details style="padding:12px"><summary>核对已选字段和定义摘要</summary>'+table(["Field ID","定义摘要"],[...selected.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([id,digest])=>[profileText(id),profileText(digest.slice(0,12))]))+'</details>';
+   const selected=[...prestudySelection().entries()].filter(([,fields])=>fields.size);
+   body+='<div class="toolbar">可切换 Dataset 并跨页勾选明确字段；冻结 Field ID 与定义摘要。定义变化时任务拒绝执行，不按偏移替换。Delay 1 才支持实测。已选 '+prestudySelectedCount()+' / 100，'+selected.length+' 个 Dataset。</div>'+
+   '<div class="profile-query"><label>探针表达式总预算（1–1200）<input id="prestudy-budget" type="number" min="1" max="1200" step="1" value="'+esc(prestudyState.budget)+'"></label><button data-act="profile-clear-fields">清空选择</button><button class="primary" data-act="profile-measure" '+(!scope||scope.delay!==1||profilePreparing||state.loading||!selected.length?"disabled":"")+'>启动已选字段预研</button></div>';
+   if(selected.length)body+='<div class="toolbar">为每个 Dataset 明确分配预算，合计须等于总预算。</div>'+selected.sort((a,b)=>a[0].localeCompare(b[0])).map(([dataset,fields])=>
+     '<details style="padding:12px"><summary>'+profileText(dataset)+' · '+fields.size+' 个字段</summary><label>该 Dataset 预算 <input type="number" data-prestudy-group-budget="'+esc(dataset)+'" min="1" max="1200" step="1" value="'+esc(prestudyState.groupBudgets.get(dataset)??(selected.length===1?prestudyState.budget:""))+'"></label>'+table(["Field ID","定义摘要"],[...fields.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([id,digest])=>[profileText(id),profileText(digest.slice(0,12))]))+'</details>').join("");
  }
  if(state.loading)return panel("数据认知",body+blank("正在读取","正在查询平台有效目录及可用知识。"));
  if(state.error)return panel("数据认知",body+blank("无法读取",esc(state.error),'<button data-act="profile-search">重试</button>'));
@@ -999,7 +1016,7 @@ function profilePage(){
  }
  if(kind==="directions"){
    if(!state.dataset)return panel("研究方向",body+blank("请选择 Dataset","研究方向可以独立于数据画像建设。"));
-   body+='<div class="profile-query"><button data-act="profile-launch-cognition">启动独立研究认知</button></div><div class="toolbar">仅展示已经发布的研究方向，未验证不代表无价值，也不代表已可执行。当前是有界知识扫描，不保证跨页同一版本。</div>';
+   body+='<div class="profile-query"><button data-act="profile-launch-cognition">启动独立研究认知</button><button data-act="profile-assets" data-kind="research_method">研究方法</button><button data-act="profile-assets" data-kind="signal_pattern">信号模式</button></div><div class="toolbar">仅展示已经发布的研究方向，未验证不代表无价值，也不代表已可执行。当前是有界知识扫描，不保证跨页同一版本。</div>';
    if(!d.items.length)body+=blank("当前页没有研究方向",d.next_cursor?"仍有未扫描知识，可继续下一页。":"尚未发布研究方向。");
    for(const row of d.items){
      const x=row.direction;
@@ -1036,8 +1053,8 @@ function profilePage(){
  if(!d.items.length)body+=blank("当前页无匹配字段或记录",d.next_cursor?"其他 Dataset 分区尚未遍历，可继续下一页。":"请调整筛选条件。");
  else if(kind==="scopes")body+=table(["Region","Delay","Universe","来源","更新时间"],d.items.map(r=>[r.region,r.delay,r.universe,d.cache_status,d.observed_at].map(profileText)));
  else if(kind==="datasets")body+=table(["Dataset","类别","描述","字段数","覆盖率","AlphaCount","目录更新时间"],d.items.map(r=>[r.id,(r.categories||[]).join(", "),r.description,r.field_count,r.coverage,r.alpha_count,r.observed_at].map(profileText)));
- else body+=table(["Dataset / Category","Field ID / 描述",(prepare?"选择字段":"旧版预研序号"),"类型","Coverage / DateCoverage","AlphaCount","单位","画像版本状态","六维诊断"],d.items.map(r=>[profileText(r.dataset_id)+'<div>'+profileText((r.category_ids||[]).join(", "))+'</div>',esc(r.id)+'<div style="color:var(--muted)">'+profileText(r.description)+'</div>',prepare?((state.dataset===r.dataset_id&&scope?.delay===1&&["MATRIX","VECTOR"].includes(r.type)&&/^[0-9a-f]{64}$/.test(r.definition_sha256||""))?
-    '<label><input type="checkbox" data-prestudy-field="'+esc(r.id)+'" '+(prestudySelection().has(r.id)?"checked":"")+' '+(profilePreparing?"disabled":"")+'>'+ (prestudySelection().has(r.id)&&prestudySelection().get(r.id)!==r.definition_sha256?"定义已变更，请重新勾选":"选择")+'</label>':"先选择 Dataset / Delay 1"):(r.prestudy_eligible?String(r.prestudy_index):"不参与"),profileText(r.type),profileText(r.coverage)+" / "+profileText(r.date_coverage),profileText(r.alpha_count),profileText(r.units),profileText(profileStatus[r.profile_status]||r.profile_status)+'<div>'+profileText(r.profile_observed_at)+'</div>'+profileScope(r),'<div class="profile-diag">'+profileDiagnostics(r)+'</div>']));
+ else body+=table(["Dataset / Category","Field ID / 描述",(prepare?"选择字段":"旧版预研序号"),"类型","Coverage / DateCoverage","AlphaCount","单位","画像版本状态","语义推断","六维诊断"],d.items.map(r=>[profileText(r.dataset_id)+'<div>'+profileText((r.category_ids||[]).join(", "))+'</div>',esc(r.id)+'<div style="color:var(--muted)">'+profileText(r.description)+'</div>',prepare?((state.dataset===r.dataset_id&&scope?.delay===1&&["MATRIX","VECTOR"].includes(r.type)&&/^[0-9a-f]{64}$/.test(r.definition_sha256||""))?
+    '<label><input type="checkbox" data-prestudy-field="'+esc(r.id)+'" '+(prestudyDatasetSelection(r.dataset_id).has(r.id)?"checked":"")+' '+(profilePreparing?"disabled":"")+'>'+ (prestudyDatasetSelection(r.dataset_id).has(r.id)&&prestudyDatasetSelection(r.dataset_id).get(r.id)!==r.definition_sha256?"定义已变更，请重新勾选":"选择")+'</label>':"先选择 Dataset / Delay 1"):(r.prestudy_eligible?String(r.prestudy_index):"不参与"),profileText(r.type),profileText(r.coverage)+" / "+profileText(r.date_coverage),profileText(r.alpha_count),profileText(r.units),profileText(profileStatus[r.profile_status]||r.profile_status)+'<div>'+profileText(r.profile_observed_at)+'</div>'+profileScope(r),'<div class="profile-diag">'+fieldSemantics(r)+'</div>','<div class="profile-diag">'+profileDiagnostics(r)+'</div>']));
  if(kind!=="scopes")body+='<div class="profile-query"><button data-act="profile-prev" '+(state.page<=1?"disabled":"")+'>上一页</button><span>第 '+state.page+' 页 / '+(d.total==null?"总数未知":"共 "+d.total+" 条")+'</span><button data-act="profile-next" '+((kind==="fields"?!d.next_cursor:state.page*d.page_size>=d.total)?"disabled":"")+'>下一页</button></div>';
  return panel("数据认知",body);
 }
@@ -1136,6 +1153,8 @@ async function cognitionLaunchForm(expected){
      ' · 独立任务 · 0 Simulation 槽位 · 只发布待验证知识。</div>'+
      field("lead","Lead 模型","","text",true,models)+field("executor","Executor 模型","","text",true,models)+
      '<label>语义样本上限（1–100）<input name="maximum" type="number" min="1" max="100" value="100" required></label>'+
+     (workflow==="data_cognition"&&target.dataset_id?'<label><input type="checkbox" name="include_field_semantics"> 对样本字段逐一分析语义（最多额外 100 次模型调用）</label>':"")+
+     (workflow==="research_cognition"?'<label><input type="checkbox" name="include_signal_patterns"> 生成独立研究方法和信号模式建议（额外 1 次模型调用）</label>':"")+
      '<label><input type="checkbox" name="allow_model_call" required> 明确授权模型调用，不授权回测或 Alpha 提交</label>',mode);
    $("#form").querySelector('button[type="submit"]').textContent="启动认知任务";
  }catch(error){notify(error.message);}
@@ -1147,6 +1166,9 @@ async function submitCognitionLaunch(form){
  if(!data.get("allow_model_call")||!Number.isInteger(maximum)||maximum<1||maximum>100)return;
  const request={...mode.target,workflow:mode.workflow,lead:data.get("lead"),executor:data.get("executor"),
     maximum,allow_model_call:true,operation_id:mode.operation};
+ if(mode.workflow==="data_cognition"&&mode.target.dataset_id)
+   request.include_field_semantics=Boolean(data.get("include_field_semantics"));
+ if(mode.workflow==="research_cognition")request.include_signal_patterns=Boolean(data.get("include_signal_patterns"));
  if(mode.workflow==="data_cognition"&&mode.expected)request.expected=mode.expected;
  cognitionSubmitting=true;
  const button=form.querySelector('button[type="submit"]');button.disabled=true;
@@ -1201,6 +1223,24 @@ async function openCognitionHistory(directionId,view="versions",offset=0){
    show("知识历史",controls+'<div class="toolbar">共 '+profileText(result.total)+(view==="conflicts"?" 条发布冲突":" 个版本")+'；历史核验不代表当前可执行。</div>'+table(headings,rows)+more,null);
  }catch(error){notify(error.message);}
 }
+async function openResearchAssets(kind,after=null){
+ const target=cognitionTarget();
+ if(!target?.dataset_id||!["research_method","signal_pattern"].includes(kind))return;
+ const query=new URLSearchParams({...target,kind,...(after?{after}:{})});
+ try{
+   const result=await catalogFetch("/api/research-intelligence/assets?"+query);
+   let body='<div class="toolbar">只展示当前字段目录绑定的已发布建议；方法和模式均未验证可执行性或预测效果。扫描 '+profileText(result.scanned)+' 项；不可读 '+profileText(result.unavailable_records)+' 项。</div>';
+   if(!result.items.length)body+='<div class="empty">当前页无可展示的'+(kind==="signal_pattern"?"信号模式":"研究方法")+'。</div>';
+   for(const row of result.items){
+     const value=row.asset||{};
+     body+='<details class="detail"><summary>'+profileText(value.name||row.id)+' · '+profileText(row.status)+' · '+profileText(row.sha256.slice(0,12))+'</summary>'+
+       '<div>执行资格：'+profileText(value.execution_status)+'；证据类型：'+profileText(value.evidence_kind)+'</div>'+
+       '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(value,null,2))+'</pre></details>';
+   }
+   if(result.next_cursor)body+='<div class="profile-query"><button data-act="profile-assets-next" data-kind="'+esc(kind)+'" data-after="'+esc(result.next_cursor)+'">下一页</button></div>';
+   show(kind==="signal_pattern"?"信号模式建议":"研究方法建议",body,null);
+ }catch(error){notify(error.message);}
+}
 async function refreshCognitionTaxonomy(expected){
  const target=cognitionTarget();
  if(!target||profilePreparing||!expected)return;
@@ -1233,12 +1273,15 @@ async function prepareProfileCatalog(){
 async function startFieldPrestudy(){
  const state=profileState;
  const scope=selectedProfileScope();
- if(profilePreparing||!scope||!state.dataset)return;
+ if(profilePreparing||!scope)return;
  const {region,delay,universe}=scope;
- const selected=prestudySelection(),budget=Number(prestudyState.budget);
- if(!prestudyState.budget.trim()||!Number.isSafeInteger(budget)||budget<1||budget>1200||Number(delay)!==1||selected.size<1||selected.size>100){notify("请选择 1–100 个明确字段及有效预算。");return;}
- if(!window.confirm("启动 "+state.dataset+" 中 "+selected.size+" 个明确字段的实测预研？最多 "+budget+" 条诊断表达式，不调用模型、不生成候选、不提交 Alpha。"))return;
- const body={region,delay:Number(delay),universe,dataset_id:state.dataset,field_refs:[...selected.entries()].sort((a,b)=>a[0].localeCompare(b[0])),max_simulations:budget,allow_brain_simulation:true};
+ const selected=[...prestudySelection().entries()].filter(([,fields])=>fields.size).sort((a,b)=>a[0].localeCompare(b[0]));
+ const budget=Number(prestudyState.budget),count=prestudySelectedCount();
+ if(!prestudyState.budget.trim()||!Number.isSafeInteger(budget)||budget<1||budget>1200||Number(delay)!==1||count<1||count>100||selected.length>16){notify("请选择 1–100 个明确字段、最多 16 个 Dataset 及有效总预算。");return;}
+ const groups=selected.map(([dataset,fields])=>({dataset_id:dataset,field_refs:[...fields.entries()].sort((a,b)=>a[0].localeCompare(b[0])),max_simulations:Number(prestudyState.groupBudgets.get(dataset)??(selected.length===1?prestudyState.budget:""))}));
+ if(groups.some(g=>!Number.isSafeInteger(g.max_simulations)||g.max_simulations<1||g.max_simulations>1200)||groups.reduce((sum,g)=>sum+g.max_simulations,0)!==budget){notify("请为每个 Dataset 分配有效预算，合计须等于总预算。");return;}
+ if(!window.confirm("启动 "+selected.length+" 个 Dataset、"+count+" 个明确字段的实测预研？最多 "+budget+" 条诊断表达式，不调用模型、不生成候选、不提交 Alpha。"))return;
+ const body={region,delay:Number(delay),universe,groups,max_simulations_total:budget,allow_brain_simulation:true};
  const payload=JSON.stringify(body);
  if(prestudyState.payload!==payload||!prestudyState.operation){prestudyState.payload=payload;prestudyState.operation=crypto.randomUUID().replaceAll("-","");}
  profilePreparing=true;render();
@@ -1246,17 +1289,98 @@ async function startFieldPrestudy(){
    const response=await fetch("/api/field-prestudy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,operation_id:prestudyState.operation})});
    const result=await readWorkbenchJson(response);
    if(!response.ok)throw Error(result.error||"实测预研启动失败");
-   prestudyState.operation=null;
-   notify("字段预研任务已受理，请在研究任务中查看。");
+   if(result.status==="PARTIAL")notify("部分 Dataset 等待任务准入；保留原操作标识，稍后再次点击启动以继续。已受理任务可在研究任务中查看。");
+   else{prestudyState.operation=null;notify("字段预研任务已受理，请在研究任务中查看。");}
  }catch(error){notify(error.message);}
  finally{profilePreparing=false;render();}
+}
+function feedbackInboxPage(){
+ const state=feedbackInboxState;
+ let body='<div class="profile-query"><button data-act="feedback-refresh" '+(state.loading||state.submitting?"disabled":"")+'>刷新待办</button><span>仅显示已核验账号来源；本页是实时扫描，翻页期间内容可能变化。</span></div>';
+ if(state.loading)return panel("反馈待复核",body+blank("正在查询","读取现有受管任务的反馈提议。"));
+ if(state.error)return panel("反馈待复核",body+blank("查询失败",esc(state.error)));
+ const data=state.data;
+ if(!data)return panel("反馈待复核",body+blank("尚未查询","点击刷新待办。"));
+ body+='<div class="toolbar">本页扫描任务 '+esc(data.tasks_scanned)+'、来源 '+esc(data.sources_scanned)+'；无法核验的来源 '+esc(data.unavailable_sources)+'。</div>';
+ if(!data.items?.length)body+=blank("本页没有待复核反馈","后续任务或来源可能仍有记录；如有下一页，可继续查询。");
+ for(const [sourceIndex,source] of (data.items||[]).entries()){
+   body+='<div class="detail"><strong>'+esc(source.workflow)+' · '+esc(source.task_id)+'</strong><div class="muted">'+esc(source.batch_ref)+'</div>';
+   for(const [itemIndex,item] of (source.items||[]).entries()){
+     const proposal=item.proposal||{},status=item.publication?.status||"UNKNOWN";
+     const undecided=status==="PENDING_REVIEW"||status==="NEEDS_EVIDENCE";
+     const identity='feedback-note-'+sourceIndex+'-'+itemIndex;
+     const raw=JSON.stringify(proposal,null,2)||"{}";
+     const preview=raw.length>12000?raw.slice(0,12000)+"\n…预览已截断，请从原任务证据复核完整提议。":raw;
+     body+='<details class="detail"><summary>'+esc(proposal.kind||"反馈")+' · '+esc(status)+' · '+esc(item.sha256.slice(0,12))+'</summary>'+
+       '<div class="muted">Alpha '+esc(proposal.alpha_id||"未绑定")+' · 字段 '+esc((proposal.field_ids||[]).join(", ")||"未声明")+'</div>'+
+       '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto">'+esc(preview)+'</pre>'+
+       '<label class="field">复核依据（必填；已准备发布时须保持原文）<textarea id="'+identity+'" maxlength="1200">'+esc(item.publication?.review_note||"")+'</textarea></label>'+
+       '<div class="actions"><button data-act="feedback-decision" data-source="'+sourceIndex+'" data-item="'+itemIndex+'" data-decision="accept" '+(state.submitting?"disabled":"")+'>接受为待发布知识</button>'+
+       '<button data-act="feedback-decision" data-source="'+sourceIndex+'" data-item="'+itemIndex+'" data-decision="REJECTED" '+(state.submitting||!undecided?"disabled":"")+'>拒绝</button>'+
+       '<button data-act="feedback-decision" data-source="'+sourceIndex+'" data-item="'+itemIndex+'" data-decision="NEEDS_EVIDENCE" '+(state.submitting||!undecided?"disabled":"")+'>待补证据</button></div></details>';
+   }
+   for(const [phase,receipt] of Object.entries(source.retry||{})){
+     body+='<div class="detail">'+esc(phase)+' · '+esc(receipt.status||"RETRY_REQUIRED")+' <button data-act="feedback-retry" data-source="'+sourceIndex+'" data-phase="'+esc(phase)+'" '+(state.submitting?"disabled":"")+'>重试固定反馈生成</button></div>';
+   }
+   body+='</div>';
+ }
+ if(data.next_cursor)body+='<div class="profile-query"><button data-act="feedback-next" '+(state.submitting?"disabled":"")+'>继续扫描</button></div>';
+ return panel("反馈待复核",body);
+}
+async function loadFeedbackInbox(cursor=null){
+ const state=feedbackInboxState,generation=++state.generation;
+ state.loading=true;state.error="";state.cursor=cursor;
+ if(view==="feedbackInbox")render();
+ try{
+   const response=await fetch("/api/intelligence/feedback",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({action:"inbox",cursor,limit:10})});
+   const data=await readWorkbenchJson(response);
+   if(!response.ok)throw Error(data.error||"反馈待办查询失败");
+   if(generation!==state.generation)return;
+   state.data=data;
+ }catch(error){if(generation===state.generation)state.error=error.message;}
+ finally{if(generation===state.generation){state.loading=false;if(view==="feedbackInbox")render();}}
+}
+async function reviewFeedback(sourceIndex,itemIndex,decision){
+ const state=feedbackInboxState,source=state.data?.items?.[sourceIndex],item=source?.items?.[itemIndex];
+ if(!source||!item||state.submitting)return;
+ const review_note=document.getElementById('feedback-note-'+sourceIndex+'-'+itemIndex)?.value.trim()||"";
+ if(!review_note){notify("请先填写复核依据。");return;}
+ const action=decision==="accept"?"accept":"disposition";
+ const request={action,task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
+   ...(action==="disposition"?{decision}:{}),review_note};
+ state.submitting=true;
+ try{
+   const response=await fetch("/api/intelligence/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+   const result=await readWorkbenchJson(response);
+   if(!response.ok)throw Error(result.error||result.status||"反馈复核失败");
+   notify("反馈复核："+(result.status||"已处理"));
+   state.submitting=false;
+   await loadFeedbackInbox(state.cursor);
+ }catch(error){notify(error.message);}
+ finally{state.submitting=false;}
+}
+async function retryFeedback(sourceIndex,phase){
+ const state=feedbackInboxState,source=state.data?.items?.[sourceIndex];
+ if(!source||!Object.hasOwn(source.retry||{},phase)||state.submitting)return;
+ state.submitting=true;
+ try{
+   const response=await fetch("/api/intelligence/feedback",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({action:"retry",task_id:source.task_id,batch_ref:source.batch_ref,phase})});
+   const result=await readWorkbenchJson(response);
+   if(!response.ok)throw Error(result.error||result.status||"反馈重试失败");
+   notify("固定反馈生成："+(result.status||"已处理"));
+   state.submitting=false;
+   await loadFeedbackInbox(state.cursor);
+ }catch(error){notify(error.message);}
+ finally{state.submitting=false;}
 }
 function render(){
  const [crumb,title,desc]=pages[view];
  $("#content").classList.toggle("audit-view",view==="audit");
  $("#crumb").textContent=crumb;$("#heading").textContent=title;$("#description").textContent=desc;
  document.querySelectorAll("nav button").forEach(b=>{b.classList.toggle("active",b.dataset.view===view);if(b.dataset.view===view)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
- $("#content").innerHTML=(profileViews[view]?profilePage():{board,cases,compare,audit}[view]())+ (view==="board"?agentPanel():"");
+ $("#content").innerHTML=(profileViews[view]?profilePage():{board,cases,compare,audit,feedbackInbox:feedbackInboxPage}[view]())+ (view==="board"?agentPanel():"");
 }
 const dialog=$("#editor");
 function show(title,body,mode){
@@ -1995,7 +2119,7 @@ function addComparison(id){if(!id||!data.alphas.some(a=>a.id===id))return;if(sel
 function addAgentComparison(id){if(!id||!agentAlphaRows().some(a=>a.id===id))return;if(selected.size+agentSelected.size>=4&&!agentSelected.has(id)){notify("最多对比四条 Alpha");return;}agentSelected.add(id);}
 document.addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b)return;
- if(b.dataset.view){view=b.dataset.view;render();if(view==="audit")refreshEvaluationLists();if(profileViews[view])refreshProfiles(true);return;}
+ if(b.dataset.view){view=b.dataset.view;render();if(view==="audit")refreshEvaluationLists();if(profileViews[view])refreshProfiles(true);if(view==="feedbackInbox")loadFeedbackInbox();return;}
  const {act,id,workflow,task}=b.dataset;
  if(!act)return;
  if(act.startsWith("evaluation-")){evaluationAction(act,id);return;}
@@ -2009,10 +2133,15 @@ document.addEventListener("click",e=>{
  if(act==="profile-graph-next"){pageCognitionGraph();return;}
  if(act==="profile-history"||act==="profile-direction-history"){openCognitionHistory(b.dataset.direction||null);return;}
  if(act==="profile-history-view"){openCognitionHistory(b.dataset.direction||null,b.dataset.view||"versions",Number(b.dataset.offset||0));return;}
+ if(act==="profile-assets"||act==="profile-assets-next"){openResearchAssets(b.dataset.kind,b.dataset.after||null);return;}
  if(act==="profile-taxonomy-refresh"){refreshCognitionTaxonomy(b.dataset.version);return;}
  if(act==="profile-prepare"){prepareProfileCatalog();return;}
- if(act==="profile-clear-fields"){prestudySelection().clear();render();return;}
+ if(act==="profile-clear-fields"){prestudySelection().clear();prestudyState.groupBudgets.clear();render();return;}
  if(act==="profile-measure"){startFieldPrestudy();return;}
+ if(act==="feedback-refresh"){loadFeedbackInbox();return;}
+ if(act==="feedback-next"){if(feedbackInboxState.data?.next_cursor)loadFeedbackInbox(feedbackInboxState.data.next_cursor);return;}
+ if(act==="feedback-decision"){reviewFeedback(Number(b.dataset.source),Number(b.dataset.item),b.dataset.decision);return;}
+ if(act==="feedback-retry"){retryFeedback(Number(b.dataset.source),b.dataset.phase);return;}
  const a=data.alphas.find(x=>x.id===id),c=findCase(id);
  switch(act){
  case "agent-refresh":refreshAgent();return;
@@ -2039,15 +2168,15 @@ document.addEventListener("click",e=>{
  }
  render();
 });
-document.addEventListener("input",e=>{const k={"prestudy-budget":"budget"}[e.target.id];if(k)prestudyState[k]=e.target.value;});
+document.addEventListener("input",e=>{const k={"prestudy-budget":"budget"}[e.target.id];if(k)prestudyState[k]=e.target.value;if(e.target.dataset.prestudyGroupBudget!==undefined)prestudyState.groupBudgets.set(e.target.dataset.prestudyGroupBudget,e.target.value);});
 document.addEventListener("change",e=>{
  const t=e.target;
  if(t.dataset.prestudyField!==undefined){
    const row=profileState.data?.items?.find(r=>r.id===t.dataset.prestudyField&&r.dataset_id===profileState.dataset);
-   const selected=prestudySelection();
+   const selected=prestudyDatasetSelection(row?.dataset_id||profileState.dataset);
    if(!row||view!=="profilePrepare"||profilePreparing)return;
    if(t.checked){
-     if(selected.size>=100&&!selected.has(row.id)){notify("每个任务最多 100 个字段");t.checked=false;return;}
+     if(prestudySelectedCount()>=100&&!selected.has(row.id)){notify("分组最多 100 个字段");t.checked=false;return;}
      if(!/^[0-9a-f]{64}$/.test(row.definition_sha256||"")){t.checked=false;return;}
      selected.set(row.id,row.definition_sha256);
    }else selected.delete(row.id);

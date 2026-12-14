@@ -18,6 +18,8 @@ from alpha_research.domain.cognition_tasks import CognitionTask, validate_cognit
 from alpha_research.domain.research_contract import require_current_research_contract
 from alpha_research.integrations.process.admission_client import TaskAdmissionClient
 from alpha_research.knowledge.direction_discovery import ResearchDirectionDiscovery
+from alpha_research.knowledge.field_semantic_discovery import FieldSemanticDiscovery
+from alpha_research.knowledge.research_pattern_discovery import ResearchPatternDiscovery
 from alpha_research.knowledge.taxonomy_discovery import TaxonomyDiscovery
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.orchestration.tasks.repository import TaskRepository
@@ -141,14 +143,19 @@ class CognitionCommandApplication:
             decisions = RecordedCognitionDecisions(invocations, research_id="intelligence:" + task_id,
                                                   batch_dir=batch, allow_model=True, stopped=check_stop)
             source = FrozenPartition(partition, task, signals.exists)
-            publisher = StoppablePublisher(IntelligenceRepository(ProjectLayout.discover().catalog_root(shared)), signals.exists)
+            knowledge = IntelligenceRepository(ProjectLayout.discover().catalog_root(shared))
+            publisher = StoppablePublisher(knowledge, signals.exists)
             write_progress("正在分析独立认知任务")
             if task.workflow == "data_cognition":
-                result = DataCognition(source, source, TaxonomyDiscovery(decisions), publisher).discover_and_publish(
-                    **task.scope, **task.target, maximum=task.maximum, expected=task.expected)
+                result = DataCognition(source, source, TaxonomyDiscovery(decisions), publisher,
+                    field_discovery=FieldSemanticDiscovery(decisions), knowledge=knowledge).discover_and_publish(
+                    **task.scope, **task.target, maximum=task.maximum, expected=task.expected,
+                    include_field_semantics=task.include_field_semantics)
             else:
-                result = ResearchCognition(source, ResearchDirectionDiscovery(decisions), publisher).discover_and_publish(
-                    **task.scope, **task.target, maximum=task.maximum)
+                result = ResearchCognition(source, ResearchDirectionDiscovery(decisions), publisher,
+                    pattern_discovery=ResearchPatternDiscovery(decisions), knowledge=knowledge).discover_and_publish(
+                    **task.scope, **task.target, maximum=task.maximum,
+                    include_signal_patterns=task.include_signal_patterns)
             report = {"status": result["status"], "cognition_result_ref": str(result_path),
                       "catalog_sha256": partition["snapshot_sha256"],
                       "simulation_invoked": False, "alpha_submission_invoked": False}

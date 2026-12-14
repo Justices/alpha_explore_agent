@@ -17,7 +17,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -360,6 +360,7 @@ def handler_for(
                 "/api/data-profiles/graph",
                 "/api/intelligence/history",
                 "/api/research-intelligence/directions",
+                "/api/research-intelligence/assets",
                 "/api/slots",
             }:
                 try:
@@ -380,7 +381,9 @@ def handler_for(
                         if url.path == "/api/data-profiles/graph"
                         else {"region", "delay", "universe", "dataset_id", "direction_id", "after", "limit"}
                         if url.path == "/api/research-intelligence/directions"
-                        else {"region", "delay", "universe", "dataset_id", "category_id", "direction_id", "offset", "limit"}
+                        else {"region", "delay", "universe", "dataset_id", "kind", "after", "limit"}
+                        if url.path == "/api/research-intelligence/assets"
+                        else {"region", "delay", "universe", "dataset_id", "category_id", "direction_id", "offset", "limit", "view"}
                         if url.path == "/api/intelligence/history"
                         else set()
                     )
@@ -448,6 +451,8 @@ def handler_for(
                             )
                             with workspace.read_queries() as queries:
                                 result = queries.merge_catalog_field_profiles(result)
+                            from workbench.application.intelligence import WorkbenchIntelligence
+                            result = WorkbenchIntelligence(catalog, workspace.root).enrich_fields(result)
                         elif url.path == "/api/data-profiles/structure":
                             from workbench.application.intelligence import WorkbenchIntelligence
                             if not all(params.get(key) for key in ("region", "delay", "universe")):
@@ -478,6 +483,15 @@ def handler_for(
                             result = WorkbenchIntelligence(catalog, workspace.root).direction(
                                 region=params["region"], delay=int(params["delay"]), universe=params["universe"],
                                 dataset_id=params["dataset_id"], direction_id=params.get("direction_id") or None,
+                                after=params.get("after") or None, limit=int(params.get("limit", "25")),
+                            )
+                        elif url.path == "/api/research-intelligence/assets":
+                            from workbench.application.intelligence import WorkbenchIntelligence
+                            if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id", "kind")):
+                                raise ValueError("请选择完整的平台研究范围和知识类型")
+                            result = WorkbenchIntelligence(catalog, workspace.root).assets(
+                                region=params["region"], delay=int(params["delay"]), universe=params["universe"],
+                                dataset_id=params["dataset_id"], kind=params["kind"],
                                 after=params.get("after") or None, limit=int(params.get("limit", "25")),
                             )
                         elif url.path == "/api/intelligence/history":

@@ -23,6 +23,14 @@ def project_research_hints(hints, allowed):
         elif item["kind"] == "research_feedback":
             if not item["field_ids"] or not set(item["field_ids"]) <= allowed:
                 continue
+        elif item["kind"] == "field_semantics":
+            if item["field_id"] not in allowed:
+                continue
+        elif item["kind"] == "signal_pattern":
+            if not set(item["field_ids"]) <= allowed:
+                continue
+        elif item["kind"] == "research_method":
+            pass
         else:
             continue
         selected.append(item)

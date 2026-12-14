@@ -84,6 +84,17 @@ class CognitionAdmissionTests(unittest.TestCase):
             self.assertEqual(CognitionTask.parse(command).maximum, 10)
             with self.assertRaises(ValueError):
                 WorkbenchCommands(workspace).start_cognition({**req, "allow_model_call": False}, None)
+            WorkbenchCommands(workspace).start_cognition({**req, "include_field_semantics": True}, None)
+            self.assertTrue(CognitionTask.parse(app.start.call_args.args[1]).include_field_semantics)
+            with self.assertRaises(ValueError):
+                WorkbenchCommands(workspace).start_cognition({**req, "workflow": "research_cognition",
+                    "include_field_semantics": True}, None)
+            WorkbenchCommands(workspace).start_cognition({**req, "workflow": "research_cognition",
+                "include_signal_patterns": True}, None)
+            self.assertTrue(CognitionTask.parse(app.start.call_args.args[1]).include_signal_patterns)
+        with self.assertRaises(ValueError):
+            CognitionTask.parse(["cognition-data", "--region", "USA", "--delay", "1", "--universe", "TOP3000",
+                "--category", "analyst", "--allow-model-call", "--include-field-semantics"])
 
     def test_terminal_projection_is_not_a_simulation_receipt(self):
         report = {"status": "PUBLISHED", "cognition_result_ref": "result.json",
@@ -146,6 +157,16 @@ class FrozenCognitionTests(unittest.TestCase):
         self.assertEqual(record["partition"]["knowledge_hints"]["items"], [{"id": "first"}])
         self.assertEqual(record["partition"]["cognition_schema_version"], 2)
         hints.read.assert_called_once()
+
+    def test_field_semantics_task_freezes_v3_without_changing_legacy_tasks(self):
+        self.row["args"] = COMMAND + ["--include-field-semantics"]
+        self.row["active_args"] = self.row["args"]
+        first = self.service.freeze(task_id=TASK, launch_id=LAUNCH)
+        record = json.loads(evidence_path(self.workspace).read_text(encoding="utf-8"))
+        self.assertEqual(record["partition"]["cognition_schema_version"], 3)
+        self.assertEqual(record["partition"]["knowledge_hints"]["status"], "NOT_FOUND")
+        self.row["launch_id"] = "e" * 32
+        self.assertEqual(first, self.service.freeze(task_id=TASK, launch_id="e" * 32))
 
     def test_stop_and_absent_admission_prevent_catalog(self):
         self.stop.touch()

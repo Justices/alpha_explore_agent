@@ -1,0 +1,53 @@
+"""Read optional per-field inferred semantics against exact current catalog rows."""
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
+from alpha_research.state.fingerprint import fingerprint_json
+
+
+class FieldSemanticQuery:
+    def __init__(self, knowledge):
+        self.knowledge = knowledge
+
+    def read(self, partition, fields):
+        current = {row["id"]: fingerprint_json(row) for row in partition["rows"]}
+        output = []
+        for field in fields:
+            value = {"semantic_status": "NOT_FOUND", "semantic_sha256": None,
+                     "semantic_claims": [], "semantic_observations_status": "UNKNOWN"}
+            if current.get(field["id"]) != field["definition_sha256"]:
+                value["semantic_status"] = "UNAVAILABLE"
+            else:
+                try:
+                    key = KnowledgeKey.from_evidence(partition["evidence"], "field_semantics", field["id"])
+                    result = self.knowledge.latest(key)
+                    if result["status"] == "AVAILABLE":
+                        body = result["record"]["body"]
+                        if (body["field_id"] != field["id"] or
+                                body["source_definition_sha256"] != field["definition_sha256"] or
+                                result["record"]["evidence"]["sha256"] != partition["snapshot_sha256"]):
+                            value["semantic_status"] = "STALE"
+                        else:
+                            value.update(semantic_status="PROPOSED", semantic_sha256=result["sha256"],
+                                         semantic_claims=body["claims"],
+                                         semantic_observations_status=body["observations_status"])
+                except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                    value["semantic_status"] = "UNAVAILABLE"
+            output.append({**field, **value})
+        return output
+
+    def hints(self, partition, fields, *, limit=8):
+        if type(limit) is not int or not 1 <= limit <= 8:
+            raise ValueError("invalid field semantic hint limit")
+        rows = self.read(partition, [{"id": row["id"], "definition_sha256": fingerprint_json(row)}
+                                     for row in fields])
+        available = [row for row in rows if row["semantic_status"] == "PROPOSED"]
+        items = [{"kind": "field_semantics", "field_id": row["id"],
+                  "sha256": row["semantic_sha256"], "evidence_kind": "SEMANTIC_INFERRED",
+                  "observations_status": "UNKNOWN",
+                  "claims": [{"axis": claim["axis"], "statement": claim["statement"][:300],
+                              "limitations": claim["limitations"][:200]}
+                             for claim in row["semantic_claims"][:2]]}
+                 for row in available[:limit]]
+        partial = (len(available) > limit or any(len(row["semantic_claims"]) > 2 for row in available[:limit])
+                   or any(row["semantic_status"] in {"STALE", "UNAVAILABLE"} for row in rows))
+        return {"status": "PARTIAL" if partial else "AVAILABLE" if items else "NOT_FOUND",
+                "items": items, "partial": partial}
