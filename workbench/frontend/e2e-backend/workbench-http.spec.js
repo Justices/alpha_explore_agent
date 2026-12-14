@@ -1,0 +1,75 @@
+import { test, expect } from '@playwright/test'
+
+async function readRecords(page){
+  return page.evaluate(async()=>{
+    const response=await fetch('/api/workbench-records')
+    return {status:response.status,etag:response.headers.get('ETag'),body:await response.json()}
+  })
+}
+async function createRegularCase(page,name){
+  await page.getByRole('button',{name:'新建手工任务'}).click()
+  await page.getByLabel('任务名称').fill(name)
+  await page.getByLabel('Region').fill('USA')
+  return page.getByRole('button',{name:'保存手工任务'})
+}
+const recordPost=request=>request.url().endsWith('/api/workbench-records')&&request.method()==='POST'
+
+test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser sessions',async({page,context})=>{
+  const pageErrors=[]
+  page.on('pageerror',error=>pageErrors.push(error.message))
+  const second=await context.newPage()
+  second.on('pageerror',error=>pageErrors.push(error.message))
+
+  await page.goto('/vue/#/records')
+  await second.goto('/vue/#/records')
+  await expect(page.locator('main h1')).toHaveText('项目研究记录')
+  await expect(page.getByRole('button',{name:'新建手工任务'})).toBeEnabled()
+  await expect(second.getByRole('button',{name:'新建手工任务'})).toBeEnabled()
+  await expect(page.getByText('BRAIN 凭证未配置')).toBeVisible()
+
+  const [firstSnapshot,secondSnapshot]=await Promise.all([readRecords(page),readRecords(second)])
+  expect(firstSnapshot.status).toBe(200)
+  expect(firstSnapshot.etag).toMatch(/^"[0-9a-f]{64}"$/)
+  expect(firstSnapshot.body).toEqual({version:1,cases:[],alphas:[]})
+  expect(secondSnapshot.etag).toBe(firstSnapshot.etag)
+  const initialRevision=firstSnapshot.etag
+
+  const noPrecondition=await page.evaluate(async()=>{
+    const response=await fetch('/api/workbench-records',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({version:1,cases:[],alphas:[]})})
+    return {status:response.status,body:await response.json()}
+  })
+  expect(noPrecondition.status).toBe(428)
+
+  const firstRequestPromise=page.waitForRequest(recordPost)
+  const firstResponsePromise=page.waitForResponse(response=>recordPost(response.request()))
+  const firstSave=await createRegularCase(page,'CAS Winner')
+  await firstSave.click()
+  const firstRequest=await firstRequestPromise
+  const firstResponse=await firstResponsePromise
+  expect(firstRequest.headers()['if-match']).toBe(initialRevision)
+  expect(firstRequest.headers()['origin']).toBe('http://127.0.0.1:18765')
+  expect(firstResponse.status()).toBe(200)
+  const nextRevision=firstResponse.headers()['etag']
+  expect(nextRevision).toMatch(/^"[0-9a-f]{64}"$/)
+  expect(nextRevision).not.toBe(initialRevision)
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+
+  const staleRequestPromise=second.waitForRequest(recordPost)
+  const staleResponsePromise=second.waitForResponse(response=>recordPost(response.request()))
+  const staleSave=await createRegularCase(second,'Stale Writer')
+  await staleSave.click()
+  const staleRequest=await staleRequestPromise
+  const staleResponse=await staleResponsePromise
+  expect(staleRequest.headers()['if-match']).toBe(initialRevision)
+  expect(staleResponse.status()).toBe(412)
+  await expect(second.locator('.notice.error[role="alert"]'))
+    .toContainText('研究记录已被其他窗口修改')
+  await expect(second.getByRole('button',{name:'保存手工任务'})).toBeDisabled()
+
+  const persisted=await readRecords(page)
+  expect(persisted.etag).toBe(nextRevision)
+  expect(persisted.body.cases.map(row=>row.name)).toEqual(['CAS Winner'])
+  expect(pageErrors).toEqual([])
+})

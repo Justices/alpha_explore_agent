@@ -38,12 +38,20 @@ jobs:
       - name: Compile Vue and build production assets
         working-directory: workbench/frontend
         run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install local Workbench Python package
+        run: python -m pip install -e .
       - name: Install Chromium for browser tests
         working-directory: workbench/frontend
         run: npx playwright install --with-deps chromium
       - name: Run mocked browser interaction tests against production preview
         working-directory: workbench/frontend
         run: npm run test:e2e
+      - name: Run real Python Workbench HTTP and ETag CAS browser integration
+        working-directory: workbench/frontend
+        run: npm run test:e2e:backend
       - name: Upload Playwright diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
