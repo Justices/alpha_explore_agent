@@ -650,3 +650,12 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 实际运行：首次 `python -m unittest tests.test_intelligence_knowledge -v` 用默认 Windows `%TEMP%` 时，深层知识文件超过该进程可用的普通路径长度，出现旧测试读写及 TemporaryDirectory 清理错误；不计通过。将本次测试进程 TEMP/TMP 指向同卷短临时根后，知识及架构专项 14 tests、Workbench 41 tests、数据认知及认知任务 15 tests，三组均 0 failures / 0 errors。Workbench 命令负例打印了预期 argparse 错误，但整体 41 tests 为 OK。Node 解析 Workbench 内联脚本成功（1 个 script）；`git diff --check` 通过。专项含冲突版本绑定、账户隔离、损坏/缺失拒绝及应用历史证据状态。未执行完整 unittest、实际浏览器操作、跨平台 CI 或真实平台/模型调用；这些验收仍为 PENDING。六项原则的本次变更检查见 §11.23，不能由相关测试推断全仓库通过。
 
 当前状态：M4/M5 局部代码已施工，M6 未启动集中验收。下一轮按 §11.10/§11.11 继续补齐剩余领域能力、工作台交互和固定 HEAD 验收。没有真实 Simulation、Alpha 提交或 main 合并。
+
+
+## 2026-12-14 · Vue 3 Workbench 只读试行施工记录
+
+- 基线：`refactor/configurable-codex-agy-runtime` 的旧版 `workbench/AlphaResearchWorkbench.html`（约 170 KB / 2343 行）；施工前已审阅现有 `workbench/http/handler.py` 及 `AGENTS.md`，并先将渐进迁移方案写入 `CURRENT_DESIGN.md` §12（commit `901560dd8e21b5aa7b1d1e920e6079b0fc9b8993`）。
+- 已提交试行代码（commit `86589ad94b4e6c2f29b80f8f1c4d96fc237eeb15`）：Vue 3 SFC + Router + Pinia / Vite 入口，统一 GET JSON 客户端、页面级按需导入、研究总览/任务/审计只读投影、保留旧版链接；Python 原 HTTP Handler 仅增加 `/vue/` 及 `/vue/assets/` 路径，静态文件选择在独立 `vue_assets.py`；旧 `/` 路由未更改。
+- 安全复核：写操作 Origin/Host 校验仍由 Python 原服务控制；本地 Vite 代理拒绝替外部 Origin 冒充；静态路径白名单、编码路径/隐藏文件/符号链接拒绝；不向浏览器暴露凭证，前端试行无写 API。SRP 以页面/投影/状态/API/HTTP 静态适配划界；OCP 仅扩展静态路由；LSP 不替换旧主入口；DIP/ISP 依赖窄只读 API；LoD 不越层读取 runtime/状态目录。
+- 已新增纯离线单元用例 `tests/test_workbench_vue_assets.py`（已写入仓库）。**本轮工具环境不具备 npm 依赖下载及直接运行该分支本地副本的条件，未执行 `npm run build`、新测试或人工浏览器回归；全部仍为 PENDING，不因提交代码判定验收通过。** GitHub Actions 如已触发属于仓库自动 CI，结果须单独核验。
+- 未迁移：创建/编辑、启动停止恢复、数据目录、研究认知、指标对比、导入导出、全部写接口；继续使用旧 `/`。未触发 BRAIN/真实模型/Simulation/Alpha 提交。切换主入口仍须满足 §12.5 和既有 M6 集中验收。

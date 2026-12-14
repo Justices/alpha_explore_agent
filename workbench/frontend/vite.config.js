@@ -17,8 +17,11 @@ export default defineConfig({
         configure(proxy) {
           // The local Python server intentionally rejects foreign Origin headers.
           // This is a loopback-only development proxy, never a public proxy.
-          proxy.on('proxyReq', (request) => {
-            request.setHeader('Origin', backend)
+          proxy.on('proxyReq', (request, incoming) => {
+            // Do not turn a foreign-origin browser POST into a trusted local POST.
+            const browserOrigin = 'http://127.0.0.1:5173'
+            const trusted = incoming.headers.origin === browserOrigin
+            request.setHeader('Origin', trusted ? backend : 'http://invalid-origin.local')
           })
         }
       }
