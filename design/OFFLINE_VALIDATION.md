@@ -843,3 +843,9 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - Candidate 页面新增动态指标选择 + 最小/最大值区间，指标字段从实际记录中的数值指标动态发现；缺失值 fail closed，非法输入拒绝匹配；详情展示完整原始 metrics。
 - Run ID `49236656468` / commit `5ea8f74ce43c203ddf9d9e787dfa450d15749960`：SUCCESS；Node 48/48；Linux/Windows/macOS Chromium 各 6/6；Python HTTP/ETag/CAS 1/1；Vue/Vite build SUCCESS。
+
+
+## 2026-12-14 · 审核历史全指标与门禁明细验收
+
+- Candidate / Preferred 历史列表新增 Drawdown、Coverage、Robustness、Transaction Costs、Pairwise 和本地自相关预检字段；展开明细保留服务端 metrics、correlations、gate_evidence、evidence_refs、thresholds、failures、pending 和 SHA。
+- Run ID `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux/Windows/macOS Chromium 各 7/7；Python HTTP + ETag/CAS 1/1；Vue/Vite build SUCCESS。

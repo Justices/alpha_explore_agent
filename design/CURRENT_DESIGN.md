@@ -1522,3 +1522,11 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 缺失指标在启用阈值时 fail closed；非法边界拒绝匹配。候选详情展开包含完整原始 metrics 对象，不再只呈现表达式/研究说明/证据引用。
 - 保留既有独立 Sharpe/Fitness/Turnover/Drawdown 快捷过滤；通用指标筛选与其 AND 组合。该操作只做浏览过滤，不计算或授予资格。
 - GitHub Actions Run `49236656468` / commit `5ea8f74ce43c203ddf9d9e787dfa450d15749960` SUCCESS：Node contracts 48/48；Linux/Windows/macOS Chromium mock-browser 各 6/6；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Vite build SUCCESS。
+
+
+### 12.16 审核历史全指标与门禁证据展开（2026-12-14）
+
+- `EvaluationList` 候选/优选历史列表补齐 Drawdown、Coverage、Robustness、Transaction costs、PC、SC、Pairwise、本地自相关预检状态/值/阈值；保留 RA fail count、Candidate/Preferred 状态、策略版本、失败与待补项。
+- 展开明细直接呈现服务端原始 metrics、correlations、gate_evidence、evidence_refs、thresholds、failures、pending 与 SHA/引用，不由前端重新计算资格。Pairwise 若为对象映射则 JSON 展示，避免 `[object Object]` 丢失内容。
+- 新增 Audit 页面 Playwright 浏览器用例，使用受控只读 mock 验证指标、预检与门禁引用可见；Candidate 与 Preferred 两个面板各自异步读取，不改变 API 契约。
+- GitHub Actions Run `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux、Windows、macOS Chromium 各 7/7；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Vue/Vite build SUCCESS。
