@@ -766,3 +766,11 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - `Configurable research runtime offline verification` Run `49223909787`：5/5 jobs success。Ubuntu 3.11、Windows 3.11、macOS 3.11、macOS 3.13 各 `Ran 1854 tests`，均 `OK`；Windows `skipped=3`，其他 `skipped=1`；AGY SDK contract success。
 - `isolated readiness verification` Run `49223909761`：3/3 jobs success。Ubuntu 3.11、Windows 3.11、macOS 3.13 全量 1854 tests 均 `OK`；Ubuntu Docker Compose config、Authority Docker build、disposable mTLS startup/durable Stop rehearsal 完成。
 - 环境变量清空 BRAIN 和模型凭证；没有真实模型、BRAIN、Simulation 或 Alpha 提交。全量离线通过不等于真实平台运行验证。
+
+
+## 2026-12-14 · 真实 Python HTTP / ETag CAS 浏览器集成
+
+- Commit `61e58dc299826378a932074377e424a096e917df`；`Generate frontend dependency lock` Run `49228390938` SUCCESS。
+- `npm run test:e2e:backend` 启动项目真实 `WorkbenchServer`/`handler_for`，绑定 loopback，使用临时 State Root。1/1 Playwright Chromium test passed：GET 返回空 v1 记录与 SHA-256 ETag；无 If-Match POST 返回 428；浏览器 A 使用原 ETag 保存成功并获得新 ETag；浏览器 B 使用旧 ETag 收到 412，界面显示冲突并禁用旧版本保存；服务端最终记录只包含 A 的写入。
+- `npm ci`、Node 44/44、Vite build、mock API Playwright 3/3 均同次成功。BRAIN / 模型环境变量为空，没有真实平台调用。
+- 此验收覆盖真实记录 API 与双窗口 CAS，不代表所有 Workbench API 路由、认证、目录接口、任务恢复或旧版全量功能均完成浏览器验收。

@@ -1443,3 +1443,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 在包含前端锁定/CI paths 隔离的提交 `96ad49aebf7b70a4e8971f34f340a50ec6dd6bf3` 上，`Configurable research runtime offline verification` Run `49223909787` 5/5 jobs success：Ubuntu Python 3.11、Windows Python 3.11、macOS Python 3.11/3.13 各运行 `unittest discover -s tests -v`，均为 1854 tests、0 failures/errors；AGY SDK config contract job success。Windows 有 3 项平台特定 skip，其他全量任务各 1 项 skip。
 - `isolated readiness verification` Run `49223909761` 3/3 jobs success：Ubuntu Python 3.11、Windows Python 3.11、macOS Python 3.13 全量 1854 tests；Ubuntu 同时完成 Docker Compose config、Authority Docker build 和 disposable mTLS startup/durable Stop rehearsal。
 - 两条 workflow 均清空 BRAIN/模型凭证；只验证离线/合成契约，不代表真实平台可用性。paths 过滤已验证不会被本轮 Vue-only 更新取消。
+
+
+### 12.16 真实 Python Workbench HTTP / ETag CAS 浏览器集成（2026-12-14）
+
+- 新增 `tests/e2e_workbench_server.py`：在独立 `TemporaryDirectory` 中初始化配置与 State Root，持有 `workbench-service.lock`，通过项目真实 `WorkbenchServer` + `handler_for` 只监听 `127.0.0.1:18765`；退出时关闭 Workspace、HTTP server 和临时目录。浏览器直接访问 Python server 提供的 `/vue/` 静态构建资产与 `/api/*`，没有 API route mock。
+- 新增 `playwright.backend.config.js` / `e2e-backend/workbench-http.spec.js`，两个浏览器页面共享真实 HTTP 服务，初始读取相同 SHA-256 ETag。验证缺少 If-Match -> 428；页面 A 用原 ETag 保存 -> 200 + 新 ETag；页面 B 继续用旧 ETag -> 412；前端展示版本冲突并使保存按钮失效；最终 GET 确认只保留页面 A 的记录，页面 B 未覆盖。成功响应也证明请求通过了服务端 Host/Origin 检查。
+- 固定提交 `61e58dc299826378a932074377e424a096e917df` 的 `Generate frontend dependency lock` Run `49228390938` SUCCESS：44/44 Node 契约、Vite 生产构建、3/3 mock Chromium 测试及 1/1 真实 Python HTTP/CAS 浏览器集成全部通过。
+- 后端集成测试不使用 API mock、不设置 BRAIN/模型凭证、不创建平台会话、不触发 Simulation/Alpha 提交；所有记录写入临时 State Root，进程结束后清理。前端正式 CI 随后纳入 `test:e2e:backend`，并对 Workbench HTTP、记录持久化和关键 State Root 依赖设置触发路径。
+- 仍待：完整旧版 HTML 与 Vue 页面逐项行为对照、所有 API 的认证/错误/恢复交互、跨浏览器/跨平台 UI、实际用户状态目录的备份与迁移演练。真实后端记录 CAS 已验收，不等于全部 Workbench HTTP 路由已端到端验收。
