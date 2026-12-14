@@ -1,0 +1,35 @@
+<script setup>
+import { computed } from 'vue'
+import { useWorkbenchStore } from '../../shared/state/workbench.js'
+import StatePanel from '../../shared/ui/StatePanel.vue'
+import { researchEvidenceRows } from './research-evidence.js'
+const store=useWorkbenchStore()
+const rows=computed(()=>researchEvidenceRows(store.agent))
+function detail(row){return JSON.stringify({details:row.details,references:row.refs},null,2)}
+</script>
+<template>
+  <StatePanel title="Super / Optimization 执行证据 · 只读" :error="store.errors.agent||''" :loading="store.loading&&!store.agent" :empty="!rows.length">
+    <p class="notice">此处展示 Agent 已保存的运行、来源快照和候选分支证据。指标变化不代表审核通过；Simulation 与 Alpha 提交标记按原记录显示，未知保持未记录。</p>
+    <p v-if="!rows.length" class="notice">当前 Agent 状态没有可读取的 Super / Optimization 执行证据。</p>
+    <div v-else class="scroll research-evidence-table"><table>
+      <thead><tr><th>类型 / ID</th><th>来源 Alpha</th><th>执行状态</th><th>Candidate / Preferred</th><th>策略</th><th>候选 Alpha</th><th>范围</th><th>符合范围 Alpha</th><th>未解决</th><th>目标 / 改动</th><th>Simulation</th><th>Alpha 提交</th><th>来源完整性</th><th>Sharpe</th><th>Fitness</th><th>Turnover</th><th>Returns</th><th>Drawdown</th><th>Margin</th><th>Weight</th><th>恢复</th></tr></thead>
+      <tbody>
+        <template v-for="row in rows" :key="row.key">
+          <tr>
+            <td>{{ row.kind }}<div class="mono muted">{{ row.id }}</div></td>
+            <td class="mono">{{ row.sourceAlphaId }}</td><td>{{ row.status }}</td>
+            <td>{{ row.candidateStatus }} / {{ row.preferredStatus }}</td><td>{{ row.policyStatus }}</td>
+            <td class="mono">{{ row.candidateAlphaId }}</td><td>{{ row.scope }}</td>
+            <td>{{ row.eligibleAlphaCount }}</td><td>{{ row.unresolvedCount }}</td>
+            <td class="wrap">{{ row.objective }}<div class="muted">{{ row.changes }}</div></td>
+            <td>{{ row.simulationInvoked }}</td><td>{{ row.submissionInvoked }}</td>
+            <td>{{ row.sourceUnchanged }}</td><td>{{ row.sharpe }}</td><td>{{ row.fitness }}</td>
+            <td>{{ row.turnover }}</td><td>{{ row.returns }}</td><td>{{ row.drawdown }}</td>
+            <td>{{ row.margin }}</td><td>{{ row.weight }}</td><td>{{ row.recoveryStatus }}</td>
+          </tr>
+          <tr><td colspan="21"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr>
+        </template>
+      </tbody>
+    </table></div>
+  </StatePanel>
+</template>

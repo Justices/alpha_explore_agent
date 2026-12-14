@@ -708,3 +708,10 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 手工 Case 创建现覆盖 Regular 固定 D1、Dataset/Category/Universe/PPA、Super 可选 Delay、Optimization 来源快照、额外硬约束、范围证据、覆盖与预算；编辑器只读展示创建时锁定范围。
 - 手工 Alpha 创建现覆盖有效范围、字段、算子、PPA 调用次数、Idea、Rationale for data used、Rationale for operators used、经济含义/失效条件、设置、回执和单位。子 Alpha 的范围字段受 Case 硬约束校验。
 - 新增 4 组纯函数契约用例，提交后由 `Workbench frontend offline verification` 自动执行 `npm run test:contracts` 和 `npm run build`；未触发模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Super / Optimization 执行证据面板
+
+- 新增只读 `ResearchEvidencePanel`，从 `/api/status` 现有 Super Runs、Optimization Sources、Candidate Branches 投影读取，不新增 API。
+- 展示策略版本、范围、候选指标变化、执行副作用标记、来源完整性、恢复状态、失败/待补项与证据引用；未知布尔值保持“未记录”。
+- 新增 3 组研究证据投影纯函数测试；等待前端 CI 运行，未触发真实研究操作。

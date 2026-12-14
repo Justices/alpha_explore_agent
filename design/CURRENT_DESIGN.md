@@ -1388,3 +1388,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 手工 Alpha 创建补齐有效 Dataset/Category/Delay/Universe、表达式/Selection/Combo、字段、算子、PPA 调用次数、Idea、数据理由、算子理由、经济含义/失效条件、设置、回执与单位。纯函数保留三段研究说明；Regular 子 Alpha 的 Dataset/Category/Delay/Universe 不得冲突于 Case 硬约束。实际性能指标和审核证据仍可在 Alpha 编辑器回填，所有手工信息不转为 Agent 权威证据。
 - SRP：创建/编辑由 records feature 负责，服务端 `workbench/persistence/records.py` 仍是最终 schema 权威；OCP 复用 v1 envelope/ETag；LSP 不改变已有 JSON 数据和合并语义；DIP 仍通过 records API；ISP 不增加平台/Simulation 写权限；LoD 不触及 Python 状态目录。
 - 新增 Case/Alpha 创建纯函数契约用例已编写，尚待 GitHub Frontend workflow 执行。Vue SFC 编译和浏览器交互以 CI/本地验收为准；旧入口仍保留。
+
+
+### 12.11 Super / Optimization 执行证据面板迁移（2026-12-14）
+
+- 新增 `features/research/ResearchEvidencePanel.vue` 与纯投影 `research-evidence.js`，从既有 `/api/status` 的 `super_runs`、`optimization_sources`、`candidate_branches` 读取执行证据，不新增请求、状态或写入端点。
+- 面板迁移旧版 Super/Optimization 执行证据表：运行/分支 ID、来源 Alpha、执行/Candidate/Preferred 状态、策略版本、候选 Alpha、来源/候选范围、符合范围 Alpha 数、未解决项、目标、改动、Simulation/Alpha 提交是否调用、来源完整性、Sharpe/Fitness/Turnover/Returns/Drawdown/Margin/Weight 来源→候选变化、恢复状态；展开可查看 selection/combo/hypothesis/rationale/failure criteria/settings/validation、失败/待补项和原始证据引用。
+- 该面板只读展示服务端记录，不据此授予资格，不新增恢复或重试动作；恢复仍走现有 TaskSupervisor。缺失布尔值显示“未记录”，不推断为“否”。
+- 六原则：SRP 归 research feature；OCP 复用既有状态投影；LSP 保留缺失证据和未决状态；DIP 依赖 Pinia 状态投影；ISP 只读，不增加写权限；LoD 不读取运行时或状态文件。
+- 新增纯投影契约用例已编写；Vue 构建/测试由独立前端 CI 验收，未触发模型、BRAIN、Simulation 或 Alpha 提交。

@@ -4,6 +4,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import ResearchLaunchPanel from './ResearchLaunchPanel.vue'
 import ResearchTasksPanel from './ResearchTasksPanel.vue'
+import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
 import { taskGroups } from './research.js'
 import './research.css'
 
@@ -13,6 +14,7 @@ const groups = computed(() => taskGroups(store.agent))
 <template>
   <ResearchLaunchPanel />
   <ResearchTasksPanel />
+  <ResearchEvidencePanel />
   <StatePanel title="Agent 领域研究记录" :error="store.errors.agent" :loading="store.loading && !store.agent" :empty="!store.agent">
     <template v-for="group in groups" :key="group.name">
       <h3 class="subheading">{{ group.name }}（{{ group.rows.length }}）</h3>
