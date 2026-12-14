@@ -316,7 +316,7 @@ test('feedback review requires a note and explicit confirmation, then locks writ
   expect(writes).toHaveLength(0)
   page.once('dialog',dialog=>dialog.accept())
   await page.getByRole('button',{name:'接受为建议性知识'}).click()
-  await expect(page.getByRole('status')).toContainText('REVIEW_RECORDED')
+  await expect(page.locator('p.notice[role="status"]')).toContainText('REVIEW_RECORDED')
   await expect(page.getByText(/上次写入已发出或结果未知/)).toBeVisible()
   await expect(page.getByRole('button',{name:'接受为建议性知识'})).toBeDisabled()
   expect(writes).toHaveLength(1)
