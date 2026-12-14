@@ -1,0 +1,871 @@
+{
+  "fixture": "current real domain services; synthetic ports only",
+  "field_count": 24,
+  "reserved_slots": 2,
+  "model_delay_ms": 20.0,
+  "simulation_delay_ms": 80.0,
+  "results": {
+    "regular": {
+      "serial": {
+        "profile": "Regular",
+        "elapsed_ms": 30656.0,
+        "first_post_ms": 18234.0,
+        "first_group_ready_to_post_ms": 12222.304,
+        "synthetic_service_slot_seconds": 0.588,
+        "whole_run_reserved_slot_utilization": 0.00959,
+        "max_occupied": 1,
+        "published_demand": {
+          "scope": "synthetic_eventually_admitted_published_groups",
+          "synthetic_service_slot_seconds": 0.588,
+          "idle_slot_seconds_with_published_demand": 37.966496,
+          "published_backlog_group_seconds": 65.157452,
+          "demand_conditioned_slot_utilization": 0.015251
+        },
+        "groups": 6,
+        "expressions": 24,
+        "expressions_per_second": 0.783,
+        "model_calls_by_task": {
+          "select_scope": 1,
+          "analyze_dataset_semantics": 1,
+          "analyze_field_semantics": 3,
+          "build_field_relationship_graph": 1,
+          "plan_dataset_structures": 1,
+          "construct_field_expressions": 6,
+          "review_signal_expressions": 6,
+          "diagnose_failures": 6,
+          "attribute_results": 6
+        },
+        "mock_gateway_calls": {
+          "get_platform_setting_options": 1,
+          "validate_simulation_settings": 1,
+          "get_datasets": 1,
+          "get_datafields": 1,
+          "get_operators": 1,
+          "simulate_batch": 6,
+          "get_alpha_details": 24,
+          "get_alpha_yearly_stats": 24,
+          "audit_alphas": 6
+        },
+        "persisted_files": 485,
+        "persisted_bytes": 4721698,
+        "observed_metrics": {
+          "scope": "complete_synthetic_fixture_log",
+          "observations": 101,
+          "phase_counts": {
+            "model_completed": 31,
+            "pipeline_mode": 1,
+            "semantic_profile_cache": 1,
+            "semantic_dataset_cache": 1,
+            "semantic_packet_cache": 3,
+            "relationship_graph_cache": 1,
+            "structure_ready": 1,
+            "feedback_frozen": 6,
+            "packet_reviewed": 6,
+            "groups_published": 7,
+            "slot_ready": 6,
+            "first_dispatch": 1,
+            "simulation_posting": 6,
+            "simulation_response_received": 6,
+            "simulation_readback_verified": 6,
+            "qualification_completed": 6,
+            "batch_qualified": 6,
+            "attribution_completed": 6
+          },
+          "workflow_phase_counts": {
+            "regular": {
+              "pipeline_mode": 1,
+              "semantic_profile_cache": 1,
+              "semantic_dataset_cache": 1,
+              "semantic_packet_cache": 3,
+              "relationship_graph_cache": 1,
+              "structure_ready": 1,
+              "feedback_frozen": 6,
+              "packet_reviewed": 6,
+              "groups_published": 7,
+              "slot_ready": 6,
+              "first_dispatch": 1,
+              "simulation_posting": 6,
+              "simulation_response_received": 6,
+              "simulation_readback_verified": 6,
+              "qualification_completed": 6,
+              "batch_qualified": 6,
+              "attribution_completed": 6
+            }
+          },
+          "model": {
+            "returned": 31,
+            "failed": 0,
+            "usage_known": 31,
+            "usage_unknown": 0,
+            "token_in": 3100,
+            "token_out": 620
+          },
+          "model_cache": {
+            "known": 0,
+            "unknown": 31,
+            "cached_input_tokens": null,
+            "uncached_input_tokens": null,
+            "hit_rate": null
+          },
+          "field_diagnostics": null,
+          "cache": {
+            "semantic_profile_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_dataset_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_packet_cache": {
+              "cache_hits": 0,
+              "cache_misses": 3,
+              "saved_reuses": 0
+            },
+            "relationship_graph_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            }
+          },
+          "durations": {
+            "model_completed.elapsed_ms": {
+              "samples": 31,
+              "p50_ms": 24.011,
+              "p95_ms": 25.939
+            },
+            "structure_ready.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 3922.0,
+              "p95_ms": 3922.0
+            },
+            "packet_reviewed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 2188.0,
+              "p95_ms": 2594.0
+            },
+            "slot_ready.wait_ms": {
+              "samples": 6,
+              "p50_ms": 0.0,
+              "p95_ms": 0.0
+            },
+            "first_dispatch.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 17657.0,
+              "p95_ms": 17657.0
+            },
+            "simulation_posting.intent_wait_ms": {
+              "samples": 6,
+              "p50_ms": 56.777,
+              "p95_ms": 61.821
+            },
+            "simulation_response_received.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 141.0,
+              "p95_ms": 141.0
+            },
+            "simulation_readback_verified.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 198.773,
+              "p95_ms": 206.198
+            },
+            "simulation_readback_verified.response_wait_ms": {
+              "samples": 6,
+              "p50_ms": 62.228,
+              "p95_ms": 64.059
+            },
+            "qualification_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 140.0,
+              "p95_ms": 157.0
+            },
+            "batch_qualified.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 925.365,
+              "p95_ms": 1074.561
+            },
+            "attribution_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 500.0,
+              "p95_ms": 531.0
+            },
+            "attribution_completed.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 1419.88,
+              "p95_ms": 1590.884
+            }
+          },
+          "capacity": {
+            "scope": "observed_blocked_waits_only",
+            "samples": 0,
+            "samples_with_partition": 0,
+            "ready_head_available_samples": 0,
+            "ready_head_blocked_samples": 0,
+            "blocked_intervals": 0,
+            "classified_intervals": 0,
+            "blocked_wait_ms": 0,
+            "ready_head_blocked_wait_ms": 0,
+            "classified_wait_ms": 0,
+            "estimated_unconfirmed_slot_ms": null,
+            "estimated_receipt_recorded_slot_ms": null
+          }
+        }
+      },
+      "deferred": {
+        "profile": "Regular",
+        "elapsed_ms": 28781.0,
+        "first_post_ms": 6015.0,
+        "first_group_ready_to_post_ms": 218.277,
+        "synthetic_service_slot_seconds": 0.589,
+        "whole_run_reserved_slot_utilization": 0.010232,
+        "max_occupied": 1,
+        "published_demand": {
+          "scope": "synthetic_eventually_admitted_published_groups",
+          "synthetic_service_slot_seconds": 0.589,
+          "idle_slot_seconds_with_published_demand": 1.191462,
+          "published_backlog_group_seconds": 1.191462,
+          "demand_conditioned_slot_utilization": 0.330813
+        },
+        "groups": 6,
+        "expressions": 24,
+        "expressions_per_second": 0.834,
+        "model_calls_by_task": {
+          "select_scope": 1,
+          "analyze_dataset_semantics": 1,
+          "analyze_field_semantics": 3,
+          "build_field_relationship_graph": 1,
+          "plan_dataset_structures": 1,
+          "construct_field_expressions": 6,
+          "review_signal_expressions": 6,
+          "diagnose_failures": 6,
+          "attribute_results": 6
+        },
+        "mock_gateway_calls": {
+          "get_platform_setting_options": 1,
+          "validate_simulation_settings": 1,
+          "get_datasets": 1,
+          "get_datafields": 1,
+          "get_operators": 1,
+          "simulation_slots": 6,
+          "simulate_batch": 6,
+          "collect_simulation_job": 12,
+          "get_alpha_yearly_stats": 24,
+          "get_alpha_details": 24,
+          "audit_alphas": 6
+        },
+        "persisted_files": 503,
+        "persisted_bytes": 5089440,
+        "observed_metrics": {
+          "scope": "complete_synthetic_fixture_log",
+          "observations": 119,
+          "phase_counts": {
+            "model_completed": 31,
+            "pipeline_mode": 1,
+            "semantic_profile_cache": 1,
+            "semantic_dataset_cache": 1,
+            "semantic_packet_cache": 3,
+            "relationship_graph_cache": 1,
+            "structure_ready": 1,
+            "feedback_frozen": 6,
+            "packet_reviewed": 6,
+            "groups_published": 7,
+            "slot_capacity_sample": 6,
+            "slot_ready": 6,
+            "first_dispatch": 1,
+            "simulation_posting": 6,
+            "simulation_dispatch_ack": 6,
+            "simulation_readback_verified": 6,
+            "readback_ready": 6,
+            "qualification_io_ready": 6,
+            "qualification_completed": 6,
+            "batch_qualified": 6,
+            "attribution_completed": 6
+          },
+          "workflow_phase_counts": {
+            "regular": {
+              "pipeline_mode": 1,
+              "semantic_profile_cache": 1,
+              "semantic_dataset_cache": 1,
+              "semantic_packet_cache": 3,
+              "relationship_graph_cache": 1,
+              "structure_ready": 1,
+              "feedback_frozen": 6,
+              "packet_reviewed": 6,
+              "groups_published": 7,
+              "slot_capacity_sample": 6,
+              "slot_ready": 6,
+              "first_dispatch": 1,
+              "simulation_posting": 6,
+              "simulation_dispatch_ack": 6,
+              "simulation_readback_verified": 6,
+              "readback_ready": 6,
+              "qualification_io_ready": 6,
+              "qualification_completed": 6,
+              "batch_qualified": 6,
+              "attribution_completed": 6
+            }
+          },
+          "model": {
+            "returned": 31,
+            "failed": 0,
+            "usage_known": 31,
+            "usage_unknown": 0,
+            "token_in": 3100,
+            "token_out": 620
+          },
+          "model_cache": {
+            "known": 0,
+            "unknown": 31,
+            "cached_input_tokens": null,
+            "uncached_input_tokens": null,
+            "hit_rate": null
+          },
+          "field_diagnostics": null,
+          "cache": {
+            "semantic_profile_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_dataset_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_packet_cache": {
+              "cache_hits": 0,
+              "cache_misses": 3,
+              "saved_reuses": 0
+            },
+            "relationship_graph_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            }
+          },
+          "durations": {
+            "model_completed.elapsed_ms": {
+              "samples": 31,
+              "p50_ms": 24.17,
+              "p95_ms": 25.802
+            },
+            "structure_ready.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 3609.0,
+              "p95_ms": 3609.0
+            },
+            "packet_reviewed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 2000.0,
+              "p95_ms": 2734.0
+            },
+            "slot_ready.wait_ms": {
+              "samples": 6,
+              "p50_ms": 0.0,
+              "p95_ms": 0.0
+            },
+            "first_dispatch.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 5328.0,
+              "p95_ms": 5328.0
+            },
+            "simulation_posting.intent_wait_ms": {
+              "samples": 6,
+              "p50_ms": 59.614,
+              "p95_ms": 73.327
+            },
+            "simulation_dispatch_ack.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 31.0,
+              "p95_ms": 47.0
+            },
+            "simulation_readback_verified.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 356.681,
+              "p95_ms": 381.967
+            },
+            "simulation_readback_verified.response_wait_ms": {
+              "samples": 6,
+              "p50_ms": 59.087,
+              "p95_ms": 75.568
+            },
+            "qualification_io_ready.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 78.0,
+              "p95_ms": 94.0
+            },
+            "qualification_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 140.0,
+              "p95_ms": 156.0
+            },
+            "batch_qualified.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 4294.023,
+              "p95_ms": 5203.202
+            },
+            "attribution_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 516.0,
+              "p95_ms": 657.0
+            },
+            "attribution_completed.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 4826.698,
+              "p95_ms": 5779.846
+            }
+          },
+          "capacity": {
+            "scope": "observed_blocked_waits_only",
+            "samples": 6,
+            "samples_with_partition": 0,
+            "ready_head_available_samples": 6,
+            "ready_head_blocked_samples": 0,
+            "blocked_intervals": 0,
+            "classified_intervals": 0,
+            "blocked_wait_ms": 0,
+            "ready_head_blocked_wait_ms": 0,
+            "classified_wait_ms": 0,
+            "estimated_unconfirmed_slot_ms": null,
+            "estimated_receipt_recorded_slot_ms": null
+          }
+        }
+      }
+    },
+    "ppa": {
+      "serial": {
+        "profile": "PPA",
+        "elapsed_ms": 30297.0,
+        "first_post_ms": 16484.0,
+        "first_group_ready_to_post_ms": 11104.446,
+        "synthetic_service_slot_seconds": 0.59,
+        "whole_run_reserved_slot_utilization": 0.009737,
+        "max_occupied": 1,
+        "published_demand": {
+          "scope": "synthetic_eventually_admitted_published_groups",
+          "synthetic_service_slot_seconds": 0.59,
+          "idle_slot_seconds_with_published_demand": 35.892994,
+          "published_backlog_group_seconds": 62.601224,
+          "demand_conditioned_slot_utilization": 0.016172
+        },
+        "groups": 6,
+        "expressions": 24,
+        "expressions_per_second": 0.792,
+        "model_calls_by_task": {
+          "select_scope": 1,
+          "analyze_dataset_semantics": 1,
+          "analyze_field_semantics": 3,
+          "build_field_relationship_graph": 1,
+          "plan_dataset_structures": 1,
+          "construct_field_expressions": 6,
+          "review_signal_expressions": 6,
+          "diagnose_failures": 6,
+          "attribute_results": 6
+        },
+        "mock_gateway_calls": {
+          "get_platform_setting_options": 1,
+          "validate_simulation_settings": 1,
+          "get_datasets": 1,
+          "get_datafields": 1,
+          "get_operators": 1,
+          "simulate_batch": 6,
+          "get_alpha_details": 24,
+          "get_alpha_yearly_stats": 24,
+          "audit_alphas": 6
+        },
+        "persisted_files": 485,
+        "persisted_bytes": 4755811,
+        "observed_metrics": {
+          "scope": "complete_synthetic_fixture_log",
+          "observations": 101,
+          "phase_counts": {
+            "model_completed": 31,
+            "pipeline_mode": 1,
+            "semantic_profile_cache": 1,
+            "semantic_dataset_cache": 1,
+            "semantic_packet_cache": 3,
+            "relationship_graph_cache": 1,
+            "structure_ready": 1,
+            "feedback_frozen": 6,
+            "packet_reviewed": 6,
+            "groups_published": 7,
+            "slot_ready": 6,
+            "first_dispatch": 1,
+            "simulation_posting": 6,
+            "simulation_response_received": 6,
+            "simulation_readback_verified": 6,
+            "qualification_completed": 6,
+            "batch_qualified": 6,
+            "attribution_completed": 6
+          },
+          "workflow_phase_counts": {
+            "ppa": {
+              "pipeline_mode": 1,
+              "semantic_profile_cache": 1,
+              "semantic_dataset_cache": 1,
+              "semantic_packet_cache": 3,
+              "relationship_graph_cache": 1,
+              "structure_ready": 1,
+              "feedback_frozen": 6,
+              "packet_reviewed": 6,
+              "groups_published": 7,
+              "slot_ready": 6,
+              "first_dispatch": 1,
+              "batch_qualified": 6,
+              "attribution_completed": 6
+            },
+            "regular": {
+              "simulation_posting": 6,
+              "simulation_response_received": 6,
+              "simulation_readback_verified": 6,
+              "qualification_completed": 6
+            }
+          },
+          "model": {
+            "returned": 31,
+            "failed": 0,
+            "usage_known": 31,
+            "usage_unknown": 0,
+            "token_in": 3100,
+            "token_out": 620
+          },
+          "model_cache": {
+            "known": 0,
+            "unknown": 31,
+            "cached_input_tokens": null,
+            "uncached_input_tokens": null,
+            "hit_rate": null
+          },
+          "field_diagnostics": null,
+          "cache": {
+            "semantic_profile_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_dataset_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_packet_cache": {
+              "cache_hits": 0,
+              "cache_misses": 3,
+              "saved_reuses": 0
+            },
+            "relationship_graph_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            }
+          },
+          "durations": {
+            "model_completed.elapsed_ms": {
+              "samples": 31,
+              "p50_ms": 23.835,
+              "p95_ms": 25.724
+            },
+            "structure_ready.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 3391.0,
+              "p95_ms": 3391.0
+            },
+            "packet_reviewed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 1922.0,
+              "p95_ms": 2484.0
+            },
+            "slot_ready.wait_ms": {
+              "samples": 6,
+              "p50_ms": 0.0,
+              "p95_ms": 0.0
+            },
+            "first_dispatch.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 15859.0,
+              "p95_ms": 15859.0
+            },
+            "simulation_posting.intent_wait_ms": {
+              "samples": 6,
+              "p50_ms": 55.131,
+              "p95_ms": 66.328
+            },
+            "simulation_response_received.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 125.0,
+              "p95_ms": 141.0
+            },
+            "simulation_readback_verified.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 189.604,
+              "p95_ms": 208.207
+            },
+            "simulation_readback_verified.response_wait_ms": {
+              "samples": 6,
+              "p50_ms": 54.834,
+              "p95_ms": 67.172
+            },
+            "qualification_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 125.0,
+              "p95_ms": 157.0
+            },
+            "batch_qualified.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 882.339,
+              "p95_ms": 1203.889
+            },
+            "attribution_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 532.0,
+              "p95_ms": 781.0
+            },
+            "attribution_completed.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 1402.015,
+              "p95_ms": 2003.138
+            }
+          },
+          "capacity": {
+            "scope": "observed_blocked_waits_only",
+            "samples": 0,
+            "samples_with_partition": 0,
+            "ready_head_available_samples": 0,
+            "ready_head_blocked_samples": 0,
+            "blocked_intervals": 0,
+            "classified_intervals": 0,
+            "blocked_wait_ms": 0,
+            "ready_head_blocked_wait_ms": 0,
+            "classified_wait_ms": 0,
+            "estimated_unconfirmed_slot_ms": null,
+            "estimated_receipt_recorded_slot_ms": null
+          }
+        }
+      },
+      "deferred": {
+        "profile": "PPA",
+        "elapsed_ms": 28937.0,
+        "first_post_ms": 9203.0,
+        "first_group_ready_to_post_ms": 243.051,
+        "synthetic_service_slot_seconds": 0.635,
+        "whole_run_reserved_slot_utilization": 0.010972,
+        "max_occupied": 1,
+        "published_demand": {
+          "scope": "synthetic_eventually_admitted_published_groups",
+          "synthetic_service_slot_seconds": 0.635,
+          "idle_slot_seconds_with_published_demand": 1.326634,
+          "published_backlog_group_seconds": 1.326634,
+          "demand_conditioned_slot_utilization": 0.32371
+        },
+        "groups": 6,
+        "expressions": 24,
+        "expressions_per_second": 0.829,
+        "model_calls_by_task": {
+          "select_scope": 1,
+          "analyze_dataset_semantics": 1,
+          "analyze_field_semantics": 3,
+          "build_field_relationship_graph": 1,
+          "plan_dataset_structures": 1,
+          "construct_field_expressions": 6,
+          "review_signal_expressions": 6,
+          "diagnose_failures": 6,
+          "attribute_results": 6
+        },
+        "mock_gateway_calls": {
+          "get_platform_setting_options": 1,
+          "validate_simulation_settings": 1,
+          "get_datasets": 1,
+          "get_datafields": 1,
+          "get_operators": 1,
+          "simulation_slots": 6,
+          "simulate_batch": 6,
+          "collect_simulation_job": 12,
+          "get_alpha_yearly_stats": 24,
+          "get_alpha_details": 24,
+          "audit_alphas": 6
+        },
+        "persisted_files": 503,
+        "persisted_bytes": 5125350,
+        "observed_metrics": {
+          "scope": "complete_synthetic_fixture_log",
+          "observations": 119,
+          "phase_counts": {
+            "model_completed": 31,
+            "pipeline_mode": 1,
+            "semantic_profile_cache": 1,
+            "semantic_dataset_cache": 1,
+            "semantic_packet_cache": 3,
+            "relationship_graph_cache": 1,
+            "structure_ready": 1,
+            "feedback_frozen": 6,
+            "packet_reviewed": 6,
+            "groups_published": 7,
+            "slot_capacity_sample": 6,
+            "slot_ready": 6,
+            "first_dispatch": 1,
+            "simulation_posting": 6,
+            "simulation_dispatch_ack": 6,
+            "simulation_readback_verified": 6,
+            "readback_ready": 6,
+            "qualification_io_ready": 6,
+            "qualification_completed": 6,
+            "batch_qualified": 6,
+            "attribution_completed": 6
+          },
+          "workflow_phase_counts": {
+            "ppa": {
+              "pipeline_mode": 1,
+              "semantic_profile_cache": 1,
+              "semantic_dataset_cache": 1,
+              "semantic_packet_cache": 3,
+              "relationship_graph_cache": 1,
+              "structure_ready": 1,
+              "feedback_frozen": 6,
+              "packet_reviewed": 6,
+              "groups_published": 7,
+              "slot_capacity_sample": 6,
+              "slot_ready": 6,
+              "first_dispatch": 1,
+              "readback_ready": 6,
+              "batch_qualified": 6,
+              "attribution_completed": 6
+            },
+            "regular": {
+              "simulation_posting": 6,
+              "simulation_dispatch_ack": 6,
+              "simulation_readback_verified": 6,
+              "qualification_io_ready": 6,
+              "qualification_completed": 6
+            }
+          },
+          "model": {
+            "returned": 31,
+            "failed": 0,
+            "usage_known": 31,
+            "usage_unknown": 0,
+            "token_in": 3100,
+            "token_out": 620
+          },
+          "model_cache": {
+            "known": 0,
+            "unknown": 31,
+            "cached_input_tokens": null,
+            "uncached_input_tokens": null,
+            "hit_rate": null
+          },
+          "field_diagnostics": null,
+          "cache": {
+            "semantic_profile_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_dataset_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            },
+            "semantic_packet_cache": {
+              "cache_hits": 0,
+              "cache_misses": 3,
+              "saved_reuses": 0
+            },
+            "relationship_graph_cache": {
+              "cache_hits": 0,
+              "cache_misses": 1,
+              "saved_reuses": 0
+            }
+          },
+          "durations": {
+            "model_completed.elapsed_ms": {
+              "samples": 31,
+              "p50_ms": 24.654,
+              "p95_ms": 33.316
+            },
+            "structure_ready.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 6094.0,
+              "p95_ms": 6094.0
+            },
+            "packet_reviewed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 1656.0,
+              "p95_ms": 2687.0
+            },
+            "slot_ready.wait_ms": {
+              "samples": 6,
+              "p50_ms": 0.0,
+              "p95_ms": 0.0
+            },
+            "first_dispatch.elapsed_ms": {
+              "samples": 1,
+              "p50_ms": 8156.0,
+              "p95_ms": 8156.0
+            },
+            "simulation_posting.intent_wait_ms": {
+              "samples": 6,
+              "p50_ms": 75.335,
+              "p95_ms": 96.851
+            },
+            "simulation_dispatch_ack.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 46.0,
+              "p95_ms": 63.0
+            },
+            "simulation_readback_verified.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 387.285,
+              "p95_ms": 408.518
+            },
+            "simulation_readback_verified.response_wait_ms": {
+              "samples": 6,
+              "p50_ms": 71.407,
+              "p95_ms": 81.089
+            },
+            "qualification_io_ready.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 78.0,
+              "p95_ms": 125.0
+            },
+            "qualification_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 110.0,
+              "p95_ms": 172.0
+            },
+            "batch_qualified.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 3084.39,
+              "p95_ms": 6005.391
+            },
+            "attribution_completed.elapsed_ms": {
+              "samples": 6,
+              "p50_ms": 344.0,
+              "p95_ms": 766.0
+            },
+            "attribution_completed.readback_delay_ms": {
+              "samples": 6,
+              "p50_ms": 3541.118,
+              "p95_ms": 6483.395
+            }
+          },
+          "capacity": {
+            "scope": "observed_blocked_waits_only",
+            "samples": 6,
+            "samples_with_partition": 0,
+            "ready_head_available_samples": 6,
+            "ready_head_blocked_samples": 0,
+            "blocked_intervals": 0,
+            "classified_intervals": 0,
+            "blocked_wait_ms": 0,
+            "ready_head_blocked_wait_ms": 0,
+            "classified_wait_ms": 0,
+            "estimated_unconfirmed_slot_ms": null,
+            "estimated_receipt_recorded_slot_ms": null
+          }
+        }
+      }
+    }
+  }
+}

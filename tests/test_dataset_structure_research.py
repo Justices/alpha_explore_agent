@@ -1,7 +1,7 @@
 """Dataset relationships must reach the durable queue with their controls."""
 import json
 import unittest
-import tempfile
+from tests.portable_temp import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -296,7 +296,7 @@ class StructureComparisonTests(unittest.TestCase):
         from alpha_research.workflows.regular.structure_comparison import collect_structure_comparisons
         variants = [{"expression": "rank(a)", "comparison": {"stage": "baseline", "relationship_id": "r", "parent_expression": None}},
                     {"expression": "rank(a-b)", "comparison": {"stage": "mechanism", "relationship_id": "r", "parent_expression": "rank(a)"}}]
-        with tempfile.TemporaryDirectory() as td:
+        with TemporaryDirectory() as td:
             children = []
             for index, variant in enumerate(variants):
                 child, alpha = Path(td).resolve() / str(index), f"A{index}"
@@ -317,7 +317,7 @@ class StructureComparisonTests(unittest.TestCase):
 
     def test_attribution_can_see_a_parent_in_another_model_packet(self):
         from alpha_research.workflows.regular.attribution import AttributionService
-        with tempfile.TemporaryDirectory() as td:
+        with TemporaryDirectory() as td:
             decisions = Mock()
             decisions.decide.return_value = SimpleNamespace(decision={"summary": "Synthetic comparison"})
             service = AttributionService(runs_root=Path(td).resolve(), decisions=decisions, remedies=None, distiller=None)
@@ -763,7 +763,7 @@ class PpaSignalResearchEndToEndTests(unittest.TestCase):
         )
         from alpha_research.state.records import offline_mock_record_scope
         from alpha_research.workflows.regular.batch_context import BatchSpec
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             gateway = RegularRehearsalGateway(root, region="USA", dataset_ids=["synthetic"],
                                                category="OTHER")

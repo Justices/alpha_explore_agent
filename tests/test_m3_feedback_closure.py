@@ -1,6 +1,6 @@
 """Offline M3 contracts: publication, historical scope and advisory isolation."""
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tests.portable_temp import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock

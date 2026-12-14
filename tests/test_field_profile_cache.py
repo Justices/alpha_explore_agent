@@ -1,4 +1,4 @@
-import tempfile
+from tests.portable_temp import TemporaryDirectory
 import unittest
 from pathlib import Path
 
@@ -15,7 +15,7 @@ class FieldProfileCacheTests(unittest.TestCase):
         self.assertEqual(profile["distribution_shape"]["status"], "UNKNOWN")
 
     def test_field_reuse_and_scope_isolation(self):
-        with tempfile.TemporaryDirectory() as root:
+        with TemporaryDirectory() as root:
             def repo(account="a" * 64, universe="TOP3000"):
                 return FieldProfileRepository(Path(root).resolve(), account_namespace=account,
                     dataset_id="analyst10", scope={"region": "USA", "delay": 1, "universe": universe})

@@ -51,7 +51,7 @@ class TestGateway(unittest.TestCase):
         self.assertEqual([item["cmd"] for item in sent], ["simulate_batch"])
 
     def test_gateway_auth_failure_never_exposes_driver_response(self):
-        gateway = Gateway()
+        gateway = Gateway(driver_path=Path("fixture-driver.py"), environ={})
         class FakePipe:
             def write(self, *args):
                 pass

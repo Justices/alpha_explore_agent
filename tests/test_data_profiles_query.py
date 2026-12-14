@@ -2,7 +2,7 @@ import hashlib
 import hmac
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tests.portable_temp import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch

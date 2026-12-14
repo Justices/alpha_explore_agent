@@ -1220,7 +1220,7 @@ async function openCognitionHistory(directionId,view="versions",offset=0){
      :result.items.map(r=>[profileText(r.sha256.slice(0,12)),r.current?"当前":"历史",profileText(r.observed_at),profileText(r.producer),profileText(r.evidence_status)]);
    const headings=view==="conflicts"?["提议版本","期望旧版本","冲突时版本","当前关系","历史证据"]:["版本","状态","平台观测时间","来源","历史证据"];
    const more=result.next_offset===null?"":'<div class="profile-query"><button data-act="profile-history-view" data-view="'+esc(view)+'" data-direction="'+esc(directionId||"")+'" data-offset="'+result.next_offset+'">下一页</button></div>';
-   show("知识历史",controls+'<div class="toolbar">共 '+profileText(result.total)+(view==="conflicts"?" 条发布冲突":" 个版本")+'；历史核验不代表当前可执行。</div>'+table(headings,rows)+more,null);
+   show("知识历史",controls+'<div class="toolbar">共 '+profileText(result.total)+(view==="conflicts"?" 条发布冲突":" 个版本")+'；历史核验不代表当前可执行。'+(view==="versions"?'当前索引：'+profileText(result.pointer_status)+"。":"")+'</div>'+table(headings,rows)+more,null);
  }catch(error){notify(error.message);}
 }
 async function openResearchAssets(kind,after=null){

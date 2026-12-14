@@ -1,0 +1,587 @@
+{
+  "fixture": "native real workflows, scripted offline boundaries",
+  "model_delay_ms": 20.0,
+  "simulation_delay_ms": 80.0,
+  "results": [
+    {
+      "workflow": "super",
+      "source_family": null,
+      "fault": null,
+      "status": "COMPLETED",
+      "intent_status": "READ_BACK",
+      "elapsed_ms": 3188.0,
+      "first_mock_simulation_ms": 1656.0,
+      "model_calls": {
+        "construct_super": 1
+      },
+      "gateway_calls": {
+        "get_platform_setting_options": 1,
+        "get_simulation_settings_schema": 1,
+        "get_user_alphas": 1,
+        "get_operators": 1,
+        "simulate_super": 1,
+        "get_alpha_details": 1
+      },
+      "budget": {
+        "limit": 1,
+        "used": 1,
+        "reserved": 0
+      },
+      "observed_metrics": {
+        "scope": "complete_synthetic_native_fixture_log",
+        "observations": 6,
+        "phase_counts": {
+          "simulation_posting": 1,
+          "simulation_response_received": 1,
+          "simulation_readback_verified": 1,
+          "qualification_evidence_collected": 1,
+          "qualification_completed": 1,
+          "batch_qualified": 1
+        },
+        "workflow_phase_counts": {
+          "super": {
+            "simulation_posting": 1,
+            "simulation_response_received": 1,
+            "simulation_readback_verified": 1,
+            "qualification_evidence_collected": 1,
+            "batch_qualified": 1
+          }
+        },
+        "model": {
+          "returned": 0,
+          "failed": 0,
+          "usage_known": 0,
+          "usage_unknown": 0,
+          "token_in": null,
+          "token_out": null
+        },
+        "model_cache": {
+          "known": 0,
+          "unknown": 0,
+          "cached_input_tokens": null,
+          "uncached_input_tokens": null,
+          "hit_rate": null
+        },
+        "field_diagnostics": null,
+        "cache": {},
+        "durations": {
+          "simulation_posting.intent_wait_ms": {
+            "samples": 1,
+            "p50_ms": 628.988,
+            "p95_ms": 628.988
+          },
+          "simulation_response_received.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 125.0,
+            "p95_ms": 125.0
+          },
+          "simulation_readback_verified.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 207.689,
+            "p95_ms": 207.689
+          },
+          "simulation_readback_verified.response_wait_ms": {
+            "samples": 1,
+            "p50_ms": 81.001,
+            "p95_ms": 81.001
+          },
+          "qualification_evidence_collected.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 16.0,
+            "p95_ms": 16.0
+          },
+          "qualification_completed.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 125.0,
+            "p95_ms": 125.0
+          },
+          "batch_qualified.readback_delay_ms": {
+            "samples": 1,
+            "p50_ms": 434.384,
+            "p95_ms": 434.384
+          }
+        },
+        "capacity": {
+          "scope": "observed_blocked_waits_only",
+          "samples": 0,
+          "samples_with_partition": 0,
+          "ready_head_available_samples": 0,
+          "ready_head_blocked_samples": 0,
+          "blocked_intervals": 0,
+          "classified_intervals": 0,
+          "blocked_wait_ms": 0,
+          "ready_head_blocked_wait_ms": 0,
+          "classified_wait_ms": 0,
+          "estimated_unconfirmed_slot_ms": null,
+          "estimated_receipt_recorded_slot_ms": null
+        }
+      },
+      "persisted_files": 26,
+      "persisted_bytes": 61860
+    },
+    {
+      "workflow": "super",
+      "source_family": null,
+      "fault": "lost_response",
+      "status": "BLOCKED",
+      "intent_status": "OUTCOME_UNKNOWN",
+      "elapsed_ms": 1656.0,
+      "first_mock_simulation_ms": 1297.0,
+      "model_calls": {
+        "construct_super": 1
+      },
+      "gateway_calls": {
+        "get_platform_setting_options": 1,
+        "get_simulation_settings_schema": 1,
+        "get_user_alphas": 1,
+        "get_operators": 1,
+        "simulate_super": 1
+      },
+      "budget": {
+        "limit": 1,
+        "used": 0,
+        "reserved": 1
+      },
+      "observed_metrics": {
+        "scope": "complete_synthetic_native_fixture_log",
+        "observations": 2,
+        "phase_counts": {
+          "simulation_posting": 1,
+          "simulation_outcome_unknown": 1
+        },
+        "workflow_phase_counts": {
+          "super": {
+            "simulation_posting": 1,
+            "simulation_outcome_unknown": 1
+          }
+        },
+        "model": {
+          "returned": 0,
+          "failed": 0,
+          "usage_known": 0,
+          "usage_unknown": 0,
+          "token_in": null,
+          "token_out": null
+        },
+        "model_cache": {
+          "known": 0,
+          "unknown": 0,
+          "cached_input_tokens": null,
+          "uncached_input_tokens": null,
+          "hit_rate": null
+        },
+        "field_diagnostics": null,
+        "cache": {},
+        "durations": {
+          "simulation_posting.intent_wait_ms": {
+            "samples": 1,
+            "p50_ms": 311.692,
+            "p95_ms": 311.692
+          }
+        },
+        "capacity": {
+          "scope": "observed_blocked_waits_only",
+          "samples": 0,
+          "samples_with_partition": 0,
+          "ready_head_available_samples": 0,
+          "ready_head_blocked_samples": 0,
+          "blocked_intervals": 0,
+          "classified_intervals": 0,
+          "blocked_wait_ms": 0,
+          "ready_head_blocked_wait_ms": 0,
+          "classified_wait_ms": 0,
+          "estimated_unconfirmed_slot_ms": null,
+          "estimated_receipt_recorded_slot_ms": null
+        }
+      },
+      "persisted_files": 16,
+      "persisted_bytes": 25258
+    },
+    {
+      "workflow": "optimization",
+      "source_family": "SUPER",
+      "fault": null,
+      "status": "COMPLETED",
+      "intent_status": "READ_BACK",
+      "elapsed_ms": 2485.0,
+      "first_mock_simulation_ms": 1204.0,
+      "model_calls": {
+        "optimize_alpha": 1
+      },
+      "gateway_calls": {
+        "get_alpha_details": 3,
+        "get_operators": 1,
+        "get_alpha_yearly_stats": 1,
+        "simulate_super": 1
+      },
+      "budget": {
+        "limit": 1,
+        "used": 1,
+        "reserved": 0
+      },
+      "observed_metrics": {
+        "scope": "complete_synthetic_native_fixture_log",
+        "observations": 6,
+        "phase_counts": {
+          "simulation_posting": 1,
+          "simulation_response_received": 1,
+          "simulation_readback_verified": 1,
+          "qualification_evidence_collected": 1,
+          "qualification_completed": 1,
+          "batch_qualified": 1
+        },
+        "workflow_phase_counts": {
+          "optimization": {
+            "simulation_posting": 1,
+            "simulation_response_received": 1,
+            "simulation_readback_verified": 1,
+            "qualification_evidence_collected": 1,
+            "batch_qualified": 1
+          }
+        },
+        "model": {
+          "returned": 0,
+          "failed": 0,
+          "usage_known": 0,
+          "usage_unknown": 0,
+          "token_in": null,
+          "token_out": null
+        },
+        "model_cache": {
+          "known": 0,
+          "unknown": 0,
+          "cached_input_tokens": null,
+          "uncached_input_tokens": null,
+          "hit_rate": null
+        },
+        "field_diagnostics": null,
+        "cache": {},
+        "durations": {
+          "simulation_posting.intent_wait_ms": {
+            "samples": 1,
+            "p50_ms": 302.244,
+            "p95_ms": 302.244
+          },
+          "simulation_response_received.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 109.0,
+            "p95_ms": 109.0
+          },
+          "simulation_readback_verified.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 189.698,
+            "p95_ms": 189.698
+          },
+          "simulation_readback_verified.response_wait_ms": {
+            "samples": 1,
+            "p50_ms": 72.779,
+            "p95_ms": 72.779
+          },
+          "qualification_evidence_collected.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 0.0,
+            "p95_ms": 0.0
+          },
+          "qualification_completed.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 110.0,
+            "p95_ms": 110.0
+          },
+          "batch_qualified.readback_delay_ms": {
+            "samples": 1,
+            "p50_ms": 563.259,
+            "p95_ms": 563.259
+          }
+        },
+        "capacity": {
+          "scope": "observed_blocked_waits_only",
+          "samples": 0,
+          "samples_with_partition": 0,
+          "ready_head_available_samples": 0,
+          "ready_head_blocked_samples": 0,
+          "blocked_intervals": 0,
+          "classified_intervals": 0,
+          "blocked_wait_ms": 0,
+          "ready_head_blocked_wait_ms": 0,
+          "classified_wait_ms": 0,
+          "estimated_unconfirmed_slot_ms": null,
+          "estimated_receipt_recorded_slot_ms": null
+        }
+      },
+      "persisted_files": 34,
+      "persisted_bytes": 70084
+    },
+    {
+      "workflow": "optimization",
+      "source_family": "SUPER",
+      "fault": "lost_response",
+      "status": "BLOCKED",
+      "intent_status": "OUTCOME_UNKNOWN",
+      "elapsed_ms": 1390.0,
+      "first_mock_simulation_ms": 1062.0,
+      "model_calls": {
+        "optimize_alpha": 1
+      },
+      "gateway_calls": {
+        "get_alpha_details": 1,
+        "get_operators": 1,
+        "get_alpha_yearly_stats": 1,
+        "simulate_super": 1
+      },
+      "budget": {
+        "limit": 1,
+        "used": 0,
+        "reserved": 1
+      },
+      "observed_metrics": {
+        "scope": "complete_synthetic_native_fixture_log",
+        "observations": 2,
+        "phase_counts": {
+          "simulation_posting": 1,
+          "simulation_outcome_unknown": 1
+        },
+        "workflow_phase_counts": {
+          "optimization": {
+            "simulation_posting": 1,
+            "simulation_outcome_unknown": 1
+          }
+        },
+        "model": {
+          "returned": 0,
+          "failed": 0,
+          "usage_known": 0,
+          "usage_unknown": 0,
+          "token_in": null,
+          "token_out": null
+        },
+        "model_cache": {
+          "known": 0,
+          "unknown": 0,
+          "cached_input_tokens": null,
+          "uncached_input_tokens": null,
+          "hit_rate": null
+        },
+        "field_diagnostics": null,
+        "cache": {},
+        "durations": {
+          "simulation_posting.intent_wait_ms": {
+            "samples": 1,
+            "p50_ms": 323.802,
+            "p95_ms": 323.802
+          }
+        },
+        "capacity": {
+          "scope": "observed_blocked_waits_only",
+          "samples": 0,
+          "samples_with_partition": 0,
+          "ready_head_available_samples": 0,
+          "ready_head_blocked_samples": 0,
+          "blocked_intervals": 0,
+          "classified_intervals": 0,
+          "blocked_wait_ms": 0,
+          "ready_head_blocked_wait_ms": 0,
+          "classified_wait_ms": 0,
+          "estimated_unconfirmed_slot_ms": null,
+          "estimated_receipt_recorded_slot_ms": null
+        }
+      },
+      "persisted_files": 23,
+      "persisted_bytes": 30520
+    },
+    {
+      "workflow": "optimization",
+      "source_family": "REGULAR",
+      "fault": null,
+      "status": "COMPLETED",
+      "intent_status": "READ_BACK",
+      "elapsed_ms": 2344.0,
+      "first_mock_simulation_ms": 969.0,
+      "model_calls": {
+        "optimize_alpha": 1
+      },
+      "gateway_calls": {
+        "get_alpha_details": 3,
+        "get_operators": 1,
+        "get_datasets": 1,
+        "get_datafields": 1,
+        "get_alpha_yearly_stats": 1,
+        "simulate_batch": 1
+      },
+      "budget": {
+        "limit": 1,
+        "used": 1,
+        "reserved": 0
+      },
+      "observed_metrics": {
+        "scope": "complete_synthetic_native_fixture_log",
+        "observations": 6,
+        "phase_counts": {
+          "simulation_posting": 1,
+          "simulation_response_received": 1,
+          "simulation_readback_verified": 1,
+          "qualification_evidence_collected": 1,
+          "qualification_completed": 1,
+          "batch_qualified": 1
+        },
+        "workflow_phase_counts": {
+          "optimization": {
+            "simulation_posting": 1,
+            "simulation_response_received": 1,
+            "simulation_readback_verified": 1,
+            "qualification_evidence_collected": 1,
+            "batch_qualified": 1
+          }
+        },
+        "model": {
+          "returned": 0,
+          "failed": 0,
+          "usage_known": 0,
+          "usage_unknown": 0,
+          "token_in": null,
+          "token_out": null
+        },
+        "model_cache": {
+          "known": 0,
+          "unknown": 0,
+          "cached_input_tokens": null,
+          "uncached_input_tokens": null,
+          "hit_rate": null
+        },
+        "field_diagnostics": null,
+        "cache": {},
+        "durations": {
+          "simulation_posting.intent_wait_ms": {
+            "samples": 1,
+            "p50_ms": 257.796,
+            "p95_ms": 257.796
+          },
+          "simulation_response_received.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 109.0,
+            "p95_ms": 109.0
+          },
+          "simulation_readback_verified.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 171.12,
+            "p95_ms": 171.12
+          },
+          "simulation_readback_verified.response_wait_ms": {
+            "samples": 1,
+            "p50_ms": 62.636,
+            "p95_ms": 62.636
+          },
+          "qualification_evidence_collected.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 16.0,
+            "p95_ms": 16.0
+          },
+          "qualification_completed.elapsed_ms": {
+            "samples": 1,
+            "p50_ms": 94.0,
+            "p95_ms": 94.0
+          },
+          "batch_qualified.readback_delay_ms": {
+            "samples": 1,
+            "p50_ms": 535.275,
+            "p95_ms": 535.275
+          }
+        },
+        "capacity": {
+          "scope": "observed_blocked_waits_only",
+          "samples": 0,
+          "samples_with_partition": 0,
+          "ready_head_available_samples": 0,
+          "ready_head_blocked_samples": 0,
+          "blocked_intervals": 0,
+          "classified_intervals": 0,
+          "blocked_wait_ms": 0,
+          "ready_head_blocked_wait_ms": 0,
+          "classified_wait_ms": 0,
+          "estimated_unconfirmed_slot_ms": null,
+          "estimated_receipt_recorded_slot_ms": null
+        }
+      },
+      "persisted_files": 34,
+      "persisted_bytes": 71984
+    },
+    {
+      "workflow": "optimization",
+      "source_family": "REGULAR",
+      "fault": "lost_response",
+      "status": "BLOCKED",
+      "intent_status": "OUTCOME_UNKNOWN",
+      "elapsed_ms": 1390.0,
+      "first_mock_simulation_ms": 1078.0,
+      "model_calls": {
+        "optimize_alpha": 1
+      },
+      "gateway_calls": {
+        "get_alpha_details": 1,
+        "get_operators": 1,
+        "get_datasets": 1,
+        "get_datafields": 1,
+        "get_alpha_yearly_stats": 1,
+        "simulate_batch": 1
+      },
+      "budget": {
+        "limit": 1,
+        "used": 0,
+        "reserved": 1
+      },
+      "observed_metrics": {
+        "scope": "complete_synthetic_native_fixture_log",
+        "observations": 2,
+        "phase_counts": {
+          "simulation_posting": 1,
+          "simulation_outcome_unknown": 1
+        },
+        "workflow_phase_counts": {
+          "optimization": {
+            "simulation_posting": 1,
+            "simulation_outcome_unknown": 1
+          }
+        },
+        "model": {
+          "returned": 0,
+          "failed": 0,
+          "usage_known": 0,
+          "usage_unknown": 0,
+          "token_in": null,
+          "token_out": null
+        },
+        "model_cache": {
+          "known": 0,
+          "unknown": 0,
+          "cached_input_tokens": null,
+          "uncached_input_tokens": null,
+          "hit_rate": null
+        },
+        "field_diagnostics": null,
+        "cache": {},
+        "durations": {
+          "simulation_posting.intent_wait_ms": {
+            "samples": 1,
+            "p50_ms": 279.591,
+            "p95_ms": 279.591
+          }
+        },
+        "capacity": {
+          "scope": "observed_blocked_waits_only",
+          "samples": 0,
+          "samples_with_partition": 0,
+          "ready_head_available_samples": 0,
+          "ready_head_blocked_samples": 0,
+          "blocked_intervals": 0,
+          "classified_intervals": 0,
+          "blocked_wait_ms": 0,
+          "ready_head_blocked_wait_ms": 0,
+          "classified_wait_ms": 0,
+          "estimated_unconfirmed_slot_ms": null,
+          "estimated_receipt_recorded_slot_ms": null
+        }
+      },
+      "persisted_files": 23,
+      "persisted_bytes": 32323
+    }
+  ]
+}

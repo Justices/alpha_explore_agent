@@ -10,7 +10,7 @@ from alpha_research.workflows.regular.contracts import platform_settings
 import json
 from copy import deepcopy
 import sys
-import tempfile
+from tests.portable_temp import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -409,7 +409,7 @@ class FakeGateway:
 
 class Testbuild_regular_batch_runner(unittest.TestCase):
     def setUp(self):
-        self.tmp_parent = tempfile.TemporaryDirectory()
+        self.tmp_parent = TemporaryDirectory()
         self.addCleanup(self.tmp_parent.cleanup)
         self.tmp = SimpleNamespace(name=str(Path(self.tmp_parent.name).resolve() / "runs"))
         Path(self.tmp.name).mkdir()

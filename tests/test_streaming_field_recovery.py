@@ -1,6 +1,6 @@
 """Offline regression tests for deferred Regular execution evidence."""
 
-import tempfile
+from tests.portable_temp import TemporaryDirectory
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -16,7 +16,7 @@ from alpha_research.simulation.receipts import SimulationReadbackError
 
 class TestStreamingFieldRecovery(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.batch = Path(self.temp.name).resolve() / "20261129_120000_abcdef12"
         self.agent = Mock()

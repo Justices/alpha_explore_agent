@@ -192,7 +192,7 @@ class GuardedGatewayTests(unittest.TestCase):
         self.assertFalse(lines[1]["ok"])
 
     def test_gateway_spawns_guarded_driver_flag(self):
-        gateway = Gateway(orchestration_guarded=True)
+        gateway = Gateway(driver_path=Path("fixture-driver.py"), environ={}, orchestration_guarded=True)
         class Pipe:
             def write(self, *args):
                 pass

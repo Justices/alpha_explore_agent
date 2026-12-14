@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timedelta, timezone
-from tempfile import TemporaryDirectory
+from tests.portable_temp import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 

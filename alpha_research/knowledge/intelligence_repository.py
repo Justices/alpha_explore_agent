@@ -62,7 +62,13 @@ class IntelligenceRepository:
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("invalid knowledge history pagination")
         directory = self._directory(key)
-        current = self.latest(key)["sha256"]
+        try:
+            current = self.latest(key)["sha256"]
+            pointer_status = "AVAILABLE" if current else "NOT_FOUND"
+        except (OSError, ValueError, KeyError, TypeError):
+            # Historical immutable versions remain inspectable. A damaged
+            # current pointer must never be guessed from filename order.
+            current, pointer_status = None, "UNAVAILABLE"
         versions = self._safe(directory / "versions")
         names = sorted(path.stem for path in FS.path(versions).glob("*.json"))
         items = []
@@ -75,8 +81,34 @@ class IntelligenceRepository:
                           "producer": record["producer"], "status": record["status"],
                           "catalog_evidence": record["evidence"]})
         end = offset + len(items)
-        return {"items": items, "current": current, "total": len(names),
+        return {"items": items, "current": current, "pointer_status": pointer_status,
+                "total": len(names),
                 "next_offset": end if end < len(names) else None}
+
+    def recover_latest(self, key, digest, *, replace_damaged=False):
+        """Explicitly select a verified historical version for a lost index.
+
+        This never infers publication order or changes a healthy pointer.
+        Callers must make the selected digest and damaged state reviewable.
+        """
+        digest_value(digest)
+        if type(replace_damaged) is not bool:
+            raise ValueError("invalid index recovery intent")
+        directory = self._directory(key)
+        with SingleWriterLock(directory / ".publish.lock"):
+            pointer = self._safe(directory / "latest.json")
+            damaged = False
+            try:
+                current = self.latest(key)["sha256"]
+            except (OSError, ValueError, KeyError, TypeError):
+                current, damaged = None, True
+            if current is not None or damaged and not replace_damaged:
+                raise ValueError("knowledge latest index cannot be replaced without explicit damaged-index recovery")
+            if self.version(key, digest)["status"] != "AVAILABLE":
+                raise ValueError("selected knowledge version unavailable")
+            atomic_write_json(pointer, {"sha256": digest})
+            return {"status": "MANUALLY_SELECTED", "sha256": digest,
+                    "replaced_damaged": damaged}
 
     def conflicts(self, key, *, offset=0, limit=25):
         """Read durable CAS conflicts for one exact knowledge identity."""

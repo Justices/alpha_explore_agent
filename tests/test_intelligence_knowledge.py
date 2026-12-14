@@ -1,6 +1,6 @@
 """Offline knowledge contracts; no model, BRAIN login, or simulation."""
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tests.portable_temp import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
@@ -91,6 +91,27 @@ class KnowledgeContracts(unittest.TestCase):
         proposal.unlink()
         with self.assertRaises(ValueError):
             self.repo.conflicts(self.key())
+
+    def test_lost_latest_index_requires_explicit_verified_version_selection(self):
+        first = self.publish()
+        latest = next(self.repo.root.rglob("latest.json"))
+        with self.assertRaisesRegex(ValueError, "cannot be replaced"):
+            self.repo.recover_latest(self.key(), first["sha256"])
+        latest.unlink()
+        history = self.repo.history(self.key())
+        self.assertEqual(history["pointer_status"], "NOT_FOUND")
+        self.assertEqual(history["items"][0]["sha256"], first["sha256"])
+        self.assertEqual(self.repo.recover_latest(self.key(), first["sha256"])["status"], "MANUALLY_SELECTED")
+        latest.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.repo.history(self.key())["pointer_status"], "UNAVAILABLE")
+        with self.assertRaisesRegex(ValueError, "damaged-index"):
+            self.repo.recover_latest(self.key(), first["sha256"])
+        self.assertTrue(self.repo.recover_latest(self.key(), first["sha256"],
+                                                 replace_damaged=True)["replaced_damaged"])
+        self.assertEqual(self.repo.latest(self.key())["sha256"], first["sha256"])
+        latest.unlink()
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.repo.recover_latest(self.key(), "0" * 64)
 
     def test_workbench_conflict_view_verifies_historical_catalog(self):
         from workbench.application.intelligence import WorkbenchIntelligence

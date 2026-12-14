@@ -1,0 +1,52 @@
+{
+  "fixture": "account_runtime_fake_client",
+  "cases_per_hot_phase": 24,
+  "operator_rows": 3,
+  "phases": {
+    "cold_first_case": {
+      "reads": 1,
+      "fake_operator_gets": 1,
+      "archive_invocations": 1,
+      "pin_journal_reads": 4,
+      "total_ms": 70.55,
+      "p50_ms": 70.55,
+      "max_ms": 70.55
+    },
+    "same_case_hot": {
+      "reads": 24,
+      "fake_operator_gets": 0,
+      "archive_invocations": 0,
+      "pin_journal_reads": 24,
+      "total_ms": 216.195,
+      "p50_ms": 9.196,
+      "max_ms": 14.611
+    },
+    "new_case_task_pin": {
+      "reads": 24,
+      "fake_operator_gets": 0,
+      "archive_invocations": 0,
+      "pin_journal_reads": 72,
+      "total_ms": 803.353,
+      "p50_ms": 30.427,
+      "max_ms": 60.877
+    },
+    "new_task_shared_warm": {
+      "reads": 1,
+      "fake_operator_gets": 0,
+      "archive_invocations": 1,
+      "pin_journal_reads": 4,
+      "total_ms": 89.116,
+      "p50_ms": 89.116,
+      "max_ms": 89.116
+    },
+    "reconnected_task_pin": {
+      "reads": 1,
+      "fake_operator_gets": 0,
+      "archive_invocations": 0,
+      "pin_journal_reads": 3,
+      "total_ms": 48.434,
+      "p50_ms": 48.434,
+      "max_ms": 48.434
+    }
+  }
+}
