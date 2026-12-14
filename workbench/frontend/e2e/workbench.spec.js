@@ -56,7 +56,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       if(path==='/api/status'){
         const state=agentStatus(candidateCount)
         const view=url.searchParams.get('view')
-        body=view==='policy'?{policy:{policy_sha256:policySha}}:state
+        body=view==='policy'?{qualification_policy:{status:'available',policy_sha256:policySha}}:state
       }
       else if(path==='/api/alpha-results'){
         const params=url.searchParams,source=params.get('source'),state=agentStatus(candidateCount)

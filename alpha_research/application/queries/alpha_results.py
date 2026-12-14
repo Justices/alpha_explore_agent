@@ -158,7 +158,7 @@ def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids
     validate_search("", direction)
     filters, bounds = _parse_filters(filters or {})
     if ids is not None and (not isinstance(ids, list) or not 1 <= len(ids) <= 4
-                            or len(set(ids)) != len(ids) or any(not isinstance(x, str) or not x or len(x) > 200 for x in ids)):
+                            or any(not isinstance(x, str) or not x or len(x) > 200 for x in ids) or len(set(ids)) != len(ids)):
         raise ValueError("对比最多四个明确 Alpha ID")
     needle = filters.get("q", "").strip().casefold()
 

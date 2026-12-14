@@ -1,5 +1,6 @@
 <script setup>
 import DataTable from '../../shared/ui/DataTable.vue'
+import TaskTelemetry from './TaskTelemetry.vue'
 import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -13,7 +14,7 @@ import { makeDeleteResearchAction } from './requests.js'
 const store = useWorkbenchStore()
 const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
 const {result:taskPage,items:tasks,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readTaskPage,{key:'tasks',interval:2500,canRefresh:()=>!busy.value})
-watch(()=>store.refreshedAt,()=>{if(!queryLoading.value)refresh()})
+watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
 const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
 const cognitionWorkflows = new Set(['data_cognition','research_cognition'])
 function isRecoverable(row) {
@@ -108,7 +109,7 @@ const taskColumns=[{"key":"c0","label":"任务类型 / ID","required":true,"clas
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="loadSummary(row)">复盘</button>
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="action('delete',row)">删除本地证据</button>
         </div></template>
-      <template #detail="{row}"><details><summary>完整执行遥测 / 冻结证据 · {{ row.task_id }}</summary><pre class="detail">{{ JSON.stringify({expression_queue:row.expression_queue,native_simulations:row.native_simulations,pipeline_stages:row.pipeline_stages,pipeline_metrics:row.pipeline_metrics,runtime_observations:row.runtime_observations,batch_context:row.batch_context,budget:row.budget,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2) }}</pre></details></template>
+      <template #detail="{row}"><TaskTelemetry :row="row" /><details><summary>完整执行遥测 / 冻结证据 · {{ row.task_id }}</summary><pre class="detail">{{ JSON.stringify({expression_queue:row.expression_queue,native_simulations:row.native_simulations,pipeline_stages:row.pipeline_stages,pipeline_metrics:row.pipeline_metrics,runtime_observations:row.runtime_observations,batch_context:row.batch_context,budget:row.budget,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2) }}</pre></details></template>
     </DataTable>
     <PaginationControls :result="taskPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>

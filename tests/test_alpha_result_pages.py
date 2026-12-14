@@ -51,3 +51,7 @@ class AlphaResultPageTests(unittest.TestCase):
                 alpha_page(rows, filters={"minSharpe": value})
         with self.assertRaises(ValueError):
             alpha_page(rows, ids=["1", "2", "3", "4", "5"])
+
+        for ids in ([[1]], [{"bad": "id"}], ["A000", "A000"]):
+            with self.assertRaises(ValueError):
+                alpha_page(rows, ids=ids)

@@ -24,7 +24,7 @@ const alphaQuery=usePagedQuery(args=>readRecordPage('alphas',args),{key:'records
 const {result:casePage,items:caseRows,error:caseError,loading:caseLoading,query:caseSearch,direction:caseDirection,pageSize:caseSize,go:goCase,search:searchCase,order:orderCase,resize:resizeCase,refresh:refreshCases}=caseQuery
 const {result:alphaPage,items:alphaRows,error:alphaError,loading:alphaLoading,query:alphaSearch,direction:alphaDirection,pageSize:alphaSize,go:goAlpha,search:searchAlpha,order:orderAlpha,resize:resizeAlpha,refresh:refreshAlphas}=alphaQuery
 function refreshLists(){return Promise.all([refreshCases(),refreshAlphas()])}
-watch(()=>store.refreshedAt,()=>refreshLists())
+watch(()=>store.refreshVersion,()=>refreshLists())
 const busy=ref(false),error=ref(''),notice=ref(''),upload=ref(null)
 const mode=ref('')
 const editingAlpha=ref(null)
@@ -146,7 +146,7 @@ async function importRecords(event){
   if(!file || busy.value || editorOpen.value)return
   try {
     if(file.size>5*1024*1024)throw new Error('文件超过 5 MB')
-    busy.value=true
+    busy.value=true;error.value=''
     await loadSnapshot()
     const incoming=assertEnvelope(JSON.parse(await file.text()))
     const merged=mergeRecords(snapshot.value.records,incoming)

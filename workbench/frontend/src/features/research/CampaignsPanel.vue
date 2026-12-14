@@ -14,7 +14,7 @@ const store=useWorkbenchStore()
 const busy=ref(false),error=ref(''),message=ref(''),summary=ref(null),summaryId=ref('')
 const adoptTarget=ref(null),adoptModels=ref([]),adoptLead=ref(''),adoptExecutor=ref(''),adoptSlots=ref('8'),adoptLoading=ref(false)
 const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readCampaignPage,{key:'campaigns',interval:30000,canRefresh:()=>!busy.value&&!adoptTarget.value})
-watch(()=>store.refreshedAt,()=>{if(!queryLoading.value)refresh()})
+watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
 const active=new Set(['queued','running','recovering','execution_unknown'])
 function campaignId(row){return row.campaign_id||row.id||''}
 function modelSnapshot(row){return row.models||{}}

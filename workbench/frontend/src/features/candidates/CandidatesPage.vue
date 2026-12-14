@@ -22,11 +22,11 @@ const {result:agentPage,items:agentItems,error:agentError,loading:agentLoading,p
 const {result:manualPage,items:manualItems,error:manualError,loading:manualLoading,pageSize:manualSize,go:goManual,resize:resizeManual,order:orderManual,direction:manualDirection}=manualQuery
 const visibleAgents=computed(()=>resultRows('agent',agentItems.value))
 const visibleManual=computed(()=>resultRows('manual',manualItems.value))
-const lastOptions=ref({regions:[],workflows:[],statuses:[],metrics:[]})
-watch([agentPage,manualPage],([a,m])=>{
-  if(a&&m)lastOptions.value=Object.fromEntries(Object.keys(lastOptions.value).map(key=>[key,[...new Set([...(a.options[key]||[]),...(m.options[key]||[])])].sort()]))
-},{immediate:true})
-const options=computed(()=>lastOptions.value)
+const optionKeys=['regions','workflows','statuses','metrics']
+const agentOptions=ref(null),manualOptions=ref(null)
+watch(agentPage,page=>{if(page)agentOptions.value=page.options},{immediate:true})
+watch(manualPage,page=>{if(page)manualOptions.value=page.options},{immediate:true})
+const options=computed(()=>Object.fromEntries(optionKeys.map(key=>[key,[...new Set([...(agentOptions.value?.[key]||[]),...(manualOptions.value?.[key]||[])])].sort()])))
 const pool=computed(()=>agentPage.value?.pool)
 const agentAvailable=computed(()=>pool.value?.status==='available')
 function refresh(){return Promise.all([agentQuery.refresh(),manualQuery.refresh()])}
@@ -37,7 +37,7 @@ watch(filters,()=>{
   agentQuery.invalidate();manualQuery.invalidate()
   filterTimer=setTimeout(()=>{goAgent(1);goManual(1)},200)
 })
-watch(()=>store.refreshedAt,()=>{if(!agentLoading.value&&!manualLoading.value)refresh()})
+watch(()=>store.refreshVersion,()=>{if(!agentLoading.value&&!manualLoading.value)refresh()})
 onUnmounted(()=>{clearTimeout(filterTimer);rememberQuery('candidate-filters',{...filters});rememberQuery('candidate-selection',selected.value)})
 function removeSelection(key){selected.value=selected.value.filter(value=>value!==key)}
 function toggle(row){
