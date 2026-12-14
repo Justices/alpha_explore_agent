@@ -24,6 +24,12 @@ class CurrentDocumentationLinks(unittest.TestCase):
         self.assertEqual(actual, expected,
                          "Merge new design material into the canonical documents")
 
+    def test_vue_migration_map_is_in_the_canonical_design_document(self):
+        design = (ROOT / "design/CURRENT_DESIGN.md").read_text(encoding="utf-8")
+        self.assertIn("## 13. Vue 工作台正式入口与旧版功能迁移", design)
+        self.assertIn("`action=adopt`", design)
+        self.assertFalse((ROOT / "design/VUE_MIGRATION_MATRIX.md").exists())
+
     def test_local_links_resolve(self):
         for name in ACTIVE:
             source = ROOT / name
