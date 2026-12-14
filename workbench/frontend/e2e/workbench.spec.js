@@ -53,6 +53,7 @@ async function mockWorkbenchApi(page){
       ]}
       else if(path==='/api/catalog/datasets')body={source:'BRAIN',complete:true,datasets:[],categories:[],missing_universes:[]}
       else if(path==='/api/models')body={entries:[]}
+      else if(path==='/api/evaluations')body={rows:[],page:1,total:0,total_pages:1}
       else if(path==='/api/slots')body={available:0}
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
@@ -74,7 +75,12 @@ async function mockWorkbenchApi(page){
 test('all migrated routes render without issuing platform writes',async({page})=>{
   const writes=await mockWorkbenchApi(page),pageErrors=[]
   page.on('pageerror',error=>pageErrors.push(error.message))
-  await page.goto('/vue/#/overview')
+  page.on('console',message=>{if(message.type()==='error')console.log('BROWSER_CONSOLE_ERROR',message.text())})
+  page.on('requestfailed',request=>console.log('BROWSER_REQUEST_FAILED',request.url(),request.failure()?.errorText))
+  const response=await page.goto('/vue/#/overview')
+  console.log('E2E_BOOT',JSON.stringify({status:response?.status(),url:page.url(),title:await page.title(),
+    body:(await page.locator('body').innerText()).slice(0,1000),pageErrors}))
+  await expect(page.locator('#app .layout')).toBeVisible()
   await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
   const routes=[
     ['研究任务','研究任务'],
@@ -123,7 +129,7 @@ test('manual Case and Alpha creation use the latest ETag and preserve research f
   await page.getByLabel('显式 PPA Profile').check()
   await page.getByLabel('研究目标').fill('analyst revision persistence')
   await page.getByRole('button',{name:'保存手工任务'}).click()
-  await expect(page.getByRole('status')).toContainText('服务端原子保存成功')
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
   expect(writes).toHaveLength(1)
   expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
   const createdCase=writes[0].payload.cases.find(row=>row.name==='E2E Regular')
@@ -147,7 +153,7 @@ test('manual Case and Alpha creation use the latest ETag and preserve research f
   await page.getByLabel('Rationale for operators used').fill('cross-sectional normalization')
   await page.getByLabel('经济含义、失效条件与不确定性').fill('underreaction to revisions')
   await page.getByRole('button',{name:'保存手工 Alpha（审核待补）'}).click()
-  await expect(page.getByRole('status')).toContainText('服务端原子保存成功')
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
   expect(writes).toHaveLength(2)
   expect(writes[1].headers['if-match']).toBe('"'+ 'b'.repeat(64)+'"')
   const createdAlpha=writes[1].payload.alphas.find(row=>row.name==='E2E Alpha')

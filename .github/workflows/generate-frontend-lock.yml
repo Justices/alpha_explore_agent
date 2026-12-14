@@ -32,18 +32,18 @@ jobs:
       - name: Verify clean lockfile installation
         working-directory: workbench/frontend
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install Chromium for browser tests
-        working-directory: workbench/frontend
-        run: npx playwright install --with-deps chromium
       - name: Run frontend contract tests
         working-directory: workbench/frontend
         run: npm run test:contracts
-      - name: Run mocked browser interaction tests
-        working-directory: workbench/frontend
-        run: npm run test:e2e
       - name: Compile Vue and build production assets
         working-directory: workbench/frontend
         run: npm run build
+      - name: Install Chromium for browser tests
+        working-directory: workbench/frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run mocked browser interaction tests against production preview
+        working-directory: workbench/frontend
+        run: npm run test:e2e
       - name: Commit generated lockfile to the feature branch
         env:
           GH_TOKEN: ${{ github.token }}
