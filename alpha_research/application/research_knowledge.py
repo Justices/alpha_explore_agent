@@ -6,6 +6,7 @@ projection in their existing immutable input evidence.
 from typing import Protocol
 from alpha_research.knowledge.cognition_hints import CognitionHints
 from alpha_research.knowledge.feedback_hints import FeedbackHints
+from alpha_research.knowledge.research_hint_projection import project_research_hints
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 
@@ -34,22 +35,15 @@ class ResearchKnowledge:
                 return {"status": "PARTIAL", "items": [], "reason": "FIELD_DEFINITION_MISMATCH"}
             data = self.hints.read(partition, "research_cognition")
             research = self.hints.read(partition, "data_cognition")
-            items = []
-            for item in data["items"]:
-                groups = [{**group, "member_ids": [x for x in group["member_ids"] if x in allowed]}
-                          for group in item["groups"]]
-                items.append({**item, "groups": groups})
-            for item in research["items"]:
-                roles = [{**role, "candidate_fields": [x for x in role["candidate_fields"] if x in allowed]}
-                         for role in item["field_roles"]]
-                items.append({**item, "field_roles": roles})
             feedback = self.feedback.read(partition, "research_feedback", field_ids=allowed)
-            items.extend(feedback["items"])
-            result = {"status": "AVAILABLE" if items else "NOT_FOUND", "items": items,
-                      "catalog_sha256": partition["snapshot_sha256"],
-                      "sources": {"data": data["status"], "research": research["status"],
-                                  "feedback": feedback["status"]},
-                      "advisory_only": True}
+            items = data["items"] + research["items"] + feedback["items"]
+            statuses = {"data": data["status"], "research": research["status"], "feedback": feedback["status"]}
+            partial = any(status in {"PARTIAL", "STALE", "UNAVAILABLE"} for status in statuses.values())
+            result = project_research_hints({"status": "PARTIAL" if partial else "AVAILABLE" if items else "NOT_FOUND",
+                "items": items, "catalog_sha256": partition["snapshot_sha256"],
+                "sources": statuses, "advisory_only": True}, allowed)
+            if not result["items"] and result["status"] == "AVAILABLE":
+                result["status"] = "NOT_FOUND"
             if len(canonical_json_bytes(result)) > 12000:
                 return {"status": "PARTIAL", "items": [], "reason": "PROJECTION_BYTE_LIMIT"}
             return result

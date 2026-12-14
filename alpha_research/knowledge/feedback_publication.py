@@ -34,7 +34,8 @@ class FeedbackPublication:
                 verify(key, record)
             except (OSError, RuntimeError) as exc:
                 result = {"status": "RETRY_REQUIRED", "reason": type(exc).__name__}
-                store.save_review(digest, {**state, **result})
+                clean = {key: value for key, value in state.items() if key not in {"receipt", "reason", "state_sha256"}}
+                store.save_review(digest, {**clean, **result})
                 return result
             try:
                 receipt = self.publisher.publish(key, record, expected=None)

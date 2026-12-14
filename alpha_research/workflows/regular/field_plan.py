@@ -16,6 +16,7 @@ from alpha_research.workflows.regular.field_catalog import _field_summaries, _ca
 from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
 from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
 from alpha_research.workflows.regular.mechanism_memory import prepare_history
+from alpha_research.knowledge.research_hint_projection import project_research_hints
 from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
 
 
@@ -156,7 +157,8 @@ class FieldPlanService:
                         "observed_simulation_feedback": snapshot["observations"],
                     }
                     if getattr(context, "optional_cognition", None) is not None:
-                        request["optional_cognition"] = context.optional_cognition
+                        request["optional_cognition"] = project_research_hints(context.optional_cognition, relevant)
+                        request["optional_cognition_instruction"] = "Advisory only; do not modify the frozen hypothesis or admissible fields."
                     if snapshot.get("mechanism_observations"):
                         request["observed_mechanism_feedback"] = snapshot["mechanism_observations"]
                     semantic_evidence = select_semantic_evidence(structure_plan, relevant)

@@ -10,7 +10,7 @@ def feedback_command(workspace, request):
     common = {"action", "task_id", "batch_ref"}
     action = request.get("action")
     extras = {"inspect": {"after", "limit"}, "retry": {"phase"}, "accept": {"sha256", "review_note"}}
-    if action not in extras or set(request) != common | extras[action]:
+    if not isinstance(action, str) or action not in extras or set(request) != common | extras[action]:
         raise ValueError("反馈操作参数无效")
     tasks = TaskRepository(workspace.root)
     workflow = tasks.load(request["task_id"]).get("workflow")
