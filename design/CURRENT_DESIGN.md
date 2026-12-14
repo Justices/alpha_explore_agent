@@ -1466,3 +1466,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 在 `Workbench frontend offline verification` 增加 `browser-cross-platform` matrix：`windows-latest`、`macos-latest`。两平台固定 Node 22.14.0/npm 10.9.2，执行 `npm ci`、Node 契约测试、Vue/Vite 生产构建、安装 Chromium、运行 Playwright mock API 交互测试。
 - 跨平台矩阵不启动 Python 服务、不读取凭证、不执行平台写操作；真实 Python HTTP / ETag CAS 仍由 Ubuntu 主 job 的临时服务集成测试负责。
 - 目标覆盖浏览器导航、候选筛选与四项对比、手工 Case/Alpha 表单及本地 If-Match 请求行为在 Windows/macOS 的兼容性。首轮矩阵结论待 CI 回填。
+
+
+### 12.15 Windows / macOS 浏览器矩阵首轮通过（2026-12-14）
+
+- Commit `2859dac3e48c4625eb7c42ea82ca18ee68cc86e3`，GitHub Actions Run `49229516975` 全部成功。
+- Ubuntu 主 job：44/44 Node 契约测试、Vite 生产构建、3/3 mock Chromium 浏览器测试、1/1 真实 Python Workbench HTTP 双会话 ETag CAS 测试通过。
+- Windows `windows-latest`：44/44 Node 契约测试、生产构建、3/3 mock Chromium 浏览器测试通过。
+- macOS `macos-latest`：44/44 Node 契约测试、生产构建、3/3 mock Chromium 浏览器测试通过。
+- 这证明当前迁移页面的核心浏览器交互在三平台运行器上可用；不代表全部旧版功能已迁移，也不代表真实平台凭证、BRAIN、模型、Simulation 或 Alpha 提交已经验收。

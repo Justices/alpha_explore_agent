@@ -787,3 +787,12 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - 新增 `browser-cross-platform` matrix（Windows、macOS），固定 Node/npm，执行 `npm ci`、44 项 Node 契约测试、Vue/Vite 构建及 Chromium mock-browser 交互测试。
 - Python HTTP CAS 集成仍在 Ubuntu job 执行；跨平台矩阵仅使用 Mock API，不读取凭证、不访问 BRAIN、不产生平台副作用。等待首次 CI 结果。
+
+
+## 2026-12-14 · 三平台 Workbench 浏览器验收通过
+
+- GitHub Actions Run `49229516975`：SUCCESS。
+- Ubuntu：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3；真实 Python HTTP / ETag CAS 1/1。
+- Windows：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3。
+- macOS：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3。
+- 运行均使用锁定 npm 依赖；跨平台浏览器测试只使用 Mock API。Python HTTP 测试使用临时状态根和空凭证。没有模型、BRAIN、Simulation、Alpha 提交或生产平台写操作。
