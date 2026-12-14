@@ -75,6 +75,7 @@ function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',st
       <tbody><tr v-for="row in visibleAgents" :key="row.key">
         <td class="mono">{{ row.alphaId }}</td><td>{{ row.workflow || '—' }} / {{ row.region || '—' }}</td>
         <td>{{ row.status || '未知' }}</td><td>{{ row.preferred || '未知' }}</td><td>{{ getValue(row,'ra') }}</td>
+        <td>{{ row.localSelfStatus }} / {{ getValue(row,'localSelf.value') }}</td>
         <td>{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</td>
         <td>{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</td>
         <td>{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</td>

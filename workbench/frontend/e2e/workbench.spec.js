@@ -9,19 +9,24 @@ function agentStatus(){
       latest_evidence_sha256:String(index+1).repeat(64),
       sources:[{candidate_id:candidateId,workflow:'regular',region:'USA'}]}
   })
-  return {
-    global_alpha_pool:{status:'available',candidate_count:5,preferred_count:0,entries},
-    current_candidate_evaluations:entries.map((row,index)=>({
+  const evaluations=entries.map((row,index)=>({
       alpha_id:row.alpha_id,candidate_id:row.candidate_id,evidence_origin:'PLATFORM',
       evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,
       workflow:'regular',region:'USA',ra_fail_count:0,
       metrics:{sharpe:1.5+index/10,fitness:1.1,turnover:.2,drawdown:.1},
       correlations:{prod:.3,self:.1,pairwise:{'peer':.2}},
+      gate_evidence:{ra_fail_count:0,correlation_allowed:true},
+      evidence_refs:{local_self_correlation:{status:'pass',value:.21,limit:.7,window_years:4,comparison_count:18,complete:true}},
+      audit_ref:'candidate-audit.json',
       expression:'rank(close)',fields:['close'],operators:['rank'],
       idea:'analyst revision persistence',data_reason:'forward-looking analyst estimates',
       operator_reason:'cross-sectional rank normalization',economics:'underreaction to revisions'
     }))
-  }
+  const preferred=entries.map(row=>({alpha_id:row.alpha_id,candidate_id:row.candidate_id,
+    evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,status:'PENDING_PREFERRED',
+    qualified:false,metrics:{sharpe:1.5,fitness:1.1},thresholds:{sharpe_min:1.58},failures:[],pending:['preferred_evidence_pending']}))
+  return {global_alpha_pool:{status:'available',candidate_count:5,preferred_count:0,entries},
+    current_candidate_evaluations:evaluations,preferred_evaluations:preferred}
 }
 const initialRecords={
   version:1,
@@ -105,6 +110,12 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
   await mockWorkbenchApi(page)
   await page.goto('/vue/#/candidates')
   await expect(page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})).toBeVisible()
+  await expect(page.getByText('pass / 0.21')).toBeVisible()
+  const evidenceDetails=page.locator('details').filter({hasText:'AGENT-1 · 研究与证据详情'})
+  await evidenceDetails.locator('summary').click()
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('local_self_correlation')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred-v1 优选复核')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('evidenceMatched')
   await page.getByPlaceholder('搜索标识').fill('AGENT-1')
   await expect(page.getByRole('checkbox',{name:'选择 AGENT-1 对比'})).toBeVisible()
   await expect(page.getByRole('checkbox',{name:'选择 AGENT-2 对比'})).toHaveCount(0)
