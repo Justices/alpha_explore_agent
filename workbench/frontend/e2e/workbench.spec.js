@@ -216,6 +216,26 @@ test('JSON export and merge import preserve v1 records and reject ID conflicts w
 })
 
 
+test('manual Case editor opens, preserves locked scope and appends phase history',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/vue/#/records')
+  await page.getByRole('button',{name:'查看与编辑研究任务'}).click()
+  await expect(page.getByRole('heading',{name:'编辑手工研究任务'})).toBeVisible()
+  await expect(page.getByLabel('Dataset（创建时锁定）')).toHaveValue('analyst10')
+  await expect(page.getByLabel('Delay（创建时锁定）')).toHaveValue('1')
+  await page.getByLabel('研究阶段').selectOption('hypothesis')
+  await page.getByLabel('有效组合、已探索、未探索与未解决项').fill('analyst10 已完成第一轮探索')
+  await page.getByRole('button',{name:'保存研究任务'}).click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].payload.cases[0]).toMatchObject({
+    id:'case-existing',workflow:'regular',region:'USA',dataset:'analyst10',
+    category:'analyst',delay:1,universe:'TOP3000',phase:'hypothesis',
+    coverage:'analyst10 已完成第一轮探索'
+  })
+  expect(writes[0].payload.cases[0].history.at(-1).phase).toBe('hypothesis')
+})
+
 test('editing a performance metric preserves terminal RA and invalidates downstream audit evidence',async({page})=>{
   const writes=await mockWorkbenchApi(page)
   await page.goto('/vue/#/records')
