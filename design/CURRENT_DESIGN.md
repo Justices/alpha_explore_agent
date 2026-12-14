@@ -1264,3 +1264,14 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - Regular 类型 Optimization 新增 data 提议：解析候选表达式字段，必须属于原始源表达式，且只有接受时能从该 run 的原始 journaled catalog pin 核验精确归档字段成员，才发布为 data_feedback；仅提出字段角色复核问题，不推断原始字段分布或经济含义。Super 不生成字段反馈。历史归档允许读取超过目录 TTL 的原证据，但绝不用于新任务的准入；不读当前目录代替历史版本，不执行任何平台调用或回测。
 - 新增验收：原有真实 Regular 回执夹具验证 Campaign 归属正/反例及 pending→complete 稳定性；原生 Super/Optimization 验证假设与观察分离；目录真实归档替身验证刷新后仍取原 pin、过期只允许历史读取、缺 journal 拒绝且零额外 HTTP；新增真实内嵌 Regular Optimization runner→独立反馈→数据知识发布→消费的离线夹具，同时覆盖缺字段拒绝与选择篡改失效。最新 CI 尚需确认。
 - 真实经济归因与 OS/反事实实验仍需新的有效证据，不能通过软件验收宣称已证明；历史字段原 pin 缺失、源证据损坏或不匹配时保留待复核，不自动刷新替换。M5 UI 工作未提前展开。
+
+### 11.22 M3 知识反馈闭环离线验收关闭（2026-12-14）
+
+状态：**M3 CLOSED_OFFLINE**（§11 增量工作包）。固定验收源码 `6afdbfb634aace17073957e000931680303239e8`，原分支 refactor/configurable-codex-agy-runtime。本条覆盖 §11.19–11.21 中 M3_EXIT_VALIDATION_PENDING 的历史施工状态，不改变 §10 已关闭结论。
+
+- 先前 b95e450 / 22545de 的回归错误为 Workbench 组合适配器缺少 historical_field_partition；22545de Ubuntu 两套完整回归均为 1839 tests / 1 error / 1 skip。6afdbfb 补齐显式签名委托，历史 pin、SHA、账号、来源、scope、字段归属、TTL 特例与零 HTTP 的判断继续由共享目录服务拥有，未放宽生产证据或测试断言。
+- 固定源码两套 GitHub push CI 共 8/8 Job success：[全量离线回归](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889)、[独立准入与契约验证](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875)。七套完整 unittest 回归各 1839 项，Linux/macOS 各 1 个 Windows 专属路径测试跳过，Windows 各 3 个 POSIX 专属测试跳过，均 0 failures / 0 errors；AGY SDK contract 另行通过。具体环境、耗时及日志见 OFFLINE_VALIDATION.md。
+- 对照 §11.10 M3 退出条件：核验的 readback/qualification/analysis 与证据类型、ref+SHA 绑定；Regular/PPA、Super、Optimization（含 Regular Campaign 内嵌优化）的反馈按实际证据投影，原生 scope-only 不伪造 Dataset，数据反馈仅在可核验字段来源时发布；复核、拒绝、补证、固定记录重试及 CAS 冲突处理保持幂等，失败不改变原资格或回测；已冻结输入与 Intent 不因后续发布漂移，无有效知识正常降级。既有健康回测隔离、RA 门禁、预算及未知 POST 恢复约束在全量回归中保留。代表性专项通过不等于所有可能故障穷举。
+- 六大原则针对本次适配修复：SRP/LoD 保持目录证据唯一所有者及公开方法委托；OCP 使用既有组合入口扩展，不建第二目录通路；LSP 保持历史查询签名、结果及异常行为，原归档/无 pin 拒绝专项通过；DIP 保持反馈应用服务依赖注入、共享平台域不反向依赖 Workbench；ISP 仅增加必要历史只读能力，不增加提交或凭证权限。此为变更范围检查，不宣称全仓库六原则审计已完成。
+- 关闭范围仅为当前 M3 离线软件契约。真实 BRAIN 回执兼容、实际模型/经济归因质量、OS 或反事实支持仍待独立授权与证据；无旧 pin、来源损坏、旧非 V3 Regular 或非隔离迁移任务不自动补造证据。可视化反馈待办属于 M5；逐字段语义、关系及研究方法知识深化属于 M4；跨模块性能、架构与最终回归由 M6 统一验收。不重开 M3、不新增 P/M 阶段、不执行真实模型/Simulation/Alpha 提交、不合并 main。
+- 下一施工入口：按 §11.10 继续 M4 数据认知与研究认知的现有剩余项，随后 M5 工作台与明确字段跨 Dataset 分组诊断接线，M6 集中验收。后续代码遵循 AGENTS.md 的六大原则和原业务边界。
