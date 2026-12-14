@@ -117,10 +117,11 @@ test('all migrated routes render without issuing platform writes',async({page})=
   page.on('pageerror',error=>pageErrors.push(error.message))
   page.on('console',message=>{if(message.type()==='error')console.log('BROWSER_CONSOLE_ERROR',message.text())})
   page.on('requestfailed',request=>console.log('BROWSER_REQUEST_FAILED',request.url(),request.failure()?.errorText))
-  const response=await page.goto('/vue/#/overview')
+  const response=await page.goto('/#/overview')
   console.log('E2E_BOOT',JSON.stringify({status:response?.status(),url:page.url(),title:await page.title(),
     body:(await page.locator('body').innerText()).slice(0,1000),pageErrors}))
   await expect(page.locator('#app .layout')).toBeVisible()
+  await expect(page.getByRole('link',{name:/旧版完整工作台/})).toHaveCount(0)
   await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
   const routes=[
     ['研究任务','研究任务'],
@@ -143,7 +144,7 @@ test('all migrated routes render without issuing platform writes',async({page})=
 
 test('audit history exposes all stored metrics and gate evidence without recalculating qualification',async({page})=>{
   await mockWorkbenchApi(page)
-  await page.goto('/vue/#/audit')
+  await page.goto('/#/audit')
   const candidatePanel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
   await expect(candidatePanel).toBeVisible()
   await expect(candidatePanel.getByText('0.1 / 0.9 / 0.85 / 0.02')).toBeVisible()
@@ -157,7 +158,7 @@ test('audit history exposes all stored metrics and gate evidence without recalcu
 
 test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
   await mockWorkbenchApi(page)
-  await page.goto('/vue/#/candidates')
+  await page.goto('/#/candidates')
   await expect(page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})).toBeVisible()
   await expect(page.getByText('pass / 0.21').first()).toBeVisible()
   const evidenceDetails=page.locator('details').filter({hasText:'AGENT-1 · 研究与证据详情'})
@@ -179,7 +180,7 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
 
 test('manual Case and Alpha creation use the latest ETag and preserve research fields',async({page})=>{
   const writes=await mockWorkbenchApi(page)
-  await page.goto('/vue/#/records')
+  await page.goto('/#/records')
   await page.getByRole('button',{name:'新建手工任务'}).click()
   await page.getByLabel('任务名称').fill('E2E Regular')
   await page.getByLabel('Region').fill('usa')
@@ -227,7 +228,7 @@ test('manual Case and Alpha creation use the latest ETag and preserve research f
 
 test('JSON export and merge import preserve v1 records and reject ID conflicts without writes',async({page})=>{
   const writes=await mockWorkbenchApi(page)
-  await page.goto('/vue/#/records')
+  await page.goto('/#/records')
   const downloadPromise=page.waitForEvent('download')
   await page.getByRole('button',{name:'JSON 导出'}).click()
   const download=await downloadPromise
@@ -264,7 +265,7 @@ test('JSON export and merge import preserve v1 records and reject ID conflicts w
 
 test('manual Case editor opens, preserves locked scope and appends phase history',async({page})=>{
   const writes=await mockWorkbenchApi(page)
-  await page.goto('/vue/#/records')
+  await page.goto('/#/records')
   await page.getByRole('button',{name:'查看与编辑研究任务'}).click()
   await expect(page.getByRole('heading',{name:'编辑手工研究任务'})).toBeVisible()
   await expect(page.getByLabel('Dataset（创建时锁定）')).toHaveValue('analyst10')
@@ -284,7 +285,7 @@ test('manual Case editor opens, preserves locked scope and appends phase history
 
 test('editing a performance metric preserves terminal RA and invalidates downstream audit evidence',async({page})=>{
   const writes=await mockWorkbenchApi(page)
-  await page.goto('/vue/#/records')
+  await page.goto('/#/records')
   await page.getByRole('button',{name:'编辑与审核证据'}).click()
   await page.getByLabel('sharpe',{exact:true}).fill('1.9')
   await page.getByRole('button',{name:'保存并按依赖链失效证据'}).click()
@@ -303,7 +304,7 @@ test('editing a performance metric preserves terminal RA and invalidates downstr
 
 test('feedback review requires a note and explicit confirmation, then locks writes until reread',async({page})=>{
   const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
-  await page.goto('/vue/#/feedback')
+  await page.goto('/#/feedback')
   await page.getByRole('button',{name:'从首页重新扫描'}).click()
   await expect(page.getByRole('heading',{name:'regular · task-feedback-1'})).toBeVisible()
   await page.locator('.feedback-proposal summary').click()
@@ -328,7 +329,7 @@ test('feedback review requires a note and explicit confirmation, then locks writ
 
 test('feedback retry uses the frozen phase and locks further actions after an uncertain write',async({page})=>{
   const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
-  await page.goto('/vue/#/feedback')
+  await page.goto('/#/feedback')
   await page.getByRole('button',{name:'从首页重新扫描'}).click()
   await expect(page.getByRole('heading',{name:'regular · task-feedback-1'})).toBeVisible()
   page.once('dialog',dialog=>dialog.accept())

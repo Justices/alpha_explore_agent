@@ -21,7 +21,8 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   second.on('pageerror',error=>pageErrors.push(error.message))
 
   await page.goto('/vue/#/records')
-  await second.goto('/vue/#/records')
+  await expect(page).toHaveURL(/\\/#\\/records$/)
+  await second.goto('/#/records')
   await expect(page.locator('main h1')).toHaveText('项目研究记录')
   await expect(page.getByRole('button',{name:'新建手工任务'})).toBeEnabled()
   await expect(second.getByRole('button',{name:'新建手工任务'})).toBeEnabled()

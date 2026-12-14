@@ -14,7 +14,7 @@ export default defineConfig({
   webServer:{
     command:'python tests/e2e_workbench_server.py',
     cwd:'../..',
-    url:'http://127.0.0.1:18765/vue/',
+    url:'http://127.0.0.1:18765/',
     reuseExistingServer:!process.env.CI,
     timeout:60_000,
     env:{
