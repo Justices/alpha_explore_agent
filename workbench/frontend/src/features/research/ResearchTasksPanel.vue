@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import { issueTaskAction, issueResearchAction, readSummary } from '../../shared/api/research.js'
+import { makeDeleteResearchAction } from './requests.js'
 
 const store = useWorkbenchStore()
 const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
@@ -45,7 +46,7 @@ async function action(kind, row = null) {
     if (!row || !campaignId(row) || !row.task_id || active.has(row.status)) return
     const confirmId = window.prompt('永久删除本地研究日志、结果与恢复文件；不会取消已发送的 BRAIN 操作。输入 Campaign ID 以确认：')
     if (confirmId !== campaignId(row)) return
-    request = {action:'delete',id:campaignId(row),task_id:row.task_id}; execute = issueResearchAction
+    request = makeDeleteResearchAction(row); execute = issueResearchAction
   } else if (kind === 'resume-queue') {
     if (!store.credentials?.configured || !window.confirm('恢复还未启动的任务队列？')) return
     request = {action:kind}; execute = issueTaskAction
