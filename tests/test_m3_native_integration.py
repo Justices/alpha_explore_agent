@@ -95,6 +95,13 @@ class NativeFeedbackIntegrationTests(TestCase):
                 self.assertTrue(inbox["items"], inbox["retry"])
                 qualified = [item for item in inbox["items"] if "qualification_snapshot" in item["proposal"]]
                 self.assertEqual(len(qualified), 1, inbox["retry"])
+                analysis = [item for item in inbox["items"] if "interpretation" in item["proposal"]]
+                self.assertEqual(len(analysis), 1, inbox["retry"])
+                interpretation = analysis[0]["proposal"]["interpretation"]
+                self.assertEqual(interpretation["interpretation_status"], "UNRESOLVED")
+                self.assertFalse(interpretation["causal_effect_proven"])
+                self.assertEqual(interpretation["observed"]["metrics"]["sharpe"], -0.4)
+                self.assertFalse(any(item["proposal"]["kind"] == "data_feedback" for item in inbox["items"]))
                 value = qualified[0]["proposal"]
                 self.assertFalse(value["qualification_snapshot"]["qualification_authority"])
                 receipt = service.accept(**args, sha256=qualified[0]["sha256"], review_note="synthetic review")

@@ -1,6 +1,6 @@
 """Native Super/Optimization readback adapter; no invented Dataset or field role."""
 from pathlib import Path
-import math
+from alpha_research.knowledge.experiment_interpretation import finite_metrics, experiment_interpretation
 from alpha_research.simulation.repository import IntentRepository
 from alpha_research.simulation.receipts import SimulationReceiptStore
 from alpha_research.simulation.settled_evidence import settled_platform_evidence
@@ -18,7 +18,7 @@ from alpha_research.observability import get_logger
 from alpha_research.workflows.native_qualification_feedback import qualification_projection
 
 logger = get_logger(__name__)
-_METRICS = ("sharpe", "fitness", "returns", "turnover", "drawdown", "margin")
+NATIVE_FEEDBACK_PHASES = frozenset({"readback", "qualified", "analysis", "data"})
 
 
 def native_store(intent_path):
@@ -31,7 +31,7 @@ def _code(value):
 
 
 def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase="readback"):
-    if phase not in {"readback", "qualified"}:
+    if phase not in NATIVE_FEEDBACK_PHASES:
         raise ValueError("invalid native feedback phase")
     root = runs.root
     identity = task_identity(root)
@@ -51,6 +51,7 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase=
     embedded = task.get("workflow") == "regular" and workflow == "optimization"
     if task.get("workflow") != workflow and not embedded:
         raise ValueError("native feedback task workflow mismatch")
+    source_details = None
     if workflow == "super":
         aggregate = runs.load_super(run_id)
         source_alpha_id = None
@@ -115,9 +116,7 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase=
         campaign_owner = campaign_optimization_owner(owner, intent_path, run_id=run_id,
             dataset_id=request.get("dataset_id"), source_alpha_id=source_alpha_id, settings=settings,
             account_namespace=platform["account_namespace"], source_expression=_code(source_details["regular"]))
-    raw = details.get("is")
-    metrics = {key: raw[key] for key in _METRICS if isinstance(raw, dict) and key in raw
-               and type(raw[key]) in (int, float) and math.isfinite(raw[key])}
+    metrics = finite_metrics(details.get("is"))
     if not metrics:
         raise ValueError("native readback has no finite IS observations")
     value = {"kind": "native_research_feedback", "workflow": workflow, "task_id": task_id,
@@ -144,11 +143,32 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase=
         value["hypothesis"] = {name: proposal[name] for name in ("hypothesis", "rationale", "failure_criterion")
                                if isinstance(proposal.get(name), str)}
         value["limitations"].append("Qualification is a recorded historical verdict, not causal attribution or fresh eligibility.")
+    if phase == "analysis":
+        value["source"]["phase"] = phase
+        value["interpretation"] = experiment_interpretation(proposal, metrics, source_details)
+        if source_details is not None:
+            source_path = runs.evidence_path(aggregate.source.snapshot_ref)
+            value["source"].update(source_snapshot_ref=str(source_path),
+                                   source_snapshot_sha256=file_sha256(source_path))
+    if phase == "data":
+        if workflow != "optimization" or native or not value["dataset_id"]:
+            raise ValueError("data feedback requires a Regular optimization Dataset")
+        from alpha_research.workflows.optimization.contracts import _fields
+        fields = _fields(definition["expression"])
+        if not fields or not set(fields) <= set(_fields(_code(source_details["regular"]))):
+            raise ValueError("candidate field membership differs from source")
+        value.update(kind="data_feedback", evidence_kind="SEMANTIC_INFERRED",
+                     field_ids=fields, expression=definition["expression"],
+                     question="Recheck these expression members and their proposed roles against the pinned Dataset definitions.",
+                     limitations=["Expression membership does not measure raw field properties or establish causality."])
+        value["source"]["phase"] = phase
+        source_path = runs.evidence_path(aggregate.source.snapshot_ref)
+        value["source"].update(source_snapshot_ref=str(source_path), source_snapshot_sha256=file_sha256(source_path))
     return value
 
 
 def attempt_native_feedback(runs, intent_path, *, expected_account=None, phase="readback"):
-    if phase not in {"readback", "qualified"}:
+    if phase not in NATIVE_FEEDBACK_PHASES:
         raise ValueError("invalid native feedback phase")
     store = native_store(intent_path)
     path = store.safe_path("retry-" + phase + ".json")

@@ -54,7 +54,8 @@ def campaign_optimization_owner(owner, intent_path, *, run_id, dataset_id, sourc
             or review.get("status") not in {"optimization_pending", "complete"}
             or review.get("optimization_intent_ref") != str(expected)
             or source.get("alpha_id") != source_alpha_id or source.get("dataset_id") != dataset_id
-            or source.get("settings") != settings
+            or not isinstance(source.get("settings"), dict)
+            or any(settings.get(k) != v for k, v in source["settings"].items())
             or review.get("attribution", {}).get("selection") != source_alpha_id):
         raise ValueError("campaign optimization selection differs from branch")
     source_batch = _owned(owner, source["batch_ref"])
@@ -79,7 +80,7 @@ def campaign_optimization_owner(owner, intent_path, *, run_id, dataset_id, sourc
     platform = settled_platform_evidence(owner.root, task_id=owner.task_id,
         account_namespace=account_namespace, binding=context.platform_binding,
         batch_id=source_batch.name, label="production", rows=receipt.rows)
-    if platform["request"].get("settings") != settings or platform["request"].get("dataset_id") != dataset_id:
+    if platform["request"].get("settings") != source["settings"] or platform["request"].get("dataset_id") != dataset_id:
         raise ValueError("campaign optimization source settings differ")
     selection = {"campaign_id": campaign_id, "dataset_id": dataset_id, "run_id": run_id,
                  "source_alpha_id": source_alpha_id, "source_batch_ref": str(source_batch),

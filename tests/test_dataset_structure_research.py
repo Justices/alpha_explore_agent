@@ -581,6 +581,36 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
                                  binding=context.platform_binding, fields=context.fields)
         self.assertTrue(any(row["kind"] == "research_feedback" for row in feedback["items"]), feedback)
         self.assertTrue(all(not row["qualification_authority"] for row in feedback["items"] if row["kind"] == "research_feedback"))
+        # Verify embedded branch ownership using the real settled Regular
+        # receipt; review lifecycle transitions must not change the binding.
+        from alpha_research.workflows.regular.optimization_feedback_owner import campaign_optimization_owner
+        from alpha_research.workflows.regular.campaign.contracts import _key
+        campaign_id, run_id = "c" * 32, "d" * 32
+        domain = source_owner.root / "state/research_v1_1"
+        opt_intent = domain / "optimization" / (run_id + "_simulation_intent.json")
+        alpha_id = intent["alpha_ids"][0]
+        settings = intent["settings"]
+        review_path = domain / "campaign_runs/dataset_reviews" / campaign_id / _key({"dataset_id": context.dataset_id}) / "review.json"
+        campaign_path = domain / "campaign_runs" / (campaign_id + ".json")
+        atomic_write_json(campaign_path, {"campaign_id": campaign_id, "request": {"objective": "compare relative signals"},
+            "completed": [{"batch_dir": str(parent), "dataset_id": context.dataset_id, "alpha_ids": intent["alpha_ids"]}]})
+        dataset_review = {"schema_version": 1, "dataset_id": context.dataset_id,
+            "objective": "compare relative signals", "status": "optimization_pending",
+            "optimization_run_id": run_id, "optimization_intent_ref": str(opt_intent),
+            "source": {"alpha_id": alpha_id, "dataset_id": context.dataset_id, "batch_ref": str(child), "settings": settings},
+            "receipt_refs": [str(parent)], "attribution": {"selection": alpha_id}}
+        atomic_write_json(review_path, dataset_review)
+        owner_args = dict(run_id=run_id, dataset_id=context.dataset_id, source_alpha_id=alpha_id,
+                          settings=settings, account_namespace=account, source_expression=expressions[0])
+        binding = campaign_optimization_owner(source_owner, opt_intent, **owner_args)
+        self.assertEqual(binding["campaign_id"], campaign_id)
+        atomic_write_json(review_path, {**dataset_review, "status": "complete"})
+        self.assertEqual(campaign_optimization_owner(source_owner, opt_intent, **owner_args), binding)
+        with self.assertRaises(ValueError):
+            campaign_optimization_owner(source_owner, opt_intent, **{**owner_args, "source_alpha_id": "foreign"})
+        atomic_write_json(review_path, {**dataset_review, "attribution": {"selection": "foreign"}})
+        with self.assertRaises(ValueError):
+            campaign_optimization_owner(source_owner, opt_intent, **owner_args)
         profile = read_json(parent / "field_diagnostics_profile.json")
         self.assertEqual(len(profile["measurements"]), max_probes)
         self.assertEqual(len(profile["profiles"]), len(context.fields))
