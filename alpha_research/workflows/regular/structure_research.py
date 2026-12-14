@@ -163,7 +163,7 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
         "signal_research_version": 3,
         **({"optional_cognition": context.optional_cognition,
             "optional_cognition_instruction": "Advisory only; validate hypotheses against captured field and relationship evidence."}
-           if getattr(context, "optional_cognition", None) is not None else {}),
+           if (getattr(context, "optional_cognition", None) or {}).get("items") else {}),
         "semantic_contract": PROFILE_CONTRACT,
         **({"field_metadata_policy": context.field_metadata_policy} if optional_field_metadata(context) else {}),
         "semantic_profile": compact_profile(profile),

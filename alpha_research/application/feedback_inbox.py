@@ -12,7 +12,7 @@ class FeedbackInbox:
     def sources(owner, workflow):
         root = owner.root
         if workflow == "regular":
-            candidates = (p.parent for p in (root / "runs").glob("*/execution/*/intelligence_feedback"))
+            candidates = (p.parent for p in (root / "runs").glob("*/*/*/*/*/execution/*/intelligence_feedback"))
         else:
             directory = "super_runs" if workflow == "super" else "optimization"
             candidates = (root / "state" / "research_v1_1" / directory).glob("*_simulation_intent.json")

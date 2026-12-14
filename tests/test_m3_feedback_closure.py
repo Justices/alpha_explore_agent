@@ -127,7 +127,7 @@ class FeedbackClosureTests(TestCase):
         task_id = "1" * 32
         owner = SimpleNamespace(root=self.root, layout="isolated", owns=lambda p: p.is_relative_to(self.root))
         for name in ("a", "b"):
-            (self.root / "runs" / name / "execution" / "child" / "intelligence_feedback").mkdir(parents=True)
+            (self.root / "runs" / "USA" / "D1" / "TOP3000" / "d1" / name / "execution" / "child" / "intelligence_feedback").mkdir(parents=True)
         tasks = SimpleNamespace(list=lambda: [{"task_id": task_id, "workflow": "regular"}], binding=lambda _: owner)
         regular = Mock()
         regular.inspect.side_effect = [

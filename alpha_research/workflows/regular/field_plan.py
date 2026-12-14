@@ -157,8 +157,10 @@ class FieldPlanService:
                         "observed_simulation_feedback": snapshot["observations"],
                     }
                     if getattr(context, "optional_cognition", None) is not None:
-                        request["optional_cognition"] = project_research_hints(context.optional_cognition, relevant)
-                        request["optional_cognition_instruction"] = "Advisory only; do not modify the frozen hypothesis or admissible fields."
+                        advisory = project_research_hints(context.optional_cognition, relevant)
+                        if advisory["items"]:
+                            request["optional_cognition"] = advisory
+                            request["optional_cognition_instruction"] = "Advisory only; do not modify the frozen hypothesis or admissible fields."
                     if snapshot.get("mechanism_observations"):
                         request["observed_mechanism_feedback"] = snapshot["mechanism_observations"]
                     semantic_evidence = select_semantic_evidence(structure_plan, relevant)

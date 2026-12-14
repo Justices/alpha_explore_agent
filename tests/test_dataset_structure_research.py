@@ -530,6 +530,47 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         from alpha_research.workflows.regular.structure_research import inspect_structure_plan
         parent = child.parent.parent
         context = BatchRepository(parent).load_context()
+        # Real Regular producer -> account-bound receiver -> repository ->
+        # consumer, using only the scripted platform ledger in this temp root.
+        from alpha_research.application.feedback_review import RegularFeedbackReview
+        from alpha_research.application.feedback_evidence import ReviewedFeedbackEvidence
+        from alpha_research.application.research_knowledge import ResearchKnowledge
+        from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        scope = {key: context.scope[key] for key in ("region", "delay", "universe")}
+        partition = {"rows": context.fields, "scope": scope, "snapshot_sha256": "d" * 64,
+                     "status": "AVAILABLE", "evidence": {"kind": "field_catalog", "scope": scope,
+                         "dataset_id": context.dataset_id, "account_namespace": "e" * 64,
+                         "origin": "https://example.invalid", "sha256": "d" * 64, "retained": True,
+                         "observed_at": "2026-01-01T00:00:00+00:00"}}
+        tasks = SimpleNamespace(load=lambda task_id: {"workflow": "regular", "task_id": task_id},
+                                binding=registry.load)
+        catalog = SimpleNamespace(feedback_identity=lambda: {"memory_account_namespace": account,
+            "catalog_account_namespace": "e" * 64, "origin": "https://example.invalid"},
+            field_partition=lambda **kw: partition,
+            verify_catalog_evidence=lambda evidence: {"status": "VERIFIED_HISTORICAL"})
+        repository = IntelligenceRepository(knowledge)
+        review = RegularFeedbackReview(tasks, catalog, repository)
+        batch_ref = child.relative_to(source_owner.root).as_posix()
+        page = review.inspect(task_id=source_owner.task_id, batch_ref=batch_ref)
+        self.assertTrue(page["items"], page["retry"])
+        item = next(item for item in page["items"] if item["proposal"]["kind"] == "research_feedback")
+        args = dict(task_id=source_owner.task_id, batch_ref=batch_ref, sha256=item["sha256"],
+                    review_note="offline review fixture")
+        receipt = review.accept(**args)
+        self.assertEqual(receipt["status"], "PUBLISHED")
+        self.assertEqual(review.accept(**args)["status"], "UNCHANGED")
+        key = KnowledgeKey.from_evidence(partition["evidence"], "research_feedback", item["sha256"])
+        self.assertEqual(repository.latest(key)["status"], "AVAILABLE")
+        reader = Mock()
+        reader.call.return_value = partition
+        hints = ResearchKnowledge(repository, reader, verify=ReviewedFeedbackEvidence(tasks).verify)
+        feedback = hints.capture(scope=scope, dataset_id=context.dataset_id,
+                                 binding=context.platform_binding, fields=context.fields)
+        self.assertTrue(any(row["kind"] == "research_feedback" for row in feedback["items"]), feedback)
+        self.assertTrue(all(not row["qualification_authority"] for row in feedback["items"] if row["kind"] == "research_feedback"))
         profile = read_json(parent / "field_diagnostics_profile.json")
         self.assertEqual(len(profile["measurements"]), max_probes)
         self.assertEqual(len(profile["profiles"]), len(context.fields))
