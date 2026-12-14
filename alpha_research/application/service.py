@@ -287,8 +287,8 @@ class ResearchApplication:
             return self.supervisor.resume(task_id, target, workflow, **(
                 {"continuous": True} if continuous else {}))
 
-    def snapshot(self):
-        return self.queries.task_list(self.supervisor.queue_snapshot())
+    def snapshot(self, **query):
+        return self.queries.task_list(self.supervisor.queue_snapshot(), **query)
 
     def query(self, task_id):
         return self.queries.task(task_id)

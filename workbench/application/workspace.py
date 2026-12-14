@@ -87,11 +87,11 @@ class WorkbenchWorkspace:
         with self._lock:
             yield self.queries(runtime)
 
-    def snapshot(self):
+    def snapshot(self, **query):
         with self._lock:
             if self.application is not None:
-                return self.application.snapshot()
-            return self.queries().task_list(self.queue())
+                return self.application.snapshot(**query)
+            return self.queries().task_list(self.queue(), **query)
 
     def queue(self):
         if self.application is not None:

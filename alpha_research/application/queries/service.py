@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report
 from alpha_research.application.queries.evaluations import evaluation_history
-from alpha_research.application.queries.pagination import page_rows, validate_page
+from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
+from alpha_research.application.queries.research.progress import ResearchProgressQuery
 from alpha_research.state.capacity import effective_capacity
 from alpha_research.application.queries.progress import latest_pipeline_stages, recent_progress, observed_pipeline_metrics
 from alpha_research.orchestration.tasks.launch_repository import LaunchRepository
@@ -345,11 +346,56 @@ class QueryService:
             "platform": platform,
         }
 
-    def task_list(self, queue):
+    def campaign_history(self, *, page=1, page_size=20, q="", direction="desc"):
+        validate_page(page, page_size)
+        needle = validate_search(q, direction)
+        rows = ResearchProgressQuery(self.root).campaigns()
+        tasks = self.tasks.list() if self.tasks is not None else []
+        bindings = [(task, self.tasks.binding(task["task_id"])) for task in tasks]
+        shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
+
+        def attach(row, task):
+            compatible = current_research_contract(task) and row.get("contract_compatible", True)
+            models = task.get("models")
+            result = {**row, "task_id": task["task_id"], "contract_compatible": compatible,
+                      "models": {key: models.get(key) for key in ("lead", "executor")}
+                      if isinstance(models, dict) else {}}
+            if not compatible:
+                result.update(resumable=False, can_enable_continuation=False)
+            return result
+
+        # Same ownership rule as workspace_report: only a uniquely matching
+        # shared workspace owns a historical row; isolated workspaces own theirs.
+        projected = []
+        for row in rows:
+            owners = [task for task, binding in shared if binding.includes_record(row)]
+            projected.append(attach(row, owners[0]) if len(owners) == 1 else row)
+        for task, binding in bindings:
+            if binding.layout != "shared":
+                projected.extend(attach(row, task) for row in ResearchProgressQuery(binding.root).campaigns())
+        projected = [row for row in projected if matches_query(
+            {**row, "region": (row.get("request") or {}).get("region")},
+            needle, ("campaign_id", "task_id", "status", "region"))]
+        projected.sort(key=lambda row: (str(row.get("campaign_id") or ""),
+                                        str(row.get("task_id") or ""),
+                                        str(row.get("path") or "")), reverse=direction == "desc")
+        return page_rows(projected, page=page, page_size=page_size)
+
+    def task_list(self, queue, *, page=None, page_size=20, q="", direction="desc"):
+        needle = validate_search(q, direction)
+        if page is not None:
+            validate_page(page, page_size)
         rows = [
             self.observed_task(row, queue.get("active", ()))
             for row in self.tasks.list()
         ]
+        rows = [row for row in rows if matches_query(
+            row, needle, ("task_id", "workflow", "status", "launch_id"))]
+        rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
+                  reverse=direction == "desc")
+        pagination = page_rows(rows, page=page, page_size=page_size) if page is not None else {}
+        if pagination:
+            rows = pagination["items"]
         capacity = self.capacity()
         allocation, pending = capacity["scheduler"], capacity["platform"]
         for row in rows:
@@ -393,7 +439,8 @@ class QueryService:
             "observed_at": datetime.now(timezone.utc).isoformat(),
             "queue_paused": queue["paused"],
             **capacity,
-            "items": sorted(rows, key=lambda row: row["created_at"], reverse=True),
+            **pagination,
+            "items": rows,
         }
 
     def native_simulations(self, task_id):

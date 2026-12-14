@@ -30,3 +30,20 @@ class LocalQueryPaginationTest(unittest.TestCase):
         filtered = service.launch_history(page=2, q="running")
         self.assertEqual(filtered["total"], 21)
         self.assertEqual(filtered["items"], rows[100:])
+
+
+    def test_task_page_enriches_only_selected_rows_and_keeps_capacity_global(self):
+        tasks = Mock()
+        rows = [{"task_id": f"task-{i:03d}", "created_at": f"{i:03d}",
+                 "workflow": "regular", "status": "exited"} for i in range(41)]
+        tasks.list.return_value = rows
+        service = QueryService(root=".", tasks=tasks)
+        service.observed_task = Mock(side_effect=lambda row, active: dict(row))
+        service.expression_queue = Mock(return_value={})
+        service.native_simulations = Mock(return_value={})
+        page = service.task_list({"active": (), "waiting": (), "paused": False},
+                                 page=3, page_size=20, direction="asc")
+        self.assertEqual(page["total"], 41)
+        self.assertEqual([row["task_id"] for row in page["items"]], ["task-040"])
+        service.expression_queue.assert_called_once_with("task-040")
+        self.assertEqual(page["scheduler"]["limit"], 8)

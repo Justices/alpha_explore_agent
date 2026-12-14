@@ -21,8 +21,12 @@ class ResearchProgressQuery:
             str(path) for path in BatchCatalog(runs_root=root / "runs").unfinished()
         ]
         cases = CaseRepository(root / "state").summaries()
+        return unfinished, cases, self.campaigns()
+
+    def campaigns(self):
+        """Reuse the canonical campaign projection without scanning unrelated cases."""
         campaigns = []
-        campaign_root = root / "state" / "research_v1_1" / "campaign_runs"
+        campaign_root = self.root / "state" / "research_v1_1" / "campaign_runs"
         if campaign_root.exists():
             for path in sorted(campaign_root.glob("*.json")):
                 if not re.fullmatch(r"[0-9a-f]{32}\.json", path.name):
@@ -126,4 +130,4 @@ class ResearchProgressQuery:
                             "status": "unreadable",
                         }
                     )
-        return unfinished, cases, campaigns
+        return campaigns

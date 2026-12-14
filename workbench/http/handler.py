@@ -18,7 +18,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/campaigns", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -537,6 +537,29 @@ def handler_for(
                     self.respond_json(
                         503, {"error": "BRAIN 平台目录或槽位状态暂不可读取，请重试"}
                     )
+                return
+            if url.path in {"/api/tasks", "/api/campaigns"} and (url.query or url.path == "/api/campaigns"):
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    if set(query) - {"page", "page_size", "q", "direction"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("任务列表查询参数无效")
+                    params = {k: v[0] for k, v in query.items()}
+                    for key in ("page", "page_size"):
+                        if key in params:
+                            params[key] = int(params[key])
+                    params.setdefault("page", 1)
+                    if url.path == "/api/tasks":
+                        report = workspace.snapshot(**params)
+                    else:
+                        with workspace.read_queries() as queries:
+                            report = queries.campaign_history(**params)
+                except ValueError:
+                    self.respond_json(400, {"error": "任务列表查询参数无效"})
+                except (OSError, KeyError, TypeError, RuntimeError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    self.respond_json(503, {"error": "任务列表暂不可读取"})
+                else:
+                    self.respond_json(200, report)
                 return
             if self.path == "/api/tasks":
                 try:

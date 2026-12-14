@@ -1689,3 +1689,8 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 ### 14.9 F 包字段预研可选预算
 
 默认仍按每字段 MAX_PROBES_PER_FIELD 自动推导，旧显式组预算 schema 1 和自动 schema 2 保持原 manifest。新请求可选 simulation_budget_cap，禁止与旧预算契约混用；总上限为 Dataset 数至完整模板条数之间的整数，按 Dataset ID 字典序逐条轮流分配，达到各组容量后跳过，保证每组至少一条。schema 3 封存实际分配、原 task_id 与命令；同 operation_id 不得修改额度或字段，不增加预算账本、不自动转移组间余量。Vue 仅镜像规则供预览，后端重新计算并核验字段摘要；明确授权提示采用实际请求上限。未获观测仍未测，不替代资格证据。
+
+
+### 14.10 E 包任务与 Campaign 查询分页
+
+保留无参数 /api/tasks 兼容；带分页参数时先观察任务状态、全范围搜索/稳定排序，再仅为当前页加载详细执行遥测，账户容量和队列状态不分页。Campaign 复用 ResearchProgressQuery.campaigns 原投影，按已有 WorkspaceBinding 归属规则绑定唯一原任务，返回原模型快照（仅 lead/executor ID）及契约兼容性；不通过当前任务页推测模型。/api/campaigns 独立有界只读入口。Vue 切换与统一查询组件作为本批后续施工，后端兼容路径保留。现有 /api/status 为兼容总览及其他领域记录仍包含全量 Campaign 投影，后续 E 收口时需按视图裁剪；本次尚不宣称全量传输消除。现有任务、回执恢复、删除与 adopt 权限不变。
