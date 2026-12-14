@@ -5,6 +5,7 @@ import json
 import re
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from workbench.http.vue_assets import resolve_vue_asset
 import subprocess
 from secrets import token_urlsafe
 from threading import Lock
@@ -283,6 +284,18 @@ def handler_for(
                 )
                 return
             url = urlsplit(self.path)
+            if url.path in {"/vue", "/vue/"} or url.path.startswith("/vue/assets/"):
+                try:
+                    path, content_type = resolve_vue_asset(self.path)
+                    self.respond(200, content_type, path.read_bytes())
+                except ValueError:
+                    self.respond(404, "text/plain; charset=utf-8", "Vue 静态资源路径无效".encode("utf-8"))
+                except (FileNotFoundError, OSError):
+                    code = 503 if url.path in {"/vue", "/vue/"} else 404
+                    self.respond(code, "text/plain; charset=utf-8",
+                                 ("Vue 试行版尚未构建：请在 workbench/frontend 运行 npm install 和 npm run build"
+                                  if code == 503 else "Vue 静态资源不存在").encode("utf-8"))
+                return
             if url.path == "/api/data-profiles":
                 try:
                     credentials = None if credentials_from_config else self.browser_credentials()

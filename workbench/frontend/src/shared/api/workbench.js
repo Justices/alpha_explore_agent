@@ -1,0 +1,34 @@
+import { getJson } from './http.js'
+
+function ensureObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(label + '返回格式无效')
+  }
+  return value
+}
+
+export async function readAgentStatus(options) {
+  const { body } = await getJson('/api/status', options)
+  return ensureObject(body, 'Agent 状态')
+}
+
+export async function readRecords(options) {
+  const { body, etag } = await getJson('/api/workbench-records', options)
+  if (body?.version !== 1 || !Array.isArray(body.cases) || !Array.isArray(body.alphas)) {
+    throw new Error('工作台记录契约不匹配（期望 version=1）')
+  }
+  // Read-only trial must not write without the existing If-Match contract.
+  return { records: body, etag }
+}
+
+export async function readLaunches(options) {
+  const { body } = await getJson('/api/launches', options)
+  if (!Array.isArray(body?.items)) throw new Error('任务启动历史返回格式无效')
+  return body.items
+}
+
+export async function readCredentialStatus(options) {
+  const { body } = await getJson('/api/credentials', options)
+  if (typeof body?.configured !== 'boolean') throw new Error('凭证状态返回格式无效')
+  return body
+}
