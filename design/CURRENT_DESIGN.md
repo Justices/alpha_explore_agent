@@ -1456,6 +1456,6 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 
 ### 12.13 Python Workbench HTTP 浏览器集成进入 CI（2026-12-14）
 
-- 在 `Workbench frontend offline verification` 新增独立 `backend-http` job：Ubuntu + Python 3.11 + Node 22.14.0/npm 10.9.2，`npm ci`、`pip install -e .`、安装 Chromium，运行 `npm run test:e2e:backend`。
+- 在 `Workbench frontend offline verification` 的 `frontend` job 中，mock 浏览器测试后继续运行 `npm run test:e2e:backend`：Ubuntu + Python 3.11 + Node 22.14.0/npm 10.9.2，`npm ci`、`pip install -e .`、安装 Chromium。避免重复安装依赖与重复启动相同测试。
 - Playwright 启动 `tests/e2e_workbench_server.py`：服务绑定 `127.0.0.1:18765`，使用 `TemporaryDirectory` 状态根、初始化独立 research config、空 BRAIN/LLM 凭证，无模型/BRAIN/Simulation/Alpha 提交。测试两个浏览器会话读取相同 ETag，拒绝无 If-Match 写入（428），允许首个 CAS 写入（200），拒绝旧 ETag 写入（412），并确认过期写入未落盘。
 - 该测试验证真实 Python HTTP handler 与本机浏览器之间的记录 CAS；不等于真实平台集成，也不修改用户本地或持久项目数据。CI 首次运行结论待回填。
