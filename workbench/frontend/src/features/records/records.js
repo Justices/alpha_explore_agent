@@ -126,3 +126,58 @@ export function invalidateAlphaEvidence(original, next, force = false) {
   if (changed(original,next,['preferredStatus']) && !changed(original,next,['preferredRef'])) next.preferredRef = null
   return next
 }
+
+
+const CASE_PHASES = ['scope','hypothesis','simulation','review','closed']
+const CASE_TEXT_FIELDS = ['scopeEvidence','coverage','budget']
+function optionalCaseText(value,key) {
+  if (value == null) return null
+  if (typeof value !== 'string' || value.includes('\0')) throw new Error(key+' 必须是文本')
+  return value.trim() || null
+}
+
+// Preserve the original workflow and all creation-time hard constraints.
+// Only the fields exposed by the legacy editor are mutable here.
+export function updateManualCase(original, fields, at = new Date().toISOString()) {
+  if (!original?.id || !['regular','super','optimization'].includes(original.workflow)) {
+    throw new Error('只能编辑已存在的有效手工研究任务')
+  }
+  const name = optionalCaseText(fields.name,'任务名称')
+  if (!name) throw new Error('请填写研究名称')
+  if (!CASE_PHASES.includes(fields.phase)) throw new Error('研究阶段无效')
+  if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) throw new Error('阶段历史时间无效')
+
+  const next = {...original,name,phase:fields.phase}
+  if (original.region) {
+    next.region = original.region
+  } else {
+    const region = optionalCaseText(fields.region,'Region')
+    if (region) next.region = region.toUpperCase()
+    else if (original.workflow !== 'optimization') throw new Error('请填写所需的区域')
+    else next.region = null
+  }
+
+  // The legacy editor locks an existing non-empty objective and all constraints.
+  next.objective = original.objective?.trim()
+    ? original.objective
+    : optionalCaseText(fields.objective,'研究目标')
+  next.constraints = original.constraints ?? null
+
+  for (const key of CASE_TEXT_FIELDS) next[key] = optionalCaseText(fields[key],key)
+  if (original.workflow === 'optimization') {
+    const sourceType = optionalCaseText(fields.sourceType,'来源类型')
+    if (sourceType && !['regular','super'].includes(sourceType)) throw new Error('来源类型必须是 Regular 或 Super')
+    next.sourceType = sourceType
+    next.sourceSnapshot = optionalCaseText(fields.sourceSnapshot,'来源快照')
+  }
+
+  const history = Array.isArray(original.history) ? original.history : []
+  next.history = original.phase === next.phase
+    ? history
+    : [...history,{phase:next.phase,at}]
+  return next
+}
+
+export function caseSourceChanged(original, next) {
+  return changed(original,next,['sourceType','sourceSnapshot','region'])
+}

@@ -2,8 +2,9 @@
 import { computed, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { saveRecords } from '../../shared/api/records.js'
-import { assertEnvelope, mergeRecords, createManualCase, createManualAlpha } from './records.js'
+import { assertEnvelope, mergeRecords, createManualCase, createManualAlpha, updateManualCase, caseSourceChanged, invalidateAlphaEvidence } from './records.js'
 import RecordAlphaEditor from './RecordAlphaEditor.vue'
+import RecordCaseEditor from './RecordCaseEditor.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './records.css'
 
@@ -14,6 +15,7 @@ const alphas=computed(()=>store.records?.alphas||[])
 const busy=ref(false),error=ref(''),notice=ref(''),upload=ref(null)
 const mode=ref('')
 const editingAlpha=ref(null)
+const editingCase=ref(null)
 const caseForm=reactive({name:'',workflow:'regular',region:'',sourceId:'',objective:'',ppa:false})
 const alphaForm=reactive({caseId:'',name:'',alphaId:'',expression:'',idea:'',economics:''})
 
@@ -46,6 +48,25 @@ async function addAlpha(){
     Object.assign(alphaForm,{caseId:'',name:'',alphaId:'',expression:'',idea:'',economics:''})
   } catch(e){if(!error.value)error.value=e.message}
 }
+
+async function updateCase(fields){
+  const original=cases.value.find(row=>row.id===editingCase.value?.id)
+  if(!original)return
+  try{
+    const nextCase=updateManualCase(original,fields)
+    const sourceChanged=nextCase.workflow==='optimization'&&caseSourceChanged(original,nextCase)
+    const nextAlphas=sourceChanged
+      ?alphas.value.map(alpha=>alpha.caseId===nextCase.id
+        ?invalidateAlphaEvidence(alpha,{...structuredClone(alpha),metrics:{...(alpha.metrics||{})}},true)
+        :alpha)
+      :alphas.value
+    await persist({...store.records,
+      cases:cases.value.map(row=>row.id===nextCase.id?nextCase:row),
+      alphas:nextAlphas})
+    editingCase.value=null
+  }catch(e){if(!error.value)error.value=e.message}
+}
+
 async function updateAlpha(next){
   try {
     await persist({...store.records,alphas:alphas.value.map(row=>row.id===next.id?next:row)})
@@ -74,6 +95,7 @@ async function importRecords(event){
 }
 </script>
 <template>
+  <RecordCaseEditor v-if="editingCase" :case-record="editingCase" @save="updateCase" @cancel="editingCase=null" />
   <RecordAlphaEditor v-if="editingAlpha" :alpha="editingAlpha" :case-record="cases.find(c=>c.id===editingAlpha.caseId)" @save="updateAlpha" @cancel="editingAlpha=null" />
   <StatePanel title="手工研究记录 · 项目状态存储" :error="''" :loading="false" :empty="false">
     <p v-if="store.errors.recordsResult" class="notice error">{{ store.errors.recordsResult }}</p>
@@ -121,6 +143,7 @@ async function importRecords(event){
         <h3>{{ c.name }}</h3><p>{{ c.workflow }} · {{ c.region || '区域待核对' }} · {{ c.phase }}</p>
         <p>{{ c.objective || '研究目标待补' }}</p>
         <p>关联 Alpha：{{ alphas.filter(a=>a.caseId===c.id).length }}</p>
+        <div class="actions"><button type="button" :disabled="!ready || busy" @click="editingCase=structuredClone(c)">查看与编辑研究任务</button></div>
       </article>
     </div>
     <p v-else class="notice">当前项目没有手工研究记录。</p>
