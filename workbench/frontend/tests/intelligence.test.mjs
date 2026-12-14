@@ -30,3 +30,12 @@ test('model permission, sample bounds, operation id and expected version fail cl
   assert.throws(()=>buildCognitionRequest({...base,expected:'bad'}),/版本摘要/)
   assert.throws(()=>buildCognitionRequest({...base,workflow:'research_cognition',expected:'a'.repeat(64)}),/仅适用于数据认知/)
 })
+
+
+test('legacy optional flags are explicit false only for their supported target',()=>{
+  const category=buildCognitionRequest({...base,target:{category_id:'analyst'}})
+  assert.equal(Object.hasOwn(category,'include_field_semantics'),false)
+  const research=buildCognitionRequest({...base,workflow:'research_cognition'})
+  assert.equal(research.include_signal_patterns,false)
+  assert.equal(Object.hasOwn(research,'include_field_semantics'),false)
+})
