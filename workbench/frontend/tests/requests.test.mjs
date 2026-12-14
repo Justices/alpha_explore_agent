@@ -40,15 +40,17 @@ test('research launch requires both model roles and workflow-specific required f
   assert.equal(isResearchRequestReady({...f,workflow:'optimization',alpha_id:'A123'},[],'plan'), true)
 })
 
-test('delete request pins both Campaign ID and the owning Task ID', () => {
-  assert.deepEqual(makeDeleteResearchAction({
-    campaign_id:'campaign-1',task_id:'task-1'
-  }),{action:'delete',id:'campaign-1',task_id:'task-1'})
-  assert.deepEqual(makeDeleteResearchAction({
-    outcome:{campaign_id:'campaign-2'},task_id:'task-2'
-  }),{action:'delete',id:'campaign-2',task_id:'task-2'})
-  assert.throws(()=>makeDeleteResearchAction({campaign_id:'campaign-1'}),/Task ID/)
+test('delete request binds the Campaign ID and preserves an optional original Task ID', () => {
+  assert.deepEqual(makeDeleteResearchAction({campaign_id:'campaign-1',task_id:'task-1'}),
+    {action:'delete',id:'campaign-1',task_id:'task-1'})
+  assert.deepEqual(makeDeleteResearchAction({outcome:{campaign_id:'campaign-2'},task_id:'task-2'}),
+    {action:'delete',id:'campaign-2',task_id:'task-2'})
+  assert.deepEqual(makeDeleteResearchAction({campaign_id:'campaign-unassigned'}),
+    {action:'delete',id:'campaign-unassigned',task_id:null})
+  assert.deepEqual(makeDeleteResearchAction({id:'campaign-id-fallback'}),
+    {action:'delete',id:'campaign-id-fallback',task_id:null})
   assert.throws(()=>makeDeleteResearchAction({task_id:'task-1'}),/Campaign ID/)
+  assert.throws(()=>makeDeleteResearchAction({campaign_id:'campaign-1',task_id:'  '}),/Task ID/)
 })
 
 

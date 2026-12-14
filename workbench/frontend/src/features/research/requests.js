@@ -69,11 +69,12 @@ export function makeAdoptResearchAction(row, { lead, executor, simulationSlots =
 }
 
 export function makeDeleteResearchAction(row) {
-  const id = row?.outcome?.campaign_id || row?.campaign_id
-  const taskId = row?.task_id
+  const id = row?.outcome?.campaign_id || row?.campaign_id || row?.id
+  const rawTaskId = row?.task_id
+  const taskId = rawTaskId == null || rawTaskId === '' ? null : rawTaskId
   if (typeof id !== 'string' || !id.trim() ||
-      typeof taskId !== 'string' || !taskId.trim()) {
-    throw new Error('删除研究记录必须同时绑定 Campaign ID 和 Task ID')
+      (taskId !== null && (typeof taskId !== 'string' || !taskId.trim()))) {
+    throw new Error('删除研究记录必须绑定有效 Campaign ID；存在 Task ID 时必须绑定原 Task ID')
   }
-  return { action: 'delete', id: id.trim(), task_id: taskId.trim() }
+  return { action: 'delete', id: id.trim(), task_id: taskId === null ? null : taskId.trim() }
 }

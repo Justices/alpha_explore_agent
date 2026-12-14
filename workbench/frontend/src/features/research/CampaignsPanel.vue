@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { issueResearchAction, readSummary, listModels } from '../../shared/api/research.js'
-import { makeAdoptResearchAction } from './requests.js'
+import { makeAdoptResearchAction, makeDeleteResearchAction } from './requests.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const store=useWorkbenchStore()
@@ -18,7 +18,8 @@ function canContinue(row){const m=modelSnapshot(row);return row.can_enable_conti
 function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&row.status!=='unreadable'}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks:row.subtasks,unresolved:row.unresolved,unselected_dataset_ids:row.unselected_dataset_ids},null,2)}
 async function act(kind,row){
-  if(busy.value||!row||!campaignId(row)||!row.task_id)return
+  if(busy.value||!row||!campaignId(row))return
+  if(kind!=='delete'&&!row.task_id)return
   const models=modelSnapshot(row)
   if(['resume','continue'].includes(kind)&&(!models.lead||!models.executor)){error.value='缺少原任务 Lead / Executor 模型快照，禁止猜测模型续跑';return}
   if(kind==='resume'&&!canResume(row))return
@@ -28,7 +29,7 @@ async function act(kind,row){
   if(kind==='continue'&&!window.confirm('在原 Regular Campaign 上启用持续研究？沿用原模型、范围和预算约束。'))return
   if(kind==='delete'&&window.prompt('永久删除该 Campaign 的本地日志、结果和恢复文件。输入完整 Campaign ID 确认：')!==campaignId(row))return
   const request=kind==='delete'
-    ?{action:'delete',id:campaignId(row),task_id:row.task_id}
+    ?makeDeleteResearchAction(row)
     :{action:'resume',id:campaignId(row),task_id:row.task_id,lead:models.lead,executor:models.executor,...(kind==='continue'?{continuous:true}:{})}
   busy.value=true;error.value='';message.value=''
   try{
@@ -91,7 +92,7 @@ async function openSummary(row){
           <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
           <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
-          <button v-if="!active.has(row.status)&&row.status!=='unreadable'&&row.task_id" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
+          <button v-if="!active.has(row.status)&&row.status!=='unreadable' type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></td>
       </tr><tr v-for="row in campaigns" :key="campaignId(row)+':detail'"><td colspan="6"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
     </table></div>
