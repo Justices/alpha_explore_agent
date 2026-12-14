@@ -1,3 +1,4 @@
+import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 
 async function installCatalogApi(page) {
@@ -11,6 +12,8 @@ async function installCatalogApi(page) {
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:'"'+ 'a'.repeat(64)+'"'},body:JSON.stringify({version:1,cases:[],alphas:[]})
       })
+      else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
+      else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:true,authenticated:true}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
@@ -40,6 +43,7 @@ async function installCatalogApi(page) {
         const current=Math.min(Number(params.get('page')||1),total_pages)
         body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
       }
+      if(path==='/api/catalog/datasets')body=mockDatasetPage(body,url.searchParams)
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
     if(request.method()==='POST'&&path==='/api/catalog/pull'){

@@ -1,3 +1,4 @@
+import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 
 const task = {

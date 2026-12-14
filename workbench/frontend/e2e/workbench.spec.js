@@ -1,13 +1,16 @@
+import {resultRows} from '../src/features/compare/result-rows.js'
+import {candidateFilterOptions,filterCandidateRows} from '../src/features/candidates/candidates.js'
+import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
 const policySha='f'.repeat(64)
-function agentStatus(){
-  const entries=Array.from({length:5},(_,index)=>{
+function agentStatus(count=5){
+  const entries=Array.from({length:count},(_,index)=>{
     const alphaId='AGENT-'+(index+1),candidateId='candidate-'+(index+1)
     return {alpha_id:alphaId,candidate_id:candidateId,candidate_status:'CANDIDATE',
       preferred_status:'PENDING',latest_policy_sha256:policySha,
-      latest_evidence_sha256:String(index+1).repeat(64),
+      latest_evidence_sha256:index<9?String(index+1).repeat(64):(index+1).toString(16).padStart(64,'0'),
       sources:[{candidate_id:candidateId,workflow:'regular',region:'USA'}]}
   })
   const evaluations=entries.map((row,index)=>({
@@ -26,7 +29,7 @@ function agentStatus(){
   const preferred=entries.map(row=>({alpha_id:row.alpha_id,candidate_id:row.candidate_id,
     evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,status:'PENDING_PREFERRED',
     qualified:false,metrics:{sharpe:1.5,fitness:1.1},thresholds:{sharpe_min:1.58},failures:[],pending:['preferred_evidence_pending']}))
-  return {global_alpha_pool:{status:'available',candidate_count:5,preferred_count:0,entries},
+  return {global_alpha_pool:{status:'available',alpha_count:count,candidate_count:count,preferred_count:0,entries},
     current_candidate_evaluations:evaluations,preferred_evaluations:preferred}
 }
 const initialRecords={
@@ -40,7 +43,7 @@ const initialRecords={
     preferredStatus:'preferred',preferredRef:'preferred-ref',fields:'close,volume',
     operators:'rank,zscore',idea:'manual hypothesis'}]
 }
-async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=false,taskStopEnabled=false}={}){
+async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=false,taskStopEnabled=false,candidateCount=5}={}){
   const writes=[],reads=[]
   let records=structuredClone(initialRecords)
   let etag='"'+'a'.repeat(64)+'"'
@@ -49,11 +52,42 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
     const request=route.request(),url=new URL(request.url()),path=url.pathname
     if(request.method()==='GET'){
       let body={}
-      if(path==='/api/status')body=agentStatus()
+      reads.push({path,view:url.searchParams.get('view'),ids:url.searchParams.get('ids')})
+      if(path==='/api/status'){
+        const state=agentStatus(candidateCount)
+        const view=url.searchParams.get('view')
+        body=view==='policy'?{policy:{policy_sha256:policySha}}:state
+      }
+      else if(path==='/api/alpha-results'){
+        const params=url.searchParams,source=params.get('source'),state=agentStatus(candidateCount)
+        const envelopes=source==='agent'?state.global_alpha_pool.entries.map(entry=>({id:entry.alpha_id,entry,
+          candidate_evidence:state.current_candidate_evaluations.find(row=>row.candidate_id===entry.candidate_id),
+          preferred_evidence:state.preferred_evaluations.find(row=>row.candidate_id===entry.candidate_id)})):
+          records.alphas.map(alpha=>({id:alpha.id,alpha,case:records.cases.find(row=>row.id===alpha.caseId)}))
+        const rows=resultRows(source,envelopes)
+        const ids=params.has('ids')?JSON.parse(params.get('ids')):null
+        const filters={...Object.fromEntries(params),query:params.get('q')||''}
+        const selected=filterCandidateRows(rows,filters).filter(row=>!ids||ids.includes(row.id))
+        selected.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
+        body={...mockPage(selected.map(row=>envelopes.find(item=>item.id===row.id)),params),
+          options:candidateFilterOptions(rows),...(source==='agent'?{pool:state.global_alpha_pool}:{revision:etag})}
+      }
+      else if(path==='/api/record-page'){
+        const params=url.searchParams,kind=params.get('kind')
+        const rows=kind==='cases'?records.cases.map(row=>({...row,alpha_count:records.alphas.filter(alpha=>alpha.caseId===row.id).length})):
+          records.alphas.map(row=>({id:row.id,name:row.name,alphaId:row.alphaId,caseId:row.caseId,
+            case_name:records.cases.find(item=>item.id===row.caseId)?.name,receipt_present:!!row.receipt}))
+        const needle=(params.get('q')||'').toLowerCase()
+        const matches=rows.filter(row=>Object.values(row).some(value=>String(value??'').toLowerCase().includes(needle)))
+        matches.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
+        body={...mockPage(matches,params),kind,revision:etag,case_count:records.cases.length,alpha_count:records.alphas.length}
+      }
       else if(path==='/api/campaigns')body={items:[]}
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
       })
+      else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
+      else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
       else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'task-stop-1',workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
@@ -93,6 +127,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
         const current=Math.min(Number(params.get('page')||1),total_pages)
         body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
       }
+      if(path==='/api/catalog/datasets')body=mockDatasetPage(body,url.searchParams)
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
     if(request.method()==='POST'&&path==='/api/tasks'){
@@ -436,4 +471,21 @@ test('task supervisor stop requires confirmation and uses the original task id',
   await expect(supervisor.getByRole('button',{name:'停止'})).toBeDisabled()
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({path:'/api/tasks',payload:{action:'stop',task_id:'task-stop-1'}})
+})
+
+test('candidate selection spans pages and comparison reloads exact IDs without full snapshots',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{candidateCount:25})
+  await page.goto('/#/candidates')
+  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})})
+  await panel.getByRole('checkbox',{name:'选择 AGENT-1 对比',exact:true}).check()
+  await panel.getByRole('button',{name:'末页'}).click()
+  await expect(panel.getByText('共 25 条 · 第 2/2 页')).toBeVisible()
+  await panel.getByRole('checkbox',{name:'选择 AGENT-9 对比',exact:true}).check()
+  await page.getByRole('button',{name:'对比所选（2/4）'}).click()
+  await expect(page.getByRole('columnheader',{name:'AGENT-1',exact:true})).toBeVisible()
+  await expect(page.getByRole('columnheader',{name:'AGENT-9',exact:true})).toBeVisible()
+  expect(writes.reads.some(row=>row.path==='/api/alpha-results'&&row.ids&&JSON.parse(row.ids).includes('AGENT-9'))).toBe(true)
+  expect(writes.reads.some(row=>row.path==='/api/status'&&!row.view)).toBe(false)
+  expect(writes.reads.some(row=>row.path==='/api/workbench-records')).toBe(false)
+  expect(writes).toEqual([])
 })
