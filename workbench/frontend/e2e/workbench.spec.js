@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 const policySha='f'.repeat(64)
 function agentStatus(){
@@ -173,4 +174,41 @@ test('manual Case and Alpha creation use the latest ETag and preserve research f
     fields:'close,volume',operators:'rank,zscore',
     dataReason:'forward-looking estimates',operatorReason:'cross-sectional normalization',
     economics:'underreaction to revisions',raFinal:'pending',auditStatus:'pending'})
+})
+
+
+test('JSON export and merge import preserve v1 records and reject ID conflicts without writes',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/vue/#/records')
+  const downloadPromise=page.waitForEvent('download')
+  await page.getByRole('button',{name:'JSON 导出'}).click()
+  const download=await downloadPromise
+  expect(download.suggestedFilename()).toBe('alpha-research-workbench-v1.json')
+  const exported=JSON.parse(await readFile(await download.path(),'utf8'))
+  expect(exported).toMatchObject({version:1,cases:[{id:'case-existing'}],alphas:[{id:'manual-existing'}]})
+
+  const imported={
+    version:1,
+    cases:[{id:'case-imported',name:'Imported Super',workflow:'super',phase:'scope',region:'USA',delay:0}],
+    alphas:[{id:'alpha-imported',caseId:'case-imported',name:'Imported Alpha',
+      expression:'rank(close)',fields:'close',operators:'rank',metrics:{sharpe:1.4}}]
+  }
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('input[type="file"]').setInputFiles({
+    name:'records.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))
+  })
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
+  expect(writes[0].payload.cases.map(row=>row.id)).toEqual(['case-existing','case-imported'])
+  expect(writes[0].payload.alphas.map(row=>row.id)).toEqual(['manual-existing','alpha-imported'])
+
+  const conflict={
+    version:1,cases:[{id:'case-existing',name:'attempted overwrite',workflow:'regular',phase:'scope',region:'CHN'}],alphas:[]
+  }
+  await page.locator('input[type="file"]').setInputFiles({
+    name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(conflict))
+  })
+  await expect(page.locator('.notice[role="alert"]')).toContainText('记录 ID 冲突')
+  expect(writes).toHaveLength(1)
 })
