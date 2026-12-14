@@ -1452,3 +1452,10 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 固定提交 `61e58dc299826378a932074377e424a096e917df` 的 `Generate frontend dependency lock` Run `49228390938` SUCCESS：44/44 Node 契约、Vite 生产构建、3/3 mock Chromium 测试及 1/1 真实 Python HTTP/CAS 浏览器集成全部通过。
 - 后端集成测试不使用 API mock、不设置 BRAIN/模型凭证、不创建平台会话、不触发 Simulation/Alpha 提交；所有记录写入临时 State Root，进程结束后清理。前端正式 CI 随后纳入 `test:e2e:backend`，并对 Workbench HTTP、记录持久化和关键 State Root 依赖设置触发路径。
 - 仍待：完整旧版 HTML 与 Vue 页面逐项行为对照、所有 API 的认证/错误/恢复交互、跨浏览器/跨平台 UI、实际用户状态目录的备份与迁移演练。真实后端记录 CAS 已验收，不等于全部 Workbench HTTP 路由已端到端验收。
+
+
+### 12.13 Python Workbench HTTP 浏览器集成进入 CI（2026-12-14）
+
+- 在 `Workbench frontend offline verification` 新增独立 `backend-http` job：Ubuntu + Python 3.11 + Node 22.14.0/npm 10.9.2，`npm ci`、`pip install -e .`、安装 Chromium，运行 `npm run test:e2e:backend`。
+- Playwright 启动 `tests/e2e_workbench_server.py`：服务绑定 `127.0.0.1:18765`，使用 `TemporaryDirectory` 状态根、初始化独立 research config、空 BRAIN/LLM 凭证，无模型/BRAIN/Simulation/Alpha 提交。测试两个浏览器会话读取相同 ETag，拒绝无 If-Match 写入（428），允许首个 CAS 写入（200），拒绝旧 ETag 写入（412），并确认过期写入未落盘。
+- 该测试验证真实 Python HTTP handler 与本机浏览器之间的记录 CAS；不等于真实平台集成，也不修改用户本地或持久项目数据。CI 首次运行结论待回填。

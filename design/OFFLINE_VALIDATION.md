@@ -774,3 +774,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - `npm run test:e2e:backend` 启动项目真实 `WorkbenchServer`/`handler_for`，绑定 loopback，使用临时 State Root。1/1 Playwright Chromium test passed：GET 返回空 v1 记录与 SHA-256 ETag；无 If-Match POST 返回 428；浏览器 A 使用原 ETag 保存成功并获得新 ETag；浏览器 B 使用旧 ETag 收到 412，界面显示冲突并禁用旧版本保存；服务端最终记录只包含 A 的写入。
 - `npm ci`、Node 44/44、Vite build、mock API Playwright 3/3 均同次成功。BRAIN / 模型环境变量为空，没有真实平台调用。
 - 此验收覆盖真实记录 API 与双窗口 CAS，不代表所有 Workbench API 路由、认证、目录接口、任务恢复或旧版全量功能均完成浏览器验收。
+
+
+## 2026-12-14 · Python Workbench HTTP / ETag 浏览器集成纳入 CI
+
+- 新增独立 `backend-http` job，执行真实 Python Workbench HTTP handler + Playwright Chromium 测试。运行目录为临时目录，凭证环境变量为空，服务只绑定 loopback。
+- 验收覆盖：双会话相同版本读取、缺少 If-Match 返回 428、首个写入 CAS 返回 200、过期写入返回 412、过期数据不落盘、页面无未捕获异常。
+- 此项提交后等待 GitHub Actions 首次执行；不把测试设计视为已通过证据。
