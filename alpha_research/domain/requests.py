@@ -145,6 +145,8 @@ def request_record(request: ResearchRequest):
         values["dataset_ids"] = list(request.dataset_ids)
     if isinstance(request, RegularRequest) and request.prestudy_fields is None:
         values.pop("prestudy_fields")
+    elif isinstance(request, RegularRequest):
+        values["prestudy_fields"] = [list(ref) for ref in request.prestudy_fields]
     if isinstance(request, RegularRequest) and request.mode != "field_prestudy":
         values.pop("prestudy_offset")
         values.pop("prestudy_count")

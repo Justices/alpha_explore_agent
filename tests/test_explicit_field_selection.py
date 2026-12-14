@@ -1,5 +1,6 @@
 """Exact diagnostic field selection uses definitions, never ordinal fallback."""
 import unittest
+import json
 from alpha_research.domain.requests import RegularRequest, request_record
 from alpha_research.domain.field_selection import field_refs
 from alpha_research.state.fingerprint import fingerprint_json
@@ -39,3 +40,12 @@ class ExplicitFieldSelectionTests(unittest.TestCase):
                          diagnostic_limit=24, prestudy_fields=self.refs)
         self.assertTrue(spec.diagnostic_only)
         self.assertEqual(spec.prestudy_fields, request.prestudy_fields)
+
+    def test_explicit_request_identity_survives_json_readback(self):
+        request = RegularRequest(
+            objective="prestudy", dataset_ids=("d1",), mode="field_prestudy",
+            max_batches=1, max_simulations=24, prestudy_fields=self.refs,
+            **self.scope,
+        )
+        record = request_record(request)
+        self.assertEqual(record, json.loads(json.dumps(record)))
