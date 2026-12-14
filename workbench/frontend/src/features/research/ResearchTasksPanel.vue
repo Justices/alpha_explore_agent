@@ -1,0 +1,98 @@
+<script setup>
+import { computed, ref } from 'vue'
+import { useWorkbenchStore } from '../../shared/state/workbench.js'
+import StatePanel from '../../shared/ui/StatePanel.vue'
+import { issueTaskAction, issueResearchAction, readSummary } from '../../shared/api/research.js'
+
+const store = useWorkbenchStore()
+const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
+const tasks = computed(() => store.tasks?.items || [])
+const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
+const recoverable = new Set(['exited', 'execution_unknown'])
+function isRecoverable(row) {
+  return row.contract_compatible !== false && recoverable.has(row.status) &&
+    ['regular', 'super', 'optimization'].includes(row.workflow)
+}
+function campaignId(row) { return row.outcome?.campaign_id || row.campaign_id || '' }
+function canResume(row) {
+  return row.workflow === 'regular' && row.contract_compatible !== false &&
+    !active.has(row.status) && !!campaignId(row)
+}
+async function action(kind, row = null) {
+  if (busy.value) return
+  let request, execute
+  if (kind === 'stop') {
+    if (!row?.task_id || !active.has(row.status) || row.stop_requested) return
+    if (!window.confirm('向原任务发出停止信号；已有 Simulation 仍可能需要平台回执核对。确认？')) return
+    request = {action:'stop',task_id:row.task_id}; execute = issueTaskAction
+  } else if (kind === 'recover') {
+    if (!isRecoverable(row) || !store.credentials?.configured) return
+    const target = window.prompt(row.workflow === 'regular' ? '填写原 Campaign ID' : '填写原 Simulation Intent 绝对路径',
+      row.workflow === 'regular' ? campaignId(row) : row.outcome?.simulation_intent_ref || '')
+    if (!target?.trim() || !window.confirm('按原任务与原证据恢复/核对，不重发未知 Simulation。确认？')) return
+    request = {action:'recover',task_id:row.task_id,workflow:row.workflow,target:target.trim()}; execute = issueTaskAction
+  } else if (kind === 'resume') {
+    if (!canResume(row) || !store.credentials?.configured) return
+    if (!row.models?.lead || !row.models?.executor) { error.value = '缺少原任务模型快照，不能安全续跑'; return }
+    if (!window.confirm('继续原 Regular Campaign？必须保持 Lead=' + row.models.lead + '、Executor=' + row.models.executor + ' 和原固定范围。')) return
+    request = {action:'resume',id:campaignId(row),task_id:row.task_id,
+      lead:row.models.lead,executor:row.models.executor}; execute = issueResearchAction
+  } else if (kind === 'delete') {
+    if (!row || !campaignId(row) || !row.task_id || active.has(row.status)) return
+    const confirmId = window.prompt('永久删除本地研究日志、结果与恢复文件；不会取消已发送的 BRAIN 操作。输入 Campaign ID 以确认：')
+    if (confirmId !== campaignId(row)) return
+    request = {action:'delete',id:campaignId(row),task_id:row.task_id}; execute = issueResearchAction
+  } else if (kind === 'resume-queue') {
+    if (!store.credentials?.configured || !window.confirm('恢复还未启动的任务队列？')) return
+    request = {action:kind}; execute = issueTaskAction
+  } else return
+  busy.value = true; error.value = ''; message.value = ''
+  try {
+    const response = await execute(request)
+    message.value = '请求已由本地服务接受：' + (response.status || kind) + '；请通过回读核对实际状态。'
+    await store.refresh()
+  } catch(e) {
+    error.value = e.message + '。结果不确定时请核对任务状态，不要直接重试非幂等操作。'
+  } finally { busy.value = false }
+}
+async function loadSummary(row) {
+  if (!campaignId(row) || !row.task_id || busy.value) return
+  busy.value = true; error.value = ''; summary.value = null
+  try { summary.value = await readSummary(campaignId(row),row.task_id) }
+  catch(e) { error.value = e.message }
+  finally { busy.value = false }
+}
+</script>
+
+<template>
+  <StatePanel title="任务监督器 / 公共槽位" :error="store.errors.tasks" :loading="store.loading && !store.tasks" :empty="!store.tasks">
+    <p class="notice">已分配 {{ store.tasks?.scheduler?.reserved ?? '未知' }}/{{ store.tasks?.scheduler?.limit ?? '未知' }} 槽位 · 平台在途 {{ store.tasks?.platform?.pending ?? '未知' }} · 可分配 {{ store.tasks?.scheduler?.effective_available ?? '未知' }}。</p>
+    <div v-if="store.tasks?.queue_paused" class="notice warn-text">当前待启动队列已暂停。
+      <button :disabled="busy || !store.credentials?.configured" @click="action('resume-queue')">恢复任务队列</button>
+    </div>
+    <p v-if="store.tasks?.enabled === false" class="notice">监督器未启用，以下仅为持久状态快照。</p>
+    <p v-if="!tasks.length" class="notice">当前状态根没有可读取的受管任务。</p>
+    <div v-else class="scroll"><table>
+      <thead><tr><th>任务类型 / ID</th><th>状态 / 回执</th><th>槽位 / 在途</th><th>允许操作</th></tr></thead>
+      <tbody><tr v-for="row in tasks" :key="row.task_id">
+        <td class="mono">{{ row.workflow || '未知' }} / {{ row.task_id }}</td>
+        <td>{{ row.status || '未知' }} <span v-if="row.stop_requested" class="tag warn">已请求停止</span>
+          <span v-if="row.contract_compatible === false" class="tag warn">旧执行契约不可恢复</span>
+          <div v-if="row.outcome" class="muted">{{ row.outcome.result_status || row.outcome.status || '终态待核实' }}</div>
+        </td>
+        <td>{{ row.reserved_slots ?? '未知' }}/{{ row.slots ?? '未知' }} · {{ row.pending_simulations ?? '未知' }}</td>
+        <td><div class="actions">
+          <a :href="'/api/tasks/' + encodeURIComponent(row.task_id) + '/status'" target="_blank" rel="noopener">详情</a>
+          <a :href="'/api/tasks/' + encodeURIComponent(row.task_id) + '/events'" target="_blank" rel="noopener">事件</a>
+          <button v-if="active.has(row.status)" type="button" :disabled="busy || row.stop_requested" @click="action('stop',row)">停止</button>
+          <button v-if="isRecoverable(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('recover',row)">回执恢复</button>
+          <button v-if="canResume(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('resume',row)">续跑 Regular</button>
+          <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="loadSummary(row)">复盘</button>
+          <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="action('delete',row)">删除本地证据</button>
+        </div></td>
+      </tr></tbody></table></div>
+    <p v-if="message" class="notice" role="status">{{ message }}</p>
+    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <details v-if="summary" open><summary>研究复盘（服务端证据）</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>
+  </StatePanel>
+</template>
