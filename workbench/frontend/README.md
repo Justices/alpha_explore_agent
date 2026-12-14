@@ -56,6 +56,6 @@ npm run test:contracts
 npm run build
 ```
 
-已有 Node 原生 `node:test` 纯请求/候选证据匹配/记录合并/目录范围/字段预研契约用例；不会调用 BRAIN。需要先安装 Node（符合 `package.json` engines）和 npm 依赖。**尚无 lockfile，构建可复现性待完善**。本次通过 GitHub 读取源码核对了 JavaScript/单文件组件 `script setup` 的语法与相对 import 解析，但 **Vue SFC 模板编译、Vite 构建、Python HTTP 集成、自动化离线测试和浏览器交互均未运行，状态为 PENDING**。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
+已有 Node 原生 `node:test` 纯请求/候选证据匹配/候选筛选/记录合并/目录范围/字段预研契约用例；不会调用 BRAIN。GitHub Actions 的 Workbench Frontend workflow 执行 `npm run test:contracts` 与 `npm run build`。需要先安装 Node（符合 `package.json` engines）和 npm 依赖。**尚无 lockfile，构建可复现性待完善**。本次通过 GitHub 读取源码核对了 JavaScript/单文件组件 `script setup` 的语法与相对 import 解析，但 **Vue SFC 模板编译、Vite 构建、Python HTTP 集成、自动化离线测试和浏览器交互均未运行，状态为 PENDING**。真正的模型、BRAIN、Simulation、Alpha 提交同样没有在本轮施工中执行。
 
 平台真实证据原则：Region、Dataset、Field、算子和授权均从现有 Python 端读取；目录源/时效明确展示；未知不等于零，不以静态示例代替实测，不自行提升 Candidate/Preferred。所有会真实调用平台的动作都必须由用户在页面明确确认，且继续接受服务端所有准入、恢复、配额及 CAS 校验。

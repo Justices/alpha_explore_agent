@@ -30,7 +30,7 @@ export function manualAlphaRows(records) {
   return (records?.alphas||[]).map(a=>{
     const c=cases.get(a.caseId)
     return {id:a.id,name:a.name||a.id,source:'手工 · 非权威',workflow:c?.workflow,region:c?.region,
-      alphaId:a.alphaId,status:a.status||'手工录入',preferred:a.preferredStatus,ra:a.raCount,
+      alphaId:a.alphaId,status:a.auditStatus||a.status||'手工录入',preferred:a.preferredStatus,ra:a.raCount,
       candidateId:null,policy:a.policyRef,evidence:a.evidenceRef,reference:a.settings,sourceRef:c?.sourceSnapshot||c?.sourceId,receipt:a.receipt,
       scope:[a.dataset||c?.dataset,a.category||c?.category,a.delay??c?.delay,a.universe||c?.universe].map(v=>v??'—').join(' / '),
       expression:a.expression,fields:a.fields,operators:a.operators,idea:a.idea,dataReason:a.dataReason,

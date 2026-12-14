@@ -1,0 +1,40 @@
+name: Workbench frontend offline verification
+
+on:
+  push:
+    branches:
+      - main
+      - refactor/configurable-codex-agy-runtime
+    paths:
+      - "workbench/frontend/**"
+      - ".github/workflows/workbench-frontend.yml"
+  pull_request:
+    paths:
+      - "workbench/frontend/**"
+      - ".github/workflows/workbench-frontend.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbench-frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+      - name: Install frontend dependencies
+        working-directory: workbench/frontend
+        run: npm install --no-audit --no-fund --no-package-lock
+      - name: Run frontend contract tests
+        working-directory: workbench/frontend
+        run: npm run test:contracts
+      - name: Compile Vue and build production assets
+        working-directory: workbench/frontend
+        run: npm run build

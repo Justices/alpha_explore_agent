@@ -15,3 +15,20 @@ test('missing metric stays unknown and manual record stays non-authoritative',()
   assert.equal(getValue(agentAlphaRows(state([]))[0],'metrics.sharpe'),'—')
   assert.match(manualAlphaRows({cases:[],alphas:[{id:'a',metrics:{sharpe:1}}]})[0].source,/非权威/)
 })
+
+
+test('manual research details stay available but remain non-authoritative',()=>{
+  const [row]=manualAlphaRows({
+    cases:[{id:'case',workflow:'regular',region:'USA',dataset:'analyst10',delay:1,universe:'TOP3000'}],
+    alphas:[{id:'manual-1',caseId:'case',name:'manual',auditStatus:'pending',fields:'f1,f2',
+      operators:'rank,zscore',idea:'analyst revision',dataReason:'fundamental estimate',
+      operatorReason:'cross-sectional normalization',economics:'revision persistence',
+      metrics:{sharpe:1.2}}]
+  })
+  assert.equal(row.fields,'f1,f2')
+  assert.equal(row.operators,'rank,zscore')
+  assert.equal(row.dataReason,'fundamental estimate')
+  assert.equal(row.operatorReason,'cross-sectional normalization')
+  assert.match(row.source,/非权威/)
+  assert.equal(row.evidenceAvailable,false)
+})
