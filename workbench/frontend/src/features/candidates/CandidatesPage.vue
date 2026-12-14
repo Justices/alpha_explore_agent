@@ -8,7 +8,7 @@ import { candidateFilterOptions, filterCandidateRows } from './candidates.js'
 import './candidates.css'
 
 const store=useWorkbenchStore(),router=useRouter()
-const filters=reactive({query:'',region:'',workflow:'',status:'',minSharpe:'',minFitness:'',maxTurnover:'',maxDrawdown:''})
+const filters=reactive({query:'',region:'',workflow:'',status:'',minSharpe:'',minFitness:'',maxTurnover:'',maxDrawdown:'',metric:'',minMetric:'',maxMetric:''})
 const selected=ref([]),error=ref('')
 const agents=computed(()=>agentAlphaRows(store.agent).map(row=>({...row,key:'agent:'+row.id})))
 const manual=computed(()=>manualAlphaRows(store.records).map(row=>({...row,key:'manual:'+row.id})))
@@ -35,14 +35,14 @@ function compareSelected(){
 function detail(row){
   return JSON.stringify({
     candidate_id:row.candidateId,policy_sha256:row.policy,evidence_sha256:row.evidence,
-    expression:row.expression,fields:row.fields,operators:row.operators,idea:row.idea,
+    expression:row.expression,fields:row.fields,operators:row.operators,idea:row.idea,metrics:row.metrics,
     data_reason:row.dataReason,operator_reason:row.operatorReason,economics:row.economics,
     settings:row.settings,units:row.units,failures:row.failures,pending:row.pending,
     local_self_correlation:row.localSelf,audit_stages:row.auditStages,preferred_evidence_available:row.preferredEvidenceAvailable,preferred_evidence:row.preferredEvidence,
     source_ref:row.sourceRef,candidate_ref:row.reference,receipt_ref:row.receipt
   },null,2)
 }
-function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',status:'',minSharpe:'',minFitness:'',maxTurnover:'',maxDrawdown:''})}
+function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',status:'',minSharpe:'',minFitness:'',maxTurnover:'',maxDrawdown:'',metric:'',minMetric:'',maxMetric:''})}
 </script>
 <template>
   <StatePanel title="候选筛选 · 仅浏览，不计算资格" :error="''" :loading="false" :empty="false">
@@ -61,6 +61,9 @@ function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',st
       <label>Fitness ≥<input v-model="filters.minFitness" type="number" step="any" /></label>
       <label>Turnover ≤<input v-model="filters.maxTurnover" type="number" step="any" /></label>
       <label>Drawdown ≤<input v-model="filters.maxDrawdown" type="number" step="any" /></label>
+      <label>其他指标<select v-model="filters.metric"><option value="">不启用</option><option v-for="key in options.metrics" :key="key" :value="key">{{ key }}</option></select></label>
+      <label>所选指标 ≥<input v-model="filters.minMetric" type="number" step="any" /></label>
+      <label>所选指标 ≤<input v-model="filters.maxMetric" type="number" step="any" /></label>
       <div class="actions"><button type="button" @click="clearFilters">清空筛选</button><button type="button" class="primary" :disabled="!selectedRows.length" @click="compareSelected">对比所选（{{ selectedRows.length }}/4）</button></div>
     </div>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
