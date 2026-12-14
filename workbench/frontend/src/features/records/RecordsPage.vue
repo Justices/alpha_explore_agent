@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { saveRecords } from '../../shared/api/records.js'
 import { assertEnvelope, mergeRecords, createManualCase, createManualAlpha } from './records.js'
+import RecordAlphaEditor from './RecordAlphaEditor.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './records.css'
 
@@ -12,6 +13,7 @@ const cases=computed(()=>store.records?.cases||[])
 const alphas=computed(()=>store.records?.alphas||[])
 const busy=ref(false),error=ref(''),notice=ref(''),upload=ref(null)
 const mode=ref('')
+const editingAlpha=ref(null)
 const caseForm=reactive({name:'',workflow:'regular',region:'',sourceId:'',objective:'',ppa:false})
 const alphaForm=reactive({caseId:'',name:'',alphaId:'',expression:'',idea:'',economics:''})
 
@@ -44,6 +46,12 @@ async function addAlpha(){
     Object.assign(alphaForm,{caseId:'',name:'',alphaId:'',expression:'',idea:'',economics:''})
   } catch(e){if(!error.value)error.value=e.message}
 }
+async function updateAlpha(next){
+  try {
+    await persist({...store.records,alphas:alphas.value.map(row=>row.id===next.id?next:row)})
+    editingAlpha.value=null
+  } catch(e) { if(!error.value) error.value=e.message }
+}
 function exportRecords(){
   if(!ready.value)return
   const blob=new Blob([JSON.stringify(store.records,null,2)],{type:'application/json'})
@@ -66,6 +74,7 @@ async function importRecords(event){
 }
 </script>
 <template>
+  <RecordAlphaEditor v-if="editingAlpha" :alpha="editingAlpha" :case-record="cases.find(c=>c.id===editingAlpha.caseId)" @save="updateAlpha" @cancel="editingAlpha=null" />
   <StatePanel title="手工研究记录 · 项目状态存储" :error="''" :loading="false" :empty="false">
     <p v-if="store.errors.recordsResult" class="notice error">{{ store.errors.recordsResult }}</p>
     <p v-if="store.loading && !store.recordsResult" class="notice">正在读取项目记录…</p>
@@ -116,12 +125,12 @@ async function importRecords(event){
     </div>
     <p v-else class="notice">当前项目没有手工研究记录。</p>
     <h3 class="subheading">手工 Alpha（{{ alphas.length }}）</h3>
-    <div v-if="alphas.length" class="scroll"><table><thead><tr><th>名称</th><th>Alpha ID</th><th>关联任务</th><th>回测证据</th></tr></thead>
+    <div v-if="alphas.length" class="scroll"><table><thead><tr><th>名称</th><th>Alpha ID</th><th>关联任务</th><th>回测证据</th><th>操作</th></tr></thead>
       <tbody><tr v-for="a in alphas" :key="a.id">
         <td>{{ a.name }}</td><td>{{ a.alphaId || '未绑定' }}</td>
         <td>{{ cases.find(c=>c.id===a.caseId)?.name || '不存在' }}</td>
-        <td>{{ a.receipt ? '仅有手工引用' : '待补' }}</td>
+        <td>{{ a.receipt ? '仅有手工引用' : '待补' }}</td><td><button type="button" :disabled="!ready || busy || !cases.find(c=>c.id===a.caseId)" @click="editingAlpha=structuredClone(a)">编辑与审核证据</button></td>
       </tr></tbody></table></div>
   </StatePanel>
-  <p class="notice">现有手工记录的编辑及证据失效联动请使用 <a href="/">旧版工作台</a>。迁移通过回归前不移除旧功能。</p>
+  <p class="notice">手工 Alpha 编辑现已迁移，并复用原证据失效依赖链；研究任务编辑与分类知识图谱完整交互仍使用 <a href="/">旧版工作台</a>。迁移通过回归前不移除旧功能。</p>
 </template>
