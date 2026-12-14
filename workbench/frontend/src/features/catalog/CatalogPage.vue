@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasets, catalogFields, categoryStructure, datasetStructure } from '../../shared/api/catalog.js'
-import { exactScope } from './scope.js'
-import ScopePicker from './ScopePicker.vue'
+import { exactScope } from '../../shared/catalog/scope.js'
+import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './catalog.css'
 

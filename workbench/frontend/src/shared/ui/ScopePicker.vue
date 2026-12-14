@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { regions, delays, universes, changeScope } from './scope.js'
+import { regions, delays, universes, changeScope } from '../catalog/scope.js'
 const props=defineProps({
   scopes:{type:Array,default:()=>[]},
   modelValue:{type:Object,required:true},
