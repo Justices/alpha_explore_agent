@@ -11,6 +11,7 @@ from alpha_research.observability import bind_log_context, get_logger
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows, qualified_feedback_rows
+from alpha_research.workflows.regular.intelligence_feedback import stage_regular_feedback
 from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
 )
@@ -132,6 +133,16 @@ class SimulationDispatcher:
                 while len(self._observations) > 4:
                     self._observations.pop(next(iter(self._observations)))
             self._readback_ready.add(child)
+        if rows:
+            self._stage_intelligence_feedback(child)
+
+    def _stage_intelligence_feedback(self, child, gate=None):
+        try:
+            stage_regular_feedback(child, gate=gate)
+        except Exception as exc:
+            # This is optional, reconstructible local knowledge. Never alter
+            # a settled Simulation or qualification because a write failed.
+            logger.warning("认知反馈待重试 batch=%s error_type=%s", child.name, type(exc).__name__)
 
     def remember_qualification(self, child, result):
         """Project saved qualification evidence, never promote the current gate."""
@@ -155,6 +166,7 @@ class SimulationDispatcher:
                 self._observations[str(child)] = rows
                 while len(self._observations) > 4:
                     self._observations.pop(next(iter(self._observations)))
+            self._stage_intelligence_feedback(child, gate=gate)
 
     def stopped(self):
         return bool(self.stop_flag and self.stop_flag.exists())

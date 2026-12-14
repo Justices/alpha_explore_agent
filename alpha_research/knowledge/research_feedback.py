@@ -1,0 +1,60 @@
+"""Projection and durable staging of advisory research feedback.
+
+The caller verifies platform receipt identity first. These proposals cannot
+mutate qualification, field observations or published taxonomy. Global
+publication requires a separate receiving-domain review and source binding.
+"""
+from pathlib import Path
+from alpha_research.knowledge.intelligence_contracts import digest_value
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.sealed import is_sealed_state, write_sealed_json
+from alpha_research.state.store import read_json
+from alpha_research.state.writer_lock import SingleWriterLock
+
+
+def proposals(*, account_namespace, dataset_id, scope, research_id, source, observations, variants):
+    digest_value(account_namespace)
+    digest_value(source["receipt_sha256"])
+    digest_value(source["request_sha256"])
+    by_expression = {row["expression"]: row for row in variants}
+    output = []
+    for row in observations:
+        variant = by_expression[row["expression"]]
+        relation = (variant.get("research") or {}).get("relationship_evidence") or {}
+        fields = relation.get("field_ids")
+        if not isinstance(fields, list) or not fields or any(not isinstance(value, str) or not value for value in fields):
+            fields = []
+        identity = {"account_namespace": account_namespace, "dataset_id": dataset_id,
+                    "scope": scope, "research_id": research_id, "source": source,
+                    "alpha_id": row["alpha_id"], "hypothesis_id": row.get("hypothesis_id")}
+        output.append({**identity, "kind": "research_feedback", "status": "PENDING_REVIEW",
+                       "evidence_kind": "OBSERVED", "expression": row["expression"],
+                       "field_ids": fields, "observation": row, "causal_effect_proven": False,
+                       "qualification_authority": False})
+        if fields:
+            output.append({**identity, "kind": "data_feedback", "status": "PENDING_REVIEW",
+                           "evidence_kind": "SEMANTIC_INFERRED", "field_ids": fields,
+                           "expression": row["expression"],
+                           "question": "Review the field roles and mechanism against this exact experiment.",
+                           "limitations": ["Expression-level IS results do not establish raw field properties or causality."],
+                           "qualification_authority": False})
+    return output
+
+
+class FeedbackProposalStore:
+    def __init__(self, batch):
+        self.root = Path(batch) / "intelligence_feedback"
+
+    def retain(self, proposal):
+        digest = fingerprint_json(proposal)
+        path = self.root / (digest + ".json")
+        if any(item.is_symlink() for item in (path, *path.parents)):
+            raise ValueError("untrusted feedback path")
+        with SingleWriterLock(self.root / ".publish.lock"):
+            if path.exists():
+                old = read_json(path)
+                if not is_sealed_state(old) or old.get("proposal") != proposal or old.get("sha256") != digest:
+                    raise ValueError("staged feedback differs from original")
+            else:
+                write_sealed_json(path, {"schema_version": 1, "sha256": digest, "proposal": proposal})
+        return digest
