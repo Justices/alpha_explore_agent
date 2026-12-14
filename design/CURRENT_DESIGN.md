@@ -1684,3 +1684,8 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 ### §14.8 本地列表服务端分页首批（E）
 
 共享 `application/queries/pagination.py` 校验正整数页码、1–100 page_size、空结果与最后页，evaluation 保持原 rows 响应兼容。启动历史 `/api/launches?page=...&page_size=...&q=...` 从完整合法 LaunchRepository 历史查询（不受旧 50 条窗口限制），先排序/全范围搜索后服务端分页；无参数旧接口保留兼容。前端启动历史仅在运行中心读取有界页，不由全局刷新重复下载固定窗口，支持搜索、页大小、前后页、首末页、异常重试及旧请求取消；审核历史复用统一 PaginationControls。offset 为实时本地记录查询，非冻结快照；服务端目前仍扫描历史文件，索引性能留 profiling，其他大列表（任务、Campaign、Candidate、记录、目录等）未收口，不宣称 E 完成。
+
+
+### 14.9 F 包字段预研可选预算
+
+默认仍按每字段 MAX_PROBES_PER_FIELD 自动推导，旧显式组预算 schema 1 和自动 schema 2 保持原 manifest。新请求可选 simulation_budget_cap，禁止与旧预算契约混用；总上限为 Dataset 数至完整模板条数之间的整数，按 Dataset ID 字典序逐条轮流分配，达到各组容量后跳过，保证每组至少一条。schema 3 封存实际分配、原 task_id 与命令；同 operation_id 不得修改额度或字段，不增加预算账本、不自动转移组间余量。Vue 仅镜像规则供预览，后端重新计算并核验字段摘要；明确授权提示采用实际请求上限。未获观测仍未测，不替代资格证据。

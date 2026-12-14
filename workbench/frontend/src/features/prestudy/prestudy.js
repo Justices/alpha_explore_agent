@@ -5,7 +5,23 @@ const validId=x=>typeof x==='string' && /^[A-Za-z0-9_-]{1,120}$/.test(x)
 export function prestudySelectionCount(groups) {
   return Object.values(groups||{}).reduce((total,item)=>total+Object.keys(item||{}).length,0)
 }
-export function makePrestudyRequest(scope,selection){
+// Display-only mirror of the server's sorted Dataset allocation. The server
+// independently derives and seals the actual budgets; no client limits trusted.
+export function previewProbeBudget(groups,cap){
+  const capacities=Object.fromEntries(groups.map(row=>[row.dataset_id,row.field_refs.length*12]))
+  const names=Object.keys(capacities).sort()
+  const total=Object.values(capacities).reduce((a,b)=>a+b,0)
+  const limit=cap===null||cap===undefined||cap===''?total:Number(cap)
+  if(!names.length||!Number.isSafeInteger(limit)||limit<names.length||limit>total)
+    throw new Error('总预算必须至少覆盖每个 Dataset 一条且不超过完整模板上限')
+  const limits=Object.fromEntries(names.map(name=>[name,0]))
+  let remaining=limit
+  while(remaining){
+    for(const name of names)if(remaining&&limits[name]<capacities[name]){limits[name]++;remaining--}
+  }
+  return {total:limit,limits}
+}
+export function makePrestudyRequest(scope,selection,cap=null){
   if(!validId(scope?.region)||String(scope.delay)!=='1'||!validId(scope.universe)) {
     throw new Error('字段实测仅支持合法 Region / Delay 1 / Universe')
   }
@@ -19,6 +35,8 @@ export function makePrestudyRequest(scope,selection){
     if(field_refs.some(([id,digest])=>!validId(id)||!shaPattern.test(digest)))throw new Error('Field ID 或定义指纹无效')
     return {dataset_id,field_refs}
   })
+  const budget=previewProbeBudget(groups,cap)
   return {region:scope.region,delay:1,universe:scope.universe,
-    groups,allow_brain_simulation:true}
+    groups,allow_brain_simulation:true,
+    ...(cap!==null&&cap!==undefined&&cap!==''?{simulation_budget_cap:budget.total}:{})}
 }

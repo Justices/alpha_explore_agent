@@ -17,6 +17,22 @@ from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.workflows.regular.field_probe_plan import MAX_PROBES_PER_FIELD
 
 
+def allocate_probe_budget(capacities, cap):
+    """Deterministic round-robin, bounded by each Dataset's template capacity."""
+    if not capacities or any(type(value) is not int or value < 1 for value in capacities.values()):
+        raise ValueError("字段预研预算分组无效")
+    if type(cap) is not int or not len(capacities) <= cap <= sum(capacities.values()):
+        raise ValueError("总预算必须至少覆盖每个 Dataset 一条且不超过完整模板上限")
+    limits = {name: 0 for name in sorted(capacities)}
+    remaining = cap
+    while remaining:
+        for name in limits:
+            if remaining and limits[name] < capacities[name]:
+                limits[name] += 1
+                remaining -= 1
+    return limits
+
+
 class FieldPrestudyGroup:
     def __init__(self, root, catalog, application):
         self.root = Path(root)
@@ -26,8 +42,13 @@ class FieldPrestudyGroup:
     def start(self, request):
         required = {"region", "delay", "universe", "groups", "allow_brain_simulation", "operation_id"}
         legacy_budget = isinstance(request, dict) and "max_simulations_total" in request
+        capped = isinstance(request, dict) and "simulation_budget_cap" in request
+        if legacy_budget and capped:
+            raise ValueError("不可混合两种显式预算契约")
         if legacy_budget:
             required.add("max_simulations_total")
+        if capped:
+            required.add("simulation_budget_cap")
         if not isinstance(request, dict) or set(request) != required or request["allow_brain_simulation"] is not True:
             raise ValueError("跨 Dataset 预研需要明确范围、字段分组和回测授权")
         region, delay, universe, operation = (request[key] for key in
@@ -41,6 +62,8 @@ class FieldPrestudyGroup:
         if not isinstance(groups, list) or not 1 <= len(groups) <= 16:
             raise ValueError("跨 Dataset 预研需要 1–16 个明确分组")
         planned, dataset_ids, field_count = [], set(), 0
+        # Validate and freeze explicit field identities before deriving any child command.
+        validated = []
         for group in groups:
             expected_group = {"dataset_id", "field_refs"}
             if legacy_budget:
@@ -54,7 +77,14 @@ class FieldPrestudyGroup:
             dataset_ids.add(dataset_id)
             refs = field_refs(group["field_refs"])
             field_count += len(refs)
-            limit = group["max_simulations"] if legacy_budget else len(refs) * MAX_PROBES_PER_FIELD
+            validated.append((dataset_id, refs, group))
+        if field_count > 100:
+            raise ValueError("最多 100 个字段与 1200 条诊断表达式")
+        capacities = {dataset_id: len(refs) * MAX_PROBES_PER_FIELD
+                      for dataset_id, refs, _ in validated}
+        allocated = allocate_probe_budget(capacities, request["simulation_budget_cap"]) if capped else capacities
+        for dataset_id, refs, group in validated:
+            limit = group["max_simulations"] if legacy_budget else allocated[dataset_id]
             resolved = RegularRequest("Field diagnostic preparation", region, dataset_ids=(dataset_id,),
                 delay=delay, universe=universe, max_batches=1, mode="field_prestudy",
                 max_simulations=limit, prestudy_fields=refs)
@@ -73,7 +103,7 @@ class FieldPrestudyGroup:
                 or request["max_simulations_total"] != derived_total):
             raise ValueError("总预算必须等于各 Dataset 显式预算之和")
         planned.sort(key=lambda row: row["dataset_id"])
-        manifest = {"schema_version": 1 if legacy_budget else 2, "operation_id": operation,
+        manifest = {"schema_version": 3 if capped else 1 if legacy_budget else 2, "operation_id": operation,
                     "scope": {"region": region, "delay": delay, "universe": universe},
                     "max_simulations_total": derived_total, "groups": planned}
         folder = self.root / "state" / "field_prestudy_groups"

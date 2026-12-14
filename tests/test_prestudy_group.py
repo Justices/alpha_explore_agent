@@ -6,7 +6,7 @@ import unittest
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import is_sealed_state
 from alpha_research.state.store import read_json
-from workbench.application.prestudy_group import FieldPrestudyGroup
+from workbench.application.prestudy_group import FieldPrestudyGroup, allocate_probe_budget
 
 
 SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000"}
@@ -111,6 +111,35 @@ class FieldPrestudyGroupTests(unittest.TestCase):
                             for call in self.application.calls))
         self.catalog.rows.clear()
         self.assertEqual(self.group.start(body)["tasks"], first["tasks"])
+
+
+    def test_optional_cap_is_deterministic_and_retry_cannot_change_budget(self):
+        body = request(self.catalog)
+        body.pop("max_simulations_total")
+        for group in body["groups"]:
+            group.pop("max_simulations")
+        body["simulation_budget_cap"] = 5
+        body["groups"].reverse()
+        first = self.group.start(body)
+        self.assertEqual(first["max_simulations_total"], 5)
+        self.assertEqual([row["max_simulations"] for row in first["tasks"]], [3, 2])
+        self.catalog.rows.clear()
+        body["groups"].reverse()
+        self.assertEqual(self.group.start(body)["tasks"], first["tasks"])
+        body["simulation_budget_cap"] = 6
+        with self.assertRaisesRegex(ValueError, "different prestudy group"):
+            self.group.start(body)
+
+    def test_cap_validation_and_capacity_saturation(self):
+        self.assertEqual(allocate_probe_budget({"z": 12, "a": 2}, 7), {"a": 2, "z": 5})
+        for cap in (0, 1, 15, True, 2.5, "3"):
+            with self.assertRaises(ValueError):
+                allocate_probe_budget({"z": 12, "a": 2}, cap)
+        body = request(self.catalog)
+        body["simulation_budget_cap"] = 4
+        with self.assertRaises(ValueError):
+            self.group.start(body)
+        self.assertEqual(self.application.calls, [])
 
 
 if __name__ == "__main__":

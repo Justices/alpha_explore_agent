@@ -6,12 +6,12 @@ import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { makePrestudyRequest, prestudySelectionCount } from './prestudy.js'
+import { makePrestudyRequest, prestudySelectionCount, previewProbeBudget } from './prestudy.js'
 import './prestudy.css'
 
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=ref(null),dataset=ref('')
-const selection=ref({})
+const selection=ref({}),budgetCap=ref('')
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
 const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blocked=ref(false)
@@ -26,9 +26,11 @@ const groups=computed(()=>Object.entries(selection.value).filter(([,items])=>Obj
 const selectedForCurrent=computed(()=>selection.value[dataset.value]||{})
 const rows=computed(()=>fields.value?.items||[])
 const payloadPreview=computed(()=>{
-  try{return makePrestudyRequest(scope.value,selection.value)}
+  try{return makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
   catch(e){return {error:e.message}}
 })
+const budgetPreview=computed(()=>payloadPreview.value.error?null:
+  previewProbeBudget(payloadPreview.value.groups,payloadPreview.value.simulation_budget_cap))
 function clearFields(){
   fieldGeneration++;fieldAbort?.abort();fields.value=null;fieldError.value='';loadingFields.value=false
   cursors.value=[null];page.value=0
@@ -45,7 +47,7 @@ async function loadScope(){
 }
 async function loadDirectory(){
   const gen=++directoryGeneration;directoryAbort?.abort();directoryAbort=new AbortController()
-  directory.value=null;dataset.value='';selection.value={}
+  directory.value=null;dataset.value='';selection.value={};budgetCap.value=''
   clearFields()
   if(!validScope.value||!store.credentials?.configured)return
   directoryLoading.value=true;error.value=''
@@ -60,7 +62,7 @@ watch(dataset,()=>{q.value='';clearFields()})
 watch(q,clearFields)
 watch(()=>store.credentials?.configured,v=>{
   if(v)loadScope()
-  else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;selection.value={};clearFields();settingsLoading.value=false;directoryLoading.value=false}
+  else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;selection.value={};budgetCap.value='';clearFields();settingsLoading.value=false;directoryLoading.value=false}
 })
 async function queryFields({cursor=null,number=0}={}){
   if(!validScope.value||!dataset.value||directory.value?.complete!==true)return
@@ -88,7 +90,7 @@ function toggleField(item) {
   else delete next[dataset.value]
   selection.value=next
 }
-function clearSelection(){selection.value={}}
+function clearSelection(){selection.value={};budgetCap.value=''}
 function retryPage(){queryFields({cursor:cursors.value[page.value],number:page.value})}
 function operationRequest(body){
   const fingerprint=JSON.stringify(body)
@@ -98,9 +100,9 @@ function operationRequest(body){
 async function submit(){
   if(busy.value||blocked.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
   let request
-  try{request=makePrestudyRequest(scope.value,selection.value)}
+  try{request=makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
   catch(e){error.value=e.message;return}
-  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+fullTemplateEstimate.value+' 条候选表达式，目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
+  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+previewProbeBudget(request.groups,request.simulation_budget_cap).total+' 条候选表达式，目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
   busy.value=true;error.value='';message.value=''
   try{
     const result=await issueFieldPrestudy(operationRequest(request))
@@ -167,9 +169,15 @@ onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;se
     </div>
     <h3 class="subheading">已选择 {{ selectedCount }} 个明确字段 / {{ groups.length }} 个 Dataset</h3>
     <p v-if="selectedCount" class="notice">已选字段 {{ selectedCount }} 个；每字段有六个诊断维度、最多 12 条候选表达式。首轮每维一条最多 {{ firstPassEstimate }} 条，完整模板最多 {{ fullTemplateEstimate }} 条。目录证据、缓存命中和不支持的模板会减少实际提交量；未取得的观测仍显示未测状态。</p>
-    <div class="prestudy-actions"><button type="button" :disabled="busy" @click="clearSelection">清空选择</button></div>
+    <div class="prestudy-actions">
+      <label>诊断表达式总预算（可选）
+        <input v-model="budgetCap" type="number" :min="groups.length||1" :max="fullTemplateEstimate||1" step="1" :disabled="busy||blocked||!selectedCount" placeholder="默认完整模板上限" />
+      </label>
+      <button type="button" :disabled="busy" @click="clearSelection">清空选择</button>
+    </div>
+    <p v-if="budgetPreview" class="notice">本次总上限 {{ budgetPreview.total }} 条。按 Dataset ID 顺序轮流分配，达到各组模板上限后跳过；预算不足的诊断维度仍为未测，未使用预算不自动跨任务转移。</p>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
-      <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段</strong>
+      <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段 · 预算 {{ budgetPreview?.limits[datasetId] ?? "待确认" }}</strong>
       <details><summary>查看字段 pin</summary><p v-for="(digest,id) in items" :key="id" class="mono">{{ id }} · {{ digest.slice(0,12) }}</p></details>
     </div>
     <p v-if="payloadPreview.error" class="notice warn-text">请求暂不可提交：{{ payloadPreview.error }}</p>
