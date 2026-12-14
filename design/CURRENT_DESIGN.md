@@ -1231,3 +1231,16 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - 验证：新增兼容查询、可选知识冻结及降级、语义关系非法成员拒绝、反馈幂等及篡改拒绝、非连续字段明确选择/定义变更及原契约测试；提交 HTML JavaScript 解析通过。最终 CI 与 Python 端到端/浏览器交互以实际结果为准。本批无真实 BRAIN/模型/Simulation/Alpha 提交，不新增工作包、不切分支、不合并 main。
 
 继续按 §11.10 既有工作包：核验本次最终 CI，补齐 M3 反馈接收与重试以及三流程可选消费、深化语义和实证关系、明确跨 Dataset 分组诊断并集中验收，保留既有资格/恢复不变量。
+
+### 11.19 M3 知识反馈闭环集中施工记录（2026-12-14）
+
+状态：SOURCE_IMPLEMENTED / M3_EXIT_VALIDATION_PENDING。基线 a7e57c3 两套 GitHub CI 共 8/8 Job 通过；该证据只适用于基线，不能外推到本次新提交。本批 ae817dd、fcfd620、06e8373、5c807a7、69b1604、6f7386d 及收口记录在原分支实施。
+
+- 生产端：Regular V3 沿用核验读回、signal_hypothesis_v1 及已保存资格快照，分别投影 data_feedback 与 research_feedback，支持低指标与未评价的研究观察，不扩大已核实范围。Super、Optimization 复用 SimulationReceiptStore、Intent、原生聚合及预登记和平台已完成账本；Optimization 要求独立源 Alpha 未改变。原生反馈按实际 region/delay/universe 保存 native_research_feedback，不为 Super 编造 Dataset 或字段角色。原生反馈目前只支持 readback，尚未形成原生资格/归因和字段语义复核专门投影；无充分的字段证据不生成 data_feedback。
+- 接收与安全：统一 settled_platform_evidence 读取原有输出、progress、post_started、request、admission，验证 task/account、case/run/batch、request/receipt/output SHA 及完整匹配读回。已有机制分享保持其旧兼容验证分支；新增反馈接收使用严格请求身份。目录与回测记忆账号 HMAC 不同，使用现有账户适配器生成两者对应关系。仅受管隔离工作区允许复核；拒绝路径逃逸、篡改和跨账号绑定。Regular 重建原提议，按现有精确字段定义及归档平台证据核验；当前完整字段行变化（包括平台统计变化）时保守拒绝新的接受，保留历史待复核记录。Native 不把历史读回当作最新平台事实。
+- 持久反馈：FeedbackProposalStore 保存内容摘要去重的提议及 readback/qualified retry 回执；FeedbackPublication 先封存审核决定、准确知识记录，再 CAS 发布至同一 IntelligenceRepository；同一提议及审核决定的重试复用固定记录，失败保留 RETRY_REQUIRED，冲突不替换 latest。人工明确接受为 advisory proposal，不代表已建立因果效应、OS 或新的 Alpha 资格。反馈写入失败不改变原 Simulation、Candidate、Preferred 或资格结果。
+- 可选消费：ResearchKnowledge 通过现有 managed Gateway 新增仅本地读取已固定 case 字段证据命令 get_pinned_field_evidence；不新下载目录、不改字段准入，保持 guard/read-only 的原正向许可列表。新 Regular 批次冻结已实际取得的分类、研究方向、复核反馈，数据集结构计划和字段构造引用冻结投影，字段包裁剪到相关字段；无有效知识可以继续。旧批次没有该键时保持原请求。新 Super 仅在实际 Region/Delay/Universe 已明确时消费同范围的原生历史；Optimization 按真实源类型、源 Alpha、固定字段目录分别消费，提示为 advisory。原生历史读取仅使用账号身份，无新增平台访问；上下文受限，模型实际调用沿用原 journal。受控准备及已持久化 Intent 恢复不注入新知识。独立数据认知/研究认知的新冻结任务可分别消费相应的 Dataset 反馈。复核源文件缺失、删除任务、摘要改变时过滤失效反馈。原生 scope-only 反馈已供 Super/Optimization 消费，尚未扩展到独立研究认知的 scope-only 浏览/分析。
+- 应用：现有 Workbench handler 新增 POST /api/intelligence/feedback，action=inspect/retry/accept，task_id、batch_ref（Regular 的工作区相对子批次目录，原生为相对 simulation_intent.json），inspect 含 after/limit，retry 含 phase，accept 含 sha256/review_note。复核同一失败的接受请求即重试固定发布记录。暂未建设可视化反馈待办队列、批量跨任务管理、自动审核或拒绝复核记录；不自动创建研究任务，不新增调度器。
+- 测试：新增 tests/test_m3_feedback_closure.py 五项离线契约测试，覆盖固定审核失败后重试、原生历史范围/账号/源 Alpha、固定目录缺失降级、字段投影约束、账本与消费证据篡改拒绝；本批完整 CI 和真实端到端证据未完成。旧版 Regular 非 V3、原生读回证据缺失、非隔离/迁移任务、Regular campaign 内嵌 Optimization 的接收暂不支持。没有真实 BRAIN、模型、Simulation 或 Alpha 提交，没有切分支或合并 main。
+
+后续只按现有工作包退出条件核对 M3：确认最终 CI，补齐三个生产端到接收复核再消费的离线集成及真实回执兼容性（实际平台验证另行授权）；原生归因/资格与必要的 data feedback、待办查询及 M5 工作台入口，仍须按已有职责边界建设。不以源码提交或基线 CI 通过替代本批 M3 退出验收。
