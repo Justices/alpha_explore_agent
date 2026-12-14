@@ -100,7 +100,9 @@ class FieldPlanService:
                 stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()))
             write_pipeline_progress("字段语义与假设计划已就绪", phase="structure_ready", workflow=workflow,
                                     metrics={"elapsed_ms": round((time.monotonic() - preparation_started) * 1000, 3),
-                                             "fields": len(core_fields)})
+                                             "fields": len(core_fields),
+                                             "selected_anchors": len(structure_plan["relationships"]),
+                                             "unselected_anchors": len(core_fields) - len(structure_plan["relationships"])})
             pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                       validation=validation, failures=failures)
             # Model packets and platform groups have different purposes. Build
@@ -186,7 +188,10 @@ class FieldPlanService:
                     write_pipeline_progress("表达式生成包审核完成", phase="packet_reviewed", workflow=workflow,
                                             metrics={"elapsed_ms": round((time.monotonic() - packet_started) * 1000, 3),
                                                      "fields": len(active), "accepted": len(accepted),
-                                                     "rejected": len(rejected)})
+                                                     "rejected": len(rejected),
+                                                     "admitted_families": len({item["field_id"] for item, _ in accepted}),
+                                                     "admitted_expressions": len(accepted),
+                                                     "rejected_families": len(rejected)})
                     for item, verdict in accepted:
                         variants.append(item)
                         validation[item["expression"]] = verdict

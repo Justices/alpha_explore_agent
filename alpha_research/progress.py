@@ -30,6 +30,8 @@ _PIPELINE_PHASES = frozenset({
 })
 _PIPELINE_METRICS = frozenset({
     "elapsed_ms", "wait_ms", "fields", "accepted", "rejected",
+    "selected_anchors", "unselected_anchors", "admitted_families",
+    "admitted_expressions", "rejected_families",
     "expressions", "groups", "queued", "in_flight", "task_reserved",
     "account_pending", "task_pending", "available", "token_in", "token_out",
     "candidate_count", "preferred_count", "pending_count",

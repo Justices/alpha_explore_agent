@@ -1669,3 +1669,8 @@ B 的状态所有权源码初查：Supervisor 独占 Task 调度、停止/恢复
 源码追踪的所有权与锁边界：TaskSupervisor.lock 管 queue/pending、任务状态转换、线程登记及停止标志；workspace supervisor lease、execution/launch lease 和 receipt 是跨进程恢复前置条件，ProcessObserver 仅核验只读证据，暂保留原构造方式以免未审计构造方失配。Dispatcher queue(max 2*slots)、capacity condition、producer/abort events 管单批有序发布及背压；feedback_lock 仅保护观察快照、readback_ready 与预算跳过集合，不持锁调用认知反馈；资格预取由 QualificationPrefetch 管理并在 drain finally 关闭。CampaignRunner 管 Dataset/round/cursor、任务内进度及恢复决策，不成为账户调度器；SimulationCoordinator 管 prepare/submit/readback/reconcile；资格链由 CorrelationCoordinator 负责。ModelInvocationService 内 RLock + research/batch 文件锁包围调用事务，RoleRouter backend lock 保护共享实例；不在无测量证据时收窄。上述为受影响路径的静态责任审查，不是全仓图谱运行结果。
 
 B-01 已施工；B-02 保留已具备的角色/路由语义并补 role namespace 验收；B-03 对明确跨界依赖及预算穿透完成定向改造，不按行数机械拆分 Supervisor/Dispatcher/CampaignRunner；B-04 增量 AST 规则及测试已编写。全仓 AST/import/cycle、共享契约及跨平台回归需集中执行后才能宣称 B 验收通过。ProcessObserver 注入及进一步抽取是否有必要由完整构造方与运行验证决定，不作为新增阶段。后续 C/F 优先现有 signal-first 研究漏斗、失败归因及知识/预算边界。
+
+
+### §14.6 研究漏斗与阶段观测（C/F 增量）
+
+Regular v3 从现有已验证的结构计划、字段生成计划、组计划与回执结果投影 `research_funnel`，不增加状态所有者或改变模型请求、指纹、冻结反馈、执行准入。分别计数选择 anchor、构造失败、静态拒绝、经济审核拒绝、已接纳家族/表达式、发布及资格组。历史自由文本只用于保守分类，未选字段没有逐字段理由时仅显示未选与原始全局 unresolved，不猜测经济原因。部分游标不得当作真正无信号；技术失败、门禁失败不是经济证伪。progress 增加家族及 anchor 指标，保留旧字段；真实质量/性能仍 PENDING_LIVE。现有机制记忆、独立审核及修复契约不变。

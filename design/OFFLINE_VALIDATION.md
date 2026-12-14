@@ -936,3 +936,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - SimulationDispatcher 不再直接穿透 coordinator.budget；经只读公共契约访问唯一预算账本。测试增补身份一致、剩余预算及架构规则。没有第二容量或提交路径。
 - 六原则：SRP 错误协议、transport 和工作流职责分离；OCP 新适配可依共享失败契约；LSP 旧类/常量身份保持，实际恢复回归待验证；DIP workflow 依赖 domain；ISP 仅公开余量读接口；LoD 消除 dispatcher 预算穿透。保留现有 ProcessObserver 只读依赖及有理由的锁；不在缺乏全局调用方或性能基准时拆分。
 - 状态：B 定向源码整改 IMPLEMENTED；全局 AST 扫描、模型回放、三流程和停止/恢复/并发专项全部 PENDING；未运行自动化测试或真实平台。下一入口 C/F，验收待 M6。
+
+
+- C/F 增量：研究漏斗投影及 progress 指标已施工；新增 `tests/test_research_funnel.py`（历史计数形状为合成 fixture，非平台证据）。未执行；真实模型、BRAIN 对照保持 PENDING_LIVE。C 全包验收、F 预算及 UI 仍待施工/验证。

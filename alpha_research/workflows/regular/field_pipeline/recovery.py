@@ -12,6 +12,7 @@ from alpha_research.workflows.regular.structure_research import inspect_structur
 from alpha_research.workflows.regular.mechanism_memory import incremental_feedback, record_memory
 from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT
 from alpha_research.workflows.regular.field_pipeline.common import FAMILY_GROUP_POLICY
+from alpha_research.workflows.regular.field_pipeline.funnel import project_research_funnel
 
 
 class FieldGroupRecovery:
@@ -393,6 +394,10 @@ class FieldGroupRecovery:
             result["structure_comparisons"] = collect_structure_comparisons(plan, completed)
             structure = inspect_structure_plan(self.repository.context, plan)
             result["structure_unresolved"] = structure["unresolved"]
+            if self.repository.context.field_research_version == 3:
+                result["research_funnel"] = project_research_funnel(
+                    plan, structure, result, published_count=len(planned),
+                )
             atomic_write_json(self.repository.batch / "structure_comparisons.json", result["structure_comparisons"])
             if structure.get("mechanism_memory_contract") == MEMORY_CONTRACT:
                 result["mechanism_memory"] = record_memory(self.repository.context, plan, structure, completed)
