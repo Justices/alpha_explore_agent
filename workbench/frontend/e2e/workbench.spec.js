@@ -209,6 +209,6 @@ test('JSON export and merge import preserve v1 records and reject ID conflicts w
   await page.locator('input[type="file"]').setInputFiles({
     name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(conflict))
   })
-  await expect(page.locator('.notice[role="alert"]')).toContainText('记录 ID 冲突')
+  await expect(page.locator('.notice[role="alert"]')).toContainText('研究任务存在同 ID 的不同版本')
   expect(writes).toHaveLength(1)
 })
