@@ -32,7 +32,7 @@ export async function classificationGraph(scope,options={}) {
   const query=buildGraphQuery(scope,options)
   const {body}=await getJson('/api/data-profiles/graph?'+query,{signal})
   if(!Array.isArray(body?.nodes)||!Array.isArray(body?.edges)||
-      typeof body.root!=='string'||!/^[0-9a-f]{64}$/.test(body.version||'')||
+      typeof body.root!=='string'||!/^[0-9a-f]{64}$/.test(body.root)||!/^[0-9a-f]{64}$/.test(body.version||'')||
       !Number.isSafeInteger(body.member_count)||!Number.isSafeInteger(body.offset)||
       !(body.next_offset===null||Number.isSafeInteger(body.next_offset))||
       typeof body.complete!=='boolean'||!Number.isSafeInteger(body.omitted_classification_edges))
@@ -42,9 +42,11 @@ export async function classificationGraph(scope,options={}) {
 
 export async function refreshTaxonomy(scope,target,expected) {
   const targetKeys=Object.keys(target||{}).filter(key=>target[key]!==undefined&&target[key]!==null&&target[key]!=='')
+  const targetId=targetKeys.length===1?target[targetKeys[0]]:null
   if(targetKeys.length!==1||!['dataset_id','category_id'].includes(targetKeys[0])||
+      typeof targetId!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(targetId)||
       typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected))
-    throw new Error('增量分类必须绑定唯一目标及当前知识版本')
+    throw new Error('增量分类必须绑定唯一有效目标及当前知识版本')
   scopeQuery(scope)
   const request={region:scope.region,delay:Number(scope.delay),universe:scope.universe,
     [targetKeys[0]]:target[targetKeys[0]],producer:'workbench-refresh',expected}

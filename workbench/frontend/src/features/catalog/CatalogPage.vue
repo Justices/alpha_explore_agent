@@ -213,7 +213,7 @@ async function refreshCurrentTaxonomy(target,expected){
   taxonomyBusy.value=true;taxonomyNotice.value=''
   try{
     const result=await refreshTaxonomy(scopeParams.value,target,expected)
-    taxonomyNotice.value='分类版本更新：'+result.status+' · 复用 '+(result.reused??0)+' · 重新分类 '+(result.classified??0)+' · 删除 '+(result.removed??0)+' · 新增 '+(result.added??0)
+    taxonomyNotice.value='分类版本更新：'+result.status+' · 复用 '+(result.reused??0)+' · 重新分类 '+(result.classified??0)+' · 删除 '+(result.removed??0)+' · 新增 '+(result.added??0)+' · 历史证据 '+(result.prior_evidence_status||'未提供')
     clearGraph();await loadContent()
   }catch(e){taxonomyNotice.value=e.message}
   finally{taxonomyBusy.value=false}
@@ -304,7 +304,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     
   <CognitionLaunchPanel v-if="cognitionTarget" :key="['data',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id||cognitionTarget.category_id,cognitionExpected||'none'].join(':')" :scope="scopeParams" :target="cognitionTarget" workflow="data_cognition" :expected="cognitionExpected" @started="cognitionStarted" @cancel="cognitionTarget=null" />
   <StatePanel v-if="graphTarget" :title="graphTitle" :error="''" :loading="graphLoading" :empty="false">
-    <p class="notice">平台归属边是平台事实；CLASSIFIED_AS 是研究分类推断；PROPOSED 关系是假设，不代表相关性、领先滞后或因果实证。成员 {{ graph?.member_count ?? '未知' }} · 分类状态 {{ graph?.taxonomy_status || '未知' }} · 被截断分类边 {{ graph?.omitted_classification_edges ?? '未知' }}。</p>
+    <p class="notice">平台归属边是平台事实；CLASSIFIED_AS 是研究分类推断；PROPOSED 关系是假设，不代表相关性、领先滞后或因果实证。成员 {{ graph?.member_count ?? '未知' }} · 分类状态 {{ graph?.taxonomy_status || '未知' }} · Catalog SHA {{ graph?.catalog_sha256 || '未知' }} · Taxonomy SHA {{ graph?.taxonomy_sha256 || '未发布' }} · 关系假设 {{ graph?.proposed_relationship_count ?? 0 }} · 被截断分类边 {{ graph?.omitted_classification_edges ?? '未知' }}。</p>
     <p v-if="graphError" class="notice error" role="alert">{{ graphError }}</p>
     <div class="catalog-actions">
       <label>分类轴
@@ -322,10 +322,10 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
       <button type="button" :disabled="graphLoading" @click="closeGraph">关闭图谱</button>
     </div>
     <div v-if="graph" class="scroll">
-      <table><thead><tr><th>来源节点</th><th>关系</th><th>目标节点</th><th>证据类型</th><th>规则</th><th>关系说明 / 局限</th><th>操作</th></tr></thead>
+      <table><thead><tr><th>来源节点</th><th>关系</th><th>目标节点</th><th>证据类型</th><th>证据 SHA-256</th><th>规则</th><th>关系说明 / 局限</th><th>操作</th></tr></thead>
         <tbody><tr v-for="(edge,index) in visibleGraphEdges" :key="edge.source+edge.type+edge.target+index">
           <td>{{ graphLabel(edge.source) }}</td><td>{{ edge.type }}<div v-if="edge.status==='PROPOSED'" class="muted">待验证假设</div></td>
-          <td>{{ graphLabel(edge.target) }}</td><td>{{ edge.evidence_kind || '未知' }}</td>
+          <td>{{ graphLabel(edge.target) }}</td><td>{{ edge.evidence_kind || '未知' }}</td><td class="mono">{{ edge.sha256 || '—' }}</td>
           <td>{{ edge.rule_ids?.join('、') || '—' }}</td>
           <td>{{ [edge.mechanism,edge.verification_question,edge.limitations].filter(Boolean).join(' · ') || '—' }}</td>
           <td><button v-if="edge.type==='PLATFORM_CONTAINS'" type="button" :disabled="graphLoading" @click="drillGraph(edge)">{{ graphTarget.categoryId?'下钻 Dataset':'查看字段' }}</button></td>
