@@ -4,8 +4,6 @@ from contextlib import closing
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import shutil
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -150,18 +148,6 @@ class EvaluationHistoryHttpTests(unittest.TestCase):
                 server.RequestHandlerClass.workspace_resources.close()
                 server.server_close()
                 thread.join(timeout=3)
-
-
-class EvaluationHistoryFrontendTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
-    def test_page_sort_refresh_and_stale_response_interactions(self):
-        project = Path(__file__).resolve().parents[1]
-        result = subprocess.run(
-            ["node", str(project / "tests/workbench_evaluations.cjs"),
-             str(project / "workbench/AlphaResearchWorkbench.html")],
-            capture_output=True, text=True, encoding="utf-8", check=False, timeout=20,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

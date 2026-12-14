@@ -41,7 +41,7 @@ const initialRecords={
     operators:'rank,zscore',idea:'manual hypothesis'}]
 }
 async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
-  const writes=[]
+  const writes=[],reads=[]
   let records=structuredClone(initialRecords)
   let etag='"'+'a'.repeat(64)+'"'
   let revision=0
@@ -67,6 +67,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
         const pageSize=Number(url.searchParams.get('page_size')||20)
         const sort=url.searchParams.get('sort')||'updated_at'
         const direction=url.searchParams.get('direction')||'desc'
+        reads.push({kind,page:pageNumber,page_size:pageSize,sort,direction})
         body={kind,rows:[{id:'evaluation-1',alpha_id:'AGENT-1',workflow:'regular',
           evidence_origin:'PLATFORM',ra_fail_count:0,candidate_status:'CANDIDATE',
           preferred_status:'PENDING_PREFERRED',status:'CANDIDATE',
@@ -77,7 +78,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
           policy_current:true,qualified:true,thresholds:{sharpe_min:1.58,fitness_min:1},failures:[],pending:[],
           policy_sha256:policySha,evidence_sha256:'1'.repeat(64),
           source_ref:'source.json',candidate_ref:'candidate.json'}],
-          page:pageNumber,page_size:pageSize,total:1,total_pages:1,sort,direction}
+          page:pageNumber,page_size:pageSize,total:45,total_pages:Math.max(1,Math.ceil(45/pageSize)),sort,direction}
       }
       else if(path==='/api/slots')body={available:0}
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
@@ -109,6 +110,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
     writes.push({path,method:request.method()})
     return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'E2E mock rejects all non-record writes'})})
   })
+  Object.defineProperty(writes,'reads',{value:reads,enumerable:false})
   return writes
 }
 
@@ -154,6 +156,26 @@ test('audit history exposes all stored metrics and gate evidence without recalcu
   await detail.locator('summary').click()
   await expect(detail.locator('pre.detail')).toContainText('gate_evidence')
   await expect(detail.locator('pre.detail')).toContainText('thresholds')
+})
+
+test('audit history sorting, paging and page size remain independent per list',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/audit')
+  const candidate=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
+  const preferred=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Preferred 复核历史 · 只读'})})
+  await expect(candidate.getByText('共 45 条')).toBeVisible()
+  await candidate.getByRole('button',{name:'下页'}).click()
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page===2)).toBe(true)
+  await candidate.getByLabel('排序').selectOption('sharpe')
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page===1&&x.sort==='sharpe')).toBe(true)
+  await candidate.getByRole('button',{name:'降序 ↓'}).click()
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.direction==='asc')).toBe(true)
+  await candidate.getByLabel('每页').selectOption('50')
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page_size===50)).toBe(true)
+  await preferred.getByRole('button',{name:'下页'}).click()
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='preferred'&&x.page===2)).toBe(true)
+  expect(writes.reads.some(x=>x.kind==='candidate'&&x.page===1&&x.page_size===50)).toBe(true)
+  expect(writes).toHaveLength(0)
 })
 
 test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
