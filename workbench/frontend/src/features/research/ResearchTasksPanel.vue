@@ -11,7 +11,7 @@ import { makeDeleteResearchAction } from './requests.js'
 
 const store = useWorkbenchStore()
 const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
-const {result:taskPage,items:tasks,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readTaskPage,{interval:2500,canRefresh:()=>!busy.value})
+const {result:taskPage,items:tasks,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readTaskPage,{key:'tasks',interval:2500,canRefresh:()=>!busy.value})
 watch(()=>store.refreshedAt,()=>{if(!queryLoading.value)refresh()})
 const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
 const cognitionWorkflows = new Set(['data_cognition','research_cognition'])

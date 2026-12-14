@@ -1,9 +1,11 @@
 import {ref,computed,onMounted,onUnmounted} from 'vue'
+import {recallQuery,rememberQuery} from './query-memory.js'
 
 // A page owns its query and cancellation state, never the backend's data.
-export function usePagedQuery(reader,{interval=0,canRefresh=()=>true}={}){
+export function usePagedQuery(reader,{interval=0,canRefresh=()=>true,key='',initialDirection='desc'}={}){
+  const saved=recallQuery(key,{query:'',applied:'',pageSize:20,direction:initialDirection,page:1})
   const result=ref(null),error=ref(''),loading=ref(false)
-  const query=ref(''),applied=ref(''),pageSize=ref(20),direction=ref('desc'),page=ref(1)
+  const query=ref(saved.query),applied=ref(saved.applied),pageSize=ref(saved.pageSize),direction=ref(saved.direction),page=ref(saved.page)
   const items=computed(()=>result.value?.items||[])
   let generation=0,controller=null,disposed=false,timer=null
   async function load(next=page.value,{clear=false}={}){
@@ -28,6 +30,6 @@ export function usePagedQuery(reader,{interval=0,canRefresh=()=>true}={}){
     load()
     if(interval>0)timer=setInterval(()=>{if(!loading.value&&canRefresh())refresh()},interval)
   })
-  onUnmounted(()=>{disposed=true;generation++;controller?.abort();clearInterval(timer)})
+  onUnmounted(()=>{rememberQuery(key,{query:query.value,applied:applied.value,pageSize:pageSize.value,direction:direction.value,page:page.value});disposed=true;generation++;controller?.abort();clearInterval(timer)})
   return {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh}
 }

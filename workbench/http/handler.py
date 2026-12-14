@@ -359,7 +359,7 @@ def handler_for(
                         if key in params:
                             params[key] = int(params[key])
                     if "ids" in params:
-                        params["ids"] = params["ids"].split(",")
+                        params["ids"] = json.loads(params["ids"])
                     if source == "agent":
                         with workspace.read_queries() as queries:
                             result = queries.alpha_results(filters=filters, **params)

@@ -1712,3 +1712,6 @@ Dataset 浏览入口支持服务端页码、搜索、ID 排序；使用原账号
 ### 14.13 E 成果查询契约
 
 新增 /api/alpha-results，Agent 与手工来源独立。Agent 按原 CandidatePool 及跨 workspace 最新 assessment 合并规则获取唯一 Alpha，先按 Alpha/Candidate/Policy/Evidence 四元组在完整评估历史中查找唯一非 mock 证据，再应用浏览筛选及分页；重复/不匹配证据不提供指标，资格状态不由浏览重新计算。旧 workspace_report 共享 merge_pool_entries，不改变资格门禁。手工来源从原 v1 envelope 只读投影；跨页对比可按最多四个明确 ID 读取，不依赖当前页。支持全范围筛选选项、数值边界，缺失指标不匹配数值条件。全量文件扫描仍在服务端，未新增缓存或第二资格 owner。前端接线待本批后续提交。
+
+
+成果 Vue 接入独立 Agent/手工服务端页、全范围筛选选项、跨页 ID 选择、指定 ID 回读对比；已有 compare.js 严格证据渲染复用，不使用当前页判断全局证据唯一性。新增 query-memory 仅在本次页面会话内保存查询参数与所选 ID，不保留服务端数据、凭证或跨浏览器持久化。任务/Campaign/成果离开再进入恢复查询；目录范围仍由显式切换决定。后续需收口全局状态读取与手工编辑页 CAS。
