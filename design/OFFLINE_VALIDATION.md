@@ -939,3 +939,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - C/F 增量：研究漏斗投影及 progress 指标已施工；新增 `tests/test_research_funnel.py`（历史计数形状为合成 fixture，非平台证据）。未执行；真实模型、BRAIN 对照保持 PENDING_LIVE。C 全包验收、F 预算及 UI 仍待施工/验证。
+
+
+- D 首批：八域导航、创建/运行分离、平台/画像分离、系统配置迁移；现有 Playwright 路由用例更新，新增 navigation 纯契约用例。未运行。其他 D/E 列表及上下文恢复继续待施工。

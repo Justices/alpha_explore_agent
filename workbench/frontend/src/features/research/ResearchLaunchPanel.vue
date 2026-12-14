@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { listModels, platformSettings, platformDatasetsForScope, readSlots, issuePlan, issueLaunch, saveCredentials } from '../../shared/api/research.js'
+import { listModels, platformSettings, platformDatasetsForScope, readSlots, issuePlan, issueLaunch } from '../../shared/api/research.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
 import { makeResearchRequest, isResearchRequestReady } from './requests.js'
 
@@ -13,8 +13,6 @@ const form = reactive({
   ppa:false, continuous:true, max_batches:'', max_simulations:'',
   simulation_slots:'1', max_iterations:'1'
 })
-const credentialInput = reactive({ username:'', password:'' })
-const credentialsVisible = ref(false), credentialBusy = ref(false)
 const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null)
 const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
 const error = ref(''), catalogError = ref(''), result = ref(null), requiresReview = ref(false)
@@ -39,7 +37,6 @@ const researchReady = computed(() => ready.value && models.value.length > 0 && i
 const catalogStatus = computed(() => !catalog.value ? '目录尚未读取' : catalog.value.complete
   ? '有效目录 · ' + (catalog.value.cache_status || '来源未标记')
   : '目录不完整：' + (catalog.value.missing_universes || []).join('、'))
-const canEditCredentials = computed(() => store.credentials?.source === 'browser_session')
 watch(() => store.slots, value => { if (value) slots.value = value }, { immediate:true })
 
 async function refreshOptions(force = false) {
@@ -160,17 +157,6 @@ async function reconcile() {
   requiresReview.value = false
   error.value = '已刷新本地记录；请人工核对上一次请求是否成功。再次发起完全相同的请求仍复用相同 operation_id。'
 }
-async function saveCredentialInput() {
-  if (!canEditCredentials.value || credentialBusy.value) return
-  credentialBusy.value = true; error.value = ''
-  try {
-    await saveCredentials(credentialInput)
-    credentialInput.password = ''
-    credentialsVisible.value = false
-    await store.refresh()
-  } catch(e) { credentialInput.password=''; error.value = e.message }
-  finally { credentialBusy.value = false }
-}
 const preview = computed(() => {
   try { return JSON.stringify(makeResearchRequest(form, selected.value, 'plan'),null,2) }
   catch(e) { return e.message }
@@ -184,14 +170,8 @@ onMounted(() => { refreshOptions(); loadDatasets() })
     <p v-if="store.errors.credentials" class="notice error">{{ store.errors.credentials }}</p>
     <div v-if="!store.credentials?.configured" class="notice warn-text">
       BRAIN 凭证未配置；不可发起平台研究。
-      <button v-if="canEditCredentials" type="button" @click="credentialsVisible=!credentialsVisible">设置本机凭证</button>
-      <span v-else>请配置 BRAIN_CREDENTIALS_FILE。</span>
+      <RouterLink to="/system">前往系统管理配置凭证</RouterLink>
     </div>
-    <form v-if="credentialsVisible && canEditCredentials" class="form-grid" @submit.prevent="saveCredentialInput">
-      <label>用户名<input v-model="credentialInput.username" required autocomplete="username" /></label>
-      <label>密码<input v-model="credentialInput.password" type="password" required autocomplete="current-password" /></label>
-      <button type="submit" :disabled="credentialBusy">{{ credentialBusy ? '设置中…' : '保存 24 小时本地凭证' }}</button>
-    </form>
     <div class="form-grid">
       <label>工作流
         <select v-model="form.workflow" @change="changeWorkflow">

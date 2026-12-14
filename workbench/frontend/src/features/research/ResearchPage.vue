@@ -10,11 +10,16 @@ import LaunchMonitorPanel from './LaunchMonitorPanel.vue'
 import { taskGroups } from './research.js'
 import './research.css'
 
+const props = defineProps({mode:{type:String,default:'launch'}})
 const store = useWorkbenchStore()
 const groups = computed(() => taskGroups(store.agent))
 </script>
 <template>
-  <ResearchLaunchPanel />
+  <template v-if="props.mode==='launch'">
+    <ResearchLaunchPanel />
+    <p class="notice"><RouterLink to="/tasks">查看任务监督器、Campaign、回执及恢复操作</RouterLink></p>
+  </template>
+  <template v-else>
   <LaunchMonitorPanel />
   <CampaignsPanel />
   <ResearchTasksPanel />
@@ -34,4 +39,5 @@ const groups = computed(() => taskGroups(store.agent))
       </table></div>
     </template>
   </StatePanel>
+  </template>
 </template>

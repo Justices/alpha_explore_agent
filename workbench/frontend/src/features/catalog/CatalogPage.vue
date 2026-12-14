@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasets, catalogFields, categoryStructure, datasetStructure, prepareFieldCatalog } from '../../shared/api/catalog.js'
 import { classificationGraph, refreshTaxonomy } from '../../shared/api/data-intelligence.js'
@@ -9,11 +10,17 @@ import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './catalog.css'
 
+const props=defineProps({area:{type:String,default:'platform'}})
+const isCognition=computed(()=>props.area==='cognition')
+const route=useRoute(),router=useRouter()
+const queryText=key=>typeof route.query[key]==='string'?route.query[key]:''
+const initialScope={region:queryText('region'),delay:queryText('delay'),universe:queryText('universe')}
+let initialDataset=isCognition.value?queryText('dataset'):''
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''})
 const settings=ref(null),catalog=ref(null)
 const category=ref(''),dataset=ref(''),q=ref(''),fieldType=ref('')
-const tab=ref('datasets')
+const tab=ref(isCognition.value?'categories':'fields')
 const fields=ref(null),structure=ref(null)
 const settingsError=ref(''),catalogError=ref(''),contentError=ref('')
 const settingsLoading=ref(false),catalogLoading=ref(false),contentLoading=ref(false)
@@ -57,7 +64,10 @@ async function loadSettings(refresh=false){
     const data=await catalogSettings({refresh,signal:settingsController.signal})
     if(generation===settingsGen) {
       settings.value=data
-      if(!exactScope(scope.value,data.scopes)) scope.value={region:'',delay:'',universe:''}
+      if(!exactScope(scope.value,data.scopes)) {
+        if(initialDataset && exactScope(initialScope,data.scopes))scope.value={...initialScope}
+        else {initialDataset='';scope.value={region:'',delay:'',universe:''}}
+      }
     }
   } catch(e){
     if(generation===settingsGen && e.name!=='AbortError'){settings.value=null;settingsError.value=e.message}
@@ -74,6 +84,12 @@ async function loadDatasets(refresh=false){
     if(generation===catalogGen) {
       catalog.value=data
       if(dataset.value && !data.datasets.some(row=>row.id===dataset.value)) dataset.value=''
+      if(initialDataset && data.complete===true){
+        const target=initialDataset;initialDataset=''
+        if(data.datasets.some(row=>row.id===target)){
+          dataset.value=target;tab.value='dataset';await nextTick();await loadContent()
+        }else contentError.value='跳转 Dataset 不在当前有效目录内，请重新选择。'
+      }
     }
   } catch(e){if(generation===catalogGen && e.name!=='AbortError')catalogError.value=e.message}
   finally{if(generation===catalogGen)catalogLoading.value=false}
@@ -91,7 +107,7 @@ watch(()=>store.credentials?.configured, enabled=>{
   if(enabled)loadSettings()
   else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null}
 })
-function switchScope(value){scope.value=value;category.value='';dataset.value='';prepareNotice.value='';prepareError.value=''}
+function switchScope(value){initialDataset='';scope.value=value;category.value='';dataset.value='';prepareNotice.value='';prepareError.value=''}
 async function prepareDatasetFields(datasetId){
   if(!ready.value||!datasetId||preparingDataset.value)return
   if(!window.confirm('为 '+datasetId+' 准备当前 Region / Delay / Universe 的字段目录？只读取元数据，不调用模型、不发起 Simulation。'))return
@@ -145,11 +161,10 @@ function refreshContent(){
   clearContent()
   loadContent({refresh:true})
 }
-function chooseDataset(id){
-  dataset.value=id
-  tab.value='dataset'
-  clearContent()
-  loadContent()
+async function chooseDataset(id){
+  if(!ready.value||catalog.value?.complete!==true||!datasets.value.some(row=>row.id===id))return
+  if(!isCognition.value){await router.push({name:'data-intelligence',query:{...scopeParams.value,dataset:id}});return}
+  dataset.value=id;tab.value='dataset';await nextTick();clearContent();await loadContent()
 }
 
 async function loadGraph(offset=0,version=null,page=0){
@@ -220,7 +235,7 @@ function openCognition(target,expected=null){
   cognitionTarget.value=target;cognitionExpected.value=expected||null;cognitionNotice.value=''
 }
 async function cognitionStarted(result){
-  cognitionNotice.value='认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在“研究任务”的任务监督器中核对。'
+  cognitionNotice.value='认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在任务运行中心核对。'
   cognitionTarget.value=null;cognitionExpected.value=null
   clearGraph();await loadContent()
 }
@@ -242,7 +257,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
 <template>
   <StatePanel title="平台目录 · Region / Delay / Universe" :error="''" :empty="false">
     <p class="notice">目录为 BRAIN 实际平台事实（可能使用账号绑定的有效本地快照）。D0 可用于目录浏览，但不意味着 Regular 研究允许 D0。平台目录与推断研究语义严格分列。</p>
-    <p v-if="!store.credentials?.configured" class="notice warn-text">请先在“研究任务”中配置 BRAIN 凭证；目录不可用时不会显示伪造示例。</p>
+    <p v-if="!store.credentials?.configured" class="notice warn-text">请先在“系统管理”中配置 BRAIN 凭证；目录不可用时不会显示伪造示例。</p>
     <p v-if="settingsError" class="notice error" role="alert">平台范围读取失败：{{ settingsError }}</p>
     <p v-if="settingsLoading" class="notice">正在读取平台设置…</p>
     <div class="catalog-actions">
@@ -253,7 +268,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     <p v-if="!ready" class="notice">请选择完整有效的 Region / Delay / Universe，才能读取对应目录。</p>
   </StatePanel>
 
-  <StatePanel title="Dataset / Category 目录" :error="''" :empty="false">
+  <StatePanel :title="isCognition?'认知目标范围':'Dataset / Category 目录'" :error="''" :empty="false">
     <div v-if="ready" class="catalog-actions">
       <label>Category（可选）
         <select v-model="category" :disabled="catalogLoading">
@@ -270,7 +285,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     <p v-if="taxonomyNotice" class="notice" role="status">{{ taxonomyNotice }}</p>
     <p v-if="prepareNotice" class="notice" role="status">{{ prepareNotice }}</p>
     <p v-if="prepareError" class="notice error" role="alert">{{ prepareError }}</p>
-    <div v-if="catalog?.complete && datasets.length" class="scroll">
+    <div v-if="!isCognition && catalog?.complete && datasets.length" class="scroll">
       <table><thead><tr><th>Dataset</th><th>类别</th><th>所属 Universe</th><th>字段数（平台报告）</th><th>操作</th></tr></thead>
         <tbody><tr v-for="row in datasets" :key="row.id">
           <td class="mono">{{ row.id }} · {{ row.name || '未知' }}</td><td>{{ row.categories?.join('、') || '未知' }}</td>
@@ -278,11 +293,11 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
           <td><div class="actions"><button type="button" @click="chooseDataset(row.id)">查看画像</button><button type="button" :disabled="preparingDataset!==''" @click="prepareDatasetFields(row.id)">{{ preparingDataset===row.id?'准备中…':'准备字段目录' }}</button></div></td>
         </tr></tbody></table>
     </div>
-    <p v-else-if="catalog?.complete" class="notice">平台返回了完整但无匹配的数据集目录。</p>
+    <p v-else-if="catalog?.complete && !datasets.length" class="notice">平台返回了完整但无匹配的数据集目录。</p>
   </StatePanel>
 
-  <StatePanel title="目录画像与字段浏览" :error="''" :empty="false">
-    <div class="catalog-tabs">
+  <StatePanel :title="isCognition?'画像与分类查询':'平台字段浏览'" :error="''" :empty="false">
+    <div v-if="isCognition" class="catalog-tabs">
       <button v-for="[id,label] in [['fields','字段目录'],['categories','Category 分布'],['dataset','Dataset 类型画像']]"
         :key="id" type="button" :class="{primary:tab===id}" @click="tab=id">{{ label }}</button>
     </div>
@@ -307,12 +322,12 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     <p v-if="contentLoading" class="notice">正在读取目录分区及可选画像…</p>
     <template v-if="tab==='fields' && fields">
       <p class="notice">当前分区 {{ fields.partition_dataset_id || '未知' }} · 已完成 {{ fields.completed_partitions }}/{{ fields.partition_count }} · {{ fields.complete?'已到扫描末尾':'尚有未扫描范围' }} · 分区观测 {{ fields.observed_at || '未知' }} · 来源 {{ fields.cache_status || '未知' }}。跨 Dataset 总数不保证可得，也不保证全局快照同一时点。</p>
-      <div class="scroll"><table><thead><tr><th>Dataset / Field</th><th>类型</th><th>Coverage / Date</th><th>Alpha 数</th><th>字段定义指纹</th><th>语义状态（非平台事实）</th></tr></thead>
+      <div class="scroll"><table><thead><tr><th>Dataset / Field</th><th>类型</th><th>Coverage / Date</th><th>Alpha 数</th><th>字段定义指纹</th><th v-if="isCognition">语义状态（非平台事实）</th></tr></thead>
         <tbody><tr v-for="item in fields.items" :key="item.dataset_id+':'+item.id">
           <td class="wrap"><span class="mono">{{ item.dataset_id }} / {{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
           <td>{{ item.type || '未知' }}</td><td>{{ item.coverage ?? '未知' }} / {{ item.date_coverage ?? '未知' }}</td>
           <td>{{ item.alpha_count ?? '未知' }}</td><td class="mono">{{ item.definition_sha256?.slice(0,12) || '未提供' }}</td>
-          <td>{{ item.semantic_status || item.profile_status || '未核验' }}
+          <td v-if="isCognition">{{ item.semantic_status || item.profile_status || '未核验' }}
             <details><summary>字段画像 / 六维诊断</summary><pre class="detail">{{ fieldProfileDetail(item) }}</pre></details>
           </td>
         </tr></tbody></table></div>
@@ -323,8 +338,34 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
         <button :disabled="!fields.next_cursor || contentLoading" @click="nextFields">下一页 / 分区</button>
       </div>
     
-  <CognitionLaunchPanel v-if="cognitionTarget" :key="['data',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id||cognitionTarget.category_id,cognitionExpected||'none'].join(':')" :scope="scopeParams" :target="cognitionTarget" workflow="data_cognition" :expected="cognitionExpected" @started="cognitionStarted" @cancel="cognitionTarget=null" />
-  <StatePanel v-if="graphTarget" :title="graphTitle" :error="''" :loading="graphLoading" :empty="false">
+    
+</template>
+    <template v-else-if="tab==='categories' && structure">
+      <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 未分类 {{ structure.uncategorized_count ?? '未知' }}；原生归属不代表经济研究分类。</p>
+      <p v-if="!category" class="notice">选择一个具体 Category 并重新查询后，才会读取该类别的当前知识版本并启用独立数据认知与增量更新。</p>
+      <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
+        <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
+        <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
+        <details><summary>研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(row) }}</pre></details>
+        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||Boolean(cognitionTarget)||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
+      </article></div>
+      <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
+    </template>
+    <template v-else-if="tab==='dataset' && structure">
+      <p class="notice">Dataset {{ structure.dataset?.id || dataset }} · 已遍历字段 {{ structure.scanned_field_count ?? '未知' }} · 快照 {{ structure.snapshot_sha256?.slice(0,12) || '未知' }}。存储类型统计不是经济语义分析。</p>
+      <div class="catalog-types">
+        <div v-for="row in structure.storage_type_groups || []" :key="row.type" class="catalog-type">
+          <strong>{{ row.type || '未知类型' }}</strong><span>{{ row.count }}</span>
+        </div>
+      </div>
+      <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
+      <details><summary>Dataset 研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(structure) }}</pre></details>
+      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="Boolean(cognitionTarget)||structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
+    </template>
+    <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
+  </StatePanel>
+  <CognitionLaunchPanel v-if="isCognition && cognitionTarget" :key="['data',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id||cognitionTarget.category_id,cognitionExpected||'none'].join(':')" :scope="scopeParams" :target="cognitionTarget" workflow="data_cognition" :expected="cognitionExpected" @started="cognitionStarted" @cancel="cognitionTarget=null" />
+  <StatePanel v-if="isCognition && graphTarget" :title="graphTitle" :error="''" :loading="graphLoading" :empty="false">
     <p class="notice">平台归属边是平台事实；CLASSIFIED_AS 是研究分类推断；PROPOSED 关系是假设，不代表相关性、领先滞后或因果实证。成员 {{ graph?.member_count ?? '未知' }} · 分类状态 {{ graph?.taxonomy_status || '未知' }} · Catalog SHA {{ graph?.catalog_sha256 || '未知' }} · Taxonomy SHA {{ graph?.taxonomy_sha256 || '未发布' }} · 关系假设 {{ graph?.proposed_relationship_count ?? 0 }} · 被截断分类边 {{ graph?.omitted_classification_edges ?? '未知' }}。</p>
     <p v-if="graphError" class="notice error" role="alert">{{ graphError }}</p>
     <div class="catalog-actions">
@@ -358,30 +399,5 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
       <span>成员页 {{ graphPage+1 }} · 偏移 {{ graph?.offset ?? 0 }}</span>
       <button type="button" :disabled="graph?.next_offset===null || graph?.next_offset===undefined || graphLoading" @click="nextGraph">下一页成员</button>
     </div>
-  </StatePanel>
-</template>
-    <template v-else-if="tab==='categories' && structure">
-      <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 未分类 {{ structure.uncategorized_count ?? '未知' }}；原生归属不代表经济研究分类。</p>
-      <p v-if="!category" class="notice">选择一个具体 Category 并重新查询后，才会读取该类别的当前知识版本并启用独立数据认知与增量更新。</p>
-      <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
-        <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
-        <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
-        <details><summary>研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(row) }}</pre></details>
-        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||Boolean(cognitionTarget)||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
-      </article></div>
-      <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
-    </template>
-    <template v-else-if="tab==='dataset' && structure">
-      <p class="notice">Dataset {{ structure.dataset?.id || dataset }} · 已遍历字段 {{ structure.scanned_field_count ?? '未知' }} · 快照 {{ structure.snapshot_sha256?.slice(0,12) || '未知' }}。存储类型统计不是经济语义分析。</p>
-      <div class="catalog-types">
-        <div v-for="row in structure.storage_type_groups || []" :key="row.type" class="catalog-type">
-          <strong>{{ row.type || '未知类型' }}</strong><span>{{ row.count }}</span>
-        </div>
-      </div>
-      <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
-      <details><summary>Dataset 研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(structure) }}</pre></details>
-      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="Boolean(cognitionTarget)||structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
-    </template>
-    <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
   </StatePanel>
 </template>

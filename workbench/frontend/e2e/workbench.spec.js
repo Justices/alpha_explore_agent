@@ -140,11 +140,14 @@ test('all migrated routes render without issuing platform writes',async({page})=
   await expect(page.getByRole('link',{name:/旧版完整工作台/})).toHaveCount(0)
   await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
   const routes=[
-    ['研究任务','研究任务'],
+    ['研究任务创建','创建 Alpha 研究'],
+    ['任务监督器','任务运行与恢复'],
+    ['模型与凭证','系统配置与状态'],
+    ['数据画像与图谱','数据认知与分类图谱'],
     ['候选看板','Agent Candidate 与手工 Alpha'],
     ['指标对比','指标对比'],
     ['手工记录','项目研究记录'],
-    ['数据目录','数据目录与画像'],
+    ['数据目录','平台数据目录'],
     ['研究认知','经济假设与知识资产'],
     ['反馈待办','研究反馈人工复核'],
     ['字段预研','明确 Field ID 的受管预研'],
@@ -411,7 +414,7 @@ test('research cognition requires explicit model-call consent and sends the sele
 
 test('task supervisor stop requires confirmation and uses the original task id',async({page})=>{
   const writes=await mockWorkbenchApi(page,{taskStopEnabled:true})
-  await page.goto('/#/research')
+  await page.goto('/#/tasks')
   const supervisor=page.locator('.panel').filter({has:page.getByRole('heading',{name:'任务监督器 / 公共槽位'})})
   await expect(supervisor.getByText('regular / task-stop-1')).toBeVisible()
   page.once('dialog',dialog=>dialog.dismiss())

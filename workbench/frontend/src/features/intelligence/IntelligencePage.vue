@@ -98,7 +98,7 @@ onUnmounted(()=>{settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbor
 <template>
   <StatePanel title="研究认知 · 范围与已发布资产" :error="''" :empty="false">
     <p class="notice">此页只读取已发布的研究方向、研究方法与信号模式。它们是有来源的研究知识，并非已通过 Simulation 的 Alpha，更不代表已获得 Candidate/Preferred 资格。</p>
-    <p v-if="!store.credentials?.configured" class="notice warn-text">需要本地 BRAIN 凭证和当前账号的有效目录证据；请先在“研究任务”中配置。</p>
+    <p v-if="!store.credentials?.configured" class="notice warn-text">需要本地 BRAIN 凭证和当前账号的有效目录证据；请先在“系统管理”中配置。</p>
     <p v-if="settingsError" class="notice error">{{ settingsError }}</p>
     <p v-if="readingSettings" class="notice">正在读取有效平台范围…</p>
     <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="!store.credentials?.configured || readingSettings" />

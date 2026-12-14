@@ -177,7 +177,7 @@ onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;se
     <div class="prestudy-actions">
       <button class="primary" type="button" :disabled="busy || blocked || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</button>
       <button v-if="blocked" type="button" :disabled="store.loading" @click="inspectBeforeRetry">回读任务并人工核对</button>
-      <RouterLink to="/research">查看任务监督器与 Simulation 回执</RouterLink>
+      <RouterLink to="/tasks">查看任务监督器与 Simulation 回执</RouterLink>
     </div>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <details v-if="lastReceipt"><summary>已有服务端受理回执</summary><pre class="detail">{{ JSON.stringify(lastReceipt,null,2) }}</pre></details>

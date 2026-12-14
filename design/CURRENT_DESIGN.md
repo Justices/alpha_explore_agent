@@ -1674,3 +1674,8 @@ B-01 已施工；B-02 保留已具备的角色/路由语义并补 role namespace
 ### §14.6 研究漏斗与阶段观测（C/F 增量）
 
 Regular v3 从现有已验证的结构计划、字段生成计划、组计划与回执结果投影 `research_funnel`，不增加状态所有者或改变模型请求、指纹、冻结反馈、执行准入。分别计数选择 anchor、构造失败、静态拒绝、经济审核拒绝、已接纳家族/表达式、发布及资格组。历史自由文本只用于保守分类，未选字段没有逐字段理由时仅显示未选与原始全局 unresolved，不猜测经济原因。部分游标不得当作真正无信号；技术失败、门禁失败不是经济证伪。progress 增加家族及 anchor 指标，保留旧字段；真实质量/性能仍 PENDING_LIVE。现有机制记忆、独立审核及修复契约不变。
+
+
+### §14.7 Workbench 信息架构首批迁移（D）
+
+导航配置由 `app/navigation.js` 单一拥有，八个业务域、现有能力路由映射：overview→研究总览；catalog→平台数据；data-intelligence/prestudy→数据认知；intelligence→研究认知；research→Alpha 创建；tasks→运行中心（原 research 内的启动历史、Campaign/adopt、任务操作、回执、领域记录）；candidates/audit/compare/records/feedback→研究成果；system→系统管理（原研究表单的本机凭证设置与只读注册中心）。保留旧路由，不新增后端服务；原 research 链接指向创建，运行操作跳转 tasks。Catalog 共用范围校验与只读 API，按 route area 分离平台字段与语义画像，Dataset 下钻只传 scope/ID 并重新核验完整目录。修正原 cognition/graph 面板嵌在 fields 条件内的可见性问题。未迁移完的数据量大列表、细粒度上下文恢复及全量页面验收属于 D/E 待办，不宣称完整产品验收。
