@@ -114,7 +114,7 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
   await page.getByRole('button',{name:'对比所选（4/4）'}).click()
   await expect(page.locator('main h1')).toHaveText('指标对比')
   await expect(page.getByText('已选择 4/4')).toBeVisible()
-  for(let i=1;i<=4;i++)await expect(page.getByText('AGENT-'+i,{exact:true})).toBeVisible()
+  for(let i=1;i<=4;i++)await expect(page.getByRole('columnheader',{name:'AGENT-'+i,exact:true})).toBeVisible()
 })
 
 test('manual Case and Alpha creation use the latest ETag and preserve research fields',async({page})=>{
