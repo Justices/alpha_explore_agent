@@ -28,4 +28,5 @@ test('generic metric filter supports Coverage, Robustness and Transaction Costs 
   assert.deepEqual(filterCandidateRows(rows,{metric:'robustness',minMetric:'.85'}).map(x=>x.id),['A1'])
   assert.deepEqual(filterCandidateRows(rows,{metric:'costs',maxMetric:'.05'}).map(x=>x.id),['A1'])
   assert.deepEqual(filterCandidateRows(rows,{metric:'coverage',maxMetric:'.9'}).map(x=>x.id),['A1'])
+  assert.deepEqual(filterCandidateRows(rows,{metric:'coverage',minMetric:'not-a-number'}),[])
 })
