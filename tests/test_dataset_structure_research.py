@@ -407,6 +407,16 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
                 return response + [{"name": "if_else", "scope": ["REGULAR"], "definition": "if_else(condition, x, y)"},
                                    {"name": "is_nan", "scope": ["REGULAR"], "definition": "is_nan(x)"}]
             if command == "simulate_batch":
+                # Mirror the complete platform readback for the managed
+                # feedback fixture, retaining the original simulated metrics.
+                # Missing identity/settings must not become knowledge.
+                if params["label"] == "production":
+                    from alpha_research.simulation.matching import SETTING_KEYS
+                    for row in response["results"]:
+                        row["details"].update(
+                            type="REGULAR", regular={"code": row["expression"]},
+                            settings={SETTING_KEYS.get(key, key): value
+                                      for key, value in params["settings"].items()})
                 runner = response["runner"]
                 output = (source_owner.root / "state/platform/cases" / runner["case_key"]
                           / "sessions" / runner["run_id"] / "batches"

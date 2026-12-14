@@ -1244,3 +1244,13 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - 测试：新增 tests/test_m3_feedback_closure.py 五项离线契约测试，覆盖固定审核失败后重试、原生历史范围/账号/源 Alpha、固定目录缺失降级、字段投影约束、账本与消费证据篡改拒绝；本批完整 CI 和真实端到端证据未完成。旧版 Regular 非 V3、原生读回证据缺失、非隔离/迁移任务、Regular campaign 内嵌 Optimization 的接收暂不支持。没有真实 BRAIN、模型、Simulation 或 Alpha 提交，没有切分支或合并 main。
 
 后续只按现有工作包退出条件核对 M3：确认最终 CI，补齐三个生产端到接收复核再消费的离线集成及真实回执兼容性（实际平台验证另行授权）；原生归因/资格与必要的 data feedback、待办查询及 M5 工作台入口，仍须按已有职责边界建设。不以源码提交或基线 CI 通过替代本批 M3 退出验收。
+
+### 11.20 M3 反馈收口、复核生命周期与闭环验收（2026-12-14）
+
+状态：SOURCE_IMPLEMENTED / M3_EXIT_VALIDATION_PENDING。基线 6859eb8；本批 cbfaa44、cd0c638、46e90c0、6656ab9 与本次夹具修复。仍使用原任务运行、平台与知识基础设施。
+
+- 复核生命周期：显式拒绝 REJECTED（终态）、待补证据 NEEDS_EVIDENCE；不发布这两类决定。待补证据可经新的显式决定继续，旧决定按内容摘要归档，不覆盖已接受/拒绝的决定；接受、发布重试仍冻结原证据和审核意见。POST /api/intelligence/feedback 增加 action=disposition，参数 sha256/decision/review_note 与原任务、批次身份；inbox 支持跨任务有界分页（cursor/limit），返回待复核、待证据、待发布、失败重试及冲突；仅返回已验证账号拥有的来源，读取失败不输出该来源内容。待办为现有任务文件的 live_scan，非冻结快照、不另建索引；可视化管理归 M5。
+- Super/Optimization：原生资格完成后另行生成 qualified 提议，核验原 Intent/readback、Candidate/Preferred 身份与证据及政策摘要，保留当时的状态、失败/待处理原因、RA 和资格来源。不改原始 readback 提议，也不提升资格。qualified 有独立重试回执；重新审核导致引用记录改变时，旧快照保守停止消费，不自动追认历史版本。原生反馈仍不推断字段因果关系。
+- 消费：NativeFeedbackHints 为共享 scope 历史投影；独立研究认知的新冻结任务可消费同账号、同 Region/Delay/Universe 的原生反馈，明确标记 scope_only 与 dataset_evidence=false。Regular 无可用知识时不向模型增加空提示。读取缺失、陈旧、损坏的反馈仍按原降级契约处理。
+- 验收：6859eb8 的 Ubuntu 全量 1831 项出现两项旧离线 Gateway 未识别 get_pinned_field_evidence 的失败；cbfaa44 为无固定归档的替身实现 NOT_FOUND，保留生产校验。46e90c0 Ubuntu 全量及 AGY SDK Job 成功，其余 Job 被后续提交取消。6656ab9 Ubuntu 全量 1836 项运行结果为 2 failures / 1 skipped；新增 Super/Optimization 真实 runner + 隔离合成平台账本 + 接收复核 + 发布 + 消费集成测试通过，Regular 两项新增闭环断言因脚本回执缺少完整 details.regular/settings 未生成提议。本次仅补齐隔离测试回执的精确表达式与 settings，保留原模拟指标及生产证据匹配条件。最终 HEAD 的完整 CI 尚未确认，不关闭 M3。
+- 未完成：Regular Campaign 内嵌 Optimization 的归属核验与集成，原生数据反馈必须有明确字段依据，原生经济归因及后续证据的有效性仍需深化；不得将资格失败代码当作经济因果归因。M5 工作台待办交互仍待建设。真实 BRAIN/模型/Simulation/Alpha 提交均未执行。
