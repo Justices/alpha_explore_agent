@@ -57,3 +57,57 @@ export async function retryFeedbackPublication({source,phase}) {
     action:'retry',task_id:source.task_id,batch_ref:source.batch_ref,phase
   })).body
 }
+
+
+export function buildCognitionRequest({
+  scope,target,workflow,maximum,lead,executor,allowModelCall,
+  operationId,expected=null,includeFieldSemantics=false,includeSignalPatterns=false
+}) {
+  const delay=Number(scope?.delay)
+  if(!scope?.region||!['0','1'].includes(String(scope.delay))||!scope?.universe)
+    throw new Error('认知任务必须选择完整有效的平台范围')
+  if(!['data_cognition','research_cognition'].includes(workflow))
+    throw new Error('认知任务类型无效')
+  if(!Number.isSafeInteger(maximum)||maximum<1||maximum>100)
+    throw new Error('语义样本上限必须为 1–100')
+  if(typeof lead!=='string'||!lead.trim()||typeof executor!=='string'||!executor.trim())
+    throw new Error('必须明确选择 Lead 和 Executor 模型')
+  if(allowModelCall!==true)throw new Error('必须明确授权本次模型调用')
+  if(typeof operationId!=='string'||!/^[0-9a-f]{32}$/.test(operationId))
+    throw new Error('认知任务操作标识无效')
+  const targetKeys=Object.keys(target||{}).filter(key=>target[key]!==undefined&&target[key]!==null&&target[key]!=='')
+  if(targetKeys.length!==1||!['dataset_id','category_id'].includes(targetKeys[0]))
+    throw new Error('认知任务必须指定唯一 Dataset 或 Category')
+  const targetKey=targetKeys[0],targetId=target[targetKey]
+  if(typeof targetId!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(targetId))
+    throw new Error('认知任务目标标识无效')
+  if(workflow==='research_cognition'&&targetKey!=='dataset_id')
+    throw new Error('研究认知必须以 Dataset 为目标')
+  if(typeof includeFieldSemantics!=='boolean'||(includeFieldSemantics&&(workflow!=='data_cognition'||targetKey!=='dataset_id')))
+    throw new Error('逐字段语义仅适用于 Dataset 数据认知')
+  if(typeof includeSignalPatterns!=='boolean'||(includeSignalPatterns&&workflow!=='research_cognition'))
+    throw new Error('信号模式建议仅适用于研究认知')
+  if(expected!==null&&(typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)))
+    throw new Error('知识版本摘要无效')
+  const request={workflow,region:scope.region,delay,universe:scope.universe,
+    [targetKey]:targetId,maximum,lead:lead.trim(),executor:executor.trim(),
+    allow_model_call:true,operation_id:operationId}
+  if(expected)request.expected=expected
+  if(includeFieldSemantics)request.include_field_semantics=true
+  if(includeSignalPatterns)request.include_signal_patterns=true
+  return request
+}
+
+export async function startCognitionTask(request) {
+  const {body}=await postJson('/api/intelligence/tasks',request)
+  if(!body||typeof body.task_id!=='string'||!body.task_id)
+    throw new Error('认知任务响应缺少 task_id；请先核对任务列表')
+  return body
+}
+
+export async function cognitionModels({signal}={}) {
+  const {body}=await getJson('/api/models',{signal})
+  if(!Array.isArray(body?.entries)||body.entries.some(row=>!row||typeof row.id!=='string'))
+    throw new Error('模型注册中心格式无效')
+  return body.entries
+}
