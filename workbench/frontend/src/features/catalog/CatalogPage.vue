@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { catalogSettings, catalogDatasets, catalogFields, categoryStructure, datasetStructure } from '../../shared/api/catalog.js'
+import { catalogSettings, catalogDatasets, catalogFields, categoryStructure, datasetStructure, prepareFieldCatalog } from '../../shared/api/catalog.js'
 import { classificationGraph, refreshTaxonomy } from '../../shared/api/data-intelligence.js'
 import CognitionLaunchPanel from '../cognition/CognitionLaunchPanel.vue'
 import { exactScope } from '../../shared/catalog/scope.js'
@@ -20,6 +20,7 @@ const settingsLoading=ref(false),catalogLoading=ref(false),contentLoading=ref(fa
 const cursors=ref([null]),fieldPage=ref(0)
 const graph=ref(null),graphTarget=ref(null),graphError=ref(''),graphLoading=ref(false),graphPages=ref([0]),graphPage=ref(0),graphVersion=ref(null),graphAxis=ref(''),graphEdgeFilter=ref('all'),graphAxisOptions=ref([])
 const cognitionTarget=ref(null),cognitionExpected=ref(null),cognitionNotice=ref(''),taxonomyNotice=ref(''),taxonomyBusy=ref(false)
+const preparingDataset=ref(''),prepareNotice=ref(''),prepareError=ref('')
 const graphAxes=computed(()=>graphAxisOptions.value)
 const graphNodeLabels=computed(()=>Object.fromEntries((graph.value?.nodes||[]).map(node=>[node.id,node.label])))
 const visibleGraphEdges=computed(()=>{
@@ -90,7 +91,17 @@ watch(()=>store.credentials?.configured, enabled=>{
   if(enabled)loadSettings()
   else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null}
 })
-function switchScope(value){scope.value=value;category.value='';dataset.value=''}
+function switchScope(value){scope.value=value;category.value='';dataset.value='';prepareNotice.value='';prepareError.value=''}
+async function prepareDatasetFields(datasetId){
+  if(!ready.value||!datasetId||preparingDataset.value)return
+  if(!window.confirm('为 '+datasetId+' 准备当前 Region / Delay / Universe 的字段目录？只读取元数据，不调用模型、不发起 Simulation。'))return
+  preparingDataset.value=datasetId;prepareNotice.value='';prepareError.value=''
+  try{
+    const result=await prepareFieldCatalog(scopeParams.value,datasetId)
+    prepareNotice.value='字段目录准备请求已受理：'+(result.status||'已返回')+'。请重新读取字段分区以查看结果。'
+  }catch(e){prepareError.value=e.message}
+  finally{preparingDataset.value=''}
+}
 async function loadContent({ refresh = false, cursor = null, page = 0 } = {}){
   if(!ready.value || !store.credentials?.configured) return
   if(catalogError.value || catalog.value?.complete!==true) {
@@ -251,12 +262,14 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     <p class="notice">{{ sourceNote }}</p>
     <p v-if="cognitionNotice" class="notice" role="status">{{ cognitionNotice }}</p>
     <p v-if="taxonomyNotice" class="notice" role="status">{{ taxonomyNotice }}</p>
+    <p v-if="prepareNotice" class="notice" role="status">{{ prepareNotice }}</p>
+    <p v-if="prepareError" class="notice error" role="alert">{{ prepareError }}</p>
     <div v-if="catalog?.complete && datasets.length" class="scroll">
       <table><thead><tr><th>Dataset</th><th>类别</th><th>所属 Universe</th><th>字段数（平台报告）</th><th>操作</th></tr></thead>
         <tbody><tr v-for="row in datasets" :key="row.id">
           <td class="mono">{{ row.id }} · {{ row.name || '未知' }}</td><td>{{ row.categories?.join('、') || '未知' }}</td>
           <td>{{ row.universes?.join('、') || '未知' }}</td><td>{{ row.field_count ?? '未报告' }}</td>
-          <td><button type="button" @click="chooseDataset(row.id)">查看画像</button></td>
+          <td><div class="actions"><button type="button" @click="chooseDataset(row.id)">查看画像</button><button type="button" :disabled="preparingDataset!==''" @click="prepareDatasetFields(row.id)">{{ preparingDataset===row.id?'准备中…':'准备字段目录' }}</button></div></td>
         </tr></tbody></table>
     </div>
     <p v-else-if="catalog?.complete" class="notice">平台返回了完整但无匹配的数据集目录。</p>

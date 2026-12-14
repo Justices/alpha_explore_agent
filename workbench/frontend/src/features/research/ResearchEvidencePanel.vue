@@ -2,13 +2,29 @@
 import { computed } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import { issueResearchAction } from '../../shared/api/research.js'
+import { ref } from 'vue'
 import { researchEvidenceRows } from './research-evidence.js'
 import './research-evidence.css'
 const store=useWorkbenchStore()
 const rows=computed(()=>researchEvidenceRows(store.agent))
+const busy=ref(false),actionError=ref(''),actionMessage=ref('')
 function detail(row){return JSON.stringify({details:row.details,references:row.refs},null,2)}
+async function recover(row){
+  if(busy.value||!row.recoverable)return
+  if(!window.confirm('按原任务和冻结的 Simulation Intent 核对平台回执；不会重新发起 Simulation。确认继续？'))return
+  busy.value=true;actionError.value='';actionMessage.value=''
+  try{
+    const result=await issueResearchAction({action:'recover',id:row.simulationIntentRef,workflow:row.workflow,task_id:row.taskId})
+    actionMessage.value='回执核对请求已受理：'+(result.status||'状态待核实')
+    await store.refresh()
+  }catch(e){actionError.value=e.message+'。请先回读任务与原回执，不要直接重发。'}
+  finally{busy.value=false}
+}
 </script>
 <template>
+  <p v-if="actionMessage" class="notice" role="status">{{ actionMessage }}</p>
+  <p v-if="actionError" class="notice error" role="alert">{{ actionError }}</p>
   <StatePanel title="Super / Optimization 执行证据 · 只读" :error="store.errors.agent||''" :loading="store.loading&&!store.agent" :empty="!rows.length">
     <p class="notice">此处展示 Agent 已保存的运行、来源快照和候选分支证据。指标变化不代表审核通过；Simulation 与 Alpha 提交标记按原记录显示，未知保持未记录。</p>
     <p v-if="!rows.length" class="notice">当前 Agent 状态没有可读取的 Super / Optimization 执行证据。</p>
@@ -26,7 +42,7 @@ function detail(row){return JSON.stringify({details:row.details,references:row.r
             <td>{{ row.simulationInvoked }}</td><td>{{ row.submissionInvoked }}</td>
             <td>{{ row.sourceUnchanged }}</td><td>{{ row.sharpe }}</td><td>{{ row.fitness }}</td>
             <td>{{ row.turnover }}</td><td>{{ row.returns }}</td><td>{{ row.drawdown }}</td>
-            <td>{{ row.margin }}</td><td>{{ row.weight }}</td><td>{{ row.recoveryStatus }}</td>
+            <td>{{ row.margin }}</td><td>{{ row.weight }}</td><td>{{ row.recoveryStatus }} <button v-if="row.recoverable" type="button" :disabled="busy" @click="recover(row)">核对回执</button></td>
           </tr>
           <tr><td colspan="21"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr>
         </template>

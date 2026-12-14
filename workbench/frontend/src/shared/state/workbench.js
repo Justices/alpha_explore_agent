@@ -1,13 +1,13 @@
 import { defineStore } from 'pinia'
-import { readAgentStatus, readRecords, readLaunches, readCredentialStatus } from '../api/workbench.js'
+import { readAgentStatus, readRecords, readLaunches, readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
 import { readTasks } from '../api/research.js'
 const readers = {
   agent: readAgentStatus, recordsResult: readRecords, launches: readLaunches,
-  credentials: readCredentialStatus, tasks: readTasks
+  launchStatus: readLaunchStatus, credentials: readCredentialStatus, tasks: readTasks
 }
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
-    agent: null, recordsResult: null, launches: null, credentials: null, tasks: null,
+    agent: null, recordsResult: null, launches: null, launchStatus: null, credentials: null, tasks: null,
     errors: {}, loading: false, refreshedAt: null, requestSequence: 0
   }),
   getters: { records: s => s.recordsResult?.records ?? null },

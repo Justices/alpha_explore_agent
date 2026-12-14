@@ -21,6 +21,14 @@ export async function readRecords(options) {
   return { records: body, etag }
 }
 
+export async function readLaunchStatus(options) {
+  const { body } = await getJson('/api/launch', options)
+  if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.status !== 'string') {
+    throw new Error('当前启动状态返回格式无效')
+  }
+  return body
+}
+
 export async function readLaunches(options) {
   const { body } = await getJson('/api/launches', options)
   if (!Array.isArray(body?.items)) throw new Error('任务启动历史返回格式无效')

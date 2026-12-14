@@ -5,6 +5,8 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import ResearchLaunchPanel from './ResearchLaunchPanel.vue'
 import ResearchTasksPanel from './ResearchTasksPanel.vue'
 import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
+import CampaignsPanel from './CampaignsPanel.vue'
+import LaunchMonitorPanel from './LaunchMonitorPanel.vue'
 import { taskGroups } from './research.js'
 import './research.css'
 
@@ -13,6 +15,8 @@ const groups = computed(() => taskGroups(store.agent))
 </script>
 <template>
   <ResearchLaunchPanel />
+  <LaunchMonitorPanel />
+  <CampaignsPanel />
   <ResearchTasksPanel />
   <ResearchEvidencePanel />
   <StatePanel title="Agent 领域研究记录" :error="store.errors.agent" :loading="store.loading && !store.agent" :empty="!store.agent">

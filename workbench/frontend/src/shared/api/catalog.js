@@ -1,4 +1,4 @@
-import { getJson } from './http.js'
+import { getJson, postJson } from './http.js'
 
 // The Workbench backend remains the only catalog/cache/platform reader.
 function scopeParams({ region, delay, universe }) {
@@ -61,4 +61,14 @@ export async function datasetStructure(scope, { datasetId, refresh = false, sign
   const {body} = await getJson('/api/data-profiles/structure?' + p, {signal})
   if (!body?.dataset || !Array.isArray(body?.storage_type_groups)) throw new Error('Dataset 画像响应格式无效')
   return body
+}
+
+export async function prepareFieldCatalog(scope, datasetId) {
+  if (typeof datasetId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(datasetId)) {
+    throw new Error('必须选择有效 Dataset 才能准备字段目录')
+  }
+  const body = {kind:'fields',region:scope.region,delay:Number(scope.delay),universe:scope.universe,dataset_ids:[datasetId]}
+  const result = (await postJson('/api/catalog/pull',body)).body
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('字段目录准备响应格式无效')
+  return result
 }

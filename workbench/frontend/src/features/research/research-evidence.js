@@ -42,6 +42,9 @@ export function researchEvidenceRows(status){
     return {
       key:kind+':'+String(row.run_id||row.branch_id||row.id||index),
       kind,workflow,id:row.run_id||row.branch_id||row.id||'—',
+      taskId:row.task_id||'',simulationIntentRef:row.simulation_intent_ref||'',
+      recoverable:row.contract_compatible!==false&&row.recovery_status==='RECOVERABLE'&&
+        typeof row.task_id==='string'&&!!row.task_id&&typeof row.simulation_intent_ref==='string'&&!!row.simulation_intent_ref,
       sourceAlphaId:row.source_alpha_id||'—',status:row.status||'—',
       candidateStatus:row.candidate_status||'—',preferredStatus:row.preferred_status||'—',
       policyStatus:policyState(row.policy_current),candidateAlphaId:row.candidate_alpha_id||'—',
