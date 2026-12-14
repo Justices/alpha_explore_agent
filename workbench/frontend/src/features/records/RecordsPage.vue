@@ -78,7 +78,7 @@ async function importRecords(event){
   <StatePanel title="手工研究记录 · 项目状态存储" :error="''" :loading="false" :empty="false">
     <p v-if="store.errors.recordsResult" class="notice error">{{ store.errors.recordsResult }}</p>
     <p v-if="store.loading && !store.recordsResult" class="notice">正在读取项目记录…</p>
-    <p class="notice">手工记录不是 Agent 的实测审核证据。此处只管理 v1 JSON 与新建记录；现有 Alpha 的表达式/指标/审计修改仍在旧版，防止绕开证据失效链。</p>
+    <p class="notice">手工记录不是 Agent 的实测审核证据。此处管理 v1 JSON、新建记录及手工 Alpha 编辑。修改表达式、设置、指标和上游审核证据时，复用原有依赖链失效规则；后端仍负责最终 schema 校验与 ETag 冲突控制。</p>
     <div class="actions records-actions">
       <button type="button" :disabled="!ready || busy" @click="mode=mode==='case'?'':'case'">新建手工任务</button>
       <button type="button" :disabled="!ready || busy || !cases.length" @click="mode=mode==='alpha'?'':'alpha'">新建手工 Alpha</button>

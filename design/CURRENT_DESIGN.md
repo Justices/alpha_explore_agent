@@ -1350,3 +1350,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - **安全与保守语义**：研究启动、字段预研及反馈写操作必须由用户在页面显式授权；未知 POST 回执以固定 operation_id、刷新任务及人工核对处理，不以用户端重试覆盖服务端非幂等规则。Field Prestudy 使用实际 `FieldPrestudyGroup` 现有契约（1–16 Dataset、≤100 Field、≤1200 诊断表达式、D1、完整定义 SHA pin），不绕过 account-slot/预算/读回门禁。目录 D0 的只读发现不等于 Regular D0 准入。审计结论不由前端推算。
 - **源码检查**：读取了当前功能分支 33 个前端 JS/Vue 源文件，进行 V8 语法解析及 70 条相对 import 路径存在性核对，均通过。单文件组件检查范围仅限 `script setup` 和模板边界存在，不包括 Vue 模板编译。新增 `node:test` 纯函数用例，但**未实际运行**；没有 `npm run build`、真实浏览器验收或服务端 HTTP 集成证据，不能声明功能验收通过。
 - **剩余不等价点**：大文件 `AlphaResearchWorkbench.html` 并未删除或切换；已有手工 Alpha 复杂编辑/证据失效联动、分类知识发布及图谱下钻、独立认知任务创建、全部旧版表单/错误态兼容和跨平台 UI 行为尚未完工。正式入口切换与旧版下线前必须补齐这些契约和离线/交互验证，不能用静态源码检查替代 §12.5/M6 的退出标准。
+
+
+### 12.7 手工 Alpha 编辑与审核证据失效链迁移（2026-12-14）
+
+- 将旧单文件 alphaForm / invalidateAlphaEvidence 的手工 Alpha 编辑职责迁入 features/records/RecordAlphaEditor.vue 与纯函数 features/records/records.js；记录页通过现有 /api/workbench-records 保存，不新增后端 API、缓存或另一份记录状态。
+- 迁移原有上游依赖次序：定义/设置/字段/算子/Dataset 变化清除所有性能、RA、相关性、Candidate 和 Preferred 证据；性能指标/回执/Alpha ID 变化保留 RA 但清除相关性及后续审计；RA 变化清除相关性及下游；本地预检变化清除平台相关性及下游；平台相关性变化清除 pairwise 和审计；pairwise 变化清除 Candidate/Preferred；Candidate 审计变化清除 Preferred。只做证据失效，不在 UI 重新计算或授予资格。
+- 当前策略阈值与策略 SHA 在编辑器只读；保存仍经既有 ETag/If-Match CAS。版本冲突或保存结果未知时清空当前 ETag 并要求重新读取，不自动重试或覆盖。
+- 新增六组 Node 契约用例覆盖定义、性能、RA、本地预检、平台相关性、Candidate→Preferred 的失效边界；用例已编写但本轮未运行。Vue SFC 模板编译、npm 构建、浏览器交互仍为 PENDING。
+- 剩余差异：手工 Case 编辑、旧版 case 历史/约束表单完整兼容、分类知识发布与图谱下钻、独立认知任务创建和全量旧 UI 错误态仍未迁移；旧 / 保留。不得提前切换主入口。

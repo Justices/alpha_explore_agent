@@ -671,3 +671,11 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 离线源级检查：分 4 批从最新功能分支读取 33 个前端 JS/Vue 脚本；33/33 V8 语法解析通过，相对 import 路径 70/70 存在。曾因仅对 JS/Vue 建索引而把三个 CSS 引入标成缺失，改为全 Git tree 建索引后重查通过；不是实际模块构建。已针对纯函数做少量内存断言，添加 Node `node:test` 用例但**未运行 node 测试命令**。
 - 六原则静态复核：SRP 以 API、状态、纯请求转换、展示按领域分离；OCP 新增路由与独立 feature；LSP 后端原合同与旧入口均不替换；DIP/ISP 页面使用窄 API 客户端而非后端内部对象；LoD 页面不能访问 Python、运行状态文件或 BRAIN。以上为源码层观察，不构成所有运行场景的充分证明。
 - **待验证（PENDING）**：npm lockfile 与依赖安装、Vue SFC 编译、`npm run build`、`npm run test:contracts`、Python HTTP/认证/Origin/ETag/恢复与完整 UI 回归、浏览器交互和跨平台表现。自动 GitHub CI 运行状态需要按最终 SHA 单独核验；未据此声明测试通过。真实平台/BRAIN、模型、回测和 Alpha 提交在本批均未执行。
+
+
+## 2026-12-14 · Vue 手工 Alpha 编辑增量
+
+- 已从旧 HTML 迁移 invalidateAlphaEvidence 原审核证据依赖链至 features/records/records.js，新增 RecordAlphaEditor.vue 并接入 RecordsPage。修改定义、性能或上游门禁后，按原规则清除受影响的下游指标/证据；阈值与策略 SHA 只读；保存仍走 ETag/If-Match CAS。
+- 新增六组 Node node:test 纯函数用例，覆盖定义、性能、RA、本地相关性预检、平台相关性、Candidate→Preferred 失效；仅已编写，未运行。未运行 npm install、Vue SFC 编译、npm build、node test、Python HTTP 集成或浏览器验收。
+- 另外修复研究表单启用条件：模型注册表有条目不再等同于 Lead/Executor 已选择；计划/研究按钮均先由纯请求转换器验证该流程必填字段，避免点击后才报缺字段。增加五条请求 readiness 用例，未执行。
+- 未迁移手工 Case 编辑、未切换 /、未触发真实模型/BRAIN/Simulation/Alpha 提交。以上均保持 PENDING。
