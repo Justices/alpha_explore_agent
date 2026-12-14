@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from alpha_research.application.queries.research.service import build_status_report
+from alpha_research.application.queries.research.service import build_status_report, policy_projection
+from alpha_research.application.queries.runtime_history import runtime_history
+from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
-from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries
+from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries, workspace_pool
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
 from alpha_research.application.queries.research.progress import ResearchProgressQuery
 from alpha_research.state.capacity import effective_capacity
@@ -244,6 +246,36 @@ class QueryService:
 
     def evaluation_history(self, **params):
         return evaluation_history(self.root, self.tasks, **params)
+
+    def runtime_history(self, **params):
+        return runtime_history(self.root, self.tasks, **params)
+
+    def workspace_view(self, view, config=None):
+        if view == "full":
+            return self.workspace_report(config=config)
+        if view == "policy":
+            return {"qualification_policy": policy_projection(policy_hash(DEFAULT_CONFIG))}
+        if view != "overview":
+            raise ValueError("Agent 状态视图无效")
+        pool = workspace_pool(self.root, self.tasks)
+        # Overview is a bounded preview, not a full research history.
+        def preview(rows, keys):
+            return [{key: row.get(key) for key in keys} for row in rows]
+        campaigns = self.campaign_history(page_size=20)
+        native = self.runtime_history(page_size=20)
+        audits = self.evaluation_history(kind="candidate", page_size=20)
+        result = {
+            "global_alpha_pool": {key: pool.get(key) if pool["status"] == "available" or key == "status" else None
+                                  for key in ("status", "alpha_count", "candidate_count", "preferred_count")},
+            "campaigns": preview(campaigns["items"], ("campaign_id", "status")),
+            "candidate_evaluations": preview(audits["rows"], ("alpha_id", "status", "candidate_status")),
+            "super_runs": [], "candidate_branches": [], "optimization_sources": [], "optimization_runs": [],
+            "preview": {"campaigns_total": campaigns["total"], "runtime_total": native["total"],
+                        "audits_total": audits["total"], "limit_per_section": 20},
+        }
+        for item in native["items"]:
+            result[item["kind"]].extend(preview([item["record"]], ("id", "run_id", "branch_id", "status", "candidate_status")))
+        return result
 
     def workspace_report(self, config=None):
         report = self.research(config=config)

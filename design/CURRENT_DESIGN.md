@@ -1720,3 +1720,8 @@ Dataset 浏览入口支持服务端页码、搜索、ID 排序；使用原账号
 ### 14.14 E 手工记录分页与编辑事务分离
 
 /api/record-page 从同一已验证 v1 envelope 生成轻量 Case/Alpha 列表、关联计数和原始全文件 revision，先全范围搜索/排序后分页。编辑、创建、导入、导出才请求完整 /api/workbench-records；编辑现存行必须与列表 revision 一致，保存使用该编辑会话固定快照及 ETag，Header 刷新列表不能替换编辑版本。冲突/不确定保存关闭旧编辑会话，禁止用新 ETag 覆盖旧草稿；继续复用原证据失效链和全文 CAS，不新增分页写入入口。候选查询切换时立即取消失效响应。
+
+
+### 14.15 E/F 按业务视图拆分状态读取
+
+新增共享 workspace_records 读取投影，审核和执行证据复用 shared/isolated 归属规则；执行记录歧义禁止恢复。/api/runtime-history 从完整 Super/Optimization run/source/branch 记录分页，不再受每根 200 条截断；既有状态与资格不重算。/api/status?view=policy 仅返回当前策略（不读工作区历史）；view=overview 调用有界 Campaign/runtime/evaluation 查询及原池计数，输出每节最多 20 条轻量预览与总数，不传完整证据。无参数 full 保留 CLI/旧调用兼容；服务器仍需扫描原文件以核验完整性，未引入新索引。Vue 接线待本批后续。

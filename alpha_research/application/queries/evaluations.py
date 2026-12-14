@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import math
 
-from alpha_research.application.queries.research.records import record_summaries
+from alpha_research.application.queries.workspace_records import workspace_records
 from alpha_research.application.queries.pagination import page_rows, validate_page
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.pool import policy_hash
@@ -50,22 +50,7 @@ def evaluation_rows(root, tasks, kind):
     """Unbounded evidence input, not an HTTP response; shared roots counted once."""
     if kind not in SORT_FIELDS:
         raise ValueError("审核列表类型无效")
-    current_policy = policy_hash(DEFAULT_CONFIG)
-    rows = record_summaries(root, current_policy, f"{kind}_evaluations", limit=None)
-    bindings = [tasks.binding(task["task_id"]) for task in tasks.list()] if tasks is not None else []
-    shared = [binding for binding in bindings if binding.layout == "shared"]
-    for row in rows:
-        owners = [binding.task_id for binding in shared if binding.includes_record(row)]
-        if len(owners) == 1:
-            row["task_id"] = owners[0]
-    for binding in bindings:
-        if binding.layout == "shared":
-            continue
-        rows.extend(
-            {**row, "task_id": binding.task_id}
-            for row in record_summaries(binding.root, current_policy, f"{kind}_evaluations", limit=None)
-        )
-    return rows
+    return workspace_records(root, tasks, policy_hash(DEFAULT_CONFIG), f"{kind}_evaluations")
 
 
 def evaluation_history(root, tasks, *, kind, page=1, page_size=20,

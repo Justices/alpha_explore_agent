@@ -8,6 +8,16 @@ from alpha_research.application.queries.research.progress import ResearchProgres
 from alpha_research.application.queries.research.records import record_summaries
 
 
+def policy_projection(current_policy):
+    return {
+        "status": "available",
+        "version": "preferred-v1",
+        "candidate": DEFAULT_CONFIG["gate"],
+        "preferred": DEFAULT_CONFIG["preferred"],
+        "policy_sha256": current_policy,
+    }
+
+
 def build_status_report(
     args,
     root,
@@ -32,13 +42,7 @@ def build_status_report(
         config_status = "missing"
     except (OSError, ValueError, TypeError):
         config_status = "unreadable"
-    qualification_policy = {
-        "status": "available",
-        "version": "preferred-v1",
-        "candidate": DEFAULT_CONFIG["gate"],
-        "preferred": DEFAULT_CONFIG["preferred"],
-        "policy_sha256": current_policy,
-    }
+    qualification_policy = policy_projection(current_policy)
     unfinished, cases, campaigns = ResearchProgressQuery(
         root, campaign_can_resume_fn
     ).collect()

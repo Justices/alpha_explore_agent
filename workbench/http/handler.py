@@ -18,7 +18,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -557,10 +557,11 @@ def handler_for(
                         503, {"error": "BRAIN 平台目录或槽位状态暂不可读取，请重试"}
                     )
                 return
-            if url.path in {"/api/tasks", "/api/campaigns"} and (url.query or url.path == "/api/campaigns"):
+            if url.path in {"/api/tasks", "/api/campaigns", "/api/runtime-history"} and (url.query or url.path != "/api/tasks"):
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    if set(query) - {"page", "page_size", "q", "direction"} or any(len(v) != 1 for v in query.values()):
+                    allowed = {"page", "page_size", "q", "direction"} | ({"kind"} if url.path == "/api/runtime-history" else set())
+                    if set(query) - allowed or any(len(v) != 1 for v in query.values()):
                         raise ValueError("任务列表查询参数无效")
                     params = {k: v[0] for k, v in query.items()}
                     for key in ("page", "page_size"):
@@ -571,7 +572,8 @@ def handler_for(
                         report = workspace.snapshot(**params)
                     else:
                         with workspace.read_queries() as queries:
-                            report = queries.campaign_history(**params)
+                            report = (queries.runtime_history(**params) if url.path == "/api/runtime-history"
+                                      else queries.campaign_history(**params))
                 except ValueError:
                     self.respond_json(400, {"error": "任务列表查询参数无效"})
                 except (OSError, KeyError, TypeError, RuntimeError) as exc:
@@ -703,14 +705,22 @@ def handler_for(
                 else:
                     self.respond_json(200, report)
                 return
-            if self.path != "/api/status":
+            if url.path != "/api/status":
                 self.send_error(404)
                 return
             try:
+                query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                if set(query) - {"view"} or any(len(v) != 1 for v in query.values()):
+                    raise ValueError("状态视图参数无效")
+                view = query.get("view", ["full"])[0]
+                if view not in {"full", "policy", "overview"}:
+                    raise ValueError("状态视图无效")
+            except ValueError:
+                self.respond_json(400, {"error": "状态视图参数无效"})
+                return
+            try:
                 with workspace.read_queries() as queries:
-                    report = queries.workspace_report(
-                        config=research_config_path(agent_args, root)
-                    )
+                    report = queries.workspace_view(view, config=research_config_path(agent_args, root))
                 payload = json.dumps(report, ensure_ascii=False).encode("utf-8")
             except (
                 OSError,
