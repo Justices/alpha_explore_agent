@@ -55,7 +55,7 @@ function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',st
       <label>Alpha / Candidate ID<input v-model="filters.query" type="search" placeholder="搜索标识" /></label>
       <label>Region<select v-model="filters.region"><option value="">全部 Region</option><option v-for="value in options.regions" :key="value" :value="value">{{ value }}</option></select></label>
       <label>Workflow<select v-model="filters.workflow"><option value="">全部 Workflow</option><option v-for="value in options.workflows" :key="value" :value="value">{{ value }}</option></select></label>
-      <label>Candidate 状态<select v-model="filters.status"><option value="">全部状态</option><option v-for="value in options.statuses" :key="value" :value="value">{{ value }}</option></select></label>
+      <label>Agent Candidate / 手工记录状态<select v-model="filters.status"><option value="">全部状态</option><option v-for="value in options.statuses" :key="value" :value="value">{{ value }}</option></select></label>
       <label>Sharpe ≥<input v-model="filters.minSharpe" type="number" step="any" /></label>
       <label>Fitness ≥<input v-model="filters.minFitness" type="number" step="any" /></label>
       <label>Turnover ≤<input v-model="filters.maxTurnover" type="number" step="any" /></label>
@@ -88,7 +88,7 @@ function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',st
     <p v-if="!store.records" class="notice">手工项目记录不可读取。</p>
     <p v-else-if="!visibleManual.length" class="notice">当前筛选没有匹配的手工 Alpha。</p>
     <div v-if="store.records && visibleManual.length" class="scroll"><table>
-      <thead><tr><th>名称 / Alpha ID</th><th>Workflow / Region</th><th>记录状态</th><th>Sharpe / Fitness</th><th>Turnover / Drawdown</th><th>证据</th><th>对比</th></tr></thead>
+      <thead><tr><th>名称 / Alpha ID</th><th>Workflow / Region</th><th>手工记录中的审核字段</th><th>Sharpe / Fitness</th><th>Turnover / Drawdown</th><th>证据</th><th>对比</th></tr></thead>
       <tbody><tr v-for="row in visibleManual" :key="row.key">
         <td>{{ row.name }}<div class="mono muted">{{ row.alphaId || '未绑定' }}</div></td><td>{{ row.workflow || '—' }} / {{ row.region || '—' }}</td>
         <td>{{ row.status }} / {{ row.preferred || '—' }}</td>
