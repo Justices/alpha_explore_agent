@@ -619,3 +619,26 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 新增 test_section10_semantic_recovery 使用实际 Reasoner、KnowledgePackRepository、ModelInvocationService、journal 和本地原子写入；在初始、Dataset、冻结 plan、首/末模型包及命中缓存前缀六类检查点写入前/后注入异常，共12个子场景。两项测试方法在七套完整回归全部通过；验证 Provider 调用计数、已存在模型记录字节、冻结 plan、完整画像、缓存删除及完成后零额外调用。不是12个独立 unittest 方法，也不是每个 OS 持久化系统调用的进程硬退出穷举。原有 model transaction、budget、group、simulation unknown POST、pairwise 与容量恢复用例继续覆盖各自契约。原 §10.7 验收矩阵结合前述已执行测试与基准收口，不将代表用例称为所有可能故障穷举。
 
 最终状态：§10 M1–M6 CLOSED_OFFLINE，已知离线成本和残余风险留档。实际物理槽位全程积分、真实 HTTP 与模型 Token/KV、真实信号质量、人工浏览器交互及超出夹具的故障穷举尚未验证；真实运行须单独授权，既有 unknown POST 不因验收而清除或重投。未执行真实模型、Simulation、Alpha 提交或平台写操作，不合并 main，不对 §11 新架构作验收结论。
+
+## 2026-12-14 — §11 M3 知识反馈闭环离线验收
+
+结论：**M3 CLOSED_OFFLINE**，对应 CURRENT_DESIGN.md §11.22；不代表 §11 其他工作包或真实平台验证完成。固定验收源码 `6afdbfb634aace17073957e000931680303239e8`，分支 refactor/configurable-codex-agy-runtime。验收记录提交仅修改文档，不以文档提交的 CI 代替固定源码证据。
+
+此前 `22545de` 的 Ubuntu 两套完整回归各 1839 项 / 1 error / 1 skip，错误均为 test_historical_field_feedback_reads_only_original_archive 调用 Workbench PlatformCatalog 缺少 historical_field_partition。修复 `6afdbfb` 通过公开方法显式委托共享平台目录，不修改生产核验或测试断言。
+
+| 固定源码 CI Job | GitHub 日志 | 全量运行数 | 跳过 | failures/errors | 结果 |
+| --- | --- | ---: | ---: | --- | --- |
+| Ubuntu offline | [151357881269](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881269) | 1839 | 1 | 0/0 | success (68.067s) |
+| macOS 3.11 prepared | [151357881074](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881074) | 1839 | 1 | 0/0 | success (110.922s) |
+| macOS 3.13 prepared | [151357881260](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881260) | 1839 | 1 | 0/0 | success (109.101s) |
+| Windows offline | [151357881212](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881212) | 1839 | 3 | 0/0 | success (614.323s) |
+| Ubuntu Authority 3.11 | [151357879280](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875/job/151357879280) | 1839 | 1 | 0/0 | success (117.100s) |
+| macOS Authority 3.13 | [151357879627](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875/job/151357879627) | 1839 | 1 | 0/0 | success (117.852s) |
+| Windows Authority 3.11 | [151357879618](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875/job/151357879618) | 1839 | 3 | 0/0 | success (578.282s) |
+| AGY SDK contract | [151357881240](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881240) | — | — | — | success |
+
+两套流水线 8/8 Job success。全量命令为 python -m unittest discover -s tests -v；各 Job 另有自身准入、准备或 SDK 契约检查。Linux/macOS 跳过 Windows extended-length paths；Windows 跳过 POSIX 文件所有权/权限及两项描述符路径安全测试。不是 1839 个不同测试乘以平台数的新覆盖。
+
+核对专项日志：test_historical_field_feedback_reads_only_original_archive、test_embedded_optimization_inbox_dispatches_native_review、test_native_workflows_produce_review_publish_and_consume 在七套完整回归均通过；Ubuntu 还明确核对发布重试、拒绝与补证归档、账号/scope/source 隔离、资格版本不匹配、证据篡改拒绝、可选知识降级及独立认知消费。闭环依据当前受管隔离工作区的原始证据及合成平台回执，而非真实平台效果。六大设计原则的本次适配变更审查见 CURRENT_DESIGN.md §11.22；全仓库架构与跨模块验收仍归 M6。
+
+未执行真实 BRAIN/模型/Simulation/Alpha 提交，未合并 main；真实经济归因与平台兼容验证仍需单独授权。后续 M4/M5/M6 按既定 §11.10 继续，不以此结论扩大或重新开启 M3。
