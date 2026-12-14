@@ -10,6 +10,7 @@ from alpha_research.state.task_workspace import task_identity
 from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.store import file_sha256, read_json
+from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import write_sealed_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.knowledge.research_feedback import FeedbackProposalStore
@@ -63,6 +64,8 @@ def native_feedback_proposal(runs, intent_path, *, expected_account=None):
         raise ValueError("native aggregate differs from original receipt")
     prereg = runs.read_evidence(execution.prereg_ref)
     proposal = prereg["proposal"]
+    if fingerprint_json(proposal) != aggregate.proposal_sha256:
+        raise ValueError("native preregistration proposal changed")
     request, settings = intent["request"], intent["settings"]
     native = "selection" in request
     if workflow == "super" and not native:

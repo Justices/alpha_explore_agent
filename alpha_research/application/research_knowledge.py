@@ -14,9 +14,9 @@ class PinnedPartitionReader(Protocol):
 
 
 class ResearchKnowledge:
-    def __init__(self, knowledge, gateway: PinnedPartitionReader):
+    def __init__(self, knowledge, gateway: PinnedPartitionReader, *, verify=None):
         self.hints = CognitionHints(knowledge, knowledge)
-        self.feedback = FeedbackHints(knowledge)
+        self.feedback = FeedbackHints(knowledge, verify=verify)
         self.gateway = gateway
 
     def capture(self, *, scope, dataset_id, binding, fields):

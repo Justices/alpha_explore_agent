@@ -35,13 +35,14 @@ class ValidatedSuperProposal:
 
 
 class SuperProposalService:
-    def __init__(self, *, gateway, config, history, knowledge, packs, recorder):
+    def __init__(self, *, gateway, config, history, knowledge, packs, recorder, native_knowledge=None):
         self.gateway = gateway
         self.config = deepcopy(config)
         self.history = history
         self.knowledge = knowledge
         self.packs = packs
         self.recorder = recorder
+        self.native_knowledge = native_knowledge
 
     def construct(
         self,
@@ -81,6 +82,13 @@ class SuperProposalService:
                 and any(scope in row["scope"] for scope in ("SELECTION", "COMBO"))
             ],
         }
+        if (self.native_knowledge is not None and not preparation_only
+                and not (execution_context and execution_context.controlled)):
+            hint = self.native_knowledge.capture(scope={"region": region, "delay": delay,
+                "universe": (config.get("scope") or {}).get("universe")}, family="super")
+            if hint["items"]:
+                context["optional_cognition"] = hint
+                context["optional_cognition_instruction"] = "Historical advisory observations only; do not infer qualification or override current platform constraints."
         rule_pack = knowledge.build_pack("construct_super", context)
         identity = DecisionIdentity.for_research(research_id)
         pack_path = Path(self.packs.retain(rule_pack, identity=identity)["source_ref"])

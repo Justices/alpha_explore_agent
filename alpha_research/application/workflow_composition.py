@@ -14,6 +14,7 @@ from pathlib import Path
 
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.application.knowledge_composition import KnowledgeComposition
+from alpha_research.application.research_knowledge_composition import compose_research_knowledge
 from alpha_research.application.qualification_composition import build_qualification
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.runs import RunRepository
@@ -49,7 +50,9 @@ def build_super_run_runner(
     records = ResearchRecordStore(root)
     runs = RunRepository(records)
     knowledge_graph = KnowledgeComposition(root / "state", root / "runs", config)
+    _, native_knowledge = compose_research_knowledge(root, gateway)
     proposals = SuperProposalService(
+        native_knowledge=native_knowledge,
         gateway=gateway,
         config=config,
         history=ResearchHistoryReader(records, diagnostics=ResearchDiagnostics()),
@@ -93,7 +96,9 @@ def build_optimization_run_runner(
     runs = RunRepository(records)
     knowledge_graph = KnowledgeComposition(root / "state", root / "runs", config)
     diagnostics = ResearchDiagnostics()
+    research_knowledge, native_knowledge = compose_research_knowledge(root, gateway)
     planner = OptimizationPlanner(
+        research_knowledge=research_knowledge, native_knowledge=native_knowledge,
         runs=runs,
         diagnostics=diagnostics, distiller=ResearchLogDistiller(diagnostics),
         robustness_planner=WindowPerturbationPlanner(max_additional_simulations=2),

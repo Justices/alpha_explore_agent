@@ -9,18 +9,23 @@ class FeedbackReader(Protocol):
 
 
 class FeedbackHints:
-    def __init__(self, reader: FeedbackReader):
+    def __init__(self, reader: FeedbackReader, *, verify=None):
         self.reader = reader
+        self.verify = verify
 
     def read(self, partition, kind, *, field_ids=None):
         try:
             result = self.reader.feedback(partition, kind, limit=8)
             items = []
+            rejected = False
             for row in result["items"]:
                 if row["status"] != "AVAILABLE":
                     continue
                 body = row["body"]
                 if body["review"]["decision"] != "ACCEPT_AS_ADVISORY" or body["qualification_authority"] is not False:
+                    continue
+                if self.verify is not None and not self.verify(body):
+                    rejected = True
                     continue
                 value = body["feedback"]
                 ids = value["field_ids"]
@@ -38,7 +43,7 @@ class FeedbackHints:
                                 metrics=observation["metrics"], qualification=observation["qualification"],
                                 limitations=["Historical expression-level result; no causal or qualification authority."])
                 items.append(item)
-            partial = bool(result["next_cursor"] or result["unavailable_records"]
+            partial = bool(rejected or result["next_cursor"] or result["unavailable_records"]
                            or any(row["status"] != "AVAILABLE" for row in result["items"]))
             output = {"status": "PARTIAL" if partial else "AVAILABLE" if items else "NOT_FOUND", "items": items}
             if len(canonical_json_bytes(output)) > 12000:

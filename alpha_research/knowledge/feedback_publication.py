@@ -30,7 +30,12 @@ class FeedbackPublication:
                     or body["review"]["proposal_sha256"] != digest):
                 raise ValueError("feedback review already bound to different evidence or decision")
             key = KnowledgeKey(**record["key"])
-            verify(key, record)
+            try:
+                verify(key, record)
+            except (OSError, RuntimeError) as exc:
+                result = {"status": "RETRY_REQUIRED", "reason": type(exc).__name__}
+                store.save_review(digest, {**state, **result})
+                return result
             try:
                 receipt = self.publisher.publish(key, record, expected=None)
             except Exception as exc:

@@ -35,7 +35,7 @@ class ValidatedOptimizationProposal:
 
 class OptimizationPlanner:
     def __init__(self, *, state_root, runs, history, knowledge, packs, recorder,
-                 diagnostics, distiller, robustness_planner):
+                 diagnostics, distiller, robustness_planner, research_knowledge=None, native_knowledge=None):
         self.state_root = Path(state_root).resolve()
         self.runs = runs
         self.history = history
@@ -45,6 +45,8 @@ class OptimizationPlanner:
         self.diagnostics = diagnostics
         self.distiller = distiller
         self.robustness_planner = robustness_planner
+        self.research_knowledge = research_knowledge
+        self.native_knowledge = native_knowledge
 
     def construct(
         self,
@@ -119,6 +121,22 @@ class OptimizationPlanner:
         if ppa_profile:
             context["ppa_expression_limits"] = {"operators": 8, "fields": 3}
         pack = knowledge.build_pack("optimize_alpha", context)
+        if not preparation_only and not (execution_context and execution_context.controlled):
+            hints = {}
+            if self.research_knowledge is not None and family == "regular" and dataset_id:
+                from alpha_research.simulation.ports import CaseBinding
+                hints["dataset"] = self.research_knowledge.capture(
+                    scope=settings, dataset_id=dataset_id, binding=CaseBinding(run_id, run_id),
+                    fields=[row for row in fields if row["id"] in source_fields])
+            if self.native_knowledge is not None:
+                hints["historical"] = self.native_knowledge.capture(
+                    scope=settings, family=family, source_alpha_id=source_info.get("alpha_id"))
+            hints = {key: value for key, value in hints.items() if value["items"]}
+            if hints:
+                enriched = {**context, "optional_cognition": hints,
+                            "optional_cognition_instruction": "Advisory only; preserve source identity and platform constraints."}
+                if len(json.dumps({**enriched, "knowledge_pack": pack}, ensure_ascii=False).encode("utf-8")) < 110000:
+                    context = enriched
         identity = DecisionIdentity.for_research(research_id)
         pack_path = Path(self.packs.retain(pack, identity=identity)["source_ref"])
         emit_execution_event(
