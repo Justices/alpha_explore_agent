@@ -1,22 +1,12 @@
 import { getJson, postJson } from './http.js'
+import { catalogSettings, catalogDatasets } from './catalog.js'
 export async function listModels() {
   const { body } = await getJson('/api/models')
   if (!Array.isArray(body?.entries)) throw new Error('模型注册中心格式无效')
   return body.entries
 }
-export async function platformSettings(refresh = false) {
-  const { body } = await getJson('/api/catalog/settings' + (refresh ? '?refresh=1' : ''))
-  if (!Array.isArray(body?.scopes)) throw new Error('平台范围格式无效')
-  return body
-}
-export async function platformDatasets({ region, universe, category, signal }) {
-  const query = new URLSearchParams({ region, delay: '1' })
-  if (universe) query.set('universe', universe)
-  if (category) query.set('category', category)
-  const { body } = await getJson('/api/catalog/datasets?' + query, { signal })
-  if (!Array.isArray(body?.datasets) || !Array.isArray(body?.categories)) throw new Error('Dataset 目录格式无效')
-  return body
-}
+export const platformSettings = (refresh = false) => catalogSettings({refresh})
+export const platformDatasets = (args) => catalogDatasets(args, {category:args.category || '',signal:args.signal})
 export async function readSlots() { return (await getJson('/api/slots')).body }
 export async function readTasks() {
   const { body } = await getJson('/api/tasks')
