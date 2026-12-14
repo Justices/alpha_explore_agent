@@ -1334,9 +1334,9 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 
 ### 12.3 兼容共存、资源服务与安全
 
-1. **试行版本不替换旧入口**：`/` 保留旧完整工作台；新应用以 `/vue/`（仅本地构建产物存在时）运行，两边共用现有 `/api/*` 和后端状态根。新页面可回到旧版完成尚未迁移的操作。
-2. 开发时在 `workbench/frontend` 中启动 Vite，仅监听 `127.0.0.1`；`/api` 代理到本地 Python 服务并将代理请求的 `Host/Origin` 严格设置为当前后端地址，不能放宽 Python 端源校验。生产静态资源路由仅允许 `/vue/` 及 `/vue/assets/`，禁止目录穿越、隐藏文件及任意磁盘访问；构建产物 `dist/` 不入 Git。
-3. Vue Router 使用 Hash History，以适配现有本地 HTTP 服务并避免改写应用 API；Vite base=`/vue/`。缺失构建产物返回明确错误而不是空白/假成功；`/vue/` 不得意外重定向到遗留工作台。
+1. **单一正式入口**：`/` 直接提供 Vue 构建产物；`/assets/*` 只服务指纹化静态资源。旧试行地址 `/vue/` 仅作兼容别名并以 HTTP 308 重定向到 `/`，不再存在第二套页面或旧版 HTML 回退。所有页面继续共用现有 `/api/*` 和后端状态根。
+2. 开发时在 `workbench/frontend` 中启动 Vite，仅监听 `127.0.0.1`；`/api` 代理到本地 Python 服务并将代理请求的 `Host/Origin` 严格设置为当前后端地址，不能放宽 Python 端源校验。生产静态资源路由仅允许根入口 `/` 及 `/assets/*` 指纹化资源，禁止目录穿越、隐藏文件、符号链接及任意磁盘访问；构建产物 `dist/` 不入 Git。
+3. Vue Router 使用根路径 Hash History，以适配现有本地 HTTP 服务并避免改写应用 API；Vite base=`/`。缺失构建产物时根路径返回明确 HTTP 503，而不是空白/假成功或回退到旧页面。
 4. 页面所有显示值来自成功的服务端只读响应；未授权、未配置凭证、网络失败、无记录、证据缺失、待定门禁使用不同状态。不可把未知等同于零或通过。
 5. 不触发 BRAIN/模型/Simulation/Alpha 提交，不改变 Agent 正式运行、提交或恢复语义；开发与只读试行不应自动调用具有写副作用的接口。
 
@@ -1345,12 +1345,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - **Step A：技术方案先行。** 保留本文件作为唯一权威实施设计，明确资源路径、模块职责、风险与验收。
 - **Step B：独立 Vue 试行。** 建立 Vue 3 + Vite + Vue Router，抽取统一 HTTP 客户端及页面级按需加载；先实现「研究总览」「研究任务」「审核与优选」的**只读**服务端投影。保留 `/` 的全部交互；`/vue/` 明确提示试运行且不支持编辑、启停、提交。
 - **Step C：分业务域迁移。** 依次迁移研究表单及模型选择、任务生命周期、对比与审核、目录画像/认知/反馈，再迁移记录写入和 JSON 导入导出。每块从旧版移除前补齐 API 契约、异常、版本冲突和用户交互回归，不采用“大爆炸”重写。
-- **Step D：切换主入口。** 只有在功能矩阵与本地浏览器验收通过、数据迁移一致、错误处理/安全/恢复兼容时，才把 `/` 切到 Vue，原 HTML 保留至少一个可回滚发布周期；本次不得切换。
+- **Step D：切换主入口并清理旧版。** 功能矩阵、浏览器交互、数据一致性、错误处理、安全与恢复兼容均通过后，将 `/` 切到 Vue；`/vue/` 只保留 308 兼容重定向。完成入口回归后删除旧单文件及其专属测试，不长期维护双前端。
 
 ### 12.5 本次验收口径、残余风险
 
 - 静态检查：新文件经由模块 import 与 Vue SFC 构建检查；Vite 构建能产出 `dist/index.html` 与独立 asset；Python 路由安全路径与内容类型的单元用例。
-- 离线 HTTP：旧 `/` 仍可用；未构建时 `/vue/` 失败可解释；构建后 `/vue/` 及 CSS/JS 可以读取，`/api/status` 等仍以旧契约服务；`/vue/../` 无法读任意文件。交互：刷新、错误/空态、导航、历史状态只读展示，不把未知/非终态误判为合格。
+- 离线 HTTP：构建后 `/` 提供 Vue index、`/assets/*` 提供允许的指纹资源；未构建时 `/` 明确返回 HTTP 503；旧 `/vue/` 返回 308 到根入口；`/api/status` 等保持既有契约；目录穿越、隐藏文件、符号链接和任意磁盘路径均被拒绝。交互：刷新、错误/空态、导航、历史状态只读展示，不把未知/非终态误判为合格。
 - 全量自动化、真实浏览器交互、BRAIN 平台/模型真实性与非幂等动作**不是本次试行通过的推论**，未执行的检查必须保留 PENDING。前端编译依赖 Node 与 npm 安装，本环境无法下载依赖时只报告代码级验证，不声称已构建。
 - 验证证据仍记录在既有 `design/OFFLINE_VALIDATION.md`；不新增 P/M 阶段，不改变现行 M4/M5/M6 验收门槛。
 
@@ -1555,3 +1555,13 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - Mock 服务回读 `stop_requested=true` 后，页面显示停止请求已受理并禁用重复停止按钮；测试不把停止请求受理等同任务已终止。
 - GitHub Actions `Workbench frontend offline verification` Run `49246239344` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、11/11 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48、build、11/11；macOS 同样全部通过。
 - 只验证受控 UI 请求与后端状态投影；没有连接真实任务监督器、停止实际 Agent、取消平台 Simulation 或执行真实 BRAIN/模型操作。
+
+
+### 12.22 Vue 正式入口切换与旧版淘汰（2026-12-14）
+
+- 正式服务入口已切换为 Vue 3：`workbench/http/handler.py` 的 `/` 从 `workbench/frontend/dist/index.html` 提供页面，`/assets/*` 通过严格资源解析器服务；未构建时返回明确 HTTP 503。
+- `workbench/frontend/vite.config.js` 的 base 与 Vue Router Hash History 均固定为根路径。新版外壳不再提供返回旧版的导航；原 `/vue/` 仅保留 308 兼容重定向，不再是独立部署入口。
+- 旧版页面职责映射：`board` → Overview/Candidates；`cases` → Research/Records/ResearchTasks；`compare` → Candidates/Compare；`audit` → Audit/EvaluationList；字段/类别/数据集/范围画像 → Catalog；字段预研 → FieldPrestudy；研究方向/版本/冲突 → Intelligence；反馈待办 → Feedback；凭证/研究启动 → ResearchLaunchPanel。原 Python API、状态根、凭证、任务监督、恢复、非幂等 operation_id 与 ETag/CAS 契约不变。
+- 旧单文件 `workbench/AlphaResearchWorkbench.html` 已从仓库删除；服务端无 HTML 回退路径，Python 测试也已移除对旧内联脚本的依赖，并增加断言防止该文件重新引入。
+- 自动化验收结果：WorkBench Frontend CI 的 Node 契约测试、Chromium Mock 浏览器测试、真实 Python HTTP/ETag CAS 浏览器测试，以及 Python 全量离线测试结果将在最终 SHA 固定后回填。
+- 本次改造不调用真实模型、BRAIN、Simulation 或 Alpha 提交；真实平台验证仍需单独授权。

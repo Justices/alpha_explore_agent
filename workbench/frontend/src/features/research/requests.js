@@ -54,3 +54,13 @@ export function isResearchRequestReady(form, datasets = [], kind = 'plan') {
   try { makeResearchRequest(form, datasets, kind); return true }
   catch { return false }
 }
+
+export function makeDeleteResearchAction(row) {
+  const id = row?.outcome?.campaign_id || row?.campaign_id
+  const taskId = row?.task_id
+  if (typeof id !== 'string' || !id.trim() ||
+      typeof taskId !== 'string' || !taskId.trim()) {
+    throw new Error('删除研究记录必须同时绑定 Campaign ID 和 Task ID')
+  }
+  return { action: 'delete', id: id.trim(), task_id: taskId.trim() }
+}

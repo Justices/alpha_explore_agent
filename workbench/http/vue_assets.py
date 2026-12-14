@@ -1,6 +1,6 @@
-"""Strict static file resolver for the optional, built Vue Workbench preview.
+"""Strict static file resolver for the production Vue Workbench.
 
-Only the Vite index and fingerprinted asset basename paths can be served.
+Only the root Vite index and fingerprinted asset basenames can be served.
 This module has no access to Agent state, credentials, or HTTP request bodies.
 """
 from pathlib import Path
@@ -15,14 +15,14 @@ def resolve_vue_asset(url, *, dist_root=None):
     """Return (verified file, content type); raise ValueError or FileNotFoundError."""
     root = DIST_ROOT if dist_root is None else Path(dist_root)
     pathname = urlsplit(url).path
-    if pathname in ("/vue", "/vue/"):
+    if pathname == "/":
         relative = "index.html"
-    elif pathname.startswith("/vue/assets/"):
-        relative = unquote(pathname[len("/vue/"):])
+    elif pathname.startswith("/assets/"):
+        relative = unquote(pathname[1:])
         if not _ASSET_PATTERN.fullmatch(relative) or "/." in relative:
             raise ValueError("invalid Vue asset path")
     else:
-        raise ValueError("not a Vue resource")
+        raise ValueError("not a Workbench resource")
 
     # Reject symlinked output roots and files, including intermediate directories.
     if root.is_symlink() or (root / "assets").is_symlink():

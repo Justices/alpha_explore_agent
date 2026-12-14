@@ -39,4 +39,4 @@ python -m alpha_research --state-root .alpha-runtime prestudy-fields --region US
 
 ## 本地工作台与运行日志
 
-从 checkout 根目录执行 `python -m workbench.serve --port 8765 --state-root .alpha-runtime --credentials-from-config`，访问 `http://127.0.0.1:8765/`。配置凭证模式仍须预设 `BRAIN_CREDENTIALS_FILE`。默认 INFO 日志实时输出至启动控制台（stderr）和 `.alpha-runtime/state/logs/runtime/workbench.log`，包括受管研究子进程。Windows CMD 可先执行 `set ALPHA_LOG_LEVEL=DEBUG`，macOS/Linux 可先执行 `export ALPHA_LOG_LEVEL=DEBUG`，查看轮询和容量等待。业务进度 JSONL 和封存退出回执保持原契约；原始未结构化子进程诊断不输出敏感文本，CLI stdout 仍为机器可读结果。日志配置、轮转与安全边界详见[系统设计](design/CURRENT_DESIGN.md)。
+先在仓库根目录构建唯一的 Vue 工作台前端：`cd workbench/frontend && npm ci && npm run build`，再回到仓库根目录执行 `python -m workbench.serve --port 8765 --state-root .alpha-runtime --credentials-from-config`，访问 `http://127.0.0.1:8765/`。配置凭证模式仍须预设 `BRAIN_CREDENTIALS_FILE`；未构建前端时根路径会明确返回 HTTP 503。默认 INFO 日志实时输出至启动控制台（stderr）和 `.alpha-runtime/state/logs/runtime/workbench.log`，包括受管研究子进程。Windows CMD 可先执行 `set ALPHA_LOG_LEVEL=DEBUG`，macOS/Linux 可先执行 `export ALPHA_LOG_LEVEL=DEBUG`，查看轮询和容量等待。业务进度 JSONL 和封存退出回执保持原契约；原始未结构化子进程诊断不输出敏感文本，CLI stdout 仍为机器可读结果。日志配置、轮转与安全边界详见[系统设计](design/CURRENT_DESIGN.md)。

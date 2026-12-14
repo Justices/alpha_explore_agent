@@ -4,7 +4,7 @@ import vue from '@vitejs/plugin-vue'
 const backend = 'http://127.0.0.1:8765'
 
 export default defineConfig({
-  base: '/vue/',
+  base: '/',
   plugins: [vue()],
   server: {
     host: '127.0.0.1',
