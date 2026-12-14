@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import ResearchFunnelPanel from './ResearchFunnelPanel.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
@@ -112,6 +113,7 @@ async function loadSummary(row) {
     <PaginationControls :result="taskPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ResearchFunnelPanel :summary="summary" />
     <details v-if="summary" open><summary>研究复盘（服务端证据）</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>
   </StatePanel>
 </template>

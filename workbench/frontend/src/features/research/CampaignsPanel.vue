@@ -4,6 +4,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { issueResearchAction, readSummary, listModels, readCampaignPage } from '../../shared/api/research.js'
 import { makeAdoptResearchAction, makeDeleteResearchAction } from './requests.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import ResearchFunnelPanel from './ResearchFunnelPanel.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
@@ -18,7 +19,7 @@ function campaignId(row){return row.campaign_id||row.id||''}
 function modelSnapshot(row){return row.models||{}}
 function canResume(row){const m=modelSnapshot(row);return row.resumable===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
 function canContinue(row){const m=modelSnapshot(row);return row.can_enable_continuation===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
-function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&row.status!=='unreadable'}
+function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks:row.subtasks,unresolved:row.unresolved,unselected_dataset_ids:row.unselected_dataset_ids},null,2)}
 async function act(kind,row){
   if(busy.value||!row||!campaignId(row))return
@@ -27,7 +28,7 @@ async function act(kind,row){
   if(['resume','continue'].includes(kind)&&(!models.lead||!models.executor)){error.value='缺少原任务 Lead / Executor 模型快照，禁止猜测模型续跑';return}
   if(kind==='resume'&&!canResume(row))return
   if(kind==='continue'&&!canContinue(row))return
-  if(kind==='delete'&&active.has(row.status))return
+  if(kind==='delete'&&(active.has(row.status)||['unreadable','ownership_ambiguous'].includes(row.status)))return
   if(kind==='resume'&&!window.confirm('恢复原 Regular Campaign？沿用 Lead='+models.lead+'、Executor='+models.executor+'；未知 Simulation 不会自动重发。'))return
   if(kind==='continue'&&!window.confirm('在原 Regular Campaign 上启用持续研究？沿用原模型、范围和预算约束。'))return
   if(kind==='delete'&&window.prompt('永久删除该 Campaign 的本地日志、结果和恢复文件。输入完整 Campaign ID 确认：')!==campaignId(row))return
@@ -98,7 +99,7 @@ async function openSummary(row){
           <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
           <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
-          <button v-if="!active.has(row.status)&&row.status!=='unreadable'" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
+          <button v-if="!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></td>
       </tr><tr v-for="row in campaigns" :key="campaignId(row)+':detail'"><td colspan="6"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
     </table></div>
@@ -120,6 +121,7 @@ async function openSummary(row){
     </section>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ResearchFunnelPanel :summary="summary" />
     <details v-if="summary" open><summary>研究复盘 · {{ summaryId }}</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>
   </StatePanel>
 </template>

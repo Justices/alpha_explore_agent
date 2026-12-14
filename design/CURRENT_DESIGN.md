@@ -1697,3 +1697,8 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 
 
 任务/Campaign 两表已切换至 FilterBar、PaginationControls 和 usePagedQuery（请求取消、序列防乱序、错误重试、当前页轮询）；全局刷新移除全量 /api/tasks，任务运行页删除重复 Regular Campaign 领域列表。跨路由查询恢复、其他大列表、/api/status 的按视图裁剪仍为 E 待施工范围。写操作、任务 ID、原模型快照和授权不变。
+
+
+### 14.11 C 包 Campaign 逐次研究反馈
+
+旧 combinations 保留一组合一条的兼容语义，不用于累计重复轮次。新增 research_attempts 与 research_funnel_totals 从原 Campaign receipts/failures/pending/active 和已有 results.json 投影，严格核对 Dataset/Region/Delay/Universe、漏斗版本及计数一致性；缺失不补零，累计单位为各次观察而非唯一字段。新批次 current_campaign_findings 可读取同范围已保存的 GENERATION_REJECTED/no_signal_hypothesis 漏斗，明确 advisory_only、economic_effectiveness_proven=false；网络/预算错误不作为经济失败反馈。既有已冻结批次 resume 仍不重算 prior_research。历史 summary 仅在已有合法漏斗时携带有界计数，旧报告兼容。Workbench 复盘显示汇总与最近最多 20 次尝试，原完整 JSON 保留，未改变 qualification/intent/预算/知识发布。真实信号改进仍需后续实证。

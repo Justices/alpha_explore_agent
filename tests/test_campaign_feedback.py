@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alpha_research.workflows.regular.campaign_report import prior_campaign_findings
+from alpha_research.workflows.regular.campaign_report import prior_campaign_findings, current_campaign_findings, write_campaign_summary
+from alpha_research.workflows.regular.campaign.funnel_report import COUNTS, campaign_attempts
 
 
 class CampaignFeedbackTests(unittest.TestCase):
@@ -45,6 +46,43 @@ class CampaignFeedbackTests(unittest.TestCase):
             self.assertNotIn("expression", rows[0])
             self.assertNotIn("OUTSIDE", json.dumps(rows))
             self.assertEqual(rows[0]["common_failures"], {"LOW_SHARPE": 1})
+
+
+    def test_repeated_attempts_and_failed_generation_are_visible_without_causal_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            item = {"dataset_id": "analyst10", "region": "USA", "delay": 1, "universe": "TOP3000"}
+            funnel = {**{key: 0 for key in COUNTS}, "schema_version": 1,
+                      "advisory_only": True, "economic_effectiveness_proven": False,
+                      "generation_complete": True, "target_fields": 2,
+                      "selected_anchors": 1, "unselected_anchors": 1,
+                      "processed_unselected_fields": 1, "rejected_families": 1,
+                      "failure_counts": {"static_rejected": 1}}
+            for name in ("first", "second", "wrong_scope"):
+                batch = root / name
+                batch.mkdir()
+                result = {"dataset_id": item["dataset_id"], "scope": {**item},
+                          "research_funnel": funnel, "generation_failure_code": "GENERATION_REJECTED"}
+                if name == "wrong_scope":
+                    result["scope"]["universe"] = "TOP1000"
+                (batch / "results.json").write_text(json.dumps(result), encoding="utf-8")
+            state = {"campaign_id": "current", "request": {"objective": "research"}, "status": "unresolved",
+                     "updated_at": "2026-12-15", "items": [item], "completed": [],
+                     "failures": [{"item_index": 0, "attempt": n, "batch_ref": str(root / name),
+                                   "recorded_at": f"2026-12-15T00:00:0{n}", "reason": "failed"}
+                                  for n, name in enumerate(("first", "second", "wrong_scope"), 1)]}
+            attempts, totals = campaign_attempts(state)
+            self.assertEqual(len(attempts), 3)
+            self.assertEqual(totals["observed_attempt_count"], 2)
+            self.assertEqual(totals["counts"]["target_fields"], 4)
+            self.assertEqual(totals["failure_counts"], {"static_rejected": 2})
+            self.assertIsNone(attempts[-1]["research_funnel"])
+            feedback = current_campaign_findings(state, item)
+            self.assertEqual([row["status"] for row in feedback], ["generation_rejected"] * 2)
+            self.assertTrue(all(row["economic_effectiveness_proven"] is False for row in feedback))
+            report = write_campaign_summary(state, root / "current_summary.json")
+            self.assertEqual(len(report["research_attempts"]), 3)
+            self.assertEqual(report["research_funnel_totals"], totals)
 
 
 if __name__ == "__main__":
