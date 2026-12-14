@@ -93,6 +93,10 @@ class WorkbenchWorkspace:
                 return self.application.snapshot(**query)
             return self.queries().task_list(self.queue(), **query)
 
+    def slot_status(self):
+        with self.read_queries() as queries:
+            return queries.slot_status(self.queue())
+
     def queue(self):
         if self.application is not None:
             return self.application.supervisor.queue_snapshot()

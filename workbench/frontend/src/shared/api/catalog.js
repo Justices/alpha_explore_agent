@@ -1,4 +1,5 @@
 import { getJson, postJson } from './http.js'
+import { validatePage } from './pagination.js'
 
 // The Workbench backend remains the only catalog/cache/platform reader.
 function scopeParams({ region, delay, universe }) {
@@ -21,6 +22,18 @@ export async function catalogDatasets(scope, { category = '', refresh = false, s
       typeof body.complete !== 'boolean' || !Array.isArray(body.missing_universes)) {
     throw new Error('Dataset 目录响应格式不完整')
   }
+  return body
+}
+export async function catalogDatasetPage(scope,{category='',refresh=false,signal,page=1,pageSize=20,q='',direction='asc'}={}){
+  const p=scopeParams(scope)
+  if(category)p.set('category',category)
+  if(refresh)p.set('refresh','1')
+  p.set('page',String(page));p.set('page_size',String(pageSize));p.set('q',q);p.set('direction',direction)
+  const {body}=await getJson('/api/catalog/datasets?'+p,{signal})
+  validatePage(body,pageSize)
+  if(!Array.isArray(body.datasets)||!Array.isArray(body.categories)||typeof body.complete!=='boolean'||
+     body.count_is_partial!==!body.complete||!Array.isArray(body.missing_universes))
+    throw new Error('Dataset 分页目录响应格式不完整')
   return body
 }
 export async function catalogFields(scope, { category = '', datasetId = '', q = '',

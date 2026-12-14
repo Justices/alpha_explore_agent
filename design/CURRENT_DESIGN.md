@@ -1702,3 +1702,8 @@ Regular v3 从现有已验证的结构计划、字段生成计划、组计划与
 ### 14.11 C 包 Campaign 逐次研究反馈
 
 旧 combinations 保留一组合一条的兼容语义，不用于累计重复轮次。新增 research_attempts 与 research_funnel_totals 从原 Campaign receipts/failures/pending/active 和已有 results.json 投影，严格核对 Dataset/Region/Delay/Universe、漏斗版本及计数一致性；缺失不补零，累计单位为各次观察而非唯一字段。新批次 current_campaign_findings 可读取同范围已保存的 GENERATION_REJECTED/no_signal_hypothesis 漏斗，明确 advisory_only、economic_effectiveness_proven=false；网络/预算错误不作为经济失败反馈。既有已冻结批次 resume 仍不重算 prior_research。历史 summary 仅在已有合法漏斗时携带有界计数，旧报告兼容。Workbench 复盘显示汇总与最近最多 20 次尝试，原完整 JSON 保留，未改变 qualification/intent/预算/知识发布。真实信号改进仍需后续实证。
+
+
+### 14.12 E/F 目录分页与槽位只读查询
+
+Dataset 浏览入口支持服务端页码、搜索、ID 排序；使用原账号/范围/Category 快照，目录 complete 与页完整性分离，部分目录的计数明确 count_is_partial。保留无分页旧接口供工作流范围发现；新响应只附完整的轻量 ID/name 成员选项供选择器核验，详细行仅当前页。Vue 目录页使用共享筛选与分页控件，切换范围重置查询；字段目录仍用原分区游标。/api/slots 改走 QueryService.slot_status，只读原容量和 queued 任务数量，不生成全任务遥测，不更改调度/认证/预算。平台目录实际网络请求仍由共享缓存 owner 决定。

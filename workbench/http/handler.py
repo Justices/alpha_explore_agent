@@ -386,7 +386,7 @@ def handler_for(
                     allowed = (
                         {"refresh"}
                         if url.path == "/api/catalog/settings"
-                        else {"region", "delay", "universe", "category", "refresh"}
+                        else {"region", "delay", "universe", "category", "refresh", "page", "page_size", "q", "direction"}
                         if url.path == "/api/catalog/datasets"
                         else {"region", "delay", "universe", "category", "dataset_id",
                               "q", "field_type", "cursor", "page_size", "refresh"}
@@ -412,22 +412,7 @@ def handler_for(
                     if refresh not in {"0", "1"}:
                         raise ValueError("刷新参数无效")
                     if url.path == "/api/slots":
-                        snapshot = workspace.snapshot()
-                        allocation, platform = (
-                            snapshot["scheduler"],
-                            snapshot["platform"],
-                        )
-                        result = {
-                            "limit": allocation["limit"],
-                            "reserved": allocation["reserved"],
-                            "allocations": allocation["allocations"],
-                            "pending": platform["pending"],
-                            "available": allocation["effective_available"],
-                            "queue_paused": snapshot["queue_paused"],
-                            "waiting": sum(
-                                row["status"] == "queued" for row in snapshot["items"]
-                            ),
-                        }
+                        result = workspace.slot_status()
                     else:
                         credentials = (
                             None
@@ -522,13 +507,16 @@ def handler_for(
                                 view=params.get("view", "versions"),
                             )
                         else:
-                            result = catalog.datasets(
-                                params.get("region"),
-                                int(params.get("delay", "1")),
-                                params.get("universe") or None,
-                                params.get("category") or None,
-                                refresh=refresh == "1",
-                            )
+                            scope = dict(region=params.get("region"), delay=int(params.get("delay", "1")),
+                                         universe=params.get("universe") or None,
+                                         category=params.get("category") or None, refresh=refresh == "1")
+                            if set(params) & {"page", "page_size", "q", "direction"}:
+                                result = catalog.dataset_page(
+                                    **scope, page=int(params.get("page", "1")),
+                                    page_size=int(params.get("page_size", "20")),
+                                    q=params.get("q", ""), direction=params.get("direction", "asc"))
+                            else:
+                                result = catalog.datasets(**scope)
                     self.respond_json(200, result)
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})

@@ -2,12 +2,14 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { catalogSettings, catalogDatasets, catalogFields, categoryStructure, datasetStructure, prepareFieldCatalog } from '../../shared/api/catalog.js'
+import { catalogSettings, catalogDatasetPage, catalogFields, categoryStructure, datasetStructure, prepareFieldCatalog } from '../../shared/api/catalog.js'
 import { classificationGraph, refreshTaxonomy } from '../../shared/api/data-intelligence.js'
 import CognitionLaunchPanel from '../cognition/CognitionLaunchPanel.vue'
 import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import FilterBar from '../../shared/ui/FilterBar.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import './catalog.css'
 
 const props=defineProps({area:{type:String,default:'platform'}})
@@ -43,6 +45,12 @@ const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const rawCategories=computed(()=>catalog.value?.categories || [])
 const datasets=computed(()=>catalog.value?.datasets || [])
+const datasetRows=computed(()=>catalog.value?.items||[])
+const datasetQuery=ref(''),datasetFilter=ref(''),datasetSize=ref(20),datasetDirection=ref('asc'),datasetPage=ref(1)
+function goDatasetPage(page){return loadDatasets(false,page)}
+function searchDatasets(){datasetFilter.value=datasetQuery.value.trim();return goDatasetPage(1)}
+function resizeDatasets(size){datasetSize.value=size;return goDatasetPage(1)}
+function orderDatasets(direction){datasetDirection.value=direction;return goDatasetPage(1)}
 const sourceNote=computed(()=>catalog.value
   ? 'Dataset 目录来源 ' + (catalog.value.cache_status || '未知') + ' · 观测 ' + (catalog.value.observed_at || '未知') +
       (catalog.value.complete ? ' · 完整' : ' · 部分/缺失：' + (catalog.value.missing_universes || []).join('、'))
@@ -73,16 +81,17 @@ async function loadSettings(refresh=false){
     if(generation===settingsGen && e.name!=='AbortError'){settings.value=null;settingsError.value=e.message}
   } finally{if(generation===settingsGen)settingsLoading.value=false}
 }
-async function loadDatasets(refresh=false){
+async function loadDatasets(refresh=false,page=datasetPage.value){
+  datasetPage.value=page
   const generation=++catalogGen
   catalogController?.abort();catalogController=new AbortController()
   catalog.value=null;catalogError.value='';catalogLoading.value=false
   if(!ready.value) return
   catalogLoading.value=true
   try {
-    const data=await catalogDatasets(scopeParams.value,{category:category.value,refresh,signal:catalogController.signal})
+    const data=await catalogDatasetPage(scopeParams.value,{category:category.value,refresh,signal:catalogController.signal,page,pageSize:datasetSize.value,q:datasetFilter.value,direction:datasetDirection.value})
     if(generation===catalogGen) {
-      catalog.value=data
+      catalog.value=data;datasetPage.value=data.page
       if(dataset.value && !data.datasets.some(row=>row.id===dataset.value)) dataset.value=''
       if(initialDataset && data.complete===true){
         const target=initialDataset;initialDataset=''
@@ -100,7 +109,8 @@ watch([scope,category],()=>{
   else if(category.value && !rawCategories.value.some(x=>x.id===category.value)) {
     // Preserve a user-selected category across the independent dataset refresh.
   }
-  loadDatasets()
+  datasetQuery.value='';datasetFilter.value='';datasetPage.value=1
+  loadDatasets(false,1)
 })
 watch([dataset,q,fieldType,tab], clearContent)
 watch(()=>store.credentials?.configured, enabled=>{
@@ -285,15 +295,18 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
     <p v-if="taxonomyNotice" class="notice" role="status">{{ taxonomyNotice }}</p>
     <p v-if="prepareNotice" class="notice" role="status">{{ prepareNotice }}</p>
     <p v-if="prepareError" class="notice error" role="alert">{{ prepareError }}</p>
-    <div v-if="!isCognition && catalog?.complete && datasets.length" class="scroll">
+    <FilterBar v-if="!isCognition && ready" v-model:query="datasetQuery" :direction="datasetDirection" :busy="catalogLoading" placeholder="Dataset ID / 名称 / Category" sort-label="Dataset ID" @search="searchDatasets" @order="orderDatasets" @refresh="loadDatasets(false)" />
+    <div v-if="!isCognition && catalog?.complete && datasetRows.length" class="scroll">
       <table><thead><tr><th>Dataset</th><th>类别</th><th>所属 Universe</th><th>字段数（平台报告）</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="row in datasets" :key="row.id">
+        <tbody><tr v-for="row in datasetRows" :key="row.id">
           <td class="mono">{{ row.id }} · {{ row.name || '未知' }}</td><td>{{ row.categories?.join('、') || '未知' }}</td>
           <td>{{ row.universes?.join('、') || '未知' }}</td><td>{{ row.field_count ?? '未报告' }}</td>
           <td><div class="actions"><button type="button" @click="chooseDataset(row.id)">查看画像</button><button type="button" :disabled="preparingDataset!==''" @click="prepareDatasetFields(row.id)">{{ preparingDataset===row.id?'准备中…':'准备字段目录' }}</button></div></td>
         </tr></tbody></table>
     </div>
     <p v-else-if="catalog?.complete && !datasets.length" class="notice">平台返回了完整但无匹配的数据集目录。</p>
+    <p v-else-if="!isCognition && catalog?.complete && !datasetRows.length" class="notice">当前搜索无匹配 Dataset。</p>
+    <PaginationControls v-if="!isCognition && catalog?.complete" :result="catalog" :page-size="datasetSize" :busy="catalogLoading" @page="goDatasetPage" @size="resizeDatasets" />
   </StatePanel>
 
   <StatePanel :title="isCognition?'画像与分类查询':'平台字段浏览'" :error="''" :empty="false">

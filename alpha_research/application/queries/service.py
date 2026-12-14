@@ -346,6 +346,18 @@ class QueryService:
             "platform": platform,
         }
 
+    def slot_status(self, queue):
+        """Account capacity and queued task count, without per-task telemetry."""
+        capacity = self.capacity()
+        allocation, platform = capacity["scheduler"], capacity["platform"]
+        # Preserve the old /api/slots meaning even when the supervisor is paused
+        # or absent: count persisted/observed queued tasks, not only its queue.
+        waiting = sum(row.get("status") == "queued" for row in self.tasks.list())
+        return {"limit": allocation["limit"], "reserved": allocation["reserved"],
+                "allocations": allocation["allocations"], "pending": platform["pending"],
+                "available": allocation["effective_available"],
+                "queue_paused": queue["paused"], "waiting": waiting}
+
     def campaign_history(self, *, page=1, page_size=20, q="", direction="desc"):
         validate_page(page, page_size)
         needle = validate_search(q, direction)

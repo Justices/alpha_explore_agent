@@ -65,3 +65,32 @@ class LocalQueryPaginationTest(unittest.TestCase):
         self.assertEqual(page["total"], 21)
         self.assertEqual([row["task_id"] for row in page["items"]], ["task-041"])
         service.expression_queue.assert_called_once_with("task-041")
+
+
+    def test_slot_status_does_not_load_task_telemetry(self):
+        tasks = Mock()
+        tasks.list.return_value = [{"status": "queued"}, {"status": "exited"}]
+        service = QueryService(root=".", tasks=tasks)
+        service.expression_queue = Mock(side_effect=AssertionError("slot query read telemetry"))
+        service.native_simulations = Mock(side_effect=AssertionError("slot query read telemetry"))
+        result = service.slot_status({"paused": True})
+        self.assertEqual(result["waiting"], 1)
+        self.assertIsNone(result["available"])
+        self.assertTrue(result["queue_paused"])
+
+    def test_dataset_page_preserves_complete_membership_and_partial_status(self):
+        from workbench.platform.catalog import dataset_page
+        rows = [{"id": f"ds{i:03d}", "name": "Dataset", "categories": ["analyst"],
+                 "field_count": i} for i in range(41)]
+        catalog = {"datasets": rows, "categories": [], "complete": True, "missing_universes": []}
+        page = dataset_page(catalog, page=3)
+        self.assertEqual(page["total"], 41)
+        self.assertEqual(page["items"], rows[40:])
+        self.assertEqual(len(page["datasets"]), 41)
+        self.assertNotIn("field_count", page["datasets"][0])
+        filtered = dataset_page(catalog, q="ds040")
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(len(filtered["datasets"]), 41)
+        partial = dataset_page({**catalog, "complete": False, "missing_universes": ["U1"]})
+        self.assertTrue(partial["count_is_partial"])
+        self.assertFalse(partial["complete"])
