@@ -1,0 +1,143 @@
+"""Native Super/Optimization readback adapter; no invented Dataset or field role."""
+from pathlib import Path
+import math
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.simulation.receipts import SimulationReceiptStore
+from alpha_research.simulation.settled_evidence import settled_platform_evidence
+from alpha_research.simulation.ports import CaseBinding
+from alpha_research.simulation.matching import SETTING_KEYS
+from alpha_research.state.task_workspace import task_identity
+from alpha_research.state.workspaces import WorkspaceRegistry
+from alpha_research.state.mock_workspace import marker_path
+from alpha_research.state.store import file_sha256, read_json
+from alpha_research.state.sealed import write_sealed_json
+from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.knowledge.research_feedback import FeedbackProposalStore
+from alpha_research.observability import get_logger
+
+logger = get_logger(__name__)
+_METRICS = ("sharpe", "fitness", "returns", "turnover", "drawdown", "margin")
+
+
+def native_store(intent_path):
+    path = Path(intent_path)
+    return FeedbackProposalStore(path.parent / (path.stem + "_feedback"))
+
+
+def _code(value):
+    return value.get("code") if isinstance(value, dict) else value
+
+
+def native_feedback_proposal(runs, intent_path, *, expected_account=None):
+    root = runs.root
+    identity = task_identity(root)
+    if identity is None or marker_path(root).exists():
+        raise ValueError("native feedback requires a managed non-mock workspace")
+    shared, task_id = identity
+    owner = WorkspaceRegistry(shared).load(task_id)
+    if owner.layout != "isolated" or not owner.owns(intent_path):
+        raise ValueError("native feedback workspace mismatch")
+    task = read_json(owner.directory / "task.json")
+    intents = IntentRepository(root)
+    intent_path = intents.resolve(intent_path)
+    intent = intents.load(intent_path).snapshot
+    workflow, run_id, batch_id = (intent[name] for name in ("workflow", "run_id", "batch_id"))
+    if not isinstance(task, dict) or task.get("workflow") != workflow or task.get("deleted_at"):
+        raise ValueError("native feedback task identity mismatch")
+    if workflow == "super":
+        aggregate = runs.load_super(run_id)
+        source_alpha_id = None
+    elif workflow == "optimization":
+        aggregate = runs.branch_for_intent(intent_path, run_id=run_id)
+        runs.source_details(aggregate.source)
+        if not aggregate.source_unchanged_verified:
+            raise ValueError("optimization source integrity not verified")
+        source_alpha_id = aggregate.source.alpha_id
+    else:
+        raise ValueError("unsupported native feedback workflow")
+    execution = aggregate.execution
+    _, receipt = SimulationReceiptStore(intents).readback(intent_path, source_alpha_id=source_alpha_id)
+    row = receipt.rows[0]
+    if (execution.simulation_intent_ref != str(intent_path) or execution.batch_id != batch_id
+            or execution.readback_ref != str(receipt.receipt_ref) or execution.candidate_alpha_id != row["alpha_id"]):
+        raise ValueError("native aggregate differs from original receipt")
+    prereg = runs.read_evidence(execution.prereg_ref)
+    proposal = prereg["proposal"]
+    request, settings = intent["request"], intent["settings"]
+    native = "selection" in request
+    if workflow == "super" and not native:
+        raise ValueError("Super requires native selection/combo")
+    code_keys = ("selection", "combo") if native else ("expression",)
+    definition = ({key: request[key] for key in code_keys} if native else
+                  {"expression": request["variants"][0]["expression"]})
+    if any(proposal.get(key) != value for key, value in definition.items()):
+        raise ValueError("native feedback differs from preregistered definition")
+    if (prereg.get("settings", proposal.get("settings")) != settings
+            or workflow == "optimization" and aggregate.settings != settings):
+        raise ValueError("native feedback settings differ from preregistration")
+    details = row["details"]
+    if details.get("id") != row["alpha_id"] or row.get("success") is not True:
+        raise ValueError("native readback identity incomplete")
+    if not isinstance(details.get("settings"), dict) or any(
+            details["settings"].get(SETTING_KEYS.get(key, key)) != value for key, value in settings.items()):
+        raise ValueError("native readback settings are not fully matched")
+    if native:
+        if any(_code(details.get(key)) != value for key, value in definition.items()):
+            raise ValueError("native selection/combo readback mismatch")
+    elif _code(details.get("regular")) != definition["expression"]:
+        raise ValueError("optimization expression readback mismatch")
+    scope = {key: settings[key] for key in ("region", "delay", "universe")}
+    platform = settled_platform_evidence(root, task_id=task_id, account_namespace=expected_account,
+        binding=CaseBinding(run_id, run_id), batch_id=batch_id, label="super" if native else "production",
+        rows=receipt.rows)
+    platform_request = platform["request"]
+    if platform_request.get("settings") != settings:
+        raise ValueError("native platform ledger settings mismatch")
+    if native:
+        if any(platform_request["variants"][0].get(key) != value for key, value in definition.items()):
+            raise ValueError("native platform ledger definition mismatch")
+    elif platform_request.get("dataset_id") != request.get("dataset_id") or platform_request["variants"][0].get("expression") != definition["expression"]:
+        raise ValueError("optimization platform ledger definition mismatch")
+    raw = details.get("is")
+    metrics = {key: raw[key] for key in _METRICS if isinstance(raw, dict) and key in raw
+               and type(raw[key]) in (int, float) and math.isfinite(raw[key])}
+    if not metrics:
+        raise ValueError("native readback has no finite IS observations")
+    return {"kind": "native_research_feedback", "workflow": workflow, "task_id": task_id,
+            "account_namespace": platform["account_namespace"], "scope": scope,
+            "dataset_id": request.get("dataset_id") if not native else None,
+            "research_id": aggregate.research_id, "run_id": run_id,
+            "alpha_id": row["alpha_id"], "source_alpha_id": source_alpha_id,
+            "status": "PENDING_REVIEW", "evidence_kind": "OBSERVED", "sample": "IS",
+            "definition": definition, "metrics": metrics, "qualification_authority": False,
+            "causal_effect_proven": False, "observed_at": intent["updated_at"],
+            "source": {"intent_ref": str(intent_path), "request_sha256": intent["request_sha256"],
+                       "receipt_ref": str(receipt.receipt_ref), "receipt_sha256": file_sha256(receipt.receipt_ref),
+                       "prereg_ref": execution.prereg_ref, "prereg_sha256": file_sha256(Path(execution.prereg_ref)),
+                       "platform": platform["source_refs"], "effective_settings": settings},
+            "limitations": ["Historical expression/selection-combo IS observation; not causal, OS or qualification evidence."]}
+
+
+def attempt_native_feedback(runs, intent_path, *, expected_account=None):
+    store = native_store(intent_path)
+    path = store.safe_path("retry-readback.json")
+    with SingleWriterLock(store.root / ".retry-readback.lock"):
+        try:
+            value = native_feedback_proposal(runs, intent_path, expected_account=expected_account)
+            result = {"status": "PENDING_REVIEW", "proposals": [store.retain(value)]}
+        except Exception as exc:
+            result = {"status": "RETRY_REQUIRED", "reason": type(exc).__name__, "proposals": []}
+        write_sealed_json(path, {"schema_version": 1, "phase": "readback", **result})
+        return result
+
+
+def stage_native_feedback(runs, intent_path):
+    """Optional local outbox; failures never alter native completion."""
+    try:
+        if task_identity(runs.root) is None or marker_path(runs.root).exists():
+            return
+        result = attempt_native_feedback(runs, intent_path)
+        if result["status"] == "RETRY_REQUIRED":
+            logger.warning("原生认知反馈待重试 error_type=%s", result["reason"])
+    except Exception as exc:
+        logger.warning("原生认知反馈待重试 error_type=%s", type(exc).__name__)

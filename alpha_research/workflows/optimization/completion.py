@@ -12,6 +12,7 @@ from alpha_research.workflows.optimization.contracts import (
     _source_properties_digest,
 )
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.workflows.native_feedback import stage_native_feedback
 
 
 class OptimizationCompletion:
@@ -61,6 +62,7 @@ class OptimizationCompletion:
         branch = self.runs.save_branch_outcome(
             branch.verify_source(properties_sha256=_source_properties_digest(latest))
         )
+        stage_native_feedback(self.runs, intent_path)
         emit_execution_event(
             execution_context,
             "optimization.source_integrity_verified",

@@ -5,6 +5,7 @@ from alpha_research.progress import write_pipeline_progress, intent_readback_del
 
 from alpha_research.qualification.pending_audit import record_pending_audit
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.workflows.native_feedback import stage_native_feedback
 
 
 class SuperCompletion:
@@ -22,6 +23,7 @@ class SuperCompletion:
             runner=response.result.get("runner"),
         )
         run = self.runs.save_super(run.with_execution(execution))
+        stage_native_feedback(self.runs, intent_path)
         emit_execution_event(
             execution_context,
             "super.simulation_readback_completed",

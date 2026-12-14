@@ -155,7 +155,7 @@ class FieldPlanService:
                         "prior_campaign_findings": context.prior_research,
                         "observed_simulation_feedback": snapshot["observations"],
                     }
-                    if context.optional_cognition is not None:
+                    if getattr(context, "optional_cognition", None) is not None:
                         request["optional_cognition"] = context.optional_cognition
                     if snapshot.get("mechanism_observations"):
                         request["observed_mechanism_feedback"] = snapshot["mechanism_observations"]

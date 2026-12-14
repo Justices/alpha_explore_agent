@@ -1,0 +1,58 @@
+"""Explicit review of native scope-bound readback; no invented Dataset identity."""
+from pathlib import Path
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal, text_value, digest_value
+from alpha_research.state.runs import RunRepository
+from alpha_research.state.records import ResearchRecordStore
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.workflows.native_feedback import native_feedback_proposal, native_store, attempt_native_feedback
+
+
+class NativeFeedbackReview:
+    def __init__(self, tasks, catalog, publisher):
+        self.tasks, self.catalog, self.publisher = tasks, catalog, publisher
+
+    def _source(self, task_id, batch_ref):
+        task = self.tasks.load(task_id)
+        owner = self.tasks.binding(task_id)
+        if task.get("workflow") not in {"super", "optimization"} or task.get("deleted_at") or owner.layout != "isolated":
+            raise ValueError("native feedback requires an owned native task")
+        if not isinstance(batch_ref, str):
+            raise ValueError("native feedback requires a relative intent reference")
+        relative = Path(batch_ref)
+        path = owner.root / relative
+        if (relative.is_absolute() or ".." in relative.parts or relative.as_posix() != batch_ref
+                or not path.is_relative_to(owner.root / "state/research_v1_1")
+                or not path.name.endswith("_simulation_intent.json")
+                or not owner.owns(path) or path.resolve() != path
+                or any(item.is_symlink() for item in (path, *path.parents))):
+            raise ValueError("native feedback intent ownership mismatch")
+        runs = RunRepository(ResearchRecordStore(owner.root))
+        identity = self.catalog.feedback_identity()
+        value = native_feedback_proposal(runs, path, expected_account=identity["memory_account_namespace"])
+        return runs, path, identity, value
+
+    def inspect(self, *, task_id, batch_ref, after=None, limit=50):
+        _, path, _, _ = self._source(task_id, batch_ref)
+        return native_store(path).list(after=after, limit=limit)
+
+    def retry(self, *, task_id, batch_ref, phase):
+        if phase != "readback":
+            raise ValueError("native feedback currently uses verified readback only")
+        runs, path, identity, _ = self._source(task_id, batch_ref)
+        return attempt_native_feedback(runs, path, expected_account=identity["memory_account_namespace"])
+
+    def accept(self, *, task_id, batch_ref, sha256, review_note):
+        digest_value(sha256)
+        text_value(review_note, 1200)
+        _, path, identity, value = self._source(task_id, batch_ref)
+        if fingerprint_json(value) != sha256 or native_store(path).load(sha256) != value:
+            raise ValueError("native feedback cannot be reproduced")
+        evidence = {"kind": "native_readback", "scope": value["scope"],
+                    "account_namespace": identity["catalog_account_namespace"], "origin": identity["origin"],
+                    "sha256": value["source"]["receipt_sha256"], "retained": True,
+                    "observed_at": value["observed_at"]}
+        key = KnowledgeKey.from_evidence(evidence, "native_research_feedback", sha256)
+        body = {"feedback": value, "review": {"decision": "ACCEPT_AS_ADVISORY", "note": review_note,
+                "proposal_sha256": sha256, "task_id": task_id, "batch_ref": batch_ref},
+                "qualification_authority": False}
+        return self.publisher.publish(key, proposal(key, evidence, body, "explicit-feedback-review"), expected=None)

@@ -7,7 +7,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 KINDS = frozenset({"category_taxonomy", "dataset_taxonomy", "research_direction",
-                   "data_feedback", "research_feedback"})
+                   "data_feedback", "research_feedback", "native_research_feedback"})
 
 
 def text_value(value, maximum=512):
@@ -41,6 +41,10 @@ class KnowledgeKey:
             if self.dataset_id is not None or self.category_id is None:
                 raise ValueError("category knowledge target required")
             target = self.category_id
+        elif self.kind == "native_research_feedback":
+            if self.category_id is not None or self.dataset_id is not None:
+                raise ValueError("native feedback is scope-bound, not dataset-bound")
+            target = self.region
         else:
             if self.category_id is not None or self.dataset_id is None:
                 raise ValueError("dataset knowledge target required")
@@ -65,6 +69,11 @@ class KnowledgeKey:
 
     @classmethod
     def from_evidence(cls, evidence, kind, entity_id):
+        if kind == "native_research_feedback":
+            if evidence.get("kind") != "native_readback":
+                raise ValueError("verified native readback required")
+            return cls(evidence["account_namespace"], evidence["origin"], **evidence["scope"],
+                       dataset_id=None, kind=kind, entity_id=entity_id)
         category = kind == "category_taxonomy"
         if evidence.get("kind") != ("dataset_catalog" if category else "field_catalog"):
             raise ValueError("verified platform catalog evidence required")
