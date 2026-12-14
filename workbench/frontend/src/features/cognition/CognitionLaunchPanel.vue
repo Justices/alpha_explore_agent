@@ -42,7 +42,16 @@ if(samePending){
   form.maximum=pending.request.maximum||100;form.allowModelCall=pending.request.allow_model_call===true
   form.includeFieldSemantics=pending.request.include_field_semantics===true
   form.includeSignalPatterns=pending.request.include_signal_patterns===true
-  attemptedSignature.value=JSON.stringify(pending.request)
+  try{
+    const restored=buildCognitionRequest({
+      scope:props.scope,target:props.target,workflow:props.workflow,maximum:form.maximum,
+      lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
+      operationId:operationId.value,expected:props.expected,
+      includeFieldSemantics:form.includeFieldSemantics,includeSignalPatterns:form.includeSignalPatterns
+    })
+    if(JSON.stringify(restored)!==JSON.stringify(pending.request))throw new Error('pending request mismatch')
+    attemptedSignature.value=JSON.stringify(restored)
+  }catch{blockedByPending.value=true;attemptedSignature.value=''}
 }
 let modelController=null,modelGeneration=0
 const targetLabel=computed(()=>props.target.dataset_id?'Dataset '+props.target.dataset_id:'Category '+props.target.category_id)
@@ -70,7 +79,7 @@ onMounted(loadModels)
 onUnmounted(()=>{modelGeneration++;modelController?.abort()})
 function reconcilePending(){
   if(!window.confirm('请先在任务监督器回读并确认浏览器中待核实的认知操作不存在。确认后才清除该操作标记并允许创建新任务。'))return
-  try{sessionStorage.removeItem(STORAGE_KEY)}catch{}
+  try{sessionStorage.removeItem(STORAGE_KEY)}catch{error.value='无法清除待核实操作标记；请检查浏览器会话存储后重试。';return}
   blockedByPending.value=false;attemptedSignature.value='';operationId.value=newOperationId();error.value=''
 }
 async function submit(){
@@ -90,13 +99,13 @@ async function submit(){
     error.value='本次操作结果尚未核实，不能改变请求内容或更换操作标识。请先在任务监督器核对。'
     return
   }
-  attemptedSignature.value=signature
   try{
     sessionStorage.setItem(STORAGE_KEY,JSON.stringify({context:currentContext(),operation_id:operationId.value,request}))
   }catch{
     error.value='浏览器无法保存本次 operation_id；为避免未知提交后重复创建，已阻止发送。'
     return
   }
+  attemptedSignature.value=signature
   busy.value=true;error.value=''
   try{
     const result=await startCognitionTask(request)
@@ -151,7 +160,7 @@ async function submit(){
       <div class="actions full">
         <button type="submit" class="primary" :disabled="!ready&&!attemptedSignature || busy">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</button>
         <button v-if="attemptedSignature" type="button" :disabled="busy" @click="store.refresh()">重新读取任务状态</button>
-        <button type="button" :disabled="busy"  :disabled="busy||Boolean(attemptedSignature)||blockedByPending" @click="emit('cancel')">关闭</button>
+        <button type="button" :disabled="busy||Boolean(attemptedSignature)||blockedByPending" @click="emit('cancel')">关闭</button>
       </div>
     </form>
   </StatePanel>

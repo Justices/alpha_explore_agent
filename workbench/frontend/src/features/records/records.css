@@ -3,3 +3,5 @@
 .record-editor{margin-bottom:16px}.record-editor .form-grid h3{margin:8px 0 0;border-top:1px solid var(--line);padding-top:12px}
 
 .record-case-editor{margin-bottom:16px}.record-case-editor .record-history{padding:0 18px 16px}.record-case-editor .record-history li{margin:5px 0;color:var(--muted)}
+
+.record-editor,.record-case-editor{margin-bottom:16px}.record-editor .form-grid h3{margin:8px 0 0;border-top:1px solid var(--line);padding-top:12px}.record-case-editor .record-history{padding:0 18px 16px}.record-case-editor .record-history li{margin:5px 0;color:var(--muted)}

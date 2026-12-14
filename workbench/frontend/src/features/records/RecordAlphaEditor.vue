@@ -66,8 +66,8 @@ function submit() {
       <h3 class="full">RA 与相关性门禁证据</h3>
       <label>RA fail count<input v-model="form.raCount" type="number" min="0" /></label>
       <label>RA 终态<select v-model="form.raFinal"><option value="pending">待补</option><option value="pass">通过</option><option value="fail">失败</option></select></label>
-      <label>相关性阈值<input v-model="form.corrLimit" type="number" step="any" /></label>
-      <label>策略 SHA-256<input v-model="form.policyRef" /></label>
+      <label>当前相关性阈值（只读）<input :value="form.corrLimit ?? '未记录'" readonly /></label>
+      <label>策略 SHA-256（只读）<input :value="form.policyRef ?? '未记录'" readonly /></label>
       <label v-for="key in ['localComplete','pairwise','auditStatus','preferredStatus','subUniverse']" :key="key">{{ key }}<select v-model="form[key]"><option v-for="value in choices[key]" :key="value" :value="value">{{ value }}</option></select></label>
       <div class="actions full"><button type="submit" class="primary">保存并按依赖链失效证据</button><button type="button" @click="emit('cancel')">取消</button></div>
     </form>

@@ -41,7 +41,7 @@ const sourceNote=computed(()=>catalog.value
   : 'Dataset 目录未读取，不能视为无数据。')
 function clearGraph(){
   graphGen++;graphController?.abort();graph.value=null;graphTarget.value=null;graphError.value='';graphLoading.value=false
-  graphPages.value=[0];graphPage.value=0;graphVersion.value=null;graphAxis.value='';graphEdgeFilter.value='all';graphAxisOptions.value=[];graphAxisOptions.value=[]
+  graphPages.value=[0];graphPage.value=0;graphVersion.value=null;graphAxis.value='';graphEdgeFilter.value='all';graphAxisOptions.value=[]
 }
 function clearContent(){
   contentGen++;contentController?.abort()
@@ -152,7 +152,7 @@ async function loadGraph(offset=0,version=null,page=0){
     })
     if(generation===graphGen){
       graph.value=result;graphVersion.value=result.version;graphPage.value=page
-      if(!graphAxis.value)graphAxisOptions.value=[...new Set(result.nodes.map(node=>node.axis).filter(Boolean))].sort()
+      if(!graphAxis.value)graphAxisOptions.value=[...new Set([...graphAxisOptions.value,...result.nodes.map(node=>node.axis).filter(Boolean)])].sort()
       graphPages.value=[...graphPages.value.slice(0,page),offset]
     }
   }catch(e){if(generation===graphGen&&e.name!=='AbortError'){graph.value=null;graphError.value=e.message}}
