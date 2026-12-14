@@ -65,6 +65,8 @@ python -m workbench.serve --port 8765
 
 ## 验收
 
+浏览器交互回归还覆盖受管任务停止确认、原 Task ID 绑定的恢复/续跑/本地证据删除，以及 Candidate/Preferred 审核历史独立排序和分页。
+
 使用仓库锁定的 Node 22.14.0 / npm 10.9.2：
 
 ```bash

@@ -40,11 +40,11 @@ const initialRecords={
     preferredStatus:'preferred',preferredRef:'preferred-ref',fields:'close,volume',
     operators:'rank,zscore',idea:'manual hypothesis'}]
 }
-async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
+async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=false,taskStopEnabled=false}={}){
   const writes=[],reads=[]
   let records=structuredClone(initialRecords)
   let etag='"'+'a'.repeat(64)+'"'
-  let revision=0
+  let revision=0,taskStopRequested=false
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname
     if(request.method()==='GET'){
@@ -54,13 +54,16 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
         status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
       })
       else if(path==='/api/launches')body={items:[]}
-      else if(path==='/api/credentials')body={configured:feedbackEnabled,authenticated:feedbackEnabled}
-      else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
+      else if(path==='/api/credentials')body={configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
+      else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'task-stop-1',workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
         {region:'USA',delay:1,universes:['TOP3000']}
       ]}
-      else if(path==='/api/catalog/datasets')body={source:'BRAIN',complete:true,datasets:[],categories:[],missing_universes:[]}
-      else if(path==='/api/models')body={entries:[]}
+      else if(path==='/api/catalog/datasets')body={source:'BRAIN',complete:true,datasets:cognitionEnabled?[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']}]:[],categories:cognitionEnabled?[{id:'analyst',name:'Analyst'}]:[],missing_universes:[]}
+      else if(path==='/api/models')body={entries:cognitionEnabled?[
+        {id:'deepseek-flash',kind:'llm',provider:'deepseek'},
+        {id:'codex-cli',kind:'agent',provider:'codex'}
+      ]:[]}
       else if(path==='/api/evaluations'){
         const kind=url.searchParams.get('kind')||'candidate'
         const pageNumber=Number(url.searchParams.get('page')||1)
@@ -82,6 +85,17 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false}={}){
       }
       else if(path==='/api/slots')body={available:0}
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
+    }
+    if(request.method()==='POST'&&path==='/api/tasks'){
+      const payload=request.postDataJSON()
+      writes.push({path,method:'POST',payload})
+      if(payload.action==='stop')taskStopRequested=true
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'STOP_REQUESTED'})})
+    }
+    if(request.method()==='POST'&&path==='/api/intelligence/tasks'){
+      const payload=request.postDataJSON()
+      writes.push({path,method:'POST',payload})
+      return route.fulfill({status:202,contentType:'application/json',body:JSON.stringify({task_id:'cognition-task-1',status:'ACCEPTED'})})
     }
     if(request.method()==='POST'&&path==='/api/intelligence/feedback'){
       const payload=request.postDataJSON()
@@ -362,4 +376,52 @@ test('feedback retry uses the frozen phase and locks further actions after an un
     action:'retry',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',phase:'generate'
   }})
   await expect(page.getByRole('button',{name:'按冻结证据重试'})).toBeDisabled()
+})
+
+
+test('research cognition requires explicit model-call consent and sends the selected scope and operation id',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{cognitionEnabled:true})
+  await page.goto('/#/intelligence')
+  await page.getByLabel('Region').selectOption('USA')
+  await page.getByLabel('Delay').selectOption('1')
+  await page.getByLabel('Universe').selectOption('TOP3000')
+  await page.getByLabel('Dataset').selectOption('analyst10')
+  await page.getByRole('button',{name:'启动独立研究认知'}).click()
+  await expect(page.getByRole('heading',{name:'研究认知 · 独立任务授权'})).toBeVisible()
+  await page.getByLabel('Lead 模型').selectOption('deepseek-flash')
+  await page.getByLabel('Executor 模型').selectOption('codex-cli')
+  await page.getByLabel('语义样本上限（1–100）').fill('24')
+  await page.getByLabel('生成独立研究方法和信号模式建议（额外 1 次模型调用）').check()
+  const submit=page.getByRole('button',{name:'启动认知任务'})
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作').check()
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect(page.getByRole('status').filter({hasText:'研究认知任务已受理：cognition-task-1'})).toBeVisible()
+  expect(writes).toHaveLength(1)
+  expect(writes[0].path).toBe('/api/intelligence/tasks')
+  expect(writes[0].payload).toMatchObject({
+    workflow:'research_cognition',region:'USA',delay:1,universe:'TOP3000',
+    dataset_id:'analyst10',maximum:24,lead:'deepseek-flash',executor:'codex-cli',
+    allow_model_call:true,include_signal_patterns:true
+  })
+  expect(writes[0].payload.operation_id).toMatch(/^[0-9a-f]{32}$/)
+})
+
+
+test('task supervisor stop requires confirmation and uses the original task id',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{taskStopEnabled:true})
+  await page.goto('/#/research')
+  const supervisor=page.locator('.panel').filter({has:page.getByRole('heading',{name:'任务监督器 / 公共槽位'})})
+  await expect(supervisor.getByText('regular / task-stop-1')).toBeVisible()
+  page.once('dialog',dialog=>dialog.dismiss())
+  await supervisor.getByRole('button',{name:'停止'}).click()
+  expect(writes).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await supervisor.getByRole('button',{name:'停止'}).click()
+  await expect(supervisor.locator('.notice[role="status"]')).toContainText('STOP_REQUESTED')
+  await expect(supervisor.getByText('已请求停止')).toBeVisible()
+  await expect(supervisor.getByRole('button',{name:'停止'})).toBeDisabled()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({path:'/api/tasks',payload:{action:'stop',task_id:'task-stop-1'}})
 })

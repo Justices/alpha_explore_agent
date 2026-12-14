@@ -1532,12 +1532,36 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - GitHub Actions Run `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux、Windows、macOS Chromium 各 7/7；真实 Python Workbench HTTP + ETag/CAS browser integration 1/1；Vue/Vite build SUCCESS。
 
 
-### 12.19 Vue 正式入口切换与旧版淘汰（2026-12-14）
+### 12.19 反馈待办人工复核与固定阶段重试浏览器验收（2026-12-14）
+
+- `workbench/frontend/e2e/workbench.spec.js` 新增两项真实 Chromium UI 交互（API 受控 mock）：人工复核必须填写非空依据并接受显式 `window.confirm`，取消确认不得产生写请求；确认后核对请求包含原 task_id、batch_ref、proposal SHA 与 review_note，回执后进入 unknown/需回读锁定态，禁止同页继续写入。
+- 固定阶段重试只使用服务端返回的原 `source.retry` 阶段与 task_id/batch_ref，必须再次显式确认；收到回执后所有写操作锁定，要求重新扫描原反馈，不允许盲目重发。测试断言 payload 精确匹配冻结阶段。
+- GitHub Actions `Workbench frontend offline verification` Run `49244973841` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、9/9 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48 contracts、Vite build、9/9 Chromium mock-browser；macOS 同样全部通过。
+- 首轮失败是 Playwright 严格定位器命中多个相同文本节点；已按 heading、`.feedback-proposal summary` 和 `p.notice[role=status]` 精确定位后重新运行全矩阵通过。没有放宽断言或跳过测试。
+- 反馈写操作仍只由现有后端校验账号来源、冻结提议与发布状态；浏览器用例使用 Mock API，不执行真实知识发布、模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+### 12.20 独立研究认知模型授权浏览器验收（2026-12-14）
+
+- 新增 Chromium 端到端用例，从研究认知页选择平台 Region/Delay/Universe/Dataset，打开独立 Research Cognition 任务授权面板，选择已注册 Lead/Executor 与样本上限，并验证未勾选“明确授权本次模型调用”时启动按钮保持禁用。
+- 勾选授权后通过受控 Mock API 发出唯一 `/api/intelligence/tasks` 请求；核验 workflow、完整范围、Dataset、maximum、Lead/Executor、`allow_model_call=true`、研究方法/信号模式选项及 32 位 operation_id。该用例没有连接模型提供方或 BRAIN。
+- GitHub Actions `Workbench frontend offline verification` Run `49245750171` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、10/10 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48、build、10/10；macOS 同样全部通过。
+- 此测试证明 UI 显式模型调用授权与请求构造，不证明真实模型执行、知识发布或经济假设有效。无 Simulation/Alpha 提交或平台写操作。
+
+
+### 12.21 受管任务停止操作浏览器验收（2026-12-14）
+
+- 新增 Research Task Supervisor Chromium 交互用例：展示一个运行中的原始 Regular task，用户取消停止确认时不发出写请求；用户明确确认后，只向现有 `/api/tasks` 发送 `{action:'stop', task_id:<原 task_id>}`，不使用 Campaign ID 替代 Task ID。
+- Mock 服务回读 `stop_requested=true` 后，页面显示停止请求已受理并禁用重复停止按钮；测试不把停止请求受理等同任务已终止。
+- GitHub Actions `Workbench frontend offline verification` Run `49246239344` SUCCESS：Ubuntu 48/48 Node contracts、Vite build、11/11 Chromium mock-browser、1/1 真实 Python HTTP 双会话 ETag/CAS；Windows 48/48、build、11/11；macOS 同样全部通过。
+- 只验证受控 UI 请求与后端状态投影；没有连接真实任务监督器、停止实际 Agent、取消平台 Simulation 或执行真实 BRAIN/模型操作。
+
+
+### 12.22 Vue 正式入口切换与旧版淘汰（2026-12-14）
 
 - 正式服务入口已切换为 Vue 3：`workbench/http/handler.py` 的 `/` 从 `workbench/frontend/dist/index.html` 提供页面，`/assets/*` 通过严格资源解析器服务；未构建时返回明确 HTTP 503。
 - `workbench/frontend/vite.config.js` 的 base 与 Vue Router Hash History 均固定为根路径。新版外壳不再提供返回旧版的导航；原 `/vue/` 仅保留 308 兼容重定向，不再是独立部署入口。
 - 旧版页面职责映射：`board` → Overview/Candidates；`cases` → Research/Records/ResearchTasks；`compare` → Candidates/Compare；`audit` → Audit/EvaluationList；字段/类别/数据集/范围画像 → Catalog；字段预研 → FieldPrestudy；研究方向/版本/冲突 → Intelligence；反馈待办 → Feedback；凭证/研究启动 → ResearchLaunchPanel。原 Python API、状态根、凭证、任务监督、恢复、非幂等 operation_id 与 ETag/CAS 契约不变。
-- 旧单文件 `workbench/AlphaResearchWorkbench.html` 已从仓库删除；服务端不再有 HTML 回退路径，Python 测试也已移除对旧内联脚本的依赖，并增加断言防止该文件重新引入。
+- 旧单文件 `workbench/AlphaResearchWorkbench.html` 已从仓库删除；服务端无 HTML 回退路径，Python 测试也已移除对旧内联脚本的依赖，并增加断言防止该文件重新引入。
+- 自动化验收结果：WorkBench Frontend CI 的 Node 契约测试、Chromium Mock 浏览器测试、真实 Python HTTP/ETag CAS 浏览器测试，以及 Python 全量离线测试结果将在最终 SHA 固定后回填。
 - 本次改造不调用真实模型、BRAIN、Simulation 或 Alpha 提交；真实平台验证仍需单独授权。
-
-- 当前切换分支：`feat/workbench-vue-root-cutover`；Draft PR 已转为 Ready for review，自动化 CI 结果待回填。

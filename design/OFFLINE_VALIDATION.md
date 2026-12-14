@@ -849,3 +849,37 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - Candidate / Preferred 历史列表新增 Drawdown、Coverage、Robustness、Transaction Costs、Pairwise 和本地自相关预检字段；展开明细保留服务端 metrics、correlations、gate_evidence、evidence_refs、thresholds、failures、pending 和 SHA。
 - Run ID `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux/Windows/macOS Chromium 各 7/7；Python HTTP + ETag/CAS 1/1；Vue/Vite build SUCCESS。
+
+
+## 2026-12-14 · 反馈人工复核与固定阶段重试 E2E 通过
+
+- GitHub Actions Run `49244973841` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite 8.4.2 production build；Chromium mock-browser 9/9；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
+- 新增覆盖：空复核依据阻止提交；取消 confirm 不产生写操作；确认后 payload 绑定原 task_id、batch_ref、proposal SHA 和 review_note；反馈重试绑定服务端冻结 phase；写入回执后 UI 锁定，需重新扫描才允许继续。未执行真实反馈发布或任何平台操作。
+
+
+## 2026-12-14 · 独立研究认知授权 E2E 通过
+
+- GitHub Actions Run `49245750171` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite build；Chromium mock-browser 10/10；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
+- 新增用例验证完整研究范围与 Dataset 选择、Lead/Executor 注册项、maximum、研究方法/信号模式选项；未明确勾选模型调用授权时按钮禁用；授权后请求携带 `allow_model_call=true` 和唯一 32 位 operation_id。请求被 Mock API 拦截，没有真实模型或 BRAIN 调用。
+
+
+## 2026-12-14 · 受管任务停止确认 E2E 通过
+
+- GitHub Actions Run `49246239344` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite build；Chromium mock-browser 11/11；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
+- 测试覆盖停止确认取消时无写请求、确认后仅按原 task_id 发送 stop、回读 stop_requested 后禁止重复点击。停止请求受理不等于任务终止。所有任务 API 均由 Mock API 控制，未停止真实任务或触发平台副作用。
+
+
+## 2026-12-14 · Vue 工作台单一正式入口与旧 HTML 淘汰
+
+- 代码变更：`workbench/AlphaResearchWorkbench.html` 已从仓库删除；Python Handler 的 `/` 提供 Vue 构建产物，`/assets/*` 提供指纹资源，旧 `/vue/` 地址 308 重定向到根入口。
+- 验收覆盖：旧内联脚本行为测试迁移为 Vue Node 契约/Playwright 测试；增加审核历史排序、分页、每页条数及 Candidate/Preferred 独立状态测试；增加 Campaign 删除必须绑定原 Task ID 的契约测试。
+- 此处记录的最终 CI Run 与最终提交 SHA 待全部平台回归完成后补齐。无真实模型、BRAIN、Simulation 或 Alpha 提交。
