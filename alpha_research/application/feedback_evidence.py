@@ -21,7 +21,7 @@ class ReviewedFeedbackEvidence:
             refs = list((source.get("platform") or body["platform_source"]).values())
             if not refs:
                 return False
-            for name in ("receipt", "prereg", "gate", "candidate_record", "preferred_record"):
+            for name in ("receipt", "prereg", "gate", "candidate_record", "preferred_record", "source_snapshot"):
                 if name + "_ref" in source:
                     refs.append({"ref": source[name + "_ref"], "sha256": source[name + "_sha256"]})
             for ref in refs:
@@ -30,6 +30,16 @@ class ReviewedFeedbackEvidence:
                         or path.resolve() != path or not owner.owns(path)
                         or any(p.is_symlink() for p in (path, *path.parents))
                         or file_sha256(path) != ref["sha256"]):
+                    return False
+            if "campaign_owner" in value:
+                # Mutable Campaign review may advance to complete; verify the
+                # original selection again, not the whole mutable file hash.
+                from alpha_research.workflows.native_feedback import native_feedback_proposal
+                from alpha_research.state.runs import RunRepository
+                from alpha_research.state.records import ResearchRecordStore
+                reproduced = native_feedback_proposal(RunRepository(ResearchRecordStore(owner.root)),
+                    Path(source["intent_ref"]), expected_account=value["account_namespace"])
+                if reproduced.get("campaign_owner") != value["campaign_owner"]:
                     return False
             return True
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):

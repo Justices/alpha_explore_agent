@@ -228,7 +228,7 @@ class CatalogSnapshotRepository:
         self._remember(root, relative, reference)
         atomic_write_json(Path(root) / relative.with_suffix(".ref.json"), reference)
 
-    def referenced(self, root, relative, expected, rows_key, *, remember=False):
+    def referenced(self, root, relative, expected, rows_key, *, remember=False, historical=False):
         """Read a pinned version; a broken/expired reference never becomes a miss."""
         pins = self._pins(root)
         key = relative.as_posix()
@@ -259,7 +259,12 @@ class CatalogSnapshotRepository:
         # hash. A missing version reference must not silently bind another file.
         path = (version if reference["snapshot_ref"] == str(version) or version.exists()
                 else canonical)
-        snapshot, measured, reason = self.cached(path, expected, rows_key)
+        if historical:
+            if path != version or pins.get(key) != reference:
+                raise PlatformError("historical evidence requires an archived and journaled pin")
+            snapshot, measured, reason = self._read_snapshot(path, expected, rows_key, historical=True)
+        else:
+            snapshot, measured, reason = self.cached(path, expected, rows_key)
         if (snapshot is None or measured != digest
                 or reference.get("fetched_at") != snapshot["metadata"]["fetched_at"]):
             write_progress(f"原研究目录证据不可用 · {reason or '摘要或获取时间不匹配'}")

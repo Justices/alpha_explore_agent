@@ -581,6 +581,37 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
                                  binding=context.platform_binding, fields=context.fields)
         self.assertTrue(any(row["kind"] == "research_feedback" for row in feedback["items"]), feedback)
         self.assertTrue(all(not row["qualification_authority"] for row in feedback["items"] if row["kind"] == "research_feedback"))
+        # Verify embedded branch ownership using the real settled Regular
+        # receipt; review lifecycle transitions must not change the binding.
+        from alpha_research.workflows.regular.optimization_feedback_owner import campaign_optimization_owner
+        from alpha_research.workflows.regular.campaign.contracts import _key
+        campaign_id, run_id = "c" * 32, "d" * 32
+        domain = source_owner.root / "state/research_v1_1"
+        opt_intent = domain / "optimization" / (run_id + "_simulation_intent.json")
+        alpha_id = intent["alpha_ids"][0]
+        settings = intent["settings"]
+        review_path = domain / "campaign_runs/dataset_reviews" / campaign_id / _key({"dataset_id": context.dataset_id}) / "review.json"
+        campaign_path = domain / "campaign_runs" / (campaign_id + ".json")
+        atomic_write_json(campaign_path, {"campaign_id": campaign_id, "request": {"objective": "compare relative signals"},
+            "completed": [{"batch_dir": str(parent), "dataset_id": context.dataset_id, "alpha_ids": intent["alpha_ids"]}]})
+        dataset_review = {"schema_version": 1, "dataset_id": context.dataset_id,
+            "objective": "compare relative signals", "status": "optimization_pending",
+            "optimization_run_id": run_id, "optimization_intent_ref": str(opt_intent),
+            "source": {"alpha_id": alpha_id, "dataset_id": context.dataset_id, "batch_ref": str(child), "settings": settings},
+            "receipt_refs": [str(parent)], "attribution": {"selection": alpha_id}}
+        atomic_write_json(review_path, dataset_review)
+        owner_args = dict(run_id=run_id, dataset_id=context.dataset_id, source_alpha_id=alpha_id,
+                          settings=settings, account_namespace=account, source_expression=expressions[0])
+        binding = campaign_optimization_owner(source_owner, opt_intent, **owner_args)
+        self.assertEqual(binding["campaign_id"], campaign_id)
+        atomic_write_json(review_path, {**dataset_review, "status": "complete"})
+        self.assertEqual(campaign_optimization_owner(source_owner, opt_intent, **owner_args), binding)
+        with self.assertRaises(ValueError):
+            campaign_optimization_owner(source_owner, opt_intent, **{**owner_args, "source_alpha_id": "foreign"})
+        atomic_write_json(review_path, {**dataset_review, "attribution": {"selection": "foreign"}})
+        with self.assertRaises(ValueError):
+            campaign_optimization_owner(source_owner, opt_intent, **owner_args)
+        atomic_write_json(review_path, dataset_review)
         profile = read_json(parent / "field_diagnostics_profile.json")
         self.assertEqual(len(profile["measurements"]), max_probes)
         self.assertEqual(len(profile["profiles"]), len(context.fields))
@@ -648,6 +679,74 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         newer.batch_dir.mkdir()
         self.assertEqual(prepare_history(newer)[0], [])
         atomic_write_json(marker, original_marker)
+        if max_probes == 0:
+            # Exercise actual native Regular Optimization over the original
+            # settled Campaign source, with the same synthetic account ledger.
+            from alpha_research.application.workflow_composition import build_optimization_run_runner
+            from alpha_research.application.native_feedback_review import NativeFeedbackReview
+            from alpha_research.knowledge.feedback_hints import FeedbackHints
+            from alpha_research.agents.decisions import DecisionResult
+            from tests.test_full_mock_orchestration import ScriptedRecorder, FakeKnowledge
+            from uuid import uuid4
+
+            class RegularRecorder(ScriptedRecorder):
+                def invoke(self, request):
+                    if request.task != "optimize_alpha":
+                        return super().invoke(request)
+                    decision = {"expression": "rank(ts_mean(signal_a,5))", "hypothesis": "smoothing may reduce noise",
+                                "rationale": "compare a smoothed version of the original signal",
+                                "failure_criterion": "no repeatable benefit", "changes": ["add smoothing"],
+                                "research": {key: "Synthetic research rationale" for key in (
+                                    "idea", "data_rationale", "operator_rationale", "field_relationship",
+                                    "settings_rationale", "expected_behavior", "failure_criterion")},
+                                "experiment": {"target_category": "investigate", "evidence_refs": ["source_diagnosis"],
+                                    "expected_effect": "reduce noise", "acceptable_tradeoffs": "slower response",
+                                    "falsification": "no repeatable benefit"}}
+                    return DecisionResult.create(request.identity, uuid4().hex, decision)
+
+            def optimization_platform(command, **params):
+                if command == "research_knowledge_identity":
+                    return {"account_namespace": "e" * 64, "origin": "https://example.invalid"}
+                if command == "get_pinned_field_evidence":
+                    return partition
+                if command == "get_operators":
+                    params = {**scope, **params}
+                response = platform(command, **params)
+                if command == "get_datafields":
+                    return response["results"]
+                return response
+
+            self.gateway.call = optimization_platform
+            self.gateway.single_ids = ["OPT1"]
+            atomic_write_json(source_owner.directory / "task.json", {"task_id": source_owner.task_id, "workflow": "regular"})
+            catalog.historical_field_partition = lambda *args, **kw: partition
+            with patch("alpha_research.application.workflow_composition.KnowledgeComposition.research", side_effect=FakeKnowledge), \
+                 patch("alpha_research.application.workflow_composition.build_model_invocations", RegularRecorder):
+                optimizer = build_optimization_run_runner(self.gateway, None, self.config, source_owner.root)
+                optimized = optimizer.execute(alpha_id=alpha_id, objective="compare relative signals",
+                    region=scope["region"], run_id=run_id, expected_dataset=context.dataset_id, expected_settings=settings)
+            self.assertEqual(optimized["candidate_alpha_id"], "OPT1", optimized)
+            native_review = NativeFeedbackReview(tasks, catalog, repository)
+            args = dict(task_id=source_owner.task_id, batch_ref=opt_intent.relative_to(source_owner.root).as_posix())
+            staged = native_review.inspect(**args)
+            data = [row for row in staged["items"] if row["proposal"]["kind"] == "data_feedback"]
+            self.assertEqual(len(data), 1, staged["retry"])
+            self.assertEqual(data[0]["proposal"]["field_ids"], ["signal_a"])
+            self.assertEqual(data[0]["proposal"]["campaign_owner"], binding)
+            accept_args = dict(**args, sha256=data[0]["sha256"], review_note="verify field membership")
+            catalog.historical_field_partition = lambda *args, **kw: {**partition, "rows": []}
+            with self.assertRaises(ValueError):
+                native_review.accept(**accept_args)
+            catalog.historical_field_partition = lambda *args, **kw: partition
+            self.assertEqual(native_review.accept(**accept_args)["status"], "PUBLISHED")
+            consumed = FeedbackHints(repository, verify=ReviewedFeedbackEvidence(tasks).verify).read(partition, "data_feedback")
+            self.assertTrue(any(row["proposal_sha256"] == data[0]["sha256"] for row in consumed["items"]), consumed)
+            atomic_write_json(review_path, {**dataset_review, "status": "complete", "optimization": optimized})
+            self.assertEqual(native_review.accept(**accept_args)["status"], "UNCHANGED")
+            atomic_write_json(review_path, {**dataset_review, "source": {**dataset_review["source"], "alpha_id": "foreign"}})
+            rejected = FeedbackHints(repository, verify=ReviewedFeedbackEvidence(tasks).verify).read(partition, "data_feedback")
+            self.assertFalse(any(row["proposal_sha256"] == data[0]["sha256"] for row in rejected["items"]))
+            self.assertNotIn("submit_alpha", [command for command, _ in self.gateway.calls])
         # Parent evidence tampering must not enter a newly captured history.
         (parent / "results.json").write_text("{}", encoding="utf-8")
         fresh = replace(context, batch_dir=parent.parent / "after-tamper")

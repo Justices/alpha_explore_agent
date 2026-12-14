@@ -171,6 +171,24 @@ class PlatformCatalog:
         return {"memory_account_namespace": memory, "catalog_account_namespace": catalog,
                 "origin": self.service.client.base_url}
 
+    def historical_field_partition(self, run_root, *, region, delay, universe, dataset_id):
+        """Resolve the already archived research pin only; never fetch latest."""
+        runtime = self.service.catalog
+        origin = runtime.transport.client.base_url
+        scope = {"region": region, "delay": delay, "universe": universe}
+        query = CatalogQuery.create("get_datafields", {**scope, "dataset_id": dataset_id}, origin)
+        with runtime.snapshots.lease():
+            pinned = runtime.snapshots.referenced(run_root, query.relative, query.expected,
+                                                  query.rows_key, historical=True)
+        if pinned is None:
+            raise ValueError("historical field evidence is unavailable")
+        snapshot, _, digest = pinned
+        metadata = snapshot["metadata"]
+        return {"rows": snapshot[query.rows_key], "snapshot_sha256": digest,
+                "evidence": {"kind": "field_catalog", "scope": scope, "dataset_id": dataset_id,
+                             "account_namespace": metadata["account_namespace"], "origin": origin,
+                             "sha256": digest, "observed_at": metadata["fetched_at"], "retained": True}}
+
     def verify_catalog_evidence(self, evidence):
         """Verify historical source identity and bytes; never refresh or admit work."""
         runtime = self.service.catalog

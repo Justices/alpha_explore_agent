@@ -1254,3 +1254,13 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - 消费：NativeFeedbackHints 为共享 scope 历史投影；独立研究认知的新冻结任务可消费同账号、同 Region/Delay/Universe 的原生反馈，明确标记 scope_only 与 dataset_evidence=false。Regular 无可用知识时不向模型增加空提示。读取缺失、陈旧、损坏的反馈仍按原降级契约处理。
 - 验收：6859eb8 的 Ubuntu 全量 1831 项出现两项旧离线 Gateway 未识别 get_pinned_field_evidence 的失败；cbfaa44 为无固定归档的替身实现 NOT_FOUND，保留生产校验。46e90c0 Ubuntu 全量及 AGY SDK Job 成功，其余 Job 被后续提交取消。6656ab9 Ubuntu 全量 1836 项运行结果为 2 failures / 1 skipped；新增 Super/Optimization 真实 runner + 隔离合成平台账本 + 接收复核 + 发布 + 消费集成测试通过，Regular 两项新增闭环断言因脚本回执缺少完整 details.regular/settings 未生成提议。本次仅补齐隔离测试回执的精确表达式与 settings，保留原模拟指标及生产证据匹配条件。最终 HEAD 的完整 CI 尚未确认，不关闭 M3。
 - 未完成：Regular Campaign 内嵌 Optimization 的归属核验与集成，原生数据反馈必须有明确字段依据，原生经济归因及后续证据的有效性仍需深化；不得将资格失败代码当作经济因果归因。M5 工作台待办交互仍待建设。真实 BRAIN/模型/Simulation/Alpha 提交均未执行。
+
+### 11.21 M3 内嵌优化归属、历史字段证据与归因分离（2026-12-14）
+
+状态：SOURCE_IMPLEMENTED / M3_EXIT_VALIDATION_PENDING。84fe769 的 Ubuntu 全量、macOS 3.11/3.13 prepared mock、AGY SDK、Ubuntu 与 macOS Authority 均成功，Windows Job 被后续推送取消；不得把取消视作通过。新增提交 fe01c87、7e96a7b2 及本批验收代码继续使用原分支与现有知识基础设施。
+
+- Regular Campaign 的独立 Optimization Intent 不改变 task.workflow。反馈生产与复核必须验证唯一 Dataset Review、准确 run ID/intent/source Alpha、源 Dataset/设置/表达式、Campaign completed 记录、原始 production receipt 与账号账本；源 review 从 pending 到 complete 不改变选择身份，选择变化则停止消费。最多读取 256 个候选 review，超限拒绝推断所有权。Workbench inbox 和显式复核按真实来源类型分派，同时保留 task_workflow。
+- 原生反馈新增独立 analysis 提议：预登记 hypothesis/rationale/failure criterion 与实验假设为 SEMANTIC_INFERRED，IS 指标为 OBSERVED，源 Alpha 快照单独保留。样本可比性未核验时标记 NOT_VERIFIED_COMPARABLE，不产生因果归因，不通过资格失败代码推断经济机制。原 readback/qualified 记录结构保持不变；新增分析记录必须显式复核。
+- Regular 类型 Optimization 新增 data 提议：解析候选表达式字段，必须属于原始源表达式，且只有接受时能从该 run 的原始 journaled catalog pin 核验精确归档字段成员，才发布为 data_feedback；仅提出字段角色复核问题，不推断原始字段分布或经济含义。Super 不生成字段反馈。历史归档允许读取超过目录 TTL 的原证据，但绝不用于新任务的准入；不读当前目录代替历史版本，不执行任何平台调用或回测。
+- 新增验收：原有真实 Regular 回执夹具验证 Campaign 归属正/反例及 pending→complete 稳定性；原生 Super/Optimization 验证假设与观察分离；目录真实归档替身验证刷新后仍取原 pin、过期只允许历史读取、缺 journal 拒绝且零额外 HTTP；新增真实内嵌 Regular Optimization runner→独立反馈→数据知识发布→消费的离线夹具，同时覆盖缺字段拒绝与选择篡改失效。最新 CI 尚需确认。
+- 真实经济归因与 OS/反事实实验仍需新的有效证据，不能通过软件验收宣称已证明；历史字段原 pin 缺失、源证据损坏或不匹配时保留待复核，不自动刷新替换。M5 UI 工作未提前展开。

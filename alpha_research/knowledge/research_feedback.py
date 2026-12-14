@@ -78,7 +78,7 @@ class FeedbackProposalStore:
                                            "reason": review.get("reason"),
                                            "decision": review["record"].get("decision") or review["record"].get("body", {}).get("review", {}).get("decision")} if review else {"status": "PENDING_REVIEW"})})
         retries = {}
-        for phase in ("readback", "qualified"):
+        for phase in ("readback", "qualified", "analysis", "data"):
             record = read_json(self.safe_path("retry-" + phase + ".json"))
             if record is not None:
                 if not is_sealed_state(record) or record.get("phase") != phase or record.get("schema_version") != 1:

@@ -141,6 +141,21 @@ class FeedbackClosureTests(TestCase):
         self.assertEqual(second["items"][0]["retry"]["readback"]["status"], "RETRY_REQUIRED")
         self.assertNotEqual(first["items"][0]["batch_ref"], second["items"][0]["batch_ref"])
 
+    def test_embedded_optimization_inbox_dispatches_native_review(self):
+        from alpha_research.application.feedback_inbox import FeedbackInbox
+        task_id = "1" * 32
+        owner = SimpleNamespace(root=self.root, layout="isolated", owns=lambda p: p.is_relative_to(self.root))
+        path = self.root / "state/research_v1_1/optimization" / ("a" * 32 + "_simulation_intent.json")
+        atomic_write_json(path, {})
+        tasks = SimpleNamespace(list=lambda: [{"task_id": task_id, "workflow": "regular"}], binding=lambda _: owner)
+        regular, native = Mock(), Mock()
+        native.inspect.return_value = {"items": [{"publication": {"status": "PENDING_REVIEW"}}], "retry": {}, "next_cursor": None}
+        result = FeedbackInbox(tasks, regular, native).list()
+        self.assertEqual(result["items"][0]["workflow"], "optimization")
+        self.assertEqual(result["items"][0]["task_workflow"], "regular")
+        regular.inspect.assert_not_called()
+        native.inspect.assert_called_once()
+
     def test_research_knowledge_missing_or_mismatched_catalog_is_optional(self):
         gateway = Mock()
         service = ResearchKnowledge(self.repo, gateway)
