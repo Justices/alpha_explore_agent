@@ -712,10 +712,14 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 | M5 多 Dataset 精确 Field 预研、待办与历史、Vue/旧版工作台 | 分组任务、Workbench、HTTP 及 Vue 静态资产专项通过；旧版和 Vue 均在本地纯夹具浏览器中完成跨两个 Dataset 选字段及 12+12/总24 预算交互，Vue 提交按钮仅在合法请求后启用，未点击提交。 | 离线夹具不代表当前 BRAIN 目录、真实账号槽位或实际诊断质量；Vue 仍为 `/vue/` 试行入口。 |
 | M6 契约、恢复、性能、构建 | `npm run test:contracts` 37/37，`npm run build` 成功（81 模块）；`tests.test_workbench_vue_assets` 加 `tests.test_workbench` 44/44。`git diff --check`、`compileall` 通过。完整 Windows 回归运行中。 | 跨平台固定 SHA CI、真实平台及模型效果未执行。 |
 
+源码依赖抽查：在改动涉及的知识、数据/研究认知、应用和编排路径搜索 `brain-flow` 运行时引用及反向 `workbench` import，未命中；该检查只覆盖列出的路径，不把字符串搜索当成运行时架构证明。
+
 首次 Windows 全量 `python -m unittest discover -s tests -q` 在 `TEMP/TMP=D:\` 下执行 1850 项、1189.561 秒，结果 **1 failure、12 errors、3 skipped，不能计通过**。其中 11 个错误来自深层测试临时目录在 Windows 清理时 WinError 145；另一个错误与一个失败来自两个 Gateway Popen 替身意外发现本机共享 Runtime。后续为受影响夹具统一使用测试专用 `PortableTemporaryDirectory`，并使替身明确指定隔离 driver/environment。针对上述路径的 38 项和 Dataset 端到端 3 项已单独通过；再次完整回归的最终结果另记。生产 Runtime 的共享准入及知识内容路径没有因此改变。
 
 三个可复查的本地 JSON 基准位于 `design/validation/`：`m6_operator_catalog_20261214.json`、`m6_research_pipeline_20261214.json`、`m6_native_benchmark_20261214.json`。算子目录在替身冷读 1 次 GET，同 Case 热读 24 次 0 GET；新 Case pin 和新 Task 共享热缓存均 0 GET。Regular 固定 24 表达式/6 组的串行/延后基准为 30656/28781 ms，首个替身 POST 18234/6015 ms；PPA 为 30297/28937 ms、16484/9203 ms。Super、Super 来源 Optimization、Regular 来源 Optimization 各有成功和丢失响应两条原生路径；成功 `COMPLETED/READ_BACK` 且 used=1/reserved=0，丢失响应 `BLOCKED/OUTCOME_UNKNOWN` 且 used=0/reserved=1，均只发送一次替身请求。这些计时与次数来自本机合成端口，不能推断真实 HTTP 延迟、真实 Token、物理槽位占用或收益。
 
-浏览器检查使用 `tests/manual_ui_fixture.py`，它只提供固定 HTTP JSON，不创建 BRAIN session。第一次 Vue 检查因夹具缺少 `source=BRAIN` 而按前端契约拒绝范围；补齐平台响应形状后，按 Region=USA、Delay=1、Universe=TOP3000 选择 analyst10 与 fundamental6 各一个字段，界面显示 2 字段/2 Dataset、预算 12+12，并启用待用户明确授权的启动按钮。该按钮未触发。旧版也观察到跨 Dataset 切换后已选字段和各组预算保留。未使用浏览器测试结果声称真实平台联通。
+浏览器检查使用 `tests/manual_ui_fixture.py`，它只提供固定 HTTP JSON，不创建 BRAIN session。第一次 Vue 检查因夹具缺少 `source=BRAIN` 而按前端契约拒绝范围；补齐平台响应形状后，按 Region=USA、Delay=1、Universe=TOP3000 选择 analyst10 与 fundamental6 各一个字段，界面显示 2 字段/2 Dataset、预算 12+12，并启用待用户明确授权的启动按钮。该按钮未触发。Vue 反馈待办按显式扫描按钮读取空队列，显示扫描数均为 0 并提示不代表其他任务为空；旧版也观察到跨 Dataset 切换后已选字段和各组预算保留。未使用浏览器测试结果声称真实平台联通。
+
+§11.11 矩阵对照：DI-01–04 使用既有平台目录/缓存专项及本次 Workbench 浏览器范围检查；DI-05–08 使用 `test_intelligence_knowledge`、`test_cognition_discovery` 和画像专项；DI-09/10 使用 `test_prestudy_group`、字段探针缓存与未知 POST 恢复专项。RI-01–04 使用独立认知任务、研究资产与可选消费专项；RE-01–03 使用原生三流程合成基准及 M3 反馈闭环；K-01–03 使用知识损坏/恢复、冻结任务及模型调用记录专项；UI-01 仅旧版和 Vue 字段预研、反馈待办与静态资产部分已浏览器核对，其余页面交互尚未逐一操作；PERF-01/02 由上述三个 JSON 合成基准提供口径，真实平台/模型成本仍未测量。逐项跨平台结果在当前固定源码上未取得，不将既有 M3 固定 SHA 的 CI 冒充本次 M4–M6 证据。
 
 M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在完整回归、固定源码和跨平台结果落定后评定。实证经济关系、真实 BRAIN/模型兼容和真实研究表现持续为 PENDING，不允许用合成性能或模型文字补足。
