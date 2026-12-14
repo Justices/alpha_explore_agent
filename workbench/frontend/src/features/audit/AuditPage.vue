@@ -23,5 +23,5 @@ const facts=computed(()=>Array.isArray(store.agent?.candidate_evaluations)?store
   </StatePanel>
   <EvaluationList kind="candidate" />
   <EvaluationList kind="preferred" />
-  <p class="notice">历史审核列表按服务端分页与排序，无新资格判断。完整手工录入与编辑仍在 <a href="/">旧版工作台</a>。</p>
+  <p class="notice">历史审核列表按服务端分页与排序，无新资格判断。手工 Alpha 记录及其指标/证据在“手工记录”页维护；这里仅展示 Agent 服务端审核历史。</p>
 </template>
