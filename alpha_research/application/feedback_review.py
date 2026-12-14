@@ -9,21 +9,24 @@ from alpha_research.knowledge.intelligence_contracts import (
     EvidencePublisher, KnowledgeKey, proposal, digest_value, text_value,
 )
 from alpha_research.knowledge.research_feedback import FeedbackProposalStore
+from alpha_research.knowledge.feedback_publication import FeedbackPublication
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import read_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.workflows.regular.mechanism_sharing import managed_owner, verified_account_child
+from alpha_research.workflows.regular.mechanism_sharing import managed_owner, account_child_evidence
 from alpha_research.workflows.regular.intelligence_feedback import regular_feedback_proposals, attempt_regular_feedback
 
 
 class FeedbackCatalog(Protocol):
     def feedback_identity(self) -> dict: ...
+    def verify_catalog_evidence(self, evidence) -> dict: ...
     def field_partition(self, *, region, delay, universe, dataset_id, retain=False) -> dict: ...
 
 
 class RegularFeedbackReview:
     def __init__(self, tasks, catalog: FeedbackCatalog, publisher: EvidencePublisher):
-        self.tasks, self.catalog, self.publisher = tasks, catalog, publisher
+        self.tasks, self.catalog = tasks, catalog
+        self.publication = FeedbackPublication(publisher)
 
     def _source(self, task_id, batch_ref):
         row = self.tasks.load(task_id)
@@ -45,10 +48,10 @@ class RegularFeedbackReview:
         context = BatchRepository(child).load_context()
         identity = self.catalog.feedback_identity()
         if (context.field_research_version != 3 or parent.memory_account_namespace != identity["memory_account_namespace"]
-                or context.memory_account_namespace != parent.memory_account_namespace
-                or not verified_account_child(owner, parent, child)):
+                or context.memory_account_namespace != parent.memory_account_namespace):
             raise ValueError("feedback requires verified account-owned production readback")
-        return child, context, identity
+        platform = account_child_evidence(owner, parent, child)
+        return child, context, {**identity, "platform_source": platform["source_refs"]}
 
     def inspect(self, *, task_id, batch_ref, after=None, limit=50):
         child, _, _ = self._source(task_id, batch_ref)
@@ -81,6 +84,19 @@ class RegularFeedbackReview:
         values = regular_feedback_proposals(child, gate=gate)
         if not any(fingerprint_json(value) == sha256 and value == staged for value in values):
             raise ValueError("feedback source changed or cannot be reproduced")
+        def verify(key, record):
+            if (key.account_namespace != identity["catalog_account_namespace"] or key.origin != identity["origin"]
+                    or key.scope != {name: context.scope[name] for name in ("region", "delay", "universe")}
+                    or key.dataset_id != context.dataset_id or key.kind != staged["kind"]
+                    or key.entity_id != sha256 or record["body"]["platform_source"] != identity["platform_source"]):
+                raise ValueError("prepared feedback publication identity mismatch")
+            if self.catalog.verify_catalog_evidence(record["evidence"])["status"] != "VERIFIED_HISTORICAL":
+                raise ValueError("prepared feedback catalog evidence unavailable")
+        return self.publication.accept(FeedbackProposalStore(child), sha256,
+            prepare=lambda: self._prepare(context, identity, staged, task_id, batch_ref, sha256, review_note),
+            verify=verify, feedback=staged, review_note=review_note)
+
+    def _prepare(self, context, identity, staged, task_id, batch_ref, sha256, review_note):
         scope = {key: context.scope[key] for key in ("region", "delay", "universe")}
         partition = self.catalog.field_partition(**scope, dataset_id=context.dataset_id, retain=True)
         evidence = partition["evidence"]
@@ -98,6 +114,6 @@ class RegularFeedbackReview:
         body = {"feedback": staged, "review": {"decision": "ACCEPT_AS_ADVISORY",
                 "note": review_note, "proposal_sha256": sha256, "task_id": task_id,
                 "batch_ref": batch_ref}, "field_definition_sha256": {field: current[field] for field in fields},
-                "qualification_authority": False}
+                "platform_source": identity["platform_source"], "qualification_authority": False}
         record = proposal(key, evidence, body, "explicit-feedback-review")
-        return self.publisher.publish(key, record, expected=None)
+        return record

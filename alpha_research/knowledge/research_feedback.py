@@ -70,7 +70,12 @@ class FeedbackProposalStore:
         names = sorted(path.stem for path in directory.glob("*.json")
                        if len(path.stem) == 64 and all(c in "0123456789abcdef" for c in path.stem)
                        and (after is None or path.stem > after))
-        items = [{"sha256": digest, "proposal": self.load(digest)} for digest in names[:limit]]
+        items = []
+        for digest in names[:limit]:
+            review = self.review(digest)
+            items.append({"sha256": digest, "proposal": self.load(digest),
+                          "publication": ({"status": review["status"], "receipt": review.get("receipt"),
+                                           "reason": review.get("reason")} if review else {"status": "PENDING_REVIEW"})})
         retries = {}
         for phase in ("readback", "qualified"):
             record = read_json(self.safe_path("retry-" + phase + ".json"))
@@ -80,6 +85,20 @@ class FeedbackProposalStore:
                 retries[phase] = record
         return {"items": items, "retry": retries,
                 "next_cursor": names[limit - 1] if len(names) > limit else None}
+
+    def review(self, digest):
+        path = self.safe_path("review-" + digest_value(digest) + ".json")
+        if not path.exists():
+            return None
+        record = read_json(path)
+        if (not is_sealed_state(record) or record.get("schema_version") != 1
+                or record.get("proposal_sha256") != digest
+                or fingerprint_json(record.get("record")) != record.get("record_sha256")):
+            raise ValueError("feedback review intent damaged")
+        return record
+
+    def save_review(self, digest, record):
+        write_sealed_json(self.safe_path("review-" + digest_value(digest) + ".json"), record)
 
     def retain(self, proposal):
         digest = fingerprint_json(proposal)

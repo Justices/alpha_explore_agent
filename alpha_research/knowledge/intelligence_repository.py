@@ -84,6 +84,11 @@ class IntelligenceRepository:
             raise ValueError("unsupported feedback kind")
         return self._scan_partition(partition, kind, after=after, limit=limit)
 
+    def native_feedback(self, scope, identity, *, after=None, limit=8):
+        partition = {"evidence": {"kind": "native_readback", "scope": scope,
+                                  "account_namespace": identity["account_namespace"], "origin": identity["origin"]}}
+        return self._scan_partition(partition, "native_research_feedback", after=after, limit=limit)
+
     def directions(self, partition, *, after=None, limit=25):
         result = self._scan_partition(partition, "research_direction", after=after, limit=limit)
         result["items"] = [{"direction_id": row["entity_id"], "sha256": row["sha256"],
@@ -123,7 +128,8 @@ class IntelligenceRepository:
                 if key.scope != template.scope or key.dataset_id != template.dataset_id:
                     continue
                 items.append({"entity_id": key.entity_id, "sha256": digest,
-                              "status": "AVAILABLE" if record["evidence"]["sha256"] == partition["snapshot_sha256"] else "STALE",
+                              "status": ("HISTORICAL" if kind == "native_research_feedback" else
+                                         "AVAILABLE" if record["evidence"]["sha256"] == partition["snapshot_sha256"] else "STALE"),
                               "body": checked["record"]["body"]})
                 if len(items) >= limit:
                     break

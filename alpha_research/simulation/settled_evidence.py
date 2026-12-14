@@ -4,7 +4,7 @@ import re
 from alpha_research.state.store import file_sha256, read_json
 
 
-def settled_platform_evidence(workspace, *, task_id, account_namespace, binding, batch_id, label, rows):
+def settled_platform_evidence(workspace, *, task_id, account_namespace, binding, batch_id, label, rows, strict=True):
     root = Path(workspace)
     if (not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value)
                 for value in (binding.case_key, binding.run_id))
@@ -34,7 +34,7 @@ def settled_platform_evidence(workspace, *, task_id, account_namespace, binding,
             or read_json(output) != rows):
         raise ValueError("settled platform evidence identity or checksum mismatch")
     request = read_json(paths["request"])
-    if (not isinstance(request, dict) or request.get("case_key") != binding.case_key
+    if strict and (not isinstance(request, dict) or request.get("case_key") != binding.case_key
             or request.get("run_id") != binding.run_id or request.get("batch_id") != batch_id
             or request.get("label") != label):
         raise ValueError("settled platform request identity mismatch")

@@ -25,6 +25,12 @@ class CatalogReader:
             "fetched_at": snapshot["metadata"]["fetched_at"],
         })
 
+    def knowledge_identity(self):
+        account = self.snapshots.account_namespace()
+        if not account:
+            raise PlatformError("knowledge account identity unavailable")
+        return {"account_namespace": account, "origin": self.transport.client.base_url}
+
     def pinned_field_partition(self, params):
         """Read only the already admitted case's exact field catalog; no fetch."""
         if self.workspace.binding is None:

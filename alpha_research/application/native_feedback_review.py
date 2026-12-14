@@ -1,6 +1,7 @@
 """Explicit review of native scope-bound readback; no invented Dataset identity."""
 from pathlib import Path
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal, text_value, digest_value
+from alpha_research.knowledge.feedback_publication import FeedbackPublication
 from alpha_research.state.runs import RunRepository
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.fingerprint import fingerprint_json
@@ -9,7 +10,8 @@ from alpha_research.workflows.native_feedback import native_feedback_proposal, n
 
 class NativeFeedbackReview:
     def __init__(self, tasks, catalog, publisher):
-        self.tasks, self.catalog, self.publisher = tasks, catalog, publisher
+        self.tasks, self.catalog = tasks, catalog
+        self.publication = FeedbackPublication(publisher)
 
     def _source(self, task_id, batch_ref):
         task = self.tasks.load(task_id)
@@ -55,4 +57,9 @@ class NativeFeedbackReview:
         body = {"feedback": value, "review": {"decision": "ACCEPT_AS_ADVISORY", "note": review_note,
                 "proposal_sha256": sha256, "task_id": task_id, "batch_ref": batch_ref},
                 "qualification_authority": False}
-        return self.publisher.publish(key, proposal(key, evidence, body, "explicit-feedback-review"), expected=None)
+        record = proposal(key, evidence, body, "explicit-feedback-review")
+        def verify(previous_key, previous_record):
+            if previous_key != key or previous_record != record:
+                raise ValueError("native feedback review evidence changed")
+        return self.publication.accept(native_store(path), sha256, prepare=lambda: record,
+                                       verify=verify, feedback=value, review_note=review_note)

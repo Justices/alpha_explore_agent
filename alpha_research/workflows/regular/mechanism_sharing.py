@@ -88,15 +88,19 @@ def _manifest(owner, batch, record):
             "memory_sha256": fingerprint_json(record)}
 
 
-def verified_account_child(owner, context, child):
+def account_child_evidence(owner, context, child, *, strict=True):
     if (child.parent != context.batch_dir / "execution" or not _safe(child, context.batch_dir)
             or not _BATCH.fullmatch(child.name)):
-        return False
+        raise ValueError("child batch ownership mismatch")
     from alpha_research.simulation.settled_evidence import settled_platform_evidence
+    return settled_platform_evidence(owner.root, task_id=owner.task_id,
+        account_namespace=context.memory_account_namespace, binding=context.platform_binding,
+        batch_id=child.name, label="production", rows=BatchRepository(child).production_receipt().rows, strict=strict)
+
+
+def verified_account_child(owner, context, child):
     try:
-        settled_platform_evidence(owner.root, task_id=owner.task_id,
-            account_namespace=context.memory_account_namespace, binding=context.platform_binding,
-            batch_id=child.name, label="production", rows=BatchRepository(child).production_receipt().rows)
+        account_child_evidence(owner, context, child, strict=False)
         return True
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         return False
