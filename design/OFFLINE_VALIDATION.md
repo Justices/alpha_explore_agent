@@ -701,3 +701,21 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 新增 `/vue/#/candidates`：Agent Candidate 池与手工 Alpha 分区；Region、Workflow、Candidate 状态、ID 搜索与 Sharpe/Fitness/Turnover/Drawdown 筛选；缺失指标在启用阈值时不匹配；最多选择四条并跳转现有 ComparePage。
 - Agent 候选指标继续要求唯一 Candidate ID + Alpha ID + policy SHA + evidence SHA 匹配且非 `OFFLINE_DOMAIN_MOCK`。池不可读时不以手工记录补位。手工详情保留字段、算子、Idea、数据/算子理由、经济含义、设置和单位；手工状态不视为 Agent 资格。
 - 新增候选筛选纯函数契约用例，已编写未运行。Vue SFC 模板编译、npm 测试、Vite 构建、浏览器交互和跨平台回归均 PENDING。未触发真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+## 2026-12-14 · §11 M4–M6 完整本地施工的离线验收
+
+本记录接续 §11.23 的首轮，不以那一轮局部验证代替整包实现。M4/M5 代码范围及六原则逐项复核见 CURRENT_DESIGN.md §11.24。早期 M4/M5 代码已由本地并行工作提交到 `fdf9130`，Vue 迁移由其后多个提交实现；以下证据针对实际工作树，最终固定源码 SHA 与全量回归结论须在运行结束后补记。没有真实 BRAIN、模型服务、Simulation 或 Alpha 提交。
+
+| 验收范围 | 已执行的离线证据 | 未决边界 |
+| --- | --- | --- |
+| M4 逐字段语义、研究方法/信号模式、分类/历史/冲突、可选知识消费 | 数据认知、认知任务、知识库及 M3 反馈专项通过；损坏 latest 可列历史且正常消费拒绝，手选版本恢复在实体锁下验摘要，健康指针不能覆盖。 | 模型语义与经济假设只为 PROPOSED/UNVERIFIED；字段间实证关系无原始配对或反事实证据。 |
+| M5 多 Dataset 精确 Field 预研、待办与历史、Vue/旧版工作台 | 分组任务、Workbench、HTTP 及 Vue 静态资产专项通过；旧版和 Vue 均在本地纯夹具浏览器中完成跨两个 Dataset 选字段及 12+12/总24 预算交互，Vue 提交按钮仅在合法请求后启用，未点击提交。 | 离线夹具不代表当前 BRAIN 目录、真实账号槽位或实际诊断质量；Vue 仍为 `/vue/` 试行入口。 |
+| M6 契约、恢复、性能、构建 | `npm run test:contracts` 37/37，`npm run build` 成功（81 模块）；`tests.test_workbench_vue_assets` 加 `tests.test_workbench` 44/44。`git diff --check`、`compileall` 通过。完整 Windows 回归运行中。 | 跨平台固定 SHA CI、真实平台及模型效果未执行。 |
+
+首次 Windows 全量 `python -m unittest discover -s tests -q` 在 `TEMP/TMP=D:\` 下执行 1850 项、1189.561 秒，结果 **1 failure、12 errors、3 skipped，不能计通过**。其中 11 个错误来自深层测试临时目录在 Windows 清理时 WinError 145；另一个错误与一个失败来自两个 Gateway Popen 替身意外发现本机共享 Runtime。后续为受影响夹具统一使用测试专用 `PortableTemporaryDirectory`，并使替身明确指定隔离 driver/environment。针对上述路径的 38 项和 Dataset 端到端 3 项已单独通过；再次完整回归的最终结果另记。生产 Runtime 的共享准入及知识内容路径没有因此改变。
+
+三个可复查的本地 JSON 基准位于 `design/validation/`：`m6_operator_catalog_20261214.json`、`m6_research_pipeline_20261214.json`、`m6_native_benchmark_20261214.json`。算子目录在替身冷读 1 次 GET，同 Case 热读 24 次 0 GET；新 Case pin 和新 Task 共享热缓存均 0 GET。Regular 固定 24 表达式/6 组的串行/延后基准为 30656/28781 ms，首个替身 POST 18234/6015 ms；PPA 为 30297/28937 ms、16484/9203 ms。Super、Super 来源 Optimization、Regular 来源 Optimization 各有成功和丢失响应两条原生路径；成功 `COMPLETED/READ_BACK` 且 used=1/reserved=0，丢失响应 `BLOCKED/OUTCOME_UNKNOWN` 且 used=0/reserved=1，均只发送一次替身请求。这些计时与次数来自本机合成端口，不能推断真实 HTTP 延迟、真实 Token、物理槽位占用或收益。
+
+浏览器检查使用 `tests/manual_ui_fixture.py`，它只提供固定 HTTP JSON，不创建 BRAIN session。第一次 Vue 检查因夹具缺少 `source=BRAIN` 而按前端契约拒绝范围；补齐平台响应形状后，按 Region=USA、Delay=1、Universe=TOP3000 选择 analyst10 与 fundamental6 各一个字段，界面显示 2 字段/2 Dataset、预算 12+12，并启用待用户明确授权的启动按钮。该按钮未触发。旧版也观察到跨 Dataset 切换后已选字段和各组预算保留。未使用浏览器测试结果声称真实平台联通。
+
+M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在完整回归、固定源码和跨平台结果落定后评定。实证经济关系、真实 BRAIN/模型兼容和真实研究表现持续为 PENDING，不允许用合成性能或模型文字补足。
