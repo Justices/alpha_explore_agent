@@ -110,7 +110,7 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
   await mockWorkbenchApi(page)
   await page.goto('/vue/#/candidates')
   await expect(page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})).toBeVisible()
-  await expect(page.getByText('pass / 0.21')).toBeVisible()
+  await expect(page.getByText('pass / 0.21').first()).toBeVisible()
   const evidenceDetails=page.locator('details').filter({hasText:'AGENT-1 · 研究与证据详情'})
   await evidenceDetails.locator('summary').click()
   await expect(evidenceDetails.locator('pre.detail')).toContainText('local_self_correlation')
