@@ -45,11 +45,45 @@ class FeedbackProposalStore:
     def __init__(self, batch):
         self.root = Path(batch) / "intelligence_feedback"
 
-    def retain(self, proposal):
-        digest = fingerprint_json(proposal)
-        path = self.root / (digest + ".json")
+    def safe_path(self, name):
+        if Path(name).name != name:
+            raise ValueError("invalid feedback file")
+        path = self.root / name
         if any(item.is_symlink() for item in (path, *path.parents)):
             raise ValueError("untrusted feedback path")
+        return path
+
+    def load(self, digest):
+        path = self.safe_path(digest_value(digest) + ".json")
+        record = read_json(path)
+        if (not is_sealed_state(record) or record.get("schema_version") != 1
+                or record.get("sha256") != digest or fingerprint_json(record.get("proposal")) != digest):
+            raise ValueError("invalid feedback proposal")
+        return record["proposal"]
+
+    def list(self, *, limit=50, after=None):
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("invalid feedback page size")
+        if after is not None:
+            digest_value(after)
+        directory = self.safe_path("placeholder").parent
+        names = sorted(path.stem for path in directory.glob("*.json")
+                       if len(path.stem) == 64 and all(c in "0123456789abcdef" for c in path.stem)
+                       and (after is None or path.stem > after))
+        items = [{"sha256": digest, "proposal": self.load(digest)} for digest in names[:limit]]
+        retries = {}
+        for phase in ("readback", "qualified"):
+            record = read_json(self.safe_path("retry-" + phase + ".json"))
+            if record is not None:
+                if not is_sealed_state(record) or record.get("phase") != phase or record.get("schema_version") != 1:
+                    raise ValueError("invalid feedback retry receipt")
+                retries[phase] = record
+        return {"items": items, "retry": retries,
+                "next_cursor": names[limit - 1] if len(names) > limit else None}
+
+    def retain(self, proposal):
+        digest = fingerprint_json(proposal)
+        path = self.safe_path(digest + ".json")
         with SingleWriterLock(self.root / ".publish.lock"):
             if path.exists():
                 old = read_json(path)

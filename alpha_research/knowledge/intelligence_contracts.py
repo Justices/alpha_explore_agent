@@ -6,7 +6,8 @@ import re
 from alpha_research.state.fingerprint import fingerprint_json
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
-KINDS = frozenset({"category_taxonomy", "dataset_taxonomy", "research_direction"})
+KINDS = frozenset({"category_taxonomy", "dataset_taxonomy", "research_direction",
+                   "data_feedback", "research_feedback"})
 
 
 def text_value(value, maximum=512):

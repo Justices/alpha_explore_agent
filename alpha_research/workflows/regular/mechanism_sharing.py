@@ -88,42 +88,43 @@ def _manifest(owner, batch, record):
             "memory_sha256": fingerprint_json(record)}
 
 
-def _verified_account_children(owner, context, result):
+def verified_account_child(owner, context, child):
     binding = context.platform_binding
     if not all(re.fullmatch(r"[A-Za-z0-9_-]+", v) for v in (binding.case_key, binding.run_id)):
         return False
     platform = (owner.root / "state" / "platform" / "cases" / binding.case_key
                 / "sessions" / binding.run_id / "batches")
-    children = result.get("child_batches")
-    if not isinstance(children, list) or not children:
+    if (child.parent != context.batch_dir / "execution" or not _safe(child, context.batch_dir)
+            or not _BATCH.fullmatch(child.name)):
         return False
-    for row in children:
-        child = Path(row["batch_dir"])
-        if (child.parent != context.batch_dir / "execution" or not _safe(child, context.batch_dir)
-                or not _BATCH.fullmatch(child.name)):
-            return False
-        output = platform / (child.name + "_production.json")
-        marker_path_ = output.with_suffix(".post_started.json")
-        progress_path = output.with_suffix(".progress.json")
-        request_path = output.with_suffix(".request.json")
-        admission_path = output.with_suffix(".admission.json")
-        if any(not _safe(path, owner.root) or not FS.path(path).is_file()
-               for path in (output, marker_path_, progress_path, request_path, admission_path)):
-            return False
-        marker, progress = read_json(marker_path_), read_json(progress_path)
-        if (not isinstance(marker, dict) or not isinstance(progress, dict)
-                or marker.get("task_id") != owner.task_id
-                or marker.get("account_namespace") != context.memory_account_namespace
-                or progress.get("status") != "COMPLETE"
-                or marker.get("request_sha256") != progress.get("request_sha256")
-                or marker.get("receipt_sha256") != progress.get("receipt_sha256")
-                or file_sha256(request_path) != progress.get("request_sha256")
-                or file_sha256(admission_path) != progress.get("receipt_sha256")
-                or file_sha256(output) != progress.get("output_sha256")):
-            return False
-        if read_json(output) != BatchRepository(child).production_receipt().rows:
-            return False
+    output = platform / (child.name + "_production.json")
+    marker_path_ = output.with_suffix(".post_started.json")
+    progress_path = output.with_suffix(".progress.json")
+    request_path = output.with_suffix(".request.json")
+    admission_path = output.with_suffix(".admission.json")
+    if any(not _safe(path, owner.root) or not FS.path(path).is_file()
+           for path in (output, marker_path_, progress_path, request_path, admission_path)):
+        return False
+    marker, progress = read_json(marker_path_), read_json(progress_path)
+    if (not isinstance(marker, dict) or not isinstance(progress, dict)
+            or marker.get("task_id") != owner.task_id
+            or marker.get("account_namespace") != context.memory_account_namespace
+            or progress.get("status") != "COMPLETE"
+            or marker.get("request_sha256") != progress.get("request_sha256")
+            or marker.get("receipt_sha256") != progress.get("receipt_sha256")
+            or file_sha256(request_path) != progress.get("request_sha256")
+            or file_sha256(admission_path) != progress.get("receipt_sha256")
+            or file_sha256(output) != progress.get("output_sha256")):
+        return False
+    if read_json(output) != BatchRepository(child).production_receipt().rows:
+        return False
     return True
+
+
+def _verified_account_children(owner, context, result):
+    children = result.get("child_batches")
+    return (isinstance(children, list) and bool(children)
+            and all(verified_account_child(owner, context, Path(row["batch_dir"])) for row in children))
 
 
 def publication_valid(owner, batch, record, result, manifest):

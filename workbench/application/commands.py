@@ -22,6 +22,10 @@ class WorkbenchCommands:
             return self.start(path, request, credentials)
         if path == "/api/field-prestudy":
             return self.start_prestudy(request, credentials)
+        if path == "/api/intelligence/feedback":
+            self.workspace.open(credentials)
+            from workbench.application.feedback import feedback_command
+            return feedback_command(self.workspace, request)
         if path == "/api/intelligence/tasks":
             return self.start_cognition(request, credentials)
         if path in {"/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions"}:

@@ -11,7 +11,7 @@ from alpha_research.observability import bind_log_context, get_logger
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows, qualified_feedback_rows
-from alpha_research.workflows.regular.intelligence_feedback import stage_regular_feedback
+from alpha_research.workflows.regular.intelligence_feedback import attempt_regular_feedback
 from alpha_research.workflows.regular.errors import (
     ResearchError, BatchRecoveryRequired, network_recovery_code, recovery_failure_code,
 )
@@ -138,7 +138,9 @@ class SimulationDispatcher:
 
     def _stage_intelligence_feedback(self, child, gate=None):
         try:
-            stage_regular_feedback(child, gate=gate)
+            result = attempt_regular_feedback(child, gate=gate)
+            if result["status"] == "RETRY_REQUIRED":
+                logger.warning("认知反馈待重试 batch=%s error_type=%s", child.name, result["reason"])
         except Exception as exc:
             # This is optional, reconstructible local knowledge. Never alter
             # a settled Simulation or qualification because a write failed.

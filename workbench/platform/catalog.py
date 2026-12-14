@@ -27,6 +27,9 @@ class PlatformCatalog:
     def category_partition(self, **params):
         return self.catalog.category_partition(**params)
 
+    def feedback_identity(self):
+        return self.catalog.feedback_identity()
+
     def verify_catalog_evidence(self, evidence):
         return self.catalog.verify_catalog_evidence(evidence)
 

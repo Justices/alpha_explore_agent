@@ -162,6 +162,15 @@ class PlatformCatalog:
                              "origin": origin, "scope": scope, "category_id": category_id,
                              "sha256": digest, "retained": retain, "observed_at": observed}}
 
+    def feedback_identity(self):
+        """Map two account namespaces using their existing authoritative keys."""
+        memory = self.service.identity.namespace()
+        catalog = self.service.snapshots.account_namespace()
+        if not memory or not catalog:
+            raise ValueError("feedback account identity unavailable")
+        return {"memory_account_namespace": memory, "catalog_account_namespace": catalog,
+                "origin": self.service.client.base_url}
+
     def verify_catalog_evidence(self, evidence):
         """Verify historical source identity and bytes; never refresh or admit work."""
         runtime = self.service.catalog
