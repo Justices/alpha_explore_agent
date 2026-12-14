@@ -38,7 +38,7 @@ export async function knowledgeHistory(scope,dataset,{directionId='',view='versi
 }
 export async function feedbackInbox(cursor=null) {
   const {body}=await postJson('/api/intelligence/feedback',{action:'inbox',cursor,limit:10})
-  if(!Array.isArray(body?.items)||!(body.next_cursor===null||typeof body.next_cursor==='string'))
+  if(!Array.isArray(body?.items) || !(body.next_cursor===null || (body.next_cursor && typeof body.next_cursor==='object' && !Array.isArray(body.next_cursor) && typeof body.next_cursor.task_id==='string' && typeof body.next_cursor.batch_ref==='string' && (body.next_cursor.proposal_cursor===null || typeof body.next_cursor.proposal_cursor==='string'))))
     throw new Error('反馈待办读取结果格式无效')
   return body
 }
