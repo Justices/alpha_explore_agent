@@ -32,33 +32,41 @@ export function mergeRecords(local, incoming) {
 export function createManualCase(fields) {
   const name=optionalCaseText(fields.name,'任务名称')
   if(!name)throw new Error('请填写研究名称')
-  if(!['regular','super','optimization'].includes(fields.workflow))throw new Error('工作流无效')
+  const workflow=fields.workflow
+  if(!['regular','super','optimization'].includes(workflow))throw new Error('工作流无效')
   const region=optionalCaseText(fields.region,'Region')
-  const sourceId=optionalCaseText(fields.sourceId,'来源 Alpha ID')
-  if(fields.workflow==='optimization'?!sourceId:!region)
+  const sourceId=workflow==='optimization'?optionalCaseText(fields.sourceId,'来源 Alpha ID'):null
+  if(workflow==='optimization'?!sourceId:!region)
     throw new Error('请填写所需的 Region 或来源 Alpha ID')
-  const delay=fields.workflow==='regular'?1:
-    fields.workflow==='super'&&fields.delay!==''&&fields.delay!=null?Number(fields.delay):null
-  if(delay!==null&&(!Number.isSafeInteger(delay)||delay<0))
-    throw new Error('Delay 必须是非负整数')
-  const sourceType=optionalCaseText(fields.sourceType,'来源类型')
-  if(sourceType&& !['regular','super'].includes(sourceType))throw new Error('来源类型必须是 Regular 或 Super')
-  const row={id:crypto.randomUUID(),name,workflow:fields.workflow,phase:'scope',
+  const dataset=workflow==='regular'?optionalCaseText(fields.dataset,'Dataset'):null
+  const category=workflow==='regular'?optionalCaseText(fields.category,'Category'):null
+  const universe=workflow==='regular'?optionalCaseText(fields.universe,'Universe'):null
+  let delay=null
+  if(workflow==='regular')delay=1
+  else if(workflow==='super'&&fields.delay!==''&&fields.delay!=null){
+    delay=Number(fields.delay)
+    if(!Number.isSafeInteger(delay)||delay<0)throw new Error('Delay 必须是非负整数')
+  }
+  let sourceType=null,sourceSnapshot=null
+  if(workflow==='optimization'){
+    sourceType=optionalCaseText(fields.sourceType,'来源类型')
+    if(sourceType&&!['regular','super'].includes(sourceType))throw new Error('来源类型必须是 Regular 或 Super')
+    sourceSnapshot=optionalCaseText(fields.sourceSnapshot,'来源快照')
+  }
+  const objective=optionalCaseText(fields.objective,'研究目标')
+  const constraints=optionalCaseText(fields.constraints,'额外硬约束')
+  const scopeEvidence=optionalCaseText(fields.scopeEvidence,'范围证据')
+  const coverage=optionalCaseText(fields.coverage,'范围覆盖')
+  const budget=optionalCaseText(fields.budget,'预算')
+  return {id:crypto.randomUUID(),name,workflow,phase:'scope',
     ...(region?{region:region.toUpperCase()}:{}),
-    ...(optionalCaseText(fields.dataset,'Dataset')?{dataset:optionalCaseText(fields.dataset,'Dataset')}:{}),
-    ...(optionalCaseText(fields.category,'Category')?{category:optionalCaseText(fields.category,'Category')}:{}),
-    ...(optionalCaseText(fields.universe,'Universe')?{universe:optionalCaseText(fields.universe,'Universe')}:{}),
+    ...(dataset?{dataset}:{}),...(category?{category}:{}),...(universe?{universe}:{}),
     ...(delay!==null?{delay}:{}),
-    ...(fields.workflow==='optimization'?{sourceId,...(sourceType?{sourceType}:{}),
-      ...(optionalCaseText(fields.sourceSnapshot,'来源快照')?{sourceSnapshot:optionalCaseText(fields.sourceSnapshot,'来源快照')}:{} )}:{}),
-    ...(optionalCaseText(fields.objective,'研究目标')?{objective:optionalCaseText(fields.objective,'研究目标')}:{}),
-    ...(optionalCaseText(fields.constraints,'额外硬约束')?{constraints:optionalCaseText(fields.constraints,'额外硬约束')}:{}),
-    ...(optionalCaseText(fields.scopeEvidence,'范围证据')?{scopeEvidence:optionalCaseText(fields.scopeEvidence,'范围证据')}:{}),
-    ...(optionalCaseText(fields.coverage,'范围覆盖')?{coverage:optionalCaseText(fields.coverage,'范围覆盖')}:{}),
-    ...(optionalCaseText(fields.budget,'预算')?{budget:optionalCaseText(fields.budget,'预算')}:{}),
-    ...(fields.workflow==='regular'?{ppa:fields.ppa===true}:{}),
+    ...(workflow==='optimization'?{sourceId,...(sourceType?{sourceType}:{}),...(sourceSnapshot?{sourceSnapshot}:{})}:{}),
+    ...(objective?{objective}:{}),...(constraints?{constraints}:{}),
+    ...(scopeEvidence?{scopeEvidence}:{}),...(coverage?{coverage}:{}),...(budget?{budget}:{}),
+    ...(workflow==='regular'?{ppa:fields.ppa===true}:{}),
     history:[{phase:'scope',at:new Date().toISOString()}]}
-  return row
 }
 export function createManualAlpha(fields,cases) {
   const caseRecord=cases.find(x=>x.id===fields.caseId)

@@ -127,6 +127,7 @@ test('manual Super and Optimization creation keep workflow-specific scope contra
   const superCase=createManualCase({name:'Super',workflow:'super',region:'USA',delay:'0'})
   assert.equal(superCase.delay,0)
   assert.equal(Object.hasOwn(superCase,'dataset'),false)
+  assert.equal(Object.hasOwn(superCase,'ppa'),false)
   const optimization=createManualCase({name:'Optimization',workflow:'optimization',sourceId:'YPaepL9o',
     sourceType:'regular',sourceSnapshot:'sha256:source',region:'USA'})
   assert.equal(optimization.sourceId,'YPaepL9o')
@@ -149,7 +150,7 @@ test('manual Alpha creation retains fields, operators and three research rationa
   assert.equal(row.dataReason,'analyst estimates are forward looking')
   assert.equal(row.operatorReason,'rank normalizes cross-section')
   assert.equal(row.economics,'underreaction to revisions')
-  assert.equal(row.operatorCount,undefined)
+  assert.equal(row.operatorCount,3)
   assert.equal(row.auditStatus,'pending')
 })
 test('manual Alpha creation rejects a Dataset outside the Case hard constraint',()=>{
