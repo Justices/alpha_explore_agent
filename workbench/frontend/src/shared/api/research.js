@@ -60,6 +60,7 @@ export async function readTasks() {
 }
 export const readTaskPage = options => readPage('/api/tasks', options)
 export const readCampaignPage = options => readPage('/api/campaigns', options)
+export const readRuntimePage = options => readPage('/api/runtime-history', options)
 export async function readSummary(id, taskId) {
   return (await getJson('/api/research-summary?' + new URLSearchParams({ id, task_id: taskId || '' }))).body
 }

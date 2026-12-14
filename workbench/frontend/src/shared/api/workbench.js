@@ -7,8 +7,8 @@ function ensureObject(value, label) {
   return value
 }
 
-export async function readAgentStatus(options) {
-  const { body } = await getJson('/api/status', options)
+export async function readAgentStatus({view='full',...options}={}) {
+  const { body } = await getJson('/api/status'+(view==='full'?'':'?'+new URLSearchParams({view})), options)
   return ensureObject(body, 'Agent 状态')
 }
 

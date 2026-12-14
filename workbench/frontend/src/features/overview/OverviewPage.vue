@@ -1,11 +1,15 @@
 <script setup>
-import { computed } from 'vue'
+import { computed,watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import { overviewCounts, summaryRows } from './overview.js'
+import {readRecordPage} from '../../shared/api/records.js'
+import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
 
 const store = useWorkbenchStore()
-const counts = computed(() => overviewCounts(store.records, store.agent))
+const {result:manualPage,items:manualRows,error:manualError,loading:manualLoading,refresh:refreshManual}=usePagedQuery(args=>readRecordPage('cases',args))
+const counts = computed(() => overviewCounts(manualPage.value, store.agent))
+watch(()=>store.refreshVersion,()=>{if(!manualLoading.value)refreshManual()})
 const rows = computed(() => summaryRows(store.agent))
 </script>
 
@@ -16,6 +20,7 @@ const rows = computed(() => summaryRows(store.agent))
     </div>
   </div>
   <StatePanel title="Agent 研究状态 · 只读" :error="store.errors.agent" :loading="store.loading && !store.agent" :empty="!store.agent || !rows.length">
+    <p class="notice">有界状态预览（各来源最多 20 条） · <RouterLink to="/tasks">完整任务与执行证据</RouterLink> · <RouterLink to="/audit">完整审核历史</RouterLink>。</p>
     <div class="scroll">
       <table><thead><tr><th>类型</th><th>研究 ID</th><th>实际状态</th></tr></thead>
         <tbody>
@@ -26,9 +31,10 @@ const rows = computed(() => summaryRows(store.agent))
       </table>
     </div>
   </StatePanel>
-  <StatePanel title="手工研究记录" :error="store.errors.recordsResult" :loading="store.loading && !store.recordsResult" :empty="!store.records || !store.records.cases.length">
+  <StatePanel title="手工研究记录" :error="manualError" :loading="manualLoading&&!manualPage" :empty="!manualRows.length">
+    <p class="notice">最多 20 条预览 · <RouterLink to="/records">进入手工记录中心</RouterLink></p>
     <div class="cards">
-      <article v-for="item in store.records?.cases || []" :key="item.id" class="card">
+      <article v-for="item in manualRows" :key="item.id" class="card">
         <h3>{{ item.name || item.id || '未命名' }}</h3>
         <p>{{ item.workflow }} · {{ item.region || '区域待解析' }} · {{ item.phase || '阶段未记录' }}</p>
         <p>{{ item.objective || '研究目标待补' }}</p>

@@ -1725,3 +1725,6 @@ Dataset 浏览入口支持服务端页码、搜索、ID 排序；使用原账号
 ### 14.15 E/F 按业务视图拆分状态读取
 
 新增共享 workspace_records 读取投影，审核和执行证据复用 shared/isolated 归属规则；执行记录歧义禁止恢复。/api/runtime-history 从完整 Super/Optimization run/source/branch 记录分页，不再受每根 200 条截断；既有状态与资格不重算。/api/status?view=policy 仅返回当前策略（不读工作区历史）；view=overview 调用有界 Campaign/runtime/evaluation 查询及原池计数，输出每节最多 20 条轻量预览与总数，不传完整证据。无参数 full 保留 CLI/旧调用兼容；服务器仍需扫描原文件以核验完整性，未引入新索引。Vue 接线待本批后续。
+
+
+Vue 根 store 依据路由只读实际所需资源：overview 轻量总览，audit 策略，tasks 当前启动/槽位，research/system 槽位，其他页面不加载全量 Agent 或手工 JSON；每页仍刷新凭证。任务中心执行证据采用独立分页/轮询，删除重复领域表；审核移除重复无分页最新列表，保留完整 Candidate/Preferred 审核分页。总览只展示有界预览与全局计数。路由切换作废前一视图的请求序列，刷新版本使用单调计数供分页页读取。未执行真实浏览器回归。

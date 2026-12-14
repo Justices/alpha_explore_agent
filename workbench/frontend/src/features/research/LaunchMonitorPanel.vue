@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { issueResearchAction } from '../../shared/api/research.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -26,16 +26,11 @@ function searchHistory(){historyFilter.value=historyQuery.value.trim();loadHisto
 const events=computed(()=>Array.isArray(status.value?.events)?status.value.events:[])
 const canStop=computed(()=>status.value?.status==='running'&&!!status.value?.launch_id&&!status.value?.stop_requested)
 const canAcknowledge=computed(()=>status.value?.status==='execution_unknown'&&!!status.value?.launch_id)
-let launchTimer=null,agentTimer=null,disposed=false
+let launchTimer=null,disposed=false
 async function pollLaunch(){
   if(disposed)return
   await store.refreshLaunchState()
   if(!disposed)launchTimer=setTimeout(pollLaunch,2500)
-}
-async function pollAgent(){
-  if(disposed)return
-  await store.refreshAgentState()
-  if(!disposed)agentTimer=setTimeout(pollAgent,status.value?.status==='running'?10000:30000)
 }
 async function act(action){
   if(busy.value||!status.value?.launch_id)return
@@ -53,8 +48,9 @@ async function act(action){
   finally{busy.value=false}
 }
 function label(value){return value===null||value===undefined||value===''?'—':String(value)}
-onMounted(()=>{pollLaunch();pollAgent();loadHistory(1)})
-onUnmounted(()=>{disposed=true;historyGeneration++;historyController?.abort();clearTimeout(launchTimer);clearTimeout(agentTimer)})
+onMounted(()=>{pollLaunch();loadHistory(1)})
+watch(()=>store.refreshVersion,()=>{if(!historyBusy.value)loadHistory()})
+onUnmounted(()=>{disposed=true;historyGeneration++;historyController?.abort();clearTimeout(launchTimer)})
 </script>
 <template>
   <StatePanel title="本地启动状态 · 执行日志与历史" :error="store.errors.launchStatus||''" :loading="store.loading&&!store.launchStatus" :empty="!store.launchStatus">

@@ -1,58 +1,77 @@
 import { defineStore } from 'pinia'
-import { readAgentStatus, readRecords, readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
+import { readAgentStatus, readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
 import { readSlots } from '../api/research.js'
-const readers = {
-  recordsResult: readRecords, credentials: readCredentialStatus
+
+export function pageReads(name){
+  return {agentView:name==='overview'?'overview':name==='audit'?'policy':null,
+    launch:name==='tasks',slots:['tasks','research','system'].includes(name)}
 }
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
-    agent: null, recordsResult: null, launchStatus: null, credentials: null, slots: null,
-    errors: {}, loading: false, refreshedAt: null, requestSequence: 0,
-    launchRequestSequence: 0, agentRequestSequence: 0
+    pageName:null,agent:null,launchStatus:null,credentials:null,slots:null,
+    errors:{},loading:false,refreshedAt:null,refreshVersion:0,requestSequence:0,
+    launchRequestSequence:0,agentRequestSequence:0
   }),
-  getters: { records: s => s.recordsResult?.records ?? null },
   actions: {
-    async refreshLaunchState() {
-      const sequence = ++this.launchRequestSequence
-      const results = await Promise.allSettled([readLaunchStatus(), readSlots()])
-      if (sequence !== this.launchRequestSequence) return
-      const errors = { ...this.errors }
-      if (results[0].status === 'fulfilled') { this.launchStatus = results[0].value; delete errors.launchStatus }
-      else { this.launchStatus = null; errors.launchStatus = results[0].reason?.message || '启动状态读取失败' }
-      if (results[1].status === 'fulfilled') { this.slots = results[1].value; delete errors.slots }
-      else { this.slots = null; errors.slots = results[1].reason?.message || '槽位状态读取失败' }
-      this.errors = errors
+    async enterPage(name){
+      if(name===this.pageName)return
+      this.pageName=name
+      this.requestSequence++;this.launchRequestSequence++;this.agentRequestSequence++
+      this.agent=null;this.launchStatus=null;this.slots=null
+      this.errors={}
+      await this.refresh()
     },
-    async refreshAgentState() {
-      const sequence = ++this.agentRequestSequence
-      try {
-        const value = await readAgentStatus()
-        if (sequence !== this.agentRequestSequence) return
-        this.agent = value
-        const errors = { ...this.errors }; delete errors.agent; this.errors = errors
-      } catch (error) {
-        if (sequence !== this.agentRequestSequence) return
-        this.agent = null
-        this.errors = { ...this.errors, agent: error?.message || 'Agent 状态读取失败' }
+    async refreshLaunchState(){
+      const sequence=++this.launchRequestSequence
+      const reads=pageReads(this.pageName)
+      const readers={...(reads.launch?{launchStatus:readLaunchStatus}:{}),...(reads.slots?{slots:readSlots}:{})}
+      const keys=Object.keys(readers)
+      const results=await Promise.allSettled(keys.map(key=>readers[key]()))
+      if(sequence!==this.launchRequestSequence)return
+      const errors={...this.errors}
+      for(const key of ['launchStatus','slots']){
+        if(!keys.includes(key)){this[key]=null;delete errors[key]}
+      }
+      results.forEach((result,index)=>{
+        const key=keys[index]
+        if(result.status==='fulfilled'){this[key]=result.value;delete errors[key]}
+        else{this[key]=null;errors[key]=result.reason?.message||'运行状态读取失败'}
+      })
+      this.errors=errors
+    },
+    async refreshAgentState(){
+      const sequence=++this.agentRequestSequence
+      const view=pageReads(this.pageName).agentView
+      if(!view){this.agent=null;const errors={...this.errors};delete errors.agent;this.errors=errors;return}
+      try{
+        const value=await readAgentStatus({view})
+        if(sequence!==this.agentRequestSequence)return
+        this.agent=value
+        const errors={...this.errors};delete errors.agent;this.errors=errors
+      }catch(error){
+        if(sequence!==this.agentRequestSequence)return
+        this.agent=null;this.errors={...this.errors,agent:error?.message||'Agent 状态读取失败'}
       }
     },
-    async refresh() {
-      const sequence = ++this.requestSequence
-      this.loading = true
-      const keys = Object.keys(readers)
-      const results = await Promise.allSettled(keys.map(key => readers[key]()))
-      if (sequence !== this.requestSequence) return
-      const errors = {}
-      results.forEach((r, i) => {
-        const key = keys[i]
-        if (r.status === 'fulfilled') this[key] = r.value
-        else { this[key] = null; errors[key] = r.reason?.message || '未知读取错误' }
-      })
-      this.errors = errors
-      await Promise.all([this.refreshAgentState(), this.refreshLaunchState()])
-      if (sequence !== this.requestSequence) return
-      this.refreshedAt = new Date().toLocaleString('zh-CN')
-      this.loading = false
+    async refresh(){
+      const sequence=++this.requestSequence
+      this.loading=true
+      const credentialRead=async()=>{
+        try{
+          const value=await readCredentialStatus()
+          if(sequence!==this.requestSequence)return
+          this.credentials=value
+          const errors={...this.errors};delete errors.credentials;this.errors=errors
+        }catch(error){
+          if(sequence!==this.requestSequence)return
+          this.credentials=null;this.errors={...this.errors,credentials:error?.message||'凭证状态读取失败'}
+        }
+      }
+      await Promise.all([credentialRead(),this.refreshAgentState(),this.refreshLaunchState()])
+      if(sequence!==this.requestSequence)return
+      this.refreshedAt=new Date().toLocaleString('zh-CN')
+      this.refreshVersion++
+      this.loading=false
     }
   }
 })

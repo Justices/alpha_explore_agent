@@ -26,6 +26,7 @@ export function researchEvidenceRows(status){
   const groups=[
     ['Super','super',status?.super_runs],
     ['优化来源快照','optimization',status?.optimization_sources],
+    ['优化运行','optimization',status?.optimization_runs],
     ['优化候选分支','optimization',status?.candidate_branches]
   ]
   return groups.flatMap(([kind,workflow,items])=>(Array.isArray(items)?items:[]).filter(row=>row&&typeof row==='object').map((row,index)=>{

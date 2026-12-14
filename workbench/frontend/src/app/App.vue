@@ -1,12 +1,12 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, watch } from 'vue'
 import { navigation, pageByName } from './navigation.js'
 import { useRoute } from 'vue-router'
 import { useWorkbenchStore } from '../shared/state/workbench.js'
 const route = useRoute()
 const store = useWorkbenchStore()
 const currentPage = computed(() => pageByName[route.name] || pageByName.overview)
-onMounted(() => store.refresh())
+watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
 </script>
 <template>
   <div class="layout">
