@@ -4,6 +4,7 @@ export function agentAlphaRows(status) {
   if (pool?.status!=='available' || !Array.isArray(pool.entries)) return []
   const evaluations=Array.isArray(status.current_candidate_evaluations)?status.current_candidate_evaluations:
     Array.isArray(status.candidate_evaluations)?status.candidate_evaluations:[]
+  const preferredEvaluations=Array.isArray(status.preferred_evaluations)?status.preferred_evaluations:[]
   return pool.entries.filter(x=>typeof x.alpha_id==='string'&&typeof x.candidate_id==='string').map(row=>{
     const matches=evaluations.filter(e=>e?.alpha_id===row.alpha_id&&e.candidate_id===row.candidate_id &&
       e.evidence_origin!=='OFFLINE_DOMAIN_MOCK' && e.evidence_sha256===row.latest_evidence_sha256 &&
@@ -11,11 +12,18 @@ export function agentAlphaRows(status) {
       /^[0-9a-f]{64}$/.test(e.policy_sha256||''))
     const e=matches.length===1?matches[0]:null
     const source=(Array.isArray(row.sources)?row.sources:[]).find(x=>x.candidate_id===row.candidate_id)
+    const preferredMatches=preferredEvaluations.filter(p=>p?.candidate_id===row.candidate_id&&p.alpha_id===row.alpha_id&&
+      p.evidence_sha256===row.latest_evidence_sha256&&p.policy_sha256===row.latest_policy_sha256&&
+      p.evidence_origin!=='OFFLINE_DOMAIN_MOCK'&&/^[0-9a-f]{64}$/.test(p.evidence_sha256||'')&&
+      /^[0-9a-f]{64}$/.test(p.policy_sha256||''))
+    const preferredEvidence=preferredMatches.length===1?preferredMatches[0]:null
     const correlations=e?.correlations||{}
+    const localSelf=e?.evidence_refs?.local_self_correlation
+    const gate=e?.gate_evidence||{}
     const pair=correlations.pairwise&&typeof correlations.pairwise==='object'?Object.values(correlations.pairwise).filter(x=>typeof x==='number'&&Number.isFinite(x)):[]
     return {id:row.alpha_id,name:row.alpha_id,source:'Agent',alphaId:row.alpha_id,candidateId:row.candidate_id,
       workflow:e?.workflow||source?.workflow,region:e?.region||source?.region,status:row.candidate_status,preferred:row.preferred_status,
-      ra:e?.ra_fail_count,policy:row.latest_policy_sha256,evidence:row.latest_evidence_sha256,evidenceAvailable:!!e,
+      ra:e?.ra_fail_count??gate.ra_fail_count,policy:row.latest_policy_sha256,evidence:row.latest_evidence_sha256,evidenceAvailable:!!e,\n      localSelf:localSelf&&typeof localSelf==='object'?localSelf:null,\n      localSelfStatus:localSelf&&typeof localSelf==='object'?(localSelf.status||'未决'):'未记录',\n      auditStages:{\n        order:['RA 终态与 fail count','本地自相关预检','平台 PC / SC 与组内相关性','Agent Candidate 完整审计','preferred-v1 优选复核'],\n        ra:{failCount:e?.ra_fail_count??gate.ra_fail_count,correlationAllowed:gate.correlation_allowed},\n        localSelf:localSelf&&typeof localSelf==='object'?localSelf:null,\n        platformCorrelation:{prod:correlations.prod,self:correlations.self,pairwise:correlations.pairwise},\n        candidate:{status:e?.candidate_status??e?.status??row.candidate_status,failures:e?.failures,pending:e?.pending,auditRef:e?.audit_ref},\n        preferred:{status:preferredEvidence?.status??row.preferred_status,evidenceMatched:!!preferredEvidence,qualified:preferredEvidence?.qualified,metrics:preferredEvidence?.metrics,thresholds:preferredEvidence?.thresholds,failures:preferredEvidence?.failures,pending:preferredEvidence?.pending}\n      },preferredEvidenceAvailable:!!preferredEvidence,preferredEvidence:preferredEvidence?{status:preferredEvidence.status,qualified:preferredEvidence.qualified,metrics:preferredEvidence.metrics,thresholds:preferredEvidence.thresholds,failures:preferredEvidence.failures,pending:preferredEvidence.pending,evidence_refs:preferredEvidence.evidence_refs}:null,
       reference:e?.candidate_ref||source?.candidate_ref,sourceRef:e?.source_ref||source?.source_ref,receipt:e?.receipt_ref,
       expression:e?.expression??e?.selection??e?.combo,fields:e?.fields??e?.field_ids,
       operators:e?.operators??e?.operator_ids,idea:e?.idea,dataReason:e?.data_reason??e?.dataReason,

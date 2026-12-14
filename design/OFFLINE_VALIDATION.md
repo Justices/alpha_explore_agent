@@ -803,3 +803,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Run `49229132682`：SUCCESS。44/44 contracts；Vite production build；mock browser 3/3；真实 Python HTTP + 双会话 ETag CAS 1/1。
 - Run `49229516975`：SUCCESS。Ubuntu 主 job、Windows browser matrix、macOS browser matrix 全部成功；Windows/macOS 各 44/44 contracts、build、3/3 browser tests；Ubuntu 真实 HTTP CAS 1/1。
 - 仍需做完整旧版交互逐项映射；跨平台 Python HTTP server 进程管理和真实平台端到端不在此范围内。
+
+
+## 2026-12-14 · Candidate 审核阶段证据展示
+
+- Candidate 看板增加 RA Gate、本地 SC 预检、平台 PC/SC 与组内相关性、Candidate 完整审计、preferred-v1 五阶段的有序证据明细；只读投影服务端 `gate_evidence`、`evidence_refs`、`correlations`、`failures/pending` 与 `preferred_evaluations`。
+- Preferred 关联强制 candidate_id + alpha_id + evidence SHA + policy SHA 唯一匹配，并排除 OFFLINE_DOMAIN_MOCK；无匹配时不显示为已核验。
+- 新增两组 Node 契约用例，提交后由前端 CI 执行。前端不计算/提升 Candidate 或 Preferred 资格。

@@ -37,7 +37,7 @@ function detail(row){
     candidate_id:row.candidateId,policy_sha256:row.policy,evidence_sha256:row.evidence,
     expression:row.expression,fields:row.fields,operators:row.operators,idea:row.idea,
     data_reason:row.dataReason,operator_reason:row.operatorReason,economics:row.economics,
-    settings:row.settings,units:row.units,failures:row.failures,pending:row.pending,
+    settings:row.settings,units:row.units,failures:row.failures,pending:row.pending,\n    audit_stages:row.auditStages,preferred_evidence_available:row.preferredEvidenceAvailable,preferred_evidence:row.preferredEvidence,
     source_ref:row.sourceRef,candidate_ref:row.reference,receipt_ref:row.receipt
   },null,2)
 }
@@ -70,7 +70,7 @@ function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',st
     <p v-if="agentAvailable && !visibleAgents.length" class="notice">当前筛选没有匹配的 Agent Alpha。</p>
     <p v-if="!agentAvailable" class="notice">Candidate 池状态未知；本区不展示手工记录替代结果。</p>
     <div v-if="agentAvailable && visibleAgents.length" class="scroll"><table>
-      <thead><tr><th>Alpha ID</th><th>Workflow / Region</th><th>Candidate</th><th>Preferred</th><th>RA fail count</th><th>Sharpe / Fitness</th><th>Turnover / Drawdown</th><th>PC / SC</th><th>评估证据</th><th>对比</th></tr></thead>
+      <thead><tr><th>Alpha ID</th><th>Workflow / Region</th><th>Candidate</th><th>Preferred</th><th>RA fail count</th><th>本地 SC 预检</th><th>Sharpe / Fitness</th><th>Turnover / Drawdown</th><th>PC / SC</th><th>评估证据</th><th>对比</th></tr></thead>
       <tbody><tr v-for="row in visibleAgents" :key="row.key">
         <td class="mono">{{ row.alphaId }}</td><td>{{ row.workflow || '—' }} / {{ row.region || '—' }}</td>
         <td>{{ row.status || '未知' }}</td><td>{{ row.preferred || '未知' }}</td><td>{{ getValue(row,'ra') }}</td>
@@ -79,7 +79,7 @@ function clearFilters(){Object.assign(filters,{query:'',region:'',workflow:'',st
         <td>{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</td>
         <td>{{ row.evidenceAvailable ? '唯一 SHA 匹配' : '评估明细待核验' }}</td>
         <td><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></td>
-      </tr><tr v-for="row in visibleAgents" :key="row.key+':details'"><td colspan="10"><details><summary>{{ row.alphaId }} · 研究与证据详情</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
+      </tr><tr v-for="row in visibleAgents" :key="row.key+':details'"><td colspan="11"><details><summary>{{ row.alphaId }} · 研究与证据详情</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
     </table></div>
   </StatePanel>
 

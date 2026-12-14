@@ -32,3 +32,40 @@ test('manual research details stay available but remain non-authoritative',()=>{
   assert.match(row.source,/非权威/)
   assert.equal(row.evidenceAvailable,false)
 })
+
+
+test('Candidate detail preserves the ordered RA, local SC, platform correlation, audit and Preferred evidence',()=>{
+  const local={status:'pass',value:.21,limit:.7,window_years:4,comparison_count:18,complete:true}
+  const preferred={candidate_id:'x',alpha_id:'A',policy_sha256:policy,evidence_sha256:evidence,
+    status:'PREFERRED',qualified:true,metrics:{sharpe:1.8,fitness:1.4},thresholds:{sharpe_min:1.5}}
+  const [candidate]=agentAlphaRows({
+    global_alpha_pool:{status:'available',entries:[row]},
+    current_candidate_evaluations:[{...ev,ra_fail_count:0,candidate_status:'CANDIDATE',
+      gate_evidence:{ra_fail_count:0,correlation_allowed:true},
+      evidence_refs:{local_self_correlation:local},correlations:{prod:.2,self:.1,pairwise:{B:.3}},
+      failures:[],pending:[],audit_ref:'candidate-audit.json'}],
+    preferred_evaluations:[preferred]
+  })
+  assert.deepEqual(candidate.auditStages.order,[
+    'RA 终态与 fail count','本地自相关预检','平台 PC / SC 与组内相关性',
+    'Agent Candidate 完整审计','preferred-v1 优选复核'
+  ])
+  assert.equal(candidate.auditStages.ra.correlationAllowed,true)
+  assert.deepEqual(candidate.localSelf,local)
+  assert.deepEqual(candidate.auditStages.platformCorrelation,{prod:.2,self:.1,pairwise:{B:.3}})
+  assert.equal(candidate.auditStages.candidate.auditRef,'candidate-audit.json')
+  assert.equal(candidate.auditStages.preferred.evidenceMatched,true)
+  assert.equal(candidate.preferredEvidenceAvailable,true)
+})
+test('Preferred evidence is not attached when candidate, Alpha, evidence or policy identity differs',()=>{
+  const [candidate]=agentAlphaRows({
+    global_alpha_pool:{status:'available',entries:[row]},
+    current_candidate_evaluations:[ev],
+    preferred_evaluations:[
+      {candidate_id:'other',alpha_id:'A',policy_sha256:policy,evidence_sha256:evidence,status:'PREFERRED'},
+      {candidate_id:'x',alpha_id:'A',policy_sha256:policy,evidence_sha256:'c'.repeat(64),status:'PREFERRED'}
+    ]
+  })
+  assert.equal(candidate.preferredEvidenceAvailable,false)
+  assert.equal(candidate.auditStages.preferred.evidenceMatched,false)
+})
