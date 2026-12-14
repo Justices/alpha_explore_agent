@@ -36,7 +36,10 @@ function flip(){direction.value=direction.value==='desc'?'asc':'desc';page.value
 function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
 </script>
 <template>
-  <StatePanel :title="title" :error="error" :loading="busy" :empty="!rows || !result.length">
+  <StatePanel :title="title" :error="''" :loading="false" :empty="false">
+    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <p v-if="busy" class="notice">正在读取审核历史…</p>
+    <p v-else-if="rows && !result.length" class="notice">当前筛选下没有审核历史；可以修改排序或刷新。</p>
     <div class="audit-controls">
       <label>排序
         <select v-model="sort" @change="changeSort">
@@ -52,7 +55,7 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
       <button type="button" :disabled="busy" @click="load">刷新</button>
       <span class="muted">缺失指标不推断、不补零</span>
     </div>
-    <div class="scroll">
+    <div v-if="rows && result.length" class="scroll">
       <table>
         <thead><tr><th>Alpha</th><th>更新时间</th><th>流程</th><th>证据来源</th><th>RA fail count</th>
           <th>审核状态</th><th>Sharpe / Fitness / Turnover</th><th>PC / SC</th><th>资格 / 版本</th><th>失败 / 待补</th><th>来源引用</th></tr></thead>
@@ -69,7 +72,7 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
         </tr></tbody>
       </table>
     </div>
-    <div class="audit-controls">
+    <div v-if="rows" class="audit-controls">
       <span>共 {{ rows.total }} 条 · 第 {{ rows.page }}/{{ rows.total_pages }} 页</span>
       <button :disabled="busy || page<=1" @click="go(1)">首页</button>
       <button :disabled="busy || page<=1" @click="go(page-1)">上页</button>
@@ -77,5 +80,5 @@ function go(n){page.value=Math.max(1,Math.min(rows.value?.total_pages||1,n))}
       <button :disabled="busy || page>=rows.total_pages" @click="go(rows.total_pages)">末页</button>
     </div>
   </StatePanel>
-  <div v-if="error" class="notice">审核记录读取失败不会回退到伪造的评估结果；可从本页重新查询。</div>
+
 </template>

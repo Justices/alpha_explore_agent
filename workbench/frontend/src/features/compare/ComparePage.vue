@@ -17,7 +17,9 @@ function toggle(row){
 }
 </script>
 <template>
-  <StatePanel title="Alpha 指标并排对比（最多四条）" :error="store.errors.agent || store.errors.recordsResult" :loading="store.loading && !store.agent && !store.records" :empty="!store.agent && !store.records">
+  <StatePanel title="Alpha 指标并排对比（最多四条）" :error="''" :loading="false" :empty="false">
+    <p v-if="store.errors.recordsResult" class="notice error">项目记录不可读：{{ store.errors.recordsResult }}</p>
+    <p v-if="store.errors.agent" class="notice error">Agent 状态不可读：{{ store.errors.agent }}</p>
     <p class="notice">只有 Agent Candidate ID、Alpha ID、策略与证据 SHA 严格关联的唯一非模拟审核记录才提供 Agent 指标；手工 Alpha 非权威，不参与资格判断。</p>
     <p v-if="store.agent?.global_alpha_pool?.status!=='available'" class="notice warn-text">Agent 候选池不可读取，不能补造候选指标。</p>
     <label class="notice">搜索 Alpha <input v-model="search" type="search" placeholder="Alpha ID" /></label>

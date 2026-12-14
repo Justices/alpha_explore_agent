@@ -35,7 +35,7 @@ async function addCase(){
     await persist({...store.records,cases:[...cases.value,createManualCase(caseForm)]})
     mode.value=''
     Object.assign(caseForm,{name:'',workflow:'regular',region:'',sourceId:'',objective:'',ppa:false})
-  } catch { /* persist shows the error */ }
+  } catch(e) { if(!error.value) error.value=e.message }
 }
 async function addAlpha(){
   try {
@@ -66,7 +66,9 @@ async function importRecords(event){
 }
 </script>
 <template>
-  <StatePanel title="手工研究记录 · 项目状态存储" :error="store.errors.recordsResult" :loading="store.loading && !store.recordsResult" :empty="!store.recordsResult">
+  <StatePanel title="手工研究记录 · 项目状态存储" :error="''" :loading="false" :empty="false">
+    <p v-if="store.errors.recordsResult" class="notice error">{{ store.errors.recordsResult }}</p>
+    <p v-if="store.loading && !store.recordsResult" class="notice">正在读取项目记录…</p>
     <p class="notice">手工记录不是 Agent 的实测审核证据。此处只管理 v1 JSON 与新建记录；现有 Alpha 的表达式/指标/审计修改仍在旧版，防止绕开证据失效链。</p>
     <div class="actions records-actions">
       <button type="button" :disabled="!ready || busy" @click="mode=mode==='case'?'':'case'">新建手工任务</button>
