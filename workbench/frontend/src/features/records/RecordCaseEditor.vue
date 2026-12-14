@@ -41,6 +41,14 @@ function formatTime(value){
         <input v-if="caseRecord.region" :value="caseRecord.region" readonly />
         <input v-else v-model="form.region" :required="caseRecord.workflow!=='optimization'" placeholder="例如 USA" />
       </label>
+      <template v-if="caseRecord.workflow==='regular'">
+        <label>Dataset（创建时锁定）<textarea :value="caseRecord.dataset||'未指定'" rows="2" readonly /></label>
+        <label>Category（创建时锁定）<input :value="caseRecord.category||'未指定'" readonly /></label>
+        <label>Delay（创建时锁定）<input :value="caseRecord.delay??'未记录'" readonly /></label>
+        <label>Universe（创建时锁定）<input :value="caseRecord.universe||'未指定'" readonly /></label>
+        <label>PPA Profile（创建时锁定）<input :value="caseRecord.ppa===true?'已启用':caseRecord.ppa===false?'普通 Regular':'未记录'" readonly /></label>
+      </template>
+      <label v-else-if="caseRecord.workflow==='super'">Super Delay（创建时锁定）<input :value="caseRecord.delay??'未指定'" readonly /></label>
       <label>研究阶段
         <select v-model="form.phase" required>
           <option v-for="(label,key) in phases" :key="key" :value="key">{{ label }}</option>

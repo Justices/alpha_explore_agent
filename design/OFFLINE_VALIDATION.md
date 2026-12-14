@@ -701,3 +701,10 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 新增 `/vue/#/candidates`：Agent Candidate 池与手工 Alpha 分区；Region、Workflow、Candidate 状态、ID 搜索与 Sharpe/Fitness/Turnover/Drawdown 筛选；缺失指标在启用阈值时不匹配；最多选择四条并跳转现有 ComparePage。
 - Agent 候选指标继续要求唯一 Candidate ID + Alpha ID + policy SHA + evidence SHA 匹配且非 `OFFLINE_DOMAIN_MOCK`。池不可读时不以手工记录补位。手工详情保留字段、算子、Idea、数据/算子理由、经济含义、设置和单位；手工状态不视为 Agent 资格。
 - 新增候选筛选纯函数契约用例，已编写未运行。Vue SFC 模板编译、npm 测试、Vite 构建、浏览器交互和跨平台回归均 PENDING。未触发真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · 手工 Case / Alpha 创建字段补齐
+
+- 手工 Case 创建现覆盖 Regular 固定 D1、Dataset/Category/Universe/PPA、Super 可选 Delay、Optimization 来源快照、额外硬约束、范围证据、覆盖与预算；编辑器只读展示创建时锁定范围。
+- 手工 Alpha 创建现覆盖有效范围、字段、算子、PPA 调用次数、Idea、Rationale for data used、Rationale for operators used、经济含义/失效条件、设置、回执和单位。子 Alpha 的范围字段受 Case 硬约束校验。
+- 新增 4 组纯函数契约用例，提交后由 `Workbench frontend offline verification` 自动执行 `npm run test:contracts` 和 `npm run build`；未触发模型、BRAIN、Simulation 或 Alpha 提交。

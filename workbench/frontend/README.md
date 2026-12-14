@@ -36,7 +36,7 @@ npm run build
 | 候选看板 | /vue/#/candidates | Agent Candidate 权威索引与手工 Alpha 分区展示；按 Region/Workflow/状态及 Sharpe/Fitness/Turnover/Drawdown 筛选，证据明细与最多四条对比入口 |
 | Alpha 对比 | /vue/#/compare | 并排最多四条，Agent 指标仅显示唯一匹配的非模拟 SHA/ID 审核证据；支持从候选看板传入选中项，手工记录另行标记 |
 | 审核优选 | /vue/#/audit | 当前生效策略只读、Candidate/Preferred 历史服务器排序分页，不从前端重算资格 |
-| 手工记录 | /vue/#/records | 新建/编辑手工 Case、手工 Alpha 指标与审核证据编辑、ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
+| 手工记录 | /vue/#/records | 完整创建/编辑手工 Case（Dataset/Category/Delay/Universe/PPA/硬约束/覆盖/预算）、手工 Alpha（字段/算子/三段研究说明/指标与审核证据）、ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
 | 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录、类型画像、分类图谱分页/分类轴与边过滤/Category→Dataset→Field 下钻、分类增量更新及显式数据认知入口 |
 | 研究认知 | /vue/#/intelligence | 已发布研究方向/方法/信号模式与版本/冲突证据查询；可显式启动独立研究认知任务，不把提议当成信号实测 |
 | 反馈待办 | /vue/#/feedback | 账号来源校验的 inbox、人工复核/拒绝/待补、固定反馈重试（显式确认） |

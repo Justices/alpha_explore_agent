@@ -1379,3 +1379,12 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - `compare.js` 扩展为候选/对比共用的只读投影，保留 Agent 严格证据匹配与手工非权威分层；`CandidatesPage` 的筛选纯函数不读取资格策略、不判定 Candidate/Preferred。未新增任何写操作。
 - 六原则检查：SRP 将候选浏览与详细比较分开；OCP 复用状态投影并用 query 传递选择；LSP 保留既有 Agent 证据缺失语义；DIP 依赖现有 store/纯投影；ISP 候选页只有读取能力；LoD 不穿透到后端状态文件。无后端权限/准入规则变化。
 - 新增候选筛选纯函数 Node 契约用例已编写；本轮尚未运行 npm 测试或 Vue 构建。模板编译、浏览器交互与跨平台回归仍为 PENDING；无模型、BRAIN、Simulation 或 Alpha 提交调用。
+
+
+### 12.10 手工研究记录创建字段补齐（2026-12-14）
+
+- `RecordsPage` 手工 Case 创建补齐 Region、Dataset 列表、Category、Universe、Regular 固定 D1、Super 可选 Delay、PPA、Optimization 来源 Alpha/来源类型/来源快照、目标、额外硬约束、范围证据、有效组合覆盖、预算与停止原因。Regular 记录固定写入 Delay=1；该表单只创建手工记录，不发起 Agent 或 Simulation。
+- `RecordCaseEditor` 只读展示创建时锁定的 Dataset/Category/Delay/Universe/PPA/来源 Alpha/约束，继续允许名称、阶段、允许补充的目标、范围证据、覆盖、预算及来源元数据按既有规则更新；阶段历史仍只追加。
+- 手工 Alpha 创建补齐有效 Dataset/Category/Delay/Universe、表达式/Selection/Combo、字段、算子、PPA 调用次数、Idea、数据理由、算子理由、经济含义/失效条件、设置、回执与单位。纯函数保留三段研究说明；Regular 子 Alpha 的 Dataset/Category/Delay/Universe 不得冲突于 Case 硬约束。实际性能指标和审核证据仍可在 Alpha 编辑器回填，所有手工信息不转为 Agent 权威证据。
+- SRP：创建/编辑由 records feature 负责，服务端 `workbench/persistence/records.py` 仍是最终 schema 权威；OCP 复用 v1 envelope/ETag；LSP 不改变已有 JSON 数据和合并语义；DIP 仍通过 records API；ISP 不增加平台/Simulation 写权限；LoD 不触及 Python 状态目录。
+- 新增 Case/Alpha 创建纯函数契约用例已编写，尚待 GitHub Frontend workflow 执行。Vue SFC 编译和浏览器交互以 CI/本地验收为准；旧入口仍保留。
