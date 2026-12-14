@@ -1,16 +1,25 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import { agentAlphaRows, manualAlphaRows, comparisonFields, getValue } from './compare.js'
-const store=useWorkbenchStore()
+const store=useWorkbenchStore(),route=useRoute()
 const selection=ref([]),search=ref('')
+const seeded=ref(false)
+const requestedSelection=computed(()=>{
+  const values=value=>Array.isArray(value)?value:value?[value]:[]
+  return [...values(route.query.agent).map(id=>'agent:'+id),...values(route.query.manual).map(id=>'manual:'+id)]
+})
 const agent=computed(()=>agentAlphaRows(store.agent))
 const manual=computed(()=>manualAlphaRows(store.records))
 const all=computed(()=>[...agent.value.map(x=>({...x,key:'agent:'+x.id})),...manual.value.map(x=>({...x,key:'manual:'+x.id}))])
 const selected=computed(()=>selection.value.map(key=>all.value.find(x=>x.key===key)).filter(Boolean))
 const filtered=computed(()=>all.value.filter(x=>(x.key+' '+x.name).toLowerCase().includes(search.value.toLowerCase())))
-watch(all,rows=>{selection.value=selection.value.filter(key=>rows.some(x=>x.key===key))})
+watch(all,rows=>{
+  selection.value=selection.value.filter(key=>rows.some(x=>x.key===key))
+  if(!seeded.value&&rows.length){selection.value=requestedSelection.value.filter(key=>rows.some(x=>x.key===key)).slice(0,4);seeded.value=true}
+},{immediate:true})
 function toggle(row){
   if(selection.value.includes(row.key))selection.value=selection.value.filter(k=>k!==row.key)
   else if(selection.value.length<4)selection.value=[...selection.value,row.key]

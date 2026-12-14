@@ -13,10 +13,14 @@ export function agentAlphaRows(status) {
     const source=(Array.isArray(row.sources)?row.sources:[]).find(x=>x.candidate_id===row.candidate_id)
     const correlations=e?.correlations||{}
     const pair=correlations.pairwise&&typeof correlations.pairwise==='object'?Object.values(correlations.pairwise).filter(x=>typeof x==='number'&&Number.isFinite(x)):[]
-    return {id:row.alpha_id,name:row.alpha_id,source:'Agent',alphaId:row.alpha_id,
-      workflow:e?.workflow||source?.workflow,region:e?.region,status:row.candidate_status,preferred:row.preferred_status,
-      ra:e?.ra_fail_count,policy:row.latest_policy_sha256,evidenceAvailable:!!e,
+    return {id:row.alpha_id,name:row.alpha_id,source:'Agent',alphaId:row.alpha_id,candidateId:row.candidate_id,
+      workflow:e?.workflow||source?.workflow,region:e?.region||source?.region,status:row.candidate_status,preferred:row.preferred_status,
+      ra:e?.ra_fail_count,policy:row.latest_policy_sha256,evidence:row.latest_evidence_sha256,evidenceAvailable:!!e,
       reference:e?.candidate_ref||source?.candidate_ref,sourceRef:e?.source_ref||source?.source_ref,receipt:e?.receipt_ref,
+      expression:e?.expression??e?.selection??e?.combo,fields:e?.fields??e?.field_ids,
+      operators:e?.operators??e?.operator_ids,idea:e?.idea,dataReason:e?.data_reason??e?.dataReason,
+      operatorReason:e?.operator_reason??e?.operatorReason,economics:e?.economics??e?.rationale,
+      settings:e?.settings,units:e?.units,failures:e?.failures,pending:e?.pending,
       metrics:e?{...e.metrics,prod:correlations.prod,self:correlations.self,pairwise:pair.length?Math.max(...pair.map(Math.abs)):null}:{}
     }
   })
@@ -27,14 +31,18 @@ export function manualAlphaRows(records) {
     const c=cases.get(a.caseId)
     return {id:a.id,name:a.name||a.id,source:'手工 · 非权威',workflow:c?.workflow,region:c?.region,
       alphaId:a.alphaId,status:a.status||'手工录入',preferred:a.preferredStatus,ra:a.raCount,
-      policy:a.policyRef,reference:a.settings,sourceRef:c?.sourceId,receipt:a.receipt,
-      metrics:a.metrics||{},evidenceAvailable:false}
+      candidateId:null,policy:a.policyRef,evidence:a.evidenceRef,reference:a.settings,sourceRef:c?.sourceSnapshot||c?.sourceId,receipt:a.receipt,
+      scope:[a.dataset||c?.dataset,a.category||c?.category,a.delay??c?.delay,a.universe||c?.universe].map(v=>v??'—').join(' / '),
+      expression:a.expression,fields:a.fields,operators:a.operators,idea:a.idea,dataReason:a.dataReason,
+      operatorReason:a.operatorReason,economics:a.economics,settings:a.settings,units:a.units,
+      failures:a.failures,pending:a.pending,metrics:a.metrics||{},evidenceAvailable:false}
   })
 }
 export const comparisonFields=[
-  ['source','证据来源'],['workflow','工作流'],['region','区域'],['alphaId','Alpha ID'],
+  ['source','证据来源'],['workflow','工作流'],['region','区域'],['scope','Dataset / Category / Delay / Universe'],['alphaId','Alpha ID'],['candidateId','Candidate ID'],
   ['status','记录中的 Candidate 状态'],['preferred','记录中的 Preferred 状态'],
-  ['ra','RA fail count'],['policy','策略 SHA'],['reference','候选引用'],['receipt','回执引用'],
+  ['ra','RA fail count'],['policy','策略 SHA'],['evidence','证据 SHA'],['reference','候选引用 / 设置'],['sourceRef','来源引用'],['receipt','回执引用'],
+  ['expression','表达式 / Selection / Combo'],['fields','数据字段'],['operators','操作符及组合'],['idea','Idea'],['dataReason','Rationale for data used'],['operatorReason','Rationale for operators used'],['economics','经济含义、失效条件与不确定性'],['settings','固定设置与预回测证据'],['units','指标单位与口径'],
   ['metrics.sharpe','Sharpe'],['metrics.fitness','Fitness'],['metrics.turnover','Turnover'],
   ['metrics.drawdown','Drawdown'],['metrics.coverage','Coverage'],['metrics.robustness','Robustness'],
   ['metrics.prod','PC'],['metrics.self','SC'],['metrics.pairwise','组内相关性'],
@@ -42,5 +50,5 @@ export const comparisonFields=[
 ]
 export function getValue(row,path){
   const value=path.split('.').reduce((obj,key)=>obj?.[key],row)
-  return value===null||value===undefined||value===''||(typeof value==='number'&&!Number.isFinite(value))?'—':String(value)
+  return value===null||value===undefined||value===''||(typeof value==='number'&&!Number.isFinite(value))?'—':Array.isArray(value)?value.join('、'):typeof value==='object'?JSON.stringify(value):String(value)
 }

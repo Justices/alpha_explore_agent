@@ -694,3 +694,10 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - CognitionLaunchPanel 将 operation_id 与完整非敏感请求体保存在 sessionStorage；同一 scope/target/workflow/expected 重开时恢复原请求和 ID，不同目标在旧操作核对前阻断。浏览器无法持久化操作标识时不发送 POST。明确拒绝的 400/401/403/404/405/413/415/422 才解除请求锁；网络、408/409/429/5xx 保留原 ID。用户可在回读任务列表后显式确认清除。
 - Category 数据认知启动只在单一 Category 已选中且已读取当前知识版本时开放；Dataset taxonomy 状态为 UNAVAILABLE 时禁用启动。独立认知任务的停止/恢复复用 TaskSupervisor/TaskRecoveryPlanner，恢复目标严格为原 task_id，原命令/模型/冻结目录由服务端核验。
 - 该收口仍未执行模型调用或真实任务；所有新增 Node 测试未运行，Vue SFC 模板编译、npm build、Python HTTP/子进程集成和浏览器交互仍为 PENDING。
+
+
+## 2026-12-14 · Candidate 候选看板迁移增量
+
+- 新增 `/vue/#/candidates`：Agent Candidate 池与手工 Alpha 分区；Region、Workflow、Candidate 状态、ID 搜索与 Sharpe/Fitness/Turnover/Drawdown 筛选；缺失指标在启用阈值时不匹配；最多选择四条并跳转现有 ComparePage。
+- Agent 候选指标继续要求唯一 Candidate ID + Alpha ID + policy SHA + evidence SHA 匹配且非 `OFFLINE_DOMAIN_MOCK`。池不可读时不以手工记录补位。手工详情保留字段、算子、Idea、数据/算子理由、经济含义、设置和单位；手工状态不视为 Agent 资格。
+- 新增候选筛选纯函数契约用例，已编写未运行。Vue SFC 模板编译、npm 测试、Vite 构建、浏览器交互和跨平台回归均 PENDING。未触发真实模型、BRAIN、Simulation 或 Alpha 提交。

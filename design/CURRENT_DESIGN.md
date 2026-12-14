@@ -1369,3 +1369,13 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 任务监督器：停止沿用既有零槽位 TaskSupervisor；认知任务恢复直接把原 task_id 作为 recovery target，后端 TaskRecoveryPlanner 校验原命令、原模型选择和冻结目录，不重新发现范围、不创建 Simulation。未兼容执行契约仍不可恢复。
 - 六原则范围审查：SRP 将表单、API 投影、知识应用及服务端事实各归原模块；OCP 复用现有 graph/refresh/task endpoint 和 supervisor，不新增第二任务通路；LSP 保留原 cognition 命令、零槽位及冻结恢复语义；DIP 仅依赖 shared/api；ISP 分离只读图谱与显式认知/分类更新动作；LoD 前端不读取知识文件、运行时或平台客户端内部。未发现本批需要改变后端准入规则的理由。
 - 本批新增/扩展 Node 契约用例尚未执行；Vue 模板编译、Vite 构建、浏览器交互及 Python HTTP/子进程恢复集成仍为 PENDING。图谱仅覆盖现有分类投影，不声称提供实证经济关系；独立认知任务实际模型运行及发布质量未在本轮执行/验证。旧 / 保留，不切换主入口。
+
+
+### 12.9 Agent Candidate 看板与筛选/对比迁移（2026-12-14）
+
+- 新增 `features/candidates/CandidatesPage.vue`，复用 `/api/status` 已有的 `global_alpha_pool`、`current_candidate_evaluations` / `candidate_evaluations` 与手工记录投影，不新增 API、查询副本或缓存。Agent 池不可用时显示未知/错误，不以手工记录填充；手工 Alpha 在独立分区标记为非权威。
+- Candidate 列表提供 Region、Workflow、Candidate 状态、Alpha/Candidate ID 搜索，以及 Sharpe/Fitness 下限、Turnover/Drawdown 上限筛选。启用数值过滤时缺失指标不匹配，且页面明确说明筛选不计算资格。显示 Candidate/Preferred、RA fail count、指标、PC/SC、唯一评估证据关联状态、SHA 与失败/待补引用。
+- 手工 Alpha 详情展示 expression、fields、operators、Idea、dataReason、operatorReason、economics、settings、units 等用户记录字段；Agent 详情仅展示已匹配的评估记录实际提供的字段，不补造。最多选择四条并通过 Router query 传入既有 ComparePage；比较页仍要求 Agent 指标与 Candidate ID、Alpha ID、policy SHA、evidence SHA 唯一匹配且非 mock。
+- `compare.js` 扩展为候选/对比共用的只读投影，保留 Agent 严格证据匹配与手工非权威分层；`CandidatesPage` 的筛选纯函数不读取资格策略、不判定 Candidate/Preferred。未新增任何写操作。
+- 六原则检查：SRP 将候选浏览与详细比较分开；OCP 复用状态投影并用 query 传递选择；LSP 保留既有 Agent 证据缺失语义；DIP 依赖现有 store/纯投影；ISP 候选页只有读取能力；LoD 不穿透到后端状态文件。无后端权限/准入规则变化。
+- 新增候选筛选纯函数 Node 契约用例已编写；本轮尚未运行 npm 测试或 Vue 构建。模板编译、浏览器交互与跨平台回归仍为 PENDING；无模型、BRAIN、Simulation 或 Alpha 提交调用。

@@ -12,6 +12,7 @@ const pages = {
   feedback: ['反馈待办', '研究反馈人工复核', '检查真实任务反馈，明确审核决定和冻结证据后续操作。'],
   catalog: ['数据目录', '数据目录与画像', '在有效平台 Region / Delay / Universe 内浏览原生 Dataset、Category 与字段分区，保持画像来源清晰。'],
   records: ['手工记录', '项目研究记录', '使用 ETag 安全管理工作台手工记录与 JSON 导入导出。'],
+  candidates: ['候选看板', 'Agent Candidate 与手工 Alpha', '按研究范围和指标筛选候选，核对证据来源，再选择最多四条进行对比。'],
   compare: ['指标对比', '指标对比', '最多并排对比四条 Alpha，区分 Agent 权威证据与手工记录。'],
   audit: ['审核与优选', '候选审核', '以已有证据展示候选审核状态，不在前端自行提升资格。']
 }
@@ -25,7 +26,8 @@ onMounted(() => store.refresh())
       <nav aria-label="工作台导航">
         <RouterLink to="/overview">▦　研究总览</RouterLink>
         <RouterLink to="/research">◈　研究任务</RouterLink>
-        <RouterLink to="/compare">▥　指标对比</RouterLink>
+        <RouterLink to="/candidates">▥　候选看板</RouterLink>
+        <RouterLink to="/compare">▤　指标对比</RouterLink>
         <RouterLink to="/records">▣　手工记录</RouterLink>
         <RouterLink to="/catalog">▤　数据目录</RouterLink>
         <RouterLink to="/intelligence">◇　研究认知</RouterLink>

@@ -33,7 +33,8 @@ npm run build
 |---|---|---|
 | 总览 | /vue/#/overview | Agent 状态、手工记录、Candidate/Preferred 证据状态只读 |
 | 研究任务 | /vue/#/research | Regular/PPA/Super/Optimization 范围、模型与预算选择，显式授权启动和计划，受管任务停止/回执恢复/Regular 续跑/认知任务原 task_id 恢复/删除、日志查询 |
-| Alpha 对比 | /vue/#/compare | 并排最多四条，Agent 指标仅显示唯一匹配的非模拟 SHA/ID 审核证据，手工记录另行标记 |
+| 候选看板 | /vue/#/candidates | Agent Candidate 权威索引与手工 Alpha 分区展示；按 Region/Workflow/状态及 Sharpe/Fitness/Turnover/Drawdown 筛选，证据明细与最多四条对比入口 |
+| Alpha 对比 | /vue/#/compare | 并排最多四条，Agent 指标仅显示唯一匹配的非模拟 SHA/ID 审核证据；支持从候选看板传入选中项，手工记录另行标记 |
 | 审核优选 | /vue/#/audit | 当前生效策略只读、Candidate/Preferred 历史服务器排序分页，不从前端重算资格 |
 | 手工记录 | /vue/#/records | 新建/编辑手工 Case、手工 Alpha 指标与审核证据编辑、ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
 | 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录、类型画像、分类图谱分页/分类轴与边过滤/Category→Dataset→Field 下钻、分类增量更新及显式数据认知入口 |
