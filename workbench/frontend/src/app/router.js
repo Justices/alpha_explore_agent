@@ -8,6 +8,8 @@ export default createRouter({
     {path:'/compare',name:'compare',component:()=>import('../features/compare/ComparePage.vue')},
     {path:'/records',name:'records',component:()=>import('../features/records/RecordsPage.vue')},
     {path:'/catalog',name:'catalog',component:()=>import('../features/catalog/CatalogPage.vue')},
+    {path:'/intelligence',name:'intelligence',component:()=>import('../features/intelligence/IntelligencePage.vue')},
+    {path:'/feedback',name:'feedback',component:()=>import('../features/feedback/FeedbackPage.vue')},
     {path:'/audit',name:'audit',component:()=>import('../features/audit/AuditPage.vue')},
     {path:'/:pathMatch(.*)*',redirect:'/overview'}
   ]
