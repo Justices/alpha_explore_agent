@@ -14,9 +14,10 @@ class DirectionReader(Protocol):
 
 
 class CognitionHints:
-    def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader):
+    def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader, *, feedback=None):
         self.taxonomies = TaxonomyQuery(taxonomy)
         self.directions = directions
+        self.feedback = feedback
 
     def read(self, partition, workflow):
         if partition["evidence"]["kind"] != "field_catalog":
@@ -26,7 +27,7 @@ class CognitionHints:
                 result = self.taxonomies.read(partition, "dataset_taxonomy")
                 classification = result["research_classification"]
                 if result["taxonomy_status"] != "PROPOSED" or classification is None:
-                    return {"status": result["taxonomy_status"], "items": []}
+                    return self._with_feedback(partition, workflow, {"status": result["taxonomy_status"], "items": []})
                 groups = [{"axis": row["axis"], "label": row["label"], "count": row["count"],
                            "member_ids": row["member_ids"][:12]}
                           for row in classification["groups"][:24]]
@@ -54,8 +55,15 @@ class CognitionHints:
                            "items": items, "partial": partial}
             else:
                 raise ValueError("unknown cognition workflow")
-            if len(canonical_json_bytes(payload)) > 12000:
-                return {"status": "PARTIAL", "items": [], "reason": "PROJECTION_BYTE_LIMIT"}
-            return payload
+            return self._with_feedback(partition, workflow, payload)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
             return {"status": "UNAVAILABLE", "items": []}
+
+    def _with_feedback(self, partition, workflow, payload):
+        if self.feedback is not None:
+            kind = "data_feedback" if workflow == "data_cognition" else "research_feedback"
+            result = self.feedback.read(partition, kind)
+            payload = {**payload, "feedback": result}
+        if len(canonical_json_bytes(payload)) > 12000:
+            return {"status": "PARTIAL", "items": [], "reason": "PROJECTION_BYTE_LIMIT"}
+        return payload

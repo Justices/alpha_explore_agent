@@ -78,12 +78,24 @@ class IntelligenceRepository:
         return {"items": items, "current": current, "total": len(names),
                 "next_offset": end if end < len(names) else None}
 
+    def feedback(self, partition, kind, *, after=None, limit=8):
+        """Bounded exact-scope feedback scan; no cross-account or current-state claims."""
+        if kind not in {"data_feedback", "research_feedback"}:
+            raise ValueError("unsupported feedback kind")
+        return self._scan_partition(partition, kind, after=after, limit=limit)
+
     def directions(self, partition, *, after=None, limit=25):
+        result = self._scan_partition(partition, "research_direction", after=after, limit=limit)
+        result["items"] = [{"direction_id": row["entity_id"], "sha256": row["sha256"],
+                            "status": row["status"], "direction": row["body"]} for row in result["items"]]
+        return result
+
+    def _scan_partition(self, partition, kind, *, after=None, limit=25):
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("invalid direction page size")
         if after is not None:
             digest_value(after)
-        template = KnowledgeKey.from_evidence(partition["evidence"], "research_direction", "_")
+        template = KnowledgeKey.from_evidence(partition["evidence"], kind, "_")
         root = self._directory(template).parent
         # Bound file reads per request; unrelated targets may produce an empty
         # page with continuation. Pagination is a live scan, not a frozen index.
@@ -104,15 +116,15 @@ class IntelligenceRepository:
                 digest = digest_value(pointer["sha256"])
                 record = read_json(self._safe(directory / "versions" / (digest + ".json")))
                 key = KnowledgeKey(**record["key"])
-                if (self._directory(key) != directory or key.kind != "research_direction"
+                if (self._directory(key) != directory or key.kind != kind
                         or key.account_namespace != template.account_namespace or key.origin != template.origin):
                     raise ValueError("knowledge directory identity mismatch")
                 checked = self.version(key, digest)
                 if key.scope != template.scope or key.dataset_id != template.dataset_id:
                     continue
-                items.append({"direction_id": key.entity_id, "sha256": digest,
+                items.append({"entity_id": key.entity_id, "sha256": digest,
                               "status": "AVAILABLE" if record["evidence"]["sha256"] == partition["snapshot_sha256"] else "STALE",
-                              "direction": checked["record"]["body"]})
+                              "body": checked["record"]["body"]})
                 if len(items) >= limit:
                     break
             except (OSError, ValueError, KeyError, TypeError, RuntimeError):

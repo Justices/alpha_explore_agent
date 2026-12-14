@@ -57,6 +57,7 @@ WHITELIST = {
     "resume_simulation_batch",
     "simulation_slots",
     "research_memory_identity",
+    "get_pinned_field_evidence",
     "enqueue_regular_batch",
     "enqueue_simulation_resume",
     "collect_simulation_job",

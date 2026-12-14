@@ -164,6 +164,7 @@ class BatchContext:
     field_diagnostic_policy_json: str = "null"
     field_prestudy_json: str = "null"
     semantic_request_policy: str | None = None
+    optional_cognition_json: str = "null"
 
     def __post_init__(self):
         object.__setattr__(self, "batch_dir", Path(self.batch_dir).resolve())
@@ -288,6 +289,10 @@ class BatchContext:
     def decision_identity(self):
         return DecisionIdentity.for_research(self.research_id, batch_dir=self.batch_dir)
 
+    @property
+    def optional_cognition(self):
+        return json.loads(self.optional_cognition_json)
+
     @classmethod
     def from_record(cls, batch_dir, record, *, input_record=None):
         if not isinstance(record, dict):
@@ -331,6 +336,7 @@ class BatchContext:
             memory_account_namespace=record.get("memory_account_namespace"),
             field_metadata_policy=record.get("field_metadata_policy"),
             semantic_request_policy=record.get("semantic_request_policy"),
+            optional_cognition_json=_json(inputs.get("optional_cognition")),
             field_diagnostics_contract=record.get("field_diagnostics_contract"),
             field_diagnostic_policy_json=_json(record.get("field_diagnostic_policy")),
             field_prestudy_json=_json(record.get("field_prestudy")),
@@ -369,6 +375,8 @@ class BatchContext:
         ):
             if getattr(self, name) is not None:
                 record[name] = getattr(self, name)
+        if self.optional_cognition is not None:
+            record["optional_cognition"] = self.optional_cognition
         if self.field_diagnostic_policy is not None:
             record["field_diagnostic_policy"] = self.field_diagnostic_policy
         if self.field_prestudy is not None:

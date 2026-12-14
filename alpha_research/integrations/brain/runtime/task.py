@@ -20,6 +20,7 @@ logger = get_logger(__name__)
 # Fixed command vocabulary for diagnostics; unknown caller text is not logged.
 _LOG_COMMANDS = frozenset({
     "simulation_slots", "research_memory_identity", "collect_simulation_job", "readonly_probe_datasets",
+    "get_pinned_field_evidence",
     "check_simulation_cache", "sync_backtest_cache", "tag_alpha",
     "validate_simulation_settings", "get_datasets", "get_datafields", "get_operators",
     "get_platform_setting_options", "get_simulation_settings_schema", "get_dataset_details",
@@ -140,6 +141,11 @@ class BrainTaskRuntime:
             return self.capacity.snapshot()
         if command == "collect_simulation_job":
             return self.jobs.collect(payload)
+        if command == "get_pinned_field_evidence":
+            if not self.binding.task_id or not self.binding.slots:
+                raise PlatformError("pinned research knowledge requires managed admission")
+            with services.catalog.snapshots.lease():
+                return services.catalog.pinned_field_partition(payload)
         if command == "readonly_probe_datasets":
             return services.catalog.probe_datasets(payload)
         if command == "check_simulation_cache":

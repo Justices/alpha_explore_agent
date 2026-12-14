@@ -25,6 +25,27 @@ class CatalogReader:
             "fetched_at": snapshot["metadata"]["fetched_at"],
         })
 
+    def pinned_field_partition(self, params):
+        """Read only the already admitted case's exact field catalog; no fetch."""
+        if self.workspace.binding is None:
+            raise PlatformError("knowledge evidence requires a bound case")
+        if set(params) != {"region", "delay", "universe", "dataset_id"}:
+            raise PlatformError("invalid pinned field evidence request")
+        origin = self.transport.client.base_url
+        query = CatalogQuery.create("get_datafields", params, origin)
+        pinned = self.snapshots.referenced(self.workspace.run_root, query.relative,
+                                           query.expected, query.rows_key)
+        if pinned is None:
+            return {"status": "NOT_FOUND"}
+        snapshot, _, digest = pinned
+        scope = {key: query.expected[key] for key in ("region", "delay", "universe")}
+        return {"status": "AVAILABLE", "scope": scope, "rows": self._rows(query, snapshot),
+                "snapshot_sha256": digest, "evidence": {"kind": "field_catalog",
+                    "scope": scope, "dataset_id": params["dataset_id"], "origin": origin,
+                    "account_namespace": snapshot["metadata"]["account_namespace"],
+                    "sha256": digest, "observed_at": snapshot["metadata"]["fetched_at"],
+                    "retained": False}}
+
     def settings_schema(self):
         response = self.transport.json(
             self.transport.request("OPTIONS", "/simulations")

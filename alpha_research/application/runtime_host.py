@@ -10,6 +10,7 @@ from alpha_research.application.task_control import TaskControlEndpoint
 from alpha_research.application.task_admission import TaskConnectionAdmission
 from alpha_research.application.cognition_evidence import CognitionEvidence
 from alpha_research.knowledge.cognition_hints import CognitionHints
+from alpha_research.knowledge.feedback_hints import FeedbackHints
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.integrations.brain.platform_catalog import PlatformCatalog
@@ -70,7 +71,7 @@ class ResearchServiceHost:
             knowledge = IntelligenceRepository(ProjectLayout.discover().catalog_root(self.root))
             cognition_evidence = CognitionEvidence(TaskRepository(self.root), self.catalog,
                                                    account.runtime_id, account.allocator,
-                                                   hints=CognitionHints(knowledge, knowledge))
+                                                   hints=CognitionHints(knowledge, knowledge, feedback=FeedbackHints(knowledge)))
             self.transport.attach_task_control(TaskControlEndpoint(self.application,
                                                                   cognition_evidence=cognition_evidence))
             logger.info("共享 Research Runtime 已就绪")

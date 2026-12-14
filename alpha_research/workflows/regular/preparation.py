@@ -46,6 +46,7 @@ class BatchPreparationService:
         runs_root,
         scope_resolver,
         origin=None,
+        research_knowledge=None,
     ):
         self.cases = cases
         self.case_evidence = case_evidence
@@ -55,6 +56,7 @@ class BatchPreparationService:
         self.runs_root = runs_root
         self.scope_resolver = scope_resolver
         self.origin = origin
+        self.research_knowledge = research_knowledge
 
     def prepare(
         self,
@@ -345,6 +347,9 @@ class BatchPreparationService:
                 namespace = capture_memory_namespace(batch_dir, self.gateway)
                 if namespace is not None:
                     captured_inputs["memory_account_namespace"] = namespace
+                    if prestudy is None and self.research_knowledge is not None:
+                        captured_inputs["optional_cognition"] = self.research_knowledge.capture(
+                            scope=scope, dataset_id=dataset_id, binding=gateway.binding, fields=fields)
                     if prestudy is None:
                         from alpha_research.workflows.regular.semantic_field_plan import POLICY
                         captured_inputs["semantic_request_policy"] = POLICY

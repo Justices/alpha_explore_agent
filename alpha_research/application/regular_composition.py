@@ -16,6 +16,10 @@ from alpha_research.state.store import (
 )
 from alpha_research.workflows.regular.case_repository import CaseRepository
 from alpha_research.application.knowledge_composition import KnowledgeComposition
+from alpha_research.application.research_knowledge import ResearchKnowledge
+from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+from alpha_research.state.project_layout import ProjectLayout
+from alpha_research.state.task_workspace import task_identity
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.agents.reasoner import ResearchReasoner
@@ -187,7 +191,11 @@ def build_regular_batch_runner(
     field_plans = FieldPlanService(
         stop_flag=stop_flag, decisions=decisions, pipelines=pipelines
     )
+    identity = task_identity(runs_root.resolve().parent)
+    optional_knowledge = (ResearchKnowledge(IntelligenceRepository(ProjectLayout.discover().catalog_root(identity[0])), gateway)
+                          if identity is not None else None)
     preparation = BatchPreparationService(
+        research_knowledge=optional_knowledge,
         cases=cases,
         case_evidence=case_evidence,
         config=config,
