@@ -134,6 +134,19 @@ class FrozenCognitionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.freeze(task_id=TASK, launch_id="e" * 32)
 
+    def test_hints_are_frozen_once_not_reloaded_on_resume(self):
+        hints = Mock()
+        hints.read.return_value = {"status": "AVAILABLE", "items": [{"id": "first"}]}
+        service = CognitionEvidence(self.tasks, self.catalog, "runtime", self.allocator, hints=hints)
+        first = service.freeze(task_id=TASK, launch_id=LAUNCH)
+        hints.read.return_value = {"status": "AVAILABLE", "items": [{"id": "later"}]}
+        self.row["launch_id"] = "e" * 32
+        self.assertEqual(first, service.freeze(task_id=TASK, launch_id="e" * 32))
+        record = json.loads(evidence_path(self.workspace).read_text(encoding="utf-8"))
+        self.assertEqual(record["partition"]["knowledge_hints"]["items"], [{"id": "first"}])
+        self.assertEqual(record["partition"]["cognition_schema_version"], 2)
+        hints.read.assert_called_once()
+
     def test_stop_and_absent_admission_prevent_catalog(self):
         self.stop.touch()
         with self.assertRaises(ValueError):

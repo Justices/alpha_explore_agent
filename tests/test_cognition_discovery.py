@@ -84,6 +84,23 @@ class CognitionDiscoveryTests(unittest.TestCase):
         self.assertEqual(saved["body"]["discovery"]["catalog_sha256"], "a" * 64)
         self.assertEqual(saved["body"]["classification"]["classified_count"], 2)
 
+    def test_versioned_semantic_claims_are_proposals_not_observations(self):
+        self.partition["cognition_schema_version"] = 2
+        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
+        self.answer["semantic_profile"] = {
+            "claims": [{"axis": "economic_domain", "statement": "Analyst revisions",
+                        "support_member_ids": ["eps_revision"], "limitations": "Name inference only"}],
+            "relations": [{"source": "eps_revision", "target": "revenue_revision",
+                           "type": "COMPLEMENTS", "mechanism": "Different forecast objects",
+                           "limitations": "No joint observations", "verification_question": "Do revisions align?"}]}
+        result = TaxonomyDiscovery(self.port()).discover(self.partition)
+        self.assertEqual(self.calls[-1].task, "discover_data_taxonomy_v2")
+        self.assertEqual(result["semantic_profile"]["observations_status"], "UNKNOWN")
+        self.assertEqual(result["semantic_profile"]["relations"][0]["status"], "PROPOSED")
+        self.answer["semantic_profile"]["relations"][0]["target"] = "invented"
+        with self.assertRaises(ValueError):
+            TaxonomyDiscovery(self.port()).discover(self.partition)
+
     def test_authorization_required(self):
         with self.assertRaises(ValueError):
             RecordedCognitionDecisions(None, research_id="intelligence:fixture")

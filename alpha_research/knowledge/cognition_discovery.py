@@ -43,6 +43,8 @@ def sample_context(partition, *, maximum=100):
         enriched = {**context, "optional_knowledge": hints}
         context = enriched if len(canonical_json_bytes(enriched)) <= 60000 else {
             **context, "optional_knowledge": {"status": "PARTIAL", "items": [], "reason": "CONTEXT_BYTE_LIMIT"}}
+        if len(canonical_json_bytes(context)) > 60000:
+            raise ValueError("cognition sample exceeds evidence budget; choose a smaller sample")
     return context
 
 

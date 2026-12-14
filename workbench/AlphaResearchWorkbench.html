@@ -946,6 +946,12 @@ function profileScope(row){
 function classificationView(row){
  const c=row.research_classification;
  let body='<div class="toolbar">研究分类状态：'+profileText(row.taxonomy_status)+' · 知识版本 '+profileText(row.taxonomy_sha256?.slice(0,12))+'。推断规则不是平台事实。</div>';
+ if(row.semantic_status)body+='<div class="toolbar">经济语义画像：'+profileText(row.semantic_status)+' · 原始观测仍为 UNKNOWN。</div>';
+ if(row.semantic_profile){
+   const semantic=row.semantic_profile;
+   body+=table(["认知维度","语义推断","目录成员依据","局限"],semantic.claims.map(r=>[profileText(r.axis),profileText(r.statement),profileText(r.support_member_ids.join(", ")),profileText(r.limitations)]));
+   if(semantic.relations.length)body+=table(["关系假设","机制","待验证问题","局限"],semantic.relations.map(r=>[profileText(r.source+" "+r.type+" "+r.target),profileText(r.mechanism),profileText(r.verification_question),profileText(r.limitations)]));
+ }
  if(!c)return body;
  body+='<div class="toolbar">已分类唯一成员 '+profileText(c.classified_count)+' / '+profileText(c.scanned_count)+' · 未分类 '+profileText(c.unclassified_ids.length)+' · 冲突 '+profileText(c.conflicts.length)+'</div>';
  body+=table(["分类轴","研究标签","唯一成员数","成员预览"],c.groups.map(g=>[profileText(g.axis),profileText(g.label),profileText(g.count),'<details><summary>查看前 50 个</summary>'+g.member_ids.slice(0,50).map(profileText).join("<br>")+'</details>']));
@@ -1160,6 +1166,8 @@ async function openCognitionGraph(target=null,offset=0,version=null){
      body+='<div style="padding:12px;border-bottom:1px solid var(--line)"><strong>'+labels(edge.source)+'</strong> → '+labels(edge.target)+
        (groups.length?groups.map(g=>'<div style="margin:6px 0 0 18px;color:var(--muted)">↳ '+profileText(nodes.get(g.target)?.axis)+' / '+labels(g.target)+' · 规则 '+profileText(g.rule_ids.join(", "))+'</div>').join(""):'<div style="margin-left:18px">尚无研究分类</div>')+'</div>';
    }
+   const hypotheses=result.edges.filter(e=>e.status==="PROPOSED"&&e.type!=="CLASSIFIED_AS");
+   if(hypotheses.length)body+='<div class="toolbar">关系假设（未实证）</div>'+table(["关系","机制","待验证","局限"],hypotheses.map(e=>[labels(e.source)+" "+profileText(e.type)+" "+labels(e.target),profileText(e.mechanism),profileText(e.verification_question),profileText(e.limitations)]));
    if(result.next_offset!==null)body+='<button type="button" data-act="profile-graph-next">下一组成员</button>';
    show("分类关系图谱 · 证据树",body,null);
  }catch(error){notify(error.message);}

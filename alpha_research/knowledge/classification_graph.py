@@ -1,7 +1,7 @@
 """Bounded graph projection over one verified catalog partition.
 
-Only native membership and declared research classifications are shown.
-No inferred correlation, lead/lag or economic relationships are invented.
+Native membership, classification and explicit semantic relationship proposals.
+A proposed relationship is not measured correlation, timing or causality.
 """
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.knowledge.intelligence_contracts import (
@@ -68,11 +68,30 @@ class ClassificationGraph:
                 edges.append({"source": member, "target": tag_id, "type": "CLASSIFIED_AS",
                               "evidence_kind": "SEMANTIC_INFERRED", "sha256": taxonomy["taxonomy_sha256"],
                               "rule_ids": tag["rule_ids"]})
+        # Relations are paged by their source member; a neighbor may be outside
+        # the current member page. No relation is upgraded to a platform fact.
+        relation_count = 0
+        page_ids = {row["id"] for row in page}
+        member_ids = {row["id"] for row in rows}
+        semantic = taxonomy.get("semantic_profile", {})
+        if axis is None and taxonomy.get("semantic_status") == "PROPOSED":
+            for relation in semantic.get("relations", []):
+                source, target = relation["source"], relation["target"]
+                if source not in page_ids or target not in member_ids:
+                    continue
+                target_id = node_id(member_type, target)
+                nodes[target_id] = {"id": target_id, "type": member_type, "label": target}
+                edges.append({"source": node_id(member_type, source), "target": target_id,
+                              "type": relation["type"], "evidence_kind": "SEMANTIC_INFERRED",
+                              "status": "PROPOSED", "sha256": taxonomy["taxonomy_sha256"],
+                              "mechanism": relation["mechanism"], "limitations": relation["limitations"],
+                              "verification_question": relation["verification_question"]})
+                relation_count += 1
         next_offset = offset + len(page)
         return {"scope": scope, "root": root, "version": version_key,
                 "catalog_sha256": evidence["snapshot_sha256"], "taxonomy_status": taxonomy["taxonomy_status"],
                 "taxonomy_sha256": taxonomy.get("taxonomy_sha256"),
                 "nodes": list(nodes.values()), "edges": edges, "member_count": len(rows),
                 "offset": offset, "next_offset": next_offset if next_offset < len(rows) else None,
-                "omitted_classification_edges": omitted,
+                "omitted_classification_edges": omitted, "proposed_relationship_count": relation_count,
                 "complete": next_offset == len(rows) and offset == 0 and omitted == 0}
