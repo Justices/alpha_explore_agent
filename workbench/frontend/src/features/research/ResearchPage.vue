@@ -34,5 +34,4 @@ const groups = computed(() => taskGroups(store.agent))
       </table></div>
     </template>
   </StatePanel>
-  <p class="notice">Vue 版仍处于渐进迁移阶段；旧版完整工作台保留作为回滚入口。尚未完成全量表单、异常/空态、浏览器交互及跨平台回归前，不切换主入口。</p>
 </template>

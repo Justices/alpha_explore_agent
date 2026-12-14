@@ -1565,3 +1565,38 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 旧单文件 `workbench/AlphaResearchWorkbench.html` 已从仓库删除；服务端无 HTML 回退路径，Python 测试也已移除对旧内联脚本的依赖，并增加断言防止该文件重新引入。
 - 自动化验收结果：WorkBench Frontend CI 的 Node 契约测试、Chromium Mock 浏览器测试、真实 Python HTTP/ETag CAS 浏览器测试，以及 Python 全量离线测试结果将在最终 SHA 固定后回填。
 - 本次改造不调用真实模型、BRAIN、Simulation 或 Alpha 提交；真实平台验证仍需单独授权。
+
+
+## 13. Vue 工作台正式入口与旧版功能迁移
+
+Vue 3 是 Workbench 唯一正式前端，服务端根路径 `/` 提供 Vite 构建产物；`/vue/` 仅保留 308 兼容重定向。旧单文件 `workbench/AlphaResearchWorkbench.html` 已淘汰，不再保留独立 localStorage 运行模式或 HTML 回退入口。状态、凭证、任务所有权、恢复、目录读取和记录写入均由 Python Workbench API 负责。
+
+| 旧版功能 / 视图 | Vue 模块 | 当前责任边界 |
+| --- | --- | --- |
+| `board` / Agent 项目状态 | `OverviewPage`、`CandidatesPage` | Agent 状态、手工记录、Candidate / Preferred 池分离 |
+| `cases` / Campaign 管理 | `ResearchPage`、`CampaignsPanel`、`ResearchTasksPanel` | Campaign 范围、Dataset 子任务、覆盖率、预算、恢复、历史证据接续、持续研究、删除和复盘 |
+| 启动状态 / 执行事件 / 启动历史 | `LaunchMonitorPanel` | 启动回执、事件日志、启动历史、停止与中断确认 |
+| Super / Optimization 运行与回执恢复 | `ResearchEvidencePanel` | 原始执行证据、Simulation Intent 恢复、指标变化和来源完整性 |
+| 受管任务遥测 | `ResearchTasksPanel` | 槽位、队列、表达式队列、原生 Simulation、阶段耗时、缓存、Runtime 观测及原始遥测 |
+| `compare` | `ComparePage` | Agent / 手工来源区分，最多四条 Alpha 并排比较 |
+| `audit` / Candidate、Preferred 分页 | `AuditPage`、`EvaluationList` | 服务端策略、审核证据、排序、分页与状态展示 |
+| `profileFields` | `CatalogPage` | 字段分区、筛选、画像设置、语义推断及六维诊断详情 |
+| `profileCategories` | `CatalogPage` | Category 分布、平台归属、研究分类与关系图 |
+| `profileDatasets` | `CatalogPage` | Dataset 类型画像、分类和语义画像 |
+| `profileScopes` | `ScopePicker` | Region / Delay / Universe 有效组合联动 |
+| `profilePrepare` / `/api/catalog/pull` | `ResearchLaunchPanel`、`CatalogPage`、`FieldPrestudyPage` | Dataset 刷新、多 Universe 合并、字段目录和算子目录准备、独立字段预研 |
+| `profileDirections` / 方法 / 信号模式 | `IntelligencePage` | 已发布知识扫描、独立研究认知 |
+| `versions` / `conflicts` | `IntelligencePage` | 版本历史、发布冲突、证据分页 |
+| `feedbackInbox` | `FeedbackPage` | 反馈来源核验、人工决定、固定证据重试 |
+| 手工 Case / Alpha CRUD、JSON 导入导出 | `RecordsPage`、编辑器组件 | ETag/CAS 保存、合并导入、证据失效规则 |
+| 字段预研 | `FieldPrestudyPage` | 明确 Field ID 与定义 SHA pin、跨 Dataset 预算、受管任务回执 |
+
+### 13.1 迁移约束
+
+- Vue 仅负责交互与展示，不复制 Agent 业务规则、资格判断或任务所有权规则。
+- Regular 未指定 Universe 时，前端按平台设置中的全部有效 Universe 读取目录并合并去重；只有所有分区完整时才允许将目录用于启动。Dataset 的原生 Universe 归属必须保留。
+- 字段目录按所选 Dataset 的平台 Universe 归属分区准备；算子目录通过现有 `/api/catalog/pull` 的 `operators` 契约准备。目录准备不调用模型、不发起 Simulation。
+- 没有原 Task ID 的历史 Campaign 只能在服务端明确标记可接续、用户选择已注册 Lead / Executor 和槽位并确认后，通过 `action=adopt` 接续。已有 Task ID 必须沿原任务恢复，不能创建第二个所有者。
+- 认知任务恢复必须遵守旧执行契约：只允许非零退出、执行未知或取消状态；成功退出、CONFLICT、PARTIAL 不显示恢复操作。
+- 平台写操作必须有显式确认；未知回执不得自动重发。手工 Alpha 不得冒充 Agent Candidate / Preferred 证据。
+- 独立 HTML / localStorage 运行模式属于已淘汰部署方式，不作为 Vue 迁移缺口恢复。

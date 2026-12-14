@@ -6,7 +6,51 @@ export async function listModels() {
   return body.entries
 }
 export const platformSettings = (refresh = false) => catalogSettings({refresh})
-export const platformDatasets = (args) => catalogDatasets(args, {category:args.category || '',signal:args.signal})
+export const platformDatasets = (args) => catalogDatasets(args, {
+  category:args.category || '',refresh:args.refresh === true,signal:args.signal
+})
+
+export function mergePlatformDatasetCatalogs(entries) {
+  if (!Array.isArray(entries) || !entries.length) throw new Error('没有可合并的平台 Dataset 目录')
+  const datasets = new Map(), categories = new Map(), missing = new Set()
+  for (const {universe,data} of entries) {
+    if (!data || !Array.isArray(data.datasets) || !Array.isArray(data.categories)) throw new Error('平台 Dataset 分区响应格式无效：'+universe)
+    for (const value of data.missing_universes || []) missing.add(value)
+    if (data.complete !== true) missing.add(universe)
+    for (const category of data.categories) {
+      const id=category?.id
+      if (typeof id === 'string' && id) categories.set(id,{...(categories.get(id)||{}),...category})
+    }
+    for (const row of data.datasets) {
+      if (typeof row?.id !== 'string' || !row.id) continue
+      const previous=datasets.get(row.id)||{}
+      datasets.set(row.id,{
+        ...previous,...row,
+        categories:[...new Set([...(previous.categories||[]),...(row.categories||[])])],
+        universes:[...new Set([...(previous.universes||[]),...(row.universes||[]),universe])]
+      })
+    }
+  }
+  const cacheStatuses=[...new Set(entries.map(item=>item.data.cache_status).filter(Boolean))]
+  const observed=[...new Set(entries.map(item=>item.data.observed_at).filter(Boolean))]
+  return {
+    source:'BRAIN',complete:entries.every(item=>item.data.complete===true),
+    datasets:[...datasets.values()],categories:[...categories.values()],
+    missing_universes:[...missing],universes:entries.map(item=>item.universe),
+    cache_status:cacheStatuses.length===1?cacheStatuses[0]:cacheStatuses.length?'mixed':null,
+    observed_at:observed.length===1?observed[0]:null
+  }
+}
+
+export async function platformDatasetsForScope({region,universe='',universes=[],category='',refresh=false,signal}) {
+  if (typeof region !== 'string' || !region.trim()) throw new Error('必须选择 Region')
+  const targets=universe?[universe]:[...new Set(universes)]
+  if (!targets.length) throw new Error('当前 Region 没有可读取的 Regular Universe')
+  const entries=await Promise.all(targets.map(async value=>({
+    universe:value,data:await platformDatasets({region,delay:1,universe:value,category,refresh,signal})
+  })))
+  return mergePlatformDatasetCatalogs(entries)
+}
 export async function readSlots() { return (await getJson('/api/slots')).body }
 export async function readTasks() {
   const { body } = await getJson('/api/tasks')

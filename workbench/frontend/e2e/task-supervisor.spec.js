@@ -16,7 +16,7 @@ const task = {
   pending_simulations: 0
 }
 
-async function installTaskApi(page) {
+async function installTaskApi(page, tasks = [task]) {
   const writes = []
   await page.route('**/api/**', async route => {
     const request = route.request()
@@ -34,7 +34,7 @@ async function installTaskApi(page) {
       } else if (path === '/api/launches') body = { items: [] }
       else if (path === '/api/credentials') body = { configured: true, authenticated: true }
       else if (path === '/api/tasks') body = {
-        items: [task],
+        items: tasks,
         scheduler: { reserved: 0, limit: 8, effective_available: 8 },
         platform: { pending: 0 }
       }
@@ -114,4 +114,32 @@ test('local campaign evidence deletion requires the exact campaign id', async ({
     }
   })
   await expect(page.locator('p.notice[role="status"]').filter({ hasText: 'DELETE_ACCEPTED' })).toContainText('DELETE_ACCEPTED')
+})
+
+
+test('cognition recovery follows the original exit, cancellation and result-status contract', async ({ page }) => {
+  const rows = [
+    {task_id:'task-cognition-cancelled',workflow:'research_cognition',status:'cancelled',contract_compatible:true,
+      outcome:{exit_code:1,result_status:'FAILED'},models:{lead:'deepseek-flash',executor:'codex-cli'}},
+    {task_id:'task-cognition-success',workflow:'data_cognition',status:'exited',contract_compatible:true,
+      outcome:{exit_code:0,result_status:'COMPLETED'}},
+    {task_id:'task-cognition-conflict',workflow:'research_cognition',status:'execution_unknown',contract_compatible:true,
+      outcome:{exit_code:1,result_status:'CONFLICT'}},
+    {task_id:'task-cognition-partial',workflow:'data_cognition',status:'cancelled',contract_compatible:true,
+      outcome:{exit_code:1,result_status:'PARTIAL'}}
+  ]
+  const writes=await installTaskApi(page,rows)
+  page.on('dialog',async dialog=>{await dialog.accept()})
+  await page.goto('/#/research')
+  const cancelled=page.locator('tr').filter({hasText:'task-cognition-cancelled'})
+  await expect(cancelled.getByRole('button',{name:'恢复认知任务'})).toBeVisible()
+  for(const id of ['task-cognition-success','task-cognition-conflict','task-cognition-partial']){
+    const row=page.locator('tr').filter({hasText:id})
+    await expect(row.getByRole('button',{name:'恢复认知任务'})).toHaveCount(0)
+  }
+  await cancelled.getByRole('button',{name:'恢复认知任务'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{
+    action:'recover',task_id:'task-cognition-cancelled',workflow:'research_cognition',target:'task-cognition-cancelled'
+  }})
 })

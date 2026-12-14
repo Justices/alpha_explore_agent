@@ -2,7 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { listModels, platformSettings, platformDatasets, readSlots, issuePlan, issueLaunch, saveCredentials } from '../../shared/api/research.js'
+import { listModels, platformSettings, platformDatasetsForScope, readSlots, issuePlan, issueLaunch, saveCredentials } from '../../shared/api/research.js'
+import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
 import { makeResearchRequest, isResearchRequestReady } from './requests.js'
 
 const store = useWorkbenchStore()
@@ -17,6 +18,8 @@ const credentialsVisible = ref(false), credentialBusy = ref(false)
 const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null)
 const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
 const error = ref(''), catalogError = ref(''), result = ref(null), requiresReview = ref(false)
+const fieldPreparationBusy = ref(false), operatorPreparationBusy = ref(false)
+const directoryNotice = ref(''), directoryError = ref('')
 let catalogGeneration = 0
 const operation = {fingerprint:'', id:''}
 const scopes = computed(() => settings.value?.scopes || [])
@@ -50,20 +53,29 @@ async function refreshOptions(force = false) {
   slots.value = res[2].status === 'fulfilled' ? res[2].value : null
   optionsLoading.value = false
 }
-async function loadDatasets() {
+async function loadDatasets({ refresh = false, preserveSelection = false } = {}) {
   const generation = ++catalogGeneration
+  const previousSelection = [...selected.value]
   catalog.value = null
-  selected.value = []
+  if (!preserveSelection) selected.value = []
   if (form.workflow !== 'regular' || !form.region || !store.credentials?.configured) return
   catalogLoading.value = true
   catalogError.value = ''
   try {
-    const rows = await platformDatasets({ region:form.region, universe:form.universe, category:form.category })
-    if (generation === catalogGeneration) catalog.value = rows
+    const rows = await platformDatasetsForScope({
+      region:form.region, universe:form.universe, universes:universes.value,
+      category:form.category, refresh
+    })
+    if (generation === catalogGeneration) {
+      catalog.value = rows
+      selected.value = preserveSelection
+        ? previousSelection.filter(id => rows.datasets.some(row => row.id === id))
+        : []
+    }
   } catch (e) { if (generation === catalogGeneration) catalogError.value = e.message }
   finally { if (generation === catalogGeneration) catalogLoading.value = false }
 }
-watch(() => [form.workflow,form.region,form.universe,form.category], loadDatasets)
+watch(() => [form.workflow,form.region,form.universe,form.category], () => loadDatasets())
 watch(() => store.credentials?.configured, v => { if (v) { refreshOptions(); loadDatasets() } })
 function changeWorkflow() {
   form.region = ''; form.universe = ''; form.category = ''; form.delay = ''; form.alpha_id = ''
@@ -73,6 +85,43 @@ function changeRegion() { form.universe=''; form.category=''; form.delay='' }
 function changeUniverse() { form.category='' }
 function toggleDataset(id) {
   selected.value = selected.value.includes(id) ? selected.value.filter(x=>x!==id) : [...selected.value,id]
+}
+function refreshDatasetCatalog() {
+  if (catalogLoading.value || !form.region || !store.credentials?.configured) return
+  loadDatasets({refresh:true,preserveSelection:true})
+}
+function selectAllShownDatasets() {
+  selected.value = [...new Set([...selected.value,...shownDatasets.value.map(row=>row.id)])]
+}
+function clearDatasetSelection() { selected.value = [] }
+async function prepareSelectedFieldCatalog() {
+  if (fieldPreparationBusy.value || !selected.value.length || catalog.value?.complete !== true) return
+  const groups = new Map()
+  for (const row of datasets.value.filter(item => selected.value.includes(item.id))) {
+    const targets = form.universe ? [form.universe] : (row.universes || [])
+    for (const universe of targets) {
+      if (!groups.has(universe)) groups.set(universe,new Set())
+      groups.get(universe).add(row.id)
+    }
+  }
+  if (!groups.size) { directoryError.value = '所选 Dataset 没有可核验的 Universe 归属，不能准备字段目录'; return }
+  if (!window.confirm('按平台返回的 Dataset / Universe 归属准备字段目录？仅读取元数据，不调用模型、不发起 Simulation。')) return
+  fieldPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
+  try {
+    for (const [universe,ids] of groups) await prepareFieldCatalog({region:form.region,delay:1,universe},[...ids])
+    directoryNotice.value = '字段目录准备请求已完成：'+groups.size+' 个 Universe 分区、'+selected.value.length+' 个所选 Dataset。请在目录页面重新读取字段分区。'
+  } catch (e) { directoryError.value = e.message }
+  finally { fieldPreparationBusy.value = false }
+}
+async function prepareOperatorDirectory() {
+  if (operatorPreparationBusy.value || !store.credentials?.configured) return
+  if (!window.confirm('准备并缓存 BRAIN 算子目录？仅读取平台元数据，不调用模型、不发起 Simulation。')) return
+  operatorPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
+  try {
+    const result = await prepareOperatorCatalog()
+    directoryNotice.value = '算子目录准备请求已完成：'+(result.status || '服务端已返回')+'。'
+  } catch (e) { directoryError.value = e.message }
+  finally { operatorPreparationBusy.value = false }
 }
 function newOperation(kind,payload) {
   const fingerprint = kind + JSON.stringify(payload)
@@ -186,6 +235,15 @@ onMounted(() => { refreshOptions(); loadDatasets() })
             <p v-if="!shownDatasets.length" class="notice">暂无匹配 Dataset，不能将缺失目录当作空结果。</p>
           </div>
           <p class="muted">已选择 {{ selected.length }} 个 Dataset</p>
+          <div class="actions">
+            <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
+            <button type="button" :disabled="catalogLoading || !catalog?.complete || !shownDatasets.length" @click="selectAllShownDatasets">全选当前搜索结果</button>
+            <button type="button" :disabled="!selected.length || fieldPreparationBusy" @click="clearDatasetSelection">清空选择</button>
+            <button type="button" :disabled="!selected.length || !catalog?.complete || fieldPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
+            <button type="button" :disabled="operatorPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</button>
+          </div>
+          <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>
+          <p v-if="directoryError" class="notice error" role="alert">{{ directoryError }}</p>
         </div>
       </template>
       <template v-if="form.workflow==='super'">

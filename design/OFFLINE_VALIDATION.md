@@ -883,3 +883,13 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 代码变更：`workbench/AlphaResearchWorkbench.html` 已从仓库删除；Python Handler 的 `/` 提供 Vue 构建产物，`/assets/*` 提供指纹资源，旧 `/vue/` 地址 308 重定向到根入口。
 - 验收覆盖：旧内联脚本行为测试迁移为 Vue Node 契约/Playwright 测试；增加审核历史排序、分页、每页条数及 Candidate/Preferred 独立状态测试；增加 Campaign 删除必须绑定原 Task ID 的契约测试。
 - 此处记录的最终 CI Run 与最终提交 SHA 待全部平台回归完成后补齐。无真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Vue 工作台迁移收尾施工
+
+- 补齐 Regular 未指定 Universe 时按平台全部有效 Universe 读取并合并 Dataset 目录；目录强制刷新保留仍有效的用户选择，并恢复全选、清空、所选 Dataset 字段目录准备及算子目录准备。
+- 恢复没有原 Task ID、但服务端明确标记可接续的历史 Regular Campaign `adopt` 入口；强制选择注册模型与 1–8 槽位，并绑定原 Campaign ID。已有 Task ID 仍走原任务恢复路径。
+- 认知任务恢复条件与旧版执行契约一致：允许 exited / execution_unknown / cancelled 且非零退出；成功退出及 CONFLICT / PARTIAL 不允许恢复。
+- 清理过期迁移提示；将旧版视图到 Vue 模块映射并入 `CURRENT_DESIGN.md`，移除独立迁移矩阵文档，保持规范设计文档清单唯一。
+- 新增多 Universe 目录合并、历史 Campaign 接续、认知任务恢复和浏览器目录操作覆盖。CI 结果待最终提交 SHA 固定后记录。
+- 本批仅使用离线契约和 Mock API；不调用真实模型、BRAIN、Simulation 或 Alpha 提交。

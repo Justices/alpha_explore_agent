@@ -63,12 +63,19 @@ export async function datasetStructure(scope, { datasetId, refresh = false, sign
   return body
 }
 
-export async function prepareFieldCatalog(scope, datasetId) {
-  if (typeof datasetId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(datasetId)) {
+export async function prepareFieldCatalog(scope, datasetIds) {
+  const ids=Array.isArray(datasetIds)?[...new Set(datasetIds)]:[datasetIds]
+  if (!ids.length || ids.some(id=>typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id))) {
     throw new Error('必须选择有效 Dataset 才能准备字段目录')
   }
-  const body = {kind:'fields',region:scope.region,delay:Number(scope.delay),universe:scope.universe,dataset_ids:[datasetId]}
+  const body = {kind:'fields',region:scope.region,delay:Number(scope.delay),universe:scope.universe,dataset_ids:ids}
   const result = (await postJson('/api/catalog/pull',body)).body
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('字段目录准备响应格式无效')
+  return result
+}
+
+export async function prepareOperatorCatalog() {
+  const result=(await postJson('/api/catalog/pull',{kind:'operators'})).body
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('算子目录准备响应格式无效')
   return result
 }

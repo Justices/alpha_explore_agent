@@ -1,0 +1,47 @@
+import { test, expect } from '@playwright/test'
+
+test('historical Regular Campaign without Task ID can be adopted with explicit registered models and slots',async({page})=>{
+  const writes=[]
+  const campaign={campaign_id:'campaign-adopt-1',status:'exited',resumable:true,contract_compatible:true,
+    batches_completed:2,batches_attempted:3,coverage:{completed_combinations:2,eligible_combinations:5},
+    budget:{used:{batches:3},limits:{batches:8}}}
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname
+    if(request.method()==='GET'){
+      let body={}
+      if(path==='/api/status')body={campaigns:[campaign]}
+      else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
+      else if(path==='/api/launches')body={items:[]}
+      else if(path==='/api/credentials')body={configured:true,authenticated:true}
+      else if(path==='/api/models')body={entries:[
+        {id:'lead-model',kind:'llm',provider:'deepseek'},
+        {id:'executor-agent',kind:'agent',provider:'codex'}
+      ]}
+      else if(path==='/api/workbench-records')return route.fulfill({
+        status:200,contentType:'application/json',headers:{ETag:'"'+ 'a'.repeat(64)+'"'},body:JSON.stringify({version:1,cases:[],alphas:[]})
+      })
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
+    }
+    if(request.method()==='POST'&&path==='/api/research'){
+      const payload=request.postDataJSON();writes.push({path,payload})
+      return route.fulfill({status:202,contentType:'application/json',body:JSON.stringify({status:'ADOPT_ACCEPTED',task_id:'task-adopt-1'})})
+    }
+    writes.push({path,method:request.method()})
+    return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'mock rejects unrelated writes'})})
+  })
+  page.on('dialog',dialog=>dialog.accept())
+  await page.goto('/#/research')
+  const row=page.locator('tr').filter({hasText:'campaign-adopt-1'})
+  await expect(row.getByRole('button',{name:'接续历史研究'})).toBeVisible()
+  await row.getByRole('button',{name:'接续历史研究'}).click()
+  await page.getByLabel('接续 Lead').selectOption('lead-model')
+  await page.getByLabel('接续 Executor').selectOption('executor-agent')
+  await page.getByLabel('回测槽位（1–8）').fill('4')
+  await page.getByRole('button',{name:'确认接续历史研究'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(writes[0]).toEqual({path:'/api/research',payload:{
+    action:'adopt',id:'campaign-adopt-1',workflow:'regular',
+    lead:'lead-model',executor:'executor-agent',simulation_slots:4
+  }})
+  await expect(page.locator('p.notice[role="status"]').filter({hasText:'ADOPT_ACCEPTED'})).toContainText('ADOPT_ACCEPTED')
+})

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeResearchRequest, isResearchRequestReady } from '../src/features/research/requests.js'
-import { makeDeleteResearchAction } from '../src/features/research/requests.js'
+import { makeDeleteResearchAction, makeAdoptResearchAction } from '../src/features/research/requests.js'
 const f = { workflow:'regular',region:'USA',category:'',universe:'',objective:'alpha',
   lead:'model-a',executor:'model-b',ppa:true,continuous:true,simulation_slots:'2',
   max_batches:'',max_simulations:'',max_iterations:'1',delay:'',alpha_id:'' }
@@ -49,4 +49,16 @@ test('delete request pins both Campaign ID and the owning Task ID', () => {
   }),{action:'delete',id:'campaign-2',task_id:'task-2'})
   assert.throws(()=>makeDeleteResearchAction({campaign_id:'campaign-1'}),/Task ID/)
   assert.throws(()=>makeDeleteResearchAction({task_id:'task-1'}),/Campaign ID/)
+})
+
+
+test('historical Campaign adoption requires server recoverability and explicit model/slot selection', () => {
+  const row={campaign_id:'campaign-old',status:'exited',resumable:true,contract_compatible:true}
+  assert.deepEqual(makeAdoptResearchAction(row,{lead:'model-a',executor:'model-b',simulationSlots:'4'}),{
+    action:'adopt',id:'campaign-old',workflow:'regular',lead:'model-a',executor:'model-b',simulation_slots:4
+  })
+  assert.throws(()=>makeAdoptResearchAction({...row,resumable:false},{lead:'model-a',executor:'model-b'}),/未被服务端标记为可接续/)
+  assert.throws(()=>makeAdoptResearchAction({...row,task_id:'task-1'},{lead:'model-a',executor:'model-b'}),/原任务恢复/)
+  assert.throws(()=>makeAdoptResearchAction(row,{lead:'',executor:'model-b'}),/Lead 模型/)
+  assert.throws(()=>makeAdoptResearchAction(row,{lead:'model-a',executor:'model-b',simulationSlots:'9'}),/不超过 8/)
 })

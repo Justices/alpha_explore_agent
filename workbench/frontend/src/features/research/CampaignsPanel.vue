@@ -1,11 +1,13 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { issueResearchAction, readSummary } from '../../shared/api/research.js'
+import { issueResearchAction, readSummary, listModels } from '../../shared/api/research.js'
+import { makeAdoptResearchAction } from './requests.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const store=useWorkbenchStore()
 const busy=ref(false),error=ref(''),message=ref(''),summary=ref(null),summaryId=ref('')
+const adoptTarget=ref(null),adoptModels=ref([]),adoptLead=ref(''),adoptExecutor=ref(''),adoptSlots=ref('8'),adoptLoading=ref(false)
 const campaigns=computed(()=>Array.isArray(store.agent?.campaigns)?store.agent.campaigns:[])
 const active=new Set(['queued','running','recovering','execution_unknown'])
 function campaignId(row){return row.campaign_id||row.id||''}
@@ -13,6 +15,7 @@ function taskFor(row){return (store.tasks?.items||[]).find(item=>item.task_id===
 function modelSnapshot(row){return row.models||taskFor(row).models||{}}
 function canResume(row){const m=modelSnapshot(row);return row.resumable===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
 function canContinue(row){const m=modelSnapshot(row);return row.can_enable_continuation===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
+function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&row.status!=='unreadable'}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks:row.subtasks,unresolved:row.unresolved,unselected_dataset_ids:row.unselected_dataset_ids},null,2)}
 async function act(kind,row){
   if(busy.value||!row||!campaignId(row)||!row.task_id)return
@@ -33,6 +36,35 @@ async function act(kind,row){
     message.value='服务端已返回：'+(result.status||kind)+'；正在回读原任务状态。'
     await store.refresh()
   }catch(e){error.value=e.message+'。若结果不确定，请先回读任务状态，避免重复执行。'}
+  finally{busy.value=false}
+}
+async function openAdopt(row){
+  if(busy.value||adoptLoading.value||!canAdopt(row)||!store.credentials?.configured)return
+  adoptTarget.value=row;adoptModels.value=[];adoptLead.value='';adoptExecutor.value='';adoptSlots.value='8'
+  adoptLoading.value=true;error.value=''
+  try{
+    adoptModels.value=await listModels()
+    if(!adoptModels.value.length)throw new Error('模型注册中心没有可供接续使用的模型 / Agent')
+    const ids=new Set(adoptModels.value.map(item=>item.id))
+    if(ids.has(row.models?.lead))adoptLead.value=row.models.lead
+    if(ids.has(row.models?.executor))adoptExecutor.value=row.models.executor
+  }catch(e){error.value=e.message;adoptTarget.value=null}
+  finally{adoptLoading.value=false}
+}
+async function submitAdopt(){
+  const row=adoptTarget.value
+  if(busy.value||!row||!canAdopt(row))return
+  let request
+  try{request=makeAdoptResearchAction(row,{lead:adoptLead.value,executor:adoptExecutor.value,simulationSlots:adoptSlots.value})}
+  catch(e){error.value=e.message;return}
+  if(!window.confirm('接续历史 Regular Campaign '+campaignId(row)+'？将通过服务端恢复协议接管已有证据，可能继续研究；未知 Simulation 不会被前端自动重发。'))return
+  busy.value=true;error.value='';message.value=''
+  try{
+    const result=await issueResearchAction(request)
+    message.value='历史 Campaign 接续请求已接受：'+(result.status||'已返回')+'；正在回读原始状态。'
+    adoptTarget.value=null
+    await store.refresh()
+  }catch(e){error.value=e.message+'。若结果不确定，请先回读任务状态，不要重复接续。'}
   finally{busy.value=false}
 }
 async function openSummary(row){
@@ -57,11 +89,27 @@ async function openSummary(row){
         <td><div class="actions">
           <button v-if="row.has_summary" type="button" :disabled="busy" @click="openSummary(row)">查看复盘</button>
           <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
+          <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
           <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
           <button v-if="!active.has(row.status)&&row.status!=='unreadable'&&row.task_id" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></td>
       </tr><tr v-for="row in campaigns" :key="campaignId(row)+':detail'"><td colspan="6"><details><summary>范围、Dataset 子任务与失败历史 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details></td></tr></tbody>
     </table></div>
+    <section v-if="adoptTarget" class="panel" aria-label="历史 Campaign 接续设置">
+      <h3>接续历史 Campaign · {{ campaignId(adoptTarget) }}</h3>
+      <p class="notice">该记录没有原 Task ID。必须明确选择当前注册的 Lead / Executor 与槽位；后端仍会核验历史证据和恢复所有权。</p>
+      <p v-if="adoptLoading" class="notice">正在读取模型注册中心…</p>
+      <div class="form-grid">
+        <label>接续 Lead
+          <select v-model="adoptLead" :disabled="adoptLoading||busy"><option value="">请选择 Lead</option><option v-for="model in adoptModels" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option></select>
+        </label>
+        <label>接续 Executor
+          <select v-model="adoptExecutor" :disabled="adoptLoading||busy"><option value="">请选择 Executor</option><option v-for="model in adoptModels" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option></select>
+        </label>
+        <label>回测槽位（1–8）<input v-model="adoptSlots" type="number" min="1" max="8" step="1" :disabled="busy" /></label>
+      </div>
+      <div class="actions"><button type="button" class="primary" :disabled="busy||adoptLoading||!adoptLead||!adoptExecutor" @click="submitAdopt">确认接续历史研究</button><button type="button" :disabled="busy" @click="adoptTarget=null">取消</button></div>
+    </section>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <details v-if="summary" open><summary>研究复盘 · {{ summaryId }}</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>

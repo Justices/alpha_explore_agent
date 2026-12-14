@@ -9,10 +9,16 @@ const store = useWorkbenchStore()
 const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
 const tasks = computed(() => store.tasks?.items || [])
 const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
-const recoverable = new Set(['exited', 'execution_unknown'])
+const cognitionWorkflows = new Set(['data_cognition','research_cognition'])
 function isRecoverable(row) {
-  return row.contract_compatible !== false && recoverable.has(row.status) &&
-    ['regular', 'super', 'optimization', 'data_cognition', 'research_cognition'].includes(row.workflow)
+  if (row.contract_compatible === false) return false
+  if (cognitionWorkflows.has(row.workflow)) {
+    return ['exited','execution_unknown','cancelled'].includes(row.status) &&
+      row.outcome?.exit_code !== 0 &&
+      !['CONFLICT','PARTIAL'].includes(row.outcome?.result_status)
+  }
+  return ['regular','super','optimization'].includes(row.workflow) &&
+    ['exited','execution_unknown'].includes(row.status)
 }
 function campaignId(row) { return row.outcome?.campaign_id || row.campaign_id || '' }
 function canResume(row) {

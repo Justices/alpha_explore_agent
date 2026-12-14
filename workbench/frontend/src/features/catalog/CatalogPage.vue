@@ -63,14 +63,14 @@ async function loadSettings(refresh=false){
     if(generation===settingsGen && e.name!=='AbortError'){settings.value=null;settingsError.value=e.message}
   } finally{if(generation===settingsGen)settingsLoading.value=false}
 }
-async function loadDatasets(){
+async function loadDatasets(refresh=false){
   const generation=++catalogGen
   catalogController?.abort();catalogController=new AbortController()
   catalog.value=null;catalogError.value='';catalogLoading.value=false
   if(!ready.value) return
   catalogLoading.value=true
   try {
-    const data=await catalogDatasets(scopeParams.value,{category:category.value,signal:catalogController.signal})
+    const data=await catalogDatasets(scopeParams.value,{category:category.value,refresh,signal:catalogController.signal})
     if(generation===catalogGen) {
       catalog.value=data
       if(dataset.value && !data.datasets.some(row=>row.id===dataset.value)) dataset.value=''
@@ -261,7 +261,7 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
           <option v-for="row in rawCategories" :key="row.id" :value="row.id">{{ row.name || row.id }}</option>
         </select>
       </label>
-      <button type="button" :disabled="catalogLoading" @click="loadDatasets">重新读取目录</button>
+      <button type="button" :disabled="catalogLoading" @click="loadDatasets(true)">刷新 Dataset 目录</button>
     </div>
     <p v-if="catalogError" class="notice error" role="alert">{{ catalogError }}</p>
     <p v-if="catalogLoading" class="notice">正在读取 Dataset 目录…</p>
