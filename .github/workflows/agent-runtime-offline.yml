@@ -1,8 +1,19 @@
 name: Configurable research runtime offline verification
+
 on:
   push:
     branches:
       - refactor/configurable-codex-agy-runtime
+    paths:
+      - "alpha_research/**"
+      - "tests/**"
+      - "config*.json"
+      - "deploy/**"
+      - "workbench/**/*.py"
+      - "pyproject.toml"
+      - "setup.py"
+      - "MANIFEST.in"
+      - ".github/workflows/agent-runtime-offline.yml"
   workflow_dispatch:
 
 permissions:
@@ -74,7 +85,6 @@ jobs:
         run: |
           python -m alpha_research.research_cycle --config config.mock.example.json --fixtures tests/fixtures/research_cycle_simulations.json --research-id R1 --objective "offline demo" --region CHN --state-root .alpha-ci-runtime --durable --max-rounds 1
 
-
   macos-prepared-domain-mock:
     strategy:
       fail-fast: false
@@ -114,7 +124,6 @@ jobs:
           python -m unittest discover -s tests -p 'test_full_mock_orchestration.py' -v
       - name: Complete macOS offline regression suite
         run: python -m unittest discover -s tests -v
-
 
   agy-sdk-contract:
     runs-on: ubuntu-latest
