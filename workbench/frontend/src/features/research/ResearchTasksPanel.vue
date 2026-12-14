@@ -11,7 +11,7 @@ const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
 const recoverable = new Set(['exited', 'execution_unknown'])
 function isRecoverable(row) {
   return row.contract_compatible !== false && recoverable.has(row.status) &&
-    ['regular', 'super', 'optimization'].includes(row.workflow)
+    ['regular', 'super', 'optimization', 'data_cognition', 'research_cognition'].includes(row.workflow)
 }
 function campaignId(row) { return row.outcome?.campaign_id || row.campaign_id || '' }
 function canResume(row) {
@@ -23,13 +23,17 @@ async function action(kind, row = null) {
   let request, execute
   if (kind === 'stop') {
     if (!row?.task_id || !active.has(row.status) || row.stop_requested) return
-    if (!window.confirm('向原任务发出停止信号；已有 Simulation 仍可能需要平台回执核对。确认？')) return
+    const cognition=['data_cognition','research_cognition'].includes(row.workflow)
+    if (!window.confirm(cognition?'向原认知任务发出停止信号；该任务不使用 Simulation 槽位。确认？':'向原任务发出停止信号；已有 Simulation 仍可能需要平台回执核对。确认？')) return
     request = {action:'stop',task_id:row.task_id}; execute = issueTaskAction
   } else if (kind === 'recover') {
     if (!isRecoverable(row) || !store.credentials?.configured) return
-    const target = window.prompt(row.workflow === 'regular' ? '填写原 Campaign ID' : '填写原 Simulation Intent 绝对路径',
+    const cognition=['data_cognition','research_cognition'].includes(row.workflow)
+    const target = cognition ? row.task_id : window.prompt(row.workflow === 'regular' ? '填写原 Campaign ID' : '填写原 Simulation Intent 绝对路径',
       row.workflow === 'regular' ? campaignId(row) : row.outcome?.simulation_intent_ref || '')
-    if (!target?.trim() || !window.confirm('按原任务与原证据恢复/核对，不重发未知 Simulation。确认？')) return
+    if (!target?.trim() || !window.confirm(cognition
+      ?'按原 task_id、原始命令、原模型选择及冻结目录恢复认知任务；不启动 Simulation。确认？'
+      :'按原任务与原证据恢复/核对，不重发未知 Simulation。确认？')) return
     request = {action:'recover',task_id:row.task_id,workflow:row.workflow,target:target.trim()}; execute = issueTaskAction
   } else if (kind === 'resume') {
     if (!canResume(row) || !store.credentials?.configured) return
@@ -85,7 +89,7 @@ async function loadSummary(row) {
           <a :href="'/api/tasks/' + encodeURIComponent(row.task_id) + '/status'" target="_blank" rel="noopener">详情</a>
           <a :href="'/api/tasks/' + encodeURIComponent(row.task_id) + '/events'" target="_blank" rel="noopener">事件</a>
           <button v-if="active.has(row.status)" type="button" :disabled="busy || row.stop_requested" @click="action('stop',row)">停止</button>
-          <button v-if="isRecoverable(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('recover',row)">回执恢复</button>
+          <button v-if="isRecoverable(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('recover',row)">{{ ['data_cognition','research_cognition'].includes(row.workflow)?'恢复认知任务':'回执恢复' }}</button>
           <button v-if="canResume(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('resume',row)">续跑 Regular</button>
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="loadSummary(row)">复盘</button>
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="action('delete',row)">删除本地证据</button>

@@ -36,8 +36,8 @@ npm run build
 | Alpha 对比 | /vue/#/compare | 并排最多四条，Agent 指标仅显示唯一匹配的非模拟 SHA/ID 审核证据，手工记录另行标记 |
 | 审核优选 | /vue/#/audit | 当前生效策略只读、Candidate/Preferred 历史服务器排序分页，不从前端重算资格 |
 | 手工记录 | /vue/#/records | 新建手工 Case/Alpha、Alpha 指标与审计证据编辑、ETag/If-Match CAS 保存，v1 JSON 无覆盖合并导入与导出 |
-| 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录与类型画像 |
-| 研究认知 | /vue/#/intelligence | 已发布研究方向/方法/信号模式与版本/冲突证据只读查询；不把提议当成信号实测 |
+| 数据目录 | /vue/#/catalog | 平台 Region/Delay/Universe 独立级联、Category/Dataset 归属、按 Dataset 游标分页的 Field 目录、类型画像、分类图谱下钻与知识增量更新 |
+| 研究认知 | /vue/#/intelligence | 已发布研究方向/方法/信号模式与版本/冲突证据查询；可显式启动独立研究认知任务，不把提议当成信号实测 |
 | 反馈待办 | /vue/#/feedback | 账号来源校验的 inbox、人工复核/拒绝/待补、固定反馈重试（显式确认） |
 | 字段预研 | /vue/#/prestudy | 跨 Dataset 精确 Field SHA Pin、分组预算及用户单次明确授权诊断 Simulation 的受管入口 |
 

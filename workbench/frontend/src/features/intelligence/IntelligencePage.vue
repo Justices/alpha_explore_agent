@@ -47,11 +47,13 @@ async function loadDirectory(){
   finally{if(current===dirGen)readingCatalog.value=false}
 }
 watch(scope,loadDirectory)
+watch(scope,()=>{cognitionTarget.value=null})
 watch(dataset,clearResults)
+watch(dataset,()=>{cognitionTarget.value=null})
 watch(mode,clearResults)
 watch(()=>store.credentials?.configured,enabled=>{
   if(enabled)loadSettings()
-  else {settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort();settings.value=null;directory.value=null;clearResults()}
+  else {settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort();settings.value=null;directory.value=null;cognitionTarget.value=null;clearResults()}
 })
 async function load(after=null,nextPage=0) {
   if(!ready.value || reading.value)return

@@ -14,16 +14,42 @@ const props=defineProps({
 const emit=defineEmits(['started','cancel'])
 const store=useWorkbenchStore()
 const models=ref([]),modelsLoading=ref(false),modelError=ref('')
-const busy=ref(false),error=ref(''),attemptedSignature=ref('')
-const operationId=crypto.randomUUID().replaceAll('-','')
+const busy=ref(false),error=ref(''),attemptedSignature=ref(''),blockedByPending=ref(false)
+const STORAGE_KEY='alpha-research-workbench.cognition-operation.v1'
+const newOperationId=()=>crypto.randomUUID().replaceAll('-','')
+function currentContext(){
+  return {workflow:props.workflow,
+    scope:{region:props.scope.region,delay:Number(props.scope.delay),universe:props.scope.universe},
+    target:{...props.target},expected:props.expected||null}
+}
+function readPending(){
+  try{
+    const raw=sessionStorage.getItem(STORAGE_KEY)
+    if(!raw)return null
+    const value=JSON.parse(raw)
+    if(!value||typeof value.operation_id!=='string'||!value.request||!value.context)return {invalid:true}
+    return value
+  }catch{return {invalid:true}}
+}
+const pending=readPending()
+const samePending=Boolean(pending&&!pending.invalid&&JSON.stringify(pending.context)===JSON.stringify(currentContext()))
+const operationId=ref(samePending?pending.operation_id:newOperationId())
+if(pending&&!samePending)blockedByPending.value=true
 const form=reactive({lead:'',executor:'',maximum:100,allowModelCall:false,
   includeFieldSemantics:false,includeSignalPatterns:false})
+if(samePending){
+  form.lead=pending.request.lead||'';form.executor=pending.request.executor||''
+  form.maximum=pending.request.maximum||100;form.allowModelCall=pending.request.allow_model_call===true
+  form.includeFieldSemantics=pending.request.include_field_semantics===true
+  form.includeSignalPatterns=pending.request.include_signal_patterns===true
+  attemptedSignature.value=JSON.stringify(pending.request)
+}
 let modelController=null,modelGeneration=0
 const targetLabel=computed(()=>props.target.dataset_id?'Dataset '+props.target.dataset_id:'Category '+props.target.category_id)
 const workflowLabel=computed(()=>props.workflow==='data_cognition'?'数据认知':'研究认知')
 const ready=computed(()=>{
   const ids=new Set(models.value.map(row=>row.id))
-  return store.credentials?.configured===true&&!modelsLoading.value&&!busy.value&&
+  return store.credentials?.configured===true&&!modelsLoading.value&&!busy.value&&!blockedByPending.value&&
     Number.isSafeInteger(form.maximum)&&form.maximum>=1&&form.maximum<=100&&
     ids.has(form.lead)&&ids.has(form.executor)&&form.allowModelCall===true
 })
@@ -42,14 +68,19 @@ async function loadModels(){
 watch(()=>store.credentials?.configured,loadModels)
 onMounted(loadModels)
 onUnmounted(()=>{modelGeneration++;modelController?.abort()})
+function reconcilePending(){
+  if(!window.confirm('请先在任务监督器回读并确认浏览器中待核实的认知操作不存在。确认后才清除该操作标记并允许创建新任务。'))return
+  try{sessionStorage.removeItem(STORAGE_KEY)}catch{}
+  blockedByPending.value=false;attemptedSignature.value='';operationId.value=newOperationId();error.value=''
+}
 async function submit(){
-  if(busy.value)return
+  if(busy.value||blockedByPending.value)return
   let request
   try{
     request=buildCognitionRequest({
       scope:props.scope,target:props.target,workflow:props.workflow,maximum:form.maximum,
       lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
-      operationId,expected:props.expected,
+      operationId:operationId.value,expected:props.expected,
       includeFieldSemantics:form.includeFieldSemantics,
       includeSignalPatterns:form.includeSignalPatterns
     })
@@ -60,9 +91,16 @@ async function submit(){
     return
   }
   attemptedSignature.value=signature
+  try{
+    sessionStorage.setItem(STORAGE_KEY,JSON.stringify({context:currentContext(),operation_id:operationId.value,request}))
+  }catch{
+    error.value='浏览器无法保存本次 operation_id；为避免未知提交后重复创建，已阻止发送。'
+    return
+  }
   busy.value=true;error.value=''
   try{
     const result=await startCognitionTask(request)
+    try{sessionStorage.removeItem(STORAGE_KEY)}catch{}
     await store.refresh()
     emit('started',result)
   }catch(e){
@@ -76,6 +114,7 @@ async function submit(){
   <StatePanel :title="workflowLabel+' · 独立任务授权'" :error="''" :loading="false" :empty="false">
     <p class="notice">目标 {{ targetLabel }} · 范围 {{ scope.region }} / D{{ scope.delay }} / {{ scope.universe }}。认知任务使用 0 个 Simulation 槽位；仅在下方明确授权后调用模型，发布结果仍是待验证知识，不是 Alpha 回测或资格证据。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要已配置的 BRAIN 账号与平台目录权限。</p>
+    <p v-if="blockedByPending" class="notice warn-text">检测到另一个目标存在尚未核实的认知任务提交。为避免重复创建，当前启动已阻断；请先在任务监督器回读原任务。</p>
     <p v-if="modelsLoading" class="notice">正在读取可用模型注册项…</p>
     <p v-if="modelError" class="notice error" role="alert">{{ modelError }}</p>
     <form class="form-grid cognition-form" @submit.prevent="submit">
@@ -106,12 +145,13 @@ async function submit(){
         <input v-model="form.allowModelCall" type="checkbox" required :disabled="busy||Boolean(attemptedSignature)" />
         我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作
       </label>
-      <p v-if="attemptedSignature" class="notice warn-text full">请求内容和 operation_id 已冻结。若提交结果未知，只能核对或重试完全相同的请求。</p>
+      <p v-if="attemptedSignature" class="notice warn-text full">请求内容和 operation_id 已写入当前浏览器会话并冻结。若提交结果未知，只能核对或重试完全相同的请求。</p>
+      <div v-if="blockedByPending" class="actions full"><button type="button" :disabled="busy" @click="reconcilePending">我已核对任务列表，解除阻断</button></div>
       <p v-if="error" class="notice error full" role="alert">{{ error }}</p>
       <div class="actions full">
         <button type="submit" class="primary" :disabled="!ready&&!attemptedSignature || busy">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</button>
         <button v-if="attemptedSignature" type="button" :disabled="busy" @click="store.refresh()">重新读取任务状态</button>
-        <button type="button" :disabled="busy" @click="emit('cancel')">关闭</button>
+        <button type="button" :disabled="busy"  :disabled="busy||Boolean(attemptedSignature)||blockedByPending" @click="emit('cancel')">关闭</button>
       </div>
     </form>
   </StatePanel>

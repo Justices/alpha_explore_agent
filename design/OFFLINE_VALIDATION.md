@@ -679,3 +679,11 @@ benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimi
 - 新增六组 Node node:test 纯函数用例，覆盖定义、性能、RA、本地相关性预检、平台相关性、Candidate→Preferred 失效；仅已编写，未运行。未运行 npm install、Vue SFC 编译、npm build、node test、Python HTTP 集成或浏览器验收。
 - 另外修复研究表单启用条件：模型注册表有条目不再等同于 Lead/Executor 已选择；计划/研究按钮均先由纯请求转换器验证该流程必填字段，避免点击后才报缺字段。增加五条请求 readiness 用例，未执行。
 - 未迁移手工 Case 编辑、未切换 /、未触发真实模型/BRAIN/Simulation/Alpha 提交。以上均保持 PENDING。
+
+
+## 2026-12-14 · Vue Case / 分类图谱 / 独立认知入口增量
+
+- 新增 RecordCaseEditor 与 updateManualCase：保留 workflow 和创建时硬约束；阶段历史只追加；Optimization 来源元数据变化时清除关联 Alpha 的全部证据。新增 4 组 Case 纯函数测试，已编写未运行。
+- 新增分类图谱 API 适配及图谱 UI：有界成员分页、版本 pin、分类轴/边类型筛选、Category→Dataset→Field 下钻；平台归属、研究分类、PROPOSED 假设分开显示。新增图谱请求构造器测试，已编写未运行。
+- 新增独立认知启动表单：模型注册双角色、样本上限、显式模型授权、0 Simulation slots；data/research cognition 的目标与扩展选项严格按原服务端命令契约。POST 使用固定 operation_id 和 sessionStorage 恢复；未知结果不换 ID。任务监督器新增 cognition 原 task_id 恢复入口，复用服务端 TaskRecoveryPlanner。
+- 本轮没有执行 npm install、npm run test:contracts、npm run build、Python unittest、HTTP 集成或浏览器交互；所有新增 UI/接口运行验收保持 PENDING。没有发起真实模型、BRAIN、Simulation 或 Alpha 提交。

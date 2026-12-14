@@ -1359,3 +1359,13 @@ workbench/frontend/                        # 前端独立构建边界，无后�
 - 当前策略阈值与策略 SHA 在编辑器只读；保存仍经既有 ETag/If-Match CAS。版本冲突或保存结果未知时清空当前 ETag 并要求重新读取，不自动重试或覆盖。
 - 新增六组 Node 契约用例覆盖定义、性能、RA、本地预检、平台相关性、Candidate→Preferred 的失效边界；用例已编写但本轮未运行。Vue SFC 模板编译、npm 构建、浏览器交互仍为 PENDING。
 - 剩余差异：手工 Case 编辑、旧版 case 历史/约束表单完整兼容、分类知识发布与图谱下钻、独立认知任务创建和全量旧 UI 错误态仍未迁移；旧 / 保留。不得提前切换主入口。
+
+
+### 12.8 手工 Case、分类图谱与独立认知任务接线（2026-12-14）
+
+- 手工 Case 编辑：新增 RecordCaseEditor.vue 与 updateManualCase 纯函数。工作流、创建时有效 Region/Dataset/Category/Delay/Universe/PPA、非空目标及约束保持不可改写；仅编辑名称、阶段、允许补充的目标、范围证据、覆盖、预算和 Optimization 来源元数据。阶段变化只追加 history。Optimization 来源类型/快照/可补 Region 变化时，复用既有 force evidence invalidation 清除关联 Alpha 的全部审核证据；记录仍通过现有 ETag/If-Match 保存。
+- 分类图谱：新增 shared/api/data-intelligence.js 窄适配器，调用既有 GET /api/data-profiles/graph 与 POST /api/data-intelligence/refresh-taxonomy。CatalogPage 以有界分页读取节点/边，支持分类轴、关系类型过滤；Category → Dataset → Field 通过现有目录查询下钻。UI 分别标记 PLATFORM_CONTAINS、CLASSIFIED_AS 与 PROPOSED，不把研究分类或关系假设显示成平台事实。增量更新必须绑定当前 taxonomy SHA，并在用户确认后复用原规则/CAS，不调用模型或 Simulation。
+- 独立认知任务：新增 features/cognition/CognitionLaunchPanel.vue，数据认知从 Category/Dataset 画像启动，研究认知从 Dataset 方向页启动。统一复用 /api/models、/api/intelligence/tasks、原 CognitionTask/checked_selection/TaskSupervisor；必须显式选择 Lead/Executor、1–100 样本和 allow_model_call，逐字段语义/信号模式选项按原工作流边界限制，Simulation 槽位固定为 0。操作标识与完整请求摘要写入当前浏览器 sessionStorage；未知结果冻结原请求、禁止换 operation_id，其他目标在核对旧任务前阻断新提交。会话存储只包含操作 ID、范围、目标和模型 ID，不含凭证。
+- 任务监督器：停止沿用既有零槽位 TaskSupervisor；认知任务恢复直接把原 task_id 作为 recovery target，后端 TaskRecoveryPlanner 校验原命令、原模型选择和冻结目录，不重新发现范围、不创建 Simulation。未兼容执行契约仍不可恢复。
+- 六原则范围审查：SRP 将表单、API 投影、知识应用及服务端事实各归原模块；OCP 复用现有 graph/refresh/task endpoint 和 supervisor，不新增第二任务通路；LSP 保留原 cognition 命令、零槽位及冻结恢复语义；DIP 仅依赖 shared/api；ISP 分离只读图谱与显式认知/分类更新动作；LoD 前端不读取知识文件、运行时或平台客户端内部。未发现本批需要改变后端准入规则的理由。
+- 本批新增/扩展 Node 契约用例尚未执行；Vue 模板编译、Vite 构建、浏览器交互及 Python HTTP/子进程恢复集成仍为 PENDING。图谱仅覆盖现有分类投影，不声称提供实证经济关系；独立认知任务实际模型运行及发布质量未在本轮执行/验证。旧 / 保留，不切换主入口。

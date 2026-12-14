@@ -18,9 +18,9 @@ const fields=ref(null),structure=ref(null)
 const settingsError=ref(''),catalogError=ref(''),contentError=ref('')
 const settingsLoading=ref(false),catalogLoading=ref(false),contentLoading=ref(false)
 const cursors=ref([null]),fieldPage=ref(0)
-const graph=ref(null),graphTarget=ref(null),graphError=ref(''),graphLoading=ref(false),graphPages=ref([0]),graphPage=ref(0),graphVersion=ref(null),graphAxis=ref(''),graphEdgeFilter=ref('all')
+const graph=ref(null),graphTarget=ref(null),graphError=ref(''),graphLoading=ref(false),graphPages=ref([0]),graphPage=ref(0),graphVersion=ref(null),graphAxis=ref(''),graphEdgeFilter=ref('all'),graphAxisOptions=ref([])
 const cognitionTarget=ref(null),cognitionExpected=ref(null),cognitionNotice=ref(''),taxonomyNotice=ref(''),taxonomyBusy=ref(false)
-const graphAxes=computed(()=>[...new Set((graph.value?.nodes||[]).map(node=>node.axis).filter(Boolean))].sort())
+const graphAxes=computed(()=>graphAxisOptions.value)
 const graphNodeLabels=computed(()=>Object.fromEntries((graph.value?.nodes||[]).map(node=>[node.id,node.label])))
 const visibleGraphEdges=computed(()=>{
   const edges=graph.value?.edges||[]
@@ -29,7 +29,7 @@ const visibleGraphEdges=computed(()=>{
   return edges
 })
 const graphTitle=computed(()=>graphTarget.value?.datasetId?'Dataset '+graphTarget.value.datasetId+' 分类图谱':'Category '+(graphTarget.value?.categoryId||'')+' 分类图谱')
-let settingsController=null,catalogController=null,contentController=null
+let settingsController=null,catalogController=null,contentController=null,graphController=null,graphGen=0
 let settingsGen=0,catalogGen=0,contentGen=0
 const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
@@ -41,7 +41,7 @@ const sourceNote=computed(()=>catalog.value
   : 'Dataset 目录未读取，不能视为无数据。')
 function clearGraph(){
   graphGen++;graphController?.abort();graph.value=null;graphTarget.value=null;graphError.value='';graphLoading.value=false
-  graphPages.value=[0];graphPage.value=0;graphVersion.value=null;graphAxis.value='';graphEdgeFilter.value='all'
+  graphPages.value=[0];graphPage.value=0;graphVersion.value=null;graphAxis.value='';graphEdgeFilter.value='all';graphAxisOptions.value=[];graphAxisOptions.value=[]
 }
 function clearContent(){
   contentGen++;contentController?.abort()
@@ -78,7 +78,7 @@ async function loadDatasets(){
   finally{if(generation===catalogGen)catalogLoading.value=false}
 }
 watch([scope,category],()=>{
-  clearContent();clearGraph()
+  clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null
   if(!ready.value){category.value='';dataset.value=''}
   else if(category.value && !rawCategories.value.some(x=>x.id===category.value)) {
     // Preserve a user-selected category across the independent dataset refresh.
@@ -88,7 +88,7 @@ watch([scope,category],()=>{
 watch([dataset,q,fieldType,tab], clearContent)
 watch(()=>store.credentials?.configured, enabled=>{
   if(enabled)loadSettings()
-  else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent()}
+  else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null}
 })
 function switchScope(value){scope.value=value;category.value='';dataset.value=''}
 async function loadContent({ refresh = false, cursor = null, page = 0 } = {}){
@@ -152,6 +152,7 @@ async function loadGraph(offset=0,version=null,page=0){
     })
     if(generation===graphGen){
       graph.value=result;graphVersion.value=result.version;graphPage.value=page
+      if(!graphAxis.value)graphAxisOptions.value=[...new Set(result.nodes.map(node=>node.axis).filter(Boolean))].sort()
       graphPages.value=[...graphPages.value.slice(0,page),offset]
     }
   }catch(e){if(generation===graphGen&&e.name!=='AbortError'){graph.value=null;graphError.value=e.message}}
@@ -201,9 +202,10 @@ function openCognition(target,expected=null){
   if(!ready.value||!store.credentials?.configured)return
   cognitionTarget.value=target;cognitionExpected.value=expected||null;cognitionNotice.value=''
 }
-function cognitionStarted(result){
+async function cognitionStarted(result){
   cognitionNotice.value='认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在“研究任务”的任务监督器中核对。'
   cognitionTarget.value=null;cognitionExpected.value=null
+  clearGraph();await loadContent()
 }
 async function refreshCurrentTaxonomy(target,expected){
   if(taxonomyBusy.value||!expected||!ready.value)return
@@ -212,7 +214,7 @@ async function refreshCurrentTaxonomy(target,expected){
   try{
     const result=await refreshTaxonomy(scopeParams.value,target,expected)
     taxonomyNotice.value='分类版本更新：'+result.status+' · 复用 '+(result.reused??0)+' · 重新分类 '+(result.classified??0)+' · 删除 '+(result.removed??0)+' · 新增 '+(result.added??0)
-    await loadContent()
+    clearGraph();await loadContent()
   }catch(e){taxonomyNotice.value=e.message}
   finally{taxonomyBusy.value=false}
 }
