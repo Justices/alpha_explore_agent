@@ -81,16 +81,12 @@ def scan():
                     errors.append(f"{module}: infrastructure depends on application/control plane {target}")
                 if module in {"alpha_research.agents.invocation", "alpha_research.agents.router"} and target.startswith("alpha_research.integrations.model.providers"):
                     errors.append(f"{module}: generic invocation depends on concrete provider {target}")
-                if module in {
-                    "alpha_research.workflows.regular.campaign.runner",
-                    "alpha_research.workflows.regular.field_pipeline.dispatcher",
-                    "alpha_research.workflows.regular.errors",
-                } and target.startswith("alpha_research.integrations.brain"):
-                    errors.append(f"{module}: workflow depends on concrete platform adapter {target}")
                 if in_package(module, "alpha_research.integrations") and target.startswith(("alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench")):
                     errors.append(f"{module}: integration depends on upper layer {target}")
                 if in_package(module, "alpha_research.workflows") and target.startswith(("alpha_research.cli_commands", "alpha_research.cli_", "workbench")):
                     errors.append(f"{module}: workflow depends on CLI / Workbench adapter {target}")
+                if in_package(module, "alpha_research.workflows") and target.startswith("alpha_research.integrations"):
+                    errors.append(f"{module}: workflow depends on a concrete integration adapter {target}")
                 if in_package(module, "alpha_research.qualification") and target.startswith(("alpha_research.workflows", "alpha_research.cli_commands", "workbench")):
                     errors.append(f"{module}: qualification policy depends on workflow / adapter {target}")
                 if in_package(module, "alpha_research.simulation") and target.startswith(("alpha_research.workflows", "alpha_research.cli_commands", "workbench")):
