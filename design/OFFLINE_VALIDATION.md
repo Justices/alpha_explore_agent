@@ -1142,3 +1142,30 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 最终执行一次 `agent-runtime-offline.yml`（全量 Python 回归、AST、benchmark、mock、AGY）、一次 `authority-readiness.yml`（默认 full_regression=false，避免重复全量 Python）、一次 `workbench-frontend.yml`（完整前端及打包/HTTP/浏览器矩阵）。移除 runtime 中重复的 Ubuntu 前端 job；专属前端 workflow 原覆盖不变。Frontend lock 无依赖变更，不启动生成/写入流程。
 - 整改期间开发分支 push 保持暂停，冻结后只手动触发上述三个 workflow；待验收与 G/M6 关闭后再恢复正常自动触发。此条取代早期先恢复 push 的计划。若使用 GitHub CLI，可按分支执行 `gh workflow run <workflow> --ref refactor/configurable-codex-agy-runtime`，并核对所有运行 headSha 为固定候选；若默认分支尚未注册对应 workflow，需要具备相应 Actions 权限的维护者处理，不能借用旧 SHA 的结果。
 - 六原则：本轮编排变动将前端验证归还专属 owner（SRP），保留既有手动契约、平台矩阵及授权边界（LSP/ISP），不增加业务依赖或通用管理层（DIP/OCP/LoD）。业务路径六原则和候选重复诊断仍待实际静态及运行证据复核。G-V01 至 G-V12 均未最终关闭。
+
+
+## 最终验收执行交接（2026-12-15，当前有效）
+
+状态：`SOURCE_FREEZE_CANDIDATE / VALIDATION_BLOCKED`。固定业务源码、测试和 CI 配置基线为 `7e3018edfbecb5520414611873449054ca54c408`；本交接提交仅修改本文件，最终验收应选取包含本交接的实际分支 HEAD 并核验三套运行的 head_sha 一致。分支 `refactor/configurable-codex-agy-runtime`，禁止未经授权合并 main。
+
+### 执行顺序与停止条件
+
+1. 读取 AGENTS.md、CURRENT_DESIGN.md §14.22–14.23、RESEARCH_SCOPE.md 与本节；核对远端 HEAD、基线差异和现有 CI run。不要重建 A–F，不新增 P/M/G 阶段，不再主动扩展源码审查。若已有固定 SHA 的有效运行，复用其结果，不重复触发。
+2. 确认开发分支 push 自动验证保持暂停。当前 GitHub 连接器仅支持读 run、job、log 与部分重跑操作，不具备 workflow_dispatch 或取消 run 的接口；直接访问 Actions API 已被拒绝。缺少执行权限时明确记录阻塞，不用空提交或恢复 push 绕过。通过具备权限的本地 gh 或 Actions 页面启动下列三个互补 workflow，每个一次，authority 的 full_regression=false。
+3. 读取实际 run/job/step 及日志，按 CURRENT_DESIGN.md §14.22 的 G-V01 至 G-V12 逐项建立证据。记录 SHA、run ID、环境、命令、数量、失败、跳过、artifact 和未解决项。历史 `961466f` 的四平台 1927 项通过只作历史基线，不作为现有源码通过证明。旧 `feb7dfd` 的 CI 亦非最终证据。
+4. 仅修复实际验证发现的缺陷，集中修改并提交，针对受影响范围验证；最终所有验收证据须对应同一固定 SHA，必要时执行一次完整最终回归。不反复启动全量 CI，不删除测试以取得绿色状态。没有真实失败证据不得启动新一轮开放式重构。
+5. 全部验收通过并完成六原则与重复候选人工复核后，更新现有设计和验收文档，关闭 G/M6。未通过或缺少证据继续标记 pending/blocked。完成后恢复正常 CI 策略；不自动合并 main。小步骤完成不构成停止条件，只有整体验收完成或无法自行解决的实际外部阻塞才结束。
+
+### 集中触发命令（需具备 Actions 权限）
+
+```bash
+gh workflow run agent-runtime-offline.yml --repo Justices/alpha_explore_agent --ref refactor/configurable-codex-agy-runtime
+gh workflow run authority-readiness.yml --repo Justices/alpha_explore_agent --ref refactor/configurable-codex-agy-runtime -f full_regression=false
+gh workflow run workbench-frontend.yml --repo Justices/alpha_explore_agent --ref refactor/configurable-codex-agy-runtime
+```
+
+Runtime 负责全量 Python/AST/CLI mock/benchmark/AGY；Authority 负责独立部署与恢复；Workbench 负责前端、打包、浏览器与 HTTP E2E。Frontend lock 不运行。不得执行真实模型、BRAIN Simulation、Alpha 提交、真实平台写操作或真实部署。若 workflow 未注册于默认分支，由有权限维护者处理，不借用其他 SHA 的运行。
+
+### 当前未完成证据
+
+G-V01–G-V12 当前均保留最终验收 pending；源码冻结候选不等于完成。尚缺当前版本全仓 AST、六原则与重复候选最终人工判定、跨平台 Python/浏览器/打包、authority 及实际 G-V 证据映射。未执行本轮验证，未授权生产或主分支集成。
