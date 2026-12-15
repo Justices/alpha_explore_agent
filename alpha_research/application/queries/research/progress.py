@@ -50,23 +50,20 @@ class ResearchProgressQuery:
                     if not isinstance(completed, list):
                         raise ValueError("invalid completed batches")
                     completed_indexes = completed_item_indexes(saved)
+                    dataset_ids = request.get("dataset_ids", []) if isinstance(request, dict) else []
                     scope = (
                         {
                             key: request.get(key)
                             for key in (
-                                "region",
-                                "dataset_ids",
-                                "category",
-                                "delay",
-                                "universe",
-                                "objective",
-                                "max_batches",
-                                "ppa_profile",
+                                "region", "category", "delay", "universe",
+                                "objective", "max_batches", "ppa_profile",
                             )
                         }
                         if isinstance(request, dict)
                         else None
                     )
+                    if isinstance(scope, dict):
+                        scope["dataset_ids_count"] = len(dataset_ids) if isinstance(dataset_ids, list) else None
                     active_scope = (
                         items[active_index]
                         if isinstance(items, list)
@@ -107,6 +104,7 @@ class ResearchProgressQuery:
                             else None,
                             "plan_evidence_ref": saved.get("plan_evidence_ref"),
                             "error": saved.get("error"),
+                            "selected_dataset_count": len(dataset_ids) if isinstance(dataset_ids, list) else None,
                             "subtasks_count": len(saved.get("subtasks", []))
                             if isinstance(saved.get("subtasks", []), list) else None,
                             "active_item": active_index,
