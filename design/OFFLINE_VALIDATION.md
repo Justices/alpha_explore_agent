@@ -991,3 +991,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 共享工作区只读查询现在可复用同一 Task/WorkspaceBinding 快照；Candidate/Preferred 与四类 Super/Optimization 历史不再为每种记录重复读取 Task Registry。总览的 pool、Campaign、runtime、audit 共用同一请求级绑定集合。未引入持久缓存，不改变共享/隔离归属和资格 owner。
 - 无搜索分页任务查询先排序/分页再执行当前页进程核验和遥测读取；带搜索保持观察后匹配，以兼容动态状态搜索。旧无分页 API 保持全量观察语义。
 - Audit 全局刷新、手工 Alpha revision 校验、跨页选择 E2E 数据修正及对应回归素材已施工。新用例与完整套件未执行；G 集成/HTTP/构建/跨平台固定 SHA 验收仍 PENDING。无真实模型、BRAIN、Simulation、Alpha 提交或平台写入。
+
+
+## 2026-12-15 · G 包 HTTP 契约素材与 main 差异审查（验证待执行）
+
+- 新增真实本地 Python HTTP 回归素材，使用临时 state-root 与空平台凭证，覆盖 /api/record-page、/api/alpha-results manual/指定 ID、非法 5-ID、/api/runtime-history、/api/status policy/overview/非法视图；对只读请求 patch WorkbenchWorkspace.open 为失败，确保不启动研究或平台运行时。
+- main 与开发分支固定 SHA 比较：main 独有 4 个 Records 提交；逐文件核对阈值/策略 SHA 只读、toRaw 克隆、Records 分页/CAS、CSS 及原测试覆盖。开发分支版本更完整，无需直接 cherry-pick；分叉集成待 G 验收及单独授权。
+- 以上新增 HTTP/Node/浏览器/Python 用例均未执行，未触发 CI。无真实模型、BRAIN、Simulation、Alpha 提交或平台写操作。

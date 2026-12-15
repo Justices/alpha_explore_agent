@@ -1747,3 +1747,21 @@ Vue 根 store 依据路由只读实际所需资源：overview 轻量总览，aud
 - Task 列表在常规无搜索分页下先按持久元数据排序、切片，再对当前页执行 ProcessObserver、队列/容量及详细遥测；带搜索的查询保留对 ProcessObserver 派生状态的匹配语义，无分页旧接口仍观察全部行。未改 Task 状态 owner、lease、stop/recovery。
 - Audit 页面接入单调 refreshVersion；避免初始请求尚未完成时重复刷新。Records/Compare 页面同样跳过进行中的重复刷新。Alpha manual 响应校验 v1 ETag revision，跨页 ID 客户端拒绝空、重复、非文本及超长标识。修正跨页 E2E 从末页选择 AGENT-25。
 - 新增无搜索任务分页仅观察当前页用例；更新 workspace 共享绑定、审核刷新与跨页回读测试素材。均未执行。源码复核不等于 G 验收；真实 Python HTTP、离线替身三流程、恢复/资格/CAS/安全/打包、三平台 SHA 验收仍 PENDING。
+
+
+### 14.19 G 包主分支差异审查与集成边界
+
+固定比较：开发分支 `1cfa96661b40caeed5a2aec13220b52dac5b57a3`，main `61e68a8b538e6d692d4d05e2f4c0895d5a069d6c`。GitHub compare 显示分叉：main 独有 4 个提交，开发分支相对 main 另有 2033 个提交；两边均修改/新增同一批 Records 路径，禁止按普通快进或直接 cherry-pick 推进。
+
+main 独有提交：
+- `af0ef399`：记录页接入手工 Alpha 编辑。
+- `656dee4b`：Alpha 审核证据失效依赖链测试。
+- `15458081`：审核阈值与策略 SHA 只读。
+- `61e68a8b`：Alpha 编辑器布局。
+
+逐文件语义核对：
+- 开发分支 `RecordAlphaEditor.vue` 已保留 main 的 corrLimit 与 policyRef 只读显示、依赖链失效；并使用 Vue `toRaw` 后 JSON 克隆，避免对响应式 Proxy 直接 structuredClone。
+- 开发分支 `RecordsPage.vue` 已覆盖 main 的 Alpha 编辑/新增、导入导出和原子 CAS，并扩展为服务端分页、编辑会话固定快照、列表 revision 校验、旧草稿禁止自动换 ETag、研究任务编辑及阶段历史。
+- main 的 `records.css` 规则均已存在于开发分支，开发分支额外包含 Case editor 布局。
+- main 的 9 个 `records.test.mjs` 语义用例均存在于开发分支的扩展测试文件，另有 Case/Regular/Super/Optimization 创建和硬约束用例。
+- 结论：当前源码没有发现需要从 main 直接移植的独立 Records 功能。G 完成固定 SHA 验收后，再以语义差异复核方式制定集成提交；合并 main 仍需用户单独授权。
