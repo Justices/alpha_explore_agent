@@ -200,18 +200,20 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "alpha_research/a.py").write_text(
             "import importlib\n"
             "from importlib import import_module as load_module\n"
+            "from builtins import __import__ as dynamic_import\n"
             "def load_attribute(name): return importlib.import_module(name)\n"
             "def load_alias(name): return load_module(name)\n"
+            "def load_builtin(name): return dynamic_import(name)\n"
             "def inspect(obj): return obj._runtime.client.session.request()\n",
             encoding="utf-8",
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
         diagnostics = report["diagnostics"]
-        self.assertEqual(len(diagnostics["dynamic_import_calls"]), 2)
+        self.assertEqual(len(diagnostics["dynamic_import_calls"]), 3)
         self.assertEqual(
             {row["call"] for row in diagnostics["dynamic_import_calls"]},
-            {"importlib.import_module", "load_module"},
+            {"importlib.import_module", "load_module", "dynamic_import"},
         )
         self.assertTrue(diagnostics["deep_or_private_attribute_chains"])
 
