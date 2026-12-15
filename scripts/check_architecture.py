@@ -71,7 +71,7 @@ def scan():
                         elif alias.name not in symbols[base] and alias.name != "*":
                             errors.append(f"{path.relative_to(ROOT)}:{node.lineno}: missing symbol {child}")
             for target in targets:
-                if not target.startswith(PREFIXES):
+                if not any(in_package(target, package) for package in PREFIXES):
                     continue
                 if target not in modules:
                     errors.append(f"{path.relative_to(ROOT)}:{node.lineno}: missing module {target}")
