@@ -18,7 +18,7 @@ class CognitionStatusTests(unittest.TestCase):
             task = "a" * 32
             row = {"task_id": task}
             tasks = SimpleNamespace(root=root, load=lambda _: row,
-                                    binding=lambda _: SimpleNamespace(root=root, layout="isolated",
+                                     binding=lambda _: SimpleNamespace(task_id=task, root=root, layout="isolated",
                                                                        configuration=root / "config"))
             queries = QueryService(root=root, tasks=tasks)
             with patch.object(queries, "research", return_value={"status": "ok"}) as research:
