@@ -25,6 +25,7 @@ const settings=ref(null),catalog=ref(null)
 const category=ref(''),dataset=ref(''),q=ref(''),fieldType=ref('')
 const tab=ref(isCognition.value?'categories':'fields')
 const fields=ref(null),structure=ref(null)
+const categoryPage=ref(1),categoryPageSize=ref(20),categoryQuery=ref('')
 const settingsError=ref(''),catalogError=ref(''),contentError=ref('')
 const settingsLoading=ref(false),catalogLoading=ref(false),contentLoading=ref(false)
 const cursors=ref([null]),fieldPage=ref(0)
@@ -119,7 +120,7 @@ watch([scope,category],()=>{
   else if(category.value && !rawCategories.value.some(x=>x.id===category.value)) {
     // Preserve a user-selected category across the independent dataset refresh.
   }
-  datasetQuery.value='';datasetFilter.value='';datasetPage.value=1
+  datasetQuery.value='';datasetFilter.value='';datasetPage.value=1;categoryPage.value=1;categoryQuery.value=''
   loadDatasets(false,1)
 })
 watch([dataset,q,fieldType,tab], clearContent)
@@ -155,7 +156,8 @@ async function loadContent({ refresh = false, cursor = null, page = 0 } = {}){
       })
     } else if(tab.value==='categories') {
       result=await categoryStructure(scopeParams.value,{
-        category:category.value,refresh,signal:contentController.signal
+        category:category.value,refresh,signal:contentController.signal,
+        page:categoryPage.value,pageSize:categoryPageSize.value,q:categoryQuery.value,direction:'asc'
       })
     } else if(tab.value==='dataset') {
       result=await datasetStructure(scopeParams.value,{
@@ -167,7 +169,7 @@ async function loadContent({ refresh = false, cursor = null, page = 0 } = {}){
       fields.value=result;fieldPage.value=page
       cursors.value=[...cursors.value.slice(0,page),cursor]
       if(result.next_cursor) cursors.value[page+1]=result.next_cursor
-    } else structure.value=result
+    } else {structure.value=result;if(tab.value==='categories')categoryPage.value=result.page}
   }catch(e){if(generation===contentGen && e.name!=='AbortError'){contentError.value=e.message;fields.value=null;structure.value=null}}
   finally{if(generation===contentGen)contentLoading.value=false}
 }
@@ -179,7 +181,16 @@ function previousFields(){
 }
 function refreshContent(){
   clearContent()
+  if(tab.value==='categories')categoryPage.value=1
   loadContent({refresh:true})
+}
+function changeCategoryPage(page){
+  if(contentLoading.value||!Number.isInteger(page)||page<1||page>(structure.value?.total_pages||1))return
+  categoryPage.value=page;loadContent()
+}
+function changeCategoryPageSize(size){
+  if(contentLoading.value)return
+  categoryPageSize.value=size;categoryPage.value=1;loadContent()
 }
 async function chooseDataset(id){
   if(!ready.value||catalog.value?.complete!==true||!datasets.value.some(row=>row.id===id))return
@@ -338,6 +349,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
         </select>
       </label>
       <label v-if="tab==='fields'">字段 ID / 描述<input v-model="q" type="search" maxlength="200" placeholder="筛选目录" /></label>
+      <label v-if="tab==='categories'">Category / Dataset 搜索<input v-model="categoryQuery" type="search" maxlength="200" placeholder="搜索 Category 或成员 Dataset" /></label>
       <button :disabled="contentLoading || !catalog?.complete || (tab==='dataset' && !dataset)" @click="loadContent()">查询</button>
       <button :disabled="contentLoading || !catalog?.complete || (tab==='dataset' && !dataset)" @click="refreshContent">刷新当前分区</button>
     </div>
@@ -368,11 +380,12 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <p v-if="!category" class="notice">选择一个具体 Category 并重新查询后，才会读取该类别的当前知识版本并启用独立数据认知与增量更新。</p>
       <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
         <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
-        <details><summary>归属数据集</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
+        <details v-if="category"><summary>归属数据集（当前页 {{ row.datasets?.length || 0 }}）</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
         <details><summary>研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(row) }}</pre></details>
         <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||Boolean(cognitionTarget)||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
       </article></div>
       <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
+      <PaginationControls :result="structure" :page-size="categoryPageSize" :busy="contentLoading" :sizes="[20,50,100]" @page="changeCategoryPage" @size="changeCategoryPageSize" />
     </template>
     <template v-else-if="tab==='dataset' && structure">
       <p class="notice">Dataset {{ structure.dataset?.id || dataset }} · 已遍历字段 {{ structure.scanned_field_count ?? '未知' }} · 快照 {{ structure.snapshot_sha256?.slice(0,12) || '未知' }}。存储类型统计不是经济语义分析。</p>
