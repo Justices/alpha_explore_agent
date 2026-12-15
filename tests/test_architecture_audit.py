@@ -81,10 +81,10 @@ class ArchitectureAuditTests(unittest.TestCase):
 
     def test_imported_public_symbols_are_not_misreported_as_dead_code(self):
         (self.root / "alpha_research/a.py").write_text(
-            "def exported(): return 1\\n", encoding="utf-8"
+            "def exported(): return 1\n", encoding="utf-8"
         )
         (self.root / "alpha_research/b.py").write_text(
-            "from alpha_research.a import exported\\n", encoding="utf-8"
+            "from alpha_research.a import exported\n", encoding="utf-8"
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
@@ -112,10 +112,10 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "alpha_research/workflows/optimization").mkdir()
         (self.root / "alpha_research/workflows/optimization/__init__.py").write_text("", encoding="utf-8")
         (self.root / "alpha_research/workflows/optimization/aggregate.py").write_text(
-            "class OptimizationRun: pass\\n", encoding="utf-8"
+            "class OptimizationRun: pass\n", encoding="utf-8"
         )
         (self.root / "alpha_research/state/codec.py").write_text(
-            "from alpha_research.workflows.optimization.aggregate import OptimizationRun\\n",
+            "from alpha_research.workflows.optimization.aggregate import OptimizationRun\n",
             encoding="utf-8",
         )
         with patch.object(AUDIT, "ROOT", self.root):
@@ -127,7 +127,7 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "alpha_research/knowledge").mkdir()
         (self.root / "alpha_research/knowledge/__init__.py").write_text("", encoding="utf-8")
         (self.root / "alpha_research/knowledge/packs.py").write_text(
-            "from alpha_research.integrations.model import evidence\\n",
+            "from alpha_research.integrations.model import evidence\n",
             encoding="utf-8",
         )
         (self.root / "alpha_research/integrations").mkdir()
