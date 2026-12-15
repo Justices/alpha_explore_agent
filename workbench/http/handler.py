@@ -18,7 +18,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/campaign-detail", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -695,6 +695,34 @@ def handler_for(
                     self.respond_json(503, {"error": "项目工作台记录不可读取"})
                 return
             url = urlsplit(self.path)
+            if url.path == "/api/campaign-detail":
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    allowed = {"id", "task_id", "view", "page", "page_size", "q", "direction"}
+                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("Campaign 详情查询参数无效")
+                    params = {key: values[0] for key, values in query.items()}
+                    target = params.pop("id", "")
+                    task_id = params.pop("task_id", "")
+                    params.setdefault("view", "subtasks")
+                    params["page"] = int(params.get("page", "1"))
+                    params["page_size"] = int(params.get("page_size", "20"))
+                    params.setdefault("q", "")
+                    params.setdefault("direction", "asc")
+                    if not target:
+                        raise ValueError("缺少 Campaign ID")
+                except ValueError as exc:
+                    self.respond_json(400, {"error": str(exc)})
+                    return
+                try:
+                    with workspace.read_queries() as queries:
+                        report = queries.campaign_detail(target, task_id, **params)
+                except (OSError, ValueError) as exc:
+                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    self.respond_json(404, {"error": "Campaign 详情不可读取"})
+                else:
+                    self.respond_json(200, report)
+                return
             if url.path == "/api/research-summary":
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
