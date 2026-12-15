@@ -87,7 +87,7 @@ def scan():
                     errors.append(f"{module}: generic invocation depends on concrete provider {target}")
                 if in_package(module, "alpha_research.integrations") and in_any_package(target, "alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench"):
                     errors.append(f"{module}: integration depends on upper layer {target}")
-                if in_package(module, "alpha_research.workflows") and in_any_package(target, "alpha_research.cli", "workbench"):
+                if in_package(module, "alpha_research.workflows") and in_any_package(target, "alpha_research.cli", "alpha_research.cli_commands", "workbench"):
                     errors.append(f"{module}: workflow depends on CLI / Workbench adapter {target}")
                 if in_package(module, "alpha_research.workflows") and in_package(target, "alpha_research.integrations"):
                     errors.append(f"{module}: workflow depends on a concrete integration adapter {target}")
