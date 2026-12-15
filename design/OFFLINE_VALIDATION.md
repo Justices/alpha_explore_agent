@@ -1013,3 +1013,7 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - G-1 后续补查发现 Category 画像页此前虽有 Graph / Field 分页，但 Category 总览仍把全部 Category 的完整 Dataset 成员数组随响应下发。已继续整改：WorkbenchIntelligence 将 Category 摘要分页；选择单个 Category 后对其 Dataset 成员单独分页与搜索；响应移除未使用的全量顶层 Dataset 行集合；HTTP handler、前端 API 契约和 CatalogPage 均已接线，新增 Category / 成员分页 Node 契约素材。该补查说明 Vue 页面审计按实际数据形状继续推进，不以页面已有分页控件推断其所有嵌套列表都已分页。
 - Category 新增实现仍未运行测试或构建。G-V02 / G-V05 已纳入 Category 摘要与成员分页的集中验收条件；所有源码整改收口前不启动集中验证。
+
+
+- G-1 再补查 Campaign 复盘发现 `ResearchFunnelPanel` 原先仅在浏览器端对已下载的 `research_attempts` 做最近 20 条切片，原始 summary 会把完整尝试数组随单个复盘请求返回。现改为 `QueryService.campaign_summary` 在服务端按 page/page_size/q/direction 过滤和分页，HTTP `/api/research-summary` 严格校验参数；ResearchTasksPanel、CampaignsPanel 与 ResearchFunnelPanel 共用分页组件。原始 Campaign summary 文件不变，API 只投影当前页与总数/分页元数据。新增 Python 与 Node 契约测试素材，未执行。
+- 当前 Vue 审计中已额外修复 Category 成员与 Campaign 漏斗这两类“页面有分页，但嵌套/复盘列表仍全量下发”的情况。完整页面、嵌套列表和所有 HTTP 契约仍需在 G 集中验证中复核。
