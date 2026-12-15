@@ -1082,7 +1082,7 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 架构扫描器：识别直接及别名动态导入；所有层级依赖规则改用精确 package 边界；新增对应 scanner fixture，尚未执行。
 - 清理：删除 Super proposals 重复/未使用导入、Optimization contracts 未使用时钟导入；修复 Regular field dispatcher 模块 docstring 位置。
 - Workflow 剩余 20 个非初始化模块完成定向 import 行复核；未发现新的跨层反向依赖。此为人工审查，不替代完整 AST/import graph。
-- 新增 `design/G_ACCEPTANCE_MATRIX.md`，收录 G-1 至 G-5 与 G-V01 至 G-V12 集中验收入口。
+- G-1 至 G-5 与 G-V01 至 G-V12 的验收入口统一保留在 `CURRENT_DESIGN.md` 14.22 节，遵守 canonical design documents only 约束。
 
 **测试顺序约束：** 先完成全部源码整改与文档收口，再恢复 push CI 并在同一固定 SHA 上集中执行 G-V01 至 G-V12。当前开发分支两个验证 Workflow 的 push 自动触发已临时关闭，保留 `workflow_dispatch`。Workflow #1945（`e4c7a006`）的全绿结果属于历史 SHA，不覆盖本节之后的源码修改。旧 SHA 上已排队/已启动的自动 CI 不作为本轮最终验收证据。
 
