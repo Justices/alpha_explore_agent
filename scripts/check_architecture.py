@@ -207,6 +207,14 @@ def scan():
         }
         loaded_names[name] = loaded
         imports = []
+        dynamic_import_names = {"__import__"}
+        for imported in ast.walk(tree):
+            if isinstance(imported, ast.ImportFrom) and imported.module in {"importlib", "builtins"}:
+                expected = "import_module" if imported.module == "importlib" else "__import__"
+                dynamic_import_names.update(
+                    alias.asname or alias.name
+                    for alias in imported.names if alias.name == expected
+                )
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -231,7 +239,7 @@ def scan():
                     })
             elif isinstance(node, ast.Call):
                 func = node.func
-                if ((isinstance(func, ast.Name) and func.id == "__import__")
+                if ((isinstance(func, ast.Name) and func.id in dynamic_import_names)
                         or (isinstance(func, ast.Attribute) and func.attr == "import_module")):
                     dynamic_imports.append({
                         "module": name, "line": node.lineno,
