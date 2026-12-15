@@ -368,6 +368,13 @@ class QueryService:
         shared = [
             binding for binding in shared if (binding.directory / "task.json").is_file()
         ]
+        shared_tasks = {}
+
+        def shared_task(task_id):
+            if task_id not in shared_tasks:
+                shared_tasks[task_id] = self.tasks.load(task_id)
+            return shared_tasks[task_id]
+
         for key, values in report.items():
             if isinstance(values, list):
                 for row in values:
@@ -380,11 +387,11 @@ class QueryService:
                         if len(owners) == 1:
                             owner_id = owners[0]
                             if key == "campaigns":
-                                row.update(_attach_campaign_owner(row, self.tasks.load(owner_id)))
+                                row.update(_attach_campaign_owner(row, shared_task(owner_id)))
                             else:
                                 row["task_id"] = owner_id
                                 if key in {"super_runs", "candidate_branches", "optimization_sources"}:
-                                    compatible = current_research_contract(self.tasks.load(owner_id))
+                                    compatible = current_research_contract(shared_task(owner_id))
                                     row["contract_compatible"] = compatible and row.get("contract_compatible", True)
                         elif owners and key == "campaigns":
                             row.update(_ambiguous_campaign_owner(row))
