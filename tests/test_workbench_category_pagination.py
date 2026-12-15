@@ -37,6 +37,7 @@ class WorkbenchCategoryPaginationTests(unittest.TestCase):
         self.assertEqual(result["total"], 3)
         self.assertEqual([row["id"] for row in result["items"]], ["cat-c"])
         self.assertNotIn("datasets", result)
+        self.assertNotIn("categories", result)
         self.assertNotIn("datasets", result["items"][0])
 
     def test_selected_category_members_are_paged_independently(self):
@@ -48,6 +49,7 @@ class WorkbenchCategoryPaginationTests(unittest.TestCase):
         self.assertEqual(result["page"], 2)
         self.assertEqual([row["id"] for row in result["items"][0]["datasets"]], ["dataset-3"])
         self.assertNotIn("datasets", result)
+        self.assertNotIn("categories", result)
 
     def test_category_search_and_sort_are_applied_before_pagination(self):
         result = self.service.category_structure(
