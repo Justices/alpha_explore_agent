@@ -1,9 +1,9 @@
 """Existing account-scoped catalog choice cache and canonical snapshot reconciliation."""
 from datetime import datetime, timedelta, timezone
-import hashlib
 import json
 from pathlib import Path
 from threading import RLock
+from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
@@ -13,9 +13,7 @@ from alpha_research.integrations.brain.catalog_discovery import dataset_category
 CATALOG_TTL = timedelta(days=7)
 
 
-def _digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                     separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+_digest = fingerprint_json
 
 
 class CatalogChoiceCache:

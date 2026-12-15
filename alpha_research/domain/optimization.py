@@ -169,12 +169,15 @@ class OptimizationRun:
             raise ValueError("branch changes its source run or locked scope")
 
 
+def expression_code(value):
+    """Extract expression text from a platform expression object or a string."""
+    return value.get("code") if isinstance(value, dict) else value
+
+
 def source_properties(details):
     """Return the immutable Alpha definition, excluding changing performance metrics."""
     family = str(details.get("type") or "").upper()
     settings = details.get("settings") if isinstance(details.get("settings"), dict) else {}
-    def expression_code(value):
-        return value.get("code") if isinstance(value, dict) else value
 
     if family == "REGULAR":
         definition = {"regular": expression_code(details.get("regular"))}

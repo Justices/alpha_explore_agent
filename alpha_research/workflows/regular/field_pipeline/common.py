@@ -1,7 +1,7 @@
 """Shared constants and deterministic helpers for the Regular field pipeline."""
-import hashlib
 import os
 
+from alpha_research.state.store import file_sha256 as _sha
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 
 
@@ -71,5 +71,4 @@ def research_slots(value=None):
     return int(raw)
 
 
-def _sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+

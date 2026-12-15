@@ -9,11 +9,10 @@ from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.domain.field_selection import validate_selection, field_refs
-from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.fingerprint import canonical_json_text, fingerprint_json
 
 
-def _json(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+_json = canonical_json_text
 
 
 @dataclass(frozen=True)

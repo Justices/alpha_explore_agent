@@ -5,9 +5,9 @@ or credentials. No function here invokes a model or BRAIN endpoint.
 """
 
 from pathlib import Path
-import hashlib
 import json
 
+from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json
 
 from alpha_research.config import config_path, is_default_config_path, load_config
@@ -134,15 +134,7 @@ class TaskConfiguration:
 
     @staticmethod
     def digest(value):
-        return hashlib.sha256(
-            json.dumps(
-                value,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                allow_nan=False,
-            ).encode("utf-8")
-        ).hexdigest()
+        return fingerprint_json(value)
 
     def pin(self, directory, snapshot):
         directory = Path(directory)

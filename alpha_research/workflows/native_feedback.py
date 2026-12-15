@@ -1,5 +1,6 @@
 """Native Super/Optimization readback adapter; no invented Dataset or field role."""
 from pathlib import Path
+from alpha_research.domain.optimization import expression_code as _code
 from alpha_research.knowledge.experiment_interpretation import finite_metrics, experiment_interpretation
 from alpha_research.simulation.repository import IntentRepository
 from alpha_research.simulation.receipts import SimulationReceiptStore
@@ -24,10 +25,6 @@ NATIVE_FEEDBACK_PHASES = frozenset({"readback", "qualified", "analysis", "data"}
 def native_store(intent_path):
     path = Path(intent_path)
     return FeedbackProposalStore(path.parent / (path.stem + "_feedback"))
-
-
-def _code(value):
-    return value.get("code") if isinstance(value, dict) else value
 
 
 def native_feedback_proposal(runs, intent_path, *, expected_account=None, phase="readback"):

@@ -61,8 +61,7 @@ def _component(value):
     return value
 
 
-def _safe(path):
-    return not any(FS.path(p).is_symlink() for p in (path, *path.parents))
+_safe = FS.is_symlink_free
 
 
 class FieldProfileRepository:

@@ -16,8 +16,7 @@ COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def _safe(path):
-    return not any(FS.path(p).is_symlink() for p in (path, *path.parents))
+_safe = FS.is_symlink_free
 
 
 def _read(path):

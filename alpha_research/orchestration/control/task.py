@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, replace
 import json
+
+from alpha_research.state.fingerprint import canonical_json_text
 import re
 
 from alpha_research.domain.time import advanced_time
@@ -13,8 +15,7 @@ STEPS = ("validate", "execute", "qualify", "collect")
 TERMINAL = {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED"}
 
 
-def _json(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+_json = canonical_json_text
 
 
 @dataclass(frozen=True)

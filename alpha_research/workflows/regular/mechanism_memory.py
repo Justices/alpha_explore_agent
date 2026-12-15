@@ -1,12 +1,11 @@
 """Case-owned mechanism history backed by original verified simulation receipts."""
-import hashlib
 from pathlib import Path
 
 from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT, experiment_outcome
 from alpha_research.qualification.diagnostics import ResearchDiagnostics
 from alpha_research.simulation.matching import SETTING_KEYS, extract_expression
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.state.store import atomic_write_json, file_sha256 as _sha, read_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
 from alpha_research.workflows.regular.semantic_analysis import semantic_definition_inputs
@@ -15,10 +14,6 @@ from alpha_research.workflows.regular.mechanism_history import (
 )
 
 HISTORY_SCAN_LIMIT = 24
-
-
-def _sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _child_observations(context, field_plan, child_entry):

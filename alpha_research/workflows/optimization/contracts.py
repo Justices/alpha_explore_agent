@@ -11,7 +11,10 @@ from alpha_research.expressions.validator import (
     walk,
 )
 from alpha_research.simulation.matching import SETTING_KEYS
-from alpha_research.domain.optimization import source_properties_digest as _source_properties_digest
+from alpha_research.domain.optimization import (
+    expression_code as _code,
+    source_properties_digest as _source_properties_digest,
+)
 
 
 class OptimizationError(ValueError):
@@ -27,10 +30,6 @@ def _digest(value):
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
-
-
-def _code(value):
-    return value.get("code") if isinstance(value, dict) else value
 
 
 def _fields(expression):

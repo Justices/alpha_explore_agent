@@ -1,17 +1,12 @@
 """Adapter from existing verified Regular production readback to local proposals."""
-import hashlib
 from pathlib import Path
 from alpha_research.knowledge.research_feedback import proposals, FeedbackProposalStore
 from alpha_research.simulation.repository import IntentRepository
-from alpha_research.state.store import read_json
+from alpha_research.state.store import file_sha256 as _sha, read_json
 from alpha_research.state.sealed import write_sealed_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.field_pipeline.feedback import observed_signal_rows, qualified_feedback_rows
-
-
-def _sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def regular_feedback_proposals(batch_dir, *, gate=None):
