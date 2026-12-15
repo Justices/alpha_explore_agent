@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { listModels, platformSettings, platformDatasetsForScope, readSlots, issuePlan, issueLaunch } from '../../shared/api/research.js'
+import { listModels, platformSettings, readSlots, issuePlan, issueLaunch } from '../../shared/api/research.js'
+import { catalogDatasetPage } from '../../shared/api/catalog.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
 import { makeResearchRequest, isResearchRequestReady } from './requests.js'
 
@@ -15,6 +16,8 @@ const form = reactive({
 })
 const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null)
 const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
+const datasetPage = ref(1), datasetPageSize = ref(20), selectedDatasetMetadata = new Map()
+let datasetSearchTimer = null
 const error = ref(''), catalogError = ref(''), result = ref(null), requiresReview = ref(false)
 const fieldPreparationBusy = ref(false), operatorPreparationBusy = ref(false)
 const directoryNotice = ref(''), directoryError = ref('')
@@ -24,8 +27,8 @@ const scopes = computed(() => settings.value?.scopes || [])
 const regions = computed(() => [...new Set(scopes.value.filter(s => form.workflow !== 'regular' || s.delay === 1).map(s => s.region))].sort())
 const universes = computed(() => [...new Set(scopes.value.filter(s => s.region === form.region && s.delay === 1).flatMap(s => s.universes || []))].sort())
 const delays = computed(() => [...new Set(scopes.value.filter(s => s.region === form.region).map(s => s.delay))].sort((a,b)=>a-b))
-const datasets = computed(() => catalog.value?.datasets || [])
-const shownDatasets = computed(() => datasets.value.filter(d => (d.id + ' ' + (d.name || '')).toLowerCase().includes(search.value.toLowerCase())))
+const datasets = computed(() => catalog.value?.items || [])
+const shownDatasets = computed(() => datasets.value)
 const scopeReady = computed(() => form.workflow === 'optimization'
   ? (!form.region || regions.value.includes(form.region))
   : !!form.region && regions.value.includes(form.region))
@@ -50,30 +53,45 @@ async function refreshOptions(force = false) {
   slots.value = res[2].status === 'fulfilled' ? res[2].value : null
   optionsLoading.value = false
 }
-async function loadDatasets({ refresh = false, preserveSelection = false } = {}) {
+async function loadDatasets({ refresh = false, page = 1, resetSelection = false } = {}) {
   const generation = ++catalogGeneration
-  const previousSelection = [...selected.value]
-  catalog.value = null
   catalogError.value = ''
-  catalogLoading.value = false
-  if (!preserveSelection) selected.value = []
-  if (form.workflow !== 'regular' || !form.region || !store.credentials?.configured) return
+  if (form.workflow !== 'regular' || !form.region || !store.credentials?.configured) {
+    catalog.value = null
+    if (resetSelection) { selected.value = []; selectedDatasetMetadata.clear() }
+    return
+  }
   catalogLoading.value = true
   try {
-    const rows = await platformDatasetsForScope({
-      region:form.region, universe:form.universe, universes:universes.value,
-      category:form.category, refresh
-    })
+    const result = await catalogDatasetPage(
+      {region:form.region,delay:1,universe:form.universe},
+      {category:form.category,refresh,page,pageSize:datasetPageSize.value,q:search.value,direction:'asc'}
+    )
     if (generation === catalogGeneration) {
-      catalog.value = rows
-      selected.value = preserveSelection
-        ? previousSelection.filter(id => rows.datasets.some(row => row.id === id))
-        : []
+      catalog.value = result
+      datasetPage.value = result.page
+      for (const row of result.items || []) selectedDatasetMetadata.set(row.id,row)
+      if (resetSelection) {
+        selected.value = []
+        selectedDatasetMetadata.clear()
+        for (const row of result.items || []) selectedDatasetMetadata.set(row.id,row)
+      }
+      selected.value = selected.value.filter(id => result.datasets.some(row => row.id === id))
     }
-  } catch (e) { if (generation === catalogGeneration) catalogError.value = e.message }
-  finally { if (generation === catalogGeneration) catalogLoading.value = false }
+  } catch (e) {
+    if (generation === catalogGeneration) { catalogError.value = e.message; catalog.value = null }
+  } finally {
+    if (generation === catalogGeneration) catalogLoading.value = false
+  }
 }
-watch(() => [form.workflow,form.region,form.universe,form.category], () => loadDatasets())
+watch(() => [form.workflow,form.region,form.universe,form.category], () => {
+  datasetPage.value=1
+  loadDatasets({page:1,resetSelection:true})
+})
+watch(search, () => {
+  clearTimeout(datasetSearchTimer)
+  datasetSearchTimer=setTimeout(()=>loadDatasets({page:1}),250)
+})
 watch(() => store.credentials?.configured, v => { if (v) { refreshOptions(); loadDatasets() } })
 function changeWorkflow() {
   form.region = ''; form.universe = ''; form.category = ''; form.delay = ''; form.alpha_id = ''
@@ -86,7 +104,16 @@ function toggleDataset(id) {
 }
 function refreshDatasetCatalog() {
   if (catalogLoading.value || !form.region || !store.credentials?.configured) return
-  loadDatasets({refresh:true,preserveSelection:true})
+  loadDatasets({refresh:true,page:1})
+}
+function changeDatasetPage(page) {
+  if (catalogLoading.value || !Number.isInteger(page) || page<1 || page>(catalog.value?.total_pages||1)) return
+  loadDatasets({page})
+}
+function changeDatasetPageSize(size) {
+  if (catalogLoading.value) return
+  datasetPageSize.value=size
+  changeDatasetPage(1)
 }
 function selectAllShownDatasets() {
   selected.value = [...new Set([...selected.value,...shownDatasets.value.map(row=>row.id)])]
@@ -97,7 +124,7 @@ async function prepareSelectedFieldCatalog() {
   const selectedIds=[...selected.value],region=form.region
   const allowedUniverses=new Set(form.universe?[form.universe]:universes.value)
   const groups = new Map()
-  for (const row of datasets.value.filter(item => selectedIds.includes(item.id))) {
+  for (const row of selectedIds.map(id=>selectedDatasetMetadata.get(id)).filter(Boolean)) {
     const targets = (form.universe ? [form.universe] : (row.universes || [])).filter(value=>allowedUniverses.has(value))
     for (const universe of targets) {
       if (!groups.has(universe)) groups.set(universe,new Set())
@@ -162,6 +189,7 @@ const preview = computed(() => {
   catch(e) { return e.message }
 })
 onMounted(() => { refreshOptions(); loadDatasets() })
+onUnmounted(() => clearTimeout(datasetSearchTimer))
 </script>
 
 <template>
@@ -217,7 +245,13 @@ onMounted(() => { refreshOptions(); loadDatasets() })
             </label>
             <p v-if="!shownDatasets.length" class="notice">暂无匹配 Dataset，不能将缺失目录当作空结果。</p>
           </div>
-          <p class="muted">已选择 {{ selected.length }} 个 Dataset</p>
+          <div class="actions dataset-pagination">
+            <button type="button" :disabled="catalogLoading || !catalog || datasetPage<=1" @click="changeDatasetPage(datasetPage-1)">上一页</button>
+            <span>第 {{ catalog?.page ?? datasetPage }} / {{ catalog?.total_pages ?? 0 }} 页 · 共 {{ catalog?.total ?? 0 }} 个匹配 Dataset</span>
+            <button type="button" :disabled="catalogLoading || !catalog || datasetPage>=catalog.total_pages" @click="changeDatasetPage(datasetPage+1)">下一页</button>
+            <label>每页<select :value="datasetPageSize" :disabled="catalogLoading" @change="changeDatasetPageSize(Number($event.target.value))"><option :value="20">20</option><option :value="50">50</option><option :value="100">100</option></select></label>
+          </div>
+          <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
           <div class="actions">
             <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
             <button type="button" :disabled="catalogLoading || !catalog?.complete || !shownDatasets.length" @click="selectAllShownDatasets">全选当前搜索结果</button>
