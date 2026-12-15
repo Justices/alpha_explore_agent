@@ -83,7 +83,7 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "alpha_research/workflows").mkdir()
         (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")
         (self.root / "alpha_research/workflows/example.py").write_text(
-            "from workbench.http import handler\\n", encoding="utf-8"
+            "from workbench.http import handler\n", encoding="utf-8"
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
