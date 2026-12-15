@@ -1984,7 +1984,7 @@ main 独有提交：
 - `agy-sdk-contract`：通过。该 job 属于同一离线工作流。
 - Ubuntu 上在同一 HEAD 执行的 AST / import architecture audit：`dependency_cycles=[]`、`errors=[]`、`duplicate_definitions_in_scope=[]`。扫描器仍报告若干相同函数体候选组（例如通用构造器、连接器、上下文投影等）；这些是人工审查候选，不等于已确认重复实现，也没有据此自动删除。
 - 本轮修复了旧版本中优化工作流契约对表达式代码的兼容导出缺失；当前分支最新 HEAD 已包含该修复。
-- Workbench frontend offline verification 最近一次成功运行对应 SHA `225d963a3f25c71bfd4f77886c548ae4529c5866`，不是本节固定 HEAD。其后的提交未改变前端源码，但尚未在 `961466f` 上重新触发前端 workflow；因此当前 HEAD 的浏览器 E2E / frontend CI 仍列为待补证据。
+- Workbench frontend offline verification（run `49493779575`）的 frontend、Windows browser、macOS browser 三个 jobs 全部通过。该运行 SHA 为 `225d963a3f25c71bfd4f77886c548ae4529c5866`；GitHub compare 确认从该 SHA 到 Python 回归 SHA `961466f` 只有 `alpha_research/workflows/optimization/contracts.py` 的 1 行兼容导出变化，未改动任何 Workbench frontend / HTTP / persistence 文件。因此前端与浏览器测试覆盖的源码与 `961466f` 完全一致；后续 `a691217` 仅更新本设计记录。
 - 本轮未执行真实模型、BRAIN Simulation、Alpha 提交或平台写操作。所有已通过测试均为离线、mock 或本地 authority contract 验证。
 
 #### 14.22.8 架构循环依赖复核（2026-12-15）
