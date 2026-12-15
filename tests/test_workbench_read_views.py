@@ -20,8 +20,12 @@ class WorkbenchReadViewsTests(unittest.TestCase):
         service.campaign_history = Mock(return_value={"items": [{"campaign_id": "C", "status": "running", "subtasks": ["huge"]}], "total": 400})
         service.runtime_history = Mock(return_value={"items": [{"kind": "super_runs", "record": {"id": "S", "status": "done", "details": "huge"}}], "total": 300})
         service.evaluation_history = Mock(return_value={"rows": [{"alpha_id": "A", "status": "pending", "metrics": {"sharpe": 1}}], "total": 500})
-        with patch("alpha_research.application.queries.service.workspace_pool", return_value={"status": "available", "entries": [{"large": True}], "alpha_count": 600, "candidate_count": 2, "preferred_count": 1}):
+        bindings = []
+        with patch("alpha_research.application.queries.service.workspace_bindings", return_value=bindings) as binding_reader, \
+             patch("alpha_research.application.queries.service.workspace_pool", return_value={"status": "available", "entries": [{"large": True}], "alpha_count": 600, "candidate_count": 2, "preferred_count": 1}) as pool_reader:
             view = service.workspace_view("overview")
+        binding_reader.assert_called_once_with(service.tasks)
+        pool_reader.assert_called_once_with(service.root, service.tasks, bindings=bindings)
         self.assertEqual(view["global_alpha_pool"]["alpha_count"], 600)
         self.assertNotIn("entries", view["global_alpha_pool"])
         self.assertNotIn("subtasks", view["campaigns"][0])

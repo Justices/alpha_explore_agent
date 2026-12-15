@@ -239,6 +239,21 @@ test('audit history sorting, paging and page size remain independent per list',a
   expect(writes).toHaveLength(0)
 })
 
+test('global refresh reloads both audit histories without requesting the legacy full status',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/audit')
+  const candidate=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
+  await expect(candidate.getByText('共 45 条')).toBeVisible()
+  const beforeCandidate=writes.reads.filter(row=>row.kind==='candidate').length
+  const beforePreferred=writes.reads.filter(row=>row.kind==='preferred').length
+  await page.getByRole('button',{name:'刷新状态'}).click()
+  await expect.poll(()=>writes.reads.filter(row=>row.kind==='candidate').length).toBeGreaterThan(beforeCandidate)
+  await expect.poll(()=>writes.reads.filter(row=>row.kind==='preferred').length).toBeGreaterThan(beforePreferred)
+  expect(writes.reads.some(row=>row.path==='/api/status'&&row.view==='policy')).toBe(true)
+  expect(writes.reads.some(row=>row.path==='/api/status'&&!row.view)).toBe(false)
+  expect(writes).toHaveLength(0)
+})
+
 test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
   await mockWorkbenchApi(page)
   await page.goto('/#/candidates')
