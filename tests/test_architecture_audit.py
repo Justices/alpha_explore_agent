@@ -96,6 +96,42 @@ class ArchitectureAuditTests(unittest.TestCase):
             for row in report["diagnostics"]["unreferenced_top_level_definitions"]
         ))
 
+    def test_support_sources_are_references_but_not_production_reachability(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "def tested(): return 1\n"
+            "def deployed(): return 2\n"
+            "def scripted(): return 3\n"
+            "def orphan(): return 4\n",
+            encoding="utf-8",
+        )
+        (self.root / "tests/test_a.py").write_text(
+            "from alpha_research.a import tested\ntested()\n", encoding="utf-8")
+        (self.root / "deploy/launch.py").write_text(
+            "from alpha_research.a import deployed\ndeployed()\n", encoding="utf-8")
+        (self.root / "scripts/check_a.py").write_text(
+            "from alpha_research.a import scripted\nscripted()\n", encoding="utf-8")
+        with patch.object(AUDIT, "ROOT", self.root):
+            diagnostics = AUDIT.scan()["diagnostics"]
+        self.assertEqual(
+            {row["name"] for row in diagnostics["unreferenced_top_level_definitions"]}, {"orphan"})
+        self.assertEqual(
+            {row["name"] for row in diagnostics["support_only_top_level_definitions"]},
+            {"tested", "deployed", "scripted"})
+
+    def test_literal_exports_are_not_unused_imports(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "from pathlib import Path\n"
+            "from datetime import date, datetime, timedelta\n"
+            "__all__ = ['Path']\n"
+            "__all__.append('date')\n"
+            "__all__.extend(['datetime'])\n",
+            encoding="utf-8",
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            diagnostics = AUDIT.scan()["diagnostics"]
+        self.assertEqual(
+            {row["name"] for row in diagnostics["unused_import_candidates"]}, {"timedelta"})
+
     def test_scan_rejects_workflow_dependency_on_workbench_adapters(self):
         (self.root / "alpha_research/workflows").mkdir()
         (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")

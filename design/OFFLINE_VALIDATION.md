@@ -1211,3 +1211,10 @@ AST 789 files / 556 modules / 2229 edges，errors=[]、dependency_cycles=[]、du
 ### G-V10 定向修复：Preparation 持久化契约单一归属
 
 确认 application/control/preparation 与 orchestration/evidence/preparation 的版本和完成状态属于同一 journal 写入/读取契约。由既有 PreparationEvidence 模块公开持有 PREPARATION_SCHEMA_VERSION、PREPARATION_COMPLETED；协调层直接导入，不新增通用模块、不改变持久化值、状态机、授权或执行语义。原离线 preparation/recovery 测试仍适用；本次源码变更尚未执行回归，原 9554e19 证据仅覆盖其固定源码。其他诊断仍待逐项确认，暂不关闭 G/M6，不启动全量 CI。
+
+
+### G-V10 引用关系复核：扫描器引用范围修复
+
+旧扫描报告的 41 个未引用定义只依据应用模块全局名称集合，遗漏已解析的 tests/scripts/deploy/setup.py 引用；unused import 也没有排除 __all__ 的显式导出。直接核对测试源码已确认 build_model_provider、ModelUsageCorrectionService、ProductionWorkflowAdapter、AdmittedCliDomainAdapter、collect_pages、pairwise_pnl_correlation、ra_gate、correlation_verdict、match_alphas、set_stop、LoopbackAuthorityClient、load_pilot_application、make_authority_mtls_client_context、inspect_authority_transport_identity、verify_identity_bound_review、inspect_evidence_bound_driver_frame、inspect_signed_provider_readback、consume_global_research_grant、dispatch_paid_research_model、inspect_provider_invoice_batch、inspect_brain_read_session、inspect_brain_readback_observation、inspect_canary_supervision、run_offline_canary 均具有测试引用，不删除。ResearchWorkflow/ExecutionLauncher/RuntimeControlPort/KnowledgeVersionReader 为 Protocol，workspace_records 为明确兼容 wrapper，保留待边界复核。RoleRouter、CLI registrations、ModelError、research_cycle、native aggregates、Campaign __init__ 的显式导出与 SDK transport feature detection 保留；Optimization contracts 的 source planning 引用已直接核实。GitHub code search 对已知存在的 PreparationEvidence 也返回空，不能作为无引用证据。
+
+修复 scanner：对全部已解析 Python sources 统计引用，将 support-only 候选单列（仍为名称级启发式，不是精确调用图或生产可达性证明），识别 literal __all__ assignment/append/extend/+=；补充对应 fixture。原始 62/41 数字不再作为删除清单；剩余未确认候选保留，不伪称完成精确全仓引用验证。未运行 CI 或测试，未改业务源码，最新扫描数字待最终集中验证。

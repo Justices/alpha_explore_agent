@@ -133,7 +133,6 @@ def scan():
     # Additional whole-repository diagnostics. These are deliberately reported as
     # review candidates, not automatic failures: public entrypoints, plugin hooks,
     # registries and string-based dispatch can make a symbol appear unused.
-    loaded_names = {}
     duplicate_definitions = []
     duplicate_bodies = {}
     duplicate_constants = {}
@@ -200,6 +199,38 @@ def scan():
             current = current.value
         return depth, private
 
+    def explicit_exports(tree):
+        """Literal module exports, including append/extend and += declarations."""
+        exports = set()
+        for statement in tree.body:
+            value = None
+            if isinstance(statement, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "__all__"
+                    for target in statement.targets):
+                value = statement.value
+            elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)) and (
+                    isinstance(statement.target, ast.Name) and statement.target.id == "__all__"):
+                value = statement.value
+            elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+                call = statement.value
+                if (isinstance(call.func, ast.Attribute)
+                        and isinstance(call.func.value, ast.Name)
+                        and call.func.value.id == "__all__"
+                        and call.func.attr in {"append", "extend"}
+                        and len(call.args) == 1 and not call.keywords):
+                    value = call.args[0]
+            if value is None:
+                continue
+            try:
+                declared = ast.literal_eval(value)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(declared, str):
+                exports.add(declared)
+            elif isinstance(declared, (list, tuple, set)):
+                exports.update(item for item in declared if isinstance(item, str))
+        return exports
+
     for name, (path, tree) in modules.items():
         source_lines = len(path.read_text(encoding="utf-8-sig").splitlines())
         if source_lines > 1000:
@@ -209,7 +240,7 @@ def scan():
             node.id for node in ast.walk(tree)
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
         }
-        loaded_names[name] = loaded
+        loaded.update(explicit_exports(tree))
         imports = []
         dynamic_import_names = {"__import__"}
         for imported in ast.walk(tree):
@@ -287,34 +318,24 @@ def scan():
                     "module": name, "line": line, "name": bound, "target": target,
                 })
 
-    # Candidate only: dynamic registration, external CLI entrypoints and
-    # serialization hooks are not statically discoverable. Build the global
-    # reference set only after every module has been parsed.
-    referenced_names = set().union(*loaded_names.values()) if loaded_names else set()
-    for _, tree in modules.values():
+    # Candidate only: include tests, scripts, deployment and packaging sources.
+    # Keep application and non-application references distinct: a test-only
+    # reference is evidence of a contract, not production reachability.
+    application_paths = {path for path, _ in modules.values()}
+    application_refs, support_refs = set(), set()
+    for path, tree in sources.items():
+        references = application_refs if path in application_paths else support_refs
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                referenced_names.update(
-                    alias.name for alias in node.names if alias.name != "*"
-                )
-                referenced_names.update(
-                    alias.asname for alias in node.names if alias.asname
-                )
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                references.add(node.id)
+            elif isinstance(node, ast.ImportFrom):
+                references.update(alias.name for alias in node.names if alias.name != "*")
+                references.update(alias.asname for alias in node.names if alias.asname)
             elif isinstance(node, ast.Attribute):
-                referenced_names.add(node.attr)
-        # Public exports are often referenced by string in __all__, not Name nodes.
-        for statement in tree.body:
-            if isinstance(statement, ast.Assign) and any(
-                    isinstance(target, ast.Name) and target.id == "__all__"
-                    for target in statement.targets):
-                try:
-                    exports = ast.literal_eval(statement.value)
-                except (ValueError, TypeError):
-                    continue
-                if isinstance(exports, (list, tuple, set)):
-                    referenced_names.update(
-                        value for value in exports if isinstance(value, str)
-                    )
+                references.add(node.attr)
+        references.update(explicit_exports(tree))
+    referenced_names = application_refs | support_refs
+    support_only_definitions = []
     for name, (path, tree) in modules.items():
         if path.name == "__init__.py":
             continue
@@ -326,6 +347,10 @@ def scan():
         for node in top_level:
             if node.name not in referenced_names:
                 unreferenced_definitions.append({
+                    "module": name, "name": node.name, "line": node.lineno,
+                })
+            elif node.name not in application_refs and node.name in support_refs:
+                support_only_definitions.append({
                     "module": name, "name": node.name, "line": node.lineno,
                 })
 
@@ -346,6 +371,7 @@ def scan():
     duplicate_constant_groups.sort(key=lambda row: (row["name"], row["value"]))
     duplicate_definitions.sort(key=lambda row: (row["module"], row["name"], row["lines"]))
     unreferenced_definitions.sort(key=lambda row: (row["module"], row["name"], row["line"]))
+    support_only_definitions.sort(key=lambda row: (row["module"], row["name"], row["line"]))
     unused_imports.sort(key=lambda row: (row["module"], row["line"], row["name"]))
     long_modules.sort(key=lambda row: row["module"])
     long_functions.sort(key=lambda row: (row["module"], row["line"], row["function"]))
@@ -397,6 +423,7 @@ def scan():
             "identical_function_body_groups": duplicate_body_groups[:100],
             "duplicate_module_constants": duplicate_constant_groups[:200],
             "unreferenced_top_level_definitions": unreferenced_definitions[:200],
+            "support_only_top_level_definitions": support_only_definitions[:200],
             "unused_import_candidates": unused_imports[:300],
             "long_modules_over_1000_lines": long_modules,
             "long_functions_over_150_lines": long_functions[:200],
@@ -408,6 +435,7 @@ def scan():
             "identical_function_body_groups": len(duplicate_body_groups),
             "duplicate_module_constants": len(duplicate_constant_groups),
             "unreferenced_top_level_definitions": len(unreferenced_definitions),
+            "support_only_top_level_definitions": len(support_only_definitions),
             "unused_import_candidates": len(unused_imports),
             "long_modules_over_1000_lines": len(long_modules),
             "long_functions_over_150_lines": len(long_functions),
