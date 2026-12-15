@@ -1,8 +1,10 @@
 """Single-batch Regular Alpha research planning and execution."""
 from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from alpha_research.expressions.validator import validate
-from alpha_research.integrations.model.prompts import FIELD_EVIDENCE_KEYS
-from alpha_research.integrations.model.prompts import REQUIRED_FIELD_DIMENSIONS
+from alpha_research.domain.field_probe_policy import (
+    FIELD_EVIDENCE_KEYS,
+    REQUIRED_FIELD_DIMENSIONS,
+)
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
 
