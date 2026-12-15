@@ -137,42 +137,34 @@ class QueryService:
     def owner_for(self, target, task_id, *, with_binding=False):
         if not isinstance(target, str) or not target.strip() or "\x00" in target:
             raise ValueError("研究目标无效")
-        matches = []
         try:
             task = self.tasks.load(task_id)
         except FileNotFoundError as exc:
             raise ValueError("研究记录不存在或已删除") from exc
-        for row in [task]:
-            values = {row["task_id"], row["launch_id"]}
-            values.update(
-                value
-                for key, value in (row.get("outcome") or {}).items()
-                if key
-                in {"campaign_id", "run_id", "simulation_intent_ref", "record_ref"}
-                and isinstance(value, str)
+        values = {task["task_id"], task["launch_id"]}
+        values.update(
+            value
+            for key, value in (task.get("outcome") or {}).items()
+            if key in {"campaign_id", "run_id", "simulation_intent_ref", "record_ref"}
+            and isinstance(value, str)
+        )
+        binding = self.tasks.binding(task["task_id"])
+        workspace = binding.root
+        owns_path = Path(target).is_absolute() and binding.owns(target)
+        owns_campaign = (
+            len(target) == 32
+            and all(c in "0123456789abcdef" for c in target)
+            and (
+                workspace / "state" / "research_v1_1" / "campaign_runs"
+                / (target + ".json")
+            ).is_file()
+            and binding.owns(
+                workspace / "state/research_v1_1/campaign_runs" / (target + ".json")
             )
-            binding = self.tasks.binding(row["task_id"])
-            workspace = binding.root
-            owns_path = Path(target).is_absolute() and binding.owns(target)
-            owns_campaign = (
-                len(target) == 32
-                and all(c in "0123456789abcdef" for c in target)
-                and (
-                    workspace
-                    / "state"
-                    / "research_v1_1"
-                    / "campaign_runs"
-                    / (target + ".json")
-                ).is_file()
-                and binding.owns(
-                    workspace / "state/research_v1_1/campaign_runs" / (target + ".json")
-                )
-            )
-            if target in values or owns_path or owns_campaign:
-                matches.append(row)
-        if len(matches) != 1:
+        )
+        if target not in values and not owns_path and not owns_campaign:
             raise ValueError("研究记录未唯一绑定到受管任务")
-        return (matches[0], binding) if with_binding else matches[0]
+        return (task, binding) if with_binding else task
 
     def observed_task(self, row, active=(), *, binding=None):
         if row["task_id"] not in active and row["status"] in {
