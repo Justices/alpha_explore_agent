@@ -2,6 +2,13 @@ import { getJson, postJson } from './http.js'
 import { validatePage } from './pagination.js'
 
 // The Workbench backend remains the only catalog/cache/platform reader.
+function datasetPageParams({ region, delay, universe = '' }) {
+  if (!region || !['0','1'].includes(String(delay)) || (universe && typeof universe !== 'string')) {
+    throw new Error('必须选择平台认可的 Region / Delay')
+  }
+  return new URLSearchParams({region, delay:String(delay), ...(universe ? {universe} : {})})
+}
+
 function scopeParams({ region, delay, universe }) {
   if (!region || !['0','1'].includes(String(delay)) || !universe) {
     throw new Error('必须选择平台认可的 Region / Delay / Universe')
@@ -25,7 +32,7 @@ export async function catalogDatasets(scope, { category = '', refresh = false, s
   return body
 }
 export async function catalogDatasetPage(scope,{category='',refresh=false,signal,page=1,pageSize=20,q='',direction='asc'}={}){
-  const p=scopeParams(scope)
+  const p=datasetPageParams(scope)
   if(category)p.set('category',category)
   if(refresh)p.set('refresh','1')
   p.set('page',String(page));p.set('page_size',String(pageSize));p.set('q',q);p.set('direction',direction)
