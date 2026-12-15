@@ -13,6 +13,7 @@ from alpha_research.state import native_codec as codec
 from alpha_research.domain.optimization import (
     OptimizationRun,
     SourceIdentity,
+    source_properties_digest,
 )
 
 
@@ -198,8 +199,6 @@ class RunRepository:
         return source, self.source_details(source)
 
     def source_details(self, source):
-        from alpha_research.domain.optimization import source_properties_digest
-
         details = self.read_evidence(source.snapshot_ref)
         if (
             fingerprint_json(details) != source.snapshot_sha256
