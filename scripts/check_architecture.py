@@ -83,13 +83,13 @@ def scan():
                     graph[module].add(target)
                 if (in_package(module, "alpha_research.state") or in_package(module, "alpha_research.knowledge")) and in_any_package(target, "alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench"):
                     errors.append(f"{module}: infrastructure depends on application/control plane {target}")
-                if module in {"alpha_research.agents.invocation", "alpha_research.agents.router"} and target.startswith("alpha_research.integrations.model.providers"):
+                if module in {"alpha_research.agents.invocation", "alpha_research.agents.router"} and in_package(target, "alpha_research.integrations.model.providers"):
                     errors.append(f"{module}: generic invocation depends on concrete provider {target}")
                 if in_package(module, "alpha_research.integrations") and in_any_package(target, "alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench"):
                     errors.append(f"{module}: integration depends on upper layer {target}")
                 if in_package(module, "alpha_research.workflows") and in_any_package(target, "alpha_research.cli", "workbench"):
                     errors.append(f"{module}: workflow depends on CLI / Workbench adapter {target}")
-                if in_package(module, "alpha_research.workflows") and target.startswith("alpha_research.integrations"):
+                if in_package(module, "alpha_research.workflows") and in_package(target, "alpha_research.integrations"):
                     errors.append(f"{module}: workflow depends on a concrete integration adapter {target}")
                 if in_package(module, "alpha_research.qualification") and in_any_package(target, "alpha_research.workflows", "alpha_research.cli_commands", "workbench"):
                     errors.append(f"{module}: qualification policy depends on workflow / adapter {target}")
