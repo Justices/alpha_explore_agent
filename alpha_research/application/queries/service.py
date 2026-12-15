@@ -247,7 +247,7 @@ class QueryService:
                         q="", direction="asc"):
         validate_page(page, page_size)
         needle = validate_search(q, direction)
-        if view not in {"subtasks", "unresolved", "unselected_datasets"}:
+        if view not in {"subtasks", "unresolved", "unselected_datasets", "selected_datasets"}:
             raise ValueError("Campaign 详情视图无效")
         workspace = self.root
         if task_id:
@@ -256,13 +256,16 @@ class QueryService:
         _, saved = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(campaign_id)
         if view == "subtasks":
             rows = saved.get("subtasks") or []
+        elif view == "selected_datasets":
+            request = saved.get("request")
+            rows = request.get("dataset_ids", []) if isinstance(request, dict) else []
         else:
             plan = saved.get("plan")
             plan = plan if isinstance(plan, dict) else {}
             rows = (plan.get("unresolved") or []) if view == "unresolved" else (plan.get("unselected_dataset_ids") or [])
         if not isinstance(rows, list):
             raise ValueError("Campaign 详情记录格式无效")
-        if view == "unselected_datasets":
+        if view in {"unselected_datasets", "selected_datasets"}:
             rows = [{"dataset_id": value} for value in rows if isinstance(value, str)]
         else:
             rows = [row for row in rows if isinstance(row, dict)]
