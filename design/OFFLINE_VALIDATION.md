@@ -1055,3 +1055,9 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - `knowledge/packs.py` 现在只依赖 state 的通用安全文件能力，使用自身 `KnowledgePackError` 表达知识包身份 / 内容错误；补充批次路径检查，避免知识包模块借用模型错误类型。新增 `tests/test_knowledge_packs.py` 覆盖内容寻址、批次附件、越界引用、符号链接拒绝及无 model adapter import；新增 architecture scanner 规则禁止 Knowledge 域反向依赖 integrations，并补充 fixture 测试。
 - 另外逐文件抽查全部 18 个 Qualification 模块、13 个 Simulation 模块、12 个 Domain 非初始化模块和 38 个 Knowledge 模块的显式 import。Qualification / Simulation / Domain 未发现指向 Workbench / CLI / Workflow 的反向依赖；Knowledge 仅发现上述 `packs.py` 依赖，现已整改。此为显式 import 行静态抽查，不等于延迟导入完整扫描；完整 AST 扫描器尚未运行。
 - 上述修改保留 model evidence 的公开函数名、POSIX / Windows 安全实现和 ModelError 兼容适配，但仍需 G-V10 的模型证据 TOCTOU / replay tests 与知识包测试在固定 HEAD 运行，当前不宣称运行契约已通过。
+
+
+- G-4 第二处真实依赖方向问题：`state/native_codec.py` 直接导入 `workflows.super_alpha.aggregate` 与 `workflows.optimization.aggregate`；`state/runs.py` 也依赖 Optimization Workflow aggregate，并在方法内延迟导入 Workflow contracts 的源定义摘要函数。持久化 / codec 属于基础设施，不应由 Workflow 拥有的聚合类型反向驱动。
+- 已将 `SuperRun` 移至 `domain/super_run.py`，将 `SourceIdentity`、`CandidateBranch`、`OptimizationRun` 及源 Alpha 不含性能指标的定义摘要算法移至 `domain/optimization.py`。原两个 `workflows/*/aggregate.py` 保留同名类型的兼容 re-export，避免改变 Workflow 调用方的 import 契约；Optimization Workflow contracts 继续 re-export 原私有摘要函数名，State 直接依赖 Domain。
+- `state/native_codec.py`、`state/runs.py` 现不再 import Workflow 包；扩展 AST 规则，禁止 State / Knowledge 基础层依赖 Workflow。新增 `tests/test_native_aggregate_ownership.py` 验证兼容 re-export、Domain 类型归属、源定义摘要兼容及 State 不再导入 Workflow；架构扫描 fixture 同步增加反向依赖用例。尚未执行测试。
+- 对 24 个 State 模块的显式 import 行进行两批抽查，发现的 Workflow 反向依赖仅为上述 native codec / run repository 路径，现已整改。该人工抽查不覆盖所有延迟导入；最终 AST 全量结果仍待固定 HEAD 运行。
