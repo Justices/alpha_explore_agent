@@ -44,7 +44,7 @@ class PipelineProgressTest(unittest.TestCase):
             root = Path(tmp).resolve()
             tasks = Mock()
             tasks.workspace.return_value = root
-            tasks.binding.return_value = SimpleNamespace(layout="isolated")
+            tasks.binding.return_value = SimpleNamespace(task_id="fixture", root=root, layout="isolated")
             batch = root / "runs" / "20261213_000000_abcdef12"
             groups = [{"group": 1, "size": 2}, {"group": 2, "size": 1}]
             atomic_write_json(batch / "field_research_plan.json", {"schema_version": 2, "groups": groups})
@@ -151,7 +151,8 @@ class PipelineProgressTest(unittest.TestCase):
             tasks = Mock()
             tasks.workspace.return_value = root
             tasks.binding.return_value = SimpleNamespace(
-                layout="shared", owns=lambda path: not path.name.startswith("foreign"))
+                task_id="fixture", root=root, layout="shared",
+                owns=lambda path: not path.name.startswith("foreign"))
             for workflow, directory, request in (
                 ("super", "super_runs", {"selection": "fixture", "combo": "fixture"}),
                 ("optimization", "optimization", {"variants": [{"expression": "rank(signal)"}]}),
