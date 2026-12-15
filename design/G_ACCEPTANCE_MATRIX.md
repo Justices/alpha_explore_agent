@@ -27,7 +27,7 @@
 | 手工记录 | Case / Alpha 列表 | 两类列表分别服务端分页；打开编辑时才读取完整快照与 ETag | 全量快照仅用于编辑事务，不用于列表渲染 |
 | 平台目录 | Dataset、Field、Graph | Dataset 服务端分页；Field 游标/分区分页；Graph offset/limit 分页；Dataset 选择器只渲染当前页及已选项 | 已整改，待运行验证 |
 | 字段预研 | Dataset 与 Field 选择 | Dataset 改为服务端分页与搜索；Field 使用游标分页；跨页选中的字段定义摘要继续固定 | 已整改，待运行验证 |
-| 数据画像 / 分类图谱 | 分类聚合、图谱关系 | 分类为聚合视图；图谱关系使用 limit / offset；Field 列表使用游标分页 | 需在集中验证中核对边界数据量 |
+| 数据画像 / 分类图谱 | Category 摘要、Category 成员 Dataset、图谱关系 | Category 摘要与单 Category 成员分别服务端分页；图谱关系使用 limit / offset；Field 列表使用游标分页 | 已整改，待运行验证 |
 | 研究认知 | 发布方向、知识资产、历史版本 | 方向/资产 cursor 分页；历史版本 offset / limit 分页 | 服务端分页路径已接入 |
 | 反馈复核 | 任务来源、提议、重试阶段 | Inbox 使用 task/batch/proposal cursor；单页任务与提议数有界 | 服务端游标分页路径已接入 |
 | 系统管理 | 模型注册信息 | 读取注册中心条目，不是研究历史大列表 | 当前规模属于配置目录 |
@@ -134,10 +134,10 @@
 | 验收编号 | 对应模块 / 源码 | 待执行验证 | 通过条件 |
 |---|---|---|---|
 | G-V01 | `workbench/frontend/src/app/*`、`navigation.test.mjs`、`router.js` | `npm run test:contracts`（含 navigation contract） | 每个可见菜单项唯一映射一个有效路由；分组和面包屑归属正确 |
-| G-V02 | `ResearchLaunchPanel.vue`、`FieldPrestudyPage.vue`、`CatalogPage.vue`、`catalog.js`、`catalog.test.mjs` | Node contract + Vue SFC build | Dataset 分页、搜索、跨页选择、范围切换、无 Universe 语义及完整性状态一致 |
+| G-V02 | `ResearchLaunchPanel.vue`、`FieldPrestudyPage.vue`、`CatalogPage.vue`、`catalog.js`、`catalog.test.mjs` | Node contract + Vue SFC build | Dataset / Category / Category 成员分页、搜索、跨页选择、范围切换、无 Universe 语义及完整性状态一致 |
 | G-V03 | 全部 Vue 页面与共享组件 | `npm run build` | 所有 Vue SFC、模板表达式、样式与动态导入编译成功 |
 | G-V04 | Task / Campaign / Runtime / Launch / Records / Alpha / Evaluation API | `tests/test_workbench_paged_http.py`、`tests/test_workbench_read_views.py`、`tests/test_workbench_evaluations.py`、`tests/test_workbench.py` | 查询参数、分页边界、筛选排序、ETag、只读不启动 Runtime、错误状态符合契约 |
-| G-V05 | Catalog / Field / Graph / Intelligence / Feedback API | 前端 Node contracts + 对应 Python HTTP / application tests | cursor/offset 连续性、范围绑定、空页、末页、无权限和未知来源处理正确 |
+| G-V05 | Catalog / Field / Category / Graph / Intelligence / Feedback API | 前端 Node contracts + 对应 Python HTTP / application tests | page/cursor/offset 连续性、Category 成员独立分页、范围绑定、空页、末页、无权限和未知来源处理正确 |
 | G-V06 | Regular Campaign / Batch / Qualification / Feedback | `tests/test_campaign_architecture.py`、`tests/test_campaign_pending_recovery.py`、`tests/test_candidate_pool.py`、`tests/test_intelligence_feedback.py`、相关 Regular workflow tests | 启动、停止、排空、恢复、未决隔离、RA→本地预筛→PC/SC、Candidate 与反馈顺序正确 |
 | G-V07 | Super workflow / completion / native feedback | `tests/test_super_alpha_architecture.py`、`tests/test_super_feedback.py`、Super recovery / readback tests | 原生 selection/combo、读回身份、资格记录、反馈和恢复不重复执行 |
 | G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
