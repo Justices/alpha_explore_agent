@@ -1068,3 +1068,5 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - G-4 定向 import 行审查覆盖量更新：Workbench 20/20 模块；Integration 70/70；State 24/24；Knowledge 38/38；Qualification 18/18；Simulation 13/13；Domain 12 个非初始化模块；Workflow 90/110（本轮剩余 20 个 Workflow 文件尚未完成同样的人工逐行抽查）。在已核对范围内，发现并修复的反向依赖为 Knowledge → Model Integration、State → Workflow aggregates、Workbench → Regular Workflow constant；其余对应方向未发现新的显式 import 违规。该人工检查不覆盖字符串动态 import，也不取代最终全仓 AST 扫描。
+
+- 字段预研策略进一步收敛：`MAX_PROBES_PER_FIELD=12`、`MAX_FIELDS_PER_PRESTUDY=100`、`MAX_PRESTUDY_DATASETS=16`、`MAX_PRESTUDY_SIMULATIONS=MAX_FIELDS_PER_PRESTUDY*MAX_PROBES_PER_FIELD` 统一由 Domain policy 持有。Field reference validator、Workbench 分组准入与 Regular planner 消费同一常量，移除重复的 100 / 1200 魔数及重复字段数校验。
