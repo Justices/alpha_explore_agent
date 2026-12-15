@@ -3,6 +3,9 @@
 import hashlib
 import json
 
+# Compatibility re-export used by Optimization source planning.
+from alpha_research.clock import utc_now_iso as _now
+
 from alpha_research.expressions.validator import (
     Parser,
     ParseError,
