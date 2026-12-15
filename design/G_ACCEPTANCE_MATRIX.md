@@ -121,6 +121,13 @@
 | ISP | 读查询、平台写、Simulation、反馈决策分别由原接口控制 | UI 列表只读；真实写操作仍走显式授权 API |
 | LoD | UI 不读取内部存储；Workflow 不穿透 Workbench / transport 实现；查询经 owner 暴露 | 已检查主要调用链；完整全仓私有属性访问扫描待执行 |
 
+### 架构扫描工具与诊断解释
+
+- `scripts/check_architecture.py` 保持静态只读：只解析 AST / pyproject，不 import 应用、不创建 Runtime、不访问凭证、模型或平台。
+- 现在同时输出完整模块依赖图、循环与依赖方向错误，以及重复定义、相同函数体、同名同值模块常量、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链和动态 import 的候选诊断。
+- 候选诊断不自动等于缺陷：公开 CLI、插件注册、序列化回调、反射和字符串分派可能无法被静态引用分析识别。必须逐项结合调用路径审查，禁止仅凭未引用报告删除代码。
+- 新增 `tests/test_architecture_audit.py`，覆盖延迟 import 循环、重复定义/常量、未引用定义、未使用 import、依赖方向和动态 import / LoD 诊断；尚未执行。
+
 ### 尚未关闭的架构静态检查
 
 以下项目不能因局部源码审查而标记通过：
@@ -145,7 +152,7 @@
 | G-V07 | Super workflow / completion / native feedback | `tests/test_super_alpha_architecture.py`、`tests/test_super_feedback.py`、Super recovery / readback tests | 原生 selection/combo、读回身份、资格记录、反馈和恢复不重复执行 |
 | G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
 | G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_workbench_lifecycle.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
-| G-V10 | 六原则与模块依赖 | 最终 HEAD 的 AST / import graph / cycle / duplicate 扫描及 `tests/test_*_architecture.py` | 无未解释循环依赖；无新增重复 owner / 死代码；边界违反均修复或登记例外 |
+| G-V10 | 六原则与模块依赖 | `python scripts/check_architecture.py`、`tests/test_architecture_audit.py` 及 `tests/test_*_architecture.py` | 输出固定 HEAD 的完整 AST/import graph（包含函数内延迟 import）、循环依赖、缺失模块/符号、依赖方向错误；重复定义、函数体/常量重复、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链和动态 import 均形成候选清单；逐项人工判定，不机械删除动态入口或业务策略 |
 | G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情（含已选 Dataset）分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
 | G-V12 | 跨平台与最终提交 | 同一固定 SHA 的 Windows / macOS / Linux CI；`git diff --check`、编译 / 打包检查 | 同一源码提交通过声明的平台矩阵；所有跳过、失败和外部依赖均明确记录 |
 
