@@ -1065,3 +1065,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - G-4 第三处边界问题：Workbench `commands.py` 与 `prestudy_group.py` 直接从 `workflows.regular.field_probe_plan` 导入 `MAX_PROBES_PER_FIELD`，使应用适配层为读取共享领域预算而穿透 Workflow 实现。已将该常量迁移至 `domain/field_probe_policy.py`；Regular planner 保留同一常量的兼容 re-export，Workbench 两处直接依赖 Domain。新增 `tests/test_field_probe_policy_ownership.py` 验证策略归属与兼容导出；Architecture scanner fixture 增加 Workbench → Workflow 反向依赖断言。
 - 对 Workbench 20 个 Python 模块的显式 import 行分批核对，发现的 Workflow 反向依赖仅为上述两处，现已整改。对 Integration 70 个模块显式 import 行分批核对，没有发现指向 Application、CLI、Orchestration、Workflow 或 Workbench 的上层依赖。此为 import 行人工抽查，不替代完整 AST 延迟导入扫描。
+
+
+- G-4 定向 import 行审查覆盖量更新：Workbench 20/20 模块；Integration 70/70；State 24/24；Knowledge 38/38；Qualification 18/18；Simulation 13/13；Domain 12 个非初始化模块；Workflow 90/110（本轮剩余 20 个 Workflow 文件尚未完成同样的人工逐行抽查）。在已核对范围内，发现并修复的反向依赖为 Knowledge → Model Integration、State → Workflow aggregates、Workbench → Regular Workflow constant；其余对应方向未发现新的显式 import 违规。该人工检查不覆盖字符串动态 import，也不取代最终全仓 AST 扫描。
