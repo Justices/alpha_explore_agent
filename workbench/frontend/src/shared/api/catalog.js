@@ -63,13 +63,21 @@ export async function catalogFields(scope, { category = '', datasetId = '', q = 
   }
   return body
 }
-export async function categoryStructure(scope, { category = '', refresh = false, signal } = {}) {
+export async function categoryStructure(scope, { category = '', refresh = false, signal,
+  page = 1, pageSize = 20, q = '', direction = 'asc' } = {}) {
   const p = scopeParams(scope)
   p.set('kind','categories')
   if (category) p.set('category',category)
   if (refresh) p.set('refresh','1')
+  p.set('page',String(page));p.set('page_size',String(pageSize))
+  p.set('q',q);p.set('direction',direction)
   const {body} = await getJson('/api/data-profiles/structure?' + p, {signal})
-  if (!Array.isArray(body?.items)) throw new Error('Category 画像响应格式无效')
+  if (!Array.isArray(body?.items) || !['categories','category_members'].includes(body.view)) {
+    throw new Error('Category 画像响应格式无效')
+  }
+  const pageBody=body.view==='categories'?body:{...body,items:body.items[0]?.datasets||[]}
+  validatePage(pageBody,pageSize)
+  if(body.view==='category_members'&&body.items.length>1)throw new Error('Category 成员分页契约不匹配')
   return body
 }
 export async function datasetStructure(scope, { datasetId, refresh = false, signal } = {}) {
