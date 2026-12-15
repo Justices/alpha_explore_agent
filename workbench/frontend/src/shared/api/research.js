@@ -61,6 +61,14 @@ export async function readTasks() {
 export const readTaskPage = options => readPage('/api/tasks', options)
 export const readCampaignPage = options => readPage('/api/campaigns', options)
 export const readRuntimePage = options => readPage('/api/runtime-history', options)
+export async function readCampaignDetail(id, taskId, {view='subtasks',page=1,pageSize=20,q='',direction='asc',signal}={}) {
+  const {body}=await getJson('/api/campaign-detail?'+new URLSearchParams({
+    id,task_id:taskId||'',view,page:String(page),page_size:String(pageSize),q,direction
+  }),{signal})
+  if(body?.campaign_id!==id||body?.view!==view)throw new Error('Campaign 详情身份契约不匹配')
+  validatePage(body,pageSize)
+  return body
+}
 export async function readSummary(id, taskId, {page=1,pageSize=20,q='',direction='desc',signal}={}) {
   const {body}=await getJson('/api/research-summary?'+new URLSearchParams({
     id,task_id:taskId||'',page:String(page),page_size:String(pageSize),q,direction
