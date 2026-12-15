@@ -50,6 +50,7 @@ class WorkbenchIntelligence:
             region=region, delay=delay, universe=universe,
             category=category, refresh=refresh,
         )
+        base = {key: value for key, value in result.items() if key != "datasets"}
         if category is not None:
             row = result["items"][0] if result["items"] else None
             members = [] if row is None else [
@@ -59,7 +60,7 @@ class WorkbenchIntelligence:
             members.sort(key=lambda item: item["id"], reverse=direction == "desc")
             selected = page_rows(members, page=page, page_size=page_size)
             return {
-                **result,
+                **base,
                 "items": [] if row is None else [{**row, "datasets": selected["items"]}],
                 "view": "category_members",
                 "page": selected["page"],
@@ -72,7 +73,7 @@ class WorkbenchIntelligence:
         summaries = [row for row in summaries if matches_query(row, needle, ("id", "name"))]
         summaries.sort(key=lambda row: row["id"], reverse=direction == "desc")
         return {
-            **result,
+            **base,
             **page_rows(summaries, page=page, page_size=page_size),
             "view": "categories",
         }
