@@ -55,14 +55,7 @@ class RegularBatchQualification:
         return {alpha_id: self.diagnostic_evidence.read_yearly(gateway, alpha_id)
                 for alpha_id in alpha_ids}
 
-    def qualify(
-        self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context,
-        prefetched_yearly=None,
-    ):
-        started = time.monotonic()
-        gateway = PlatformCasePort(
-            self.gateway, BatchRepository(batch_dir).platform_binding()
-        )
+    def _readback(self, *, batch_dir, alpha_ids, gateway, execution_context, prefetched_yearly):
         identity = BatchRepository(batch_dir).decision_identity()
         readback = {}
         for alpha_id in alpha_ids:
@@ -104,6 +97,9 @@ class RegularBatchQualification:
             readback_count=len(readback),
             readback_sha256=readback_sha256,
         )
+        return readback, identity
+
+    def _prepare_case(self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context, readback):
         scope = prereg["scope"]
         simulation_settings = simulation_settings or prereg.get("simulation_settings")
         if not isinstance(simulation_settings, dict) or not simulation_settings:
@@ -145,6 +141,9 @@ class RegularBatchQualification:
         case["contenders"] = contenders
         atomic_write_json(case_path, case)
         self_limit = self.config["gate"]["self_corr_max"]
+        return scope, simulation_settings, case_path, case, operator_counts, prelim, contenders, self_limit
+
+    def _refresh_retained(self, *, contenders, alpha_ids, scope, self_limit, batch_dir, prelim):
         retained_unverified, retained_prechecks = (
             self.retained_candidates.refresh_retained(
                 contenders, alpha_ids, scope, self_limit, batch_dir
@@ -164,6 +163,9 @@ class RegularBatchQualification:
                 contenders.setdefault(
                     alpha_id, {"status": "EVIDENCE_PENDING", "batch": str(batch_dir)}
                 )
+        return retained_unverified, contenders
+
+    def _prefilter_local_self(self, *, gateway, alpha_ids, readback, prelim, contenders, prereg, scope, self_limit, batch_dir, operator_counts, execution_context):
         prefilters = {}
         new_unverified = []
         for alpha_id, evidence in readback.items():
@@ -268,6 +270,9 @@ class RegularBatchQualification:
                 for alpha_id, value in prefilters.items()
             },
         )
+        return prefilters, new_unverified, prelim, contenders
+
+    def _evaluate_correlations(self, *, gateway, identity, readback, prelim, prefilters, retained_unverified, new_unverified, contenders, prereg, scope, self_limit, batch_dir, alpha_ids, operator_counts, execution_context):
         gate = {}
         for alpha_id, evidence in readback.items():
             preliminary = prelim[alpha_id]
@@ -397,6 +402,9 @@ class RegularBatchQualification:
             current = contenders.get(alpha_id, {}).get("status")
             if current in {"PAIRWISE_CONFLICT", "PAIRWISE_PENDING"}:
                 verdict["status"] = current
+        return gate, contenders
+
+    def _persist_qualification(self, *, batch_dir, prereg, alpha_ids, readback, gate, contenders, execution_context, started):
         self.receipts.audit(
             batch_dir,
             prereg,
@@ -472,4 +480,48 @@ class RegularBatchQualification:
                                     "preferred_count": sum(row.get("preferred_status") == "PREFERRED" for row in gate.values()),
                                     "pending_count": sum(bool(row.get("pending")) for row in gate.values()),
                                 })
+
+    def qualify(
+        self, *, batch_dir, prereg, alpha_ids, simulation_settings, execution_context,
+        prefetched_yearly=None,
+    ):
+        started = time.monotonic()
+        gateway = PlatformCasePort(
+            self.gateway, BatchRepository(batch_dir).platform_binding()
+        )
+        readback, identity = self._readback(
+            batch_dir=batch_dir, alpha_ids=alpha_ids, gateway=gateway,
+            execution_context=execution_context, prefetched_yearly=prefetched_yearly,
+        )
+        (
+            scope, simulation_settings, case_path, case, operator_counts,
+            prelim, contenders, self_limit,
+        ) = self._prepare_case(
+            batch_dir=batch_dir, prereg=prereg, alpha_ids=alpha_ids,
+            simulation_settings=simulation_settings, execution_context=execution_context,
+            readback=readback,
+        )
+        retained_unverified, contenders = self._refresh_retained(
+            contenders=contenders, alpha_ids=alpha_ids, scope=scope,
+            self_limit=self_limit, batch_dir=batch_dir, prelim=prelim,
+        )
+        prefilters, new_unverified, prelim, contenders = self._prefilter_local_self(
+            gateway=gateway, alpha_ids=alpha_ids, readback=readback, prelim=prelim,
+            contenders=contenders, prereg=prereg, scope=scope, self_limit=self_limit,
+            batch_dir=batch_dir, operator_counts=operator_counts,
+            execution_context=execution_context,
+        )
+        gate, contenders = self._evaluate_correlations(
+            gateway=gateway, identity=identity, readback=readback, prelim=prelim,
+            prefilters=prefilters, retained_unverified=retained_unverified,
+            new_unverified=new_unverified, contenders=contenders, prereg=prereg,
+            scope=scope, self_limit=self_limit, batch_dir=batch_dir,
+            alpha_ids=alpha_ids, operator_counts=operator_counts,
+            execution_context=execution_context,
+        )
+        self._persist_qualification(
+            batch_dir=batch_dir, prereg=prereg, alpha_ids=alpha_ids,
+            readback=readback, gate=gate, contenders=contenders,
+            execution_context=execution_context, started=started,
+        )
         return readback, scope, simulation_settings, case_path, case, gate
