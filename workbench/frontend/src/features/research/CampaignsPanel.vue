@@ -11,7 +11,8 @@ import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
 
 const store=useWorkbenchStore()
-const busy=ref(false),error=ref(''),message=ref(''),summary=ref(null),summaryId=ref('')
+const busy=ref(false),error=ref(''),message=ref(''),summary=ref(null),summaryId=ref(''),summaryTaskId=ref('')
+const summaryPageSize=ref(20),summaryLoading=ref(false)
 const adoptTarget=ref(null),adoptModels=ref([]),adoptLead=ref(''),adoptExecutor=ref(''),adoptSlots=ref('8'),adoptLoading=ref(false)
 const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readCampaignPage,{key:'campaigns',interval:30000,canRefresh:()=>!busy.value&&!adoptTarget.value})
 watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
@@ -73,13 +74,20 @@ async function submitAdopt(){
   }catch(e){error.value=e.message+'。若结果不确定，请先回读任务状态，不要重复接续。'}
   finally{busy.value=false}
 }
-async function openSummary(row){
-  if(busy.value||!row||!campaignId(row)||!row.task_id)return
-  busy.value=true;error.value='';summary.value=null;summaryId.value=campaignId(row)
-  try{summary.value=await readSummary(campaignId(row),row.task_id)}
+async function loadSummaryPage(page=1){
+  if(!summaryId.value||!summaryTaskId.value||summaryLoading.value)return
+  summaryLoading.value=true;error.value=''
+  try{summary.value=await readSummary(summaryId.value,summaryTaskId.value,{page,pageSize:summaryPageSize.value})}
   catch(e){error.value=e.message}
-  finally{busy.value=false}
+  finally{summaryLoading.value=false}
 }
+async function openSummary(row){
+  if(busy.value||summaryLoading.value||!row||!campaignId(row)||!row.task_id)return
+  summary.value=null;summaryId.value=campaignId(row);summaryTaskId.value=row.task_id
+  await loadSummaryPage(1)
+}
+function changeSummaryPage(page){loadSummaryPage(page)}
+function changeSummaryPageSize(size){summaryPageSize.value=size;loadSummaryPage(1)}
 const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"mono"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"预算"},{"key":"c5","label":"操作","required":true}]
 </script>
 <template>
@@ -96,7 +104,7 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
       <template #cell-c3="{row}">{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</template>
       <template #cell-c4="{row}">{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</template>
       <template #cell-c5="{row}"><div class="actions">
-          <button v-if="row.has_summary" type="button" :disabled="busy" @click="openSummary(row)">查看复盘</button>
+          <button v-if="row.has_summary" type="button" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</button>
           <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
           <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
@@ -122,7 +130,8 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
     </section>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-    <ResearchFunnelPanel :summary="summary" />
+    <p v-if="summaryLoading" class="notice">正在读取研究漏斗分页…</p>
+    <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :attempts-busy="summaryLoading" @page="changeSummaryPage" @size="changeSummaryPageSize" />
     <details v-if="summary" open><summary>研究复盘 · {{ summaryId }}</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>
   </StatePanel>
 </template>
