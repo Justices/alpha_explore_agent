@@ -75,7 +75,7 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   expect(staleResponse.status()).toBe(412)
   await expect(second.locator('.notice.error[role="alert"]'))
     .toContainText('研究记录已被其他窗口修改')
-  await expect(second.getByRole('button',{name:'保存手工任务'})).toBeDisabled()
+  await expect(second.getByRole('button',{name:'保存手工任务'})).toHaveCount(0)
 
   const persisted=await readRecords(page)
   expect(persisted.etag).toBe(nextRevision)
