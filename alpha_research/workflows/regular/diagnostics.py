@@ -8,7 +8,7 @@ import json
 from alpha_research.state.store import (
     atomic_write_json,
 )
-from alpha_research.integrations.model.prompts import FIELD_EVIDENCE_KEYS
+from alpha_research.domain.field_probe_policy import FIELD_EVIDENCE_KEYS
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.domain.events import emit_execution_event
