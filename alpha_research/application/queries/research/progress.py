@@ -99,15 +99,16 @@ class ResearchProgressQuery:
                             "request": scope,
                             "budget": saved.get("budget"),
                             "coverage": coverage,
-                            "unresolved": plan.get("unresolved")
-                            if isinstance(plan, dict)
+                            "unresolved_count": len(plan.get("unresolved", []))
+                            if isinstance(plan, dict) and isinstance(plan.get("unresolved", []), list)
                             else None,
-                            "unselected_dataset_ids": plan.get("unselected_dataset_ids")
-                            if isinstance(plan, dict)
+                            "unselected_dataset_count": len(plan.get("unselected_dataset_ids", []))
+                            if isinstance(plan, dict) and isinstance(plan.get("unselected_dataset_ids", []), list)
                             else None,
                             "plan_evidence_ref": saved.get("plan_evidence_ref"),
                             "error": saved.get("error"),
-                            "subtasks": saved.get("subtasks", []),
+                            "subtasks_count": len(saved.get("subtasks", []))
+                            if isinstance(saved.get("subtasks", []), list) else None,
                             "active_item": active_index,
                             "active_scope": active_scope,
                             "resumable": compatible and self.campaign_can_resume(saved),
