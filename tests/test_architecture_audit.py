@@ -104,6 +104,25 @@ class ArchitectureAuditTests(unittest.TestCase):
         self.assertTrue(any("workflow depends on CLI / Workbench" in error
                             for error in report["errors"]))
 
+    def test_knowledge_domain_cannot_depend_on_concrete_model_adapters(self):
+        (self.root / "alpha_research/knowledge").mkdir()
+        (self.root / "alpha_research/knowledge/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/knowledge/packs.py").write_text(
+            "from alpha_research.integrations.model import evidence\\n",
+            encoding="utf-8",
+        )
+        (self.root / "alpha_research/integrations").mkdir()
+        (self.root / "alpha_research/integrations/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/integrations/model").mkdir()
+        (self.root / "alpha_research/integrations/model/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/integrations/model/evidence.py").write_text(
+            "", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(any("knowledge domain depends on a concrete integration" in error
+                            for error in report["errors"]))
+
     def test_scan_reports_dynamic_imports_and_deep_private_chains(self):
         (self.root / "alpha_research/a.py").write_text(
             "import importlib\n"
