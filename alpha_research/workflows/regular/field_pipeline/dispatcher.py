@@ -1,5 +1,6 @@
-from contextvars import copy_context
 """Bounded submission and receipt collection; never invokes a model."""
+
+from contextvars import copy_context
 
 import time
 from queue import Queue, Empty, Full
