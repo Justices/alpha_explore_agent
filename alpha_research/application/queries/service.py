@@ -281,8 +281,8 @@ class QueryService:
             raise ValueError("Campaign 详情视图无效")
         workspace = self.root
         if task_id:
-            task = self.owner_for(campaign_id, task_id)
-            workspace = self.tasks.workspace(task["task_id"])
+            task, binding = self.owner_for(campaign_id, task_id, with_binding=True)
+            workspace = binding.root
         _, saved = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(campaign_id)
         if view == "subtasks":
             rows = saved.get("subtasks") or []
