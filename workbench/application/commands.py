@@ -133,7 +133,7 @@ class WorkbenchCommands:
     def start_prestudy(self, request, credentials):
         import re
         from alpha_research.domain.requests import RegularRequest
-        from alpha_research.workflows.regular.field_probe_plan import MAX_PROBES_PER_FIELD
+        from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 
         if isinstance(request, dict) and "groups" in request:
             from workbench.application.prestudy_group import FieldPrestudyGroup
