@@ -1,7 +1,5 @@
 """Shared contracts and deterministic helpers for Alpha optimization."""
 
-import hashlib
-import json
 from datetime import datetime, timezone
 
 from alpha_research.expressions.validator import (
@@ -11,6 +9,7 @@ from alpha_research.expressions.validator import (
     walk,
 )
 from alpha_research.simulation.matching import SETTING_KEYS
+from alpha_research.domain.optimization import source_properties_digest as _source_properties_digest
 
 
 class OptimizationError(ValueError):
@@ -19,40 +18,6 @@ class OptimizationError(ValueError):
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
-
-
-def _digest(value):
-    raw = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _code(value):
-    return value.get("code") if isinstance(value, dict) else value
-
-
-def _source_properties(details):
-    """Only immutable Alpha definition fields, excluding changing performance metrics."""
-    family = str(details.get("type") or "").upper()
-    settings = (
-        details.get("settings") if isinstance(details.get("settings"), dict) else {}
-    )
-    if family == "REGULAR":
-        definition = {"regular": _code(details.get("regular"))}
-    else:
-        block = details.get("super") if isinstance(details.get("super"), dict) else {}
-        definition = {
-            "selection": _code(details.get("selection") or block.get("selection")),
-            "combo": _code(details.get("combo") or block.get("combo")),
-        }
-    return {"id": details.get("id"), "type": family, "settings": settings, **definition}
-
-
-def _source_properties_digest(details):
-    return _digest(_source_properties(details))
-
-
 
 
 def _fields(expression):
