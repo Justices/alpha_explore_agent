@@ -1,5 +1,5 @@
 import { getJson, postJson } from './http.js'
-import { readPage } from './pagination.js'
+import { readPage, validatePage } from './pagination.js'
 import { catalogSettings, catalogDatasets } from './catalog.js'
 export async function listModels() {
   const { body } = await getJson('/api/models')
