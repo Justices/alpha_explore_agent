@@ -102,7 +102,7 @@ class FieldPrestudyGroup:
                             "field_refs": [list(ref) for ref in refs],
                             "max_simulations": resolved.max_simulations, "command": command})
         derived_total = sum(row["max_simulations"] for row in planned)
-        if field_count > MAX_FIELDS_PER_PRESTUDY or derived_total > MAX_PRESTUDY_SIMULATIONS:
+        if derived_total > MAX_PRESTUDY_SIMULATIONS:
             raise ValueError("最多 100 个字段与 1200 条诊断表达式")
         if legacy_budget and (type(request["max_simulations_total"]) is not int
                 or request["max_simulations_total"] != derived_total):
