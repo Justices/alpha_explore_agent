@@ -184,16 +184,16 @@ test('all migrated routes render without issuing platform writes',async({page})=
   await expect(page.getByRole('link',{name:/旧版完整工作台/})).toHaveCount(0)
   await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
   const routes=[
-    ['研究任务创建','创建 Alpha 研究'],
-    ['任务监督器','任务运行与恢复'],
+    ['创建研究','创建 Alpha 研究'],
+    ['任务监督与恢复','任务运行与恢复'],
     ['模型与凭证','系统配置与状态'],
-    ['数据画像与图谱','数据认知与分类图谱'],
-    ['候选看板','Agent Candidate 与手工 Alpha'],
+    ['数据画像与分类图谱','数据认知与分类图谱'],
+    ['Alpha 候选','Agent Candidate 与手工 Alpha'],
     ['指标对比','指标对比'],
-    ['手工记录','项目研究记录'],
-    ['数据目录','平台数据目录'],
-    ['研究认知','经济假设与知识资产'],
-    ['反馈待办','研究反馈人工复核'],
+    ['手工研究记录','项目研究记录'],
+    ['平台数据目录','平台数据目录'],
+    ['研究认知与知识资产','经济假设与知识资产'],
+    ['反馈复核','研究反馈人工复核'],
     ['字段预研','明确 Field ID 的受管预研'],
     ['审核与优选','候选审核']
   ]
@@ -450,7 +450,7 @@ test('research cognition requires explicit model-call consent and sends the sele
   await page.getByLabel('Region').selectOption('USA')
   await page.getByLabel('Delay').selectOption('1')
   await page.getByLabel('Universe').selectOption('TOP3000')
-  await page.getByLabel('Dataset').selectOption('analyst10')
+  await page.getByRole('combobox',{name:'Dataset',exact:true}).selectOption('analyst10')
   await page.getByRole('button',{name:'启动独立研究认知'}).click()
   await expect(page.getByRole('heading',{name:'研究认知 · 独立任务授权'})).toBeVisible()
   await page.getByLabel('Lead 模型').selectOption('deepseek-flash')
@@ -498,11 +498,11 @@ test('candidate selection spans pages and comparison reloads exact IDs without f
   await panel.getByRole('checkbox',{name:'选择 AGENT-1 对比',exact:true}).check()
   await panel.getByRole('button',{name:'末页'}).click()
   await expect(panel.getByText('共 25 条 · 第 2/2 页')).toBeVisible()
-  await panel.getByRole('checkbox',{name:'选择 AGENT-25 对比',exact:true}).check()
+  await panel.getByRole('checkbox',{name:'选择 AGENT-5 对比',exact:true}).check()
   await page.getByRole('button',{name:'对比所选（2/4）'}).click()
   await expect(page.getByRole('columnheader',{name:'AGENT-1',exact:true})).toBeVisible()
-  await expect(page.getByRole('columnheader',{name:'AGENT-25',exact:true})).toBeVisible()
-  expect(writes.reads.some(row=>row.path==='/api/alpha-results'&&row.ids&&JSON.parse(row.ids).includes('AGENT-25'))).toBe(true)
+  await expect(page.getByRole('columnheader',{name:'AGENT-5',exact:true})).toBeVisible()
+  expect(writes.reads.some(row=>row.path==='/api/alpha-results'&&row.ids&&JSON.parse(row.ids).includes('AGENT-5'))).toBe(true)
   expect(writes.reads.some(row=>row.path==='/api/status'&&!row.view)).toBe(false)
   expect(writes.reads.some(row=>row.path==='/api/workbench-records')).toBe(false)
   expect(writes).toEqual([])
