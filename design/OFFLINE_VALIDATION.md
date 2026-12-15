@@ -1100,3 +1100,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Regular / native execution telemetry、Campaign summary、CampaignRepository checkpoint 与 Workbench progress JSONL 统一使用 state 层 trusted evidence 读取，避免最终文件或父目录 symlink 被跟随。
 - Campaign summary HTTP 将 trusted read failure 映射到原有 404 错误响应。
 - 更新 QueryService binding reuse、Campaign ownership 与 trusted-read 相关测试素材；仅补齐用例与 mock 签名，未执行。
+
+
+### Campaign / progress 读取边界补强（未测试）
+
+- CampaignRepository checkpoint、Campaign summary 与 launch progress JSONL 改为 trusted evidence 读取；Campaign summary 的 HTTP trusted-read failure 返回既有 404。
+- 增补 Regular/native telemetry trusted-read rejection、共享 Campaign ownership ambiguity 与 Task/Binding 预加载身份测试素材；只写入未执行。
+- 当前源码/测试素材基线（文档更新前）：`c255097159d3bfa8e81a7532a24fe83bd09f58c6`。
