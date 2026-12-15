@@ -422,7 +422,7 @@ def handler_for(
                         else {"region", "delay", "universe", "category", "dataset_id",
                               "q", "field_type", "cursor", "page_size", "refresh"}
                         if url.path == "/api/catalog/fields"
-                        else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh"}
+                        else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
                         if url.path == "/api/data-profiles/structure"
                         else {"region", "delay", "universe", "dataset_id", "category_id", "axis", "offset", "limit", "version"}
                         if url.path == "/api/data-profiles/graph"
@@ -493,7 +493,9 @@ def handler_for(
                                      "universe": params["universe"], "refresh": refresh == "1"}
                             intelligence = WorkbenchIntelligence(catalog, workspace.root).data
                             if params.get("kind") == "categories" and not params.get("dataset_id"):
-                                result = intelligence.categories(**scope, category=params.get("category") or None)
+                                result = intelligence.category_structure(**scope, category=params.get("category") or None,
+                                page=int(params.get("page", "1")), page_size=int(params.get("page_size", "20")),
+                                q=params.get("q", ""), direction=params.get("direction", "asc"))
                             elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):
                                 result = intelligence.dataset(**scope, dataset_id=params["dataset_id"])
                             else:
