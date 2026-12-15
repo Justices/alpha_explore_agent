@@ -63,7 +63,9 @@ class CampaignCoverageTests(unittest.TestCase):
         self.assertEqual(self.records.get("combination", combination["combination_id"])["status"],
                          "unexamined")
         _, _, campaigns = ResearchProgressQuery(self.root).collect()
-        self.assertEqual(campaigns[0]["subtasks"], self.state["subtasks"])
+        self.assertEqual(campaigns[0]["subtasks_count"], len(self.state["subtasks"]))
+        self.assertEqual(campaigns[0]["unresolved_count"], 0)
+        self.assertEqual(campaigns[0]["unselected_dataset_count"], 0)
 
     def test_other_dataset_is_unexamined_after_technical_pause(self):
         self.state["items"].append({**self.state["items"][-1], "dataset_id": "other_model"})
