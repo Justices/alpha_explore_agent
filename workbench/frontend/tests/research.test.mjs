@@ -79,3 +79,33 @@ test('Campaign detail API returns only the requested paged view',async()=>{
     assert.equal(result.items[0].dataset_id,'dataset-2')
   }finally{globalThis.fetch=original}
 })
+
+test('Campaign detail API requests a bounded view and validates response identity',async()=>{
+  const original=globalThis.fetch
+  let requested=''
+  const body={campaign_id:'campaign-1',task_id:'task-1',view:'subtasks',
+    items:[{dataset_id:'dataset-3'}],page:2,page_size:2,total:5,total_pages:3}
+  globalThis.fetch=async url=>{
+    requested=String(url)
+    return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body}
+  }
+  try{
+    const result=await readCampaignDetail('campaign-1','task-1',{view:'subtasks',page:2,pageSize:2})
+    const query=new URLSearchParams(requested.split('?')[1])
+    assert.equal(query.get('id'),'campaign-1')
+    assert.equal(query.get('view'),'subtasks')
+    assert.equal(query.get('page'),'2')
+    assert.equal(query.get('page_size'),'2')
+    assert.equal(result.items[0].dataset_id,'dataset-3')
+  }finally{globalThis.fetch=original}
+})
+
+test('Campaign detail API rejects a mismatched Campaign identity',async()=>{
+  const original=globalThis.fetch
+  globalThis.fetch=async()=>({
+    ok:true,status:200,headers:{get:()=> 'application/json'},
+    json:async()=>({campaign_id:'another-campaign',view:'subtasks',items:[],page:1,page_size:20,total:0,total_pages:1})
+  })
+  try{await assert.rejects(()=>readCampaignDetail('campaign-1','task-1'),/身份契约/)}
+  finally{globalThis.fetch=original}
+})
