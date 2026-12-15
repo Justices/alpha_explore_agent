@@ -130,6 +130,7 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
           <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'subtasks',1)">Dataset 子任务页</button>
           <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'unresolved',1)">未解决项页</button>
           <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'unselected_datasets',1)">未选择 Dataset 页</button>
+          <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'selected_datasets',1)">已选 Dataset 页</button>
         </div>
       </template>
     </DataTable>
