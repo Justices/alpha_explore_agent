@@ -255,11 +255,11 @@ class QueryService:
             workspace = self.tasks.workspace(task["task_id"])
         _, saved = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(campaign_id)
         if view == "subtasks":
-            rows = saved.get("subtasks", [])
+            rows = saved.get("subtasks") or []
         else:
             plan = saved.get("plan")
             plan = plan if isinstance(plan, dict) else {}
-            rows = plan.get("unresolved", []) if view == "unresolved" else plan.get("unselected_dataset_ids", [])
+            rows = (plan.get("unresolved") or []) if view == "unresolved" else (plan.get("unselected_dataset_ids") or [])
         if not isinstance(rows, list):
             raise ValueError("Campaign 详情记录格式无效")
         if view == "unselected_datasets":
