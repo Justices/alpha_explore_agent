@@ -3,10 +3,37 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import unittest
 
-from alpha_research.application.queries.service import QueryService
+from alpha_research.application.queries.service import (
+    QueryService,
+    _ambiguous_campaign_owner,
+    _attach_campaign_owner,
+)
 
 
 class WorkbenchReadViewsTests(unittest.TestCase):
+    def test_campaign_owner_projection_fails_closed_when_ownership_is_ambiguous(self):
+        source = {"campaign_id": "C", "task_id": "stale", "status": "running",
+                  "resumable": True, "can_enable_continuation": True}
+        result = _ambiguous_campaign_owner(source)
+        self.assertEqual(result["status"], "ownership_ambiguous")
+        self.assertNotIn("task_id", result)
+        self.assertFalse(result["resumable"])
+        self.assertFalse(result["can_enable_continuation"])
+
+    def test_campaign_owner_projection_uses_task_model_snapshot_and_contract(self):
+        task = {"task_id": "task-1", "models": {"lead": "codex", "executor": "deepseek"}}
+        with patch("alpha_research.application.queries.service.current_research_contract", return_value=True):
+            result = _attach_campaign_owner({"campaign_id": "C"}, task)
+        self.assertEqual(result["task_id"], "task-1")
+        self.assertEqual(result["models"], {"lead": "codex", "executor": "deepseek"})
+        self.assertTrue(result["contract_compatible"])
+
+    def test_task_query_rejects_mismatched_preloaded_identity(self):
+        service = QueryService(root=".", tasks=Mock())
+        binding = Mock(task_id="task-1")
+        with self.assertRaisesRegex(ValueError, "binding identity mismatch"):
+            service.task("task-1", task_record={"task_id": "task-2"}, binding=binding)
+
     def test_policy_view_does_not_read_any_task_or_pool_history(self):
         with TemporaryDirectory() as directory:
             service = QueryService(root=directory)
