@@ -134,7 +134,7 @@ class QueryService:
         report["retained_occupancy_timing"] = timing if isinstance(timing, dict) else None
         return report
 
-    def owner_for(self, target, task_id):
+    def owner_for(self, target, task_id, *, with_binding=False):
         if not isinstance(target, str) or not target.strip() or "\x00" in target:
             raise ValueError("研究目标无效")
         matches = []
@@ -172,7 +172,7 @@ class QueryService:
                 matches.append(row)
         if len(matches) != 1:
             raise ValueError("研究记录未唯一绑定到受管任务")
-        return matches[0]
+        return (matches[0], binding) if with_binding else matches[0]
 
     def observed_task(self, row, active=(), *, binding=None):
         if row["task_id"] not in active and row["status"] in {
@@ -248,8 +248,8 @@ class QueryService:
         needle = validate_search(q, direction)
         workspace = self.root
         if task_id:
-            task = self.owner_for(campaign_id, task_id)
-            workspace = self.tasks.workspace(task["task_id"])
+            task, binding = self.owner_for(campaign_id, task_id, with_binding=True)
+            workspace = binding.root
         path, _ = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(
             campaign_id
         )
