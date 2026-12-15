@@ -2,7 +2,7 @@
 
 from alpha_research.integrations.brain.common import PlatformError, _component
 import math
-from alpha_research.simulation.matching import SETTING_KEYS
+from alpha_research.simulation.settings import to_platform_settings
 
 
 class SimulationSettings:
@@ -23,10 +23,7 @@ class SimulationSettings:
 
     @staticmethod
     def to_platform(settings):
-        return {
-            SETTING_KEYS.get(key, key): value for key, value in settings.items()
-            if not (key in {"test_period", "testPeriod"} and value is None)
-        }
+        return to_platform_settings(settings)
 
     @staticmethod
     def validate(settings):
