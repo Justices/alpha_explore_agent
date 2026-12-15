@@ -29,6 +29,32 @@ from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.simulation.intent import SimulationIntent
 
 
+def _attach_campaign_owner(row, task):
+    compatible = current_research_contract(task) and row.get("contract_compatible", True)
+    models = task.get("models")
+    result = {
+        **row,
+        "task_id": task["task_id"],
+        "contract_compatible": compatible,
+        "models": {key: models.get(key) for key in ("lead", "executor")}
+        if isinstance(models, dict) else {},
+    }
+    if not compatible:
+        result.update(resumable=False, can_enable_continuation=False)
+    return result
+
+
+def _ambiguous_campaign_owner(row):
+    result = {
+        **row,
+        "status": "ownership_ambiguous",
+        "resumable": False,
+        "can_enable_continuation": False,
+    }
+    result.pop("task_id", None)
+    return result
+
+
 class QueryService:
     def __init__(self, *, root, tasks=None, runtime=None):
         self.root = Path(root).resolve()
@@ -352,12 +378,16 @@ class QueryService:
                             if binding.includes_record(row)
                         ]
                         if len(owners) == 1:
-                            row["task_id"] = owners[0]
-                            if key in {"campaigns", "super_runs", "candidate_branches", "optimization_sources"}:
-                                compatible = current_research_contract(self.tasks.load(owners[0]))
-                                row["contract_compatible"] = compatible and row.get("contract_compatible", True)
-                                if key == "campaigns" and not row["contract_compatible"]:
-                                    row.update(resumable=False, can_enable_continuation=False)
+                            owner_id = owners[0]
+                            if key == "campaigns":
+                                row.update(_attach_campaign_owner(row, self.tasks.load(owner_id)))
+                            else:
+                                row["task_id"] = owner_id
+                                if key in {"super_runs", "candidate_branches", "optimization_sources"}:
+                                    compatible = current_research_contract(self.tasks.load(owner_id))
+                                    row["contract_compatible"] = compatible and row.get("contract_compatible", True)
+                        elif owners and key == "campaigns":
+                            row.update(_ambiguous_campaign_owner(row))
         for task in self.tasks.list():
             if self.tasks.binding(task["task_id"]).layout == "shared":
                 continue
@@ -446,31 +476,20 @@ class QueryService:
         bindings = workspace_bindings(self.tasks) if bindings is None else bindings
         shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
 
-        def attach(row, task):
-            compatible = current_research_contract(task) and row.get("contract_compatible", True)
-            models = task.get("models")
-            result = {**row, "task_id": task["task_id"], "contract_compatible": compatible,
-                      "models": {key: models.get(key) for key in ("lead", "executor")}
-                      if isinstance(models, dict) else {}}
-            if not compatible:
-                result.update(resumable=False, can_enable_continuation=False)
-            return result
-
         # Same ownership rule as workspace_report: only a uniquely matching
         # shared workspace owns a historical row; isolated workspaces own theirs.
         projected = []
         for row in rows:
             owners = [task for task, binding in shared if binding.includes_record(row)]
             if len(owners) == 1:
-                projected.append(attach(row, owners[0]))
+                projected.append(_attach_campaign_owner(row, owners[0]))
             elif owners:
-                projected.append({**row, "status": "ownership_ambiguous",
-                                  "resumable": False, "can_enable_continuation": False})
+                projected.append(_ambiguous_campaign_owner(row))
             else:
                 projected.append(row)
         for task, binding in bindings:
             if binding.layout != "shared":
-                projected.extend(attach(row, task) for row in ResearchProgressQuery(binding.root).campaigns())
+                projected.extend(_attach_campaign_owner(row, task) for row in ResearchProgressQuery(binding.root).campaigns())
         projected = [row for row in projected if matches_query(
             {**row, "region": (row.get("request") or {}).get("region")},
             needle, ("campaign_id", "task_id", "status", "region"))]
