@@ -23,6 +23,7 @@ class CurrentDocumentationLinks(unittest.TestCase):
         expected = {name for name in ACTIVE if name.startswith("design/")}
         self.assertEqual(actual, expected,
                          "Merge new design material into the canonical documents")
+        self.assertFalse((ROOT / "design/G_ACCEPTANCE_MATRIX.md").exists())
 
     def test_vue_migration_map_is_in_the_canonical_design_document(self):
         design = (ROOT / "design/CURRENT_DESIGN.md").read_text(encoding="utf-8")
