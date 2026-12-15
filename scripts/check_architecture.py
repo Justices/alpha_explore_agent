@@ -247,6 +247,17 @@ def scan():
     # serialization hooks are not statically discoverable. Build the global
     # reference set only after every module has been parsed.
     referenced_names = set().union(*loaded_names.values()) if loaded_names else set()
+    for _, tree in modules.values():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                referenced_names.update(
+                    alias.name for alias in node.names if alias.name != "*"
+                )
+                referenced_names.update(
+                    alias.asname for alias in node.names if alias.asname
+                )
+            elif isinstance(node, ast.Attribute):
+                referenced_names.add(node.attr)
     for name, (path, tree) in modules.items():
         if path.name == "__init__.py":
             continue
