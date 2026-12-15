@@ -6,6 +6,8 @@ from alpha_research.domain.field_probe_policy import (
     MAX_PRESTUDY_DATASETS,
     MAX_PRESTUDY_SIMULATIONS,
     MAX_PROBES_PER_FIELD,
+    FIELD_EVIDENCE_KEYS,
+    REQUIRED_FIELD_DIMENSIONS,
 )
 from alpha_research.workflows.regular.field_probe_plan import (
     MAX_PROBES_PER_FIELD as WORKFLOW_COMPATIBILITY_EXPORT,
@@ -18,6 +20,8 @@ class FieldProbePolicyOwnershipTests(unittest.TestCase):
         self.assertEqual(MAX_FIELDS_PER_PRESTUDY, 100)
         self.assertEqual(MAX_PRESTUDY_DATASETS, 16)
         self.assertEqual(MAX_PRESTUDY_SIMULATIONS, 1200)
+        self.assertEqual(REQUIRED_FIELD_DIMENSIONS, ("nominal_coverage",))
+        self.assertEqual(FIELD_EVIDENCE_KEYS["usable_observations"], "zeroFraction")
         self.assertIs(WORKFLOW_COMPATIBILITY_EXPORT, MAX_PROBES_PER_FIELD)
 
     def test_workbench_consumes_domain_policy_without_importing_workflow(self):
