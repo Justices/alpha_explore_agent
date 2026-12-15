@@ -312,12 +312,27 @@ def scan():
     for entry in ("alpha_research/__main__.py", "alpha_research/cli.py", "workbench/serve.py"):
         if ROOT / entry not in sources:
             errors.append("missing/invalid entrypoint: " + entry)
+    fan_in = {name: 0 for name in graph}
+    for targets in graph.values():
+        for target in targets:
+            fan_in[target] = fan_in.get(target, 0) + 1
+    fan_out = {name: len(targets) for name, targets in graph.items()}
+    high_fan_in = sorted(
+        ({"module": name, "count": count} for name, count in fan_in.items()),
+        key=lambda row: (-row["count"], row["module"]),
+    )[:30]
+    high_fan_out = sorted(
+        ({"module": name, "count": count} for name, count in fan_out.items()),
+        key=lambda row: (-row["count"], row["module"]),
+    )[:30]
     return {
         "mode": "static_only",
         "parsed_files": len(sources),
         "modules": len(modules),
         "dependency_edges": sum(len(targets) for targets in graph.values()),
         "dependency_graph": {name: sorted(targets) for name, targets in sorted(graph.items())},
+        "dependency_fan_in_top_30": high_fan_in,
+        "dependency_fan_out_top_30": high_fan_out,
         "dependency_cycles": cycles,
         "errors": sorted(set(errors)),
         "diagnostics": {
