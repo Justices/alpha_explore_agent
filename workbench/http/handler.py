@@ -696,11 +696,26 @@ def handler_for(
                 return
             url = urlsplit(self.path)
             if url.path == "/api/research-summary":
-                target = parse_qs(url.query).get("id", [""])[0]
                 try:
-                    task_id = parse_qs(url.query).get("task_id", [""])[0]
+                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                    allowed = {"id", "task_id", "page", "page_size", "q", "direction"}
+                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("研究复盘查询参数无效")
+                    params = {key: values[0] for key, values in query.items()}
+                    target = params.pop("id", "")
+                    task_id = params.pop("task_id", "")
+                    params["page"] = int(params.get("page", "1"))
+                    params["page_size"] = int(params.get("page_size", "20"))
+                    params.setdefault("q", "")
+                    params.setdefault("direction", "desc")
+                    if not target:
+                        raise ValueError("缺少 Campaign ID")
+                except ValueError as exc:
+                    self.respond_json(400, {"error": str(exc)})
+                    return
+                try:
                     with workspace.read_queries() as queries:
-                        report = queries.campaign_summary(target, task_id)
+                        report = queries.campaign_summary(target, task_id, **params)
                 except (OSError, ValueError) as exc:
                     logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(404, {"error": "没有可读取的研究复盘"})
