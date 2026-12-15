@@ -5,7 +5,6 @@ operations. This module does not schedule work or post simulations.
 """
 
 import copy
-import json
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -295,7 +294,8 @@ class ResearchRecordStore:
     """Persist validated domain records with fixed identity and source lineage."""
 
     def __init__(self, state_root: Path):
-        self.root = LocalFileSystem.resolve(state_root) / "state" / "research_v1_1"
+        self.state_root = LocalFileSystem.resolve(state_root)
+        self.root = self.state_root / "state" / "research_v1_1"
 
     def path_for(self, kind: str, record_id: str) -> Path:
         if kind not in SCHEMA_VERSIONS:
@@ -344,7 +344,7 @@ class ResearchRecordStore:
         from alpha_research.state.mock_workspace import is_mock_workspace
         from alpha_research.state.mock_workspace import marker_path
 
-        state_root = self.root.parent.parent
+        state_root = self.state_root
         marker = marker_path(state_root)
         if LocalFileSystem.path(marker).exists() or LocalFileSystem.path(marker).is_symlink():
             if not is_mock_workspace(state_root):

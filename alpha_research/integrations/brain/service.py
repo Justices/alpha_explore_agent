@@ -51,6 +51,11 @@ class RuntimeTransportServer(socketserver.ThreadingTCPServer):
     def __init__(self, account, token, *, task_admission=None):
         self.account = account
         self.task_admission = task_admission
+        self.runtime_id = account.runtime_id
+        self.is_account_closing = account.is_closing
+        self.scheduler_snapshot = account.allocation_snapshot
+        self.submit_background = account.submit_background
+        self.open_task = account.open_task
         self.state_root = account.state_root
         self.token = token
         self.connections = BoundedSemaphore(32)
@@ -67,7 +72,7 @@ class RuntimeTransportServer(socketserver.ThreadingTCPServer):
             self.task_control = control
 
     def server_close(self):
-        if not self.account.closing.is_set():
+        if not self.is_account_closing():
             self.account.begin_shutdown()
         with self._clients_lock:
             self._closing = True
@@ -133,8 +138,8 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 not hello
                 or not isinstance(hello.get("token"), str)
                 or not hmac.compare_digest(hello["token"], self.server.token)
-                or hello.get("runtime_id") != self.server.account.runtime_id
-                or self.server.account.closing.is_set()
+                or hello.get("runtime_id") != self.server.runtime_id
+                or self.server.is_account_closing()
                 or hello.get("mode") not in {"regular", "read_only", "guarded", "tasks"}
             ):
                 return
@@ -145,7 +150,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                         {
                             "ok": True,
                             "result": {
-                                "runtime_id": self.server.account.runtime_id,
+                                "runtime_id": self.server.runtime_id,
                                 "task_control_ready": self.server.task_control
                                 is not None,
                             },
@@ -170,7 +175,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     raise ValueError("task admission unavailable")
                 workspace = self.server.task_admission.workspace(
                     task_id, slots=slots, launch_id=hello.get("launch_id"),
-                    runtime_id=self.server.account.runtime_id,
+                    runtime_id=self.server.runtime_id,
                 )
                 state = workspace / "state"
             else:
@@ -184,16 +189,16 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 if task_id
                 else None
             )
-            stop_signals.extra_stop = self.server.account.closing.is_set
+            stop_signals.extra_stop = self.server.is_account_closing
             binding = TaskCapacityBinding(
                 state,
                 self.server.state_root,
                 slots if mode == "regular" else 0,
                 task_id,
                 hello.get("launch_id"),
-                self.server.account.runtime_id,
+                self.server.runtime_id,
             )
-            runtime = self.server.account.open_task(binding, stop_signals=stop_signals)
+            runtime = self.server.open_task(binding, stop_signals=stop_signals)
             self.request.settimeout(None)
             self.send_frame(
                 {"ok": True, "stage": "ready", "connection_id": uuid4().hex,
@@ -207,7 +212,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                 command = frame.get("cmd")
                 params = {k: v for k, v in frame.items() if k != "cmd"}
                 try:
-                    if self.server.account.closing.is_set():
+                    if self.server.is_account_closing():
                         raise ValueError("shared runtime is shutting down")
                     if (command not in WHITELIST
                             and not (mode == "regular" and binding.slots
@@ -223,7 +228,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                     if command == "simulation_slots":
                         result = {
                             **runtime.capacity.snapshot(),
-                            "scheduler": self.server.account.allocator.snapshot(),
+                            "scheduler": self.server.scheduler_snapshot(),
                         }
                     elif command in {
                         "simulate_batch",
@@ -235,7 +240,7 @@ class ResearchConnection(socketserver.StreamRequestHandler):
                             raise ValueError(
                                 "collect outstanding jobs before synchronous simulation"
                             )
-                        result = self.server.account.executor.submit(
+                        result = self.server.submit_background(
                             runtime.dispatch, command, params
                         ).result()
                     else:
@@ -300,7 +305,7 @@ def running_service(root, *, credentials=None, task_admission=None):
                                 "token": token,
                                 "pid": os.getpid(),
                                 "protocol": 2,
-                                "runtime_id": server.account.runtime_id,
+                                "runtime_id": server.runtime_id,
                             },
                             stream,
                         )

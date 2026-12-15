@@ -79,6 +79,25 @@ class BrainAccountRuntime:
         self._retired_tasks = set()
         self._closed = False
 
+    @property
+    def catalog_account(self):
+        return self.client.catalog_account
+
+    def replace_credentials(self, credentials):
+        return self.client.replace_credentials(credentials)
+
+    def allocation_snapshot(self):
+        return self.allocator.snapshot()
+
+    def has_task_allocation(self, task_id):
+        return task_id in self.allocation_snapshot()["allocations"]
+
+    def is_closing(self):
+        return self.closing.is_set()
+
+    def submit_background(self, function, *args, **kwargs):
+        return self.executor.submit(function, *args, **kwargs)
+
     def open_task(self, binding, *, stop_signals):
         if not isinstance(binding, TaskCapacityBinding):
             raise TypeError("task runtime requires a TaskCapacityBinding")

@@ -12,7 +12,6 @@ from alpha_research.expressions.validator import (
 )
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.domain.optimization import (
-    expression_code as _code,
     source_properties_digest as _source_properties_digest,
 )
 

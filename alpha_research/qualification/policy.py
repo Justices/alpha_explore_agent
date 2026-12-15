@@ -36,6 +36,10 @@ class CandidatePolicy:
         self.snapshot = snapshot
         self.sha256 = policy_hash(snapshot.configuration)
 
+    @property
+    def gate_thresholds(self):
+        return self.snapshot.configuration.get("gate") or {}
+
     def evaluate(self, evidence):
         values = evidence.values
         details = values["details"]

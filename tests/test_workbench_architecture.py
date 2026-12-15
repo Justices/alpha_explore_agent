@@ -54,6 +54,18 @@ class WorkbenchArchitectureTests(unittest.TestCase):
         self.assertNotIn("self.service", query)
         self.assertNotIn(".transport.client", query)
 
+    def test_workbench_and_runtime_connections_use_owner_contracts(self):
+        workspace = (self.workbench / "application" / "workspace.py").read_text(encoding="utf-8")
+        account = (self.project / "alpha_research/integrations/brain/runtime/account.py").read_text(encoding="utf-8")
+        service = (self.project / "alpha_research/integrations/brain/service.py").read_text(encoding="utf-8")
+        self.assertNotIn(".transport.client", workspace)
+        self.assertIn("self.account.catalog_account", workspace)
+        self.assertIn("self.account.replace_credentials(credentials)", workspace)
+        self.assertIn("def catalog_account(self)", account)
+        self.assertIn("def replace_credentials(self, credentials)", account)
+        connection = service.split("class ResearchConnection", 1)[1]
+        self.assertNotIn("self.server.account.", connection)
+
     def test_task_manager_does_not_depend_on_http_entrypoints(self):
         source = (self.project / "alpha_research" / "orchestration" / "tasks" / "supervisor.py").read_text(encoding="utf-8")
         self.assertIn("class TaskSupervisor:", source)

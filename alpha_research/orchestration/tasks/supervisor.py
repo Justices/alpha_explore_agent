@@ -397,7 +397,7 @@ class TaskSupervisor:
             require_current_research_contract(row)
             if (
                 task_id in self.threads
-                or task_id in self.admission.runtime.allocator.snapshot()["allocations"]
+                or self.admission.is_allocated(task_id)
             ):
                 raise ValueError("task is still executing")
             workspace = self.tasks.workspace(task_id)

@@ -50,7 +50,7 @@ class QualificationService:
             correlations=correlation_evidence,
             preferred=preferred,
             policy_sha256=self.candidate_policy.sha256,
-            thresholds=self.candidate_policy.snapshot.configuration.get("gate") or {},
+            thresholds=self.candidate_policy.gate_thresholds,
         )
         logger.info("资格审核结果已发布 alpha_id=%s candidate=%s preferred=%s",
                     details.get("id"), gate["status"],

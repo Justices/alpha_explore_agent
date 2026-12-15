@@ -132,9 +132,7 @@ class TaskConfiguration:
             "registry": registry,
         }
 
-    @staticmethod
-    def digest(value):
-        return fingerprint_json(value)
+    digest = staticmethod(fingerprint_json)
 
     def pin(self, directory, snapshot):
         directory = Path(directory)

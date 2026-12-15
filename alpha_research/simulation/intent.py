@@ -17,8 +17,7 @@ _TRANSITIONS = {
 }
 
 
-def _digest(value):
-    return fingerprint_json(value)
+_digest = fingerprint_json
 
 
 @dataclass(frozen=True)

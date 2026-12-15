@@ -72,7 +72,7 @@ class CandidatePool:
         # were copied there without provenance or escaped the write API.
         from alpha_research.state.mock_workspace import marker_path
         from alpha_research.state.mock_workspace import inspect_mock_workspace
-        state_root = self.store.root.parent.parent
+        state_root = self.store.state_root
         marker = marker_path(state_root)
         if marker.exists() or marker.is_symlink():
             inspect_mock_workspace(state_root)  # invalid markers fail closed
@@ -179,7 +179,7 @@ class CandidatePool:
         """
         from alpha_research.state.mock_workspace import marker_path
         from alpha_research.state.mock_workspace import inspect_mock_workspace
-        state_root = self.store.root.parent.parent
+        state_root = self.store.state_root
         marker = marker_path(state_root)
         if marker.exists() or marker.is_symlink():
             inspect_mock_workspace(state_root)

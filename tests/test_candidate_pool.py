@@ -51,7 +51,7 @@ def publish_evaluation(
         correlations=correlations,
         preferred=service.preferred_policy.evaluate(details, gate["status"]),
         policy_sha256=service.candidate_policy.sha256,
-        thresholds=service.candidate_policy.snapshot.configuration["gate"],
+        thresholds=service.candidate_policy.gate_thresholds,
     ).to_record()
 
 
@@ -155,6 +155,9 @@ class TestGlobalCandidatePool(unittest.TestCase):
         if kind == "candidate":
             record["correlations"] = {"prod": 0.2, "self": 0.3}
         return record
+
+    def test_record_store_exposes_owning_state_root(self):
+        self.assertEqual(self.store.state_root, self.root.resolve())
 
     def test_deduplicates_cross_workflow_but_retains_sources(self):
         first = "a" * 32

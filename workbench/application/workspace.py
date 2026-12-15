@@ -48,7 +48,7 @@ class WorkbenchWorkspace:
                 if (
                     credentials is not None
                     and credentials["username"]
-                    != self.transport.account.transport.client.catalog_account
+                    != self.account.catalog_account
                 ):
                     raise ValueError("当前工作区已绑定另一个 BRAIN 账号")
                 return self.application
@@ -69,7 +69,7 @@ class WorkbenchWorkspace:
     def replace_credentials(self, credentials):
         with self._lock:
             if self.application is not None:
-                self.transport.account.transport.client.replace_credentials(credentials)
+                self.account.replace_credentials(credentials)
 
     @property
     def account(self):

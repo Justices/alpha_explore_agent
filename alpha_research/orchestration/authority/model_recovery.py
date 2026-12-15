@@ -5,7 +5,6 @@ signed readback matches the specific receipt, ACK, Task and attempt. Even a
 valid signature is an audit assertion, NOT evidence of provider billing custody.
 Neither settlement nor refund nor SDK retry exists in this reference module.
 """
-import json
 import re
 import sqlite3
 from contextlib import closing

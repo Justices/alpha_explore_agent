@@ -14,7 +14,7 @@ class AdmissionService:
     def inspect(self, row):
         if row["slots"] == 0 or row.get("workflow") in COGNITION_WORKFLOWS:
             validate_cognition_admission(row["workflow"], row["active_args"], row.get("models"), row["slots"])
-        allocations = self.runtime.allocator.snapshot()["allocations"]
+        allocations = self.runtime.allocation_snapshot()["allocations"]
         platform = self.runtime.capacity_snapshot()
         lock = self.tasks.execution_lock(row["task_id"])
         workspace_available = not SingleWriterLock.is_held(lock) and not any(
@@ -48,6 +48,9 @@ class AdmissionService:
             self.tasks.root,
             row["slots"],
         )
+
+    def is_allocated(self, task_id):
+        return self.runtime.has_task_allocation(task_id)
 
     def retire(self, task_id):
         self.runtime.retire_task(task_id)
