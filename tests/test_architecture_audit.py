@@ -70,10 +70,10 @@ class ArchitectureAuditTests(unittest.TestCase):
             for row in diagnostics["unused_import_candidates"]
         ))
         (self.root / "alpha_research/b.py").write_text(
-            "DEFAULT_LIMIT = 20\\n", encoding="utf-8"
+            "DEFAULT_LIMIT = 20\n", encoding="utf-8"
         )
         (self.root / "alpha_research/a.py").write_text(
-            "DEFAULT_LIMIT = 20\\n", encoding="utf-8"
+            "DEFAULT_LIMIT = 20\n", encoding="utf-8"
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
