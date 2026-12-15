@@ -3,7 +3,8 @@
 import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.state.store import atomic_write_json
+from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.workflows.regular.campaign.deletion import CampaignDeletionPlan
@@ -23,7 +24,10 @@ class CampaignRepository:
         ):
             raise ValueError("Campaign ID 无效")
         path = self.root / "state/research_v1_1/campaign_runs" / f"{campaign_id}.json"
-        state = read_json(path, default={})
+        try:
+            state = read_trusted_json(path, label="Campaign state")
+        except (OSError, ValueError, RuntimeError):
+            state = {}
         if (
             not isinstance(state, dict)
             or state.get("campaign_id") != campaign_id
@@ -91,7 +95,7 @@ class CampaignRepository:
         if path != expected or not re.fullmatch(r"[0-9a-f]{32}", state["campaign_id"]):
             raise ValueError("Campaign checkpoint path differs from its identity")
         if path.exists():
-            saved = read_json(path)
+            saved = read_trusted_json(path, label="Campaign state")
             if not isinstance(saved, dict) or saved.get("updated_at") != state.get(
                 "updated_at"
             ):
