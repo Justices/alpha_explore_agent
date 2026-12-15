@@ -711,6 +711,12 @@ def handler_for(
                     params.setdefault("direction", "asc")
                     if not target:
                         raise ValueError("缺少 Campaign ID")
+                    if params["page"] < 1 or not 1 <= params["page_size"] <= 100:
+                        raise ValueError("Campaign 分页参数无效")
+                    if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
+                        raise ValueError("Campaign 搜索或排序参数无效")
+                    if params["view"] not in {"subtasks", "unresolved", "unselected_datasets"}:
+                        raise ValueError("Campaign 详情视图无效")
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})
                     return
@@ -738,6 +744,10 @@ def handler_for(
                     params.setdefault("direction", "desc")
                     if not target:
                         raise ValueError("缺少 Campaign ID")
+                    if params["page"] < 1 or not 1 <= params["page_size"] <= 100:
+                        raise ValueError("研究复盘分页参数无效")
+                    if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
+                        raise ValueError("研究复盘搜索或排序参数无效")
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})
                     return
