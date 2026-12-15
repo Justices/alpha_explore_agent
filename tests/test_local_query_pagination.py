@@ -57,7 +57,7 @@ class LocalQueryPaginationTest(unittest.TestCase):
             for i in range(42)
         ]
         service = QueryService(root=".", tasks=tasks)
-        service.observed_task = Mock(side_effect=lambda row, active: dict(row))
+        service.observed_task = Mock(side_effect=lambda row, active, binding=None: dict(row))
         service.expression_queue = Mock(return_value={})
         service.native_simulations = Mock(return_value={})
         page = service.task_list({"active": (), "waiting": (), "paused": False},
