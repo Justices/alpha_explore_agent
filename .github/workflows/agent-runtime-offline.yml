@@ -1,4 +1,5 @@
 name: Configurable research runtime offline verification
+# Final validation follows the completed source-cleanup and canonical-docs baseline.
 
 on:
   push:
