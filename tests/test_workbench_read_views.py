@@ -53,7 +53,7 @@ class WorkbenchReadViewsTests(unittest.TestCase):
             for index in range(41)
         ]
         service = QueryService(root=".", tasks=tasks)
-        service.observed_task = Mock(side_effect=lambda row, active: {**row, "observed": True})
+        service.observed_task = Mock(side_effect=lambda row, active, binding=None: {**row, "observed": True})
         service.capacity = Mock(return_value={
             "scheduler": {"allocations": {}, "reserved": 0, "limit": 8, "effective_available": 8},
             "platform": {"pending": 0, "by_task": {}},
