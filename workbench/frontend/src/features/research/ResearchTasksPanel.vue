@@ -26,7 +26,6 @@ function isRecoverable(row) {
       !['CONFLICT','PARTIAL'].includes(row.outcome?.result_status)
   }
   return ['regular','super','optimization'].includes(row.workflow) &&
-    (row.workflow !== 'regular' || !campaignId(row)) &&
     ['exited','execution_unknown'].includes(row.status)
 }
 function campaignId(row) { return row.outcome?.campaign_id || row.campaign_id || '' }
