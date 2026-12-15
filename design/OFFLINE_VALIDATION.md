@@ -1070,3 +1070,18 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - G-4 定向 import 行审查覆盖量更新：Workbench 20/20 模块；Integration 70/70；State 24/24；Knowledge 38/38；Qualification 18/18；Simulation 13/13；Domain 12 个非初始化模块；Workflow 90/110（本轮剩余 20 个 Workflow 文件尚未完成同样的人工逐行抽查）。在已核对范围内，发现并修复的反向依赖为 Knowledge → Model Integration、State → Workflow aggregates、Workbench → Regular Workflow constant；其余对应方向未发现新的显式 import 违规。该人工检查不覆盖字符串动态 import，也不取代最终全仓 AST 扫描。
 
 - 字段预研策略进一步收敛：`MAX_PROBES_PER_FIELD=12`、`MAX_FIELDS_PER_PRESTUDY=100`、`MAX_PRESTUDY_DATASETS=16`、`MAX_PRESTUDY_SIMULATIONS=MAX_FIELDS_PER_PRESTUDY*MAX_PROBES_PER_FIELD` 统一由 Domain policy 持有。Field reference validator、Workbench 分组准入与 Regular planner 消费同一常量，移除重复的 100 / 1200 魔数及重复字段数校验。
+
+
+## 2026-12-15 · 源码整改续作（测试延后）
+
+本批只进行源码复核、修改与文档整理；**没有执行测试、build、浏览器回归或静态架构扫描**。
+
+- Workbench 查询：统一 workspace report 与分页 Campaign history 的 ownership projection；多 owner Campaign 在两条路径均标记 `ownership_ambiguous` 并禁止接续。
+- 查询性能：workspace report 复用一次 `workspace_bindings` 快照；Task / Binding 预加载传入 QueryService；task list 当前页共享 Binding，减少 ProcessObserver、Task Registry 与 telemetry 的重复读取。
+- 遥测安全：native intent、field plan、batch context、execution failure 与 simulation intent 改用 `read_trusted_json`；symlink / broken symlink 路径按 unreadable/unresolved 处理。
+- 架构扫描器：识别直接及别名动态导入；所有层级依赖规则改用精确 package 边界；新增对应 scanner fixture，尚未执行。
+- 清理：删除 Super proposals 重复/未使用导入、Optimization contracts 未使用时钟导入；修复 Regular field dispatcher 模块 docstring 位置。
+- Workflow 剩余 20 个非初始化模块完成定向 import 行复核；未发现新的跨层反向依赖。此为人工审查，不替代完整 AST/import graph。
+- 新增 `design/G_ACCEPTANCE_MATRIX.md`，收录 G-1 至 G-5 与 G-V01 至 G-V12 集中验收入口。
+
+**测试顺序约束：** 先完成全部源码整改与文档收口，再恢复 push CI 并在同一固定 SHA 上集中执行 G-V01 至 G-V12。当前开发分支两个验证 Workflow 的 push 自动触发已临时关闭，保留 `workflow_dispatch`。Workflow #1945（`e4c7a006`）的全绿结果属于历史 SHA，不覆盖本节之后的源码修改。旧 SHA 上已排队/已启动的自动 CI 不作为本轮最终验收证据。
