@@ -642,8 +642,12 @@ class QueryService:
                     ).hexdigest()[:8]
                     child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
                     intent = child / "simulation_intent.json"
-                    if (child / "execution_failure.json").is_file():
-                        failure = read_trusted_json(child / "execution_failure.json", label="field execution failure")
+                    failure_path = child / "execution_failure.json"
+                    if any(path.is_symlink() for path in (batch, child.parent, child, failure_path, intent)):
+                        counts["unresolved"] += 1
+                        continue
+                    if failure_path.is_file():
+                        failure = read_trusted_json(failure_path, label="field execution failure")
                         if (isinstance(failure, dict) and not intent.exists() and failure.get("status") == "UNSUBMITTED"
                                 and failure.get("reason") == "simulation_budget_insufficient_family"
                                 and failure.get("group_sha256") == entry.get("sha256")):
