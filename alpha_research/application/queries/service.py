@@ -26,6 +26,7 @@ from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.simulation.intent import SimulationIntent
+from alpha_research.state.trusted_evidence import read_trusted_json
 
 
 def _attach_campaign_owner(row, task):
@@ -586,7 +587,7 @@ class QueryService:
                 try:
                     if path.is_symlink() or not path.is_file():
                         raise ValueError("unsafe native intent path")
-                    intent = SimulationIntent.from_record(json.loads(path.read_text(encoding="utf-8")))
+                    intent = SimulationIntent.from_record(read_trusted_json(path, label="native simulation intent"))
                     if intent.snapshot["workflow"] != workflow:
                         raise ValueError("native intent workflow mismatch")
                     bucket = {"PREPARED": "prepared", "POSTING": "submitted",
@@ -594,7 +595,7 @@ class QueryService:
                               "OUTCOME_UNKNOWN": "unresolved",
                               "STOPPED_BEFORE_SUBMISSION": "stopped"}[intent.status]
                     counts[bucket] += 1
-                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
                     counts["unreadable"] += 1
             if any(counts.values()):
                 results[workflow] = counts
@@ -620,12 +621,10 @@ class QueryService:
                 continue
             try:
                 if binding.layout == "shared":
-                    context = json.loads(
-                        (path.parent / "batch_context.json").read_text(encoding="utf-8")
-                    )
+                    context = read_trusted_json(path.parent / "batch_context.json", label="field batch context")
                     if context.get("research_id") != binding.research_id:
                         continue
-                plan = json.loads(path.read_text(encoding="utf-8"))
+                plan = read_trusted_json(path, label="field research plan")
                 if plan.get("schema_version") != 2:
                     raise ValueError("unreadable field plan")
                 for entry in plan["groups"]:
@@ -638,7 +637,7 @@ class QueryService:
                     child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
                     intent = child / "simulation_intent.json"
                     if (child / "execution_failure.json").is_file():
-                        failure = json.loads((child / "execution_failure.json").read_text(encoding="utf-8"))
+                        failure = read_trusted_json(child / "execution_failure.json", label="field execution failure")
                         if (isinstance(failure, dict) and not intent.exists() and failure.get("status") == "UNSUBMITTED"
                                 and failure.get("reason") == "simulation_budget_insufficient_family"
                                 and failure.get("group_sha256") == entry.get("sha256")):
@@ -646,9 +645,7 @@ class QueryService:
                         else:
                             counts["unresolved"] += 1
                     elif intent.is_file():
-                        status = json.loads(intent.read_text(encoding="utf-8"))[
-                            "status"
-                        ]
+                        status = read_trusted_json(intent, label="field simulation intent")["status"]
                         bucket = {
                             "READ_BACK": "read_back",
                             "PREPARED": "waiting",
@@ -662,6 +659,6 @@ class QueryService:
                                 counts["qualification_pending"] += 1
                     else:
                         counts["waiting"] += 1
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError):
                 counts["unresolved"] += 1
         return counts
