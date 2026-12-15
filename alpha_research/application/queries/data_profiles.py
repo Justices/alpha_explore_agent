@@ -224,7 +224,7 @@ class DataProfiles:
             _component(dataset_id)
         scopes, limited = self.scopes()
         base = {"kind": kind, "source": "LOCAL_CACHE_ONLY", "scopes": scopes,
-                "scope_scan_limited": limited, "scope": None, "datasets": [],
+                "scope_scan_limited": limited, "scope": None,
                 "dataset_id": dataset_id, "items": [], "total": 0, "page": page,
                 "page_size": page_size, "status": "EMPTY"}
         if kind == "scopes":
@@ -248,8 +248,6 @@ class DataProfiles:
                 field_info[path.stem] = {"cached_field_count": len(snap["rows"]),
                                         "fields_observed_at": snap["observed_at"], "fields_status": snap["status"]}
         datasets = sorted(set(catalog_rows) | set(field_info))
-        base["datasets"] = [{"id": name, "name": _scalar(catalog_rows.get(name, {}), "name") or name,
-                             **field_info.get(name, {})} for name in datasets]
         needle = q.casefold()
         if kind == "datasets":
             rows = []
