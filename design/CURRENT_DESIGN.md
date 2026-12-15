@@ -2054,3 +2054,8 @@ main 独有提交：
 - Runtime run 49546155676 五个 jobs 全通过。Ubuntu、Windows、macOS 3.11/3.13 各 1939 tests，0 failures/errors；跳过分别 1/5/1/1。Authority run 49546311758 三平台全通过（5 deployment、49 final release、9 release gate tests，Windows deployment 跳过 1）；该次实际还执行了重复的 full_regression，结果通过，不应再重复。Linux Compose/build/mTLS durable Stop rehearsal 通过。AGY SDK 通过。
 - Frontend run 49546365779 Ubuntu/Windows 通过，macOS job 被取消；同一 tree 的 main run 49544947195 macOS job 通过，作为内容等价的补充证据，明确不是同 SHA。三个平台各 66 Node contracts、23 browser tests 通过；Ubuntu 1 HTTP/ETag CAS E2E、Vue build、sdist/wheel assets 通过。无真实平台执行授权。
 - AST（开发分支 Ubuntu job 152547872192）：789 files、556 modules、2229 edges，cycles/errors/duplicate definitions 均为空。其他诊断候选：25 identical bodies、4 constants、41 unreferenced definitions、62 unused imports、46 long functions、2 deep chains、0 dynamic import calls、0 >1000-line modules。候选未全部人工复核，G-V10 不标 PASS；G-V12 同 SHA macOS browser 与 git diff --check 证据仍缺，不能以相同 tree 偷换同 SHA 条件。详细证据见 OFFLINE_VALIDATION.md。G/M6 尚未关闭；不扩大重构、不重复全量 CI、不自动合并 main。
+
+
+### 14.23.5 · G-V10 引用关系源码处置收口
+
+原始 62 个 import 与 41 个顶层定义候选全部完成 REMOVE/KEEP/KEEP_CONSERVATIVE 分类，逐项证据见 OFFLINE_VALIDATION.md。已清理 14 个 import；保留明确调用、公开导出及证据不足的候选。扫描器已补充 tests/scripts/deploy/setup.py 引用、support-only 分类及 literal __all__ 支持。引用关系子项状态 SOURCE_COMPLETE / VERIFICATION_PENDING；不是 G-V10 或 M6 完成。后续只做既定长函数职责复核及最终集中验收，无新增阶段，不启动 CI，不自动合并 main。

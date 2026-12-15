@@ -1218,3 +1218,123 @@ AST 789 files / 556 modules / 2229 edges，errors=[]、dependency_cycles=[]、du
 旧扫描报告的 41 个未引用定义只依据应用模块全局名称集合，遗漏已解析的 tests/scripts/deploy/setup.py 引用；unused import 也没有排除 __all__ 的显式导出。直接核对测试源码已确认 build_model_provider、ModelUsageCorrectionService、ProductionWorkflowAdapter、AdmittedCliDomainAdapter、collect_pages、pairwise_pnl_correlation、ra_gate、correlation_verdict、match_alphas、set_stop、LoopbackAuthorityClient、load_pilot_application、make_authority_mtls_client_context、inspect_authority_transport_identity、verify_identity_bound_review、inspect_evidence_bound_driver_frame、inspect_signed_provider_readback、consume_global_research_grant、dispatch_paid_research_model、inspect_provider_invoice_batch、inspect_brain_read_session、inspect_brain_readback_observation、inspect_canary_supervision、run_offline_canary 均具有测试引用，不删除。ResearchWorkflow/ExecutionLauncher/RuntimeControlPort/KnowledgeVersionReader 为 Protocol，workspace_records 为明确兼容 wrapper，保留待边界复核。RoleRouter、CLI registrations、ModelError、research_cycle、native aggregates、Campaign __init__ 的显式导出与 SDK transport feature detection 保留；Optimization contracts 的 source planning 引用已直接核实。GitHub code search 对已知存在的 PreparationEvidence 也返回空，不能作为无引用证据。
 
 修复 scanner：对全部已解析 Python sources 统计引用，将 support-only 候选单列（仍为名称级启发式，不是精确调用图或生产可达性证明），识别 literal __all__ assignment/append/extend/+=；补充对应 fixture。原始 62/41 数字不再作为删除清单；剩余未确认候选保留，不伪称完成精确全仓引用验证。未运行 CI 或测试，未改业务源码，最新扫描数字待最终集中验证。
+
+
+### G-V10 引用关系候选处置收口（SOURCE_COMPLETE；VERIFICATION_PENDING）
+
+固定原始诊断：9554e19，Runtime run 49546155676 / Ubuntu job 152547872192。此次关闭的是原始 103 项候选的源码处置，不是生产可达性证明，不关闭 G-V10/G/M6。REMOVE 表示已删除，KEEP 表示已确认测试调用、显式导出、依赖导入或独立接口契约，KEEP_CONSERVATIVE 表示源码或搜索证据不足以安全删除，保留且不再循环审查该候选。GitHub code search 正对照失败，不以空结果判死代码。新版 scanner 及全部源码变更尚未运行验证。
+
+Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41 项：{"REMOVE":0,"KEEP":29,"KEEP_CONSERVATIVE":12}。全部 103 项有处置记录。剩余 G-V10 工作为原有长函数职责边界复核及最终静态/集中回归，不将保守保留项重新排入整改队列，除非实际失败或新证据证明缺陷。
+
+#### Import 候选逐项台账
+
+| Symbol | Disposition | Evidence / reason |
+|---|---|---|
+| `alpha_research.agents.RoleRouter` | KEEP | literal __all__ |
+| `alpha_research.agents.configuration.PROVIDERS_BY_KIND` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.agents.configuration.SUPPORTED_PROVIDERS` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.agents.configuration.backend_kind` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.agents.governance.atomic_write_json` | REMOVE | removed in 7c32290 |
+| `alpha_research.application.brain_driver.GUARDED_FORBIDDEN_CLAIMS` | KEEP | tests/test_guarded_dispatch.py |
+| `alpha_research.application.model_usage_correction.Path` | REMOVE | removed in 7c32290 |
+| `alpha_research.application.queries.research.records.metric_snapshot` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.application.queries.research.records.read_optimization_snapshot` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.application.queries.service.json` | REMOVE | removed in 7c32290 |
+| `alpha_research.cli_commands.parser_sections.register_diagnostics_commands` | KEEP | literal __all__ |
+| `alpha_research.cli_commands.parser_sections.register_model_commands` | KEEP | literal __all__ |
+| `alpha_research.cli_commands.parser_sections.register_orchestration_commands` | KEEP | literal __all__ |
+| `alpha_research.cli_commands.parser_sections.register_research_commands` | KEEP | literal __all__ |
+| `alpha_research.cli_commands.parser_sections.register_knowledge_commands` | KEEP | literal __all__ |
+| `alpha_research.cli_commands.parser_sections.register_canary_commands` | KEEP | literal __all__ |
+| `alpha_research.cli_commands.parser_sections.register_maintenance_commands` | KEEP | literal __all__ |
+| `alpha_research.data_intelligence.Taxonomy` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.integrations.brain.catalog_discovery.category_matches` | KEEP | platform_catalog imports it |
+| `alpha_research.integrations.brain.catalog_discovery.dataset_category` | KEEP | platform_catalog imports it |
+| `alpha_research.integrations.brain.catalog_error_codes.CATALOG_DRIVER_PHASES` | KEEP | Gateway imports it |
+| `alpha_research.integrations.brain.catalog_error_codes.CATALOG_FAILURE_CODES` | KEEP | Gateway imports it |
+| `alpha_research.integrations.brain.common.ManualCatalogRequired` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.integrations.brain.gateway.GUARDED_FORBIDDEN_CLAIMS` | KEEP | tests/test_guarded_dispatch.py |
+| `alpha_research.integrations.brain.platform_catalog.CATALOG_TTL` | KEEP | Workbench compatibility import |
+| `alpha_research.integrations.brain.platform_catalog._digest` | KEEP | workbench/platform/catalog.py -> tests/test_workbench_platform_catalog.py |
+| `alpha_research.integrations.model.errors.ModelError` | KEEP | literal __all__; shared exception identity |
+| `alpha_research.integrations.model.evidence.Path` | REMOVE | removed in 7c32290 |
+| `alpha_research.integrations.model.prompts.REQUIRED_FIELD_DIMENSIONS` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.orchestration.authority.application._OPERATION` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.orchestration.authority.grants._HEX32` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.orchestration.evidence.scope_binding.Path` | REMOVE | removed in 7c32290 |
+| `alpha_research.orchestration.execution.mock.Path` | REMOVE | removed in 7c32290 |
+| `alpha_research.orchestration.execution.mock.atomic_write_json` | REMOVE | removed in 7c32290 |
+| `alpha_research.orchestration.execution.model_rehearsal._NativeSdkClient` | KEEP | SDK transport capability detection |
+| `alpha_research.orchestration.recovery.contracts._now` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.orchestration.tasks.launch_repository.re` | REMOVE | removed in 7c32290 |
+| `alpha_research.preflight.Path` | REMOVE | removed in 7c32290 |
+| `alpha_research.research_cycle.OfflineResearchCycle` | KEEP | literal __all__ |
+| `alpha_research.research_cycle.OfflineSimulationGateway` | KEEP | literal __all__ |
+| `alpha_research.research_cycle.DurableOfflineResearchRunner` | KEEP | literal __all__ |
+| `alpha_research.research_cycle.durable.atomic_write_json` | REMOVE | removed in 7c32290 |
+| `alpha_research.simulation.cache.datetime` | REMOVE | removed in 7c32290 |
+| `alpha_research.state.json_contract.Path` | REMOVE | removed in 7c32290 |
+| `alpha_research.workflows.optimization.aggregate.CandidateBranch` | KEEP | literal __all__ |
+| `alpha_research.workflows.optimization.aggregate.OptimizationRun` | KEEP | literal __all__ |
+| `alpha_research.workflows.optimization.aggregate.SourceIdentity` | KEEP | literal __all__ |
+| `alpha_research.workflows.optimization.contracts._now` | KEEP | source.py imports it |
+| `alpha_research.workflows.optimization.contracts._code` | KEEP | source.py imports it |
+| `alpha_research.workflows.optimization.contracts._source_properties_digest` | KEEP | source.py imports it |
+| `alpha_research.workflows.regular.campaign.campaign_can_resume` | KEEP | literal __all__ |
+| `alpha_research.workflows.regular.campaign.CampaignRunner` | KEEP | literal __all__ |
+| `alpha_research.workflows.regular.campaign.CampaignRepository` | KEEP | literal __all__ |
+| `alpha_research.workflows.regular.campaign.contracts._now` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.workflows.regular.field_pipeline.common._sha` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.workflows.regular.field_probe_execution.fingerprint_json` | REMOVE | removed in 7c32290 |
+| `alpha_research.workflows.regular.mechanism_sharing.file_sha256` | REMOVE | removed in 7c32290 |
+| `alpha_research.workflows.regular.scope.CATALOG_DRIVER_PHASES` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.workflows.regular.semantic_analysis.DATASET_ATTRIBUTES` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `alpha_research.workflows.super_alpha.aggregate.SuperRun` | KEEP | literal __all__ |
+| `workbench.platform.catalog.CATALOG_TTL` | KEEP_CONSERVATIVE | source inspected; no reliable proof of safe removal; possible external/compatibility import |
+| `workbench.platform.catalog._digest` | KEEP | tests/test_workbench_platform_catalog.py |
+
+#### 顶层定义候选逐项台账
+
+| Symbol | Disposition | Evidence / reason |
+|---|---|---|
+| `alpha_research.agents.session.ResearchWorkflow` | KEEP | structural Protocol |
+| `alpha_research.application.control.live.AdmittedCliDomainAdapter` | KEEP | test_live_domain_bridge |
+| `alpha_research.application.control.production.ProductionWorkflowAdapter` | KEEP | test_production_adapter_contract |
+| `alpha_research.application.model_factory.build_model_provider` | KEEP | test_agent_runtime_boundaries/test_codex_usage_correction |
+| `alpha_research.application.model_usage_correction.ModelUsageCorrectionService` | KEEP | test_codex_usage_correction |
+| `alpha_research.application.queries.workspace_records.workspace_records` | KEEP | explicit compatibility wrapper |
+| `alpha_research.config.backtest_settings` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.config.record_change` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.domain.tasks.ExecutionLauncher` | KEEP | structural Protocol |
+| `alpha_research.domain.tasks.RuntimeControlPort` | KEEP | structural Protocol |
+| `alpha_research.integrations.brain.pagination.collect_pages` | KEEP | test_pagination |
+| `alpha_research.knowledge.intelligence_contracts.KnowledgeVersionReader` | KEEP | structural Protocol |
+| `alpha_research.orchestration.authority.client.LoopbackAuthorityClient` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.authority.mtls.inspect_authority_transport_identity` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.authority.mtls.make_authority_mtls_client_context` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.authority.server.load_pilot_application` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.authorization.consumption.consume_global_research_grant` | KEEP | test_research_only_admission |
+| `alpha_research.orchestration.authorization.identity.verify_identity_bound_review` | KEEP | test_execution_identity |
+| `alpha_research.orchestration.evidence.driver_gate.inspect_evidence_bound_driver_frame` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.evidence.gateway.ReadOnlyEvidenceGateway` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.orchestration.evidence.provider_audit.inspect_signed_provider_readback` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.evidence.read_session.inspect_brain_read_session` | KEEP | test_integrated_release |
+| `alpha_research.orchestration.evidence.read_session.inspect_brain_readback_observation` | KEEP | test_integrated_release |
+| `alpha_research.orchestration.governance.billing.inspect_provider_invoice_batch` | KEEP | test_provider_billing/test_integrated_release |
+| `alpha_research.orchestration.governance.pricing.inspect_untrusted_provider_metering` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.orchestration.governance.provider.dispatch_paid_research_model` | KEEP | test_research_only_admission |
+| `alpha_research.orchestration.release.rehearsal.run_offline_canary` | KEEP | test_research_final_release |
+| `alpha_research.orchestration.release.supervision.inspect_canary_supervision` | KEEP | test_integrated_release |
+| `alpha_research.qualification.correlation.pairwise_pnl_correlation` | KEEP | test_independent_correlation |
+| `alpha_research.qualification.gates.correlation_verdict` | KEEP | test_logic |
+| `alpha_research.qualification.gates.ra_gate` | KEEP | test_logic |
+| `alpha_research.qualification.gates.sharpe_gate` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.simulation.matching.match_alphas` | KEEP | test_logic |
+| `alpha_research.state.metering.append_record` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.metering.read_records` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.paths.batch_file` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.paths.batch_timestamp` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.store.clear_stop` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.store.load_research_state` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.store.save_research_state` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
+| `alpha_research.state.store.set_stop` | KEEP | test_logic |
