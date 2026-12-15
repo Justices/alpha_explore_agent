@@ -1085,3 +1085,11 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 新增 `design/G_ACCEPTANCE_MATRIX.md`，收录 G-1 至 G-5 与 G-V01 至 G-V12 集中验收入口。
 
 **测试顺序约束：** 先完成全部源码整改与文档收口，再恢复 push CI 并在同一固定 SHA 上集中执行 G-V01 至 G-V12。当前开发分支两个验证 Workflow 的 push 自动触发已临时关闭，保留 `workflow_dispatch`。Workflow #1945（`e4c7a006`）的全绿结果属于历史 SHA，不覆盖本节之后的源码修改。旧 SHA 上已排队/已启动的自动 CI 不作为本轮最终验收证据。
+
+
+### 当前源码收口 HEAD（2026-12-15）
+
+- 当前分支 HEAD：`10cdded2648175064fdd3248dca37c93c0917627`。
+- 新增/更新的离线测试素材：架构扫描器别名动态导入与 package boundary fixtures；Workbench Campaign ownership、预加载 Task/Binding 身份、task-list binding reuse fixtures。全部仅写入，未执行。
+- 当前 HEAD 未产生新的 push-triggered 验证运行；两个验证 Workflow 在活动开发分支上的 push 触发仍暂时关闭，保留手动触发。
+- 后续继续只做源码整改；待源码与交接文档全部收口后，恢复 CI push 触发并统一执行 G-V01 至 G-V12。
