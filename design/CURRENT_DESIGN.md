@@ -2059,3 +2059,8 @@ main 独有提交：
 ### 14.23.5 · G-V10 引用关系源码处置收口
 
 原始 62 个 import 与 41 个顶层定义候选全部完成 REMOVE/KEEP/KEEP_CONSERVATIVE 分类，逐项证据见 OFFLINE_VALIDATION.md。已清理 14 个 import；保留明确调用、公开导出及证据不足的候选。扫描器已补充 tests/scripts/deploy/setup.py 引用、support-only 分类及 literal __all__ 支持。引用关系子项状态 SOURCE_COMPLETE / VERIFICATION_PENDING；不是 G-V10 或 M6 完成。后续只做既定长函数职责复核及最终集中验收，无新增阶段，不启动 CI，不自动合并 main。
+
+
+### 14.23.6 · G-V10 长函数源码处置收口
+
+原始 46 项长函数已分类记录；仅 Workbench GET 路由分派进行定向职责拆分，六个 endpoint 处理方法仍使用同一 Handler 实例、workspace 与 session 闭包，原状态码/参数/访问控制顺序不变。其他编排、事务、恢复及验证函数不机械拆分。G-V10 SOURCE_COMPLETE / VERIFICATION_PENDING，详见 OFFLINE_VALIDATION.md；源码处置完成不等于全量测试通过，G/M6 尚未关闭。保留冻结候选，等待用户明确授权集中验收，不运行 CI、不改 main。

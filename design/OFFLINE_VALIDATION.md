@@ -1338,3 +1338,59 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 | `alpha_research.state.store.load_research_state` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
 | `alpha_research.state.store.save_research_state` | KEEP_CONSERVATIVE | global-name scanner does not prove dead code; external or test use not excluded |
 | `alpha_research.state.store.set_stop` | KEEP | test_logic |
+
+
+### G-V10 长函数职责边界处置（SOURCE_COMPLETE / VERIFICATION_PENDING）
+
+固定原始候选 46 项（9554e19，job 152547872192）。读取候选函数源码并按控制流、调用对象、职责及恢复/预算边界分类；保守保留不是逐路径形式化证明。只对明确独立 HTTP endpoint 分支进行行为保持式抽取：data profiles、Alpha results、evaluations、catalog/intelligence/slots、Campaign detail、research summary 六个处理方法。原 do_GET 的 Host 检查、匹配条件、顺序、参数、响应码及异常分支不变，方法仍在同一个 Handler 闭包中，不新增跨层依赖。抽取使用原行区间校验与反向缩进检查；未执行 Python compile/AST、单元测试、浏览器或 CI。其余函数不以长度为由拆分，复杂状态机保留现有原子/恢复边界，只有明确新缺陷才重开。
+
+| Candidate | Baseline lines | Disposition | Reason |
+|---|---:|---|---|
+| `alpha_research.agents.invocation._execute_model_call` | 188 | KEEP | 模型调用预留、恢复、调用与结算同一生命周期；保留异常顺序 |
+| `alpha_research.application.control.rehearsal._verify_domain_handoffs` | 190 | KEEP | 离线 handoff 证明聚合，按 workflow 验证 |
+| `alpha_research.application.queries.research.record_details.build_record_extra` | 163 | KEEP | 只读详情投影，按记录类型分支，保留证据校验 |
+| `alpha_research.application.queries.research.records.record_summaries` | 159 | KEEP | 只读记录扫描、过滤及投影，保留错误边界 |
+| `alpha_research.application.regular_composition.build_regular_batch_runner` | 197 | KEEP | 组合根构造依赖图 |
+| `alpha_research.application.standalone.run` | 223 | KEEP | 独立任务接续、adoption 与 runtime host 编排；保留控制边界 |
+| `alpha_research.cli_commands.orchestration_execution.run_execution_command` | 165 | KEEP | CLI 入口调度与离线根隔离，保留锁范围 |
+| `alpha_research.cli_commands.parser_sections.orchestration.register_orchestration_commands` | 225 | KEEP | 声明式 argparse 注册 |
+| `alpha_research.expressions.validator.validate` | 173 | KEEP | 同一表达式验证结果的多规则聚合 |
+| `alpha_research.integrations.brain.runtime.audit.audit` | 246 | KEEP | 平台审计证据读取与 RA/correlation 顺序；保留 |
+| `alpha_research.knowledge.retrieval.index_documents` | 163 | KEEP | 知识索引构建及原始证据引用 |
+| `alpha_research.knowledge.service.build_pack` | 169 | KEEP | 知识包上下文聚合；保留单一投影 |
+| `alpha_research.orchestration.admission.production._inspect_iteration` | 156 | KEEP | 迭代准入只读证据一致性验证 |
+| `alpha_research.orchestration.admission.production._inspect_recovery` | 229 | KEEP | 恢复准入历史与手工处置证据校验 |
+| `alpha_research.orchestration.evidence.domain_trace.collect_domain_trace` | 318 | KEEP_CONSERVATIVE | 各 workflow 追踪证据投影；分支重复风险保守保留，避免改变旧记录投影 |
+| `alpha_research.orchestration.evidence.trace.inspect_execution_trace` | 271 | KEEP | 执行 trace 聚合与只读证据关联 |
+| `alpha_research.orchestration.execution.model_rehearsal.run_research_sdk_offline_pilot` | 188 | KEEP | 离线 SDK preflight、reservation、mock 与 quarantine 一体化 |
+| `alpha_research.orchestration.recovery.disposition.record_manual_takeover` | 160 | KEEP | 人工接管校验、锁与 durable 记录 |
+| `alpha_research.qualification.audit_policy.reconcile_audit_evidence` | 181 | KEEP | 资格审计证据一致性判定，保留 fail-closed |
+| `alpha_research.qualification.correlation_coordinator._collect` | 226 | KEEP | RA/local SC/PC/SC/最新证据严格时序 |
+| `alpha_research.qualification.publication._publish` | 151 | KEEP | Candidate/Preferred 两阶段发布 |
+| `alpha_research.research_cycle.engine.run_once` | 211 | KEEP | 离线多角色研究单轮状态机 |
+| `alpha_research.workflows.iteration.run` | 185 | KEEP | 迭代预算与停止状态机 |
+| `alpha_research.workflows.optimization.planner.construct` | 220 | KEEP | 优化提案构造与来源证据绑定 |
+| `alpha_research.workflows.optimization.run.execute` | 272 | KEEP | 优化执行状态机；已有 source/planner/simulation/completion 委托 |
+| `alpha_research.workflows.regular.batch_completion.complete` | 154 | KEEP | 批次结果、资格与 attribution 协调 |
+| `alpha_research.workflows.regular.batch_runner._advance` | 243 | KEEP | Regular batch 各阶段委托 |
+| `alpha_research.workflows.regular.campaign.execution.execute` | 459 | KEEP_CONSERVATIVE | Campaign 新建与接续状态机，保守保留原恢复/预算顺序 |
+| `alpha_research.workflows.regular.campaign.repository.save` | 160 | KEEP_CONSERVATIVE | Campaign checkpoint CAS 与持久化副本发布，保守保留锁/发布顺序 |
+| `alpha_research.workflows.regular.campaign.runner.execute` | 454 | KEEP_CONSERVATIVE | Campaign 调度与预算回收，保守保留跨分支恢复语义 |
+| `alpha_research.workflows.regular.canary.review.review_canary` | 157 | KEEP | Canary 只读回执证据审核 |
+| `alpha_research.workflows.regular.case_runner.run_case` | 215 | KEEP_CONSERVATIVE | Case 有界批次编排 |
+| `alpha_research.workflows.regular.dataset_review.review` | 347 | KEEP | Dataset review 及 optimization 启动/恢复状态机，保守保留 |
+| `alpha_research.workflows.regular.diagnostics.collect` | 274 | KEEP | 诊断证据及 probe 执行，保留同一 field admission 上下文 |
+| `alpha_research.workflows.regular.field_pipeline.dispatcher.enqueue` | 166 | KEEP | Field group 槽位预留、提交、失败处置 |
+| `alpha_research.workflows.regular.field_pipeline.recovery.recover_and_qualify` | 182 | KEEP | Field pipeline 恢复及 qualification 时序 |
+| `alpha_research.workflows.regular.field_plan.construct` | 222 | KEEP | Field plan 生命周期与异常收口 |
+| `alpha_research.workflows.regular.preparation.prepare` | 415 | KEEP_CONSERVATIVE | Batch 创建/接续证据绑定，保守保留恢复分支 |
+| `alpha_research.workflows.regular.proposals.construct` | 337 | KEEP | Regular proposal 构造、规则验证及预注册 |
+| `alpha_research.workflows.regular.receipt_verifier.audit` | 230 | KEEP | Receipt audit、资格结果投影，保留证据边界 |
+| `alpha_research.workflows.regular.retained_candidates.refresh_retained` | 154 | KEEP | Retained candidates 刷新 |
+| `alpha_research.workflows.regular.retained_candidates.reaudit_retained` | 282 | KEEP | Retained candidates 重新审计，保留记录与决策顺序 |
+| `alpha_research.workflows.regular.semantic_analysis.prepare_semantics` | 182 | KEEP | Semantic checkpoint/replay 及 packet 缓存 |
+| `alpha_research.workflows.super_alpha.run.execute` | 213 | KEEP | Super 执行状态机；已有 scope/proposal/simulation/completion 委托 |
+| `workbench.http.handler.handler_for` | 741 | KEEP | HTTP handler factory closure 保持每实例 workspace/session 隔离；路由主体已抽取 |
+| `workbench.http.handler.do_GET` | 516 | REFACTOR | 拆出六个独立 GET 路由处理方法，保留 Host gate/route order/HTTP error contract |
+
+原 46 项：REFACTOR 1、KEEP 39、KEEP_CONSERVATIVE 6。G-V10 源码候选处置至此收口，VERIFICATION_PENDING；需最终固定源码静态扫描、git diff --check 及集中回归。此前 9554e19 测试仅为历史证据，新源码不能标 PASS。不得启动 CI，直至用户授权集中验证；main 不自动更新，真实模型/BRAIN/提交仍未授权。

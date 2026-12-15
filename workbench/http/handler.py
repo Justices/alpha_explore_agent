@@ -272,6 +272,321 @@ def handler_for(
                                    else "无法完成研究操作，请核对任务记录和平台连接")}
                 )
 
+        def _get_data_profiles(self, url):
+            try:
+                credentials = None if credentials_from_config else self.browser_credentials()
+                if (credentials_from_config and not workspace.configured_credentials_available()
+                        or not credentials_from_config and credentials is None):
+                    self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
+                    return
+                query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size"}
+                if set(query) - allowed or any(len(v) != 1 for v in query.values()):
+                    raise ValueError("画像查询参数无效")
+                params = {k: v[0] for k, v in query.items()}
+                for key in ("delay", "page", "page_size"):
+                    if key in params:
+                        params[key] = int(params[key])
+                account = workspace.account
+                client = None
+                if account is not None:
+                    if credentials is not None and credentials["username"] != account.client.catalog_account:
+                        self.respond_json(403, {"error": "画像账号与当前工作区不一致"})
+                        return
+                    runtime = account
+                else:
+                    # Construct an identity-only client. Reading catalog_account
+                    # loads credentials but never authenticates or creates a key.
+                    from types import SimpleNamespace
+                    from alpha_research.integrations.brain.client import BrainHttpClient
+                    from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
+                    client = BrainHttpClient(credentials=credentials)
+                    runtime = SimpleNamespace(
+                        state_root=workspace.root / "state",
+                        snapshot_root=CATALOG_SNAPSHOT_ROOT,
+                        client=client,
+                    )
+                try:
+                    with workspace.read_queries(runtime=runtime) as queries:
+                        report = queries.data_profiles(**params)
+                finally:
+                    if client is not None:
+                        client.close()
+                self.respond_json(200, report)
+            except ValueError:
+                self.respond_json(400, {"error": "画像查询参数无效"})
+            except (OSError, RuntimeError, KeyError, TypeError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                self.respond_json(503, {"error": "本地画像暂不可读取"})
+
+        def _get_alpha_results(self, url):
+            try:
+                from alpha_research.application.queries.alpha_results import FILTERS, alpha_page, manual_items
+                query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                if set(query) - (FILTERS | {"source", "page", "page_size", "direction", "ids"}) or any(len(v) != 1 for v in query.values()):
+                    raise ValueError("Alpha 查询参数无效")
+                params = {key: value[0] for key, value in query.items()}
+                source = params.pop("source", "agent")
+                filters = {key: params.pop(key) for key in FILTERS if key in params}
+                for key in ("page", "page_size"):
+                    if key in params:
+                        params[key] = int(params[key])
+                if "ids" in params:
+                    params["ids"] = json.loads(params["ids"])
+                if source == "agent":
+                    with workspace.read_queries() as queries:
+                        result = queries.alpha_results(filters=filters, **params)
+                elif source == "manual":
+                    records = load_workbench_records(root)
+                    result = alpha_page(manual_items(records), filters=filters, **params)
+                    result["revision"] = workbench_revision(records)
+                else:
+                    raise ValueError("Alpha 来源无效")
+            except ValueError as exc:
+                self.respond_json(400, {"error": str(exc)})
+            except (OSError, TypeError, KeyError, RuntimeError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                self.respond_json(503, {"error": "Alpha 成果暂不可读取"})
+            else:
+                self.respond_json(200, result)
+
+        def _get_evaluations(self, url):
+            try:
+                query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                allowed = {"kind", "page", "page_size", "sort", "direction"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("审核查询参数无效")
+                params = {key: values[0] for key, values in query.items()}
+                if "kind" not in params:
+                    raise ValueError("缺少审核列表类型")
+                for key in ("page", "page_size"):
+                    if key in params:
+                        params[key] = int(params[key])
+                with workspace.read_queries() as queries:
+                    report = queries.evaluation_history(**params)
+            except ValueError:
+                self.respond_json(400, {"error": "审核查询参数无效"})
+            except (OSError, TypeError, KeyError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                self.respond_json(503, {"error": "审核记录暂不可读取"})
+            else:
+                self.respond_json(200, report)
+
+        def _get_catalog_or_intelligence(self, url):
+            try:
+                query = parse_qs(
+                    url.query, keep_blank_values=True, strict_parsing=True
+                )
+                allowed = (
+                    {"refresh"}
+                    if url.path == "/api/catalog/settings"
+                    else {"region", "delay", "universe", "category", "refresh", "page", "page_size", "q", "direction"}
+                    if url.path == "/api/catalog/datasets"
+                    else {"region", "delay", "universe", "category", "dataset_id",
+                          "q", "field_type", "cursor", "page_size", "refresh"}
+                    if url.path == "/api/catalog/fields"
+                    else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
+                    if url.path == "/api/data-profiles/structure"
+                    else {"region", "delay", "universe", "dataset_id", "category_id", "axis", "offset", "limit", "version"}
+                    if url.path == "/api/data-profiles/graph"
+                    else {"region", "delay", "universe", "dataset_id", "direction_id", "after", "limit"}
+                    if url.path == "/api/research-intelligence/directions"
+                    else {"region", "delay", "universe", "dataset_id", "kind", "after", "limit"}
+                    if url.path == "/api/research-intelligence/assets"
+                    else {"region", "delay", "universe", "dataset_id", "category_id", "direction_id", "offset", "limit", "view"}
+                    if url.path == "/api/intelligence/history"
+                    else set()
+                )
+                if set(query) - allowed or any(
+                    len(values) != 1 for values in query.values()
+                ):
+                    raise ValueError("目录查询参数无效")
+                params = {key: values[0] for key, values in query.items()}
+                refresh = params.pop("refresh", "0")
+                if refresh not in {"0", "1"}:
+                    raise ValueError("刷新参数无效")
+                if url.path == "/api/slots":
+                    result = workspace.slot_status()
+                else:
+                    credentials = (
+                        None
+                        if credentials_from_config
+                        else self.browser_credentials()
+                    )
+                    if (
+                        credentials_from_config
+                        and not workspace.configured_credentials_available()
+                        or not credentials_from_config
+                        and credentials is None
+                    ):
+                        self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
+                        return
+                    if workspace.catalog is None:
+                        self.respond_json(
+                            409,
+                            {"error": "平台连接尚未打开，请重新保存凭证或启动服务"},
+                        )
+                        return
+                    if (credentials is not None and workspace.account is not None
+                            and credentials["username"] != workspace.account.client.catalog_account):
+                        self.respond_json(403, {"error": "目录账号与当前工作区不一致"})
+                        return
+                    catalog = workspace.catalog
+                    if url.path == "/api/catalog/settings":
+                        result = catalog.settings(refresh == "1")
+                    elif url.path == "/api/catalog/fields":
+                        if not all(params.get(key) for key in ("region", "delay", "universe")):
+                            raise ValueError("请选择完整的平台研究范围")
+                        result = catalog.fields(
+                            region=params["region"], delay=int(params["delay"]),
+                            universe=params.get("universe"), category=params.get("category") or None,
+                            dataset_id=params.get("dataset_id") or None, q=params.get("q", ""),
+                            field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
+                            page_size=int(params.get("page_size", "25")), refresh=refresh == "1",
+                        )
+                        with workspace.read_queries() as queries:
+                            result = queries.merge_catalog_field_profiles(result)
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        result = WorkbenchIntelligence(catalog, workspace.root).enrich_fields(result)
+                    elif url.path == "/api/data-profiles/structure":
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        if not all(params.get(key) for key in ("region", "delay", "universe")):
+                            raise ValueError("请选择完整的平台研究范围")
+                        scope = {"region": params["region"], "delay": int(params["delay"]),
+                                 "universe": params["universe"], "refresh": refresh == "1"}
+                        intelligence = WorkbenchIntelligence(catalog, workspace.root).data
+                        if params.get("kind") == "categories" and not params.get("dataset_id"):
+                            result = intelligence.category_structure(**scope, category=params.get("category") or None,
+                            page=int(params.get("page", "1")), page_size=int(params.get("page_size", "20")),
+                            q=params.get("q", ""), direction=params.get("direction", "asc"))
+                        elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):
+                            result = intelligence.dataset(**scope, dataset_id=params["dataset_id"])
+                        else:
+                            raise ValueError("画像结构查询参数无效")
+                    elif url.path == "/api/data-profiles/graph":
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        if not all(params.get(key) for key in ("region", "delay", "universe")):
+                            raise ValueError("请选择完整的平台研究范围")
+                        result = WorkbenchIntelligence(catalog, workspace.root).graph.query(
+                            region=params["region"], delay=int(params["delay"]), universe=params["universe"],
+                            dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
+                            axis=params.get("axis") or None, offset=int(params.get("offset", "0")),
+                            limit=int(params.get("limit", "25")), version=params.get("version") or None,
+                        )
+                    elif url.path == "/api/research-intelligence/directions":
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id")):
+                            raise ValueError("请选择完整的平台研究范围和研究方向")
+                        result = WorkbenchIntelligence(catalog, workspace.root).direction(
+                            region=params["region"], delay=int(params["delay"]), universe=params["universe"],
+                            dataset_id=params["dataset_id"], direction_id=params.get("direction_id") or None,
+                            after=params.get("after") or None, limit=int(params.get("limit", "25")),
+                        )
+                    elif url.path == "/api/research-intelligence/assets":
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id", "kind")):
+                            raise ValueError("请选择完整的平台研究范围和知识类型")
+                        result = WorkbenchIntelligence(catalog, workspace.root).assets(
+                            region=params["region"], delay=int(params["delay"]), universe=params["universe"],
+                            dataset_id=params["dataset_id"], kind=params["kind"],
+                            after=params.get("after") or None, limit=int(params.get("limit", "25")),
+                        )
+                    elif url.path == "/api/intelligence/history":
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        if not all(params.get(key) for key in ("region", "delay", "universe")):
+                            raise ValueError("请选择完整的平台研究范围")
+                        result = WorkbenchIntelligence(catalog, workspace.root).history(
+                            region=params["region"], delay=int(params["delay"]), universe=params["universe"],
+                            dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
+                            direction_id=params.get("direction_id") or None,
+                            offset=int(params.get("offset", "0")), limit=int(params.get("limit", "25")),
+                            view=params.get("view", "versions"),
+                        )
+                    else:
+                        scope = dict(region=params.get("region"), delay=int(params.get("delay", "1")),
+                                     universe=params.get("universe") or None,
+                                     category=params.get("category") or None, refresh=refresh == "1")
+                        if set(params) & {"page", "page_size", "q", "direction"}:
+                            result = catalog.dataset_page(
+                                **scope, page=int(params.get("page", "1")),
+                                page_size=int(params.get("page_size", "20")),
+                                q=params.get("q", ""), direction=params.get("direction", "asc"))
+                        else:
+                            result = catalog.datasets(**scope)
+                self.respond_json(200, result)
+            except ValueError as exc:
+                self.respond_json(400, {"error": str(exc)})
+            except (OSError, RuntimeError, KeyError, TypeError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                self.respond_json(
+                    503, {"error": "BRAIN 平台目录或槽位状态暂不可读取，请重试"}
+                )
+
+        def _get_campaign_detail(self, url):
+            try:
+                query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                allowed = {"id", "task_id", "view", "page", "page_size", "q", "direction"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("Campaign 详情查询参数无效")
+                params = {key: values[0] for key, values in query.items()}
+                target = params.pop("id", "")
+                task_id = params.pop("task_id", "")
+                params.setdefault("view", "subtasks")
+                params["page"] = int(params.get("page", "1"))
+                params["page_size"] = int(params.get("page_size", "20"))
+                params.setdefault("q", "")
+                params.setdefault("direction", "asc")
+                if not target:
+                    raise ValueError("缺少 Campaign ID")
+                if params["page"] < 1 or not 1 <= params["page_size"] <= 100:
+                    raise ValueError("Campaign 分页参数无效")
+                if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
+                    raise ValueError("Campaign 搜索或排序参数无效")
+                if params["view"] not in {"subtasks", "unresolved", "unselected_datasets", "selected_datasets"}:
+                    raise ValueError("Campaign 详情视图无效")
+            except ValueError as exc:
+                self.respond_json(400, {"error": str(exc)})
+                return
+            try:
+                with workspace.read_queries() as queries:
+                    report = queries.campaign_detail(target, task_id, **params)
+            except (OSError, ValueError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                self.respond_json(404, {"error": "Campaign 详情不可读取"})
+            else:
+                self.respond_json(200, report)
+
+        def _get_research_summary(self, url):
+            try:
+                query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                allowed = {"id", "task_id", "page", "page_size", "q", "direction"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("研究复盘查询参数无效")
+                params = {key: values[0] for key, values in query.items()}
+                target = params.pop("id", "")
+                task_id = params.pop("task_id", "")
+                params["page"] = int(params.get("page", "1"))
+                params["page_size"] = int(params.get("page_size", "20"))
+                params.setdefault("q", "")
+                params.setdefault("direction", "desc")
+                if not target:
+                    raise ValueError("缺少 Campaign ID")
+                if params["page"] < 1 or not 1 <= params["page_size"] <= 100:
+                    raise ValueError("研究复盘分页参数无效")
+                if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
+                    raise ValueError("研究复盘搜索或排序参数无效")
+            except ValueError as exc:
+                self.respond_json(400, {"error": str(exc)})
+                return
+            try:
+                with workspace.read_queries() as queries:
+                    report = queries.campaign_summary(target, task_id, **params)
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                self.respond_json(404, {"error": "没有可读取的研究复盘"})
+            else:
+                self.respond_json(200, report)
+
         def do_GET(self):
             if self.headers.get("Host") != f"127.0.0.1:{port}":
                 self.send_error(403)
@@ -300,105 +615,11 @@ def handler_for(
                     self.respond(code, "text/plain; charset=utf-8", message.encode("utf-8"))
                 return
             if url.path == "/api/data-profiles":
-                try:
-                    credentials = None if credentials_from_config else self.browser_credentials()
-                    if (credentials_from_config and not workspace.configured_credentials_available()
-                            or not credentials_from_config and credentials is None):
-                        self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
-                        return
-                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size"}
-                    if set(query) - allowed or any(len(v) != 1 for v in query.values()):
-                        raise ValueError("画像查询参数无效")
-                    params = {k: v[0] for k, v in query.items()}
-                    for key in ("delay", "page", "page_size"):
-                        if key in params:
-                            params[key] = int(params[key])
-                    account = workspace.account
-                    client = None
-                    if account is not None:
-                        if credentials is not None and credentials["username"] != account.client.catalog_account:
-                            self.respond_json(403, {"error": "画像账号与当前工作区不一致"})
-                            return
-                        runtime = account
-                    else:
-                        # Construct an identity-only client. Reading catalog_account
-                        # loads credentials but never authenticates or creates a key.
-                        from types import SimpleNamespace
-                        from alpha_research.integrations.brain.client import BrainHttpClient
-                        from alpha_research.state.paths import CATALOG_SNAPSHOT_ROOT
-                        client = BrainHttpClient(credentials=credentials)
-                        runtime = SimpleNamespace(
-                            state_root=workspace.root / "state",
-                            snapshot_root=CATALOG_SNAPSHOT_ROOT,
-                            client=client,
-                        )
-                    try:
-                        with workspace.read_queries(runtime=runtime) as queries:
-                            report = queries.data_profiles(**params)
-                    finally:
-                        if client is not None:
-                            client.close()
-                    self.respond_json(200, report)
-                except ValueError:
-                    self.respond_json(400, {"error": "画像查询参数无效"})
-                except (OSError, RuntimeError, KeyError, TypeError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
-                    self.respond_json(503, {"error": "本地画像暂不可读取"})
-                return
+                return self._get_data_profiles(url)
             if url.path == "/api/alpha-results":
-                try:
-                    from alpha_research.application.queries.alpha_results import FILTERS, alpha_page, manual_items
-                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    if set(query) - (FILTERS | {"source", "page", "page_size", "direction", "ids"}) or any(len(v) != 1 for v in query.values()):
-                        raise ValueError("Alpha 查询参数无效")
-                    params = {key: value[0] for key, value in query.items()}
-                    source = params.pop("source", "agent")
-                    filters = {key: params.pop(key) for key in FILTERS if key in params}
-                    for key in ("page", "page_size"):
-                        if key in params:
-                            params[key] = int(params[key])
-                    if "ids" in params:
-                        params["ids"] = json.loads(params["ids"])
-                    if source == "agent":
-                        with workspace.read_queries() as queries:
-                            result = queries.alpha_results(filters=filters, **params)
-                    elif source == "manual":
-                        records = load_workbench_records(root)
-                        result = alpha_page(manual_items(records), filters=filters, **params)
-                        result["revision"] = workbench_revision(records)
-                    else:
-                        raise ValueError("Alpha 来源无效")
-                except ValueError as exc:
-                    self.respond_json(400, {"error": str(exc)})
-                except (OSError, TypeError, KeyError, RuntimeError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
-                    self.respond_json(503, {"error": "Alpha 成果暂不可读取"})
-                else:
-                    self.respond_json(200, result)
-                return
+                return self._get_alpha_results(url)
             if url.path == "/api/evaluations":
-                try:
-                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    allowed = {"kind", "page", "page_size", "sort", "direction"}
-                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
-                        raise ValueError("审核查询参数无效")
-                    params = {key: values[0] for key, values in query.items()}
-                    if "kind" not in params:
-                        raise ValueError("缺少审核列表类型")
-                    for key in ("page", "page_size"):
-                        if key in params:
-                            params[key] = int(params[key])
-                    with workspace.read_queries() as queries:
-                        report = queries.evaluation_history(**params)
-                except ValueError:
-                    self.respond_json(400, {"error": "审核查询参数无效"})
-                except (OSError, TypeError, KeyError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
-                    self.respond_json(503, {"error": "审核记录暂不可读取"})
-                else:
-                    self.respond_json(200, report)
-                return
+                return self._get_evaluations(url)
             if url.path in {
                 "/api/catalog/settings",
                 "/api/catalog/datasets",
@@ -410,155 +631,7 @@ def handler_for(
                 "/api/research-intelligence/assets",
                 "/api/slots",
             }:
-                try:
-                    query = parse_qs(
-                        url.query, keep_blank_values=True, strict_parsing=True
-                    )
-                    allowed = (
-                        {"refresh"}
-                        if url.path == "/api/catalog/settings"
-                        else {"region", "delay", "universe", "category", "refresh", "page", "page_size", "q", "direction"}
-                        if url.path == "/api/catalog/datasets"
-                        else {"region", "delay", "universe", "category", "dataset_id",
-                              "q", "field_type", "cursor", "page_size", "refresh"}
-                        if url.path == "/api/catalog/fields"
-                        else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
-                        if url.path == "/api/data-profiles/structure"
-                        else {"region", "delay", "universe", "dataset_id", "category_id", "axis", "offset", "limit", "version"}
-                        if url.path == "/api/data-profiles/graph"
-                        else {"region", "delay", "universe", "dataset_id", "direction_id", "after", "limit"}
-                        if url.path == "/api/research-intelligence/directions"
-                        else {"region", "delay", "universe", "dataset_id", "kind", "after", "limit"}
-                        if url.path == "/api/research-intelligence/assets"
-                        else {"region", "delay", "universe", "dataset_id", "category_id", "direction_id", "offset", "limit", "view"}
-                        if url.path == "/api/intelligence/history"
-                        else set()
-                    )
-                    if set(query) - allowed or any(
-                        len(values) != 1 for values in query.values()
-                    ):
-                        raise ValueError("目录查询参数无效")
-                    params = {key: values[0] for key, values in query.items()}
-                    refresh = params.pop("refresh", "0")
-                    if refresh not in {"0", "1"}:
-                        raise ValueError("刷新参数无效")
-                    if url.path == "/api/slots":
-                        result = workspace.slot_status()
-                    else:
-                        credentials = (
-                            None
-                            if credentials_from_config
-                            else self.browser_credentials()
-                        )
-                        if (
-                            credentials_from_config
-                            and not workspace.configured_credentials_available()
-                            or not credentials_from_config
-                            and credentials is None
-                        ):
-                            self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
-                            return
-                        if workspace.catalog is None:
-                            self.respond_json(
-                                409,
-                                {"error": "平台连接尚未打开，请重新保存凭证或启动服务"},
-                            )
-                            return
-                        if (credentials is not None and workspace.account is not None
-                                and credentials["username"] != workspace.account.client.catalog_account):
-                            self.respond_json(403, {"error": "目录账号与当前工作区不一致"})
-                            return
-                        catalog = workspace.catalog
-                        if url.path == "/api/catalog/settings":
-                            result = catalog.settings(refresh == "1")
-                        elif url.path == "/api/catalog/fields":
-                            if not all(params.get(key) for key in ("region", "delay", "universe")):
-                                raise ValueError("请选择完整的平台研究范围")
-                            result = catalog.fields(
-                                region=params["region"], delay=int(params["delay"]),
-                                universe=params.get("universe"), category=params.get("category") or None,
-                                dataset_id=params.get("dataset_id") or None, q=params.get("q", ""),
-                                field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
-                                page_size=int(params.get("page_size", "25")), refresh=refresh == "1",
-                            )
-                            with workspace.read_queries() as queries:
-                                result = queries.merge_catalog_field_profiles(result)
-                            from workbench.application.intelligence import WorkbenchIntelligence
-                            result = WorkbenchIntelligence(catalog, workspace.root).enrich_fields(result)
-                        elif url.path == "/api/data-profiles/structure":
-                            from workbench.application.intelligence import WorkbenchIntelligence
-                            if not all(params.get(key) for key in ("region", "delay", "universe")):
-                                raise ValueError("请选择完整的平台研究范围")
-                            scope = {"region": params["region"], "delay": int(params["delay"]),
-                                     "universe": params["universe"], "refresh": refresh == "1"}
-                            intelligence = WorkbenchIntelligence(catalog, workspace.root).data
-                            if params.get("kind") == "categories" and not params.get("dataset_id"):
-                                result = intelligence.category_structure(**scope, category=params.get("category") or None,
-                                page=int(params.get("page", "1")), page_size=int(params.get("page_size", "20")),
-                                q=params.get("q", ""), direction=params.get("direction", "asc"))
-                            elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):
-                                result = intelligence.dataset(**scope, dataset_id=params["dataset_id"])
-                            else:
-                                raise ValueError("画像结构查询参数无效")
-                        elif url.path == "/api/data-profiles/graph":
-                            from workbench.application.intelligence import WorkbenchIntelligence
-                            if not all(params.get(key) for key in ("region", "delay", "universe")):
-                                raise ValueError("请选择完整的平台研究范围")
-                            result = WorkbenchIntelligence(catalog, workspace.root).graph.query(
-                                region=params["region"], delay=int(params["delay"]), universe=params["universe"],
-                                dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
-                                axis=params.get("axis") or None, offset=int(params.get("offset", "0")),
-                                limit=int(params.get("limit", "25")), version=params.get("version") or None,
-                            )
-                        elif url.path == "/api/research-intelligence/directions":
-                            from workbench.application.intelligence import WorkbenchIntelligence
-                            if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id")):
-                                raise ValueError("请选择完整的平台研究范围和研究方向")
-                            result = WorkbenchIntelligence(catalog, workspace.root).direction(
-                                region=params["region"], delay=int(params["delay"]), universe=params["universe"],
-                                dataset_id=params["dataset_id"], direction_id=params.get("direction_id") or None,
-                                after=params.get("after") or None, limit=int(params.get("limit", "25")),
-                            )
-                        elif url.path == "/api/research-intelligence/assets":
-                            from workbench.application.intelligence import WorkbenchIntelligence
-                            if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id", "kind")):
-                                raise ValueError("请选择完整的平台研究范围和知识类型")
-                            result = WorkbenchIntelligence(catalog, workspace.root).assets(
-                                region=params["region"], delay=int(params["delay"]), universe=params["universe"],
-                                dataset_id=params["dataset_id"], kind=params["kind"],
-                                after=params.get("after") or None, limit=int(params.get("limit", "25")),
-                            )
-                        elif url.path == "/api/intelligence/history":
-                            from workbench.application.intelligence import WorkbenchIntelligence
-                            if not all(params.get(key) for key in ("region", "delay", "universe")):
-                                raise ValueError("请选择完整的平台研究范围")
-                            result = WorkbenchIntelligence(catalog, workspace.root).history(
-                                region=params["region"], delay=int(params["delay"]), universe=params["universe"],
-                                dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
-                                direction_id=params.get("direction_id") or None,
-                                offset=int(params.get("offset", "0")), limit=int(params.get("limit", "25")),
-                                view=params.get("view", "versions"),
-                            )
-                        else:
-                            scope = dict(region=params.get("region"), delay=int(params.get("delay", "1")),
-                                         universe=params.get("universe") or None,
-                                         category=params.get("category") or None, refresh=refresh == "1")
-                            if set(params) & {"page", "page_size", "q", "direction"}:
-                                result = catalog.dataset_page(
-                                    **scope, page=int(params.get("page", "1")),
-                                    page_size=int(params.get("page_size", "20")),
-                                    q=params.get("q", ""), direction=params.get("direction", "asc"))
-                            else:
-                                result = catalog.datasets(**scope)
-                    self.respond_json(200, result)
-                except ValueError as exc:
-                    self.respond_json(400, {"error": str(exc)})
-                except (OSError, RuntimeError, KeyError, TypeError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
-                    self.respond_json(
-                        503, {"error": "BRAIN 平台目录或槽位状态暂不可读取，请重试"}
-                    )
-                return
+                return self._get_catalog_or_intelligence(url)
             if url.path in {"/api/tasks", "/api/campaigns", "/api/runtime-history"} and (url.query or url.path != "/api/tasks"):
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
@@ -696,70 +769,9 @@ def handler_for(
                 return
             url = urlsplit(self.path)
             if url.path == "/api/campaign-detail":
-                try:
-                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    allowed = {"id", "task_id", "view", "page", "page_size", "q", "direction"}
-                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
-                        raise ValueError("Campaign 详情查询参数无效")
-                    params = {key: values[0] for key, values in query.items()}
-                    target = params.pop("id", "")
-                    task_id = params.pop("task_id", "")
-                    params.setdefault("view", "subtasks")
-                    params["page"] = int(params.get("page", "1"))
-                    params["page_size"] = int(params.get("page_size", "20"))
-                    params.setdefault("q", "")
-                    params.setdefault("direction", "asc")
-                    if not target:
-                        raise ValueError("缺少 Campaign ID")
-                    if params["page"] < 1 or not 1 <= params["page_size"] <= 100:
-                        raise ValueError("Campaign 分页参数无效")
-                    if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
-                        raise ValueError("Campaign 搜索或排序参数无效")
-                    if params["view"] not in {"subtasks", "unresolved", "unselected_datasets", "selected_datasets"}:
-                        raise ValueError("Campaign 详情视图无效")
-                except ValueError as exc:
-                    self.respond_json(400, {"error": str(exc)})
-                    return
-                try:
-                    with workspace.read_queries() as queries:
-                        report = queries.campaign_detail(target, task_id, **params)
-                except (OSError, ValueError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
-                    self.respond_json(404, {"error": "Campaign 详情不可读取"})
-                else:
-                    self.respond_json(200, report)
-                return
+                return self._get_campaign_detail(url)
             if url.path == "/api/research-summary":
-                try:
-                    query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    allowed = {"id", "task_id", "page", "page_size", "q", "direction"}
-                    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
-                        raise ValueError("研究复盘查询参数无效")
-                    params = {key: values[0] for key, values in query.items()}
-                    target = params.pop("id", "")
-                    task_id = params.pop("task_id", "")
-                    params["page"] = int(params.get("page", "1"))
-                    params["page_size"] = int(params.get("page_size", "20"))
-                    params.setdefault("q", "")
-                    params.setdefault("direction", "desc")
-                    if not target:
-                        raise ValueError("缺少 Campaign ID")
-                    if params["page"] < 1 or not 1 <= params["page_size"] <= 100:
-                        raise ValueError("研究复盘分页参数无效")
-                    if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
-                        raise ValueError("研究复盘搜索或排序参数无效")
-                except ValueError as exc:
-                    self.respond_json(400, {"error": str(exc)})
-                    return
-                try:
-                    with workspace.read_queries() as queries:
-                        report = queries.campaign_summary(target, task_id, **params)
-                except (OSError, ValueError, RuntimeError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
-                    self.respond_json(404, {"error": "没有可读取的研究复盘"})
-                else:
-                    self.respond_json(200, report)
-                return
+                return self._get_research_summary(url)
             if url.path != "/api/status":
                 self.send_error(404)
                 return
