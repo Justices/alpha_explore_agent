@@ -1765,3 +1765,34 @@ main 独有提交：
 - main 的 `records.css` 规则均已存在于开发分支，开发分支额外包含 Case editor 布局。
 - main 的 9 个 `records.test.mjs` 语义用例均存在于开发分支的扩展测试文件，另有 Case/Regular/Super/Optimization 创建和硬约束用例。
 - 结论：当前源码没有发现需要从 main 直接移植的独立 Records 功能。G 完成固定 SHA 验收后，再以语义差异复核方式制定集成提交；合并 main 仍需用户单独授权。
+
+
+### 14.20 G 包 UI 信息架构、嵌套列表分页与最终验收
+
+本节记录 2026-12-15 G 包源码复核的实际增量；不新增 A–G 工作包或阶段，不改变三类 Workflow 的业务定义、资格规则或平台授权边界。
+
+#### Workbench 信息架构
+
+导航投影继续由 `workbench/frontend/src/app/navigation.js` 单一拥有，按业务生命周期分为五个一级模块：工作台、研究执行、数据与认知、研究成果、系统管理。Vue Router 继续拥有实际页面映射，App 从导航投影解析当前模块与页面，显示两层激活状态、分组说明、编号和面包屑。桌面端侧栏独立滚动，窄屏保留分组。页面路径与功能未重命名，不创建新后端服务。
+
+#### 大列表及嵌套列表读取
+
+- 研究创建、字段预研、平台 Dataset 目录统一使用 `catalogDatasetPage` 与 `PaginationControls`；Dataset 选择只渲染当前页及当前已选项。接口支持省略 Universe，保持 Regular 未指定 Universe 时搜索所有有效组合的原语义。跨页选择通过 Dataset ID 和已读取行元数据保留；范围变化清理旧选择。
+- Category 画像原先将所有 Category 的 Dataset 成员数组随总览响应下发。现在 `WorkbenchIntelligence.category_structure` 只返回当前页 Category 摘要；选择单一 Category 后再单独分页其 Dataset 成员。响应不再携带未使用的全量顶层 Dataset / Category 数组。HTTP 参数由 handler 校验，客户端校验分页总数、页码和嵌套成员数量。
+- Campaign 主列表不再携带完整 `subtasks`、`unresolved`、`unselected_dataset_ids` 集合，只返回数量摘要。新增只读 `GET /api/campaign-detail`，分别分页读取 Dataset 子任务、未解决项和未选择 Dataset。详情请求按原 Campaign ID 与可选 Task ID 绑定，不改变 Campaign 状态。
+- Campaign 研究漏斗复盘不再在浏览器对全量 `research_attempts` 做最近 20 条切片。QueryService 在服务端按 page/page_size/q/direction 读取当前页；`/api/research-summary` 返回分页元数据与当前页，原始 summary 文件保持不变。ResearchTasksPanel、CampaignsPanel 和 ResearchFunnelPanel 使用统一分页控件。
+- 其余已核对列表继续使用既有 Task、Campaign、Runtime、Launch、Candidate、Evaluation、Record、Field、Graph、Knowledge、Feedback 分页或游标。Task 监督器中的 expression_queue / native_simulations 是计数投影，事件有界；手工记录完整快照只在编辑事务读取；Compare 只按指定 ID 回读最多四条；首页 Agent 预览有界。
+
+#### API / 依赖边界
+
+- Dataset / Category / Campaign detail / Campaign summary 的新分页仍由既有 Workbench HTTP → Query/Application owner → domain/repository 路径负责；Vue 不读取状态文件或平台客户端内部对象。
+- `WorkbenchIntelligence` 使用既有纯分页 helper；`QueryService` 复用 `page_rows`、`validate_search` 和 `matches_query`。前端分页统一复用 `PaginationControls` 和 `validatePage`，未新增平行分页组件。
+- 新增测试素材：导航到 Router 的唯一映射、Dataset / Category / Campaign summary 客户端分页契约、Category 与 Campaign detail / summary 的 QueryService 分页。测试未执行。
+- 当前源码审查覆盖了 Workbench、HTTP、QueryService、Platform Catalog、Data Intelligence、Regular / Super / Optimization 入口及关键资格/反馈链路的主要依赖方向；本轮没有引入从 domain 到 Workbench/HTTP/UI 的反向依赖。此项为定向源码审查，不代表完整 AST/import graph 结果。
+
+#### 验收状态
+
+- UI 信息架构和发现的嵌套大列表路径已整改并写入 `design/G_ACCEPTANCE_MATRIX.md`。
+- 三流程启动、恢复、停止、资格与反馈的主调用链已静态追踪；不执行真实 Simulation、Alpha 提交或平台写操作。
+- G 包的完整 Python AST/import graph（含延迟导入）、循环依赖检测、全仓重复代码/死代码检测、六原则逐模块扫描尚未执行；相关验收不能标记通过。
+- G-V01 至 G-V12 的 Node、Python HTTP、Workflow recovery、Vue build、Browser E2E、固定 SHA 跨平台验证全部 PENDING。用户要求源码整改收口前不进入集中验证，因此本轮不运行测试、build 或浏览器实测。
