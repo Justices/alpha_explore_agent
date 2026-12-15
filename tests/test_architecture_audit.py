@@ -79,6 +79,20 @@ class ArchitectureAuditTests(unittest.TestCase):
             report = AUDIT.scan()
         self.assertTrue(report["diagnostics"]["duplicate_module_constants"])
 
+    def test_imported_public_symbols_are_not_misreported_as_dead_code(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "def exported(): return 1\\n", encoding="utf-8"
+        )
+        (self.root / "alpha_research/b.py").write_text(
+            "from alpha_research.a import exported\\n", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertFalse(any(
+            row["module"] == "alpha_research.a" and row["name"] == "exported"
+            for row in report["diagnostics"]["unreferenced_top_level_definitions"]
+        ))
+
     def test_scan_rejects_workflow_dependency_on_workbench_adapters(self):
         (self.root / "alpha_research/workflows").mkdir()
         (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")
