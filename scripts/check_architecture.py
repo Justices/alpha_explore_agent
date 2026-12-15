@@ -140,16 +140,48 @@ def scan():
     private_attribute_chains = []
     dynamic_imports = []
 
+    def property_accessor_role(node):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return None
+        for decorator in node.decorator_list:
+            if isinstance(decorator, ast.Name) and decorator.id == "property":
+                return "getter"
+            if (isinstance(decorator, ast.Attribute)
+                    and decorator.attr in {"setter", "deleter"}
+                    and isinstance(decorator.value, ast.Name)
+                    and decorator.value.id == node.name):
+                return decorator.attr
+        return None
+
+    def is_trivial_stub(node):
+        body = list(node.body)
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            if isinstance(body[0].value.value, str):
+                body = body[1:]
+        return len(body) == 1 and (
+            isinstance(body[0], ast.Pass)
+            or (isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and body[0].value.value is Ellipsis)
+        )
+
     def scope_definitions(body, scope):
         seen = {}
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if node.name in seen:
+                previous = seen.setdefault(node.name, [])
+                current_role = property_accessor_role(node)
+                previous_roles = [property_accessor_role(item) for item in previous]
+                is_property_pair = (
+                    current_role is not None and previous_roles
+                    and all(role is not None and role != current_role for role in previous_roles)
+                )
+                if previous and not is_property_pair:
                     duplicate_definitions.append({
                         "module": scope, "name": node.name,
-                        "lines": [seen[node.name], node.lineno],
+                        "lines": [previous[-1].lineno, node.lineno],
                     })
-                seen[node.name] = node.lineno
+                previous.append(node)
                 if isinstance(node, ast.ClassDef):
                     scope_definitions(node.body, scope + "." + node.name)
 
@@ -192,10 +224,11 @@ def scan():
                         "module": name, "function": node.name,
                         "line": node.lineno, "lines": lines,
                     })
-                normalized = ast.dump(ast.Module(body=node.body, type_ignores=[]), annotate_fields=True, include_attributes=False)
-                duplicate_bodies.setdefault(normalized, []).append({
-                    "module": name, "function": node.name, "line": node.lineno,
-                })
+                if not is_trivial_stub(node):
+                    normalized = ast.dump(ast.Module(body=node.body, type_ignores=[]), annotate_fields=True, include_attributes=False)
+                    duplicate_bodies.setdefault(normalized, []).append({
+                        "module": name, "function": node.name, "line": node.lineno,
+                    })
             elif isinstance(node, ast.Call):
                 func = node.func
                 if ((isinstance(func, ast.Name) and func.id == "__import__")
