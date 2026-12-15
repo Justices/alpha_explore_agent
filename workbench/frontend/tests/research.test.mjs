@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergePlatformDatasetCatalogs } from '../src/shared/api/research.js'
+import { mergePlatformDatasetCatalogs, readSummary } from '../src/shared/api/research.js'
 
 test('Regular dataset catalogs merge every allowed Universe without losing native membership',()=>{
   const merged=mergePlatformDatasetCatalogs([
@@ -29,4 +29,34 @@ test('an incomplete Universe keeps the aggregate catalog incomplete and reports 
   ])
   assert.equal(merged.complete,false)
   assert.deepEqual(merged.missing_universes,['TOP5000','TOP3000'])
+})
+
+test('research summary reads bounded attempt pages and validates the response contract',async()=>{
+  const original=globalThis.fetch
+  let requested=''
+  const body={research_attempts:[{attempt:5},{attempt:4}],
+    research_attempts_page:{page:1,page_size:2,total:5,total_pages:3}}
+  globalThis.fetch=async url=>{
+    requested=String(url)
+    return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body}
+  }
+  try{
+    const result=await readSummary('campaign-1','task-1',{page:1,pageSize:2})
+    const query=new URLSearchParams(requested.split('?')[1])
+    assert.equal(query.get('id'),'campaign-1')
+    assert.equal(query.get('task_id'),'task-1')
+    assert.equal(query.get('page'),'1')
+    assert.equal(query.get('page_size'),'2')
+    assert.equal(result.research_attempts.length,2)
+  }finally{globalThis.fetch=original}
+})
+
+test('research summary rejects a mismatched server page size',async()=>{
+  const original=globalThis.fetch
+  globalThis.fetch=async()=>({
+    ok:true,status:200,headers:{get:()=> 'application/json'},
+    json:async()=>({research_attempts:[],research_attempts_page:{page:1,page_size:99,total:0,total_pages:1}})
+  })
+  try{await assert.rejects(()=>readSummary('campaign-1','task-1',{page:1,pageSize:20}),/分页契约/)}
+  finally{globalThis.fetch=original}
 })
