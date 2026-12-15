@@ -2021,3 +2021,12 @@ main 独有提交：
 - 既有 Workflow #1945（SHA `e4c7a006`）的全绿结果只证明该历史 SHA；不能覆盖本节之后的源码修改。
 - 为遵守“全部源码整改完成后再集中测试”，当前开发分支暂时移除两个验证 Workflow 的 push 自动触发，保留 `workflow_dispatch`。源码整改结束后恢复自动触发，再统一执行固定 SHA 的 G-V01 至 G-V12。
 - 本节之后的源码变更没有执行 Python 测试、Node tests、npm build、Playwright、静态架构扫描或真实平台操作。旧 SHA 上已排队/已启动的自动 CI 记录不作为本轮最终验收证据。
+
+
+### 14.23.1 · 只读证据读取边界补强
+
+- QueryService 的 Regular field plan、batch context、execution failure、simulation intent、Super/Optimization native intent 与 Campaign summary 均改用 state 层 trusted JSON reader；symlink / broken symlink 或不可信父路径不会被当作有效状态读取。
+- CampaignRepository 的 Campaign checkpoint load/save 读取也改用 trusted evidence reader；缺失或损坏的读取仍按原有“不存在/无效 Campaign”路径处理。
+- Workbench progress JSONL 投影通过 `open_trusted_evidence` 打开文件描述符，再从尾部读取固定 64 KiB / 最近 60 行；父目录 symlink 不再绕过最终文件 symlink 检查。
+- Campaign summary HTTP 路由将 trusted evidence 的 RuntimeError 映射为既有 404 只读错误响应。
+- `tests/test_local_query_pagination.py` 增补可信读取失败时 Regular / native telemetry fail-closed 用例；Workbench read-view fixtures 更新为新 Task/Binding 查询签名。以上测试仍未执行。
