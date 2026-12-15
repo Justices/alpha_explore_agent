@@ -754,7 +754,7 @@ def handler_for(
                 try:
                     with workspace.read_queries() as queries:
                         report = queries.campaign_summary(target, task_id, **params)
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, RuntimeError) as exc:
                     logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                     self.respond_json(404, {"error": "没有可读取的研究复盘"})
                 else:
