@@ -8,9 +8,9 @@ from alpha_research.orchestration.evidence.manifest import inspect_generated_man
 from alpha_research.orchestration.execution.runtime import inspect_runtime_attempt
 
 
-_VERSION = 1
+PREPARATION_SCHEMA_VERSION = 1
 _ROOT_FOLDER = "research_preparation"
-_TERMINAL = "RESEARCH_PREPARED_OFFLINE"
+PREPARATION_COMPLETED = "RESEARCH_PREPARED_OFFLINE"
 _ALLOWED = {"super", "optimization"}
 _JOURNAL_FIELDS = frozenset(
     {
@@ -76,7 +76,7 @@ class PreparationEvidence:
             or set(report) != _JOURNAL_FIELDS
             or not is_sealed_state(report)
             or type(report["schema_version"]) is not int
-            or report["schema_version"] != _VERSION
+            or report["schema_version"] != PREPARATION_SCHEMA_VERSION
             or report["task_id"] != task_id
             or report["mode"] != "offline_domain_mock"
             or report["workflow"] not in _ALLOWED
@@ -86,7 +86,7 @@ class PreparationEvidence:
             not in {
                 "PREPARING",
                 "BLOCKED_MANUAL_REVIEW",
-                _TERMINAL,
+                PREPARATION_COMPLETED,
             }
             or not isinstance(report["catalog_reads"], list)
             or any(not isinstance(v, str) for v in report["catalog_reads"])
@@ -98,7 +98,7 @@ class PreparationEvidence:
             raise ResearchControlError(
                 "research preparation journal identity/integrity drift; manual review required"
             )
-        if report["status"] == _TERMINAL:
+        if report["status"] == PREPARATION_COMPLETED:
             if (
                 not isinstance(report["manifest_sha256"], str)
                 or len(report["manifest_sha256"]) != 64
@@ -128,7 +128,7 @@ class PreparationEvidence:
         self.assert_safe(path)
         if not path.exists():
             return {
-                "schema_version": _VERSION,
+                "schema_version": PREPARATION_SCHEMA_VERSION,
                 "task_id": task_id,
                 "status": "AWAITING_RESEARCH_PREPARATION",
                 "mode": "offline_domain_mock",
@@ -149,7 +149,7 @@ class PreparationEvidence:
             raise ResearchControlError(
                 "research preparation task identity drift; manual review required"
             )
-        if report["status"] == _TERMINAL:
+        if report["status"] == PREPARATION_COMPLETED:
             snapshot = inspect_generated_manifest(orchestrator, task_id)
             if "model_response_sha256" in report:
                 attempt = inspect_runtime_attempt(orchestrator, task_id)

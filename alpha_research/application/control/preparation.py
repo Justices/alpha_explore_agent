@@ -26,13 +26,14 @@ from alpha_research.orchestration.evidence.manifest import read_generated_manife
 from alpha_research.state.mock_workspace import is_mock_workspace
 from alpha_research.orchestration.contracts.task import is_fresh_research_task
 from alpha_research.orchestration.execution.runtime import OfflineResearchRuntimeAdapter
-from alpha_research.orchestration.evidence.preparation import PreparationEvidence
+from alpha_research.orchestration.evidence.preparation import (
+    PREPARATION_SCHEMA_VERSION,
+    PREPARATION_COMPLETED,
+    PreparationEvidence,
+)
 from alpha_research.application.model_setup import OFFLINE_PREPARATION_POLICY
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 
-
-_VERSION = 1
-_TERMINAL = "RESEARCH_PREPARED_OFFLINE"
 
 
 def _assert_mock_root(orchestrator):
@@ -90,7 +91,7 @@ class OfflineResearchPreparation:
                 self.evidence.assert_safe(path)
                 if path.exists():
                     existing = self.evidence.read(task_id)
-                    if existing["status"] != _TERMINAL:
+                    if existing["status"] != PREPARATION_COMPLETED:
                         raise ResearchControlError(
                             "research preparation was interrupted/blocked; no automatic retry"
                         )
@@ -100,7 +101,7 @@ class OfflineResearchPreparation:
                         "Agent Manifest already exists without preparation journal"
                     )
                 journal = {
-                    "schema_version": _VERSION,
+                    "schema_version": PREPARATION_SCHEMA_VERSION,
                     "task_id": task_id,
                     "workflow": task["workflow"],
                     "request_sha256": task["request_sha256"],
@@ -174,7 +175,7 @@ class OfflineResearchPreparation:
                     finished = orchestrator.load(task_id)
                     _assert_fresh(finished)
                     journal.update(
-                        status=_TERMINAL,
+                        status=PREPARATION_COMPLETED,
                         manifest_sha256=snapshot["manifest_sha256"],
                         model_response_sha256=runtime_report["response_sha256"],
                         catalog_reads=runtime_report["catalog_reads"],

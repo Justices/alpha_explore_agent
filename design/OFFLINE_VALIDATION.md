@@ -1206,3 +1206,8 @@ Frontend run 49546365779：Ubuntu 152548609169、Windows 152548609697 各 66 Nod
 ### G-V10 人工复核进展与剩余限制
 
 AST 789 files / 556 modules / 2229 edges，errors=[]、dependency_cycles=[]、duplicate_definitions_in_scope=[]。诊断：25 identical function groups、4 constant groups、41 unreferenced definitions、62 unused imports、46 functions >150 lines、2 deep chains、0 dynamic imports、0 modules >1000 lines。已核查候选中四个 authority SQLite _connect：同一连接参数但分别由 Grant/Spend/Canary/Recovery ledger 持有，不能据此引入通用 manager；两个 _finite/_numeric 属于浏览过滤和结构度量，均为简单数值谓词；两个深层属性链为 pathlib nvm 目录定位而非跨业务对象私有访问。Preparation 的 _VERSION/_TERMINAL 两模块候选涉及同一证据契约，尚需核对是否应统一 owner；其余候选尚未逐项完成，不宣称六原则全通过。未执行新的 CI、源码修改或生产操作。现有 CI 与日志链接按上述 run/job ID 可查；不再启动全量验证。
+
+
+### G-V10 定向修复：Preparation 持久化契约单一归属
+
+确认 application/control/preparation 与 orchestration/evidence/preparation 的版本和完成状态属于同一 journal 写入/读取契约。由既有 PreparationEvidence 模块公开持有 PREPARATION_SCHEMA_VERSION、PREPARATION_COMPLETED；协调层直接导入，不新增通用模块、不改变持久化值、状态机、授权或执行语义。原离线 preparation/recovery 测试仍适用；本次源码变更尚未执行回归，原 9554e19 证据仅覆盖其固定源码。其他诊断仍待逐项确认，暂不关闭 G/M6，不启动全量 CI。
