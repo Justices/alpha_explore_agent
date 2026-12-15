@@ -97,7 +97,7 @@ def scan():
                     errors.append(f"{module}: simulation contract depends on workflow / adapter {target}")
                 if in_package(module, "alpha_research.knowledge") and in_any_package(target, "alpha_research.workflows", "alpha_research.cli_commands", "workbench"):
                     errors.append(f"{module}: knowledge domain depends on workflow / adapter {target}")
-                if in_package(module, "alpha_research.knowledge") and target.startswith("alpha_research.integrations"):
+                if in_package(module, "alpha_research.knowledge") and in_package(target, "alpha_research.integrations"):
                     errors.append(f"{module}: knowledge domain depends on a concrete integration adapter {target}")
                 if in_package(module, "alpha_research.domain") and in_any_package(target, "alpha_research.application", "alpha_research.integrations", "alpha_research.orchestration", "alpha_research.workflows", "alpha_research.cli_commands", "workbench"):
                     errors.append(f"{module}: domain model depends on an outer layer {target}")
