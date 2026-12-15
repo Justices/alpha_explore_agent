@@ -47,7 +47,13 @@ class DataProfilesQueryTests(unittest.TestCase):
                 query = DataProfiles(runtime)
             self.assertEqual(query.profile_root, knowledge)
             self.assertEqual(query.query(kind="scopes")["total"], 1)
+            dataset_page = query.query(kind="datasets", region="USA", delay=1,
+                                        universe="TOP3000", page=1, page_size=1)
+            self.assertEqual(dataset_page["total"], 1)
+            self.assertEqual([row["id"] for row in dataset_page["items"]], ["analyst10"])
+            self.assertNotIn("datasets", dataset_page)
             field_rows = query.query(kind="fields")
+            self.assertNotIn("datasets", field_rows)
             row = next(item for item in field_rows["items"] if item["id"] == "x")
             group_row = next(item for item in field_rows["items"] if item["id"] == "group")
             self.assertEqual(field_rows["prestudy_field_count"], 1)
