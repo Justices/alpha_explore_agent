@@ -24,7 +24,6 @@ from alpha_research.state.store import StopSignals
 from alpha_research.state.task_workspace import task_identity, task_stop_flag
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
-from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.simulation.intent import SimulationIntent
 
@@ -79,9 +78,9 @@ class QueryService:
             campaign_can_resume_fn=campaign_can_resume,
         )
 
-    def task(self, task_id):
-        task_record = self.tasks.load(task_id)
-        binding = self.tasks.binding(task_id)
+    def task(self, task_id, *, task_record=None, binding=None):
+        task_record = self.tasks.load(task_id) if task_record is None else task_record
+        binding = self.tasks.binding(task_id) if binding is None else binding
         from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
         if task_record.get("workflow") in COGNITION_WORKFLOWS:
             from alpha_research.application.queries.cognition import cognition_status
@@ -360,45 +359,29 @@ class QueryService:
         report = self.research(config=config)
         if self.tasks is None:
             return report
-        shared = [
-            binding
-            for binding in WorkspaceRegistry(self.root).list()
-            if binding.layout == "shared"
-        ]
-        shared = [
-            binding for binding in shared if (binding.directory / "task.json").is_file()
-        ]
-        shared_tasks = {}
-
-        def shared_task(task_id):
-            if task_id not in shared_tasks:
-                shared_tasks[task_id] = self.tasks.load(task_id)
-            return shared_tasks[task_id]
-
+        bindings = workspace_bindings(self.tasks)
+        shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
         for key, values in report.items():
             if isinstance(values, list):
                 for row in values:
-                    if isinstance(row, dict):
-                        owners = [
-                            binding.task_id
-                            for binding in shared
-                            if binding.includes_record(row)
-                        ]
-                        if len(owners) == 1:
-                            owner_id = owners[0]
-                            if key == "campaigns":
-                                row.update(_attach_campaign_owner(row, shared_task(owner_id)))
-                            else:
-                                row["task_id"] = owner_id
-                                if key in {"super_runs", "candidate_branches", "optimization_sources"}:
-                                    compatible = current_research_contract(shared_task(owner_id))
-                                    row["contract_compatible"] = compatible and row.get("contract_compatible", True)
-                        elif owners and key == "campaigns":
-                            row.update(_ambiguous_campaign_owner(row))
-        for task in self.tasks.list():
-            if self.tasks.binding(task["task_id"]).layout == "shared":
+                    if not isinstance(row, dict):
+                        continue
+                    owners = [task for task, binding in shared if binding.includes_record(row)]
+                    if len(owners) == 1:
+                        owner = owners[0]
+                        if key == "campaigns":
+                            row.update(_attach_campaign_owner(row, owner))
+                        else:
+                            row["task_id"] = owner["task_id"]
+                            if key in {"super_runs", "candidate_branches", "optimization_sources"}:
+                                compatible = current_research_contract(owner)
+                                row["contract_compatible"] = compatible and row.get("contract_compatible", True)
+                    elif owners and key == "campaigns":
+                        row.update(_ambiguous_campaign_owner(row))
+        for task, binding in bindings:
+            if binding.layout == "shared":
                 continue
-            snapshot = self.task(task["task_id"])
+            snapshot = self.task(task["task_id"], task_record=task, binding=binding)
             for key, values in snapshot.items():
                 if isinstance(values, list):
                     report[key].extend(
