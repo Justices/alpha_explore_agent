@@ -2,14 +2,33 @@
 
 import json
 from pathlib import Path
-from alpha_research.integrations.model.errors import ModelError
-from alpha_research.integrations.model.evidence import (
-    read_trusted_json,
-    check_trusted_path,
-)
+
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.trusted_evidence import (
+    TrustedEvidenceError,
+    check_trusted_path,
+    read_trusted_json,
+)
 from alpha_research.state.writer_lock import SingleWriterLock
+
+
+class KnowledgePackError(RuntimeError):
+    """A retained knowledge pack failed its identity or evidence contract."""
+
+
+def _trusted_path(path, *, label):
+    try:
+        return check_trusted_path(path, label=label)
+    except TrustedEvidenceError as exc:
+        raise KnowledgePackError(str(exc)) from exc
+
+
+def _read_pack(path, *, label):
+    try:
+        return read_trusted_json(path, label=label)
+    except (OSError, ValueError, TrustedEvidenceError) as exc:
+        raise KnowledgePackError(f"{label} is unreadable") from exc
 
 
 class KnowledgePackRepository:
@@ -18,16 +37,17 @@ class KnowledgePackRepository:
 
     def retain(self, pack, *, identity):
         digest = fingerprint_json(pack)
-        path = check_trusted_path(
+        path = _trusted_path(
             self.root / f"{digest[:20]}.json", label="knowledge pack"
         )
         with SingleWriterLock(path.with_suffix(".lock")):
             if path.exists():
-                if (
-                    fingerprint_json(read_trusted_json(path, label="knowledge pack"))
-                    != digest
-                ):
-                    raise ModelError("retained knowledge pack content changed")
+                if fingerprint_json(
+                    _read_pack(path, label="retained knowledge pack")
+                ) != digest:
+                    raise KnowledgePackError(
+                        "retained knowledge pack content changed"
+                    )
             else:
                 atomic_write_json(path, pack)
         return {
@@ -40,27 +60,31 @@ class KnowledgePackRepository:
     def attach_batch(self, identity, calls):
         if identity.batch_dir is None:
             return
-        batch_dir = identity.batch_dir
-        path = batch_dir / "knowledge_pack.json"
-        existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        batch_dir = _trusted_path(
+            identity.batch_dir, label="knowledge pack batch directory"
+        )
+        path = _trusted_path(
+            batch_dir / "knowledge_pack.json", label="batch knowledge pack"
+        )
+        existing = _read_pack(path, label="batch knowledge pack") if path.exists() else {}
         packs = {row["pack_id"]: row for row in existing.get("packs", [])}
         for record, *_ in calls:
             source = record.get("knowledge_pack_ref")
             if source is None:
                 continue
-            try:
-                source_path = check_trusted_path(source, label="knowledge pack")
-                if not source_path.resolve().is_relative_to(self.root):
-                    raise ModelError(
-                        "knowledge pack is outside its evidence repository"
-                    )
-                pack = read_trusted_json(source_path, label="knowledge pack")
-            except (OSError, ValueError) as exc:
-                raise ModelError("knowledge pack reference is unreadable") from exc
+            source_path = _trusted_path(source, label="knowledge pack")
+            if not source_path.resolve().is_relative_to(self.root):
+                raise KnowledgePackError(
+                    "knowledge pack is outside its evidence repository"
+                )
+            pack = _read_pack(source_path, label="knowledge pack")
             ref = self.retain(pack, identity=identity)
             if str(Path(source).resolve()) != str(Path(ref["source_ref"]).resolve()):
-                raise ModelError("knowledge pack content differs from its reference")
+                raise KnowledgePackError(
+                    "knowledge pack content differs from its reference"
+                )
             packs[ref["pack_id"]] = {**ref, "pack": pack}
+        _trusted_path(path, label="batch knowledge pack")
         atomic_write_json(
             path,
             {
