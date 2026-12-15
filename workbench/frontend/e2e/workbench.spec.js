@@ -243,7 +243,10 @@ test('global refresh reloads both audit histories without requesting the legacy 
   const writes=await mockWorkbenchApi(page)
   await page.goto('/#/audit')
   const candidate=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
+  const preferred=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Preferred 复核历史 · 只读'})})
   await expect(candidate.getByText('共 45 条')).toBeVisible()
+  await expect(preferred.getByText('共 45 条')).toBeVisible()
+  await expect(page.getByRole('button',{name:'刷新状态'})).toBeEnabled()
   const beforeCandidate=writes.reads.filter(row=>row.kind==='candidate').length
   const beforePreferred=writes.reads.filter(row=>row.kind==='preferred').length
   await page.getByRole('button',{name:'刷新状态'}).click()
