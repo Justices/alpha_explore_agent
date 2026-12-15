@@ -1037,3 +1037,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - G-1 最后一轮页面清单核对：Overview 的 Agent 状态数组由后端 overview 投影按各来源最多 20 条；手工记录首页最多 20 条；Task / Campaign / Launch / Runtime / Alpha / Evaluation / Record 均为服务端分页；Feedback Inbox 的后端扫描限制为单页最多 20 个 Task、30 个来源、每来源最多 10 个提议；研究知识方向/资产 cursor 每页 25 条、历史 offset 每页 25 条；Graph 关系读取每页 limit=12；TaskTelemetry 目录行数为固定端点枚举；系统模型注册表是配置项集合，不是历史数据列表。
 - RecordCaseEditor 的单条 Case 阶段历史允许随用户阶段切换累积，原 UI 曾无界渲染；现改为只预览最近 20 条并显示总数。完整 records 快照仍为 ETag/CAS 编辑事务输入，不将它误判为列表查询 API。其余固定选项循环（Workflow、状态、字段类型、模型注册项）不是业务历史集合。
 - 本轮 Vue 页面清单已覆盖 overview、research、catalog、prestudy、intelligence、cognition、feedback、candidates、audit、compare、records、system，以及其列表/详情子组件。静态检查没有发现仍把 Task / Campaign / Alpha / Field / Knowledge / Feedback 等大型历史集合直接渲染为全量列表的入口；以上列出的事务快照、固定配置选项与有界状态预览均已单独分类。此结论仍需 G-V02 / G-V03 / G-V11 的集中验证，不提前标记验收通过。
+
+
+- G-2 已将本轮静态路由核对固化为 `workbench/frontend/tests/api-routes.test.mjs`：枚举共享 API 模块中的显式路径，并断言后端 handler 拥有相同路由字面量。测试已写入并纳入 G-V04，但按“源码整改收口后再集中验证”的要求尚未执行。
