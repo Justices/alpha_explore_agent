@@ -1992,3 +1992,32 @@ main 独有提交：
 - 在 `f596ca21e4269b8049c3e22d524946424ca85513` 上，修复 AST 扫描器后首次执行完整 import graph，发现三组真实循环：BatchEvidence / FieldPrestudy、MechanismMemory / StructureResearch、SemanticAnalysis / SemanticFieldPlan。
 - 在 `a41e487941c636848210ed71c96b8e4baa8db8a2` 上，将诊断探针证据校验抽到共享证据模块，将机制历史快照读取与历史准备分离，并将语义校验契约抽到独立模块；结构计划通过显式 history provider 获取历史快照，字段计划通过校验回调完成组合校验。
 - 固定 HEAD `961466f` 的 AST / import graph 复核结果：无依赖循环、无扫描错误、无同一作用域重复定义。重复函数体候选仍需逐组人工判断；不能据此宣称全仓无重复代码或六原则审查全部结束。
+
+
+## 14.23 · 源码整改续作（2026-12-15；集中测试尚未启动）
+
+本节记录 G 包收口过程中在源码复核中继续发现并修复的实现问题。该批修改以源码施工为目的；**本节所列新 HEAD 尚未执行测试、build、浏览器回归或静态架构扫描**。
+
+### Workbench 查询投影与读取成本
+
+- Campaign ownership projection 原先在全量 workspace report 与分页 campaign history 中存在不同处理：唯一 owner 会绑定模型/契约快照，但多 owner 的共享 Campaign 只有分页路径明确标记 `ownership_ambiguous` 并禁止接续。现抽出共同投影函数，两条读取路径对唯一 owner、契约兼容性、模型快照及歧义 owner 使用同一规则。
+- `workspace_report` 改为复用 `workspace_bindings` 的单次任务/绑定快照；共享 Task 记录、共享 WorkspaceBinding 与隔离任务详情不再按历史记录重复读取 Task Registry。
+- `QueryService.task` 支持接收预加载 Task/Binding，并校验二者 task_id 一致；`owner_for` 可将已验证的 WorkspaceBinding 返回给 Campaign summary/detail，避免 ownership 校验后再次读取 Registry。
+- Task 列表投影复用当前页 WorkspaceBinding；ProcessObserver、Regular execution telemetry、native intent telemetry 与 launch event 查询共享同一绑定/Task 行，减少同一 Task 在一次列表请求中的重复 Registry 读取。
+- `native_simulations` 与 `expression_queue` 的 Intent、plan、batch context、failure JSON 改用 state 层 `read_trusted_json`；执行遥测发现 batch/execution/child/failure/intent 任一相关路径为 symlink（含 broken symlink）时按 unreadable/unresolved 处理，不跟随外部路径。
+- `owner_for` 删除无意义的单元素 matches 循环，直接校验目标是否属于给定 Task 并返回 Task / Binding。
+
+### 架构扫描器与工作流源码清理
+
+- `scripts/check_architecture.py` 的动态导入候选识别补充直接导入及别名形式的 `importlib.import_module`、`builtins.__import__`；相应 fixture 已补充，未执行。
+- 架构层级匹配改为 package-aware 边界判断，避免 `alpha_research_external`、`alpha_research.workflows_extra` 等相似前缀被误判为内部包或违规依赖；相应 fixture 已补充，未执行。
+- `super_alpha/proposals.py` 删除重复 `hashlib` 与未使用 `atomic_write_json` 导入；`optimization/contracts.py` 删除未使用 `utc_now_iso` 别名。
+- `regular/field_pipeline/dispatcher.py` 将模块 docstring 移至首条语句之前，恢复 `__doc__` 与工具读取契约。
+- 对此前 Workflow import 行审查未覆盖的 20 个非初始化模块（Optimization、Super 及 Workflow 根级模块）完成定向 import 复核；未发现新的跨层反向依赖。该项是人工 import 审查，不替代最终完整 AST/import graph。
+
+### 测试顺序与 CI 控制
+
+- 新增独立索引 `design/G_ACCEPTANCE_MATRIX.md`，将 G-1 至 G-5 与 G-V01 至 G-V12 的范围、命令和通过条件集中登记；不新增阶段。
+- 既有 Workflow #1945（SHA `e4c7a006`）的全绿结果只证明该历史 SHA；不能覆盖本节之后的源码修改。
+- 为遵守“全部源码整改完成后再集中测试”，当前开发分支暂时移除两个验证 Workflow 的 push 自动触发，保留 `workflow_dispatch`。源码整改结束后恢复自动触发，再统一执行固定 SHA 的 G-V01 至 G-V12。
+- 本节之后的源码变更没有执行 Python 测试、Node tests、npm build、Playwright、静态架构扫描或真实平台操作。旧 SHA 上已排队/已启动的自动 CI 记录不作为本轮最终验收证据。
