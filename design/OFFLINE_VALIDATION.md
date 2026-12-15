@@ -1120,3 +1120,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - 源码整改期间，开发分支 `refactor/configurable-codex-agy-runtime` 暂停 runtime、authority、frontend 和 frontend lock 的 push 自动触发；保留手动入口、其他分支原触发及既有 concurrency。历史 offline-tests 分支规则不变。前端 PR 验证规则不变。
 - 不在每次整改提交后启动全量 CI；源码冻结后统一手动验证固定 SHA，再按实际结果关闭 G 包。此前 `feb7dfd` 的自动 CI 不代表最终验收；本次仅调整触发配置，不修改测试覆盖或业务授权。
+
+
+### G 增量：可信读取与 native 归属边界
+
+- POSIX 可信文件打开增加 O_NONBLOCK，避免 FIFO 在 fstat 常规文件验证之前阻塞读取线程；保留原 O_NOFOLLOW、目录描述符及错误契约。Windows 实现不变。
+- native history 和 workspace report 多归属记录移除旧 task_id 并明确 contract_compatible=false、ownership_ambiguous=true，禁止误认唯一归属。补充对应回归素材及有超时保护的 FIFO 测试，未执行。
+- 未触发集中 CI；不改变真实执行、预算、资格或恢复规则。六原则复核：文件安全仍由 state 单一 owner 持有，查询投影仍只读；未增加新接口或依赖。实际替换行为与跨平台回归待最终验收。

@@ -142,6 +142,24 @@ class EvidenceSwapTests(unittest.TestCase):
             read_trusted_json(evidence, label="fixture"), {"source": "forged"}
         )
 
+    @unittest.skipUnless(os.name == "posix", "POSIX nonblocking descriptor open")
+    def test_fifo_is_rejected_without_waiting_for_writer(self):
+        import subprocess
+        import sys
+        fifo = self.root.resolve() / "fifo.json"
+        os.mkfifo(fifo)
+        # A subprocess timeout bounds the failure even on an implementation
+        # that accidentally opens the FIFO in blocking mode.
+        script = ("import sys\n"
+                  "from alpha_research.state.trusted_evidence import open_trusted_evidence, TrustedEvidenceError\n"
+                  "try:\n"
+                  "    with open_trusted_evidence(sys.argv[1]): pass\n"
+                  "except TrustedEvidenceError: sys.exit(0)\n"
+                  "sys.exit(1)\n")
+        result = subprocess.run([sys.executable, "-c", script, str(fifo)],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_batch_copy_refuses_global_source_swapped_after_validation(self):
         original = model_journal.open_trusted_evidence
         changed = []

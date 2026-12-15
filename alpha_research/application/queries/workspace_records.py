@@ -32,7 +32,9 @@ def workspace_records_many(root, tasks, current_policy, kinds, *, bind_contract=
             if len(owners) == 1:
                 output.append(attach(row, owners[0]))
             elif owners and bind_contract:
-                output.append({**row, "contract_compatible": False, "ownership_ambiguous": True})
+                ambiguous = {**row, "contract_compatible": False, "ownership_ambiguous": True}
+                ambiguous.pop("task_id", None)
+                output.append(ambiguous)
             else:
                 output.append(row)
         for task, binding in bindings:

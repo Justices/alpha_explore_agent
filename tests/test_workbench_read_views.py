@@ -76,7 +76,7 @@ class WorkbenchReadViewsTests(unittest.TestCase):
             "campaigns": [{"campaign_id": "C", "task_id": "stale", "status": "running",
                            "resumable": True, "can_enable_continuation": True}],
             "global_alpha_pool": {"status": "available", "entries": []},
-            "candidates": [], "preferred": [], "super_runs": [],
+            "candidates": [], "preferred": [], "super_runs": [{"id": "native", "task_id": "stale"}],
             "candidate_branches": [], "optimization_sources": [],
         })
         with patch("alpha_research.application.queries.service.workspace_bindings",
@@ -91,6 +91,26 @@ class WorkbenchReadViewsTests(unittest.TestCase):
         self.assertNotIn("task_id", campaign)
         self.assertFalse(campaign["resumable"])
         self.assertFalse(campaign["can_enable_continuation"])
+        native = report["super_runs"][0]
+        self.assertTrue(native["ownership_ambiguous"])
+        self.assertFalse(native["contract_compatible"])
+        self.assertNotIn("task_id", native)
+
+    def test_native_history_ambiguous_owner_discards_stale_identity(self):
+        from alpha_research.application.queries.workspace_records import workspace_records_many
+        binding_a = Mock(layout="shared")
+        binding_b = Mock(layout="shared")
+        binding_a.includes_record.return_value = True
+        binding_b.includes_record.return_value = True
+        bindings = [({"task_id": "a"}, binding_a), ({"task_id": "b"}, binding_b)]
+        row = {"id": "native", "task_id": "stale", "contract_compatible": True}
+        with patch("alpha_research.application.queries.workspace_records.record_summaries", return_value=[row]):
+            result = workspace_records_many(".", None, "policy", ("super_run",),
+                                            bind_contract=True, bindings=bindings)["super_run"][0]
+        self.assertTrue(result["ownership_ambiguous"])
+        self.assertFalse(result["contract_compatible"])
+        self.assertNotIn("task_id", result)
+        self.assertEqual(row["task_id"], "stale")
 
     def test_runtime_history_reads_beyond_old_per_root_window(self):
         service = QueryService(root=".")

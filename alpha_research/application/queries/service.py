@@ -380,6 +380,9 @@ class QueryService:
                                 row["contract_compatible"] = compatible and row.get("contract_compatible", True)
                     elif owners and key == "campaigns":
                         values[index] = _ambiguous_campaign_owner(row)
+                    elif owners and key in {"super_runs", "candidate_branches", "optimization_sources", "optimization_runs"}:
+                        row.pop("task_id", None)
+                        row.update(contract_compatible=False, ownership_ambiguous=True)
         for task, binding in bindings:
             if binding.layout == "shared":
                 continue

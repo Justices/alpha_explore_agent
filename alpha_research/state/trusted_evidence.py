@@ -78,7 +78,8 @@ def open_trusted_evidence(path, *, label="evidence"):
     if os.name == "posix":
         with open_trusted_directory(path.parent, label=label) as directory_fd:
             try:
-                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW,
+                # A FIFO must not block before the regular-file fstat check.
+                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                              dir_fd=directory_fd)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
