@@ -165,7 +165,6 @@ def scan():
         return depth, private
 
     for name, (path, tree) in modules.items():
-        relative = path.relative_to(ROOT).as_posix()
         source_lines = len(path.read_text(encoding="utf-8-sig").splitlines())
         if source_lines > 1000:
             long_modules.append({"module": name, "lines": source_lines})
@@ -252,15 +251,9 @@ def scan():
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
                 and not node.name.startswith("__") and node.name != "main"
             ]
+            referenced_names = set().union(*loaded_names.values()) if loaded_names else set()
             for node in top_level:
-                references = 0
-                for other_name, (_, other_tree) in modules.items():
-                    references += sum(
-                        1 for ref in ast.walk(other_tree)
-                        if isinstance(ref, ast.Name) and isinstance(ref.ctx, ast.Load)
-                        and ref.id == node.name
-                    )
-                if references == 0:
+                if node.name not in referenced_names:
                     unreferenced_definitions.append({
                         "module": name, "name": node.name, "line": node.lineno,
                     })
