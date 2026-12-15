@@ -2064,3 +2064,14 @@ main 独有提交：
 ### 14.23.6 · G-V10 长函数源码处置收口
 
 原始 46 项长函数已分类记录；仅 Workbench GET 路由分派进行定向职责拆分，六个 endpoint 处理方法仍使用同一 Handler 实例、workspace 与 session 闭包，原状态码/参数/访问控制顺序不变。其他编排、事务、恢复及验证函数不机械拆分。G-V10 SOURCE_COMPLETE / VERIFICATION_PENDING，详见 OFFLINE_VALIDATION.md；源码处置完成不等于全量测试通过，G/M6 尚未关闭。保留冻结候选，等待用户明确授权集中验收，不运行 CI、不改 main。
+
+
+#### 14.23.7 · 最终固定版本验收收口（2026-12-15）
+
+- 验收源码 SHA `4d5f4441b4fd587d9704dad590bdccad1d041dde`，tree `abf7fee4c05700393676a90a25a03b2840c0688e`。本记录仅文档更新，不改变已测源码。
+- Runtime run 49570382433：Ubuntu job 152634004945、Windows 152634005161、macOS 3.13 152634005163、macOS 3.11 补验 152652491484 均成功，每环境 1941 tests，skip 分别 1/5/1/1，0 failures/errors；合计 7764 tests、8 skips。AGY SDK job 152634004341 成功。macOS 3.11 另有 23/4/4/3 mock CLI tests 通过。跳过为 Windows extended path 与 POSIX owner-mode、descriptor/FIFO、nvm fixture 的平台差异，互补环境通过。
+- Authority run 49570446026：Ubuntu 152634229882、Windows 152634230469 成功，各 5 deployment（Windows skip 1）、49 final release、9 release gate tests；Linux Docker mTLS/Stop rehearsal 成功。full_regression=false，避免重复 Runtime。macOS 补验最后观察 job 152656128567 仍 queued，用户明确要求跳过，不计 PASS、不再重跑、不阻塞后续。历史 9554e19 macOS Authority 成功仅作补充，非本 SHA 证据。当前连接器无取消 job 能力，不宣称已取消。
+- Frontend run 49570513003：Ubuntu 152634470930、macOS 152634471444、Windows 152634471475 全部成功，各 66 Node contracts、23 browser tests；Ubuntu HTTP backend E2E 1 pass；Vue build/packaging 成功。
+- 固定 SHA AST（152634004945）：789 parsed files、556 modules、2226 edges；errors/cycles/duplicate definitions 均为空；25 identical bodies、3 constants、16 unreferenced definitions、25 support-only、29 unused imports、46 long functions、2 deep chains、0 dynamic imports、0 >1000-line modules。原始候选已按本轮台账处置；新版数量不等于新增缺陷，未宣称形式化六原则证明。
+- 六次提交 diff 新增行人工/程序文本检查未见尾随空白、Tab 缩进或冲突标记；HTTP 六分支逆向重组与原版逐行相同。但未直接执行 git diff --check，仍记 UNEXECUTED，不把替代文本检查标为命令 PASS。
+- G-V01–G-V11：对应固定版本 CI/静态及已记录候选处置证据通过。G-V12：PARTIAL / USER_WAIVED_MACOS_AUTHORITY；Git 命令证据仍未执行。用户仅明确豁免等待中的 macOS Authority Job，并未明确豁免 git diff --check，故严格 G/M6 仍有一个命令证据待补；不再因 macOS 排队阻塞后续本地运行准备。未授权真实模型、BRAIN Simulation、Alpha 提交或平台写操作；不合并 main、不新增阶段、不恢复自动 CI 触发，避免无谓重跑。
