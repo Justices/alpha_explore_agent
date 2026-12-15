@@ -184,12 +184,12 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "workbench/application").mkdir()
         (self.root / "workbench/application/__init__.py").write_text("", encoding="utf-8")
         (self.root / "workbench/application/commands.py").write_text(
-            "from alpha_research.workflows_extra import handler\\n",
+            "from alpha_research.workflows_extra import handler\n",
             encoding="utf-8",
         )
         (self.root / "alpha_research/workflows_extra").mkdir()
         (self.root / "alpha_research/workflows_extra/__init__.py").write_text(
-            "handler = object()\\n", encoding="utf-8"
+            "handler = object()\n", encoding="utf-8"
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
