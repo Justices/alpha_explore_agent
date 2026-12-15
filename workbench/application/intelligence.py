@@ -12,6 +12,7 @@ from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, C
 from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
 from alpha_research.research_intelligence import ResearchIntelligence
 from alpha_research.state.project_layout import ProjectLayout
+from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
 
 
 class WorkbenchIntelligence:
@@ -39,6 +40,42 @@ class WorkbenchIntelligence:
             items = [{**row, "semantic_status": "UNAVAILABLE", "semantic_sha256": None,
                       "semantic_claims": [], "semantic_observations_status": "UNKNOWN"} for row in result["items"]]
         return {**result, "items": items}
+
+    def category_structure(self, *, region, delay, universe, category=None, refresh=False,
+                           page=1, page_size=20, q="", direction="asc"):
+        """Return bounded Category summaries or one Category's Dataset members."""
+        validate_page(page, page_size)
+        needle = validate_search(q, direction)
+        result = self.data.categories(
+            region=region, delay=delay, universe=universe,
+            category=category, refresh=refresh,
+        )
+        if category is not None:
+            row = result["items"][0] if result["items"] else None
+            members = [] if row is None else [
+                item for item in row.get("datasets", [])
+                if matches_query(item, needle, ("id", "name"))
+            ]
+            members.sort(key=lambda item: item["id"], reverse=direction == "desc")
+            selected = page_rows(members, page=page, page_size=page_size)
+            return {
+                **result,
+                "items": [] if row is None else [{**row, "datasets": selected["items"]}],
+                "view": "category_members",
+                "page": selected["page"],
+                "page_size": selected["page_size"],
+                "total": selected["total"],
+                "total_pages": selected["total_pages"],
+            }
+        summaries = [{key: value for key, value in row.items() if key != "datasets"}
+                     for row in result["items"]]
+        summaries = [row for row in summaries if matches_query(row, needle, ("id", "name"))]
+        summaries.sort(key=lambda row: row["id"], reverse=direction == "desc")
+        return {
+            **result,
+            **page_rows(summaries, page=page, page_size=page_size),
+            "view": "categories",
+        }
 
     def publish(self, path, request):
         common = {"region", "delay", "universe", "dataset_id", "producer", "expected"}
