@@ -1009,3 +1009,7 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 六原则局部复核覆盖 Workbench 与领域依赖方向、三流程 Workflow、Campaign 组成、Native Qualification/Feedback 与本轮 Vue 分页边界。新增 `design/G_ACCEPTANCE_MATRIX.md`，将 G-1 至 G-5 的源码范围、模块、测试命令和通过条件集中登记。
 - **未关闭项：** 当前固定 HEAD 的完整 AST/import graph（含延迟导入）与循环依赖检测、全仓重复代码/死代码扫描、六原则全仓逐模块扫描尚未执行；不能以局部 architecture tests 或人工阅读替代。G-V01 至 G-V12 的 Node、Python HTTP、工作流恢复、Vue build、浏览器 E2E、跨平台固定 SHA 验证全部 PENDING。按用户要求，本轮没有运行自动化测试、npm build、浏览器交互或 CI。
 - 没有读取真实模型凭证、调用真实模型、BRAIN、Simulation、Alpha 提交或平台写操作；没有合并 main。
+
+
+- G-1 后续补查发现 Category 画像页此前虽有 Graph / Field 分页，但 Category 总览仍把全部 Category 的完整 Dataset 成员数组随响应下发。已继续整改：WorkbenchIntelligence 将 Category 摘要分页；选择单个 Category 后对其 Dataset 成员单独分页与搜索；响应移除未使用的全量顶层 Dataset 行集合；HTTP handler、前端 API 契约和 CatalogPage 均已接线，新增 Category / 成员分页 Node 契约素材。该补查说明 Vue 页面审计按实际数据形状继续推进，不以页面已有分页控件推断其所有嵌套列表都已分页。
+- Category 新增实现仍未运行测试或构建。G-V02 / G-V05 已纳入 Category 摘要与成员分页的集中验收条件；所有源码整改收口前不启动集中验证。
