@@ -1978,15 +1978,17 @@ main 独有提交：
 
 ### 14.22.7 最新固定 HEAD 的 CI 实际结果（2026-12-15）
 
-- 执行基线：`191c7abf711aae0f277ef28e387fde7969e5380a`（开发分支 `refactor/configurable-codex-agy-runtime`）。
-- `isolated readiness verification`：Windows 3.11、macOS 3.13、Ubuntu 3.11 均通过；Ubuntu 上的 Compose 构建契约及一次性 Linux mTLS / Stop rehearsal 通过。该工作流的完整回归步骤按设计跳过，不能替代全量离线回归。
-- `Configurable research runtime offline verification`：Windows、macOS 3.11、macOS 3.13 均失败；每个平台均执行 1,915 项测试，结果为 6 failures、5 errors、1 skipped。
-- 已确认失败根因包括：架构扫描器把函数体 AST 列表直接传给 `ast.dump`；架构测试夹具的父目录未创建且导入样例换行转义错误；连续表达式队列测试未给 Mock 的 `remaining_budget()` 配置无预算返回值；Workbench 测试仍期待完整 `dataset_ids`，与当前有界查询投影的 `dataset_ids_count` 契约不一致；G 矩阵独立文件未归并到规范设计文档。
-- 这些问题已进入本轮修复，不通过跳过测试、降低断言或扩大真实平台权限处理。修复后的新 HEAD 必须重新运行完整矩阵，旧 SHA 的成功结果不得继承。
-- 本轮未执行浏览器 E2E、真实模型、BRAIN Simulation、Alpha 提交或平台写操作。
+- 固定验证 HEAD：`961466f5cfd38d414d95633ec27acc2d3360fee0`（`refactor/configurable-codex-agy-runtime`）。
+- `Configurable research runtime offline verification`：Windows、Ubuntu、macOS Python 3.11、macOS Python 3.13 四个平台全部通过。每个平台均执行 1,927 项测试：Windows 4 项跳过，Ubuntu / macOS 3.11 / macOS 3.13 各 1 项跳过；均为 0 failures、0 errors。
+- `isolated readiness verification`：Windows、macOS、Ubuntu 三个平台全部通过。该项验证的是独立 authority / deployment contract，不替代完整离线回归。
+- `agy-sdk-contract`：通过。该 job 属于同一离线工作流。
+- Ubuntu 上在同一 HEAD 执行的 AST / import architecture audit：`dependency_cycles=[]`、`errors=[]`、`duplicate_definitions_in_scope=[]`。扫描器仍报告若干相同函数体候选组（例如通用构造器、连接器、上下文投影等）；这些是人工审查候选，不等于已确认重复实现，也没有据此自动删除。
+- 本轮修复了旧版本中优化工作流契约对表达式代码的兼容导出缺失；当前分支最新 HEAD 已包含该修复。
+- Workbench frontend offline verification 最近一次成功运行对应 SHA `225d963a3f25c71bfd4f77886c548ae4529c5866`，不是本节固定 HEAD。其后的提交未改变前端源码，但尚未在 `961466f` 上重新触发前端 workflow；因此当前 HEAD 的浏览器 E2E / frontend CI 仍列为待补证据。
+- 本轮未执行真实模型、BRAIN Simulation、Alpha 提交或平台写操作。所有已通过测试均为离线、mock 或本地 authority contract 验证。
 
 #### 14.22.8 架构循环依赖复核（2026-12-15）
 
 - 在 `f596ca21e4269b8049c3e22d524946424ca85513` 上，修复 AST 扫描器后首次执行完整 import graph，发现三组真实循环：BatchEvidence / FieldPrestudy、MechanismMemory / StructureResearch、SemanticAnalysis / SemanticFieldPlan。
 - 在 `a41e487941c636848210ed71c96b8e4baa8db8a2` 上，将诊断探针证据校验抽到共享证据模块，将机制历史快照读取与历史准备分离，并将语义校验契约抽到独立模块；结构计划通过显式 history provider 获取历史快照，字段计划通过校验回调完成组合校验。
-- 最新架构扫描不再报告上述三组依赖循环；当前阻塞只剩测试依赖的 `DATASET_ATTRIBUTES` 兼容导出缺失，已在本次提交补齐。其余静态诊断作为人工审查候选，不自动删除。
+- 固定 HEAD `961466f` 的 AST / import graph 复核结果：无依赖循环、无扫描错误、无同一作用域重复定义。重复函数体候选仍需逐组人工判断；不能据此宣称全仓无重复代码或六原则审查全部结束。
