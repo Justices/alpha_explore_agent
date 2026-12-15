@@ -1,0 +1,202 @@
+"""Workbench commands share research admission and task lifecycle owners."""
+
+from alpha_research.application.task_configuration import checked_selection
+from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
+from workbench.api.requests import plan_arguments, research_arguments
+from workbench.application.actions import research_action
+
+
+class WorkbenchCommands:
+    def __init__(self, workspace):
+        self.workspace = workspace
+
+    def execute(self, path, request, credentials):
+        if not isinstance(request, dict):
+            raise ValueError("请求必须是 JSON 对象")
+        if path == "/api/research":
+            return research_action(self.workspace, request, credentials)
+        if path == "/api/tasks" and request.get("action") == "stop":
+            if set(request) != {"action", "task_id"}:
+                raise ValueError("任务停止参数无效")
+            return 202, self.workspace.request_stop(request["task_id"])
+        if path in {"/api/launch", "/api/plan"}:
+            return self.start(path, request, credentials)
+        if path == "/api/field-prestudy":
+            return self.start_prestudy(request, credentials)
+        if path == "/api/intelligence/feedback":
+            self.workspace.open(credentials)
+            from workbench.application.feedback import feedback_command
+            return feedback_command(self.workspace, request)
+        if path == "/api/intelligence/tasks":
+            return self.start_cognition(request, credentials)
+        if path in {"/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions"}:
+            self.workspace.open(credentials)
+            from workbench.application.intelligence import WorkbenchIntelligence
+            return WorkbenchIntelligence(self.workspace.catalog, self.workspace.root).publish(path, request)
+        application = self.workspace.open(credentials)
+        if path == "/api/catalog/pull":
+            return self.pull_catalog(request)
+        if path == "/api/tasks":
+            action = request.get("action")
+            if action == "resume-queue" and set(request) == {"action"}:
+                return 202, application.supervisor.resume_queue()
+            if action == "recover" and set(request) == {
+                "action",
+                "task_id",
+                "workflow",
+                "target",
+            }:
+                return 202, application.resume(
+                    request["task_id"], request["target"], request["workflow"]
+                )
+        raise ValueError("任务操作无效")
+
+    def start(self, path, request, credentials):
+        request = dict(request)
+        operation_id = request.pop("operation_id", None)
+        planning = path == "/api/plan"
+        selection = (
+            None
+            if planning
+            else checked_selection(
+                {key: request.get(key) for key in ("lead", "executor")},
+                self.workspace.arguments,
+                self.workspace.root,
+            )
+        )
+        scope = {
+            key: value
+            for key, value in request.items()
+            if key not in {"lead", "executor"}
+        }
+        workflow, arguments, _ = (
+            plan_arguments(scope) if planning else research_arguments(scope)
+        )
+        application = self.workspace.open(credentials)
+        self.workspace.catalog.validate_request(workflow, scope)
+        slots = (
+            scope.get("simulation_slots", 8)
+            if workflow == "regular" and not planning
+            else 1
+        )
+        row = application.start(
+            workflow + "_plan" if planning else workflow,
+            arguments,
+            selection,
+            slots,
+            operation_id=operation_id,
+        )
+        return 202, row
+
+    def start_cognition(self, request, credentials):
+        import re
+        from alpha_research.domain.cognition_tasks import CognitionTask, COGNITION_WORKFLOWS
+        common = {"workflow", "region", "delay", "universe", "maximum", "lead", "executor",
+                  "allow_model_call", "operation_id"}
+        target = set(request) - common - {"include_field_semantics", "include_signal_patterns"}
+        if (not common <= set(request) or request["workflow"] not in COGNITION_WORKFLOWS
+                or request["allow_model_call"] is not True
+                or type(request["delay"]) is not int or type(request["maximum"]) is not int
+                or not isinstance(request["operation_id"], str)
+                or not re.fullmatch(r"[0-9a-f]{32}", request["operation_id"])):
+            raise ValueError("认知任务需要明确模型授权、范围和任务标识")
+        data = request["workflow"] == "data_cognition"
+        include_field_semantics = request.get("include_field_semantics", False)
+        include_signal_patterns = request.get("include_signal_patterns", False)
+        if type(include_field_semantics) is not bool or (include_field_semantics and not data):
+            raise ValueError("逐字段语义仅适用于数据认知")
+        if type(include_signal_patterns) is not bool or (include_signal_patterns and data):
+            raise ValueError("信号模式仅适用于研究认知")
+        if target not in ({"dataset_id"}, {"category_id"}, {"dataset_id", "expected"}, {"category_id", "expected"}) or (
+                not data and target != {"dataset_id"}):
+            raise ValueError("认知任务目标无效")
+        name = "dataset_id" if "dataset_id" in target else "category_id"
+        if any(not isinstance(request[key], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", request[key])
+               for key in ("region", "universe", name)):
+            raise ValueError("认知范围或目标无效")
+        command = ["cognition-data" if data else "cognition-research",
+                   "--region", request["region"], "--delay", str(request["delay"]), "--universe", request["universe"],
+                   "--dataset" if name == "dataset_id" else "--category", request[name],
+                   "--sample-size", str(request["maximum"]), "--allow-model-call"]
+        if include_field_semantics:
+            command.append("--include-field-semantics")
+        if include_signal_patterns:
+            command.append("--include-signal-patterns")
+        if request.get("expected") is not None:
+            from alpha_research.knowledge.intelligence_contracts import digest_value
+            command.extend(["--expected", digest_value(request["expected"])])
+        task = CognitionTask.parse(command)
+        selection = checked_selection({key: request[key] for key in ("lead", "executor")},
+                                      self.workspace.arguments, self.workspace.root)
+        application = self.workspace.open(credentials)
+        return 202, application.start(task.workflow, command, selection, 0, operation_id=request["operation_id"])
+
+    def start_prestudy(self, request, credentials):
+        import re
+        from alpha_research.domain.requests import RegularRequest
+
+        if isinstance(request, dict) and "groups" in request:
+            from workbench.application.prestudy_group import FieldPrestudyGroup
+            application = self.workspace.open(credentials)
+            return 202, FieldPrestudyGroup(self.workspace.root, self.workspace.catalog, application).start(request)
+        common = {"region", "delay", "universe", "dataset_id",
+                  "allow_brain_simulation", "operation_id"}
+        explicit_limit = "max_simulations" in request
+        if explicit_limit:
+            common.add("max_simulations")
+        selection = set(request) - common
+        if not common <= set(request) or selection not in ({"field_offset", "field_count"}, {"field_refs"}):
+            raise ValueError("字段预研参数无效")
+        operation = request["operation_id"]
+        if (request["allow_brain_simulation"] is not True
+                or not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation)
+                or any(not isinstance(request[k], str) or not re.fullmatch(r"[A-Za-z0-9_-]+", request[k])
+                       for k in ("region", "universe", "dataset_id"))):
+            raise ValueError("字段预研必须明确授权、固定范围和任务标识")
+        selected_count = len(request["field_refs"]) if "field_refs" in request else request["field_count"]
+        limit = request["max_simulations"] if explicit_limit else selected_count * MAX_PROBES_PER_FIELD
+        resolved = RegularRequest("Field diagnostic preparation", request["region"],
+            dataset_ids=(request["dataset_id"],), delay=request["delay"], universe=request["universe"],
+            max_batches=1, mode="field_prestudy", max_simulations=limit,
+            prestudy_offset=request.get("field_offset"), prestudy_count=request.get("field_count"),
+            prestudy_fields=request.get("field_refs"))
+        arguments = ["prestudy-fields", "--region", resolved.region, "--delay", str(resolved.delay),
+            "--universe", resolved.universe, "--dataset", resolved.dataset_ids[0]]
+        if resolved.prestudy_fields is None:
+            arguments.extend(["--field-offset", str(resolved.prestudy_offset), "--field-count", str(resolved.prestudy_count)])
+        else:
+            for field_id, digest in resolved.prestudy_fields:
+                arguments.extend(["--field-ref", field_id + "=" + digest])
+        arguments.extend(["--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"])
+        application = self.workspace.open(credentials)
+        return 202, application.start("regular", arguments, None, 1, operation_id=operation)
+
+    def pull_catalog(self, request):
+        kind = request.get("kind")
+        expected = (
+            {"kind"} if kind == "operators" else {"kind", "region", "delay", "universe"}
+        )
+        if kind == "fields":
+            expected.add("dataset_ids")
+        if kind not in {"datasets", "fields", "operators"} or set(request) != expected:
+            raise ValueError("目录拉取参数无效")
+        # Catalog publication has its own lease and immutable history. Network
+        # reads must not hold the task supervisor or exclude other admissions.
+        catalog = self.workspace.catalog
+        if kind == "operators":
+            result = catalog.pull_operators()
+        elif kind == "fields":
+            result = catalog.pull_fields(
+                request["region"],
+                request["delay"],
+                request["universe"],
+                request["dataset_ids"],
+            )
+        else:
+            result = catalog.datasets(
+                request["region"],
+                request["delay"],
+                request["universe"],
+                refresh=True,
+            )
+        return 200, result

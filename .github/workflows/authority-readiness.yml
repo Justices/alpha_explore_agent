@@ -1,0 +1,81 @@
+name: isolated readiness verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_regression:
+        description: Run the full offline suite for release evidence
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authority-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  authority-contract-offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: windows-latest
+            python: "3.11"
+          - os: macos-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BRAIN_USERNAME: ""
+      BRAIN_PASSWORD: ""
+      BRAIN_API_TOKEN: ""
+      BRAIN_CREDENTIALS_FILE: ""
+      OPENAI_API_KEY: ""
+      GEMINI_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      ZAI_API_KEY: ""
+      MOONSHOT_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Normalize Windows temp path aliases
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $canonical = python -c "import os,pathlib; print(pathlib.Path(os.environ['TEMP']).resolve())"
+          "TEMP=$canonical" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$canonical" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Normalize macOS temporary-directory alias
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.cache/alpha-research-ci-tmp"
+          echo "TMPDIR=$(cd "$HOME/.cache/alpha-research-ci-tmp" && pwd -P)/" >> "$GITHUB_ENV"
+      - name: Install package without provider credentials
+        run: python -m pip install -e .
+      - name: Compile all modules and tests
+        run: python -m compileall -q alpha_research tests
+      - name: isolated authority secret and recovery readiness contracts
+        run: python -m unittest discover -s tests -p 'test_authority_deployment.py' -v
+      - name: container and Linux Compose build contract (no deploy)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          docker compose -f deploy/authority/compose.yaml config --quiet
+          docker build -f deploy/authority/Dockerfile -t alpha-research-authority:authority-ci .
+      - name: disposable Linux Docker mTLS startup and durable Stop rehearsal
+        if: matrix.os == 'ubuntu-latest'
+        run: python deploy/authority/container_smoke.py
+      - name: Authority, SDK, mTLS and Canary offline contracts
+        run: python -m unittest discover -s tests -p 'test_research_final_release.py' -v
+      - name: Production release remains negative
+        run: python -m unittest discover -s tests -p 'test_research_release_gate.py' -v
+      - name: Full offline regression (release evidence only)
+        if: github.event_name == 'workflow_dispatch' && inputs.full_regression
+        run: python -m unittest discover -s tests -v

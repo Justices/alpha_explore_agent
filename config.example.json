@@ -2,24 +2,27 @@
   "scope": {
     "region": null,
     "dataset_id": null,
+    "category": null,
     "universe": null,
     "delay": null,
     "decay": null,
     "neutralization": null,
     "truncation": null,
     "pasteurization": null,
-    "unit_handling": "VERIFY",
-    "nan_handling": "OFF",
-    "test_period": "P0Y0M",
-    "max_trade": "OFF"
+    "unit_handling": null,
+    "nan_handling": null,
+    "test_period": null,
+    "max_trade": null,
+    "is_start": null,
+    "is_end": null
   },
   "gate": {
     "sharpe_min": 1.58,
     "china_sharpe_min": 2.08,
-    "fitness_min": 1.0,
+    "fitness_min": 1,
     "two_year_sharpe_min": 1.6,
     "margin_min": 0.0005,
-    "risk_neutralized_sharpe_min": 1.0,
+    "risk_neutralized_sharpe_min": 1,
     "risk_neutralized_fitness_min": 0.7,
     "turnover_min": 0.05,
     "turnover_max": 0.3,
@@ -29,30 +32,39 @@
   },
   "preferred": {
     "sharpe_min": 1.25,
-    "fitness_min": 1.0,
+    "fitness_min": 1,
     "turnover_min": 0.01,
     "turnover_max": 0.7,
     "weight_max": 0.1,
     "require_sub_universe_pass": true
   },
-  "auth": {"mode": "auto", "credential_env": "BRAIN_CREDENTIALS_FILE"},
+  "probe": {
+    "windows": [
+      5,
+      66
+    ]
+  },
+  "exec": {
+    "multisim_wait_threshold_s": 1200
+  },
+  "auth": {
+    "mode": "auto",
+    "credential_env": "BRAIN_CREDENTIALS_FILE"
+  },
   "knowledge": {
     "construction_advisory_path": null,
     "prior_knowledge_path": null,
     "operator_root": null,
     "field_root": null
   },
-  "model": {
-    "provider": "router",
-    "default": "codex",
-    "routes": {
-      "attribute_results": "agy",
-      "diagnose_failures": "agy"
-    },
-    "backends": {
-      "codex": {"provider": "codex_cli"},
-      "agy": {"provider": "agy_cli"},
-      "claude": {"provider": "claude_cli"}
-    }
+  "model_governance": {
+    "max_calls": 80,
+    "max_reported_tokens": 250000,
+    "failover": "manual"
+  },
+  "field_diagnostics": {
+    "max_probes": 0,
+    "production_reserve": 3,
+    "ttl_days": 7
   }
 }

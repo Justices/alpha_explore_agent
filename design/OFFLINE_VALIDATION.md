@@ -1,0 +1,1171 @@
+# 集中离线验收计划
+
+本文件保留架构迁移后的验收顺序与各阶段实际结果。2026-12-02 的迁移阶段只做静态核对；2026-12-04 先完成诊断专项，随后用户授权整体功能评估、闭环修复及 EUR / acquisition_model、最多 24 条表达式的真实验收。各阶段证据和限制分开记录，最新状态见文末。
+
+## 2026-12-10 Dataset 关系结构与增量对照
+
+以 `96dc182` 为比较基线，新建逐字段批次先对完整固定字段池形成关系计划，再生成基线、机制与结构对照。表达式绑定的字段口径和经济声明贯穿预登记、Runtime 准入与后续 Optimization。保留合法基线、条件式差值/比值准入、整组修复、禁止窗口或符号变化冒充结构变化、计划摘要与比较链恢复均有离线覆盖；未知 POST 与原占用规则不变。
+
+18 个模块的回归执行 303 项，全部通过。审查后新增的嵌套证据压缩、字段口径摘要及完整新流程验证，连同相关归因、复盘、Regular/Super 优化入口回归，共 59 项全部通过；两组有重叠，不累加为唯一用例数。离线端到端演练完成关系计划、四条表达式、预登记、Intent、读回和组件比较，核对比较链与原声明一致。静态检查解析 611 个文件、448 个模块，无依赖环或错误；差异格式检查通过。独立只读审查提出的问题均已修复，无剩余重要问题。
+
+日志及最终源码摘要保存在 `%LOCALAPPDATA%/alpha_research_acceptance/dataset_structures_20261210/`。本次未调用真实模型或 BRAIN 回测，没有改写原研究证据，也未自动恢复已停止的研究。模型上下文仅保留比较摘要和可核对的原件引用；原始审计、年度数据及相关性记录保留在磁盘。新批次启用版本 2，已冻结批次按其原版本恢复。离线通过不证明生成表达式的真实绩效或样本外有效性。
+
+## 执行边界
+
+- 仅使用临时状态目录、已有合成夹具和离线传输；不读取真实账号凭证、不接入真实模型、BRAIN Simulation 或 Alpha 提交。
+- 既有研究目录、预登记、原始模型响应、Simulation Intent 和回执保持原样；恢复验证使用隔离副本。
+- 不启动真实后台研究、不构建或部署容器、不合并分支。容器与跨操作系统行为列为后续独立验收，不能从本地静态结果推断。
+- 某个用例依赖外部服务时停止该用例并报告依赖，不能替换为伪造成功。离线本机测试服务只在明确的合成夹具范围内运行。
+
+## 验收顺序与通过条件
+
+| 顺序 | 边界 | 需要验证的行为与证据 |
+| --- | --- | --- |
+| 1 | 打包与入口 | 在隔离环境验证包资源、CLI 帮助、只读查询和工作台静态资源可加载；只读入口不创建模型或平台执行会话。 |
+| 2 | Task / Session / 资源 | 一次任务只创建一个 Agent 对象图；完整配额先于模型调用；等待、停止、取消、排空、异常关闭均保留明确状态，未知 POST 仍占容量。 |
+| 3 | Model / Knowledge | Provider 工厂与角色路由一致；每次调用固定研究/会话/批次身份；同一知识包内容得到相同引用，摘要冲突拒绝覆盖；模型失败仍保留意图和预算记录。 |
+| 4 | Catalog / 平台读 | 缺失、过期、错误账号或范围的快照不能用于研究；研究读取不触发远程目录刷新；显式维护在活动预留或未决占用时被拒绝，成功刷新不续写原研究引用。 |
+| 5 | Regular / PPA | Case、Campaign、Batch 和字段分组只有一个状态拥有者；分组至多八条；未决组先恢复、不得重投；PPA 限制只作用于显式 PPA 请求。 |
+| 6 | Super / Optimization | Super 使用原生 selection/combo；优化保留原 Alpha 来源身份、字段与目标；历史反馈严格匹配范围或来源摘要；恢复复用原回执。 |
+| 7 | Qualification / Attribution | RA、当地同区间自相关预筛、平台相关性、pairwise 决策和 Preferred 各自保留证据；缺失与 pending 不能提升状态；Candidate/Preferred/索引部分写入可恢复。 |
+| 8 | 控制面 / Recovery | 普通入口、受控 Pilot 与离线演练共用工作流装配；未决 Agent 结果不能结算检查点；事件补写不重跑已完成操作；保存模型响应的恢复不新增 provider 调用。 |
+| 9 | Workbench | 中文表单、任务列表、日志、停止与显式恢复经过同一 Application / Supervisor；账号和范围缓存隔离；重复请求不会重复创建研究；工作台刷新不改写在途证据。 |
+| 10 | 全量既有用例 | 前述重点边界通过后，执行同一提交上的既有离线测试集合，核对失败、跳过、外部依赖和实际执行数量；不以静态数量代替执行结果。 |
+
+每组记录实际提交、执行环境、所用隔离目录、执行项、结果和错误证据。修复后仅重复受影响组；最后再执行一次一致提交的集中回归。
+
+## 架构迁移阶段验证状态（2026-12-02）
+
+- 已执行的是静态检查：Python AST 解析与编译、内部导入和符号、包含延迟导入的依赖图、直接调用签名、已有 mock 目标引用、未定义名称、差异格式，以及 CLI/现有测试声明清单对照。另已静态核对打包声明、构建输入、CI 用例选择路径与工作台内嵌 JavaScript 语法；没有运行构建或 CI。
+- 静态编译只处理源代码，不导入或执行项目。静态调用检查无法证明动态注入、文件竞争、网络超时或恢复时序正确。
+- 自动测试、CLI 运行、工作台交互、真实模型、BRAIN Simulation、Alpha 提交和部署均不属于本轮已验证结果。
+- `/mnt/data/创建中文Alpha工作台.txt` 在当前工作区不可访问；工作台实现范围以已批准的 `RESEARCH_SCOPE.md` 和 `CURRENT_DESIGN.md` 为准，未声称对该附件完成验收。
+
+## 诊断与优化增强专项验证（2026-12-04）
+
+代码基线为 `f3154daa92767f6656834fe43b0befb0cc6b4f01`，验证对象为其后的本地未提交改动。环境为 Windows / Python 3.12，状态和研究输入均为临时目录内的合成夹具；未读取真实凭证、调用真实模型/BRAIN 回测、提交 Alpha、构建或部署。
+
+- 新功能采用失败复现后修复，覆盖三类多标签、未决隔离、读回错配、实际相关性与有限撞车对象、年度异常/分页、长探针摘录、历史失败模式多样性、提案证据契约、窗口参数语义及预算边界。
+- 独立只读审查提出的六项边界问题均已修复，并补充相关性异常容器用例。最终复核无残留 P1/P2。8 条各含 2800 字观测的输入加真实 RuleCatalog 为 32,980 UTF-8 字节，通过 64 KiB 上限；四项原证据引用的内容摘要一致。
+- 最新专项与集成回归 64 项全部通过：`test_research_diagnostics`、`test_optimization_diagnosis`、`test_optimization_feedback`、`test_robustness_plan`、`test_full_mock_orchestration`、`test_candidate_pool`、`test_regular_components`、`test_model_prompt_boundaries`。26 个改动 Python 文件通过 AST 解析。
+- 首轮较广回归实际运行 168 项，8 项失败。两项与本次改动相关（新 experiment 夹具及错配读回处理），均已修复。另 6 项在通过 `git archive HEAD` 创建的独立临时基线中原样复现（6 项全部失败），本轮未修改它们或相关既有恢复逻辑。
+- 最终较广回归 228 项通过，用时 720.589 秒；明确排除下列 6 项已复现的基线失败，不能将排除项计为通过。覆盖 Regular/模拟编排/恢复架构、资格池、模型治理与保存响应、Knowledge/Optimization 架构、表达式验证及新诊断与历史反馈。与上面的 64 项专项用例存在重叠，不相加为唯一用例总数。较广回归运行期间补充的相关性异常容器处理由最新 64 项回归再次覆盖。
+- `git diff --check` 通过；本轮未提交 Git commit、合并或部署。
+
+基线失败均在 `tests.test_research_agent.Testbuild_regular_batch_runner`：
+
+| 用例 | 基线复现原因 |
+| --- | --- |
+| `test_attribution_retries_only_the_unfinished_group` | 夹具缺少 `batch_context.json`，无法取得决策身份。 |
+| `test_completed_legacy_probes_resume_with_catalog_coverage_only` | 修改已锁定诊断计划，触发 `locked diagnostic plan changed`。 |
+| `test_existing_pairwise_conflict_is_not_erased_by_a_later_ra_failure` | 夹具引用已迁移的 `BatchCompletionService.qualification` 属性。 |
+| `test_interrupted_retained_reaudit_does_not_leave_stale_candidate` | 同上。 |
+| `test_campaign_constructs_all_fields_before_execution_and_isolates_failed_group` | 预期的 `KeyboardInterrupt` 未触发，既有恢复场景未通过。 |
+| `test_rejected_probe_expression_is_replanned_before_any_submission` | 预期的进度输出断言未通过。 |
+
+这些失败使“完整迁移回归通过”仍不能成立。窗口扰动目前只生成计划，未新增真实执行或宣称测得参数稳健性；Candidate/Preferred 门槛未调整。
+
+## 整体功能评估与端到端修复（2026-12-04）
+
+本阶段基线为 `e365982`，评估对象为其后的工作区改动，环境为 Windows / Python 3.12。用户授权真实范围固定为 EUR / acquisition_model，累计最多 24 条表达式；Alpha 提交不在授权范围内。上节的 6 项旧夹具失败已修复，本阶段全量回归不再排除它们。
+
+### 功能与目标的对应关系
+
+| 能力 | 当前实现与已验证行为 | 尚未覆盖的目标 |
+| --- | --- | --- |
+| 面向对象职责 | 组合根装配 Agent、Workflow、平台端口、诊断与 Repository；新增预算和 I/O 对象各自持有单一职责 | 不以类的数量或静态架构替代实际运行验收 |
+| 三类失败归因 | performance / correlation / robustness 可同时存在；保留 margin、2Y Sharpe、Fitness 等观测及未决证据 | 不能仅凭指标失败或复杂表达式证明过拟合 |
+| 日志蒸馏与模型反馈 | 每批结构化诊断与 Markdown、证据引用、输入大小限制；优化提案要求依据、预期、代价及否决条件 | 大小上限不等同于任何订阅额度保证 |
+| 反过拟合观测 | 年度指标、实测集中度和历史范围核对；缺失记录保持 unresolved | 窗口扰动只生成计划；成对执行、敏感度比较及 OOS 有效性尚未验证 |
+| Regular Campaign | 已验证字段分组、固定设置、局部失败隔离、资格判定、Dataset 归因和优化交接的离线流程；后续用户任务已有 17 条真实回读及诊断 | 原受限样例仍缺回执；后续任务未完成全部组合及 Dataset 归因收尾 |
+| Super / Optimization | 原生 selection/combo、来源身份锁定、分支验证、恢复及资格链路的离线验收 | 本次用户样例未授权实际 Super 或指定来源 Alpha 的独立真实研究 |
+| 预算与恢复 | `max_simulations` 从 Regular CLI / Workbench 进入任务账本，探针、生产和子优化共享计数；未知请求不退款、不重投 | 未知 POST 缺恢复标识时仍需可核验的平台证据 |
+| Runtime / Catalog | 真实模型连通、项目自身平台会话及目录发现已执行；后续 17 条实际研究标签已核验 | 这 17 条均为 RA_FAILED，不应请求后续相关性；没有 Candidate |
+| 中文工作台与 CLI | 同一 Application 入口；已有 HTTP / 调度 / 停止 / 恢复用例，新增表达式上限输入 | 未进行人工浏览器交互体验或真实无人值守长时间验收 |
+| 安装与可移植性 | 隔离 wheel 构建、安装、CLI 与工作台帮助、包内规则及 HTML 资源检查 | macOS、Linux、容器部署未实际运行 |
+
+### 本阶段修复
+
+- 用 `RegularRehearsalModel` / `RegularRehearsalGateway` 替换外部边界，演练走真实领域对象和状态机，并逐项核对提案、校验、预登记、回执、资格、诊断和 Dataset review。
+- 引入 `SimulationBudget`，在 POST 前按表达式计数，恢复复用同一账本；超限时排空已发分组并明确返回部分结果，未发组保持可解释状态。
+- 修复编排 CLI 未输出结果、mock 工作区标记顺序、规范 Intent 的 runner 元数据匹配、BatchContext 缺失字段错误、非有限平台参数错误映射。
+- 修复 Windows 长路径的模型证据复制、原子写入、锁、预算、提交占用扫描、领域记录列表、模型调用索引、停止标记及重启未决操作扫描；保留逻辑路径引用与原所有权检查。
+- 更新架构迁移后的测试夹具和补丁目标，继续执行严格资格、来源、预登记和恢复契约，未降低 Candidate / Preferred 门槛。
+
+### 离线与安装验证
+
+验收证据根为 `%LOCALAPPDATA%\alpha_research_acceptance`。最终稳定源码回归执行 1,367 项，0 失败、0 错误、3 跳过，用时 806.0 秒；运行前后 Python / HTML 源码及测试文件摘要一致。3 项跳过均为 POSIX 权限或文件描述符固定行为，未在 Windows 上将其记为通过。10 项长路径回归包含在全量集合内，独立复核收口无残留 P1/P2。此前运行期间修改源码的 1,357 项回归不作为最终版本证明，也不与本次结果相加。
+
+| 验证 | 最终结果 | 根目录下的证据 |
+| --- | --- | --- |
+| 全量离线回归 | 1,367 项；0 失败、0 错误、3 POSIX 跳过；源码无漂移 | `20261204_stable_suite_01a23ea9/summary.json`、`unittest.log`、`source_hashes.json` |
+| 独立 CLI 离线矩阵 | 5/5 场景符合预期，交接事件及领域证据核对通过 | `20261204_stable_matrix_01a23ea9/acceptance_matrix.json` |
+| 最终安装包 | wheel 构建、安装、CLI help/status、工作台 help 及 3 项包资源全部通过；源码无漂移 | `20261204_package_final_01a23ea9/summary.json`、`build.log`、`source_hashes.json` |
+
+安装验收在独立临时目录构建 wheel，以 `--no-deps --target` 安装并复用主机已有运行依赖；它验证包内容和入口，尚未验证全新虚拟环境的依赖安装。文档链接检查及最终差异格式检查通过。没有通过更新系统长路径注册表设置来规避代码问题。
+
+离线矩阵包含 Regular 单 Dataset、Regular 多 Dataset、原生 Super、Super 来源 Optimization 及 Regular 响应丢失五个场景。响应丢失用例的预期是保留未知并阻断后续执行，不是模拟成功。所有离线场景使用隔离工作区及合成外部响应，不调用真实模型或 BRAIN Simulation。
+
+### 真实受限样例
+
+- 使用实时目录核实 EUR / D1 / acquisition_model，发现 15 个 VECTOR 字段及 5 个有效 Universe：TOP1200、TOP2500、TOP400、TOP800、TOPCS1600。当前只尝试 TOP1200，其余四个组合保留未检查状态。
+- 实际模型为配置选定的 DeepSeek，完成范围选择、探针规划和字段表达式构造；裸 VECTOR 输出被本地规则拒绝后，模型修正提案。实际模型调用成功不代表平台回测成功。
+- 第一轮执行在目录读取处失败，没有模型调用或回测扣记。第二轮任务 `86245da827014ff7aaaebfdd3f1ebe45`、Campaign `a17cecb5fb0e2f5fa2234475b554c116` 进入首组 8 条表达式 POST，传输返回异常且未取得恢复 Location，Intent 保持 `OUTCOME_UNKNOWN`，运行返回未决。
+- 累计预算为 8/24，剩余账面额度 16；没有已核验的完成回执、Candidate 或 Alpha 提交。保留提交占用及原始证据，没有重发首组或创建替代任务消耗剩余预算。
+- 只读核对 `/users/self/alphas`：请求时间窗口内 32 条 IS Alpha 已完整分页检查，未发现这 8 个表达式。这个负结果不能证明原 POST 未提交，因此不清除未知状态或返还预算。
+- 真实证据位于 `%LOCALAPPDATA%\nastu_quant\acceptance\20261204_EUR_acquisition_model`，包括两次启动结果、运行日志、`attempt2/readonly_reconciliation_recent.json` 和 `attempt2/recovery_readiness.json`。项目只读恢复检查确认 Intent 未改写、仍为 `OUTCOME_UNKNOWN`，一条平台占用缺少恢复地址，当前不能自动恢复；Intent、模型证据和预算保留在任务原工作区。后续应取得可核验的原请求回执或恢复标识，再走项目恢复入口。
+- 用户随后确认没有回执，并要求启动工作台。工作台已在 `http://127.0.0.1:8765/` 启动并打开，页面与配置凭证接口均返回 HTTP 200。2026-12-04 12:46 再经工作台现有共享 Runtime 的只读模式查询最近 100 条 IS Alpha，验证时间倒序且已覆盖原请求时间窗口，仍无匹配；原 Intent 摘要不变，response_ref / receipt_ref 均为空，预算仍为 8/24。证据为 `attempt2/readonly_reconciliation_shared_runtime.json`。真实验收的恢复条件仍不足，工作台服务继续保留。
+
+当前结论：工程闭环具备可核验的离线运行证据；真实端到端验收仍未完成。未执行 Alpha 提交、部署、合并或 Git commit。
+
+## 2026-12-04 工作台目录与模型用量修复
+
+后续 ASI / acquisition_model Campaign 的三个组合缺少本地字段目录，原提示仅显示 GatewayError。已加入启动前完整目录检查和明确的缺失范围提示，目录缺失时暂停第一批；显式目录准备复用有效快照，有未决平台占用时只创建不存在的文件。相关稳定源码回归 214 项全部通过。工作台重启后，经同一个共享 Runtime 显式准备 MINVOL10M、MINVOL1M、TOP500 字段目录，各 15 个字段，HTTP 返回 200。原有 43 项目录及恢复文件和 13 项执行证据摘要不变。证据位于用户状态根 `acceptance/20261204_catalog_readiness/`。
+
+另一个用户创建的 EUR Campaign 因把 Codex 线程累计用量当作每次增量相加，将 163,702 记为 349,756，触发了程序原默认暂停阈值。计数已改为按 thread/call 持久化差额，响应解析失败仍保留已知用量；计数提交后的未确认结算阻断越过水位。已保存响应可完成审计、预算和确认之间的中断恢复，包括创建 batch 前的 scope 调用。旧账按原生会话事件、原调用及所属 batch 证据核验，只追加更正记录，并归档原账字节；231 个原研究文件不变。该阶段稳定源码回归 227 项、0 失败、0 错误、2 项 Windows 上不适用的 POSIX 描述符测试跳过。证据位于 `acceptance/20261204_codex_usage/`。
+
+用户随后明确 Token 仅用于统计，未授权默认累计用量限制。已改为默认 observe，有效上限为 None；历史数值保留以维持旧冻结配置、policy SHA 和签名凭证，不再仅凭旧数值启用 Token 硬停止。新任务、旧账、状态、preflight、trace 和新授权包络采用同一策略解释对象；旧签名凭证按原编码验证，不改写其明确约束。现有四项任务的配置摘要通过核验，本次研究仍记录四次模型调用、163,702 tokens。用户指定的回测条数上限不变；本次维护未新增模型调用、回测或 Alpha 提交。
+
+统计模式最终稳定源码回归 453 项、0 失败、0 错误、2 项 POSIX 专属测试跳过，前后源码摘要一致；独立复核无残留 P1/P2。覆盖旧账超过 100 万 tokens 后仍可保留下一次调用、显式限额隔离、未决调用继续阻断、nullable 授权包络及旧签名不改写。工作台已再次重启并验证页面、状态和任务接口均为 HTTP 200；原 43/13/231 组证据摘要仍一致，唯一未决平台占用仍属于原缺回执任务。最终证据位于 `acceptance/20261204_token_observation/`，真实端到端验收的原回执缺口未因此消失。
+
+## 2026-12-04 真实回读复核与年度统计兼容
+
+后续用户创建的 EUR / acquisition_model 任务 `76bcafe82a5142f69bc6ce6b49b66912` 在 TOP1200 完成了 8+8+1 条真实回测，三个子 Intent 均为 READ_BACK。重新核对平台列表后，17 条 Alpha 的身份、表达式、设置和 `DS:acquisition_model` / `ORG_ALPHA` 标签均与已保存证据一致。三个 `batch_diagnosis.md` 分别为 1,304、1,292、495 字节。17 条均为 RA_FAILED，存在绩效和稳健性相关失败观测；缺测的相关性不解释为高相关，2Y Sharpe 失败不解释为已证明过拟合。
+
+该任务在第二个组合开始前受旧 Token 阈值影响而暂停。Campaign 按已批准范围在 Dataset 排定组合结束后统一归因，因此三个子批归因仍为 pending；TOP2500、TOP400、TOP800、TOPCS1600 没有完成回测。修复计数与默认策略不等于这些组合或归因已执行，也不把该任务的 17 条结果用于结清原缺回执任务。
+
+保存的 17 份年度统计原先均为 GatewayError / unresolved。只读复查取得真实记录后，发现 BRAIN 的 `type=year` 字段以四位字符串返回，原解析只接受整数。`ResearchDiagnostics.annual` 现在先规范化四位 ASCII 年份字符串，再核对范围和重复年份；原始 payload 不变，分页和资格规则不变。先复现新增用例失败，再完成修复；稳定源码专项回归 66 项、0 失败、0 错误、0 跳过，独立审查无残留 P1/P2。正常工作台服务经共享 Runtime 只读取得全部 17 条各 10 年的统计并成功解析，保存在验收目录；没有覆盖原研究回执。先前 HTTP 失败未在状态码观测期间复现，不能将其原因归结为年份解析；本次确认修复的是数据解析兼容。
+
+14:38 的只读 IS 查询检查 200 条记录，验证日期倒序且覆盖原请求窗口。查到的 8 条同表达式结果全部属于上述后续任务，decay=4，而原未决请求锁定 decay=0，因此排除；原 Intent 仍为 OUTCOME_UNKNOWN，缺 response_ref / receipt_ref，没有重发、退款或清除占用。证据位于用户状态根 `acceptance/20261204_e2e_completion/`，包括 `completed_batch_audit.json`、`readonly_reconciliation_063829/match_analysis.json`、`yearly_normal_service/` 及 `annual_regressions.json`。本轮未新增模型调用、回测或 Alpha 提交，真实完整 Campaign 验收仍未完成。
+
+## 2026-12-04 Dataset 复盘蒸馏补全
+
+后续核对发现，批次归因虽已使用摘要，Dataset 最终复盘仍把来源的完整 gate 对象发给模型。对上述 17 个实测来源，`eligible_sources` 部分为 71,490 UTF-8 字节，其中 gate 为 56,181 字节。现在由同一个 `ResearchLogDistiller` 投影审核状态、失败、待核验项、阈值和有限相关性，同时保留原 gate 的文件引用、JSON 指针和内容 SHA；全部来源、表达式、数值和设置保留，原文件不变。含上下文字段名的同口径测量由 71,512 字节降至 61,071 字节，减少 14.6%；该测量不包括后续知识包与模型生成的批次归因，不是 Token 或总调用费用保证。
+
+新复盘持久化输入版本 2，旧无版本记录继续使用原输入投影，拒绝未知版本。离线用例先复现原审核大对象进入模型的问题，再验证摘要、原始证据不变、旧输入兼容以及中断后同一输入恢复。独立审查无新增 P1/P2，专项 10 项通过；未调用真实模型或新增回测。测量证据为 `acceptance/20261204_e2e_completion/dataset_review_compaction.json`。
+
+最终稳定源码回归 186 项、0 失败、0 错误、0 跳过，运行前后 Python 源码和测试摘要一致；涵盖完整 Regular 研究、归因重试、Campaign、优化反馈及保存复盘边界。另有 21 项 CLI、真实领域对象的离线多 Dataset 编排、回测预算和恢复预检全部通过，平台与模型边界均为离线替身。专项与较广集合有重叠，不相加计数。证据为同目录 `dataset_review_regressions.json` / `.log`、`dataset_review_source_hashes.json`。
+
+## 2026-12-04 恢复现有 EUR 任务后的真实验收
+
+按用户“好继续验收”恢复现有工作台任务 `76bcafe82a5142f69bc6ce6b49b66912`，复用 TOP1200 的 17 条已核验结果；没有另建任务，也没有重投原限额 24 条样例的未知请求。新 launch 为 `e38d4a593ff34672a650a5b2b46596de`。原任务未指定 max_simulations；此次恢复后账本为 17 条 READ_BACK 加 8 条 OUTCOME_UNKNOWN，不能把未知请求算作完成。
+
+北京时间 15:40:30，TOP400 首组 8 条进入 POST；15:41:03 共享 Runtime 持久化 `POST_SIMULATIONS / ConnectionError / UNKNOWN`，没有恢复 Location，15:41:41 Campaign 停在原活动项。底层代理、网络或远端服务的具体成因尚无充分证据。15:44 与 15:53 两次只读查询各检查最新 100 条 IS 记录，后一次验证日期倒序及窗口覆盖；8 条同表达式结果全部属于旧 TOP1200，设置不符，不能用于结清 TOP400。未找到匹配结果不证明未提交，因此不退款、不清占用、不重发。
+
+模型侧累计 8 次调用均成功，校正后 reported_tokens=516836，reported_token_limit=null、token_usage_mode=observe、blocked=false。这次暂停来自回测请求未决，不是 Token 用量阻断。TOP2500 仍保留此前旧 Token 阈值导致的技术失败；TOP800、TOPCS1600 未检查，Dataset 最终归因和优化收尾未执行，Candidate 为 0。真实端到端验收仍未通过。
+
+验收同时发现覆盖投影把技术暂停后的组合误报为 skipped_budget。新增面向对象 `CampaignCoverageProjection`，区分未检查、待恢复、用户停止与真实预算耗尽，并复用 RegularCampaign 的调度前缀独立判断各 Dataset 已结算额度。先复现 5 个失败用例，修复后补充独立审查指出的“Dataset A 已耗尽、B 未决”边界；最终 8 个专项用例通过。稳定源码相关回归 82 项、0 失败、0 错误、0 跳过，覆盖 Campaign、恢复、多 Dataset、回测预算及工作台；独立复审无遗留 P1/P2，各集合存在重叠，不累加计数。
+
+任务确认退出后，持有各任务的 launch lease 和 execution lock，经 CampaignRepository.save 更新两份相关检查点的派生覆盖状态。只改变 subtasks 和 updated_at，请求、预算、活动项及原始模拟证据不变；16 份受保护文件摘要全部一致。15:59 工作台正常重启并经 API 验证显示新状态，预约槽位为 0，两笔未知 POST 继续占用 2 个平台槽位。证据位于用户状态根 `acceptance/20261204_existing_eur_resume/`，包括 `acceptance_result.json`、`readonly_reconciliation/`、`coverage_reprojection/`、`coverage_regressions_final.json` 和对应日志。
+
+## 2026-12-04 研究与所属文件永久删除
+
+用户明确要求研究记录和所属本地文件一起删除，移除“存在 UNKNOWN 回执就拒绝删除”的旧限制。采用面向对象的 TaskMaintenance、CampaignDeletionPlan 和 LocalDeletionTransaction：确认任务及运行时连接退出后清理隔离任务完整目录；共享目录按来源身份清理所属候选、历史评估、恢复记录、模型日志与角色线程、预算修正和 Dataset 优化分支，其他研究的引用不构成删除归属。删除不需要 BRAIN 凭证，不发起模型、回测、Alpha 删除或远端取消。
+
+专项先复现未知回执拦截、比较引用误删、混合日志残留、移动后硬退出及清理重试覆盖新日志等问题；最终 22 项删除用例通过，包含真实子进程硬退出、Windows 长路径、回滚、清理重试、共享归属隔离、运行中连接保护和无凭证操作。HTTP 验证删除后状态／事件查询为 404，重复删除及恢复已删除记录为明确失败。独立复查最初指出的两轮问题已修复并复核，无遗留 P1/P2。
+
+最终稳定源码集合 107 项通过，0 失败、0 错误、0 跳过；覆盖删除、工作台、生命周期、共享调度、恢复、长路径及 Campaign。22 项专项包含在 107 项中，不重复累加。删除成功不留研究归档；若混合文件在删除中断后出现新写入，重试会保留新内容并报告冲突，不覆盖其他研究的数据。
+
+16:56 确认 4 个真实任务全部退出、预约为 0 后重启工作台加载修复。真实记录未被用作破坏性验收样例：16 份受保护回执及任务记录保持不变，模型调用记录未新增，两笔远端未知请求仍未决。新版页面与无凭证删除入口经本地 HTTP 检查。测试及服务验收证据在用户状态根 `acceptance/20261204_research_deletion/`，主要为 `regressions_final.json`、`regressions_final.log`、`source_hashes_final.json`、`acceptance_result.json`。
+
+## 2026-12-04 未绑定研究的删除按钮修正
+
+用户指定 `8a98deb32962043f537bdbf54268f5ec` 仍不能删除。确认它位于共享根目录，未绑定 Task；按钮的 `task_id` 值为 JavaScript undefined，JSON.stringify 丢弃该键，被后端严格请求契约拒绝。此前 Python 验收提供了显式 null，未覆盖按钮的实际序列化行为。按用户“不要做兼容”的要求，仅修正前端在删除操作中明确发送 task_id（无绑定时为 null），后端继续拒绝缺字段请求，不增加旧请求兼容分支。
+
+新增 Node 行为用例先复现字段丢失；另验证缺字段拒绝、显式 null 只删除未绑定研究。最终删除与前端相关 27 项测试通过。针对用户指定记录发送完整删除请求后，客户端等待超时；随后独立查询确认后台已完成物理清理。该次操作另清除了经专属 field_pool 路径核对的残留启动日志及空平台 Case 目录；这是指定记录的一次性清理，不引入旧格式读取分支。17:07 检查列表不再包含该研究、目标路径及删除暂存目录均不存在；其他 4 个任务记录和 16 份受保护回执摘要不变。证据位于用户状态根 `acceptance/20261204_delete_8a98deb3/acceptance_result.json`。
+
+## 2026-12-04 目录占用与状态读取期间的删除
+
+用户指定 `7cc3e301427e17612a62eab866c7b5b0` 删除持续返回 503。诊断捕获到移动其所属任务目录时的 `PermissionError / WinError 5`；工作台关闭后仍可复现。只读句柄核对确认 `explorer.exe` 持有该研究字段池目录的两个句柄。用户关闭对应资源管理器窗口后，通过原 `WorkbenchWorkspace.delete_research` 入口完成物理删除，任务目录、外部操作记录、停止标志及删除暂存目录均不存在。另两个任务的 62 份文件摘要一致。证据见状态根 `acceptance/20261204_delete_7cc3e301/acceptance_result.json`。
+
+排查同时复现了工作台状态读取与删除不互斥的问题。`WorkbenchWorkspace` 现在让任务快照以及状态、启动历史、事件、复盘和归属查询与删除共用工作区锁，读取关闭文件句柄后才允许移动目录。并发用例先失败、修复后通过；删除、工作台、生命周期和架构共 69 项测试通过。该修复防止工作台自己的读取冲突，不会强制关闭外部应用的目录句柄。没有调用模型或 BRAIN 模拟、取消及 Alpha 删除接口。
+
+## 2026-12-04 目录缓存自动补齐
+
+按用户要求将工作台目录改为缓存优先：Dataset 列表缺失时自动准备 canonical 快照；启动或范围预检前补齐所选 Dataset 的详情、各 Universe 字段和算子，准备成功后才创建任务。有效快照不重新拉取或续期；失败显示范围及脱敏原因。活动研究、未决占用和案例证据的保护保持有效，设计与页面提示同步更新。
+
+先复现缓存缺失仍提示手动拉取的失败，再通过目录、工作台、生命周期、架构、删除与诊断共 108 项测试；Node 语法检查和 git diff --check 通过。真实 ASI/D1/fundamental17 准备完成，MINVOL10M、MINVOL1M、TOP500 各 370 个字段，103 个算子复用原缓存。首次读取通过 29 次目录 GET 完成详情及字段分页；第二次验证没有网络调用，原有四份有效快照字节保持不变。没有创建研究、调用模型或发起 Simulation。服务重启后 Dataset 查询完整、缓存未命中数为 0。证据在状态根 `acceptance/20261204_catalog_readthrough/`。
+
+## 2026-12-04 指定残留记录清理
+
+用户明确要求删除 `e351efdf38d4dfa702940724b257e662` 及所属文件。其 canonical checkpoint 已缺失，历史退出回执仍保留 3 轮记录。本次核对任务身份、已确认退出、独占隔离目录、无其他研究及写锁后，使用既有 LocalDeletionTransaction 一次性清理该任务的 41 个文件及外部操作/停止记录；未重建 checkpoint 或新增兼容读取分支。另一任务的 21 份文件摘要不变，无删除暂存残留。服务重启后任务及启动历史不再包含目标，目标状态接口返回 404。证据为同目录 `deletion_result.json` 与 `acceptance_result.json`。
+
+## 2026-12-07 回测网络超时与 Campaign 接续
+
+针对用户反馈的 fundamental17 Campaign 提交超时后整体暂停，改动以 `42f628a` 为比较基线，验收对象为当前工作区源码。类型明确的 ConnectTimeout 有限重试复用原请求；响应丢失及缺少 Location 保留未知提交占用。连接重试耗尽时按独立提交尝试归档未提交证明，恢复核验请求、准入记录、尝试标识和证明摘要。已取得回测地址的读取失败只恢复原地址，不新建提交。
+
+受管 Regular Campaign 可隔离网络未决批次，在原范围、原预算及实际空余槽位内继续其他批次；待恢复项保留原尝试和预算预留，恢复不重复计数。所有计划尝试结算前不进行 Dataset 最终复盘。持续连接故障、槽位耗尽及完整性错误仍暂停新增工作；多个分组混合失败时优先保留阻断原因。旧版活动项、仅含诊断探针的批次、恢复激活后退出及同一组合多轮完成/未决并存均有回归覆盖。
+
+先以失败用例复现证明落盘后的崩溃窗口、证明缺失、旧尝试证明误用风险、绑定探针恢复、覆盖投影漏报和混合错误分类，再实施修复。独立只读复查发现的问题均已修复并复核，无遗留 P1/P2。最终 Windows / Python 3.12 隔离回归执行 456 项，0 失败、0 错误、0 跳过，用时 368.284 秒；测试运行前后所有应用与测试 Python 文件摘要一致。集合覆盖网络传输、Runtime、Campaign、回测预算、研究流程、恢复、删除和 Workbench。静态架构检查解析 591 个文件、439 个模块，未发现依赖环或错误；差异格式检查通过。
+
+最终日志、结果和源码摘要保存在 `%LOCALAPPDATA%/alpha_research_acceptance/20261207_timeout_recovery_dmomze6t/` 的 `unittest.log`、`summary.json`、`source_hashes.json`。本阶段仅使用合成传输和临时状态，没有读取真实 BRAIN 凭证、调用真实模型或回测，也没有修改用户原研究目录。旧 UNKNOWN 记录不会仅凭历史异常名称被清空或重投。未重启工作台及共享 Runtime，未执行原任务的真实接续；已有后台进程需要重新启动以加载新逻辑。
+
+## 2026-12-07 提交组隔离与恢复调度
+
+以 `0cd9d041108537b655d6fe7da585d55086ee9f45` 为比较基线，将普通受管 Regular 的隔离单位细化为最多八条表达式的提交组。恢复先核验全部组与原 Intent，再启动已有 reader、按真实剩余容量提交已验证的未提交组，收集完成后才调用诊断。未知组保留原占用与预算；同轮不立即重复恢复；父批次保存成功 children 和 `pending_groups` 后继续保留 Campaign 原预约。受控和同步执行仍使用原保护边界。
+
+先复现单组未知阻塞兄弟组、诊断先于补位、原占用填满配额后 reader 无法恢复、全局读故障被 pending 掩盖等失败，再实施修复。完整离线集成链覆盖 FieldPipeline、恢复服务、Coordinator 与真实 Runtime 类：首组八条模拟响应丢失，显式续跑只提交第九条，原未知 Intent 字节不变，预算由八增至九，父批次不结算。审查补充了缺失 Intent 但残留 handle、response 或 readback 时拒绝执行及结算的场景；停止标记出现后不再 POST，已有 reader 仍可完成。
+
+最终隔离回归执行 504 项，0 失败、0 错误、0 跳过；unittest 用时 561.347 秒，完整运行用时 565.015 秒，前后应用与测试 Python 摘要一致。验收进程使用独立临时状态目录、移除真实运行时和凭证环境绑定，并阻止非 loopback socket 连接。最初未隔离的集合曾自动发现运行中工作台，导致一个旧 Gateway 测试走错驱动路径；该次日志保留，未作为通过证据。隔离后完整集合通过，用户原研究的十九份关键文件及任务、占用状态复核未变。静态检查解析 593 个文件、439 个模块，无依赖环或错误，独立只读复查无遗留 P1/P2。
+
+证据位于 `%LOCALAPPDATA%/alpha_research_acceptance/20261207_group_isolation/`，包括 `summary.json`、`unittest.log`、`source_hashes.json`、`review.json`、`architecture.json` 和原研究文件摘要 `before.json`。真实研究接续结果与离线验证分别记录。
+
+确认全部研究已退出后，让原工作台正常关闭，并在受管命令会话中启动新服务。原任务 `591146fe3aca40c6b24a8f26e35a4252` 以 launch `c1841da3648c4950b208f7e266418a47` 接续，ASI / D1 / fundamental17 / MINVOL1M 的原范围、设置和两个槽位配额保持不变。北京时间 18:15:51 隔离原八条未知组，18:15:57 提交原计划第二组的一条表达式，18:19:21 完成读回并释放槽位，18:19:25 才请求失败诊断。新 Alpha 为 `783gpQn2`，表达式 `rank(fnd17_ebitda2ev_a)`，来源标签已读回；绩效及稳健性审核有失败，不构成 Candidate。
+
+18:19:46 模型返回后任务结束；模型诊断记录为 `unavailable / ResearchError`，年度统计和最终归因仍有未完成项。父批次保存新 Alpha 和旧组 `pending_groups`，Campaign 保持 unresolved，批次预算仍为 used=2 / reserved=1 / limit=3；表达式账本由 26 增至 27，Intent 数由 4 增至 5。最终队列 waiting=0、submitted=0、read_back=4、unresolved=1，账号只保留旧未知组一个占用，预约释放为零。十九份受保护文件通过 Python 与 PowerShell 两次摘要核对，均未变化；旧未知八条没有重投或被结清。本次确认提交组隔离、剩余组执行和预算保护生效，未宣称整个 Campaign 或诊断归因完成。真实证据保存在同目录 `live_result.json`、`resume_request.json`、`resume_response.json`、`after_restart.json` 和 `workbench_process.json`。
+
+## 2026-12-11 统一运行日志验收（L1 → L2 → L3）
+
+验收基线为功能分支 `07f0690219bca72cbf3921e6efc54c040f0abf8a`，后续修复以最新提交和对应 CI 为准。不另开 P 阶段，不修改既有 Research Scope、Simulation 准入、RA 前置门槛或恢复证据。
+
+| 层级 | 必须通过的条件 | 证据 |
+| --- | --- | --- |
+| L1 架构与静态审计 | 统一 Logger/Handler；入口薄适配；业务进度、JSON stdout、封存回执独立；明确区分协议输出和诊断输出；不吞核心边界错误；敏感输入不进入日志；日志故障不改变业务结论 | 源码审查、架构及文档链接测试、修复提交 |
+| L2 离线验证 | Windows/Linux/macOS 全量回归；模拟三类工作流；子进程运行中输出；并发任务/线程隔离；槽位等待、网络与模型失败、未知退出仍保留回执语义；轮转、不可写路径、畸形帧、非 UTF-8、敏感信息、JSON stdout 验证 | 对应提交的 CI、专项与集成测试日志 |
+| L3 Windows 本地运行 | 同一 Workbench 控制台从启动、Runtime 就绪、任务入队、容量、角色决策、预登记、回测/读回、RA（通过才相关性）、归因到退出/未决均可追踪；按 task_id/launch_id 对照 workbench.log 和原始证据；实际多任务不串线 | 用户本地隔离验收记录；真实模型/Simulation 须另行明确授权，不自动提交 Alpha |
+
+首轮 CI [Ubuntu job 150029345593](https://github.com/Justices/alpha_explore_agent/actions/runs/48798324128/job/150029345593) 已执行 1611 项：15 failure、1 error、1 skipped。统一日志的 5 项专项均通过；全量未通过，不能宣布完成。失败明细为 CLI 超过 40 行（1）、正式设计目录链接不符合文件链接契约（13）、异步消费者测试期待单组启动与真实双组预填水位不一致（1）、Codex 双角色隔离测试的累计用量 fixture 缺 output_tokens（1 error）。本轮保持生产预填水位和严格用量校验，修正两个过期 fixture；CLI 将入口日志和参数整理委托应用适配器；设计链接落到实际源码文件。新增双管道并发隔离、文件轮转/重复配置/不可写路径和畸形帧后继续收集测试。上述修复须由新提交的回归证据确认，不以修改测试替代实际通过。
+
+当前状态：L1 IN_REVIEW；L2 FAILED_BASELINE / RETEST_REQUIRED；L3 NOT_RUN；总验收 NOT_ACCEPTED。未连接本地 Windows、未调用真实 BRAIN 或模型、未重投未知 Simulation、未提交 Alpha、未合并 main。后续须以实际结果更新本节，禁止用历史测试通过代替当前提交验收。
+
+### Claude CLI 诊断补充
+
+用户报告选用 Claude 执行时发生错误，尚未提供原始错误或本地版本，因此不能确认根因。源码确认 CLI Provider 仍将 stderr 重定向至 DEVNULL，且 Windows 的 Claude Git Bash 路径未在环境白名单中。本次保留受控内存中的 stderr/stdout，仅在失败时输出固定分类（可执行文件、认证、参数、网络/TLS、限额、超时、未分类等）和退出码，不输出原始内容、不扩大凭证继承、不启用工具或 MCP。仅 Claude CLI 继承 `CLAUDE_CODE_GIT_BASH_PATH`，保留其他环境隔离。新增 `tests/test_cli_provider_diagnostics.py` 离线测试；尚未执行用户本机的 Claude，也未调用真实模型。
+
+Windows 验证：同一启动终端执行 `where claude`、`claude --version`、`claude auth status --text`，再执行 `python -m alpha_research --state-root .alpha-runtime --lead claude-code --executor claude-code models doctor`。READY_LOCAL 仅证明本地可执行文件可定位。真实模型 smoke 须显式授权，不调用 BRAIN。原生 exe 安装、认证状态与用户实际环境仍需核对；当前 Claude 兼容性状态为 NOT_VERIFIED。
+
+### 2026-12-12 Claude 第三方认证环境修复
+
+用户本地 Mac 日志显示 DEU/1/TOP500 Regular 的首个 select_scope 调用和独立 models smoke 均在 claude_cli exit_code=1 / AUTHENTICATION_REQUIRED_OR_FAILED 停止。用户确认使用 ANTHROPIC_BASE_URL + API Key 接入其他模型服务。源码核对：Workbench → Python 研究子进程原已继承 Shell 环境，Python → CLI Provider 原白名单缺失该配置，且禁用用户 settings 来源。修正第二层环境策略，按 Provider 显式放行 Claude 专属 endpoint、API Key/Auth Token、OAuth Token 以及常用模型选择变量；Codex 不获得上述变量，BRAIN/其他 Provider 凭证仍排除。自定义 endpoint 缺 API Key/Auth Token 时在本地阻断；doctor 仅输出固定配置类别与存在性，不输出地址、密钥，不证明认证通过。保持禁用工具、MCP、用户 settings、会话持久化，不读取或导入 Claude 用户配置文件，不新增自动认证回退。认证值必须由启动 Workbench 的 Shell 导出。补充离线 Provider 和 doctor 回归，真实第三方调用与本机验收仍待执行。
+
+### Claude CC Switch 配置复用
+
+用户确认 CC Switch 已维护 Claude Code 供应商，不应要求重复 export。继承上述认证修复，新增默认用户 ~/.claude/settings.json 的最小只读投影；每次调用读取当前文件，允许的认证/模型字段以整组路由为单位覆盖旧 Shell 配置，避免地址与不同供应商密钥混用；没有文件路由仍支持 Shell 模式。配置文件损坏或已选自定义端点缺密钥时阻断，不静默回退；不输出地址/凭证，不执行 apiKeyHelper、不载入 Hooks、MCP、插件或完整用户配置。doctor 使用同一解析策略。新增临时 HOME 离线用例覆盖两次切换、过期 Shell 凭证隔离、配置损坏、缺认证和 doctor；不修改 CC Switch 配置、不调用真实模型。此节替代上节要求手动导出认证值的操作约定。默认用户配置路径之外的自定义目录与动态认证 helper 不在本次范围内。CI 与用户本机 smoke 尚待核验。
+
+### 2026-12-12 表达式生成中断的 Campaign 诊断
+
+用户现场日志显示 analyst44 已生成 20 条表达式、待回测 2 组，下一次 construct_field_expressions 调用约 125 秒后失败。现有进度提示将生成未完成与未知回测共用一个恢复原因，不能据此认定已提交或结果未知。修正 CampaignRunner：直接的 ModelError / ModelBudgetError 单独说明模型调用或记录核验异常；存在执行证据时追加按原意图核验，未见证据时不宣称未知 POST。保留原批次引用、预算预约、暂停/恢复条件和防重复提交机制，不增加自动重试。增加有/无执行证据的离线回归用例。模型失败的实际原因仍需现场 Provider/调用记录核对；本次未执行真实模型或回测，新增测试尚待 CI 验证。
+
+### 2026-12-12 Claude 决策解析失败诊断
+
+用户提供 call_id 8bcd80801ce14e47ba70f1d1a5c67a27，construct_field_expressions / research_lead / registry:claude-code，耗时 124778.694ms，ModelError at cli.py:306。核对运行版本 3fcb23f3 源码：该行是 CLI 成功返回后 decode_decision、对象类型检查或 ProviderResponse 序列化失败的统一异常包装，不是认证或本地 CLI 超时。尚未取得该调用保存的 service_text，不能区分语法截断、额外文本、非对象或其他契约失败。新增固定阶段、响应字符数和 JSON 解析位置日志，不输出原始内容、不改变错误消息、原调用回执与用量结算、解析接受边界及恢复策略。新增四类失败的离线测试，未执行真实模型/回测，待 CI 验证。已有响应审计仅保留最多 10000 字符，因此不能用审计文本长度单独证明供应商截断。
+
+### 2026-12-12 字段表达式输出超限修复
+
+现场 call_id 8bcd80801ce14e47ba70f1d1a5c67a27 的已封存错误响应显示 token_in=35244、token_out=32470，service_text 从 JSON 中间开始，尾部含明确的 Output token limit hit 提示。确认响应生成被中断，不能作为完整决策；精确供应商输出上限仍未知。修正 Regular 模型包 8/16 → 4，与平台 GROUP_SIZE=8 独立；旧游标先按原包校验，再缩小未完成部分，不改历史计划/预算/回执。保留全 Dataset 结构计划和变体研究契约，压缩重复设置及政策复述。Claude 适配器明确分类 OUTPUT_TOKEN_LIMIT，保留原回执、用量与失败记录，拒绝截断/续写片段，不自动重试、不自动加长上限。新增包游标、提示词、超限诊断离线测试，待 CI 与用户本机原任务恢复验证。4 为保守默认，尚无实测最优包大小证据；不保证任何第三方模型均不会再次超限。
+
+### 2026-12-12 testPeriod 可选化
+
+用户要求未传 testPeriod 时不发送。修改 Regular scope 解析、模型指令、Regular/PPA/诊断请求组装、共用 Runtime 参数校验和平台字段映射、历史缓存识别。未指定不补齐、不传 null、不代入 P0Y0M0D；显式指定仍按 schema 验证；已保存的显式设置及旧回测意图保持不变。缓存缺省请求与显式值分别索引，不猜测平台默认行为。Super/Optimization 已给出的设置仍保留，本次不重新设计其研究参数选择。新增缺省、null、显式值、非法值、缓存区分及既有 scope 选择回归；尚未运行真实 BRAIN API，待 CI 与本机验证。
+
+### 2026-12-12 signal-first Regular research
+
+Implementation commits introduce field_research_version=3, exact signal hypotheses, standalone and comparison families, explicit skips, evidence-bound operator admission, no fallback for rejected families, compact same-batch IS feedback, first-group dispatch, and a verified zero-POST planning outcome. Old v1/v2 records retain their original contracts. The new tests cover exact admission, direction/horizon, skipped fields, incomplete families and matched readback feedback. The baseline CI for e99bac8 failed (Ubuntu: 1631 tests, 20 failures, 113 errors, 1 skipped); a dominant cause was the optional testPeriod whitelist rejecting explicit values. Repair that whitelist while keeping the unknown-setting rejection and null omission. Earlier queue fixtures also encode the old 8/16-field packet assumptions. No live model call, BRAIN simulation or Alpha submission is authorized or performed here. Full cross-platform acceptance and live signal quality remain unverified.
+
+### 2026-12-12 BRAIN JSON response diagnostics
+
+User reported PlatformError at transport.py:110 in task 0d201a8d7e194674a5a1bcdedeee681b. At 6ddb454 the exact line wraps a response.json() ValueError/TypeError, not the POST or HTTP status handling. Add fixed command and route categories, method, HTTP status, media category, byte count, retry-header presence, decode position and EMPTY_RESPONSE/HTML_RESPONSE/INVALID_JSON. Never log URL, response text, raw headers or credentials. Expected empty pending simulation polls use debug diagnostics; existing collector handling, retry policy, intent settlement and exception message are unchanged. Added mocked response regression tests; no live BRAIN call or confirmed cause of this incident.
+
+### Dataset semantic provenance (V3 structure plan schema 2)
+
+Added exact Dataset/field excerpt verification, selected-field semantic role
+and uncertainty records, hypothesis-specific field usage, and variant-bound
+source evidence. New plans require both source descriptions before model
+planning. Tests cover missing descriptions, forged/cross-field excerpts,
+missing/duplicate fields, incomplete usage, no-signal profiles, persisted
+source binding, old schema-1 recovery and expression evidence propagation.
+The previous HEAD fdef4d3 had failing CI runs 48954947936 and 48954947982;
+this change does not claim to resolve all preexisting failures. No live
+model or BRAIN operation was performed. New and full-suite validation pending.
+
+
+### 2026-12-12 经济机制驱动研究 A–D 施工与验证
+
+按 CURRENT_DESIGN 第九章先提交计划 e93d574，再提交 A 285b684、B 5956bc2、C b845446、D 4a833a7。Ubuntu [offline job 150596190024](https://github.com/Justices/alpha_explore_agent/actions/runs/48962958646/job/150596190024) 执行 1661 项，6 failures、3 errors、1 skipped；14 项新增专项（semantic_analysis 4、field_relationship_graph 3、signal_economic_review 3、mechanism_memory 4）全部通过。全量回归仍失败；失败集合与 A 阶段 Ubuntu 1651 项一致。包括 Campaign 绑定诊断恢复及模型异常 fixture、旧表达式队列包大小与预填断言、旧 Dataset 端到端 fixture、Campaign 生成/隔离、预算耗尽路径。不能把这些失败一律认定为过期测试，须逐项核对实际契约和运行行为。Windows 尚未取得最终证据，macOS 对应任务已失败。
+
+本次进一步更新 Dataset 端到端 fixture：显式模拟原始 Dataset 描述、独立语义分析、字段关系图谱、两个已选择假设、经济审核，保留原四条表达式和跨组证据比较断言，增加机制身份和记忆记录检查。该测试未取得通过证据前，不宣称端到端通过。机制记忆原始回执细节与跨批次检索的完整验证仍需补足。
+
+决策边界：本轮新契约直接接入 Regular 字段研究，PPA 独立路径、Super 和 Optimization 未迁移；关系图谱单次上限 32，字段语义每包 8，构建每包 4，历史检索限定同 Dataset 目录/同来源与作用域的最近最多 24 个有记录批次和 12 个实验；跨 Workbench 独立任务的全局记忆未建设。额外模型调用的实际开销、输出上限、真实研究质量未测。无真实模型调用、无真实 BRAIN 请求、无 Alpha 提交、未合并 main。状态：代码已施工 A–D；专项通过，完整集成/全量验收 NOT_ACCEPTED。
+
+### 五大模块收口：运行稳定性
+
+最新基线 3e18401 Ubuntu 1661 项，6 failures / 2 errors / 1 skipped，Dataset V3 端到端已通过。修复 CampaignRunner.execute 内部局部导入遮蔽 BatchEvidenceInspector 导致原诊断恢复失败；模型中断用例分别创建合法作用域下的独立 Campaign，并核对持久化 active_batch_ref。队列测试从实际 4 字段包和 8 表达式组推导预填调用数，保持容量/重投/原文件字节一致断言。旧字段生成隔离测试明确锁定历史 V1 契约，适配 4 字段包；V3 另有实际主流程测试。扩展离线 RegularRehearsalModel 实现新增语义、关系、假设和审查任务，使预算耗尽测试仍使用真实领域服务而不是绕过新版流程。待新提交 CI 核验，不宣称全量通过。
+
+### 2026-12-12 semantic decision validation and recovery
+
+Incident task e562736cde1f4716b172fd57457dd1f4 reports successful analyze_field_semantics return followed by an unresolved Campaign. At 43740646 the post-return validation rejects incorrect packet identity, classification, attribute shape or source evidence without a repair decision, and the Campaign masks the cause. The exact rejected response has not been inspected. Preserve strict source checks and accepted checkpoints. Canonicalize only exact, unique field-ID permutations before validation; log application-authored rejection details (stage, packet, row/attribute, attempt, model call ID) without model text. One distinct repair context per rejected semantic decision, bound to the original call and validation feedback; use the existing model journal and budget, retain both model receipts, record the accepted repair lineage. A repeated rejection pauses with a typed reason, not a generic unknown simulation message. Corrupt saved evidence and model/transport failures are not treated as repairable semantic responses. New offline cases cover order normalization, one repair and preserved prefix after repair exhaustion. No real model or BRAIN request made; CI and actual task recovery remain unverified.
+
+### 2026-12-12 admitted model profile compatibility
+
+The user resumed task e562736cde1f4716b172fd57457dd1f4 at 19:56:49 and received ResearchSetupError at composition.py:175, exit 2. At 41ea9ad this is the full effective model profile hash check, before creating the model or BRAIN gateway. Comparison against 43740646 and 224ac988 confirms that the bundled role profile added review_native_signal -> research_executor, with all previously explicit routes and role definitions unchanged. The actual local task digest is not available. Verify the exact previous effective profile by removing only this known added route and comparing the full admitted SHA-256. Keep original admission and registry/config files immutable, retain all prior model-call replay and simulation evidence checks, and reject any other drift. The model profile mismatch now has a specific application error/progress code. Added offline tests for exact match, this additive migration, unchanged existing task routes, backend/default/other-route drift, and no mutation. No real provider or simulation invoked; CI and local recovery remain to be verified. A separate model prompt/receipt mismatch, if present after startup, remains a distinct recovery issue.
+
+### Native preparation boundary correction
+
+At 249faab Ubuntu ran 1672 tests, 2 failures / 6 errors / 1 skipped; all eight failures originate in the one-call offline preparation runtime rejecting the extra Native review. Preparation handoff is an explicit independent-authorization boundary even if ExecutionContext has no binding. Pass preparation_only from both native runners, retain independent review on ordinary research, and preserve existing budget and journal semantics. No increase in allowed model tasks or dispatch authorization. Pending new CI.
+
+### 2026-12-12 historical semantic prompt replay
+
+Task e562736cde1f4716b172fd57457dd1f4 failed at replay.py:76 after the
+admission compatibility fix. The matching call's route hash differed.
+Compared 43740646 and 224ac98: both semantic prompts gained repair
+guidance and the knowledge policy stayed unchanged. Local historical
+digest unavailable. Add exact predecessor/successor replay compatibility
+for these two tasks only, requiring terminal successful audit, same
+role/backend and original identity/context/response/usage verification.
+New calls retain the current prompt; historical receipts remain immutable.
+Added offline replay and negative regression cases. No live provider or
+BRAIN request; CI and local recovery not yet verified.
+
+### Current-only execution contract cleanup
+
+User approved dropping legacy execution compatibility. Removed the two
+historical route/prompt migration exceptions and the old 8/16-field cursor
+conversion. New task/admission and Campaign records carry research_contract_version=3;
+older/missing versions cannot resume or acquire a new launch; historical
+queued records stay visible and do not reenter the queue. Regular field
+generation uses only the V3 signal path; old readers remain for historical
+evidence, not generation. New structure-plan execution requires schema 6.
+No original task, model receipt, platform intent, cache or result is deleted,
+reclassified as settled, or rewritten by the version check. Legacy standalone
+non-field evidence readers and storage schema migrations are intentionally
+retained for inspection. Added contract tests; automatic CI may still expose
+fixtures that assumed old execution. No live model or BRAIN operation invoked.
+
+
+## 2026-12-12 流水线 M1/M2 首批施工（待验收）
+
+新增完整 family 微批组装、组策略恢复校验和阶段日志。专项 tests/test_signal_family_grouping.py 已编写，尚无执行证据。未运行真实模型、Simulation、Alpha 提交或全量回归。旧验收结果不能证明此提交通过。
+
+
+## 流水线 M2/M3 第二批施工（待验收）
+
+增加有限预算 family 分组、未提交跳过证据、零预算停止新生产、连续已读回组增量资格/归因。新增专项测试定义，尚未执行。未调用真实模型或 BRAIN，不把源码核对写成运行通过。
+
+
+## 流水线第三批施工（待验收）
+
+新增排空期间的有序资格/归因及预算跳过前缀处理；新增关系图谱复用来源绑定和 AST 有界缓存。专项测试代码新增，未运行项目回归；未使用真实 BRAIN 或模型。
+
+
+## 流水线第四批施工（待验收）
+
+增量 manifest、原输入重放时的孤立组校验、稳定语义请求及兼容精确来源缓存；新增专项测试定义。当前容器 git ls-remote 失败（无法解析 github.com），GitHub 连接器可读取及提交；此前推送自动触发离线 CI，不能以取消或运行中的 workflow 作为通过证据。未调用真实 BRAIN/模型。
+
+
+## 流水线第五批施工（待验收）
+
+新增统一模型、回测及资格阶段数值观测，Gateway RPC/锁等待和 Runtime 槽位诊断；读回就绪与反馈原子发布，资格反馈绑定已保存 gate 指纹，预算耗尽时仍可恢复原冻结模型包。新增反馈及进度测试。b65b6de 的自动 CI 48987961461 / 48987961439 已观测到编译、若干 smoke/prepared/readiness 子步骤通过；最终全量结果与本提交的验证尚无证据。没有真实模型/BRAIN 调用或 Alpha 提交。
+
+
+### 增量机制反馈收口
+
+已读回并完成有序资格处理的子批次，复用原 mechanism_memory 证据校验与预登记实验规则，最多投影六条具有真实已验证观测的实验记录至下一模型包冻结快照；保留实验身份、源摘要、结果/回执摘要和结论边界。不将缺失数据视作失败，不修改假设、正式资格或历史回执。旧快照没有此键时保持原请求语义。新增投影单测；尚无当前提交运行证据。前一批“增量机制实验反馈”代码缺口已处理；独立资格调度、细粒度变化字段池复用、完整 UI 指标及最终性能和故障演练仍未关闭。
+
+
+### 精确语义包复用及工作台观测
+
+同一 Dataset 目录内，新批次若完整画像不可复用，仍可复用精确匹配的字段语义包：键包含完整稳定包、Dataset 语义、scope、包序号与任务请求；校验字段身份、证据及调用来源。已开放恢复批次不从缓存代替可能已发起的模型调用，仍走原 journal。完整字段池计划及关系图谱校验不变。工作台 task list 从本次 launch 的有界 progress 窗口投影最近各阶段指标，区别预算不足未提交与异常组，明确指标仅为观测，不参与准入。新增离线测试；当前提交尚待 CI。细粒度缓存仅在包请求完全一致时复用，不声明单字段脱离上下文可复用。
+
+剩余验收：独立资格 I/O 调度（当前单写者在包间/排空时顺序处理，平台读回独立）、性能基线和全量故障/多 OS 回归尚未关闭。真实回测、Alpha 提交和合并 main 均未执行。
+
+
+## macOS V1 专项验证：临时目录规范化（待复验）
+
+用户在 macOS Python 3.13.14、源码基线 addb548 报告 1 error / 3 failures：first_packet_published_before_final、graph_reuses_exact_semantic_snapshot_with_origin、full_pool_packets_and_same_source_reuse、stable_semantics_reuses_when_only_screening_statistics_change。源码核对：正式 BatchContext 与 ExpressionGroupRepository 均 resolve 根路径；新增专项 SimpleNamespace fixture 未规范化 tempfile 根，macOS /var 系统别名可能触发严格祖先 symlink 检查，导致组写入被拒、共享 profile/packet/graph 缓存失效。修复 fixture 入口为规范路径，不修改业务缓存、指纹、写锁或路径安全检查；补充缓存目录和回测组目录真实 symlink 拒绝用例。用户日志未包含总运行数，不能宣称其他专项全部通过。当前待用户 macOS 复验，未运行真实模型、Simulation 或 Alpha 提交。
+
+
+## macOS V2 本地集成验证（待复验）
+
+用户日志：128 tests / 6.962s，15 errors + 3 failures。全部已报告异常发生于非规范临时路径（/var 与 /private/var）：BatchRepository 祖先符号链接拒绝 13 项、relative_to 不同路径拼写 2 项、is_relative_to 失败 3 项。集中规范化共享 streaming fixture、independent runtime 的状态/快照根、结构研究及 research agent 测试入口。不修改正式路径防护。静态检查另发现 DatasetStructureResearchTests 仍调用 v2 研究生产入口（已由现行 v3 约束明确拒绝），更新为完整 v3 语义/图/假设/经济审核夹具，失败家族禁止 baseline fallback；新增旧 v2 不发起模型或回测的拒绝测试。此为源码修正，当前提交尚待 macOS 和 CI 实际复验。推荐按现有 CI 使用规范 TMPDIR 运行剩余本地测试。不执行真实模型/BRAIN/Alpha 提交。
+
+
+## V3/V4 macOS 全量验证及集中修复（待复验）
+
+用户提供 a4f8a5e 实测：1699 tests in 138.032s，FAILED (failures=7, errors=4, skipped=1)，其余 1687 未报告失败或错误。V2 用户确认通过，未提供具体统计。11 项失败的源码审计及修复：6 项连续队列测试迁移 V3 和实际 4 字段 cursor；1 项 Campaign 旧版执行假设迁移 V3，保留 pre-POST rejection、unknown receipt、reservation、原组字节和明确恢复；2 项当前任务 recovery/workbench fixtures 补契约版本；1 项有限预算测试改为校验实际单 family POST、不同表达式、READ_BACK、预算和无未知；1 项 canonical docs 检查通过归并原整改文档处理（不变更文档校验断言）。合计 11 项：连续队列 6（3 errors、3 failures），Campaign 1、恢复/Workbench 2、预算 1、文档 1。未执行本次本地测试或真实模型/BRAIN 操作；等待专项与全量复验，不宣称运行通过。原独立整改文档已归并到 CURRENT_DESIGN.md 第 10 节。
+
+
+### 2026-12-12/13 本地与跨平台全量离线验收
+
+- 验证源码：`f5f66f3cddf18a5df7d795f1d0b9e1217b47c5d8`。用户确认 macOS `python3 -u -m unittest discover -s tests` 通过；用户未提供本次具体计数及耗时，因此本地不推定为 CI 的统计。此前 V2 用户确认通过；前述待复验条目属于历史记录，以本次结论为准。
+- GitHub Actions [48992811386](https://github.com/Justices/alpha_explore_agent/actions/runs/48992811386) 已完成，5/5 jobs success。直接核对日志：Ubuntu Python 3.11 1700 tests / 88.670s / OK (skipped=1)；Windows Python 3.11 1700 / 400.977s / OK (skipped=3)；macOS Python 3.11 1700 / 98.606s / OK (skipped=1)；macOS Python 3.13 1700 / 123.820s / OK (skipped=1)；AGY SDK contract success。无失败或错误；跳过项不计作通过。
+- 隔离准入工作流 [48992811407](https://github.com/Justices/alpha_explore_agent/actions/runs/48992811407) 本次核对：authority-contract-offline (ubuntu-latest, 3.11)=success；authority-contract-offline (windows-latest, 3.11)=success；authority-contract-offline (macos-latest, 3.13)=success。未完成 job 不作通过认定。
+- V1–V4 已有当前源码全量离线回归通过的证据（其中 V3 为现有测试覆盖范围内的恢复验证），此前 11 项回归异常已清除。M1–M6 不因全量回归通过而自动完成：仍缺同 fixture 的性能基线比较、资格 I/O 独立调度及对应故障/时序专项验收、完整指标覆盖核对；V5 真实运行未获本轮授权，真实 Alpha 质量和吞吐尚未验证。未执行真实模型、BRAIN Simulation、Alpha 提交或合并 main。本次仅补验收文档，不修改运行源码。
+
+
+### M3 资格只读 I/O 独立预取与预算状态修正
+
+基线 23b5cb6（此前 f5f66f3 全量离线 1700 tests、跨平台成功）。本次保持现有 FieldPipelineFactory、SimulationDispatcher、BatchRecoveryService、BatchCompletionService 和 RegularBatchQualification 职责，新增一个任务内有界 QualificationPrefetch，只在非 Controlled 的 v3 deferred Regular/PPA 路径，对已验证 READ_BACK 生产回执启动可选年度统计读取。每任务最多两个 worker，未消费/执行中/已完成的预取条目合计不超过 2×任务预留槽位；队列满时不阻塞派发。只调用既有绑定平台端口的 get_alpha_yearly_stats；不读写 Case 状态、不提前取得 RA/correlation 准入、不请求模型、不创建新回测。使用完整回执字节和 rows 摘要、绝对 child 路径及 Alpha ID 顺序绑定可选证据，60 秒内有效，过期、失败、未知或超容量回归原同步读取。任务结束/异常/停止时关闭 executor 并等待正在运行的读取退出，未启动读取可取消。已完成数据可由最终有序资格阶段复用。模型包边界若首个已读回组的预取未完成，则继续生成，不等待预取或越过组顺序。Case/retained/RA/local self/platform PC/SC/pairwise/Candidate/Preferred/模型归因继续由同一研究所有者串行处理，正式资格阶段必须重新读取 Alpha details，完整 gate 不变。预取 telemetry 进入现有进度源；新增预算不足组在当轮汇总的明确原因，不把已验证的预算跳过标记为未知 POST。
+
+验收：新增 tests/test_qualification_io.py，覆盖有界非阻塞、回执篡改/过期、可选读取失败、首组预取未就绪不阻塞模型包、严格有序 Case 提交、真实离线完成服务复用年度数据而仍新鲜读取 RA。提供 `python -m tests.benchmark_qualification_io`，固定合成延迟、8组×3轮，对比同步和异步只读等待，校验完全相同的年度证据及调用数；仅测该局部机制，不作为真实 BRAIN 或全流程吞吐基准。默认只读预取窗口 60 秒及最大 2 worker 是保守工程选择，需结合实测再调整；实际 Gateway 共享 transport 锁，可能限制真实并行收益，未修改 transport 授权或锁机制。尚待新提交专项/全量 CI 和本地 benchmark；完整资格 I/O（RA/相关性/retained）的独立调度以及故障隔离与全流程性能对比未完成，不宣称 M3/M6 完成。未执行真实模型、BRAIN、Alpha 提交。
+
+
+### M3 年度统计局部性能验收及正式资格读失败隔离
+
+用户本地执行 `python3 -m tests.benchmark_qualification_io`，基线 ed8d200；固定 8 groups、model delay 30ms、read delay 20ms，三轮 serial 总耗时 421.711/419.096/420.313ms，prefetch 254.123/253.862/255.415ms。均值 420.373→254.467ms（-39.47%，1.652×）；每轮 P50 等待均值 21.429→0.325ms（-98.48%），三轮最大等待 25.713→0.743ms。两模式每轮均 8 diagnostic reads；程序完成输出意味着相同证据及调用数断言通过。仅关闭年度统计预取局部性能验收，不外推实际 Gateway、RA、相关性、整体槽位或 BRAIN 吞吐。ed8d200 的离线 CI [48994797870](https://github.com/Justices/alpha_explore_agent/actions/runs/48994797870) 5/5 success，独立准入 [48994797969](https://github.com/Justices/alpha_explore_agent/actions/runs/48994797969) 3/3 success。
+
+本次新增 QualificationReadPending，仅当正式资格第一次读取 Alpha details 时收到明确 NETWORK_READ_UNAVAILABLE 且尚未写入 Case/gate 才允许隔离。在 deferred 组内，已有合法回测可继续派发并读回，禁止同轮重复资格读取；研究所有者保持原有顺序，暂停该组和后续资格提交，避免遗漏 contender、改变 pairwise 或将未完成组提升为 Candidate。父 results 分别记录 pending_groups（未知回测）与 pending_qualification_groups（回测已读回、资格未完成），后者保持 Campaign reservation 并要求显式恢复，不另占回测槽位、不重发。未明确网络读错误、连接不可用、ID 或来源不匹配仍按原阻断逻辑处理。停止、预算耗尽不能把待资格状态覆盖为完成/partial。Workbench 已读回中附带待资格组计数（以子 results 是否已落盘为观测，不是正式资格证据），不增加槽位计数。新增闩锁测试注入第1组资格查询失败，第2/3组仍 POST/readback，原意图字节不变，恢复按 1/2/3 资格顺序且不重投；另验证异常类型与无 Case 写入及 UI 投影。待本提交 CI，不宣称测试已通过。
+
+工程选择：继续保留 RA fresh details、retained/local self、平台相关性及 pairwise 的同一 Case 所有者有序取证与提交。只读年度统计可重叠，不能用旧 RA 或脱离 contender 版本的 PC/SC 结果作为准入；完整资格 I/O 独立调度、相关性/retained 实测成本、两组 pairwise 冲突一致性与全流程性能基线仍未关闭。此次不新增真实调用、不放宽 RA、相关性或授权、不合并 main。
+
+
+### M3 RA/相关性取证收口：独立 PC/SC 等待、PnL 快照复用、有序提交
+
+基线 71acb9e：常规离线 CI [49054145324](https://github.com/Justices/alpha_explore_agent/actions/runs/49054145324) 5/5 jobs success。独立准入 [49054145271](https://github.com/Justices/alpha_explore_agent/actions/runs/49054145271) 本次查询：authority-contract-offline (macos-latest, 3.13)=success；authority-contract-offline (windows-latest, 3.11)=success；authority-contract-offline (ubuntu-latest, 3.11)=success。本批继续原资格链，不引入新的平台会话或研究阶段。AlphaAuditReader 在独立 fresh RA 与完整本地 self 门禁之后，PC 和 SC 均缺 terminal 平台检查值时使用最多两个只读 worker，各端点原有五次轮询上限/Retry-After 不变，允许等待重叠。仅一个端点缺值直接读取，均有值则零额外相关性 GET。worker 不写 Case、不提交 Alpha、不做 pairwise、不共享可变 audit cache，返回值仍由原所有者顺序归并；异常独立保留另一端证据、任务退出前 join。共享 BrainHttpClient 继续串行化单 Session 请求，不宣称两个 HTTP 请求物理同时发出。
+
+完整 PnL 的 date/interval 转换与原始 payload 在已有同 batch/fresh canonical audit 缓存生命周期内一同保存；prepared series 不可变、无持久化、无跨新审核快照复用，不缓存缺失 PnL 或最终相关性 verdict；计算仍使用原有日期交集、四年窗口和数学方法，每个 PnL 文件完整性校验/证据绑定不变。新的 batch 或 canonical audit 重新取证，未减少必要的新鲜 RA GET。local self 返回实际 fresh RA details，正式所有者验证 Alpha identity 及 RA state 一致；初始 prefilter 与 retained 第二次 prefilter 均禁止矛盾快照，retained 第二次 RA 失败/未结算时撤销授权、相应剔除或标记未核实，未结算必须阻止新 Candidate。已确认 RA 后仅相关性不可用仍保留已知指标失败与原比较语义；不把网络读取失败当作 RA 失败。Runtime check_platform 发现 fresh RA 失效时撤销旧 local-self 授权，不得稍后仅凭旧 prefilter 请求 PC/SC。canonical audit 仅比较资格相关快照字段，fresh details 继续用于最终 reconciliation。
+
+新增离线验收：双端点闩锁（PC 等待时 SC 必须推进）、terminal 值复用与缺失读取、RA 失败后旧授权失效、每 batch prepared PnL 转换次数及下一 batch 刷新、精确日期对齐/不可变性、retained 第二次 RA PENDING 及新 Candidate 阻断、真实离线保存 READ_BACK 回执在合成乱序 ready 事件下通过 FieldGroupRecovery 顺序恢复，与同一 fixture 串行 Case/Pairwise/Candidate/Preferred 状态比较并核对原 POST 数和意图字节。测试代码已增加，新提交尚待 CI；不得将已通过的上一 HEAD 当作本次结果。
+
+M3 剩余边界：当前调用者 gateway RPC 整段仍持传输锁，底层 HTTP Session 逐请求串行；双端点等待重叠并不等于资格 RPC 不阻塞回测派发。必须再解决慢相关性/retained 读取时任务内健康回测 RPC 的隔离，或用实测证明现有边界满足退出条件；保持唯一账户 Session、RA fresh 以及 Case 单写者，不能直接用多 Session 绕开授权和锁。M1/M5/M6 全流程指标、故障和性能基线仍待收口。没有真实 BRAIN/模型/提交及 main 合并。
+
+
+### M3 共享 Runtime 资格 I/O lane：短 RPC 登记、独立执行及收集
+
+上一基线 a2b53a6 的常规跨平台 CI [49055637765](https://github.com/Justices/alpha_explore_agent/actions/runs/49055637765) 已完成，Linux/Windows/macOS 3.11/macOS 3.13/AGY 五个 jobs 均 success，包括新增真实离线回执的乱序 Pairwise 对照。独立准入 [49055637766](https://github.com/Justices/alpha_explore_agent/actions/runs/49055637766) 最近查询 macOS/Ubuntu success，Windows 当时尚运行，不计作全部通过。
+
+针对慢 RA/local-self/PC/SC/canonical audit RPC 持有 Gateway transport lock 的瓶颈，本批在已有 BrainTaskRuntime 内增加 QualificationReadJobs，只有已准入、持完整槽位预留的普通共享 Runtime 连接才能协商 qualification_read_jobs_v1。内部 begin/collect 命令仅允许精确 CaseBinding 的 get_alpha_details/get_alpha_yearly_stats/get_alpha_pnl/check_local_self_correlation/check_correlation/audit_alphas；禁止任意嵌套命令、模拟提交、tag、Alpha submission、未绑定调用；原客户端 RA 门禁、Runtime fresh RA/local-self/canonical audit 及 read_only/guarded 正向白名单不变。旧 Runtime 无 capability 时沿用原同步路径，协议 2 无需额外连接、Session 或配置。
+
+每连接最多一个资格读取 worker，执行中和完成未收集均占该 lane，不占 SimulationJobs / 账户回测 executor / 回测槽位；同步原资格命令不能与 lane 并发，Case、retained、Pairwise、Candidate/Preferred、model 仍由原研究所有者有序提交。canonical audit 仅写原 audit evidence。Gateway 先登记，再收集唯一 job ID，单次 collect 等待最多 25ms（服务器上限 50ms），未完成时在 transport lock 外间隔 25ms；模拟派发/读回通过原 socket 的原 RPC 继续，无新平台 POST，不自动重放失联或失败请求。错误经原 envelope 返回明确 recovery_code。任务断开/关闭必须 join 原资格 worker，结束前不释放执行 lease 或 task allocation。唯一 BrainHttpClient 继续逐 HTTP 请求串行，平台网络重试与速率限制未改变；不承诺实际 HTTP 并发。
+
+新增 tests/test_qualification_rpc.py：使用真实本地 TCP/JSONL Gateway/RuntimeTransportServer + FakeClient，无外网、真实模型或真实 Simulation。在 PC 查询闩锁未释放时，验证同一 socket 仍能获取槽位、收集已完成的 simulation job，且不新增槽位或 POST；验证重复/错误 job ID、原同步资格操作竞争拒绝、越权命令和 guarded/read_only 拒绝、旧 capability 同步兼容、原 typed error 不重放、断连先 join 后释放额度。新增 `python -m tests.benchmark_qualification_rpc`：同一固定 150ms 合成 Alpha GET、三轮已完成 job 收集，对照同步兼容模式和当前 lane 的 collect 等待 P50/max、资格耗时、读取次数及结果一致性；加入现有 Linux 离线 CI（无新阶段）。本批 CI 和基准尚待实际结果。
+
+M3 实现状态：年度预取、资格查询失败隔离、独立读回、增量归因/机制反馈、RA 与 PC/SC 顺序、retained 复审、Case 有序提交及共享 Runtime 慢资格 RPC 与健康回测 RPC 解耦均已实现或已有专项覆盖；须等本次 HEAD 的真实 socket 回归与合成对照运行成功再关闭 M3。边界：研究/模型所有者仍串行等待正式资格，已发布库存可独立消费；单 HTTP 请求本身仍需共享 Session 锁，不能把 RPC 隔离解释为平台网络并行或实际吞吐保证。未批准真实 BRAIN 验收，完整流水线性能、M1/M5 指标覆盖及 M6 最终故障回归仍待收口。无真实模型、BRAIN、Alpha 提交或 main 合并。
+
+
+### M3 Socket 验收夹具修正（待复验）
+
+5c82e89 在用户 macOS benchmark 和跨平台 CI 中出现一致的握手失败。Ubuntu 完整回归 [49056508105](https://github.com/Justices/alpha_explore_agent/actions/runs/49056508105) 日志为 1722 tests / 5 errors / 1 skipped，5 项错误均发生在新增 QualificationRPCTests.connect，尚未测量资格 I/O。根因：测试使用非法的 "fixture-task" ID，真实服务 task_stop_flag 调用 task_directory 时要求 32 位小写十六进制，正确拒绝了连接。改为 uuid4().hex 的 task/launch ID、正式 WorkspaceBinding/WorkspaceRegistry、同一 ID 的槽位预留和释放，模拟 supervisor 仅返回精确身份对应的真实 workspace，并断言握手后的 runtime binding。benchmark 复用该夹具，无需修改生产 Gateway、Runtime 准入或禁重放约束。尚无本次复验通过证据，不关闭 M3；无真实模型、BRAIN 回测或提交。
+
+
+### M3 离线验收关闭（2026-12-13）
+
+状态：**M3 CLOSED_OFFLINE**。验收源码 `a14c97ecd49f89e258a44d42d1a5d36bc8796e25`；此前 5c82e89 的五项握手错误已由合法任务身份和 WorkspaceBinding 夹具修复，生产准入不变。本条为当前验收结论，覆盖此前历史记录中的 M3 待复验状态。
+
+- 常规跨平台 CI [49059990586](https://github.com/Justices/alpha_explore_agent/actions/runs/49059990586) 5/5 jobs success（Ubuntu/Windows/macOS 3.11/macOS 3.13/AGY SDK）；独立准入 [49059990581](https://github.com/Justices/alpha_explore_agent/actions/runs/49059990581) 3/3 jobs success。Ubuntu 日志实核 1722 tests / 74.329s / OK (skipped=1)，无 failure/error；不把 skipped 算作通过。新增 RPC 测试包含健康回测收集、重复/越权拒绝、网络错误不重放、旧协议兼容与断连资源回收。
+- 用户 macOS 同一 socket、150ms 合成 GET、每模式三轮：serial collect 155.187/150.580/155.002ms，lane 26.607/29.992/26.521ms；P50 155.002→26.607ms（-82.83%，5.83×），max 155.187→29.992ms（-80.67%）；资格读取 P50 154.874→163.284ms（+8.410ms，+5.43%）；两模式各 3 Alpha detail reads，完成输出代表程序的回执与调用数一致性断言通过。
+- 同源码 Linux CI 独立复现：collect P50 150.519→25.387ms，max 150.573→25.438ms；资格读取 P50 150.441→151.602ms，两模式各 3 reads，回执一致性断言通过。结合 ed8d200 年度统计局部性能记录、71acb9e 查询失败隔离、a2b53a6 的 RA/PC/SC 与乱序 Pairwise 对照，以及本次全量回归，关闭计划中 M3 的离线功能和局部性能验收。
+- M3 边界：按已有退出条件，验证健康已发布回测能继续收集、资格与未知回测状态分离、原序 Case/Pairwise 与串行对照一致、原有 RA 门禁和回执/恢复/预算约束不变，增量归因与冻结反馈已有专项回归。独立资格 lane 不是新的 Case 所有者；研究线程仍有序等待正式资格，单 HTTP Session 不并行发出请求，不能据局部合成 fixture 推断真实平台吞吐或收益。此次不增加绝对延迟硬阈值，不用真实回测替代离线证据。
+- 下一工作包：M1/M5 集中全流程固定 fixture 性能与指标覆盖核对（首合法组 ready→POST、首 POST、合法槽位占用与未知占用、队列背压、读回→资格/归因/反馈、模型调用与 token、HTTP/重试/锁等待、持久化成本；Regular/PPA/Super/Optimization 原生语义及工作台/CLI 同源），随后 M6 最终集中回归与文档收口。未验证的指标不视为通过；V5 真实平台验证另行授权。本次仅补验收文档，不修改生产代码、不调用真实模型/BRAIN、不提交 Alpha、不合并 main。
+
+
+### M1/M5 集中指标覆盖与固定流水线性能基准（待运行验收）
+
+基线 08907ea（M3 CLOSED_OFFLINE）；本批不改变 research contract、group/intent/receipt、完整配额、RA、相关性、Candidate/Preferred 或 Controlled 授权。现有 progress JSONL 加入毫秒时间、实际 deferred/队列容量/预留与槽位快照、低水位恢复等待、已发布组 payload/manifest 当前字节、冻结反馈行数、语义画像/字段包/关系图缓存命中与未命中（恢复原证据单独计数）、意图 PREPARED→POSTING 与 POSTING→READ_BACK、回读→批次资格落盘、回读→归因及归因未决；共享 QualificationService 增加原生资格取证耗时，Super/Optimization 在原生执行状态持久化后发 batch_qualified，不套用 Regular family。PPA 在可确认 profile 的 Regular 生成、资格批次、归因等事件单独标记；共享 SimulationIntent 的 workflow 仍为 regular，不改旧证据 schema。意图时间包括恢复停顿，不等于实际 HTTP POST/网络延迟；缺少时间、倒序或无法读取的指标保持缺失。进度为辅助观测，不能用于准入、判定完成或释放容量。
+
+Workbench Task List 复用同一 progress 文件，增加最近观测窗口内模型返回/失败、已报告 Token 和缺失用量、缓存命中/未命中/恢复复用、分阶段延迟及 P50/P95 的 API 投影；窗口不是任务终身统计，事件发生次数不是唯一 Alpha、唯一调用或已验证业务结果。原有 expression queue 与真实 account capacity 状态仍来自持久化记录与 Runtime；不混合两类数据。原生资格使用统一阶段，不改 Super selection/combo 或 Optimization 独立分支。新增 tests/test_pipeline_progress.py 专项覆盖缺失/倒序时间、未报告 Token、分布与缓存统计。
+
+新增 `python -m tests.benchmark_research_pipeline`，固定 24 个 synthetic standalone fields、2 槽位、20ms 模型/80ms 模拟服务延迟，同一当前 v3 Regular/PPA 真实 domain services、journal、持久化、simulation coordinator、资格和归因，分别运行兼容串行和 deferred 模式；只有平台/模型端口为替身。比较首个 group-ready 到替身 POST、全程耗时、读回及归因延迟、合成服务占用积分/全程预留容量、最大占用、组/表达式数、模型/替身调用数、合成 provider usage、最终文件数/字节、完全相同表达式与 gate 状态及 READ_BACK/归因。Linux CI 自动运行；不强加未测绝对延迟阈值。此为当前串行对照，不是原历史 HEAD 的实测；模型 usage 是固定合成报告，替身调用数非真实 HTTP；全程预留利用率非仅有 ready 工作时的合法可用槽位利用率，落盘体积非累计写放大。真实 HTTP/429/锁等待现有 debug 日志尚未统一成跨进程可归属计量，完整 ready/未知占用时间积分、冷暖缓存对照、Super/Optimization 端到端性能及最终 M6 故障矩阵仍需补证据。未运行本次 CI/benchmark，不关闭 M1/M5/M6；未执行真实模型、BRAIN、Alpha 提交或合并 main。
+
+补充：Task List 的 native_simulations 仅投影已验证 schema/request fingerprint/合法 transition 的 Super/Optimization intent，按既有 workspace 归属过滤共享任务，无法证明归属的记录不计入；区分 PREPARED、POSTING/RESPONSE_RECEIVED、READ_BACK、OUTCOME_UNKNOWN、STOPPED 与不可读。它不是 Candidate 或平台实时占用证明；Regular 原表达式组队列与 native intent 分开展示。最近窗口还按 workflow 分列事件次数，UI 时延标记原 workflow。新增离线归属/损坏意图投影测试。
+
+
+### M1/M5 Runtime HTTP 计量及首轮全流程基准证据
+
+基准源码 3ecb89e；Ubuntu [49065397758](https://github.com/Justices/alpha_explore_agent/actions/runs/49065397758) 1725 tests / 63.064s / OK(skipped=1)，Regular/PPA 固定 24 fields、2 slots、20ms/80ms 合成延迟的基准成功输出。Regular serial→deferred: 2289.638→2019.099ms，首组 ready→替身 POST 588.473→20.014ms，首 POST 968.384→398.413ms，合成全程预留槽位利用率 0.106439→0.122167，max occupied 1→2。PPA: 2386.272→2037.144ms，ready→POST 601.006→20.401ms，首 POST 990.936→401.004ms，预留利用率 0.102263→0.121113，max occupied 1→2。每组模式均 6 groups/24 expressions/31 model calls，合成 provider usage 3100 input/620 output，Alpha details、yearly reads 各24，无重复 POST，最终 expression/gate 对照与归因断言通过。Regular readback→qualified P50 63.514→201.245ms、readback→attribution P50 104.787→242.606ms；PPA 对应 70.816→194.493ms、114.292→237.129ms。并行首发收益明显，但有序资格/归因积压有所增长，不能据此宣称全流程反馈延迟全面下降。落盘 Regular 4624862→4893156 bytes，PPA 4657596→4933390 bytes（均471→477 files）。这些是当前串行兼容与 deferred 对照，不是历史代码基线、真实 BRAIN 吞吐或真实 token 使用。
+
+本批进一步复用账户 Runtime 单 Session：增加固定 route 分类的 RuntimeObservations，仅绑定已准入普通任务连接，在已有 BrainTaskRuntime.dispatch 的作用域记录 logical transport operation、client attempt、实际 Session HTTP request（包含认证/GET重新认证）、429、重试实际等待和 Session lock wait；异步 simulation collector 显式携带同一计量 owner，资格 worker 使用原 copy_context；不改变 HTTP 请求、授权、重试、共享 Session 或占用语义。按 kind/method/endpoint 仅保存 count/sum/max/429/异常，不保留 URL、Alpha ID、headers、body、账号或凭证；不保存逐请求明细。Workbench 使用原 QueryService 获取 exact task_id+launch_id 的当前连接或已结束连接观测。保留最多64个已关闭连接快照（仅当前 Runtime 内存，重启/淘汰后明确不可用，不冒充持久化任务总量）；跨连接、认证预热与无任务 catalog maintenance 不归入任务。新增真实 BrainHttpClient 注入 mock Session 的物理请求/429/重试/锁等待及 worker 隔离测试，真实本地 Socket 验证资格 worker 的归属和断开后快照。待当前提交 CI；M1/M5 尚未关闭：ready/unknown 实际槽位时间积分与冷暖缓存对比、native 端到端性能仍需补齐，真实平台另行授权；保留 M3 离线关闭结论，不更改资格规则。
+
+### M1 算子目录冷暖缓存专项（待当前 HEAD 运行）
+
+基线 9a86650 常规离线 CI [49065759051](https://github.com/Justices/alpha_explore_agent/actions/runs/49065759051) 与隔离准入 [49065759045](https://github.com/Justices/alpha_explore_agent/actions/runs/49065759045) 均 completed/success（本次未核对逐 job 测试数）。本批避免固定引用的重复 journal 读取并增加 Runtime 连接级目录来源观测，保留字节/摘要/身份/有效期的原证据检查。新增 test_catalog_on_demand.py 三项回归及 python -m tests.benchmark_operator_catalog，纳入既有 Linux 离线 CI。预期 cold GET 1；same-case hot 24 次 GET 0、journal 24、归档 0；new-case task pin 24 次 GET 0、journal 72、归档 0；new task shared warm GET 0；reconnect task pin GET 0。预期值来自代码路径与断言，不是本次运行结果。各阶段统计本地耗时（含锁与文件绑定，替身无真实网络），实际 Runtime catalog_lookup 指标不含目录锁等待；新任务共享热缓存仍调用 archive 验证版本，不表示重复写入。当前提交尚未完成 CI 或本地实测，不关闭 M1/M5/M6，不声明真实平台吞吐或 token 收益。未执行真实模型、BRAIN Simulation、Alpha 提交或合并 main。
+
+### M1 算子目录专项离线验收关闭（2026-12-13）
+
+验收源码 HEAD 0603ceb5d72546a51645747b2e63f5786ab81423。用户提供本地专项 24 tests / 1.632s / OK，24 项均通过。用户执行 python3 -m tests.benchmark_operator_catalog，真实本地 AccountRuntime、3 个替身算子、每个热阶段 24 次：
+
+| 场景 | reads | fake GET | archive calls | journal reads | total ms | P50 ms | max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold first case | 1 | 1 | 1 | 4 | 9.053 | 9.053 | 9.053 |
+| same case hot | 24 | 0 | 0 | 24 | 44.120 | 1.727 | 2.744 |
+| new case task pin | 24 | 0 | 0 | 72 | 102.112 | 4.147 | 5.299 |
+| new task shared warm | 1 | 0 | 1 | 4 | 7.189 | 7.189 | 7.189 |
+| reconnected task pin | 1 | 0 | 0 | 3 | 8.876 | 8.876 | 8.876 |
+
+51 次读取、1 次替身 GET，其余 50 次复用，合计 107 次 journal 读取。精确行内容与调用次数断言通过。GitHub Actions 常规离线 [49070843121](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843121) 与隔离准入 [49070843010](https://github.com/Justices/alpha_explore_agent/actions/runs/49070843010) 均 completed/success，本次未逐 job 核查统计。算子专项 CLOSED_OFFLINE，覆盖跨 Case、共享热缓存、重连、并发、篡改、过期、账号隔离和观测来源；不重复建设缓存。此处不是历史版本时间对照、真实 BRAIN 网络或生产吞吐证明。M1/M5/M6 整体尚未关闭，下一工作集中合法 ready/unknown 槽位观测和 native 性能及最终故障矩阵。无真实模型、Simulation、Alpha 提交或 main 合并。
+
+### M1/M5 槽位观测及原生流程基准（源码已实施，待验收）
+
+基线 4b0766f（算子专项 CLOSED_OFFLINE）。现有 TaskSimulationCapacity.snapshot 的默认返回和 admission 公式不变；显式 simulation_slots(include_diagnostics=True) 才对同一次 ledger.pending 所属任务的 marker 补读本地 progress，按 SUBMITTED、attempt/request/receipt 身份字段匹配、合法 recovery location 区分 task_receipt_recorded/task_unconfirmed。该分类仅是本地回执存在性观测，不是完整证据验签或远端 running 状态；缺失、未匹配、暂不可读均不释放原占用。不额外调用平台，不改变共享 Session、配额、gate、ledger 或恢复行为。
+
+Regular/PPA deferred dispatcher 在原有槽位查询处写 slot_capacity_sample；在已观察到 available=0 后的既有等待返回处写 slot_blocked_interval，ready_head 表示当前待处理组已通过本地 family budget 检查，尚未完成最终 simulation admission，不代表无条件可 POST。QueryService 和 Workbench 投影原有近期日志；对显式阻塞区间用起点样本估算未确认及有回执的 slot-ms，报告已分类区间数及时间覆盖，旧 Runtime 缺诊断、无已知分区时保持 null。未采样间隙、满本地 collector 路径、异常中断及重启不可推算为连续全程积分。此为保守有界观测，不是实际平台物理槽位时间；未改变实际等待或调度决策。
+
+固定 Regular/PPA benchmark 额外合并既有 groups_published 的毫秒 wall-clock 事件与替身服务 POST 起止，计算 synthetic service slot-seconds、published backlog group-seconds、存在已发布需求的 idle-slot-seconds，以及 busy/(busy+idle demand) 的条件利用率。该无故障 fixture 中所有已发布组最终精确提交一次；这是事后成立的合成条件，不等同线上任意已发布组已完成最终准入。时钟倒序、未对应的 POST 或不合法占用使断言失败。新增确定性时间轴与缺失/异常分区、回执不一致、默认 admission 返回不变的 tests/test_capacity_observations.py。
+
+新增 tests/benchmark_native_pipeline.py，复用已存在 FullMockWorkflowTests 的真实 native workflow、ControlTaskService、intent/readback 持久化与离线脚本端口，固定模型调用延迟 20ms、替身 simulation 80ms，分别测 Super 和 Super 来源 Optimization 的成功/丢失响应，统计全程/首替身 simulation、模型及 Gateway 调用、日志、落盘、budget/intent；核对 source 不变、成功 READ_BACK、候选未通过、丢失响应阻断和恢复不重投及意图原字节。沿用 fixture 的资格边界、模型 recorder 和知识替身；不宣称验证真实模型 journal/token、真实平台网络、Regular 来源 Optimization 或实际物理槽位。纳入现有 Linux 离线 CI。以上为新源码和断言，未实测通过；M1/M5 不关闭，实际任务完整合法 ready/unknown 时间积分仍有缺口，native Regular-source 对照和 M6 最终故障矩阵继续收口。无真实模型/BRAIN/Alpha 提交、无 main 合并。
+
+### M1/M5 本地验收补记（2026-12-13）
+
+用户确认 266404ace172be715f562cc0813052835b2e5d7a 本地验收通过（上一轮槽位专项、Regular/PPA benchmark、native benchmark 验收命令）；未提供逐项测试数量、耗时或性能输出，因此仅记录用户确认，不推定指标数值。对应常规离线 CI 49072372808 和独立准入 CI 49072372802 本次查询仍 in_progress，不计作通过。保留原采样口径、Super-source native fixture 及真实平台授权边界；不关闭 M1/M5/M6。
+
+### M5 原生性能基准补齐 Regular 来源（待运行）
+
+在已获用户本地通过确认的 266404a 基准基础上，扩展同一个 tests/benchmark_native_pipeline.py 为 Super、Super-source Optimization、Regular-source Optimization 各正常/丢失响应共六场景。Regular 来源沿用既有 planner 测试的 rank(ts_mean(x,20)) 到 rank(ts_mean(x,30)) 及 performance/source_diagnosis 证据契约；替身提供唯一 Dataset、MATRIX 字段和真实形状算子定义，走实际 source resolver、planner、branch、SimulationCoordinator、qualification 及 control 路径。断言 Regular 使用 simulate_batch、单表达式、原 Dataset 和 source ID，保存 intent 的请求一致；所有场景成功 READ_BACK 或失联 OUTCOME_UNKNOWN，失联 budget reserved=1/used=0、恢复不重发且 intent 字节不变。保留既有固定延迟和离线资格边界。新增两场景及强化断言尚未取得运行结果，不关闭 M5；真实任务合法 ready/unknown 全程积分及 M6 矩阵仍有缺口。无真实模型、Simulation、Alpha 提交或 main 合并。
+
+### M5 原生性能专项本地验收关闭（2026-12-13）
+
+用户提供 58af526 对应的六场景 benchmark JSON，固定模型替身延迟 20ms、模拟服务 80ms。
+
+| 流程 | 正常总耗时 ms | 正常首模拟 ms | 丢失响应总耗时 ms | 丢失响应首模拟 ms | 正常 Gateway 调用 | 正常落盘文件/字节 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Super | 345.249 | 121.720 | 226.559 | 120.597 | 6 | 26/64888 |
+| Optimization Super source | 379.705 | 132.102 | 264.649 | 156.723 | 6 | 34/73418 |
+| Optimization Regular source | 376.152 | 128.768 | 236.071 | 127.841 | 8 | 34/75241 |
+
+六场景每次仅一次替身 simulation；正常三场景 COMPLETED/READ_BACK、budget used=1/reserved=0，丢失响应三场景 BLOCKED/OUTCOME_UNKNOWN、used=0/reserved=1。Regular source 使用 simulate_batch，另外两类使用 simulate_super；正常 Regular source 精确 Dataset/fields 各调用一次。基准完成表示其既定断言通过；JSON 本身不包含 HEAD 或完整测试日志。模型调用来自 scripted recorder 计数，非生产模型 journal；Token null、capacity samples=0 不可解释成零消耗或零占用。原生性能专项 CLOSED_OFFLINE，非真实平台或历史版本性能提升。58af526 的常规 CI 49072880315 与隔离 CI 49072880326 本次查询均 in_progress。M1/M5 整体尚待合法 ready/unknown 全程积分及 M6 矩阵；不得重复建设原生基准或算子专项。无真实模型、Simulation、Alpha 提交、main 合并。
+
+### M1/M5 持久化本地占用时间收口（实现完成，待运行验收）
+
+基线 31b626e；算子与原生六场景专项的本地关闭结论保留。现有共享 Runtime 的原 POST marker 附加 admission_ready_at/post_started_at；同一 progress 的 SUBMITTED/COMPLETE 写入附加 receipt_recorded_at/capacity_completed_at；首次完整 terminal evidence 写入附加 terminal_capacity_observed_at 及对应已验证 evidence_sha256，后续不完整诊断不得延长已释放时段。无需额外平台请求或新账本文件；原 ledger.pending/submissions 判定、配额、幂等、连接前失败证明与恢复机制不改变。
+
+复用 SubmissionLedger.records 的本地扫描，新增 retained_occupancy_timing：按当前账户与唯一 task owner 聚合保留 marker 的占用、未确认回执、已记录回执、最终准入到 marker 的时间；pending 至查询时间，已结算至记录的完成时间或与终态证明绑定的时间，单次 batch marker 计一槽。校验 attempt/request/receipt identity、状态、URL 形状、时区及时间顺序。时间缺失或不一致不作估算，部分扫描失败返回 unavailable。仅任务详情 API 输出 retained_occupancy_timing，不增加 task-list 轮询扫描；无 Runtime/账号不返回伪造数据。它是保留记录的本地 wall-clock 积分，含停机未结算时间，不是平台物理运行时长。已清除的 connect-timeout marker、删除记录、准入之前未观测的合法 idle 区间不在其中；正常 POST 传输期也属于未确认回执，不能等同于已知 OUTCOME_UNKNOWN。连续实际合法容量利用率仍需要真实外部占用/可用性观测，不得将采样或本地账本冒充该实测指标。离线需求条件利用率沿用固定合成 fixture。新增真实替身 Runtime 成功/失联、终态证据绑定及 deterministic 积分/缺失/倒序/账户隔离测试。以上仅源码施工；真实 BRAIN/model/Alpha 提交及主分支合并均未发生。
+
+## M6 集中验收入口（2026-12-13；固定源码待 CI）
+
+本次将 CURRENT_DESIGN §10.7 已有17项场景映射到现有测试，不另建阶段或重复执行一套平行测试。以下列出已核对模块/代表方法；同一 HEAD 的完整 suite、Linux 四个 benchmark、macOS CLI、AGY SDK 与独立准入均成功后再审查退出条件。不能把已存在的测试方法、较旧提交的成功日志或未执行的新测试认定为本 HEAD 已通过。
+
+| §10.7 场景 | 已有验证入口（tests/ 下模块） | 核对重点 |
+| --- | --- | --- |
+| 首个 family 不等待 final | test_signal_family_grouping.test_first_packet_published_before_final；test_continuous_expression_queue.test_start_waits_for_inventory_and_slots_consume_while_model_is_busy | 发布与派发早于生成完成 |
+| 3+3+3 完整家族 | test_signal_family_grouping.test_three_comparisons_do_not_split_at_eight；test_standalone_and_tail | 单组至多8且不拆 family |
+| 槽位耗尽及健康槽补货 | test_shared_research_scheduler.test_full_reservations_only/test_unknown_slots_are_not_reallocated；test_field_group_isolation.test_completed_sibling_keeps_refilling_while_unknown_stays_occupied；test_terminal_simulation_capacity | 固定配额与未知占用隔离；须注意这些是组合证据，不单独证明真实八槽同一时序 |
+| 生产高水位/低水位 | test_continuous_expression_queue.test_full_inventory_pauses_model_calls_until_consumer_takes_work | 闩锁验证背压 |
+| 低库存/无合法信号 | test_signal_hypothesis_contract.test_no_hypothesis_no_production_and_no_incomplete_family；test_dataset_semantic_evidence.test_no_hypothesis_can_be_recorded_without_fabricating_field_semantics；test_field_group_isolation.test_all_unknown_slots_block_replenishment_before_another_model_packet | 无信号与容量不足分离 |
+| 有限预算完整尾组 | test_signal_family_grouping.test_finite_budget_groups_keep_each_family_independent/test_budget_skipped_prefix_does_not_block_readback；test_simulation_budget | 不拆分、扣费、恢复 |
+| 增量反馈 | test_campaign_continuous.test_field_child_readbacks_supply_partial_feedback；test_signal_feedback；test_dataset_structure_research.test_attribution_can_see_a_parent_in_another_model_packet | 保存反馈与证据匹配 |
+| 慢资格及健康回测 | test_qualification_rpc.test_slow_correlation_does_not_hold_simulation_rpc_or_change_capacity；test_field_group_isolation.test_qualification_read_failure_does_not_abort_healthy_dispatch_or_repost_on_resume；test_qualification_io | 独立读回、失败隔离 |
+| pairwise 顺序一致性 | test_research_agent.test_out_of_order_readback_commits_match_serial_case_pairwise_results | 与参考顺序一致 |
+| RA、PC/SC 和 Preferred | test_candidate_pool.test_failed_ra_never_requests_correlations/test_strict_correlation_boundary；test_research_agent.test_ra_pending_discovered_by_prefilter_keeps_candidate_pending；test_retained_second_prefilter_ra_pending_blocks_pc_sc_and_new_candidate | 不跳过门禁 |
+| 连接前失败、丢失响应、未知槽位、读回 | test_independent_runtime.test_connect_proof_survives_crash_before_progress_checkpoint/test_old_connect_proof_cannot_release_a_later_unknown_post/test_interrupted_poll_resumes_saved_location_without_reposting；test_async_simulation_recovery；test_capacity_observations；test_terminal_simulation_capacity | 原占用、回执及时间统计不改变重放语义 |
+| 崩溃阶段与幂等 | test_continuous_expression_queue.test_resume_finishes_the_original_pool_without_changing_published_groups；test_campaign_pending_recovery；test_model_budget_recovery.test_crash_before_terminal_manifest_sync_uses_global_response_once；test_research_agent.test_attribution_retries_only_the_unfinished_group；test_independent_runtime.test_interrupted_result_write_is_verified_by_polling_not_reposting | 代表性故障点；逐个持久化写边界完整故障覆盖仍需日志及源码对照，不把代表测试当穷举 |
+| 停止、关闭与预算 | test_continuous_expression_queue.test_construct_setup_failure_drains_an_already_started_pipeline；test_independent_runtime.test_stop_cli_waits_for_inflight_post_then_blocks_later_posts；test_campaign_coverage；test_simulation_budget | 已发排空/保留、未发不得越权 |
+| 算子缓存 | test_catalog_on_demand；benchmark_operator_catalog | 既有本地关闭证据及本 HEAD 重跑 |
+| 固定字段池与关系 | test_research_agent.test_campaign_samples_at_most_100_verified_fields_and_reuses_pool；test_dataset_structure_research；test_field_relationship_graph；test_semantic_analysis | 缓存来源与覆盖 |
+| 三流程/PPA/可替换模型 | benchmark_research_pipeline、benchmark_native_pipeline、test_full_mock_orchestration、test_orchestration_domain_mock_cli、test_model_governance、现有 Registry/AGY/独立准入 CI | 所有外部端口为替身；保留真实 provider 另行授权 |
+| 三平台、工作台及 CLI | test_workbench、test_pipeline_progress、test_capacity_observations、现有 Windows/Ubuntu/macOS 3.11/3.13 全量 suite | 静态资源与 API，不替代人工浏览器/真实平台验收 |
+
+固定版本命令（在已安装开发依赖的隔离 checkout 执行）：
+
+```bash
+python -m compileall -q alpha_research tests
+python -m unittest discover -s tests -v
+python -m tests.benchmark_qualification_rpc
+python -m tests.benchmark_operator_catalog
+python -m tests.benchmark_research_pipeline
+python -m tests.benchmark_native_pipeline
+```
+
+现有 agent-runtime-offline.yml 已按上述方式运行（benchmarks 仅 Linux；macOS 另有 prepared-domain CLI），不添加重复 CI。历史源码 0603ceb 的 Ubuntu job 150943784001 实际日志 1731 tests/92.582s/OK(skipped=1)，同 run 49070843121 的 Windows、macOS 两版本与 AGY job 均成功；这仅证明历史源码。58af526 与 31b626e 的 push CI 已被后续 push 取消，不作为成功证据。当前本批提交未完成 CI，不关闭 M6。M1/M5 源码建设已覆盖上述本地指标，但最终退出条件及外部真实可合法占用时间积分仍不可凭离线结果认定。后续仅处理本 HEAD 回归失败或明确缺失的验收契约，不因性能数字未经真实验证而扩展新模块。无真实外部调用或 main 合并。
+
+## M6 原优化最终离线验收与收口（2026-12-13）
+
+范围：仅 CURRENT_DESIGN §10，生产源码 `89ad069135987a6e3dbf3a65ba1267fb6f2a2057`，验收提交 `3a90a9d881d09e7cf2ba98a5022aa2835d439104`，独立分支 `validation/section10-89ad069`。该提交相对生产基线只增加/扩展 tests/test_semantic_cache_benchmark.py、tests/test_section10_semantic_recovery.py 及两个 workflow 的隔离分支触发条件。同步至原功能分支时只移植两份通过的测试及本记录/第10节结论，不移植临时 CI 配置，不覆盖 §11。以下证据归属固定验收提交，后续共同分支必须独立通过回归。
+
+### 全量与跨平台
+
+| CI Job | 全量测试数 | 通过 | 跳过 | 耗时 s | 结论 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [Ubuntu](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312354) | 1778 | 1777 | 1 | 110.510 | success |
+| [Windows](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312713) | 1778 | 1775 | 3 | 485.810 | success |
+| [macOS 3.11](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312732) | 1778 | 1777 | 1 | 141.109 | success |
+| [macOS 3.13](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312756) | 1778 | 1777 | 1 | 133.134 | success |
+| [AGY SDK](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973714/job/151127312704) | 专项 | — | — | — | success |
+| [独立 Ubuntu](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708/job/151127312795) | 1778 | 1777 | 1 | 74.855 | success |
+| [独立 Windows](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708/job/151127312823) | 1778 | 1775 | 3 | 641.451 | success |
+| [独立 macOS](https://github.com/Justices/alpha_explore_agent/actions/runs/49128973708/job/151127312548) | 1778 | 1777 | 1 | 134.890 | success |
+
+两套共8/8 jobs success，七套完整回归均0 failure/error。Linux/macOS 跳过 Windows extended-length paths；Windows 跳过 POSIX owner/mode、pinned destination dir_fd、descriptor pinning 三项。AGY SDK 仅记录专项 Job 成功，不虚构数量。执行原 CI 的 compileall、unittest discover -s tests -v、Linux 四项 benchmark、macOS prepared-domain CLI 和独立准入契约；各平台重复用例不相加。原矩阵所列模块在同一固定源码全量中执行；具体架构契约与剩余风险见 CURRENT_DESIGN §10.11。
+
+### 100字段语义复用与本地成本
+
+固定 Dataset 语义的旧精确包/新独立字段策略，100字段重排并修改2项源定义；每轮核对完整覆盖、顺序、load_semantics 持久化读回及最终画像一致性。七套回归新增测试均通过，确定性调用数、字节数一致。
+
+| 指标 | 精确包 | 独立字段 |
+| --- | ---: | ---: |
+| 冷启动模型调用 | 14 | 14 |
+| 冷启动逻辑请求字节 | 25738 | 30821 |
+| 局部变化模型调用 | 14 | 2 |
+| 局部变化字段模型调用 | 13 | 1 |
+| 局部变化重新分析字段 | 100 | 2 |
+| 局部变化逻辑请求字节 | 25758 | 9541 |
+| 相同输入再次调用 | 0 | 0 |
+
+局部变化的调用数 -85.7%、字段数 -98%、逻辑请求字节 -63.0%；该固定替身不代表真实模型语义独立性、Token 费用或信号质量。Ubuntu 本地冷启动 64.895→213.048ms，局部变化117.438→140.797ms，相同输入8.342→129.296ms；Windows 同口径810.432→3919.593、772.982→462.155、31.902→82.849ms。新策略存在额外缓存验证、来源记录和持久化成本，运行耗时不是稳定跨平台性能承诺。
+
+### Linux 固定合成性能
+
+Ubuntu 完整 Job 的 benchmark_qualification_rpc：150ms替身读等待，serial/lane 各3 Alpha details reads；collect P50 150.804→0.264ms、max 150.920→25.846ms；资格 P50 150.688→152.739ms。样本仅3轮，不推断真实 HTTP 并行或服务延迟。
+
+benchmark_operator_catalog：3个替身算子、51次目录读取，首次1次 fake GET、其余50次0新增 GET；五阶段 P50 分别5.844/0.699/2.045/3.661/2.136ms，跨 Case 最大129.795ms。归档与 journal 调用不等同网络次数。
+
+benchmark_research_pipeline：24字段、2预留槽位、20ms模型/80ms模拟替身、当前串行兼容对照 deferred（非历史版本实测）。
+
+| 指标 | Regular serial → deferred | PPA serial → deferred |
+| --- | --- | --- |
+| 总耗时 ms | 3403.997 → 3897.072 | 4400.400 → 2621.434 |
+| 首 ready → POST ms | 753.455 → 24.574 | 761.531 → 26.243 |
+| 首 POST ms | 1826.977 → 523.190 | 2673.864 → 519.331 |
+| 合成需求条件槽位利用率 | 13.2588% → 56.7782% | 12.3905% → 73.4889% |
+| 最大同时占用 | 1 → 1 | 1 → 2 |
+| 读回到资格 P50 ms | 81.852 → 296.297 | 91.190 → 278.185 |
+| 读回到归因 P50 ms | 133.669 → 498.128 | 143.346 → 332.799 |
+| 完成组/表达式 | 6/24 → 6/24 | 6/24 → 6/24 |
+
+首发和需求条件指标改善、等量表达式与 gate/归因断言通过；Regular 本次总耗时反而增加，两个 profile 的资格与归因积压均增加。不设未经真实测量的绝对时延目标。
+
+benchmark_native_pipeline 六场景：Super / Optimization Super source / Optimization Regular source 正常分别241.838/270.296/261.476ms，均 COMPLETED/READ_BACK、used=1/reserved=0；丢失响应分别175.909/185.961/181.564ms，均 BLOCKED/OUTCOME_UNKNOWN、used=0/reserved=1，恢复无重复提交、原意图不变，Regular source 走 simulate_batch，其余走 simulate_super。所有平台端口及模型为离线替身。
+
+### 恢复、架构与关闭范围
+
+新增 test_section10_semantic_recovery 使用实际 Reasoner、KnowledgePackRepository、ModelInvocationService、journal 和本地原子写入；在初始、Dataset、冻结 plan、首/末模型包及命中缓存前缀六类检查点写入前/后注入异常，共12个子场景。两项测试方法在七套完整回归全部通过；验证 Provider 调用计数、已存在模型记录字节、冻结 plan、完整画像、缓存删除及完成后零额外调用。不是12个独立 unittest 方法，也不是每个 OS 持久化系统调用的进程硬退出穷举。原有 model transaction、budget、group、simulation unknown POST、pairwise 与容量恢复用例继续覆盖各自契约。原 §10.7 验收矩阵结合前述已执行测试与基准收口，不将代表用例称为所有可能故障穷举。
+
+最终状态：§10 M1–M6 CLOSED_OFFLINE，已知离线成本和残余风险留档。实际物理槽位全程积分、真实 HTTP 与模型 Token/KV、真实信号质量、人工浏览器交互及超出夹具的故障穷举尚未验证；真实运行须单独授权，既有 unknown POST 不因验收而清除或重投。未执行真实模型、Simulation、Alpha 提交或平台写操作，不合并 main，不对 §11 新架构作验收结论。
+
+## 2026-12-14 — §11 M3 知识反馈闭环离线验收
+
+结论：**M3 CLOSED_OFFLINE**，对应 CURRENT_DESIGN.md §11.22；不代表 §11 其他工作包或真实平台验证完成。固定验收源码 `6afdbfb634aace17073957e000931680303239e8`，分支 refactor/configurable-codex-agy-runtime。验收记录提交仅修改文档，不以文档提交的 CI 代替固定源码证据。
+
+此前 `22545de` 的 Ubuntu 两套完整回归各 1839 项 / 1 error / 1 skip，错误均为 test_historical_field_feedback_reads_only_original_archive 调用 Workbench PlatformCatalog 缺少 historical_field_partition。修复 `6afdbfb` 通过公开方法显式委托共享平台目录，不修改生产核验或测试断言。
+
+| 固定源码 CI Job | GitHub 日志 | 全量运行数 | 跳过 | failures/errors | 结果 |
+| --- | --- | ---: | ---: | --- | --- |
+| Ubuntu offline | [151357881269](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881269) | 1839 | 1 | 0/0 | success (68.067s) |
+| macOS 3.11 prepared | [151357881074](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881074) | 1839 | 1 | 0/0 | success (110.922s) |
+| macOS 3.13 prepared | [151357881260](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881260) | 1839 | 1 | 0/0 | success (109.101s) |
+| Windows offline | [151357881212](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881212) | 1839 | 3 | 0/0 | success (614.323s) |
+| Ubuntu Authority 3.11 | [151357879280](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875/job/151357879280) | 1839 | 1 | 0/0 | success (117.100s) |
+| macOS Authority 3.13 | [151357879627](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875/job/151357879627) | 1839 | 1 | 0/0 | success (117.852s) |
+| Windows Authority 3.11 | [151357879618](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860875/job/151357879618) | 1839 | 3 | 0/0 | success (578.282s) |
+| AGY SDK contract | [151357881240](https://github.com/Justices/alpha_explore_agent/actions/runs/49200860889/job/151357881240) | — | — | — | success |
+
+两套流水线 8/8 Job success。全量命令为 python -m unittest discover -s tests -v；各 Job 另有自身准入、准备或 SDK 契约检查。Linux/macOS 跳过 Windows extended-length paths；Windows 跳过 POSIX 文件所有权/权限及两项描述符路径安全测试。不是 1839 个不同测试乘以平台数的新覆盖。
+
+核对专项日志：test_historical_field_feedback_reads_only_original_archive、test_embedded_optimization_inbox_dispatches_native_review、test_native_workflows_produce_review_publish_and_consume 在七套完整回归均通过；Ubuntu 还明确核对发布重试、拒绝与补证归档、账号/scope/source 隔离、资格版本不匹配、证据篡改拒绝、可选知识降级及独立认知消费。闭环依据当前受管隔离工作区的原始证据及合成平台回执，而非真实平台效果。六大设计原则的本次适配变更审查见 CURRENT_DESIGN.md §11.22；全仓库架构与跨模块验收仍归 M6。
+
+未执行真实 BRAIN/模型/Simulation/Alpha 提交，未合并 main；真实经济归因与平台兼容验证仍需单独授权。后续 M4/M5/M6 按既定 §11.10 继续，不以此结论扩大或重新开启 M3。
+
+## 2026-12-14 — §11 M4–M6 本地迭代首轮
+
+本轮对应 CURRENT_DESIGN.md §11.23，仅对知识冲突查询与工作台历史展示进行局部施工。起点 HEAD `3b27028`；原有 validator 两处工作区改动未纳入本轮。`IntelligenceRepository.conflicts` 校验精确实体的 CAS 冲突、不可变版本及当前指针；Workbench 历史查询可选择冲突视图，继续核验历史目录证据。没有更新 M3 已关闭的固定源码结论。
+
+实际运行：首次 `python -m unittest tests.test_intelligence_knowledge -v` 用默认 Windows `%TEMP%` 时，深层知识文件超过该进程可用的普通路径长度，出现旧测试读写及 TemporaryDirectory 清理错误；不计通过。将本次测试进程 TEMP/TMP 指向同卷短临时根后，知识及架构专项 14 tests、Workbench 41 tests、数据认知及认知任务 15 tests，三组均 0 failures / 0 errors。Workbench 命令负例打印了预期 argparse 错误，但整体 41 tests 为 OK。Node 解析 Workbench 内联脚本成功（1 个 script）；`git diff --check` 通过。专项含冲突版本绑定、账户隔离、损坏/缺失拒绝及应用历史证据状态。未执行完整 unittest、实际浏览器操作、跨平台 CI 或真实平台/模型调用；这些验收仍为 PENDING。六项原则的本次变更检查见 §11.23，不能由相关测试推断全仓库通过。
+
+当前状态：M4/M5 局部代码已施工，M6 未启动集中验收。下一轮按 §11.10/§11.11 继续补齐剩余领域能力、工作台交互和固定 HEAD 验收。没有真实 Simulation、Alpha 提交或 main 合并。
+
+
+## 2026-12-14 · Vue 3 Workbench 只读试行施工记录
+
+- 基线：`refactor/configurable-codex-agy-runtime` 的旧版 `workbench/AlphaResearchWorkbench.html`（187095 字节（UTF-8）/ 2343 行）；施工前已审阅现有 `workbench/http/handler.py` 及 `AGENTS.md`，并先将渐进迁移方案写入 `CURRENT_DESIGN.md` §12（commit `901560dd8e21b5aa7b1d1e920e6079b0fc9b8993`）。
+- 已提交试行代码（commit `86589ad94b4e6c2f29b80f8f1c4d96fc237eeb15`）：Vue 3 SFC + Router + Pinia / Vite 入口，统一 GET JSON 客户端、页面级按需导入、研究总览/任务/审计只读投影、保留旧版链接；Python 原 HTTP Handler 仅增加 `/vue/` 及 `/vue/assets/` 路径，静态文件选择在独立 `vue_assets.py`；旧 `/` 路由未更改。
+- 安全复核：写操作 Origin/Host 校验仍由 Python 原服务控制；本地 Vite 代理拒绝替外部 Origin 冒充；静态路径白名单、编码路径/隐藏文件/符号链接拒绝；不向浏览器暴露凭证，前端试行无写 API。SRP 以页面/投影/状态/API/HTTP 静态适配划界；OCP 仅扩展静态路由；LSP 不替换旧主入口；DIP/ISP 依赖窄只读 API；LoD 不越层读取 runtime/状态目录。
+- 已新增纯离线单元用例 `tests/test_workbench_vue_assets.py`（已写入仓库）。**本轮工具环境不具备 npm 依赖下载及直接运行该分支本地副本的条件，未执行 `npm run build`、新测试或人工浏览器回归；全部仍为 PENDING，不因提交代码判定验收通过。** GitHub Actions 如已触发属于仓库自动 CI，结果须单独核验。
+- 未迁移：创建/编辑、启动停止恢复、数据目录、研究认知、指标对比、导入导出、全部写接口；继续使用旧 `/`。未触发 BRAIN/真实模型/Simulation/Alpha 提交。切换主入口仍须满足 §12.5 和既有 M6 集中验收。
+
+- 对已提交 Vue 前端 13 个 JS / Vue script 源文件进行了 V8 语法解析，全部通过；对 `overviewCounts` 的证据未知/零值区分、实际计数及 `taskGroups` 历史契约不可恢复投影执行了 3 组离线纯函数断言，通过。**该验证不等于 Vue SFC 模板编译、npm 构建、Python HTTP 集成或真实浏览器验收。**
+
+
+## 2026-12-14 · Vue 工作台模块迁移批次（增量验收证据）
+
+- 施工基线：前序 Vue 只读试行后继续在 `refactor/configurable-codex-agy-runtime`；此批工程涉及 `shared/api`、`shared/state`、按需 `features`、路由/导航、纯函数契约用例，**未覆盖/删除旧 HTML**，未修改 Agent 既有平台准入、Simulation/Alpha 提交边界。
+- 新代码覆盖：三研究工作流与 PPA 的操作表单、任务监督器控制、审计/指标对比、手工记录 CAS 导入导出、平台目录和结构画像、已发布研究认知、反馈 inbox/复核、跨 Dataset 精确 Field 预研。所有平台读写均通过本地 Workbench 的既有 API，Vue 只做用户输入和服务端状态展示。
+- 对照源码契约：研究模型列表确认为 `/api/models.entries`；字段目录是单 Dataset 分区扫描，游标绑定完整范围/账号/快照，非全局数量；反馈 Inbox 分页游标实际为 `{task_id,batch_ref,proposal_cursor}` 复合对象（已修正初版前端误判为字符串的问题）；字段预研的 `FieldPrestudyGroup` 严格要求 D1、32 字节十六进制 operation ID、显式用户授权、单组字段摘要列表和总/分组预算一致。
+- 离线源级检查：分 4 批从最新功能分支读取 33 个前端 JS/Vue 脚本；33/33 V8 语法解析通过，相对 import 路径 70/70 存在。曾因仅对 JS/Vue 建索引而把三个 CSS 引入标成缺失，改为全 Git tree 建索引后重查通过；不是实际模块构建。已针对纯函数做少量内存断言，添加 Node `node:test` 用例但**未运行 node 测试命令**。
+- 六原则静态复核：SRP 以 API、状态、纯请求转换、展示按领域分离；OCP 新增路由与独立 feature；LSP 后端原合同与旧入口均不替换；DIP/ISP 页面使用窄 API 客户端而非后端内部对象；LoD 页面不能访问 Python、运行状态文件或 BRAIN。以上为源码层观察，不构成所有运行场景的充分证明。
+- **待验证（PENDING）**：npm lockfile 与依赖安装、Vue SFC 编译、`npm run build`、`npm run test:contracts`、Python HTTP/认证/Origin/ETag/恢复与完整 UI 回归、浏览器交互和跨平台表现。自动 GitHub CI 运行状态需要按最终 SHA 单独核验；未据此声明测试通过。真实平台/BRAIN、模型、回测和 Alpha 提交在本批均未执行。
+
+
+## 2026-12-14 · Vue 手工 Alpha 编辑增量
+
+- 已从旧 HTML 迁移 invalidateAlphaEvidence 原审核证据依赖链至 features/records/records.js，新增 RecordAlphaEditor.vue 并接入 RecordsPage。修改定义、性能或上游门禁后，按原规则清除受影响的下游指标/证据；阈值与策略 SHA 只读；保存仍走 ETag/If-Match CAS。
+- 新增六组 Node node:test 纯函数用例，覆盖定义、性能、RA、本地相关性预检、平台相关性、Candidate→Preferred 失效；仅已编写，未运行。未运行 npm install、Vue SFC 编译、npm build、node test、Python HTTP 集成或浏览器验收。
+- 另外修复研究表单启用条件：模型注册表有条目不再等同于 Lead/Executor 已选择；计划/研究按钮均先由纯请求转换器验证该流程必填字段，避免点击后才报缺字段。增加五条请求 readiness 用例，未执行。
+- 未迁移手工 Case 编辑、未切换 /、未触发真实模型/BRAIN/Simulation/Alpha 提交。以上均保持 PENDING。
+
+
+## 2026-12-14 · Vue Case / 分类图谱 / 独立认知入口增量
+
+- 新增 RecordCaseEditor 与 updateManualCase：保留 workflow 和创建时硬约束；阶段历史只追加；Optimization 来源元数据变化时清除关联 Alpha 的全部证据。新增 4 组 Case 纯函数测试，已编写未运行。
+- 新增分类图谱 API 适配及图谱 UI：有界成员分页、版本 pin、分类轴/边类型筛选、Category→Dataset→Field 下钻；平台归属、研究分类、PROPOSED 假设分开显示。新增图谱请求构造器测试，已编写未运行。
+- 新增独立认知启动表单：模型注册双角色、样本上限、显式模型授权、0 Simulation slots；data/research cognition 的目标与扩展选项严格按原服务端命令契约。POST 使用固定 operation_id 和 sessionStorage 恢复；未知结果不换 ID。任务监督器新增 cognition 原 task_id 恢复入口，复用服务端 TaskRecoveryPlanner。
+- 本轮没有执行 npm install、npm run test:contracts、npm run build、Python unittest、HTTP 集成或浏览器交互；所有新增 UI/接口运行验收保持 PENDING。没有发起真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Vue 认知幂等与分类发布安全收口
+
+- CognitionLaunchPanel 将 operation_id 与完整非敏感请求体保存在 sessionStorage；同一 scope/target/workflow/expected 重开时恢复原请求和 ID，不同目标在旧操作核对前阻断。浏览器无法持久化操作标识时不发送 POST。明确拒绝的 400/401/403/404/405/413/415/422 才解除请求锁；网络、408/409/429/5xx 保留原 ID。用户可在回读任务列表后显式确认清除。
+- Category 数据认知启动只在单一 Category 已选中且已读取当前知识版本时开放；Dataset taxonomy 状态为 UNAVAILABLE 时禁用启动。独立认知任务的停止/恢复复用 TaskSupervisor/TaskRecoveryPlanner，恢复目标严格为原 task_id，原命令/模型/冻结目录由服务端核验。
+- 该收口仍未执行模型调用或真实任务；所有新增 Node 测试未运行，Vue SFC 模板编译、npm build、Python HTTP/子进程集成和浏览器交互仍为 PENDING。
+
+
+## 2026-12-14 · Candidate 候选看板迁移增量
+
+- 新增 `/vue/#/candidates`：Agent Candidate 池与手工 Alpha 分区；Region、Workflow、Candidate 状态、ID 搜索与 Sharpe/Fitness/Turnover/Drawdown 筛选；缺失指标在启用阈值时不匹配；最多选择四条并跳转现有 ComparePage。
+- Agent 候选指标继续要求唯一 Candidate ID + Alpha ID + policy SHA + evidence SHA 匹配且非 `OFFLINE_DOMAIN_MOCK`。池不可读时不以手工记录补位。手工详情保留字段、算子、Idea、数据/算子理由、经济含义、设置和单位；手工状态不视为 Agent 资格。
+- 新增候选筛选纯函数契约用例，已编写未运行。Vue SFC 模板编译、npm 测试、Vite 构建、浏览器交互和跨平台回归均 PENDING。未触发真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · 手工 Case / Alpha 创建字段补齐
+
+- 手工 Case 创建现覆盖 Regular 固定 D1、Dataset/Category/Universe/PPA、Super 可选 Delay、Optimization 来源快照、额外硬约束、范围证据、覆盖与预算；编辑器只读展示创建时锁定范围。
+- 手工 Alpha 创建现覆盖有效范围、字段、算子、PPA 调用次数、Idea、Rationale for data used、Rationale for operators used、经济含义/失效条件、设置、回执和单位。子 Alpha 的范围字段受 Case 硬约束校验。
+- 新增 4 组纯函数契约用例，提交后由 `Workbench frontend offline verification` 自动执行 `npm run test:contracts` 和 `npm run build`；未触发模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Super / Optimization 执行证据面板
+
+- 新增只读 `ResearchEvidencePanel`，从 `/api/status` 现有 Super Runs、Optimization Sources、Candidate Branches 投影读取，不新增 API。
+- 展示策略版本、范围、候选指标变化、执行副作用标记、来源完整性、恢复状态、失败/待补项与证据引用；未知布尔值保持“未记录”。
+- 新增 3 组研究证据投影纯函数测试；等待前端 CI 运行，未触发真实研究操作。
+
+
+## 2026-12-14 · Workbench Frontend CI 通过
+
+- Commit: `a0181c38e2576168e7f1a590c76074da0ce22240`；GitHub Actions Run ID: `49222024714`；workflow: `Workbench frontend offline verification`；结论 SUCCESS。
+- Node `22.14.0`，`npm run test:contracts`：44 tests、44 pass、0 fail；`npm run build`：成功，Vue SFC 模板编译完成，Vite `8.4.2` production assets 构建成功（314 ms）。
+- 覆盖本轮 Candidate 筛选、Super/Optimization 证据投影、手工 Case/Alpha 创建字段、RA/相关性证据失效和研究请求契约。
+- 不代表 Python HTTP 集成、浏览器真实交互、跨平台 UI、真实模型/BRAIN/Simulation 验收通过。无真实平台副作用。前端 lockfile 仍缺失。
+
+## 2026-12-14 · §11 M4–M6 完整本地施工的离线验收
+
+本记录接续 §11.23 的首轮，不以那一轮局部验证代替整包实现。M4/M5 代码范围及六原则逐项复核见 CURRENT_DESIGN.md §11.24。早期 M4/M5 代码已由本地并行工作提交到 `fdf9130`，Vue 迁移由其后多个提交实现；以下证据针对实际工作树，最终固定源码 SHA 与全量回归结论须在运行结束后补记。没有真实 BRAIN、模型服务、Simulation 或 Alpha 提交。
+
+| 验收范围 | 已执行的离线证据 | 未决边界 |
+| --- | --- | --- |
+| M4 逐字段语义、研究方法/信号模式、分类/历史/冲突、可选知识消费 | 数据认知、认知任务、知识库及 M3 反馈专项通过；损坏 latest 可列历史且正常消费拒绝，手选版本恢复在实体锁下验摘要，健康指针不能覆盖。 | 模型语义与经济假设只为 PROPOSED/UNVERIFIED；字段间实证关系无原始配对或反事实证据。 |
+| M5 多 Dataset 精确 Field 预研、待办与历史、Vue/旧版工作台 | 分组任务、Workbench、HTTP 及 Vue 静态资产专项通过；旧版和 Vue 均在本地纯夹具浏览器中完成跨两个 Dataset 选字段及 12+12/总24 预算交互，Vue 提交按钮仅在合法请求后启用，未点击提交。 | 离线夹具不代表当前 BRAIN 目录、真实账号槽位或实际诊断质量；Vue 仍为 `/vue/` 试行入口。 |
+| M6 契约、恢复、性能、构建 | `npm run test:contracts` 37/37，`npm run build` 成功（81 模块）；`tests.test_workbench_vue_assets` 加 `tests.test_workbench` 44/44。`git diff --check`、`compileall` 通过。完整 Windows 回归运行中。 | 跨平台固定 SHA CI、真实平台及模型效果未执行。 |
+
+源码依赖抽查：在改动涉及的知识、数据/研究认知、应用和编排路径搜索 `brain-flow` 运行时引用及反向 `workbench` import，未命中；该检查只覆盖列出的路径，不把字符串搜索当成运行时架构证明。
+
+首次 Windows 全量 `python -m unittest discover -s tests -q` 在 `TEMP/TMP=D:\` 下执行 1850 项、1189.561 秒，结果 **1 failure、12 errors、3 skipped，不能计通过**。其中 11 个错误来自深层测试临时目录在 Windows 清理时 WinError 145；另一个错误与一个失败来自两个 Gateway Popen 替身意外发现本机共享 Runtime。后续为受影响夹具统一使用测试专用 `PortableTemporaryDirectory`，并使替身明确指定隔离 driver/environment。针对上述路径的 38 项和 Dataset 端到端 3 项已单独通过；再次完整回归的最终结果另记。生产 Runtime 的共享准入及知识内容路径没有因此改变。
+
+三个可复查的本地 JSON 基准位于 `design/validation/`：`m6_operator_catalog_20261214.json`、`m6_research_pipeline_20261214.json`、`m6_native_benchmark_20261214.json`。算子目录在替身冷读 1 次 GET，同 Case 热读 24 次 0 GET；新 Case pin 和新 Task 共享热缓存均 0 GET。Regular 固定 24 表达式/6 组的串行/延后基准为 30656/28781 ms，首个替身 POST 18234/6015 ms；PPA 为 30297/28937 ms、16484/9203 ms。Super、Super 来源 Optimization、Regular 来源 Optimization 各有成功和丢失响应两条原生路径；成功 `COMPLETED/READ_BACK` 且 used=1/reserved=0，丢失响应 `BLOCKED/OUTCOME_UNKNOWN` 且 used=0/reserved=1，均只发送一次替身请求。这些计时与次数来自本机合成端口，不能推断真实 HTTP 延迟、真实 Token、物理槽位占用或收益。
+
+浏览器检查使用 `tests/manual_ui_fixture.py`，它只提供固定 HTTP JSON，不创建 BRAIN session。第一次 Vue 检查因夹具缺少 `source=BRAIN` 而按前端契约拒绝范围；补齐平台响应形状后，按 Region=USA、Delay=1、Universe=TOP3000 选择 analyst10 与 fundamental6 各一个字段，界面显示 2 字段/2 Dataset、预算 12+12，并启用待用户明确授权的启动按钮。该按钮未触发。Vue 反馈待办按显式扫描按钮读取空队列，显示扫描数均为 0 并提示不代表其他任务为空；旧版也观察到跨 Dataset 切换后已选字段和各组预算保留。未使用浏览器测试结果声称真实平台联通。
+
+§11.11 矩阵对照：DI-01–04 使用既有平台目录/缓存专项及本次 Workbench 浏览器范围检查；DI-05–08 使用 `test_intelligence_knowledge`、`test_cognition_discovery` 和画像专项；DI-09/10 使用 `test_prestudy_group`、字段探针缓存与未知 POST 恢复专项。RI-01–04 使用独立认知任务、研究资产与可选消费专项；RE-01–03 使用原生三流程合成基准及 M3 反馈闭环；K-01–03 使用知识损坏/恢复、冻结任务及模型调用记录专项；UI-01 仅旧版和 Vue 字段预研、反馈待办与静态资产部分已浏览器核对，其余页面交互尚未逐一操作；PERF-01/02 由上述三个 JSON 合成基准提供口径，真实平台/模型成本仍未测量。逐项跨平台结果在当前固定源码上未取得，不将既有 M3 固定 SHA 的 CI 冒充本次 M4–M6 证据。
+
+M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在完整回归、固定源码和跨平台结果落定后评定。实证经济关系、真实 BRAIN/模型兼容和真实研究表现持续为 PENDING，不允许用合成性能或模型文字补足。
+
+
+## 2026-12-14 · 前端依赖锁定与 CI 触发隔离
+
+- 功能分支新增 `packageManager: npm@10.9.2` 与 npm lockfile v3；GitHub Actions `Generate frontend dependency lock` Run `49223909923` SUCCESS。步骤：Node/npm 精确版本校验、lockfile 生成、`npm ci --ignore-scripts` 干净安装、`npm run test:contracts`（44/44，0 failures）、`npm run build`（Vite 8.4.2 成功），最后由 Actions Bot 提交 lockfile。
+- `agent-runtime-offline.yml` / `authority-readiness.yml` 加入 Python 源码、测试、配置、部署及自身 workflow 的 paths 过滤，避免 UI-only 提交取消 Python 跨平台回归。
+- 正式前端 workflow 已切换 `npm ci`、npm 精确版本校验和 lockfile cache；该 workflow 新配置的最终 Run 结果需在本次提交后单独核对。
+- 仍待真实浏览器交互、Python Workbench HTTP/ETag/CAS、跨平台 UI 回归；无真实 BRAIN、模型、Simulation、Alpha 提交。
+
+
+## 2026-12-14 · Playwright 浏览器回归与依赖锁定
+
+- Commit `7ab8c89f2404b27d33bf063b1e09e546641b6045`；`Generate frontend dependency lock` Run `49226369598` SUCCESS。Node 22.14.0/npm 10.9.2；lockfileVersion 3，`@playwright/test` 1.66.0；`npm ci` 成功；Node contract 44/44；Vite 8.4.2 production build 成功；Playwright Chromium 3/3 passed。
+- Playwright 实测：九个页面导航且无浏览器 pageerror/非记录写请求；Candidate 搜索、四条选择上限、Compare query 传递及四列展示；手工 Regular Case/Alpha 创建，字段/算子/Idea/数据与算子理由/经济含义回填，以及连续两次记录 POST 的 If-Match ETag 从 a64 正确更新到 b64。
+- E2E API 全部由 Playwright route mock 响应，非记录写操作返回 403；不是 Python Workbench 后端联调，不代表服务端 CAS/Origin/认证及真实 BRAIN 已验收。首次两轮浏览器运行暴露了 preview 启动路径和严格 locator 断言问题，已修复后在固定提交通过。
+
+## 2026-12-14 · Python 跨平台全量离线验收
+
+- `Configurable research runtime offline verification` Run `49223909787`：5/5 jobs success。Ubuntu 3.11、Windows 3.11、macOS 3.11、macOS 3.13 各 `Ran 1854 tests`，均 `OK`；Windows `skipped=3`，其他 `skipped=1`；AGY SDK contract success。
+- `isolated readiness verification` Run `49223909761`：3/3 jobs success。Ubuntu 3.11、Windows 3.11、macOS 3.13 全量 1854 tests 均 `OK`；Ubuntu Docker Compose config、Authority Docker build、disposable mTLS startup/durable Stop rehearsal 完成。
+- 环境变量清空 BRAIN 和模型凭证；没有真实模型、BRAIN、Simulation 或 Alpha 提交。全量离线通过不等于真实平台运行验证。
+
+
+## 2026-12-14 · 真实 Python HTTP / ETag CAS 浏览器集成
+
+- Commit `61e58dc299826378a932074377e424a096e917df`；`Generate frontend dependency lock` Run `49228390938` SUCCESS。
+- `npm run test:e2e:backend` 启动项目真实 `WorkbenchServer`/`handler_for`，绑定 loopback，使用临时 State Root。1/1 Playwright Chromium test passed：GET 返回空 v1 记录与 SHA-256 ETag；无 If-Match POST 返回 428；浏览器 A 使用原 ETag 保存成功并获得新 ETag；浏览器 B 使用旧 ETag 收到 412，界面显示冲突并禁用旧版本保存；服务端最终记录只包含 A 的写入。
+- `npm ci`、Node 44/44、Vite build、mock API Playwright 3/3 均同次成功。BRAIN / 模型环境变量为空，没有真实平台调用。
+- 此验收覆盖真实记录 API 与双窗口 CAS，不代表所有 Workbench API 路由、认证、目录接口、任务恢复或旧版全量功能均完成浏览器验收。
+
+
+## 2026-12-14 · Python Workbench HTTP / ETag 浏览器集成纳入 CI
+
+- 在 `frontend` job 中增加真实 Python Workbench HTTP handler + Playwright Chromium 测试，紧接 mock 浏览器交互测试执行。运行目录为临时目录，凭证环境变量为空，服务只绑定 loopback。
+- 验收覆盖：双会话相同版本读取、缺少 If-Match 返回 428、首个写入 CAS 返回 200、过期写入返回 412、过期数据不落盘、页面无未捕获异常。
+- 此项提交后等待 GitHub Actions 首次执行；不把测试设计视为已通过证据。
+
+
+## 2026-12-14 · Windows / macOS 浏览器 UI 回归矩阵
+
+- 新增 `browser-cross-platform` matrix（Windows、macOS），固定 Node/npm，执行 `npm ci`、44 项 Node 契约测试、Vue/Vite 构建及 Chromium mock-browser 交互测试。
+- Python HTTP CAS 集成仍在 Ubuntu job 执行；跨平台矩阵仅使用 Mock API，不读取凭证、不访问 BRAIN、不产生平台副作用。等待首次 CI 结果。
+
+
+## 2026-12-14 · 三平台 Workbench 浏览器验收通过
+
+- GitHub Actions Run `49229516975`：SUCCESS。
+- Ubuntu：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3；真实 Python HTTP / ETag CAS 1/1。
+- Windows：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3。
+- macOS：Node contracts 44/44；Vite build SUCCESS；Playwright mock browser 3/3。
+- 运行均使用锁定 npm 依赖；跨平台浏览器测试只使用 Mock API。Python HTTP 测试使用临时状态根和空凭证。没有模型、BRAIN、Simulation、Alpha 提交或生产平台写操作。
+
+
+## 2026-12-14 · Browser / HTTP CI 自动验收证据
+
+- Run `49229132682`：SUCCESS。44/44 contracts；Vite production build；mock browser 3/3；真实 Python HTTP + 双会话 ETag CAS 1/1。
+- Run `49229516975`：SUCCESS。Ubuntu 主 job、Windows browser matrix、macOS browser matrix 全部成功；Windows/macOS 各 44/44 contracts、build、3/3 browser tests；Ubuntu 真实 HTTP CAS 1/1。
+- 仍需做完整旧版交互逐项映射；跨平台 Python HTTP server 进程管理和真实平台端到端不在此范围内。
+
+
+## 2026-12-14 · Candidate 审核阶段证据展示
+
+- Candidate 看板增加 RA Gate、本地 SC 预检、平台 PC/SC 与组内相关性、Candidate 完整审计、preferred-v1 五阶段的有序证据明细；只读投影服务端 `gate_evidence`、`evidence_refs`、`correlations`、`failures/pending` 与 `preferred_evaluations`。
+- Preferred 关联强制 candidate_id + alpha_id + evidence SHA + policy SHA 唯一匹配，并排除 OFFLINE_DOMAIN_MOCK；无匹配时不显示为已核验。
+- 新增两组 Node 契约用例，提交后由前端 CI 执行。前端不计算/提升 Candidate 或 Preferred 资格。
+
+
+## 2026-12-14 · Candidate 五阶段证据 UI 验收通过
+
+- Run `49232376793`：SUCCESS。Ubuntu 47/47 contracts、build、mock-browser 3/3、真实 Python HTTP CAS 1/1；Windows/macOS 各 47/47 contracts、build、mock-browser 3/3。
+- 新增审核阶段纯投影用例：本地 SC 原始预检摘要只保留状态、值、阈值、窗口、比较数和完整性，不复制内嵌 RA Alpha 详情对象；Preferred 明细只有 exact candidate/Alpha/evidence/policy SHA match 才关联。
+- 页面不重算或授予资格，缺失值继续显示未记录。未执行真实平台写操作。
+
+
+## 2026-12-14 · Records 编辑器浏览器兼容性修复及全链路 CI
+
+- Root cause：`structuredClone is not a function`，在记录编辑入口的 Vue click handler 抛错，编辑器未挂载。`toRaw` alone 不解决运行环境缺失全局 API 的问题。
+- 修复：`RecordsPage.vue`、`RecordAlphaEditor.vue` 使用 JSON clone helper，并在响应式代理边界先 `toRaw`；覆盖编辑器打开、reset、submit 和 Optimization 来源变化的 Alpha 副本。
+- GitHub Actions Run ID `49235307972` / commit `3b9113f226feedb0080a618995aeb2ac50fbfdcb`：SUCCESS。
+  - Node 契约测试：47 passed / 0 failed。
+  - Vue SFC + Vite production build：SUCCESS。
+  - Linux Chromium mock-browser：5 passed。
+  - Windows Chromium mock-browser：5 passed。
+  - macOS Chromium mock-browser：5 passed。
+  - Python Workbench HTTP + ETag/CAS browser integration：1 passed。
+- 所有真实 HTTP 测试只使用临时目录和空凭证；没有真实平台写入。
+
+
+## 2026-12-14 · 手工 Case 编辑浏览器回归
+
+- 新增 Case 编辑 E2E：打开编辑器、验证 Dataset/Delay 创建时锁定、修改研究阶段与覆盖、ETag 保存成功、阶段 history 追加。
+- Run ID `49235981907` / commit `5a3172e72d38122f45b574211cda90dc15b8e997`：SUCCESS。Linux/Windows/macOS mock-browser 各 6 passed；Python HTTP + ETag/CAS integration 1 passed；Node contracts 47/47；Vite build SUCCESS。
+
+
+## 2026-12-14 · Candidate 通用指标筛选验收
+
+- Candidate 页面新增动态指标选择 + 最小/最大值区间，指标字段从实际记录中的数值指标动态发现；缺失值 fail closed，非法输入拒绝匹配；详情展示完整原始 metrics。
+- Run ID `49236656468` / commit `5ea8f74ce43c203ddf9d9e787dfa450d15749960`：SUCCESS；Node 48/48；Linux/Windows/macOS Chromium 各 6/6；Python HTTP/ETag/CAS 1/1；Vue/Vite build SUCCESS。
+
+
+## 2026-12-14 · 审核历史全指标与门禁明细验收
+
+- Candidate / Preferred 历史列表新增 Drawdown、Coverage、Robustness、Transaction Costs、Pairwise 和本地自相关预检字段；展开明细保留服务端 metrics、correlations、gate_evidence、evidence_refs、thresholds、failures、pending 和 SHA。
+- Run ID `49238219858` / commit `dc2662f8c7d203e4761207bd33e0665860598316` SUCCESS：Node 48/48；Linux/Windows/macOS Chromium 各 7/7；Python HTTP + ETag/CAS 1/1；Vue/Vite build SUCCESS。
+
+
+## 2026-12-14 · 反馈人工复核与固定阶段重试 E2E 通过
+
+- GitHub Actions Run `49244973841` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite 8.4.2 production build；Chromium mock-browser 9/9；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 9/9。
+- 新增覆盖：空复核依据阻止提交；取消 confirm 不产生写操作；确认后 payload 绑定原 task_id、batch_ref、proposal SHA 和 review_note；反馈重试绑定服务端冻结 phase；写入回执后 UI 锁定，需重新扫描才允许继续。未执行真实反馈发布或任何平台操作。
+
+
+## 2026-12-14 · 独立研究认知授权 E2E 通过
+
+- GitHub Actions Run `49245750171` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite build；Chromium mock-browser 10/10；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 10/10。
+- 新增用例验证完整研究范围与 Dataset 选择、Lead/Executor 注册项、maximum、研究方法/信号模式选项；未明确勾选模型调用授权时按钮禁用；授权后请求携带 `allow_model_call=true` 和唯一 32 位 operation_id。请求被 Mock API 拦截，没有真实模型或 BRAIN 调用。
+
+
+## 2026-12-14 · 受管任务停止确认 E2E 通过
+
+- GitHub Actions Run `49246239344` SUCCESS。
+- Ubuntu：Node contracts 48/48；Vite build；Chromium mock-browser 11/11；真实 Python Workbench HTTP / ETag CAS 1/1。
+- Windows：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
+- macOS：Node contracts 48/48；Vite build；Chromium mock-browser 11/11。
+- 测试覆盖停止确认取消时无写请求、确认后仅按原 task_id 发送 stop、回读 stop_requested 后禁止重复点击。停止请求受理不等于任务终止。所有任务 API 均由 Mock API 控制，未停止真实任务或触发平台副作用。
+
+
+## 2026-12-14 · Vue 工作台单一正式入口与旧 HTML 淘汰
+
+- 代码变更：`workbench/AlphaResearchWorkbench.html` 已从仓库删除；Python Handler 的 `/` 提供 Vue 构建产物，`/assets/*` 提供指纹资源，旧 `/vue/` 地址 308 重定向到根入口。
+- 验收覆盖：旧内联脚本行为测试迁移为 Vue Node 契约/Playwright 测试；增加审核历史排序、分页、每页条数及 Candidate/Preferred 独立状态测试；增加 Campaign 删除必须绑定原 Task ID 的契约测试。
+- 此处记录的最终 CI Run 与最终提交 SHA 待全部平台回归完成后补齐。无真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-14 · Vue 工作台迁移收尾施工
+
+- 补齐 Regular 未指定 Universe 时按平台全部有效 Universe 读取并合并 Dataset 目录；目录强制刷新保留仍有效的用户选择，并恢复全选、清空、所选 Dataset 字段目录准备及算子目录准备。
+- 恢复没有原 Task ID、但服务端明确标记可接续的历史 Regular Campaign `adopt` 入口；强制选择注册模型与 1–8 槽位，并绑定原 Campaign ID。已有 Task ID 仍走原任务恢复路径。
+- 认知任务恢复条件与旧版执行契约一致：允许 exited / execution_unknown / cancelled 且非零退出；成功退出及 CONFLICT / PARTIAL 不允许恢复。
+- 清理过期迁移提示；将旧版视图到 Vue 模块映射并入 `CURRENT_DESIGN.md`，移除独立迁移矩阵文档，保持规范设计文档清单唯一。
+- 新增多 Universe 目录合并、历史 Campaign 接续、无 Task ID 的历史 Campaign 本地证据删除、认知任务恢复和浏览器目录操作覆盖。
+- Workbench frontend Run `49267168843` SUCCESS（代码提交 `7e6355d4afe388f62ccda9e5c5b5d039352c49a1`）：Node 契约 52/52；Vite production build 成功；Ubuntu / Windows / macOS Chromium 各 20/20；Ubuntu Python HTTP + ETag/CAS 1/1。
+- Configurable runtime offline Run `49265050582` SUCCESS：Ubuntu、Windows 完整离线套件各 1852 项通过；macOS Python 3.11 / 3.13 prepared-domain mock 完整离线套件各 1852 项通过；AGY SDK contract 通过。
+- Authority readiness Run `49265050475` SUCCESS：Ubuntu、Windows、macOS 三个平台的 authority contract offline 全部通过；完整套件 1852 项，按平台现有用例跳过少量标记项。
+- 文档规范检查 `test_documentation_links` 已包含在完整 Python 离线套件中并通过；Vue 映射已并入 `CURRENT_DESIGN.md`，独立迁移矩阵已删除。
+- 所有浏览器与 Python 离线测试均使用 Mock / 临时目录和空凭证；没有真实模型调用、BRAIN 研究、Simulation、Alpha 提交或生产平台写操作。
+
+## 2026-12-15 · 字段预研自动探针上限与顺序核对
+
+- 源因定位：2026-12-15 的 8 字段预研任务带有 `--max-simulations 24`，由 Vue 预研页原先预填的总预算及单 Dataset 自动带入产生；它限制诊断表达式数量，不限制字段数量。本次旧计划为 24 条新探针、8 条目录覆盖、64 条预算跳过，8 个字段后三个维度均为 UNKNOWN。
+- 新请求不含用户预算字段；服务端以每字段 12 条候选模板推导内部上限，目录事实、共享缓存及不支持的模板减少实际提交。CLI 省略上限时同样推导，旧显式预算和冻结回执继续可核验。新计划先覆盖六个维度，再追加多窗口和多阈值。UI 显示字段数、候选表达式规模与明确真实 Simulation 授权，日志标明画像含未测状态。
+- 实际运行：`python -m unittest tests.test_field_probe_cache tests.test_prestudy_group -q`，9 项通过；`tests.test_workbench.WorkbenchFieldPrestudyAdmissionTests`，5 项通过；`tests.test_dataset_structure_research.DatasetStructureEndToEndTests.test_model_free_prestudy_publishes_only_diagnostics`，1 项通过；前端 `npm run test:contracts`，52 项通过；`npm run build` 成功；旧真实批次的 `validate_plan` 本地只读核对覆盖 96 个探针身份；`git diff --check` 通过。
+- 较广的 `tests.test_workbench` 曾运行 38 项，2 项失败、5 项报错，集中在 `/tmp` 路径为符号链接引起的 writer/recovery 夹具问题及两个既有 launch 状态预期；该套件不能计为通过。随后受影响的字段预研测试类单独 5 项通过。未调用真实 BRAIN、模型、Simulation 或 Alpha 提交；平台 count 映射和原始分布仍待证据核验，六维输出保持 PARTIAL/UNKNOWN 边界。
+
+## 2026-12-15 · Workbench nvm 版本选择
+
+- 根因核验：运行中的 Workbench PID 47997 从 Node v22.14.0 的 nvm bin 启动，该目录有 `node` 而没有 `codex`；当前终端的 `codex` 位于 Node v26.7.0 的 nvm bin。使用旧 PATH 调用原本地检查时，Lead 和 Executor 都是 `CLI executable not found`。
+- 修复在 Workbench 启动前选择最新已安装的 nvm Node，并把对应 bin 前置于进程 PATH；没有 nvm 或 Windows 环境保持原样。`python -m unittest tests.test_workbench_runtime_environment tests.test_cli_resolution -q`，6 项通过；`git diff --check` 通过。验证仅解析本地可执行文件，没有调用模型、BRAIN 或 Simulation。
+- 旧服务 PID 47997 已自行正常退出，任务目录只有 5 个 `exited` 任务，没有运行中的受管研究。以原 `--port 8765 --state-root .alpha-runtime` 参数重启后，新服务 PID 29325 日志确认选择 nvm Node v26.7.0；其进程 PATH 可解析 `codex` 和 `node`，HTTP 根路径返回 200。该运行核验不等于 Codex 远程认证成功；浏览器会话凭证需在服务重启后重新提供。
+- 本批仅使用离线契约和 Mock API；不调用真实模型、BRAIN、Simulation 或 Alpha 提交。
+
+
+## 2026-12-15 整体优化 A 包施工记录（验证待执行）
+
+基线 `cda04f6a9dc28205d000f12a7cdd9187a76f5f9f`。用户要求先完成大工作包代码施工，不主动运行自动化测试。保留旧 Run 49342632711/49342632826 Windows 失败，Run 49342632787 macOS 取消等原证据，不能视为当前修复已通过。
+
+- A-01：已按源码核对 POSIX nvm 与 Windows 分界；平台特有正向测试仅适用 POSIX，增加 Windows 原生 exe/环境不变的注入测试。未改变生产 CLI resolver；Windows 实机与 npm shim 验证仍待集中执行。
+- A-02：已去除旧 HTML 配置；预构建 Vue dist 可进入 sdist/wheel、无 dist 保留 CLI-only；新增前端 CI 隔离安装解析 index/引用资产检查，规则资源仍沿 setup.py 原所有者。实际构建/安装未运行。
+- A-03：main 独有四提交的 compare 为 diverged，ahead 4/behind 2009（以开发分支为 base）。逐文件读回：RecordAlphaEditor.vue 的主分支 structuredClone 已在开发分支替换为 Vue toRaw JSON 克隆；RecordsPage.vue 的创建、编辑、CAS/证据失效已在开发分支扩展且不再跳旧版；records.css 的 main 行均存在于开发分支；records.test.mjs 的原测试场景在扩展套件存在。暂不直接移植/合并，G 包保留最终语义回归和集成确认。
+- A-04：Runtime 保留完整三平台、AGY、合成基准；Authority 保留独立安全/容器/mTLS/发布门禁，完整回归改手动输入；前端保留跨平台、添加手动触发及安装包检查，历史 recovery workflow 保留。静态检查纳入 CI，但未在当前工作区运行。
+- 六原则源码审查：SRP 保留资产解析/打包/测试/CI 职责；OCP 新增测试/构建检查不另建服务；LSP 不变更运行态 CLI 与平台契约；DIP/ISP 无新增上层对具体提供者依赖；LoD 不访问新私有运行时状态。此结论限本批静态源码改动，不是动态合规证明。
+- 状态：A 源码实施及分支核对已提交后为 IMPLEMENTED；所有自动化、静态脚本全库运行、wheel/sdist 实际验证、跨平台回归 PENDING。没有执行真实模型、BRAIN、Simulation、Alpha 提交或平台写操作。下一包 B：核对 invocation/router/composition、状态所有权及现有 AST 检查，定向解耦。
+
+
+### B 包：B-01 定向实施、B-02/B-04 部分落实（未执行测试）
+
+基于 A 包提交 `2d7ccccdfc7567684bdbd74bb5b2dc4d91677190`。新增共享 InvocationLifecycle、应用组合的 provider lifecycle、单一 Codex thread path，原错误类同一身份；变更通用调用及 usage correction，保留原 journal、锁、指纹和证据格式。通过逐段源码比对确认 reserve/intent/outcome/settle/ack 的相对顺序不变；旧未绑定调用仍须通过原 verifier 及 thread/usage 证据后才能核销。增补角色 namespace、ephemeral、ModelError identity、AST 边界测试，更新既有 Codex 测试不再依赖 recorder 私有 thread 方法。六原则初查：SRP 拆 provider-specific lifecycle 与通用调用；OCP 新适配走契约；LSP 需原 replay、budget、failure 测试证明；DIP 应用注入且通用服务不依赖具体 provider；ISP 生命周期仅准备/证据，不开放模型/平台权限；LoD correction 使用共享 namespace 函数。所有自动化验证 PENDING；未宣称 B 包验收通过。B-03 与全局依赖图仍在施工范围内。
+
+
+### B 包执行边界增量（施工完成项，验收仍待集中）
+
+- 将既有平台错误类和固定错误码移动到无 transport 依赖的共享契约；原导入名称重导出，不修改错误值和 recovery 逻辑；Regular 三处移除 concrete BRAIN import。
+- SimulationDispatcher 不再直接穿透 coordinator.budget；经只读公共契约访问唯一预算账本。测试增补身份一致、剩余预算及架构规则。没有第二容量或提交路径。
+- 六原则：SRP 错误协议、transport 和工作流职责分离；OCP 新适配可依共享失败契约；LSP 旧类/常量身份保持，实际恢复回归待验证；DIP workflow 依赖 domain；ISP 仅公开余量读接口；LoD 消除 dispatcher 预算穿透。保留现有 ProcessObserver 只读依赖及有理由的锁；不在缺乏全局调用方或性能基准时拆分。
+- 状态：B 定向源码整改 IMPLEMENTED；全局 AST 扫描、模型回放、三流程和停止/恢复/并发专项全部 PENDING；未运行自动化测试或真实平台。下一入口 C/F，验收待 M6。
+
+
+- C/F 增量：研究漏斗投影及 progress 指标已施工；新增 `tests/test_research_funnel.py`（历史计数形状为合成 fixture，非平台证据）。未执行；真实模型、BRAIN 对照保持 PENDING_LIVE。C 全包验收、F 预算及 UI 仍待施工/验证。
+
+
+- D 首批：八域导航、创建/运行分离、平台/画像分离、系统配置迁移；现有 Playwright 路由用例更新，新增 navigation 纯契约用例。未运行。其他 D/E 列表及上下文恢复继续待施工。
+
+
+- E 首批：启动历史服务端分页与共享分页组件、evaluation 兼容复用；新增边界 0/1/19/20/21/100/101 及超旧窗口/搜索 fixture，更新前端 mock 响应。未执行。其余大列表、真实 HTTP 分页与视觉回归待施工/验收。
+
+
+- F 预算：可选总上限、确定性组预算、旧 manifest 兼容、前端预览及重试身份用例已施工。SRP 分配只负责额度计算，任务准入/实际核销仍归原 owner；OCP 独立可选契约；LSP 旧请求与封存规则保留；DIP/ISP/LoD 前端不访问账本或平台，后端独立校验。新增/更新 Python 与 Node 用例，未运行；实际跨平台与真实 HTTP 验证 PENDING。
+
+
+- E 后端增量：任务/Campaign 独立服务端分页、当前页遥测、原任务模型快照及边界用例已施工。SRP 查询/状态投影分离，OCP 复用分页规则，LSP 无参数 task API 保留，DIP/ISP 使用只读查询与原写操作，LoD 不从其他分页窗口推测模型。Campaign 归属规则仍在两个查询路径复用同一 binding 契约，后续可收敛投影；/api/status 兼容全量仍待治理。前端切换待后续提交。未执行测试、真实平台或全仓静态检查；所有验收 PENDING。
+
+
+- E 前端增量：任务/Campaign 当前页查询和独立轮询、共享筛选/分页控件及原模型绑定已施工；移除全局全量任务列表，旧无参 API 仍保留。E2E fixture 迁移和实际验证待补齐，不将源码提交视为验收通过。
+
+
+- E 回归素材补齐：任务/Campaign 分页 mock、41 条跨页搜索浏览器场景与查询前过滤/页内遥测 Python 用例。多任务同时声明同一历史 Campaign 时投影标记 ownership_ambiguous，不可推测原模型或续跑。未执行测试；仍需确认所有浏览器路由及兼容状态查询。
+
+
+- C 增量：连续 Campaign 重复组合逐次漏斗、缺失/范围不匹配显式标记、新批次有界生成失败反馈及 Vue 复盘预览已施工；旧 combinations 保留兼容。SRP 纯投影与原 report owner 分离；OCP 增量可选字段；LSP 不改状态/回执与原恢复入口；DIP/ISP 仅消费保存结果；LoD 无新增平台访问。测试素材包含三次同范围尝试与错范围证据拒绝，未执行。歧义 Campaign 归属时 UI 禁止接续及删除。真实质量、全量集成及旧报告回归 PENDING。
+
+
+- E/F 增量：Dataset 服务端分页与轻量选项、范围切换重置、槽位接口去全任务遥测已施工。原完整目录与 CAS/执行准入不变；部分范围不误报完整。SRP 浏览投影与平台读取分离；OCP 可选页参数；LSP 原调用契约保留；DIP/ISP/LoD 复用已有目录和容量查询。新增边界用例，现有前端目录 mock 需随新分页响应更新；未执行测试。
+
+
+- E 成果后端：完整历史证据索引、最新 assessment、Agent/手工只读分页及指定 ID 读取；补 41 条边界、重复/mock/过期证据、后续失败覆盖旧成功、手工独立与无效筛选用例。SRP 投影与资格分离，OCP 可选查询，LSP 旧 status 合并保持，DIP/ISP 读取原仓储，LoD 不访问浏览器资格逻辑。未执行测试；Vue 接线及旧/新结果契约回归待完成。
+
+
+- E 成果 Vue：当前页服务端查询、跨页选择及精确 ID 对比、任务/Campaign/成果查询参数会话恢复已施工。保留原对比渲染及最多四条规则，未执行测试，mock 迁移待补齐；全局状态裁剪与编辑页分页继续待施工。
+
+
+- E 手工记录页：独立只读分页、按需完整快照、列表 revision 与编辑版本一致性、旧稿不可自动换 ETag；补 41 条、关联数量、搜索及 CAS 冲突用例，未执行。全局 store 的冗余完整记录读取仍需下一批裁剪，E2E mock 迁移待补齐。
+
+
+- E/F 后端：独立执行证据全历史分页、按业务视图状态接口及轻量总览，补 policy 无全量历史、总览有界及超 200 条用例。SRP 查询拆分，OCP 可选视图，LSP 无参数 full 兼容，DIP/ISP 只读，LoD 原 owner 的共享证据投影；未执行测试。
+
+
+- E/F Vue 状态收口：route-aware read policy、无全局全量 Agent/手工快照、执行证据分页、总览预览、重复表移除。未执行；前端 mock 和跨路由回归素材继续补齐。
+
+
+- E 公共表格：DataTable 的列显示/列宽/粘性表头/逐行详情与核心八表迁移已施工；行键明确区分 Campaign/执行记录归属。SRP UI 表格与业务操作分离，OCP slots 扩展列，LSP 原内容及事件保留待浏览器回归，DIP/ISP 不访问平台/存储，LoD 只消费 props。未运行构建或测试；特殊 Field/Graph 表尚未统一。
+
+
+- E/F 本轮收口：核心八表 DataTable 接线、四个浏览器 fixture 迁移、新增跨页 ID 对比且无全量快照用例；任务详情增加连接级实际 HTTP/目录逻辑读取、近期日志模型 Token 与槽位观测展示。新增遥测未知值及口径分离 Node 用例，修订 ID 类型验证、刷新序列、独立筛选选项。所有新用例均未执行，构建与实际 HTTP、完整回归、跨平台验收、实测效率对比 PENDING。尚未引入持久查询索引或改动现有目录缓存权威规则；特殊 Field/Graph 表仍保留专用交互。
+
+
+## 2026-12-15 · G 包源码复核增量（验证待执行）
+
+- 共享工作区只读查询现在可复用同一 Task/WorkspaceBinding 快照；Candidate/Preferred 与四类 Super/Optimization 历史不再为每种记录重复读取 Task Registry。总览的 pool、Campaign、runtime、audit 共用同一请求级绑定集合。未引入持久缓存，不改变共享/隔离归属和资格 owner。
+- 无搜索分页任务查询先排序/分页再执行当前页进程核验和遥测读取；带搜索保持观察后匹配，以兼容动态状态搜索。旧无分页 API 保持全量观察语义。
+- Audit 全局刷新、手工 Alpha revision 校验、跨页选择 E2E 数据修正及对应回归素材已施工。新用例与完整套件未执行；G 集成/HTTP/构建/跨平台固定 SHA 验收仍 PENDING。无真实模型、BRAIN、Simulation、Alpha 提交或平台写入。
+
+
+## 2026-12-15 · G 包 HTTP 契约素材与 main 差异审查（验证待执行）
+
+- 新增真实本地 Python HTTP 回归素材，使用临时 state-root 与空平台凭证，覆盖 /api/record-page、/api/alpha-results manual/指定 ID、非法 5-ID、/api/runtime-history、/api/status policy/overview/非法视图；对只读请求 patch WorkbenchWorkspace.open 为失败，确保不启动研究或平台运行时。
+- main 与开发分支固定 SHA 比较：main 独有 4 个 Records 提交；逐文件核对阈值/策略 SHA 只读、toRaw 克隆、Records 分页/CAS、CSS 及原测试覆盖。开发分支版本更完整，无需直接 cherry-pick；分叉集成待 G 验收及单独授权。
+- 以上新增 HTTP/Node/浏览器/Python 用例均未执行，未触发 CI。无真实模型、BRAIN、Simulation、Alpha 提交或平台写操作。
+
+
+## 2026-12-15 · G 包源码审计继续（UI / API / 生命周期 / 验收矩阵）
+
+- 本轮继续沿用 `refactor/configurable-codex-agy-runtime`，未合并 main、未切换开发基线。分支源码提交包含：五组业务生命周期导航、当前模块/页面双层状态、导航到路由映射契约；研究创建、字段预研和平台目录的 Dataset 选择改为服务端分页，复用 `catalogDatasetPage` 与 `PaginationControls`，保留未指定 Universe 的全范围探索语义及跨页选择。新增/更新 Node 合同素材，但没有运行。
+- Vue 页面逐项静态核对：总览使用有界状态预览；研究任务、Campaign、Runtime、启动历史、候选、审核、手工记录、Dataset、Field、Graph、知识方向/资产/历史、反馈 Inbox 均使用服务端分页或游标；启动事件为有界投影；手工记录完整快照只在编辑事务中读取；对比最多按指定 ID 重新读取四条。系统模型注册信息为配置目录。当前未发现 Vue 列表直接渲染完整 Task/Campaign/Alpha/Record/Field 历史集合。
+- API 静态核对覆盖任务/启动/目录/字段/图谱/成果/审核/记录/反馈/认知/凭证/研究创建等 GET/POST 路由，逐项对照前端 API 模块、HTTP handler、WorkbenchCommands 和 QueryService。未发现本轮新增分页接口缺少后端 owner；旧无查询参数全量读取路由仍保留兼容语义，Vue 列表使用分页接口。新增导航路由映射与 Dataset 可选 Universe 分页合同用例，均未执行。
+- 三流程调用链静态复核：Regular Campaign/Case/Batch、Super native selection/combo、Optimization immutable source/branch 均由 ResearchApplication 统一启动；Workflow 分别持有执行与恢复入口；停止经 Workspace/Supervisor stop flag；资格与反馈由 RegularBatchQualification、SuperCompletion、OptimizationCompletion 及 Regular/Native FeedbackReview 持有。Regular 顺序保持 readback → RA → local self-correlation → platform PC/SC / pairwise → Candidate audit；Native completion 在 readback 后记录资格与反馈快照。此项为源码链路核对，不证明运行时恢复时序。
+- 六原则局部复核覆盖 Workbench 与领域依赖方向、三流程 Workflow、Campaign 组成、Native Qualification/Feedback 与本轮 Vue 分页边界。新增 `design/G_ACCEPTANCE_MATRIX.md`，将 G-1 至 G-5 的源码范围、模块、测试命令和通过条件集中登记。
+- **未关闭项：** 当前固定 HEAD 的完整 AST/import graph（含延迟导入）与循环依赖检测、全仓重复代码/死代码扫描、六原则全仓逐模块扫描尚未执行；不能以局部 architecture tests 或人工阅读替代。G-V01 至 G-V12 的 Node、Python HTTP、工作流恢复、Vue build、浏览器 E2E、跨平台固定 SHA 验证全部 PENDING。按用户要求，本轮没有运行自动化测试、npm build、浏览器交互或 CI。
+- 没有读取真实模型凭证、调用真实模型、BRAIN、Simulation、Alpha 提交或平台写操作；没有合并 main。
+
+
+- G-1 后续补查发现 Category 画像页此前虽有 Graph / Field 分页，但 Category 总览仍把全部 Category 的完整 Dataset 成员数组随响应下发。已继续整改：WorkbenchIntelligence 将 Category 摘要分页；选择单个 Category 后对其 Dataset 成员单独分页与搜索；响应移除未使用的全量顶层 Dataset 行集合；HTTP handler、前端 API 契约和 CatalogPage 均已接线，新增 Category / 成员分页 Node 契约素材。该补查说明 Vue 页面审计按实际数据形状继续推进，不以页面已有分页控件推断其所有嵌套列表都已分页。
+- Category 新增实现仍未运行测试或构建。G-V02 / G-V05 已纳入 Category 摘要与成员分页的集中验收条件；所有源码整改收口前不启动集中验证。
+
+
+- G-1 再补查 Campaign 复盘发现 `ResearchFunnelPanel` 原先仅在浏览器端对已下载的 `research_attempts` 做最近 20 条切片，原始 summary 会把完整尝试数组随单个复盘请求返回。现改为 `QueryService.campaign_summary` 在服务端按 page/page_size/q/direction 过滤和分页，HTTP `/api/research-summary` 严格校验参数；ResearchTasksPanel、CampaignsPanel 与 ResearchFunnelPanel 共用分页组件。原始 Campaign summary 文件不变，API 只投影当前页与总数/分页元数据。新增 Python 与 Node 契约测试素材，未执行。
+- 当前 Vue 审计中已额外修复 Category 成员与 Campaign 漏斗这两类“页面有分页，但嵌套/复盘列表仍全量下发”的情况。完整页面、嵌套列表和所有 HTTP 契约仍需在 G 集中验证中复核。
+
+
+- G-1 再核对 Campaign 列表详情发现，Campaign 主列表虽分页，但每行仍携带完整 `subtasks`、`unresolved` 和 `unselected_dataset_ids` 嵌套集合。现已改为主列表只返回三个集合的数量；新增只读 `GET /api/campaign-detail`，按 `subtasks / unresolved / unselected_datasets` 视图分别分页、搜索；CampaignsPanel 在展开详情后按需读取当前页。补充 QueryService、HTTP API 和 Node 客户端合同素材，未执行。
+- 任务监督器中的 `expression_queue` 与 `native_simulations` 已核对为计数投影，事件为有界读取；不需要再把它们拆成分页列表。ResearchFunnelPanel 与 CampaignsPanel 详情目前已消除两个额外的嵌套全量列表路径。
+
+
+- G-1 对手工记录编辑入口继续检查：完整 records 快照是编辑 CAS / ETag 所需，但新建 Alpha 的关联 Case 下拉框此前直接渲染快照内全部 Case。现在下拉框只显示当前服务端 Case 页，并保留当前已选 Case；用户可通过上方 Case 搜索和分页定位其他任务。完整快照仍仅用于编辑/导入/导出事务，不用于大列表渲染。
+
+
+- Campaign 列表的 `request.dataset_ids` 也可能覆盖完整 Campaign Dataset 范围，已一并收敛为 `dataset_ids_count` 摘要；`/api/campaign-detail?view=selected_datasets` 提供已选 Dataset 的分页只读视图，CampaignsPanel 增加对应入口。这样 Campaign 列表响应不再内嵌已选 Dataset、子任务、未解决项或未选择 Dataset 全量集合。
+
+
+- G-1 对研究认知页面继续核对发现，原 Dataset 下拉框直接消费 `catalogDatasets` 的完整目录。现已改为复用 `catalogDatasetPage`，增加 Dataset ID / 名称搜索、页码与每页条数控制，并仅渲染当前页及当前已选项；范围变化清空旧选择，搜索/翻页不丢失已选 Dataset 的有效身份缓存。该修改只调整目录读取与展示，不改变方向/资产的 cursor 扫描和知识历史 offset 分页。
+- G-2 对前端 11 个共享 API 模块中提取到的 29 个显式 `/api/*` 路径进行静态比对，均能在当前 `workbench/http/handler.py` 找到对应路由字面量；覆盖 Campaign detail / summary、目录、字段预研、反馈、认知、启动、Task、Alpha、Evaluation、Records 等端点。此项是路由存在性静态检查，不等于每个请求字段、响应 schema 和错误状态已通过 HTTP 执行验证；完整契约验证仍列入 G-V04 / G-V05。
+- G-4 全量 import graph / cycle / duplicate / dead-code 扫描仍未执行；当前只完成 Workbench、三流程入口、Campaign、Qualification / Feedback 等主要边界的人工静态审查。不得把局部检查标记为全仓架构验收通过。
+
+
+- G-1 最后一轮页面清单核对：Overview 的 Agent 状态数组由后端 overview 投影按各来源最多 20 条；手工记录首页最多 20 条；Task / Campaign / Launch / Runtime / Alpha / Evaluation / Record 均为服务端分页；Feedback Inbox 的后端扫描限制为单页最多 20 个 Task、30 个来源、每来源最多 10 个提议；研究知识方向/资产 cursor 每页 25 条、历史 offset 每页 25 条；Graph 关系读取每页 limit=12；TaskTelemetry 目录行数为固定端点枚举；系统模型注册表是配置项集合，不是历史数据列表。
+- RecordCaseEditor 的单条 Case 阶段历史允许随用户阶段切换累积，原 UI 曾无界渲染；现改为只预览最近 20 条并显示总数。完整 records 快照仍为 ETag/CAS 编辑事务输入，不将它误判为列表查询 API。其余固定选项循环（Workflow、状态、字段类型、模型注册项）不是业务历史集合。
+- 本轮 Vue 页面清单已覆盖 overview、research、catalog、prestudy、intelligence、cognition、feedback、candidates、audit、compare、records、system，以及其列表/详情子组件。静态检查没有发现仍把 Task / Campaign / Alpha / Field / Knowledge / Feedback 等大型历史集合直接渲染为全量列表的入口；以上列出的事务快照、固定配置选项与有界状态预览均已单独分类。此结论仍需 G-V02 / G-V03 / G-V11 的集中验证，不提前标记验收通过。
+
+
+- G-2 已将本轮静态路由核对固化为 `workbench/frontend/tests/api-routes.test.mjs`：枚举共享 API 模块中的显式路径，并断言后端 handler 拥有相同路由字面量。测试已写入并纳入 G-V04，但按“源码整改收口后再集中验证”的要求尚未执行。
+
+
+- G-4 工具补强：现有 `scripts/check_architecture.py` 原先仅输出 AST 模块图、循环依赖和少量硬编码依赖边界；已扩展为完整模块依赖图与静态诊断，覆盖函数内延迟 Import、缺失模块/符号、层间依赖方向、同作用域重复定义、完全相同函数体、重复模块级字面量常量、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链及动态 import。死代码、重复实现、未使用 import 和 LoD 结果均标为候选，不自动删除或直接判错，避免误删 CLI / registry / serialization / reflection 入口。
+- 新增 `tests/test_architecture_audit.py`，用临时最小仓库 fixture 覆盖延迟 import 循环、重复定义/常量、未引用定义、未使用 import、workflow → Workbench 反向依赖、动态 import 和深层私有属性链。测试与全仓扫描均未执行；G-V10 保持 PENDING。
+- 扫描器已避免对每个定义重复遍历所有模块 AST，未引用符号判断在完整模块引用集合建立后统一执行。该实现优化仍需固定 HEAD 的实际运行结果验证。
+
+- 架构扫描器另输出依赖 fan-in / fan-out Top 30，供人工识别被过度依赖的基础模块与职责过宽的编排模块；该指标只用于定位，不以扇入/扇出数值单独判定 SRP / DIP 违反。
+- 未引用符号分析现合并 Name Load、ImportFrom 导入名及 Attribute 成员引用后再判断，降低被其他模块导入的公开 API 被误报为死代码的概率；仍无法完整识别反射、插件注册和字符串分派，因此只输出候选。
+
+
+- G-4 实际边界整改：逐文件核对全部 38 个 `alpha_research/knowledge/*.py` 后，发现 `knowledge/packs.py` 是 Knowledge 域中唯一直接导入 `integrations.model` 的模块（依赖 `ModelError` 与 `integrations.model.evidence`）。该依赖方向与 AGENTS.md 的 DIP 要求冲突：知识包持久化不应依赖模型回放适配器。
+- 已将通用可信证据路径检查、POSIX pinned-dirfd / O_NOFOLLOW 读取、Windows 文件身份复核及 trusted JSON 读取迁移至 `alpha_research/state/trusted_evidence.py`，以 `TrustedEvidenceError` 表达基础设施安全错误；`integrations/model/evidence.py` 保留原公开函数名与 `ModelError` 错误契约的薄适配器，模型回放调用方和现有安全测试的 patch seam 不变。
+- `knowledge/packs.py` 现在只依赖 state 的通用安全文件能力，使用自身 `KnowledgePackError` 表达知识包身份 / 内容错误；补充批次路径检查，避免知识包模块借用模型错误类型。新增 `tests/test_knowledge_packs.py` 覆盖内容寻址、批次附件、越界引用、符号链接拒绝及无 model adapter import；新增 architecture scanner 规则禁止 Knowledge 域反向依赖 integrations，并补充 fixture 测试。
+- 另外逐文件抽查全部 18 个 Qualification 模块、13 个 Simulation 模块、12 个 Domain 非初始化模块和 38 个 Knowledge 模块的显式 import。Qualification / Simulation / Domain 未发现指向 Workbench / CLI / Workflow 的反向依赖；Knowledge 仅发现上述 `packs.py` 依赖，现已整改。此为显式 import 行静态抽查，不等于延迟导入完整扫描；完整 AST 扫描器尚未运行。
+- 上述修改保留 model evidence 的公开函数名、POSIX / Windows 安全实现和 ModelError 兼容适配，但仍需 G-V10 的模型证据 TOCTOU / replay tests 与知识包测试在固定 HEAD 运行，当前不宣称运行契约已通过。
+
+
+- G-4 第二处真实依赖方向问题：`state/native_codec.py` 直接导入 `workflows.super_alpha.aggregate` 与 `workflows.optimization.aggregate`；`state/runs.py` 也依赖 Optimization Workflow aggregate，并在方法内延迟导入 Workflow contracts 的源定义摘要函数。持久化 / codec 属于基础设施，不应由 Workflow 拥有的聚合类型反向驱动。
+- 已将 `SuperRun` 移至 `domain/super_run.py`，将 `SourceIdentity`、`CandidateBranch`、`OptimizationRun` 及源 Alpha 不含性能指标的定义摘要算法移至 `domain/optimization.py`。原两个 `workflows/*/aggregate.py` 保留同名类型的兼容 re-export，避免改变 Workflow 调用方的 import 契约；Optimization Workflow contracts 继续 re-export 原私有摘要函数名，State 直接依赖 Domain。
+- `state/native_codec.py`、`state/runs.py` 现不再 import Workflow 包；扩展 AST 规则，禁止 State / Knowledge 基础层依赖 Workflow。新增 `tests/test_native_aggregate_ownership.py` 验证兼容 re-export、Domain 类型归属、源定义摘要兼容及 State 不再导入 Workflow；架构扫描 fixture 同步增加反向依赖用例。尚未执行测试。
+- 对 24 个 State 模块的显式 import 行进行两批抽查，发现的 Workflow 反向依赖仅为上述 native codec / run repository 路径，现已整改。该人工抽查不覆盖所有延迟导入；最终 AST 全量结果仍待固定 HEAD 运行。
+
+
+- G-4 第三处边界问题：Workbench `commands.py` 与 `prestudy_group.py` 直接从 `workflows.regular.field_probe_plan` 导入 `MAX_PROBES_PER_FIELD`，使应用适配层为读取共享领域预算而穿透 Workflow 实现。已将该常量迁移至 `domain/field_probe_policy.py`；Regular planner 保留同一常量的兼容 re-export，Workbench 两处直接依赖 Domain。新增 `tests/test_field_probe_policy_ownership.py` 验证策略归属与兼容导出；Architecture scanner fixture 增加 Workbench → Workflow 反向依赖断言。
+- 对 Workbench 20 个 Python 模块的显式 import 行分批核对，发现的 Workflow 反向依赖仅为上述两处，现已整改。对 Integration 70 个模块显式 import 行分批核对，没有发现指向 Application、CLI、Orchestration、Workflow 或 Workbench 的上层依赖。此为 import 行人工抽查，不替代完整 AST 延迟导入扫描。
+
+
+- G-4 定向 import 行审查覆盖量更新：Workbench 20/20 模块；Integration 70/70；State 24/24；Knowledge 38/38；Qualification 18/18；Simulation 13/13；Domain 12 个非初始化模块；Workflow 90/110（本轮剩余 20 个 Workflow 文件尚未完成同样的人工逐行抽查）。在已核对范围内，发现并修复的反向依赖为 Knowledge → Model Integration、State → Workflow aggregates、Workbench → Regular Workflow constant；其余对应方向未发现新的显式 import 违规。该人工检查不覆盖字符串动态 import，也不取代最终全仓 AST 扫描。
+
+- 字段预研策略进一步收敛：`MAX_PROBES_PER_FIELD=12`、`MAX_FIELDS_PER_PRESTUDY=100`、`MAX_PRESTUDY_DATASETS=16`、`MAX_PRESTUDY_SIMULATIONS=MAX_FIELDS_PER_PRESTUDY*MAX_PROBES_PER_FIELD` 统一由 Domain policy 持有。Field reference validator、Workbench 分组准入与 Regular planner 消费同一常量，移除重复的 100 / 1200 魔数及重复字段数校验。
+
+
+## 2026-12-15 · 源码整改续作（测试延后）
+
+本批只进行源码复核、修改与文档整理；**没有执行测试、build、浏览器回归或静态架构扫描**。
+
+- Workbench 查询：统一 workspace report 与分页 Campaign history 的 ownership projection；多 owner Campaign 在两条路径均标记 `ownership_ambiguous` 并禁止接续。
+- 查询性能：workspace report 复用一次 `workspace_bindings` 快照；Task / Binding 预加载传入 QueryService；task list 当前页共享 Binding，减少 ProcessObserver、Task Registry 与 telemetry 的重复读取。
+- 遥测安全：native intent、field plan、batch context、execution failure 与 simulation intent 改用 `read_trusted_json`；symlink / broken symlink 路径按 unreadable/unresolved 处理。
+- 架构扫描器：识别直接及别名动态导入；所有层级依赖规则改用精确 package 边界；新增对应 scanner fixture，尚未执行。
+- 清理：删除 Super proposals 重复/未使用导入、Optimization contracts 未使用时钟导入；修复 Regular field dispatcher 模块 docstring 位置。
+- Workflow 剩余 20 个非初始化模块完成定向 import 行复核；未发现新的跨层反向依赖。此为人工审查，不替代完整 AST/import graph。
+- G-1 至 G-5 与 G-V01 至 G-V12 的验收入口统一保留在 `CURRENT_DESIGN.md` 14.22 节，遵守 canonical design documents only 约束。
+
+**测试顺序约束（历史记录，后续以本文件最终集中验收策略为准）：** 先完成全部源码整改与文档收口，再在同一固定 SHA 上集中执行 G-V01 至 G-V12。当前开发分支两个验证 Workflow 的 push 自动触发已临时关闭，保留 `workflow_dispatch`。Workflow #1945（`e4c7a006`）的全绿结果属于历史 SHA，不覆盖本节之后的源码修改。旧 SHA 上已排队/已启动的自动 CI 不作为本轮最终验收证据。
+
+
+### 当前源码收口 HEAD（2026-12-15）
+
+- 当前分支 HEAD：`10cdded2648175064fdd3248dca37c93c0917627`。
+- 新增/更新的离线测试素材：架构扫描器别名动态导入与 package boundary fixtures；Workbench Campaign ownership、预加载 Task/Binding 身份、task-list binding reuse fixtures。全部仅写入，未执行。
+- 当前 HEAD 未产生新的 push-triggered 验证运行；两个验证 Workflow 在活动开发分支上的 push 触发仍暂时关闭，保留手动触发。
+- 后续继续只做源码整改；待源码与交接文档全部收口后，恢复 CI push 触发并统一执行 G-V01 至 G-V12。
+
+
+### 只读证据读取补强（源码修改，未测试）
+
+- Regular / native execution telemetry、Campaign summary、CampaignRepository checkpoint 与 Workbench progress JSONL 统一使用 state 层 trusted evidence 读取，避免最终文件或父目录 symlink 被跟随。
+- Campaign summary HTTP 将 trusted read failure 映射到原有 404 错误响应。
+- 更新 QueryService binding reuse、Campaign ownership 与 trusted-read 相关测试素材；仅补齐用例与 mock 签名，未执行。
+
+
+### Campaign / progress 读取边界补强（未测试）
+
+- CampaignRepository checkpoint、Campaign summary 与 launch progress JSONL 改为 trusted evidence 读取；Campaign summary 的 HTTP trusted-read failure 返回既有 404。
+- 增补 Regular/native telemetry trusted-read rejection、共享 Campaign ownership ambiguity 与 Task/Binding 预加载身份测试素材；只写入未执行。
+- 当前源码/测试素材基线（文档更新前）：`c255097159d3bfa8e81a7532a24fe83bd09f58c6`。
+
+
+### 最终增量审查：查询错误边界（2026-12-15）
+
+- 以 `7bb3f4bd` 为父提交，修复 workspace report 对歧义 Campaign 使用 `dict.update` 无法删除旧 task_id 的缺陷；复用原 fail-closed 投影替换列表行。
+- Campaign summary 显式校验 JSON 对象和 attempts 容器；Regular telemetry 对非对象 batch context / field plan 计入 unresolved，而非传播 AttributeError。
+- 补充上述回归素材并规范化 summary 测试临时路径，避免 macOS 临时目录别名干扰可信读取。未在本维护环境执行测试；固定新 SHA 的 CI 结果仍需核实。未修改研究、授权、预算、执行或恢复规则。
+
+
+### G 包集中验证触发策略
+
+- 源码整改期间，开发分支 `refactor/configurable-codex-agy-runtime` 暂停 runtime、authority、frontend 和 frontend lock 的 push 自动触发；保留手动入口、其他分支原触发及既有 concurrency。历史 offline-tests 分支规则不变。前端 PR 验证规则不变。
+- 不在每次整改提交后启动全量 CI；源码冻结后统一手动验证固定 SHA，再按实际结果关闭 G 包。此前 `feb7dfd` 的自动 CI 不代表最终验收；本次仅调整触发配置，不修改测试覆盖或业务授权。
+
+
+### G 增量：可信读取与 native 归属边界
+
+- POSIX 可信文件打开增加 O_NONBLOCK，避免 FIFO 在 fstat 常规文件验证之前阻塞读取线程；保留原 O_NOFOLLOW、目录描述符及错误契约。Windows 实现不变。
+- native history 和 workspace report 多归属记录移除旧 task_id 并明确 contract_compatible=false、ownership_ambiguous=true，禁止误认唯一归属。补充对应回归素材及有超时保护的 FIFO 测试，未执行。
+- 未触发集中 CI；不改变真实执行、预算、资格或恢复规则。六原则复核：文件安全仍由 state 单一 owner 持有，查询投影仍只读；未增加新接口或依赖。实际替换行为与跨平台回归待最终验收。
+
+
+### G 增量：Campaign checkpoint 与遥测结构校验
+
+- Campaign save 在既有版本比较之外校验保存对象的 Campaign ID 和删除标记，拒绝同 revision 的异身份或已删除 checkpoint，避免覆盖错误记录。修正方法 docstring 和未使用 import。
+- Regular 只读遥测在累计统计前校验 groups 容器、组 identity 类型和正整数 size；错误计划保持 unresolved，不生成负数、布尔或部分发布计数。保留实际执行计划与预算 owner，不改变执行准入。
+- 新增对应回归素材，未执行；CI push 暂停仍有效。六原则局部核对：checkpoint 仍由原 repository 持有，遥测仍为只读投影，无新依赖或执行权限；LSP 与跨平台行为待集中验收。
+
+
+### G 包冻结候选与最终集中验收
+
+- 业务源码/测试基线 `4cbd0866ac9ccccbe3515bea637c37b316fbc9e3`，当前提交只统一设计与验证编排。以提交本节的实际 HEAD 作为固定验收候选。尚未执行本候选完整 AST/import graph、全量测试、构建、浏览器或打包验收；不将候选状态误记为 PASS。
+- 最终执行一次 `agent-runtime-offline.yml`（全量 Python 回归、AST、benchmark、mock、AGY）、一次 `authority-readiness.yml`（默认 full_regression=false，避免重复全量 Python）、一次 `workbench-frontend.yml`（完整前端及打包/HTTP/浏览器矩阵）。移除 runtime 中重复的 Ubuntu 前端 job；专属前端 workflow 原覆盖不变。Frontend lock 无依赖变更，不启动生成/写入流程。
+- 整改期间开发分支 push 保持暂停，冻结后只手动触发上述三个 workflow；待验收与 G/M6 关闭后再恢复正常自动触发。此条取代早期先恢复 push 的计划。若使用 GitHub CLI，可按分支执行 `gh workflow run <workflow> --ref refactor/configurable-codex-agy-runtime`，并核对所有运行 headSha 为固定候选；若默认分支尚未注册对应 workflow，需要具备相应 Actions 权限的维护者处理，不能借用旧 SHA 的结果。
+- 六原则：本轮编排变动将前端验证归还专属 owner（SRP），保留既有手动契约、平台矩阵及授权边界（LSP/ISP），不增加业务依赖或通用管理层（DIP/OCP/LoD）。业务路径六原则和候选重复诊断仍待实际静态及运行证据复核。G-V01 至 G-V12 均未最终关闭。
+
+
+## 最终验收执行交接（2026-12-15，当前有效）
+
+状态：`SOURCE_FREEZE_CANDIDATE / VALIDATION_BLOCKED`。固定业务源码、测试和 CI 配置基线为 `7e3018edfbecb5520414611873449054ca54c408`；本交接提交仅修改本文件，最终验收应选取包含本交接的实际分支 HEAD 并核验三套运行的 head_sha 一致。分支 `refactor/configurable-codex-agy-runtime`，禁止未经授权合并 main。
+
+### 执行顺序与停止条件
+
+1. 读取 AGENTS.md、CURRENT_DESIGN.md §14.22–14.23、RESEARCH_SCOPE.md 与本节；核对远端 HEAD、基线差异和现有 CI run。不要重建 A–F，不新增 P/M/G 阶段，不再主动扩展源码审查。若已有固定 SHA 的有效运行，复用其结果，不重复触发。
+2. 确认开发分支 push 自动验证保持暂停。当前 GitHub 连接器仅支持读 run、job、log 与部分重跑操作，不具备 workflow_dispatch 或取消 run 的接口；直接访问 Actions API 已被拒绝。缺少执行权限时明确记录阻塞，不用空提交或恢复 push 绕过。通过具备权限的本地 gh 或 Actions 页面启动下列三个互补 workflow，每个一次，authority 的 full_regression=false。
+3. 读取实际 run/job/step 及日志，按 CURRENT_DESIGN.md §14.22 的 G-V01 至 G-V12 逐项建立证据。记录 SHA、run ID、环境、命令、数量、失败、跳过、artifact 和未解决项。历史 `961466f` 的四平台 1927 项通过只作历史基线，不作为现有源码通过证明。旧 `feb7dfd` 的 CI 亦非最终证据。
+4. 仅修复实际验证发现的缺陷，集中修改并提交，针对受影响范围验证；最终所有验收证据须对应同一固定 SHA，必要时执行一次完整最终回归。不反复启动全量 CI，不删除测试以取得绿色状态。没有真实失败证据不得启动新一轮开放式重构。
+5. 全部验收通过并完成六原则与重复候选人工复核后，更新现有设计和验收文档，关闭 G/M6。未通过或缺少证据继续标记 pending/blocked。完成后恢复正常 CI 策略；不自动合并 main。小步骤完成不构成停止条件，只有整体验收完成或无法自行解决的实际外部阻塞才结束。
+
+### 集中触发命令（需具备 Actions 权限）
+
+```bash
+gh workflow run agent-runtime-offline.yml --repo Justices/alpha_explore_agent --ref refactor/configurable-codex-agy-runtime
+gh workflow run authority-readiness.yml --repo Justices/alpha_explore_agent --ref refactor/configurable-codex-agy-runtime -f full_regression=false
+gh workflow run workbench-frontend.yml --repo Justices/alpha_explore_agent --ref refactor/configurable-codex-agy-runtime
+```
+
+Runtime 负责全量 Python/AST/CLI mock/benchmark/AGY；Authority 负责独立部署与恢复；Workbench 负责前端、打包、浏览器与 HTTP E2E。Frontend lock 不运行。不得执行真实模型、BRAIN Simulation、Alpha 提交、真实平台写操作或真实部署。若 workflow 未注册于默认分支，由有权限维护者处理，不借用其他 SHA 的运行。
+
+### 当前未完成证据
+
+G-V01–G-V12 当前均保留最终验收 pending；源码冻结候选不等于完成。尚缺当前版本全仓 AST、六原则与重复候选最终人工判定、跨平台 Python/浏览器/打包、authority 及实际 G-V 证据映射。未执行本轮验证，未授权生产或主分支集成。

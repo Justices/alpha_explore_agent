@@ -13,6 +13,9 @@ class DiagnosisError(RuntimeError):
 CHECK_SIGNATURES = {
     "LOW_SHARPE": "S_SHARPE",
     "LOW_FITNESS": "S_FITNESS",
+    "LOW_MARGIN": "S_MARGIN",
+    "SELF_CORRELATION": "S_SC",
+    "PROD_CORRELATION": "S_PC",
     "HIGH_TURNOVER": "S_TURNOVER_HI",
     "LOW_TURNOVER": "S_TURNOVER_LO",
     "CONCENTRATED_WEIGHT": "S_CONCENTRATED",
@@ -47,7 +50,7 @@ def _signature_set(verdict, details, check_payload, region, config):
     if isinstance(check_rows, dict):
         check_rows = check_rows.get("checks")
     for row in check_rows or []:
-        if isinstance(row, dict) and str(row.get("result", "")).upper() in {"FAIL", "WARNING"}:
+        if isinstance(row, dict) and str(row.get("result", "")).upper() == "FAIL":
             names.add(row.get("name"))
 
     signatures = set()
@@ -55,8 +58,12 @@ def _signature_set(verdict, details, check_payload, region, config):
     metric_names = {
         "sharpe": "S_SHARPE", "fitness": "S_FITNESS",
         "turnover": None, "two_year_sharpe": "S_2Y",
+        "margin": "S_MARGIN", "local_self_correlation": "S_LOCAL_SC",
+        "self_correlation": "S_SC", "prod_correlation": "S_PC",
     }
     for failure in failures:
+        if failure.startswith("pairwise:"):
+            signatures.add("S_PAIRWISE")
         if failure in metric_names and metric_names[failure]:
             signatures.add(metric_names[failure])
     for name in names:
@@ -93,7 +100,8 @@ def _signature_set(verdict, details, check_payload, region, config):
     order = ("S_SHARPE", "S_FITNESS", "S_TURNOVER_HI", "S_TURNOVER_LO",
              "S_CONCENTRATED", "S_2Y", "S_LADDER", "S_REGION", "S_SUBUNIV",
              "S_ROBUST", "S_AFTERCOST", "S_INVEST", "S_RETURNS",
-             "C_DECAY", "C_COST", "C_COVER", "C_SINGLE_YEAR")
+             "C_DECAY", "C_COST", "C_COVER", "C_SINGLE_YEAR",
+             "S_MARGIN", "S_LOCAL_SC", "S_SC", "S_PC", "S_PAIRWISE")
     return [item for item in order if item in signatures]
 
 

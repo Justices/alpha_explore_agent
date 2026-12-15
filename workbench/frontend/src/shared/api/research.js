@@ -1,0 +1,91 @@
+import { getJson, postJson } from './http.js'
+import { readPage, validatePage } from './pagination.js'
+import { catalogSettings, catalogDatasets } from './catalog.js'
+export async function listModels() {
+  const { body } = await getJson('/api/models')
+  if (!Array.isArray(body?.entries)) throw new Error('模型注册中心格式无效')
+  return body.entries
+}
+export const platformSettings = (refresh = false) => catalogSettings({refresh})
+export const platformDatasets = (args) => catalogDatasets(args, {
+  category:args.category || '',refresh:args.refresh === true,signal:args.signal
+})
+
+export function mergePlatformDatasetCatalogs(entries) {
+  if (!Array.isArray(entries) || !entries.length) throw new Error('没有可合并的平台 Dataset 目录')
+  const datasets = new Map(), categories = new Map(), missing = new Set()
+  for (const {universe,data} of entries) {
+    if (!data || !Array.isArray(data.datasets) || !Array.isArray(data.categories)) throw new Error('平台 Dataset 分区响应格式无效：'+universe)
+    for (const value of data.missing_universes || []) missing.add(value)
+    if (data.complete !== true) missing.add(universe)
+    for (const category of data.categories) {
+      const id=category?.id
+      if (typeof id === 'string' && id) categories.set(id,{...(categories.get(id)||{}),...category})
+    }
+    for (const row of data.datasets) {
+      if (typeof row?.id !== 'string' || !row.id) continue
+      const previous=datasets.get(row.id)||{}
+      datasets.set(row.id,{
+        ...previous,...row,
+        categories:[...new Set([...(previous.categories||[]),...(row.categories||[])])],
+        universes:[...new Set([...(previous.universes||[]),...(row.universes||[]),universe])]
+      })
+    }
+  }
+  const cacheStatuses=[...new Set(entries.map(item=>item.data.cache_status).filter(Boolean))]
+  const observed=[...new Set(entries.map(item=>item.data.observed_at).filter(Boolean))]
+  return {
+    source:'BRAIN',complete:entries.every(item=>item.data.complete===true),
+    datasets:[...datasets.values()],categories:[...categories.values()],
+    missing_universes:[...missing],universes:entries.map(item=>item.universe),
+    cache_status:cacheStatuses.length===1?cacheStatuses[0]:cacheStatuses.length?'mixed':null,
+    observed_at:observed.length===1?observed[0]:null
+  }
+}
+
+export async function platformDatasetsForScope({region,universe='',universes=[],category='',refresh=false,signal}) {
+  if (typeof region !== 'string' || !region.trim()) throw new Error('必须选择 Region')
+  const targets=universe?[universe]:[...new Set(universes)]
+  if (!targets.length) throw new Error('当前 Region 没有可读取的 Regular Universe')
+  const entries=await Promise.all(targets.map(async value=>({
+    universe:value,data:await platformDatasets({region,delay:1,universe:value,category,refresh,signal})
+  })))
+  return mergePlatformDatasetCatalogs(entries)
+}
+export async function readSlots() { return (await getJson('/api/slots')).body }
+export async function readTasks() {
+  const { body } = await getJson('/api/tasks')
+  if (!Array.isArray(body?.items)) throw new Error('受管任务列表格式无效')
+  return body
+}
+export const readTaskPage = options => readPage('/api/tasks', options)
+export const readCampaignPage = options => readPage('/api/campaigns', options)
+export const readRuntimePage = options => readPage('/api/runtime-history', options)
+export async function readCampaignDetail(id, taskId, {view='subtasks',page=1,pageSize=20,q='',direction='asc',signal}={}) {
+  const {body}=await getJson('/api/campaign-detail?'+new URLSearchParams({
+    id,task_id:taskId||'',view,page:String(page),page_size:String(pageSize),q,direction
+  }),{signal})
+  if(body?.campaign_id!==id||body?.view!==view)throw new Error('Campaign 详情身份契约不匹配')
+  validatePage(body,pageSize)
+  return body
+}
+export async function readSummary(id, taskId, {page=1,pageSize=20,q='',direction='desc',signal}={}) {
+  const {body}=await getJson('/api/research-summary?'+new URLSearchParams({
+    id,task_id:taskId||'',page:String(page),page_size:String(pageSize),q,direction
+  }),{signal})
+  const p=body?.research_attempts_page
+  if(!Array.isArray(body?.research_attempts)||!Number.isInteger(p?.page)||p.page<1||
+     p.page_size!==pageSize||!Number.isInteger(p.total)||p.total<0||
+     !Number.isInteger(p.total_pages)||p.total_pages!==Math.max(1,Math.ceil(p.total/pageSize))||
+     p.page>p.total_pages||body.research_attempts.length!==Math.min(pageSize,Math.max(0,p.total-(p.page-1)*pageSize))){
+    throw new Error('研究漏斗尝试分页契约不匹配')
+  }
+  return body
+}
+export async function issuePlan(payload) { return (await postJson('/api/plan', payload)).body }
+export async function issueLaunch(payload) { return (await postJson('/api/launch', payload)).body }
+export async function issueTaskAction(payload) { return (await postJson('/api/tasks', payload)).body }
+export async function issueResearchAction(payload) { return (await postJson('/api/research', payload)).body }
+export async function saveCredentials({ username, password }) {
+  return (await postJson('/api/credentials', { username: username.trim(), password })).body
+}

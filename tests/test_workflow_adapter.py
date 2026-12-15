@@ -2,13 +2,15 @@
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alpha_research.config import DEFAULT_CONFIG
-from alpha_research.orchestration.engine import MainOrchestrator, OrchestrationError
-from alpha_research.orchestration.offline_adapter import MockWorkflowAdapter
+from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.control.service import ControlTaskService
+from alpha_research.application.control.offline import MockWorkflowAdapter
 
 
 class FakeGateway:
@@ -27,42 +29,53 @@ class WorkflowAdapterTests(unittest.TestCase):
         self.calls = []
 
     def _adapter(self, output):
-        def fake_dispatch(command, args, cfg, root, gateway, agent):
+        def fake_dispatch(command, args, *, execution_context=None):
             self.calls.append((command, args.objective, args.alpha_id,
                                args.max_batches))
             return output
         return MockWorkflowAdapter(self.root, DEFAULT_CONFIG, FakeGateway(),
-                                   object(), dispatcher=fake_dispatch)
+                                   object(), executor=SimpleNamespace(execute=fake_dispatch))
 
     def test_actual_dispatch_routes_existing_executor_functions(self):
         # Exercise real entrypoints.dispatch, not a replacement dispatcher.
         outputs = {
             "regular": {"status": "budget_complete", "completed": [
-                {"alpha_ids": ["A1"], "candidate_status": {"A1": "EVIDENCE_PENDING"}}]},
+                {"alpha_ids": ["A1"], "candidate_status": {"A1": "EVIDENCE_PENDING"},}],},
             "super": {"candidate_id": "C1", "candidate_status": "EVIDENCE_PENDING",
                       "preferred_status": "PENDING_PREFERRED",
-                      "candidate_ref": "c.json", "preferred_ref": "p.json"},
+                      "candidate_ref": "c.json", "preferred_ref": "p.json",},
             "optimization": {"candidate_id": "C2", "candidate_status": "EVIDENCE_PENDING",
                              "preferred_status": "PENDING_PREFERRED",
-                             "candidate_ref": "c2.json", "preferred_ref": "p2.json"},
+                             "candidate_ref": "c2.json", "preferred_ref": "p2.json",},
         }
         functions = {
-            "regular": "run_regular_campaign",
-            "super": "run_super_research",
-            "optimization": "run_optimization",
+            "regular": "alpha_research.workflows.regular.campaign.execution.CampaignExecution.execute",
+            "super": "alpha_research.workflows.super_alpha.run.SuperRunRunner.execute",
+            "optimization": "alpha_research.workflows.optimization.run.OptimizationRunRunner.execute",
         }
         for workflow in outputs:
             with self.subTest(workflow=workflow):
-                agent = type("Agent", (), {"model": type("Model", (), {"is_offline_mock": True})()})()
+                agent = type("Agent", (), {"model": type("Model", (), {"is_offline_mock": True})()},)()
+                agent.runs_root, agent.stop_flag = self.root / "runs", None
+                agent.simulation_slots = 1
+                agent.batches = agent.dataset_reviews = None
                 adapter = MockWorkflowAdapter(self.root, DEFAULT_CONFIG,
                                               FakeGateway(), agent)
-                request = {"objective": "offline"}
+                request = {"objective": "offline", "region": "GLB", "delay": 1}
                 if workflow == "optimization":
                     request["alpha_id"] = "SOURCE"
-                with patch("alpha_research.orchestration.dispatch." + functions[workflow],
+                with patch(functions[workflow],
                            return_value=outputs[workflow]) as mocked:
                     result = adapter.run(workflow, "execute", request, {})
-                    self.assertEqual(result, outputs[workflow])
+                    if workflow == "regular":
+                        self.assertEqual(result, outputs[workflow])
+                    else:
+                        for key, value in outputs[workflow].items():
+                            self.assertEqual(result[key], value)
+                        self.assertEqual(result["iterations_completed"], 1)
+                        self.assertEqual(result["iteration_budget"]["limit"], 1)
+                        self.assertEqual(result["iteration_budget"]["used"], 1)
+                        self.assertEqual(result["iteration_results"], [outputs[workflow]])
                     mocked.assert_called_once()
                     if workflow == "regular":
                         self.assertEqual(mocked.call_args.kwargs["max_batches"], 1)
@@ -71,32 +84,35 @@ class WorkflowAdapterTests(unittest.TestCase):
 
     def test_real_dispatch_rejects_unmarked_model(self):
         agent = type("Agent", (), {"model": object()})()
-        with self.assertRaisesRegex(OrchestrationError, "mock model"):
+        agent.runs_root, agent.stop_flag = self.root / "runs", None
+        agent.simulation_slots = 1
+        agent.batches = agent.dataset_reviews = None
+        with self.assertRaisesRegex(ResearchControlError, "mock model"):
             MockWorkflowAdapter(self.root, DEFAULT_CONFIG, FakeGateway(), agent)
 
     def test_rejects_gateway_without_offline_marker(self):
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             MockWorkflowAdapter(self.root, DEFAULT_CONFIG, UnsafeGateway(), object())
 
     def test_three_workflow_routing_and_no_second_qualification(self):
         cases = (
             ("regular", {"status": "budget_complete", "completed": [
-                {"alpha_ids": ["A1"], "candidate_status": {"A1": "CANDIDATE"}}]},
-             "run-campaign"),
+                {"alpha_ids": ["A1"], "candidate_status": {"A1": "CANDIDATE"}}],},
+             "run-campaign",),
             ("super", {"candidate_id": "c1", "candidate_status": "CANDIDATE",
                        "preferred_status": "PREFERRED", "candidate_ref": "candidate.json",
-                       "preferred_ref": "preferred.json"}, "run-super"),
+                       "preferred_ref": "preferred.json",}, "run-super",),
             ("optimization", {"candidate_id": "c2", "candidate_status": "EVIDENCE_PENDING",
                               "preferred_status": "PENDING_PREFERRED",
                               "candidate_ref": "candidate2.json",
-                              "preferred_ref": "preferred2.json"}, "run-optimization"),
+                              "preferred_ref": "preferred2.json",}, "run-optimization",),
         )
         for workflow, output, expected_command in cases:
             with self.subTest(workflow=workflow):
                 self.calls.clear()
                 adapter = self._adapter(output)
-                runner = MainOrchestrator(self.root, adapter=adapter)
-                request = {"objective": "offline"}
+                runner = ControlTaskService(self.root, adapter=adapter)
+                request = {"objective": "offline", "region": "GLB", "delay": 1}
                 if workflow == "optimization":
                     request["alpha_id"] = "source-id"
                 task = runner.create(workflow, request)
@@ -112,27 +128,27 @@ class WorkflowAdapterTests(unittest.TestCase):
 
     def test_empty_regular_campaign_blocks_without_replay(self):
         adapter = self._adapter({"status": "unresolved", "completed": []})
-        runner = MainOrchestrator(self.root, adapter=adapter)
-        task = runner.create("regular", {"objective": "offline"})
+        runner = ControlTaskService(self.root, adapter=adapter)
+        task = runner.create("regular", {"objective": "offline", "region": "GLB", "delay": 1})
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["steps"]["execute"], "DONE")
         self.assertEqual(blocked["steps"]["qualify"], "RUNNING")
         self.assertEqual(len(self.calls), 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(len(self.calls), 1)
 
     def test_missing_qualification_blocks_without_reexecution(self):
         adapter = self._adapter({"status": "unresolved"})
-        runner = MainOrchestrator(self.root, adapter=adapter)
-        task = runner.create("super", {"objective": "offline"})
+        runner = ControlTaskService(self.root, adapter=adapter)
+        task = runner.create("super", {"objective": "offline", "region": "GLB", "delay": 1})
         blocked = runner.execute(task["task_id"])
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertEqual(blocked["steps"]["execute"], "DONE")
         self.assertEqual(blocked["steps"]["qualify"], "RUNNING")
         self.assertEqual(len(self.calls), 1)
-        with self.assertRaises(OrchestrationError):
+        with self.assertRaises(ResearchControlError):
             runner.resume(task["task_id"])
         self.assertEqual(len(self.calls), 1)
 

@@ -1,0 +1,509 @@
+import {resultRows} from '../src/features/compare/result-rows.js'
+import {candidateFilterOptions,filterCandidateRows} from '../src/features/candidates/candidates.js'
+import {mockPage,mockDatasetPage} from './mock-pages.js'
+import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+
+const policySha='f'.repeat(64)
+function agentStatus(count=5){
+  const entries=Array.from({length:count},(_,index)=>{
+    const alphaId='AGENT-'+(index+1),candidateId='candidate-'+(index+1)
+    return {alpha_id:alphaId,candidate_id:candidateId,candidate_status:'CANDIDATE',
+      preferred_status:'PENDING',latest_policy_sha256:policySha,
+      latest_evidence_sha256:index<9?String(index+1).repeat(64):(index+1).toString(16).padStart(64,'0'),
+      sources:[{candidate_id:candidateId,workflow:'regular',region:'USA'}]}
+  })
+  const evaluations=entries.map((row,index)=>({
+      alpha_id:row.alpha_id,candidate_id:row.candidate_id,evidence_origin:'PLATFORM',
+      evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,
+      workflow:'regular',region:'USA',ra_fail_count:0,
+      metrics:{sharpe:1.5+index/10,fitness:1.1,turnover:.2,drawdown:.1},
+      correlations:{prod:.3,self:.1,pairwise:{'peer':.2}},
+      gate_evidence:{ra_fail_count:0,correlation_allowed:true},
+      evidence_refs:{local_self_correlation:{status:'pass',value:.21,limit:.7,window_years:4,comparison_count:18,complete:true}},
+      audit_ref:'candidate-audit.json',
+      expression:'rank(close)',fields:['close'],operators:['rank'],
+      idea:'analyst revision persistence',data_reason:'forward-looking analyst estimates',
+      operator_reason:'cross-sectional rank normalization',economics:'underreaction to revisions'
+    }))
+  const preferred=entries.map(row=>({alpha_id:row.alpha_id,candidate_id:row.candidate_id,
+    evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,status:'PENDING_PREFERRED',
+    qualified:false,metrics:{sharpe:1.5,fitness:1.1},thresholds:{sharpe_min:1.58},failures:[],pending:['preferred_evidence_pending']}))
+  return {global_alpha_pool:{status:'available',alpha_count:count,candidate_count:count,preferred_count:0,entries},
+    current_candidate_evaluations:evaluations,preferred_evaluations:preferred}
+}
+const initialRecords={
+  version:1,
+  cases:[{id:'case-existing',name:'Existing Regular',workflow:'regular',phase:'scope',
+    region:'USA',dataset:'analyst10',category:'analyst',delay:1,universe:'TOP3000',ppa:true}],
+  alphas:[{id:'manual-existing',caseId:'case-existing',name:'Manual Alpha',
+    alphaId:'MANUAL-1',metrics:{sharpe:1.2,fitness:1,turnover:.3,drawdown:.2,local:.2,prod:.1,self:.2,pairwise:.1},
+    raCount:0,raFinal:'pass',raRef:'ra-ref',localRef:'local-ref',localComplete:'pass',
+    corrRef:'corr-ref',pairwise:'pass',pairRef:'pair-ref',auditStatus:'candidate',auditRef:'audit-ref',
+    preferredStatus:'preferred',preferredRef:'preferred-ref',fields:'close,volume',
+    operators:'rank,zscore',idea:'manual hypothesis'}]
+}
+async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=false,taskStopEnabled=false,candidateCount=5}={}){
+  const writes=[],reads=[]
+  let records=structuredClone(initialRecords)
+  let etag='"'+'a'.repeat(64)+'"'
+  let revision=0,taskStopRequested=false
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname
+    if(request.method()==='GET'){
+      let body={}
+      reads.push({path,view:url.searchParams.get('view'),ids:url.searchParams.get('ids')})
+      if(path==='/api/status'){
+        const state=agentStatus(candidateCount)
+        const view=url.searchParams.get('view')
+        body=view==='policy'?{qualification_policy:{status:'available',policy_sha256:policySha}}:state
+      }
+      else if(path==='/api/alpha-results'){
+        const params=url.searchParams,source=params.get('source'),state=agentStatus(candidateCount)
+        const envelopes=source==='agent'?state.global_alpha_pool.entries.map(entry=>({id:entry.alpha_id,entry,
+          candidate_evidence:state.current_candidate_evaluations.find(row=>row.candidate_id===entry.candidate_id),
+          preferred_evidence:state.preferred_evaluations.find(row=>row.candidate_id===entry.candidate_id)})):
+          records.alphas.map(alpha=>({id:alpha.id,alpha,case:records.cases.find(row=>row.id===alpha.caseId)}))
+        const rows=resultRows(source,envelopes)
+        const ids=params.has('ids')?JSON.parse(params.get('ids')):null
+        const filters={...Object.fromEntries(params),query:params.get('q')||''}
+        const selected=filterCandidateRows(rows,filters).filter(row=>!ids||ids.includes(row.id))
+        selected.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
+        body={...mockPage(selected.map(row=>envelopes.find(item=>item.id===row.id)),params),
+          options:candidateFilterOptions(rows),...(source==='agent'?{pool:state.global_alpha_pool}:{revision:etag})}
+      }
+      else if(path==='/api/record-page'){
+        const params=url.searchParams,kind=params.get('kind')
+        const rows=kind==='cases'?records.cases.map(row=>({...row,alpha_count:records.alphas.filter(alpha=>alpha.caseId===row.id).length})):
+          records.alphas.map(row=>({id:row.id,name:row.name,alphaId:row.alphaId,caseId:row.caseId,
+            case_name:records.cases.find(item=>item.id===row.caseId)?.name,receipt_present:!!row.receipt}))
+        const needle=(params.get('q')||'').toLowerCase()
+        const matches=rows.filter(row=>Object.values(row).some(value=>String(value??'').toLowerCase().includes(needle)))
+        matches.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
+        body={...mockPage(matches,params),kind,revision:etag,case_count:records.cases.length,alpha_count:records.alphas.length}
+      }
+      else if(path==='/api/campaigns')body={items:[]}
+      else if(path==='/api/workbench-records')return route.fulfill({
+        status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
+      })
+      else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
+      else if(path==='/api/launch')body={status:'idle'}
+      else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
+      else if(path==='/api/credentials')body={configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
+      else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'task-stop-1',workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
+      else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
+        {region:'USA',delay:1,universes:['TOP3000']}
+      ]}
+      else if(path==='/api/catalog/datasets')body={source:'BRAIN',complete:true,datasets:cognitionEnabled?[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']}]:[],categories:cognitionEnabled?[{id:'analyst',name:'Analyst'}]:[],missing_universes:[]}
+      else if(path==='/api/models')body={entries:cognitionEnabled?[
+        {id:'deepseek-flash',kind:'llm',provider:'deepseek'},
+        {id:'codex-cli',kind:'agent',provider:'codex'}
+      ]:[]}
+      else if(path==='/api/evaluations'){
+        const kind=url.searchParams.get('kind')||'candidate'
+        const pageNumber=Number(url.searchParams.get('page')||1)
+        const pageSize=Number(url.searchParams.get('page_size')||20)
+        const sort=url.searchParams.get('sort')||'updated_at'
+        const direction=url.searchParams.get('direction')||'desc'
+        reads.push({kind,page:pageNumber,page_size:pageSize,sort,direction})
+        body={kind,rows:[{id:'evaluation-1',alpha_id:'AGENT-1',workflow:'regular',
+          evidence_origin:'PLATFORM',ra_fail_count:0,candidate_status:'CANDIDATE',
+          preferred_status:'PENDING_PREFERRED',status:'CANDIDATE',
+          metrics:{sharpe:1.6,fitness:1.2,turnover:.2,drawdown:.1,coverage:.9,robustness:.85,costs:.02},
+          correlations:{prod:.3,self:.1,pairwise:{'peer-alpha':.2}},
+          gate_evidence:{ra_final:'pass',ra_fail_count:0,correlation_allowed:true},
+          evidence_refs:{local_self_correlation:{status:'pass',value:.2,limit:.7,window_years:4,comparison_count:18,complete:true}},
+          policy_current:true,qualified:true,thresholds:{sharpe_min:1.58,fitness_min:1},failures:[],pending:[],
+          policy_sha256:policySha,evidence_sha256:'1'.repeat(64),
+          source_ref:'source.json',candidate_ref:'candidate.json'}],
+          page:pageNumber,page_size:pageSize,total:45,total_pages:Math.max(1,Math.ceil(45/pageSize)),sort,direction}
+      }
+      else if(path==='/api/slots')body={available:0}
+      if((path==='/api/tasks'||path==='/api/campaigns')&&Array.isArray(body.items)){
+        const params=new URL(request.url()).searchParams
+        const needle=(params.get('q')||'').toLowerCase()
+        const rows=body.items.filter(row=>['task_id','campaign_id','status','workflow'].some(k=>String(row[k]||'').toLowerCase().includes(needle)))
+        const size=Number(params.get('page_size')||20),total=rows.length,total_pages=Math.max(1,Math.ceil(total/size))
+        const current=Math.min(Number(params.get('page')||1),total_pages)
+        body={...body,items:rows.slice((current-1)*size,current*size),total,page:current,page_size:size,total_pages}
+      }
+      if(path==='/api/catalog/datasets')body=mockDatasetPage(body,url.searchParams)
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
+    }
+    if(request.method()==='POST'&&path==='/api/tasks'){
+      const payload=request.postDataJSON()
+      writes.push({path,method:'POST',payload})
+      if(payload.action==='stop')taskStopRequested=true
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'STOP_REQUESTED'})})
+    }
+    if(request.method()==='POST'&&path==='/api/intelligence/tasks'){
+      const payload=request.postDataJSON()
+      writes.push({path,method:'POST',payload})
+      return route.fulfill({status:202,contentType:'application/json',body:JSON.stringify({task_id:'cognition-task-1',status:'ACCEPTED'})})
+    }
+    if(request.method()==='POST'&&path==='/api/intelligence/feedback'){
+      const payload=request.postDataJSON()
+      if(payload.action==='inbox')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+        items:[{workflow:'regular',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
+          items:[{sha256:'a'.repeat(64),proposal:{kind:'research_direction',alpha_id:'ALPHA-FB-1',
+            field_ids:['analyst_revision_ratio'],hypothesis:'analyst revisions predict future returns'},
+            publication:{status:'PENDING_REVIEW',review_note:''}}],retry:{generate:{status:'RETRY_REQUIRED'}}}],
+        next_cursor:null,scanned:1,unavailable_records:0,tasks_scanned:1,sources_scanned:1,unavailable_sources:0,
+        consistency:'LIVE_SCAN'
+      })})
+      writes.push({path,method:'POST',payload})
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+        status:payload.action==='retry'?'RETRY_ACCEPTED':'REVIEW_RECORDED'
+      })})
+    }
+    if(request.method()==='POST'&&path==='/api/workbench-records'){
+      const payload=request.postDataJSON()
+      writes.push({path,headers:request.headers(),payload})
+      records=payload
+      revision++
+      etag='"'+String.fromCharCode(97+revision).repeat(64)+'"'
+      return route.fulfill({status:200,contentType:'application/json',headers:{ETag:etag},
+        body:JSON.stringify({case_count:records.cases.length,alpha_count:records.alphas.length})})
+    }
+    writes.push({path,method:request.method()})
+    return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'E2E mock rejects all non-record writes'})})
+  })
+  Object.defineProperty(writes,'reads',{value:reads,enumerable:false})
+  return writes
+}
+
+test('all migrated routes render without issuing platform writes',async({page})=>{
+  const writes=await mockWorkbenchApi(page),pageErrors=[]
+  page.on('pageerror',error=>pageErrors.push(error.message))
+  page.on('console',message=>{if(message.type()==='error')console.log('BROWSER_CONSOLE_ERROR',message.text())})
+  page.on('requestfailed',request=>console.log('BROWSER_REQUEST_FAILED',request.url(),request.failure()?.errorText))
+  const response=await page.goto('/#/overview')
+  console.log('E2E_BOOT',JSON.stringify({status:response?.status(),url:page.url(),title:await page.title(),
+    body:(await page.locator('body').innerText()).slice(0,1000),pageErrors}))
+  await expect(page.locator('#app .layout')).toBeVisible()
+  await expect(page.getByRole('link',{name:/旧版完整工作台/})).toHaveCount(0)
+  await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
+  const routes=[
+    ['创建研究','创建 Alpha 研究'],
+    ['任务监督与恢复','任务运行与恢复'],
+    ['模型与凭证','系统配置与状态'],
+    ['数据画像与分类图谱','数据认知与分类图谱'],
+    ['Alpha 候选','Agent Candidate 与手工 Alpha'],
+    ['指标对比','指标对比'],
+    ['手工研究记录','项目研究记录'],
+    ['平台数据目录','平台数据目录'],
+    ['研究认知与知识资产','经济假设与知识资产'],
+    ['反馈复核','研究反馈人工复核'],
+    ['字段预研','明确 Field ID 的受管预研'],
+    ['审核与优选','候选审核']
+  ]
+  for(const [label,title] of routes){
+    await page.locator('aside nav').getByRole('link',{name:new RegExp(label)}).click()
+    await expect(page.locator('main h1')).toHaveText(title)
+  }
+  expect(writes).toEqual([])
+  expect(pageErrors).toEqual([])
+})
+
+test('audit history exposes all stored metrics and gate evidence without recalculating qualification',async({page})=>{
+  await mockWorkbenchApi(page)
+  await page.goto('/#/audit')
+  const candidatePanel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
+  await expect(candidatePanel).toBeVisible()
+  await expect(candidatePanel.getByText('0.1 / 0.9 / 0.85 / 0.02')).toBeVisible()
+  await expect(candidatePanel.getByText('pass / 0.2 / 0.7')).toBeVisible()
+  await expect(candidatePanel.getByText('{"peer-alpha":0.2}')).toBeVisible()
+  const detail=candidatePanel.locator('details').filter({hasText:'审核 / 证据明细'}).first()
+  await detail.locator('summary').click()
+  await expect(detail.locator('pre.detail')).toContainText('gate_evidence')
+  await expect(detail.locator('pre.detail')).toContainText('thresholds')
+})
+
+test('audit history sorting, paging and page size remain independent per list',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/audit')
+  const candidate=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
+  const preferred=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Preferred 复核历史 · 只读'})})
+  await expect(candidate.getByText('共 45 条')).toBeVisible()
+  await candidate.getByRole('button',{name:'下页'}).click()
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page===2)).toBe(true)
+  await candidate.getByLabel('排序').selectOption('sharpe')
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page===1&&x.sort==='sharpe')).toBe(true)
+  await candidate.getByRole('button',{name:'降序 ↓'}).click()
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.direction==='asc')).toBe(true)
+  await candidate.getByLabel('每页').selectOption('50')
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page_size===50)).toBe(true)
+  await preferred.getByRole('button',{name:'下页'}).click()
+  await expect.poll(()=>writes.reads.some(x=>x.kind==='preferred'&&x.page===2)).toBe(true)
+  expect(writes.reads.some(x=>x.kind==='candidate'&&x.page===1&&x.page_size===50)).toBe(true)
+  expect(writes).toHaveLength(0)
+})
+
+test('global refresh reloads both audit histories without requesting the legacy full status',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/audit')
+  const candidate=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
+  const preferred=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Preferred 复核历史 · 只读'})})
+  await expect(candidate.getByText('共 45 条')).toBeVisible()
+  await expect(preferred.getByText('共 45 条')).toBeVisible()
+  await expect(page.getByRole('button',{name:'刷新状态'})).toBeEnabled()
+  const beforeCandidate=writes.reads.filter(row=>row.kind==='candidate').length
+  const beforePreferred=writes.reads.filter(row=>row.kind==='preferred').length
+  await page.getByRole('button',{name:'刷新状态'}).click()
+  await expect.poll(()=>writes.reads.filter(row=>row.kind==='candidate').length).toBeGreaterThan(beforeCandidate)
+  await expect.poll(()=>writes.reads.filter(row=>row.kind==='preferred').length).toBeGreaterThan(beforePreferred)
+  expect(writes.reads.some(row=>row.path==='/api/status'&&row.view==='policy')).toBe(true)
+  expect(writes.reads.some(row=>row.path==='/api/status'&&!row.view)).toBe(false)
+  expect(writes).toHaveLength(0)
+})
+
+test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
+  await mockWorkbenchApi(page)
+  await page.goto('/#/candidates')
+  await expect(page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})).toBeVisible()
+  await expect(page.getByText('pass / 0.21').first()).toBeVisible()
+  const evidenceDetails=page.locator('details').filter({hasText:'AGENT-1 · 研究与证据详情'})
+  await evidenceDetails.locator('summary').click()
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('local_self_correlation')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred-v1 优选复核')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('evidenceMatched')
+  await page.getByPlaceholder('搜索标识').fill('AGENT-1')
+  await expect(page.getByRole('checkbox',{name:'选择 AGENT-1 对比'})).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'选择 AGENT-2 对比'})).toHaveCount(0)
+  await page.getByPlaceholder('搜索标识').fill('')
+  for(let i=1;i<=4;i++)await page.getByRole('checkbox',{name:'选择 AGENT-'+i+' 对比'}).check()
+  await expect(page.getByRole('checkbox',{name:'选择 AGENT-5 对比'})).toBeDisabled()
+  await page.getByRole('button',{name:'对比所选（4/4）'}).click()
+  await expect(page.locator('main h1')).toHaveText('指标对比')
+  await expect(page.getByText('已选择 4/4')).toBeVisible()
+  for(let i=1;i<=4;i++)await expect(page.getByRole('columnheader',{name:'AGENT-'+i,exact:true})).toBeVisible()
+})
+
+test('manual Case and Alpha creation use the latest ETag and preserve research fields',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/records')
+  await page.getByRole('button',{name:'新建手工任务'}).click()
+  await page.getByLabel('任务名称').fill('E2E Regular')
+  await page.getByLabel('Region').fill('usa')
+  await page.getByLabel('Dataset ID（可多个，逗号分隔）').fill('analyst10')
+  await page.getByLabel('Category（可选）').fill('analyst')
+  await page.getByLabel('Universe（可选）').fill('TOP3000')
+  await page.getByLabel('显式 PPA Profile').check()
+  await page.getByLabel('研究目标').fill('analyst revision persistence')
+  await page.getByRole('button',{name:'保存手工任务'}).click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
+  const createdCase=writes[0].payload.cases.find(row=>row.name==='E2E Regular')
+  expect(createdCase).toMatchObject({workflow:'regular',region:'USA',dataset:'analyst10',
+    category:'analyst',delay:1,universe:'TOP3000',ppa:true})
+
+  await page.getByRole('button',{name:'新建手工 Alpha'}).click()
+  await page.getByLabel('关联研究任务').selectOption({label:'E2E Regular / regular'})
+  await page.getByLabel('Alpha 名称').fill('E2E Alpha')
+  await page.getByLabel('BRAIN Alpha ID（可选）').fill('E2E-BRAIN-ALPHA')
+  await page.getByLabel('有效 Dataset（可选）').fill('analyst10')
+  await page.getByLabel('有效 Category（可选）').fill('analyst')
+  await page.getByLabel('有效 Delay（可选）').fill('1')
+  await page.getByLabel('有效 Universe（可选）').fill('TOP3000')
+  await page.getByLabel('表达式 / Selection / Combo').fill('rank(close)')
+  await page.getByLabel('数据字段').fill('close,volume')
+  await page.getByLabel('操作符及组合').fill('rank,zscore')
+  await page.getByLabel('PPA 操作符调用次数').fill('3')
+  await page.getByLabel('Idea').fill('revision persistence')
+  await page.getByLabel('Rationale for data used').fill('forward-looking estimates')
+  await page.getByLabel('Rationale for operators used').fill('cross-sectional normalization')
+  await page.getByLabel('经济含义、失效条件与不确定性').fill('underreaction to revisions')
+  await page.getByRole('button',{name:'保存手工 Alpha（审核待补）'}).click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(2)
+  expect(writes[1].headers['if-match']).toBe('"'+ 'b'.repeat(64)+'"')
+  const createdAlpha=writes[1].payload.alphas.find(row=>row.name==='E2E Alpha')
+  expect(createdAlpha).toMatchObject({alphaId:'E2E-BRAIN-ALPHA',dataset:'analyst10',
+    category:'analyst',delay:1,universe:'TOP3000',operatorCount:3,
+    fields:'close,volume',operators:'rank,zscore',
+    dataReason:'forward-looking estimates',operatorReason:'cross-sectional normalization',
+    economics:'underreaction to revisions',raFinal:'pending',auditStatus:'pending'})
+})
+
+
+test('JSON export and merge import preserve v1 records and reject ID conflicts without writes',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/records')
+  const downloadPromise=page.waitForEvent('download')
+  await page.getByRole('button',{name:'JSON 导出'}).click()
+  const download=await downloadPromise
+  expect(download.suggestedFilename()).toBe('alpha-research-workbench-v1.json')
+  const exported=JSON.parse(await readFile(await download.path(),'utf8'))
+  expect(exported).toMatchObject({version:1,cases:[{id:'case-existing'}],alphas:[{id:'manual-existing'}]})
+
+  const imported={
+    version:1,
+    cases:[{id:'case-imported',name:'Imported Super',workflow:'super',phase:'scope',region:'USA',delay:0}],
+    alphas:[{id:'alpha-imported',caseId:'case-imported',name:'Imported Alpha',
+      expression:'rank(close)',fields:'close',operators:'rank',metrics:{sharpe:1.4}}]
+  }
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('input[type="file"]').setInputFiles({
+    name:'records.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))
+  })
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
+  expect(writes[0].payload.cases.map(row=>row.id)).toEqual(['case-existing','case-imported'])
+  expect(writes[0].payload.alphas.map(row=>row.id)).toEqual(['manual-existing','alpha-imported'])
+
+  const conflict={
+    version:1,cases:[{id:'case-existing',name:'attempted overwrite',workflow:'regular',phase:'scope',region:'CHN'}],alphas:[]
+  }
+  await page.locator('input[type="file"]').setInputFiles({
+    name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(conflict))
+  })
+  await expect(page.locator('.notice[role="alert"]')).toContainText('研究任务存在同 ID 的不同版本')
+  expect(writes).toHaveLength(1)
+})
+
+
+test('manual Case editor opens, preserves locked scope and appends phase history',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/records')
+  await page.getByRole('button',{name:'查看与编辑研究任务'}).click()
+  await expect(page.getByRole('heading',{name:'编辑手工研究任务'})).toBeVisible()
+  await expect(page.getByLabel('Dataset（创建时锁定）')).toHaveValue('analyst10')
+  await expect(page.getByLabel('Delay（创建时锁定）')).toHaveValue('1')
+  await page.getByLabel('研究阶段').selectOption('hypothesis')
+  await page.getByLabel('有效组合、已探索、未探索与未解决项').fill('analyst10 已完成第一轮探索')
+  await page.getByRole('button',{name:'保存研究任务'}).click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].payload.cases[0]).toMatchObject({
+    id:'case-existing',workflow:'regular',region:'USA',dataset:'analyst10',
+    category:'analyst',delay:1,universe:'TOP3000',phase:'hypothesis',
+    coverage:'analyst10 已完成第一轮探索'
+  })
+  expect(writes[0].payload.cases[0].history.at(-1).phase).toBe('hypothesis')
+})
+
+test('editing a performance metric preserves terminal RA and invalidates downstream audit evidence',async({page})=>{
+  const writes=await mockWorkbenchApi(page)
+  await page.goto('/#/records')
+  await page.getByRole('button',{name:'编辑与审核证据'}).click()
+  await page.getByLabel('sharpe',{exact:true}).fill('1.9')
+  await page.getByRole('button',{name:'保存并按依赖链失效证据'}).click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
+  expect(writes).toHaveLength(1)
+  const alpha=writes[0].payload.alphas.find(row=>row.id==='manual-existing')
+  expect(alpha.raCount).toBe(0)
+  expect(alpha.raFinal).toBe('pass')
+  expect(alpha.raRef).toBe('ra-ref')
+  expect(alpha.metrics.sharpe).toBe(1.9)
+  for(const key of ['local','prod','self','pairwise'])expect(alpha.metrics[key]).toBeUndefined()
+  for(const key of ['localRef','corrRef','pairRef','auditRef','preferredRef','auditStatus','preferredStatus'])
+    expect(alpha[key]).toBeNull()
+})
+
+
+test('feedback review requires a note and explicit confirmation, then locks writes until reread',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
+  await page.goto('/#/feedback')
+  await page.getByRole('button',{name:'从首页重新扫描'}).click()
+  await expect(page.getByRole('heading',{name:'regular · task-feedback-1'})).toBeVisible()
+  await page.locator('.feedback-proposal summary').click()
+  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await expect(page.getByRole('alert')).toContainText('复核依据不能为空')
+  expect(writes).toHaveLength(0)
+  await page.getByLabel('复核依据（必填）').fill('已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。')
+  page.once('dialog',dialog=>dialog.dismiss())
+  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  expect(writes).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await expect(page.locator('p.notice[role="status"]')).toContainText('REVIEW_RECORDED')
+  await expect(page.getByText(/上次写入已发出或结果未知/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'接受为建议性知识'})).toBeDisabled()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
+    action:'accept',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
+    sha256:'a'.repeat(64),review_note:'已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。'
+  }})
+})
+
+test('feedback retry uses the frozen phase and locks further actions after an uncertain write',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
+  await page.goto('/#/feedback')
+  await page.getByRole('button',{name:'从首页重新扫描'}).click()
+  await expect(page.getByRole('heading',{name:'regular · task-feedback-1'})).toBeVisible()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'按冻结证据重试'}).click()
+  await expect(page.locator('p.notice[role="status"]')).toContainText('RETRY_ACCEPTED')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
+    action:'retry',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',phase:'generate'
+  }})
+  await expect(page.getByRole('button',{name:'按冻结证据重试'})).toBeDisabled()
+})
+
+
+test('research cognition requires explicit model-call consent and sends the selected scope and operation id',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{cognitionEnabled:true})
+  await page.goto('/#/intelligence')
+  await page.getByLabel('Region').selectOption('USA')
+  await page.getByLabel('Delay').selectOption('1')
+  await page.getByLabel('Universe').selectOption('TOP3000')
+  await page.getByRole('combobox',{name:'Dataset',exact:true}).selectOption('analyst10')
+  await page.getByRole('button',{name:'启动独立研究认知'}).click()
+  await expect(page.getByRole('heading',{name:'研究认知 · 独立任务授权'})).toBeVisible()
+  await page.getByLabel('Lead 模型').selectOption('deepseek-flash')
+  await page.getByLabel('Executor 模型').selectOption('codex-cli')
+  await page.getByLabel('语义样本上限（1–100）').fill('24')
+  await page.getByLabel('生成独立研究方法和信号模式建议（额外 1 次模型调用）').check()
+  const submit=page.getByRole('button',{name:'启动认知任务'})
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作').check()
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect(page.getByRole('status').filter({hasText:'研究认知任务已受理：cognition-task-1'})).toBeVisible()
+  expect(writes).toHaveLength(1)
+  expect(writes[0].path).toBe('/api/intelligence/tasks')
+  expect(writes[0].payload).toMatchObject({
+    workflow:'research_cognition',region:'USA',delay:1,universe:'TOP3000',
+    dataset_id:'analyst10',maximum:24,lead:'deepseek-flash',executor:'codex-cli',
+    allow_model_call:true,include_signal_patterns:true
+  })
+  expect(writes[0].payload.operation_id).toMatch(/^[0-9a-f]{32}$/)
+})
+
+
+test('task supervisor stop requires confirmation and uses the original task id',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{taskStopEnabled:true})
+  await page.goto('/#/tasks')
+  const supervisor=page.locator('.panel').filter({has:page.getByRole('heading',{name:'任务监督器 / 公共槽位'})})
+  await expect(supervisor.getByText('regular / task-stop-1')).toBeVisible()
+  page.once('dialog',dialog=>dialog.dismiss())
+  await supervisor.getByRole('button',{name:'停止'}).click()
+  expect(writes).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await supervisor.getByRole('button',{name:'停止'}).click()
+  await expect(supervisor.locator('.notice[role="status"]')).toContainText('STOP_REQUESTED')
+  await expect(supervisor.getByText('已请求停止')).toBeVisible()
+  await expect(supervisor.getByRole('button',{name:'停止'})).toBeDisabled()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({path:'/api/tasks',payload:{action:'stop',task_id:'task-stop-1'}})
+})
+
+test('candidate selection spans pages and comparison reloads exact IDs without full snapshots',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{candidateCount:25})
+  await page.goto('/#/candidates')
+  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})})
+  await panel.getByRole('checkbox',{name:'选择 AGENT-1 对比',exact:true}).check()
+  await panel.getByRole('button',{name:'末页'}).click()
+  await expect(panel.getByText('共 25 条 · 第 2/2 页')).toBeVisible()
+  await panel.getByRole('checkbox',{name:'选择 AGENT-5 对比',exact:true}).check()
+  await page.getByRole('button',{name:'对比所选（2/4）'}).click()
+  await expect(page.getByRole('columnheader',{name:'AGENT-1',exact:true})).toBeVisible()
+  await expect(page.getByRole('columnheader',{name:'AGENT-5',exact:true})).toBeVisible()
+  expect(writes.reads.some(row=>row.path==='/api/alpha-results'&&row.ids&&JSON.parse(row.ids).includes('AGENT-5'))).toBe(true)
+  expect(writes.reads.some(row=>row.path==='/api/status'&&!row.view)).toBe(false)
+  expect(writes.reads.some(row=>row.path==='/api/workbench-records')).toBe(false)
+  expect(writes).toEqual([])
+})

@@ -7,18 +7,23 @@ import hashlib
 import json
 
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.json_contract import read_strict_object
 
 
 def _hash(value):
     return hashlib.sha256(json.dumps(
         value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
-        default=str).encode("utf-8")).hexdigest()
+        default=str,).encode("utf-8")).hexdigest()
 
 
-def evidence_hash(details, correlations, failures, pending):
-    """Bind a verdict to exactly the details, correlations and gate findings."""
-    return _hash({"details": details, "correlations": correlations,
-                  "failures": sorted(failures), "pending": sorted(pending)})
+def evidence_hash(details, correlations, failures, pending, *, gate=None,
+                  preferred=None):
+    """Bind the full two-stage assessment, not only its terminal verdict."""
+    return _hash({
+        "details": details, "correlations": correlations,
+        "failures": sorted(failures), "pending": sorted(pending),
+        "gate_evidence": gate or {}, "preferred_evaluation": preferred or {},
+    })
 
 
 def policy_hash(config):
@@ -35,7 +40,13 @@ def _latest(candidate_rows, preferred_by_id):
     preferred = preferred_by_id.get(newest["candidate_id"])
     sha = newest.get("evidence_sha256")
     policy = newest.get("policy_sha256")
-    same_evidence = bool(preferred and
+    same_identity = bool(preferred and
+                         preferred.get("candidate_id") == newest.get("candidate_id") and
+                         preferred.get("alpha_id") == newest.get("alpha_id") and
+                         preferred.get("workflow") == newest.get("workflow") and
+                         preferred.get("source_ref") == newest.get("source_ref") and
+                         preferred.get("candidate_ref") == newest.get("candidate_ref"))
+    same_evidence = bool(same_identity and
                          isinstance(sha, str) and len(sha) == 64 and
                          isinstance(policy, str) and len(policy) == 64 and
                          preferred.get("evidence_sha256") == sha and
@@ -57,9 +68,24 @@ class CandidatePool:
         self.index_path = record_store.root / "pool_index.json"
 
     def build_index(self, current_policy_sha256=None):
-        candidates = self.store.list("candidate")
+        # A marked mock workspace has NO live pool, including if raw files
+        # were copied there without provenance or escaped the write API.
+        from alpha_research.state.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import inspect_mock_workspace
+        state_root = self.store.state_root
+        marker = marker_path(state_root)
+        if marker.exists() or marker.is_symlink():
+            inspect_mock_workspace(state_root)  # invalid markers fail closed
+            return {"schema_version": 1, "alpha_count": 0,
+                    "candidate_count": 0, "preferred_count": 0,
+                    "entries": [],}
+        # Mock evidence can exist in the same record layout, but must never
+        # influence live Candidate / Preferred admission or reusable verdicts.
+        candidates = [row for row in self.store.list("candidate")
+                      if row.get("evidence_origin") != "OFFLINE_DOMAIN_MOCK"]
         preferred = {row["candidate_id"]: row
-                     for row in self.store.list("preferred")}
+                     for row in self.store.list("preferred")
+                     if row.get("evidence_origin") != "OFFLINE_DOMAIN_MOCK"}
         grouped = {}
         for row in candidates:
             grouped.setdefault(row["alpha_id"], []).append(row)
@@ -73,10 +99,10 @@ class CandidatePool:
                   "candidate_ref": row["candidate_ref"],
                   "source_ref": row["source_ref"],
                   "status": row["status"],
-                  "updated_at": row["updated_at"]}
+                  "updated_at": row["updated_at"],}
                  for row in rows),
                 key=lambda row: (row["workflow"], row["candidate_ref"],
-                                 row["candidate_id"]))
+                                 row["candidate_id"],),)
             # Old pre-index records may lack versioned evidence and policy
             # fingerprints. They require re-audit, never silent promotion.
             digests_complete = all(
@@ -113,7 +139,7 @@ class CandidatePool:
                                        for e in entries),
                 "preferred_count": sum(e["preferred_status"] == "PREFERRED"
                                        for e in entries),
-                "entries": entries}
+                "entries": entries,}
 
     def sync_index(self, current_policy_sha256=None):
         """Idempotently reconstruct; recover a corrupt derived index from records."""
@@ -127,6 +153,14 @@ class CandidatePool:
                 return state
         atomic_write_json(self.index_path, state)
         return state
+
+    def publication_verified(self, current_policy_sha256):
+        """Read back the complete derived publication; never repair during inspection."""
+        if any(path.is_symlink() for path in (self.index_path, *self.index_path.parents)):
+            raise ValueError("pool index path is symlinked")
+        if not self.index_path.exists():
+            return False
+        return read_strict_object(self.index_path, "pool index") == self.build_index(current_policy_sha256)
 
     def list_candidates(self):
         return [row for row in self.build_index()["entries"]
@@ -143,19 +177,52 @@ class CandidatePool:
         Exact evidence and policy digests are mandatory. Callers must obtain
         current evidence independently and MUST NOT use this to skip RA/PC/SC.
         """
+        from alpha_research.state.mock_workspace import marker_path
+        from alpha_research.state.mock_workspace import inspect_mock_workspace
+        state_root = self.store.state_root
+        marker = marker_path(state_root)
+        if marker.exists() or marker.is_symlink():
+            inspect_mock_workspace(state_root)
+            return None
         if not all(isinstance(v, str) and len(v) == 64 and
                    all(ch in "0123456789abcdef" for ch in v)
                    for v in (evidence_sha256, policy_sha256)):
             return None
         matches = [row for row in self.store.list("candidate")
-                   if row["alpha_id"] == alpha_id]
+                   if row["alpha_id"] == alpha_id
+                   and row.get("evidence_origin") != "OFFLINE_DOMAIN_MOCK"]
         if not matches:
             return None
         # An older successful assessment cannot be reused after a newer
         # failure, pending recheck or changed policy.
         latest = sorted(matches, key=lambda row:
                         (row["updated_at"], row["candidate_id"]))[-1]
-        if (latest.get("evidence_sha256") == evidence_sha256
+        # A staged two-phase publication is not a reusable assessment. Its
+        # Preferred companion may be missing or only partially committed.
+        if latest.get("status") == "EVALUATION_PENDING":
+            return None
+        try:
+            preferred = self.store.get("preferred", latest["candidate_id"])
+        except (FileNotFoundError, KeyError):
+            return None
+        same_preferred_lineage = (
+            preferred.get("candidate_id") == latest.get("candidate_id")
+            and preferred.get("alpha_id") == latest.get("alpha_id")
+            and preferred.get("workflow") == latest.get("workflow")
+            and preferred.get("source_ref") == latest.get("source_ref")
+            and preferred.get("candidate_ref") == latest.get("candidate_ref")
+            and preferred.get("evidence_sha256") == latest.get("evidence_sha256")
+            and preferred.get("policy_sha256") == latest.get("policy_sha256")
+            and preferred.get("status") != "PENDING_PREFERRED")
+        if (same_preferred_lineage
+                and latest.get("evidence_sha256") == evidence_sha256
                 and latest.get("policy_sha256") == policy_sha256):
             return latest
         return None
+def pool_snapshot(state_root, config):
+    """Read the unified pool without promoting a candidate."""
+    from alpha_research.state.records import ResearchRecordStore
+
+    return CandidatePool(ResearchRecordStore(state_root)).build_index(
+        current_policy_sha256=policy_hash(config)
+    )

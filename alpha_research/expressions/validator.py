@@ -7,8 +7,8 @@ reach the platform:
   - PPA only: operator_count <= 8 and at most 3 distinct fields
   - banned operators: trade_when / add / multiply
   - no '+' or '*' splicing of branches (strictest interpretation)
-  - field-field '-' or '/' (difference / ratio) only with a recorded
-    pre-registration justification (--allow-field-diff-ratio --reason)
+  - raw field '-' or '/' with a recorded pre-registration justification;
+    transformed differences/ratios need an exact expression-bound relationship
   - VECTOR fields must be adapted by a vec_* operator first
   - ending-operator rules: no vec_* ending, no pure ts_* ending
     (ts_zscore / ts_rank are allowed endings), binary endings warn
@@ -29,6 +29,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from alpha_research.qualification.ppa import PPA_MAX_FIELDS, PPA_MAX_OPERATORS
+from alpha_research.expressions.relationships import valid_relationship, valid_signal_hypothesis
 
 # ---------------------------------------------------------------- tokenizer
 TOKEN_RE = re.compile(r"""
@@ -166,6 +167,8 @@ class Parser:
                         break
                 self.expect(")")
                 return Node("call", value=val, args=args, kwargs=kwargs)
+            if val in {"nan", "NaN"}:
+                return Node("literal", value="nan")
             return Node("ident", value=val)
         raise ParseError(f"unexpected token {val!r}")
 
@@ -243,7 +246,7 @@ def regular_operator_names(rows):
             and isinstance(row.get("scope"), list) and "REGULAR" in row["scope"]}
 
 
-def _live_signature(name, definition):
+def operator_signature(name, definition):
     """Parse only unambiguous callable definitions; never infer missing metadata."""
     if not isinstance(definition, str):
         return None
@@ -284,6 +287,9 @@ def _live_signature(name, definition):
             continue
         key, separator, default = part.partition("=")
         key = key.strip()
+        numbered = re.fullmatch(r"([A-Za-z_][A-Za-z_]*)\s+([0-9]+)", key)
+        if numbered:
+            key = numbered.group(1) + numbered.group(2)
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or key in names:
             return None
         if separator:
@@ -305,7 +311,7 @@ def _live_signature(name, definition):
 
 def validate(expr, dataset, catalog, operators,
              allow_field_diff_ratio=False, diff_ratio_reason="", operator_definitions=None,
-             ppa=False):
+             ppa=False, relationship_evidence=None):
     """Return dict: verdict, fields, operator_count, errors, warnings."""
     errors, warnings = [], []
 
@@ -338,14 +344,22 @@ def validate(expr, dataset, catalog, operators,
                 definition = row.get("definition")
                 definitions[name] = definition if name not in definitions else None
 
-    # operator inventory, banned operators, and unambiguous live signatures
+    # A signal declaration can authorize a specific economic structure, not
+    # arbitrary operators or a relaxation of platform/PPA constraints.
+    declared_fields = sorted({n.value for n, _ in nodes
+                              if n.kind == "ident" and n.value not in NON_FIELD_IDENTS})
+    signal_allowed = valid_signal_hypothesis(relationship_evidence, expr, dataset, declared_fields)
+    # operator inventory, conditional local rules, and live signatures
     for c in calls:
         if operators is not None and c.value not in operators:
             err("E_UNKNOWN_OPERATOR", f"unknown operator: {c.value}")
         if c.value in BANNED_OPERATORS:
-            err("E_BANNED_OPERATOR", f"banned operator: {c.value}")
+            if signal_allowed:
+                warn("W_SIGNAL_HYPOTHESIS", f"operator {c.value} admitted with exact signal hypothesis")
+            else:
+                err("E_BANNED_OPERATOR", f"banned operator without signal hypothesis: {c.value}")
         if definitions is not None and (operators is None or c.value in operators):
-            signature = _live_signature(c.value, definitions.get(c.value))
+            signature = operator_signature(c.value, definitions.get(c.value))
             if signature is None:
                 warn("W_OPERATOR_SIGNATURE_UNVERIFIED", f"live signature unavailable: {c.value}")
                 continue
@@ -380,6 +394,9 @@ def validate(expr, dataset, catalog, operators,
 
     # splicing / diff-ratio arithmetic
     field_set = set(field_names)
+    relationship_allowed = valid_relationship(relationship_evidence, expr, dataset, field_names)
+    if relationship_evidence is not None and not relationship_allowed:
+        err("E_RELATIONSHIP_EVIDENCE", "relationship evidence is incomplete or bound to another expression")
     for n, _ in nodes:
         if n.kind == "binary":
             op, left, right = n.value, *n.children
@@ -388,16 +405,24 @@ def validate(expr, dataset, catalog, operators,
         else:
             continue
         if op in ("+", "*"):
-            err("E_SPLICE_OP",
-                f"binary '{op}' is prohibited (branch splicing)")
+            if signal_allowed:
+                warn("W_SIGNAL_HYPOTHESIS", f"binary '{op}' has expression-bound economic intent")
+            else:
+                err("E_SPLICE_OP",
+                    f"binary '{op}' is prohibited without signal hypothesis")
         elif op in ("-", "/"):
             left_field = subtree_has_field(left, field_set)
             right_field = subtree_has_field(right, field_set)
             if left_field != right_field:
-                err("E_CONSTANT_ARITHMETIC",
-                    f"signal-constant '{op}' is prohibited")
+                if signal_allowed:
+                    warn("W_SIGNAL_HYPOTHESIS", f"signal-constant '{op}' has exact hypothesis evidence")
+                else:
+                    err("E_CONSTANT_ARITHMETIC",
+                        f"signal-constant '{op}' is prohibited without signal hypothesis")
             elif left_field and right_field:
-                if op == "-" and not (raw_field(left, field_set) and
+                if relationship_allowed:
+                    warn("W_RELATIONSHIP_HYPOTHESIS", "arithmetic admitted with an expression-bound research hypothesis")
+                elif op == "-" and not (raw_field(left, field_set) and
                                        raw_field(right, field_set)):
                     err("E_PROCESSED_SUBTRACTION",
                         "subtraction of processed signal branches is prohibited")
@@ -432,12 +457,18 @@ def validate(expr, dataset, catalog, operators,
     # ending-operator rules (outermost node)
     if root.kind == "call":
         if root.value.startswith("vec_"):
-            err("E_VEC_ENDING", "vec_* cannot be the ending operator")
+            if signal_allowed:
+                warn("W_SIGNAL_SCALE", "verify cross-sectional scale of the justified VECTOR aggregation")
+            else:
+                err("E_VEC_ENDING", "vec_* cannot be the ending operator")
         elif root.value.startswith("ts_") and \
                 root.value not in TS_ALLOWED_ENDINGS:
-            err("E_TS_ENDING",
-                f"pure time-series ending {root.value} on a level value "
-                "is not cross-sectionally comparable")
+            if signal_allowed:
+                warn("W_SIGNAL_SCALE", "verify cross-sectional scale of the justified time-series signal")
+            else:
+                err("E_TS_ENDING",
+                    f"pure time-series ending {root.value} on a level value "
+                    "is not cross-sectionally comparable")
         elif root.value in ("and", "or", "not"):
             warn("W_BINARY_ENDING",
                  "binary/logical ending discards signal intensity")

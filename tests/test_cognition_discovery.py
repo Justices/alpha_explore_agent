@@ -1,0 +1,242 @@
+"""Offline discovery contracts with recorded decision substitutes."""
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from alpha_research.knowledge.taxonomy_discovery import TaxonomyDiscovery
+from alpha_research.knowledge.direction_discovery import ResearchDirectionDiscovery
+from alpha_research.knowledge.field_semantic_discovery import FieldSemanticDiscovery
+from alpha_research.knowledge.research_pattern_discovery import ResearchPatternDiscovery
+from alpha_research.application.cognition_decisions import RecordedCognitionDecisions
+from alpha_research.agents.decisions import DecisionResult
+
+
+class CognitionDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.partition = {"rows": [{"id": "eps_revision"}, {"id": "eps_mean"}, {"id": "revenue_revision"}],
+                          "snapshot_sha256": "a" * 64,
+                          "scope": {"region": "USA", "delay": 1, "universe": "TOP3000"},
+                          "evidence": {"kind": "field_catalog", "dataset_id": "d1"}}
+        self.answer = {"rules": [{"id": "r", "axis": "information", "label": "Revision",
+                                  "attribute": "id", "matcher": "token", "value": "revision"}],
+                       "exclusive_axes": [], "rationale": "revision naming", "limitations": []}
+        self.calls = []
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.batch = self.root / "cognition-batch"
+        self.batch.mkdir()
+
+    def invoke(self, request):
+        self.calls.append(request)
+        return DecisionResult.create(request.identity, "b" * 32, self.answer)
+
+    def port(self):
+        return RecordedCognitionDecisions(SimpleNamespace(invoke=self.invoke),
+                                          research_id="intelligence:fixture", batch_dir=self.batch, allow_model=True)
+
+    def test_taxonomy_discovery_binds_actual_call_and_sample(self):
+        result = TaxonomyDiscovery(self.port()).discover(self.partition, maximum=2)
+        self.assertEqual(result["classification"]["classified_count"], 2)
+        self.assertFalse(result["sample_complete"])
+        self.assertEqual(result["specification"]["rules"][0]["source_ref"], "model-call:" + "b" * 32)
+        self.assertEqual(self.calls[0].task, "discover_data_taxonomy")
+        self.assertEqual(result["status"], "PROPOSED")
+
+    def test_unsupported_rule_rejected(self):
+        self.answer["rules"][0]["value"] = "invented"
+        with self.assertRaises(ValueError):
+            TaxonomyDiscovery(self.port()).discover(self.partition)
+
+    def test_independent_direction_and_hallucinated_fields(self):
+        self.answer = {"directions": [{"id": "revision", "name": "Revision",
+                                       "mechanism": "Information diffusion", "hypothesis": "Underreaction",
+                                       "falsification": "No robust effect", "methods": ["ranking"],
+                                       "field_roles": [{"role": "primary", "information_type": "revision",
+                                                        "candidate_fields": ["eps_revision"]}]}], "limitations": []}
+        result = ResearchDirectionDiscovery(self.port()).discover(self.partition)
+        self.assertEqual(result["directions"][0]["execution_status"], "UNVERIFIED")
+        self.answer["directions"][0]["field_roles"][0]["candidate_fields"] = ["invented"]
+        with self.assertRaises(ValueError):
+            ResearchDirectionDiscovery(self.port()).discover(self.partition)
+
+    def test_discovery_publication_with_existing_recorded_mock(self):
+        from alpha_research.application.model_factory import build_model_invocations
+        from alpha_research.integrations.model.providers.mock import MockModelProvider
+        from alpha_research.application.data_cognition import DataCognition
+        from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
+        self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
+                                         scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
+                                         observed_at="2026-01-01T00:00:00+00:00", retained=True)
+        provider = MockModelProvider({"provider": "mock", "responses": {"discover_data_taxonomy": self.answer}})
+        invocations = build_model_invocations(provider, self.root,
+            governance={"max_calls": 1, "max_reported_tokens": 4096, "failover": "manual"})
+        port = RecordedCognitionDecisions(invocations, research_id="intelligence:mock",
+                                          batch_dir=self.batch, allow_model=True)
+        repository = IntelligenceRepository(self.root)
+        fields = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
+        use_case = DataCognition(fields, SimpleNamespace(), TaxonomyDiscovery(port), repository)
+        result = use_case.discover_and_publish(**self.partition["scope"], dataset_id="d1")
+        self.assertEqual(result["status"], "PUBLISHED")
+        key = KnowledgeKey.from_evidence(self.partition["evidence"], "dataset_taxonomy", "default")
+        saved = repository.latest(key)["record"]
+        self.assertEqual(saved["body"]["discovery"]["lineage"]["research_id"], "intelligence:mock")
+        self.assertEqual(saved["body"]["discovery"]["catalog_sha256"], "a" * 64)
+        self.assertEqual(saved["body"]["classification"]["classified_count"], 2)
+
+    def test_versioned_semantic_claims_are_proposals_not_observations(self):
+        self.partition["cognition_schema_version"] = 2
+        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
+        self.answer["semantic_profile"] = {
+            "claims": [{"axis": "economic_domain", "statement": "Analyst revisions",
+                        "support_member_ids": ["eps_revision"], "limitations": "Name inference only"}],
+            "relations": [{"source": "eps_revision", "target": "revenue_revision",
+                           "type": "COMPLEMENTS", "mechanism": "Different forecast objects",
+                           "limitations": "No joint observations", "verification_question": "Do revisions align?"}]}
+        result = TaxonomyDiscovery(self.port()).discover(self.partition)
+        self.assertEqual(self.calls[-1].task, "discover_data_taxonomy_v2")
+        self.assertEqual(result["semantic_profile"]["observations_status"], "UNKNOWN")
+        self.assertEqual(result["semantic_profile"]["relations"][0]["status"], "PROPOSED")
+        self.answer["semantic_profile"]["relations"][0]["target"] = "invented"
+        with self.assertRaises(ValueError):
+            TaxonomyDiscovery(self.port()).discover(self.partition)
+
+    def test_authorization_required(self):
+        with self.assertRaises(ValueError):
+            RecordedCognitionDecisions(None, research_id="intelligence:fixture")
+
+    def test_field_semantics_publish_exact_field_and_leave_missing_description_unknown(self):
+        from alpha_research.application.data_cognition import DataCognition
+        from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
+        from alpha_research.state.fingerprint import fingerprint_json
+
+        self.partition["rows"] = [
+            {"id": "eps_revision", "description": "Analyst EPS estimate revision", "type": "MATRIX"},
+            {"id": "opaque", "type": "MATRIX"},
+        ]
+        self.partition["cognition_schema_version"] = 3
+        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
+        self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
+            scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
+            observed_at="2026-01-01T00:00:00+00:00", retained=True)
+        answers = {
+            "discover_data_taxonomy_v2": {**self.answer, "semantic_profile": {"claims": [], "relations": []}},
+            "discover_field_semantics_v1": {"claims": [{"axis": "economic_domain",
+                "statement": "Analyst expectations", "limitations": "Description-based interpretation"}],
+                "limitations": ["Raw values and timing have not been measured"]},
+        }
+        calls = []
+        def decide(task, context):
+            calls.append((task, context))
+            return {"decision": answers[task], "call_id": "c" * 32,
+                    "research_id": "intelligence:fixture"}
+        port = SimpleNamespace(decide=decide)
+        repository = IntelligenceRepository(self.root)
+        fields = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
+        use_case = DataCognition(fields, SimpleNamespace(), TaxonomyDiscovery(port), repository,
+                                 field_discovery=FieldSemanticDiscovery(port), knowledge=repository)
+        result = use_case.discover_and_publish(**self.partition["scope"], dataset_id="d1",
+                                               include_field_semantics=True)
+        self.assertEqual([task for task, _ in calls],
+                         ["discover_data_taxonomy_v2", "discover_field_semantics_v1"])
+        self.assertEqual(result["field_semantics"]["sample_count"], 2)
+        self.assertEqual({row["field_id"]: row["status"] for row in result["field_semantics"]["items"]},
+                         {"eps_revision": "PUBLISHED", "opaque": "UNKNOWN"})
+        key = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "eps_revision")
+        saved = repository.latest(key)["record"]["body"]
+        self.assertEqual(saved["source_definition_sha256"], fingerprint_json(self.partition["rows"][0]))
+        self.assertEqual(saved["claims"][0]["evidence_kind"], "SEMANTIC_INFERRED")
+        self.assertEqual(saved["observations_status"], "UNKNOWN")
+        from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
+        query = FieldSemanticQuery(repository)
+        exact = [{"id": "eps_revision", "definition_sha256": saved["source_definition_sha256"]}]
+        self.assertEqual(query.read(self.partition, exact)[0]["semantic_status"], "PROPOSED")
+        changed = [{"id": "eps_revision", "definition_sha256": "d" * 64}]
+        self.assertEqual(query.read(self.partition, changed)[0]["semantic_status"], "UNAVAILABLE")
+        self.partition["snapshot_sha256"] = "e" * 64
+        self.assertEqual(query.read(self.partition, exact)[0]["semantic_status"], "STALE")
+        self.partition["snapshot_sha256"] = "a" * 64
+        from alpha_research.application.research_knowledge import ResearchKnowledge
+        pinned = {**self.partition, "status": "AVAILABLE"}
+        gateway = SimpleNamespace(call=lambda command, **kwargs: pinned)
+        hints = ResearchKnowledge(repository, gateway).capture(scope=self.partition["scope"], dataset_id="d1",
+            binding=SimpleNamespace(parameters={}), fields=self.partition["rows"])
+        self.assertTrue(any(item["kind"] == "field_semantics" and item["field_id"] == "eps_revision"
+                            for item in hints["items"]))
+        from workbench.application.intelligence import WorkbenchIntelligence
+        app = WorkbenchIntelligence.__new__(WorkbenchIntelligence)
+        app.catalog = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
+        app.field_semantics = query
+        page = {"scope": self.partition["scope"], "partition_dataset_id": "d1",
+                "snapshot_sha256": "a" * 64, "items": exact}
+        self.assertEqual(app.enrich_fields(page)["items"][0]["semantic_status"], "PROPOSED")
+        self.assertEqual(app.enrich_fields({**page, "snapshot_sha256": "e" * 64})["items"][0]["semantic_status"],
+                         "UNAVAILABLE")
+        missing = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "opaque")
+        self.assertEqual(repository.latest(missing)["status"], "NOT_FOUND")
+
+    def test_field_semantics_reject_unsupported_axis(self):
+        self.partition["rows"] = [{"id": "x", "description": "described"}]
+        self.partition["cognition_schema_version"] = 3
+        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
+        port = SimpleNamespace(decide=lambda task, context: {"decision": {"claims": [{"axis": "predictive_power",
+            "statement": "proven", "limitations": "none"}], "limitations": []},
+            "call_id": "c" * 32, "research_id": "intelligence:fixture"})
+        with self.assertRaises(ValueError):
+            FieldSemanticDiscovery(port).discover(self.partition)
+
+    def test_research_methods_and_patterns_are_versioned_unverified_assets(self):
+        from alpha_research.application.research_cognition import ResearchCognition
+        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
+        from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+
+        self.partition["cognition_schema_version"] = 3
+        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
+        self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
+            scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
+            observed_at="2026-01-01T00:00:00+00:00", retained=True)
+        direction = {"id": "revision", "name": "Revision", "mechanism": "Information diffusion",
+                     "hypothesis": "Underreaction", "falsification": "No effect",
+                     "field_roles": [{"role": "primary", "information_type": "estimate revision",
+                                      "candidate_fields": ["eps_revision"]}], "methods": ["ranking"]}
+        asset_answer = {"methods": [{"id": "ranking", "name": "Ranking", "purpose": "Compare revisions",
+            "preconditions": "Comparable observations", "limitations": "Untested"}],
+            "patterns": [{"id": "revision_rank", "name": "Revision rank", "direction_id": "revision",
+                "field_ids": ["eps_revision"], "construction": "Rank revision information",
+                "expected_behavior": "Slower adjustment", "falsification": "No effect",
+                "limitations": "No backtest"}], "limitations": ["Conceptual only"]}
+        def decide(task, context):
+            return {"decision": {"directions": [direction], "limitations": []}
+                    if task == "discover_research_directions_v2" else asset_answer,
+                    "call_id": "c" * 32, "research_id": "intelligence:fixture"}
+        port = SimpleNamespace(decide=decide)
+        repository = IntelligenceRepository(self.root)
+        fields = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
+        service = ResearchCognition(fields, ResearchDirectionDiscovery(port), repository,
+                                    pattern_discovery=ResearchPatternDiscovery(port), knowledge=repository)
+        result = service.discover_and_publish(**self.partition["scope"], dataset_id="d1",
+                                              include_signal_patterns=True)
+        self.assertEqual(result["status"], "PROPOSED")
+        for kind, identifier in (("research_method", "ranking"), ("signal_pattern", "revision_rank")):
+            key = KnowledgeKey.from_evidence(self.partition["evidence"], kind, identifier)
+            body = repository.latest(key)["record"]["body"]
+            self.assertEqual(body["execution_status"], "UNVERIFIED")
+            self.assertEqual(body["evidence_kind"], "SEMANTIC_INFERRED")
+        from alpha_research.knowledge.research_asset_hints import ResearchAssetHints
+        hints = ResearchAssetHints(repository).read(self.partition, {"eps_revision"})
+        self.assertEqual({row["kind"] for row in hints["items"]}, {"research_method", "signal_pattern"})
+        self.assertTrue(all(row["execution_status"] == "UNVERIFIED" for row in hints["items"]))
+        self.assertFalse(any(row["kind"] == "signal_pattern" for row in
+                             ResearchAssetHints(repository).read(self.partition, {"other"})["items"]))
+        from alpha_research.application.research_knowledge import ResearchKnowledge
+        pinned = {**self.partition, "status": "AVAILABLE"}
+        gateway = SimpleNamespace(call=lambda command, **kwargs: pinned)
+        consumed = ResearchKnowledge(repository, gateway).capture(scope=self.partition["scope"], dataset_id="d1",
+            binding=SimpleNamespace(parameters={}), fields=self.partition["rows"])
+        self.assertTrue(any(row["kind"] == "signal_pattern" for row in consumed["items"]))
+        asset_answer["patterns"][0]["field_ids"] = ["invented"]
+        with self.assertRaises(ValueError):
+            ResearchPatternDiscovery(port).discover(self.partition, [direction])

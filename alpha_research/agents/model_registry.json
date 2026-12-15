@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "codex": {
+      "kind": "agent_runtime",
+      "provider": "codex_cli",
+      "executable": "codex",
+      "sandbox": "read-only",
+      "session": "research",
+      "timeout_seconds": 240
+    },
+    "claude-code": {
+      "kind": "agent_runtime",
+      "provider": "claude_cli",
+      "executable": "claude",
+      "session": "ephemeral",
+      "timeout_seconds": 240
+    },
+    "antigravity": {
+      "kind": "agent_runtime",
+      "provider": "antigravity_sdk",
+      "api_key_env": "GEMINI_API_KEY",
+      "timeout_seconds": 180
+    },
+    "deepseek": {
+      "kind": "llm_api",
+      "provider": "openai_sdk",
+      "model": "deepseek-flash",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "timeout_seconds": 180,
+      "response_format": "none",
+      "base_url": "https://api.deepseek.com"
+    },
+    "glm": {
+      "kind": "llm_api",
+      "provider": "openai_sdk",
+      "model": "glm-4.6",
+      "api_key_env": "ZAI_API_KEY",
+      "timeout_seconds": 180,
+      "response_format": "none",
+      "base_url": "https://open.bigmodel.cn/api/paas/v4"
+    },
+    "kimi": {
+      "kind": "llm_api",
+      "provider": "openai_sdk",
+      "model": "kimi-k2.5",
+      "api_key_env": "MOONSHOT_API_KEY",
+      "timeout_seconds": 180,
+      "response_format": "none",
+      "base_url": "https://api.moonshot.cn/v1"
+    },
+    "codex-semantic-ephemeral": {
+      "kind": "agent_runtime",
+      "provider": "codex_cli",
+      "executable": "codex",
+      "sandbox": "read-only",
+      "session": "semantic_ephemeral",
+      "timeout_seconds": 240
+    },
+    "codex-ephemeral": {
+      "kind": "agent_runtime",
+      "provider": "codex_cli",
+      "executable": "codex",
+      "sandbox": "read-only",
+      "session": "ephemeral",
+      "timeout_seconds": 240
+    }
+  }
+}

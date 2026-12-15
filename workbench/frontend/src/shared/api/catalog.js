@@ -1,0 +1,109 @@
+import { getJson, postJson } from './http.js'
+import { validatePage } from './pagination.js'
+
+// The Workbench backend remains the only catalog/cache/platform reader.
+function datasetPageParams({ region, delay, universe = '' }) {
+  if (!region || !['0','1'].includes(String(delay)) || (universe && typeof universe !== 'string')) {
+    throw new Error('必须选择平台认可的 Region / Delay')
+  }
+  return new URLSearchParams({region, delay:String(delay), ...(universe ? {universe} : {})})
+}
+
+function scopeParams({ region, delay, universe }) {
+  if (!region || !['0','1'].includes(String(delay)) || !universe) {
+    throw new Error('必须选择平台认可的 Region / Delay / Universe')
+  }
+  return new URLSearchParams({region, delay:String(delay), universe})
+}
+export async function catalogSettings({ refresh = false, signal } = {}) {
+  const { body } = await getJson('/api/catalog/settings' + (refresh ? '?refresh=1' : ''), {signal})
+  if (!Array.isArray(body?.scopes) || body.source !== 'BRAIN') throw new Error('平台设置响应缺少原始证据')
+  return body
+}
+export async function catalogDatasets(scope, { category = '', refresh = false, signal } = {}) {
+  const p = scopeParams(scope)
+  if (category) p.set('category', category)
+  if (refresh) p.set('refresh', '1')
+  const { body } = await getJson('/api/catalog/datasets?' + p, {signal})
+  if (!Array.isArray(body?.datasets) || !Array.isArray(body.categories) ||
+      typeof body.complete !== 'boolean' || !Array.isArray(body.missing_universes)) {
+    throw new Error('Dataset 目录响应格式不完整')
+  }
+  return body
+}
+export async function catalogDatasetPage(scope,{category='',refresh=false,signal,page=1,pageSize=20,q='',direction='asc'}={}){
+  const p=datasetPageParams(scope)
+  if(category)p.set('category',category)
+  if(refresh)p.set('refresh','1')
+  p.set('page',String(page));p.set('page_size',String(pageSize));p.set('q',q);p.set('direction',direction)
+  const {body}=await getJson('/api/catalog/datasets?'+p,{signal})
+  validatePage(body,pageSize)
+  if(!Array.isArray(body.datasets)||!Array.isArray(body.categories)||typeof body.complete!=='boolean'||
+     body.count_is_partial!==!body.complete||!Array.isArray(body.missing_universes))
+    throw new Error('Dataset 分页目录响应格式不完整')
+  return body
+}
+export async function catalogFields(scope, { category = '', datasetId = '', q = '',
+  type = '', cursor = null, pageSize = 25, refresh = false, signal } = {}) {
+  if (refresh && cursor) throw new Error('刷新字段目录必须从首页开始')
+  const p = scopeParams(scope)
+  if (category) p.set('category',category)
+  if (datasetId) p.set('dataset_id',datasetId)
+  if (q) p.set('q',q)
+  if (type) p.set('field_type',type)
+  if (cursor) p.set('cursor',cursor)
+  p.set('page_size',String(pageSize))
+  if (refresh) p.set('refresh','1')
+  const {body} = await getJson('/api/catalog/fields?' + p, {signal})
+  if (!Array.isArray(body?.items) || !Array.isArray(body.datasets) ||
+      typeof body.complete !== 'boolean' || !Number.isInteger(body.partition_count) ||
+      !Number.isInteger(body.completed_partitions) || body.scan_mode !== 'sequential_dataset_partitions' ||
+      (body.next_cursor !== null && typeof body.next_cursor !== 'string')) {
+    throw new Error('字段目录游标或分区响应不完整')
+  }
+  return body
+}
+export async function categoryStructure(scope, { category = '', refresh = false, signal,
+  page = 1, pageSize = 20, q = '', direction = 'asc' } = {}) {
+  const p = scopeParams(scope)
+  p.set('kind','categories')
+  if (category) p.set('category',category)
+  if (refresh) p.set('refresh','1')
+  p.set('page',String(page));p.set('page_size',String(pageSize))
+  p.set('q',q);p.set('direction',direction)
+  const {body} = await getJson('/api/data-profiles/structure?' + p, {signal})
+  if (!Array.isArray(body?.items) || !['categories','category_members'].includes(body.view)) {
+    throw new Error('Category 画像响应格式无效')
+  }
+  const pageBody=body.view==='categories'?body:{...body,items:body.items[0]?.datasets||[]}
+  validatePage(pageBody,pageSize)
+  if(body.view==='category_members'&&body.items.length>1)throw new Error('Category 成员分页契约不匹配')
+  return body
+}
+export async function datasetStructure(scope, { datasetId, refresh = false, signal } = {}) {
+  if (!datasetId) throw new Error('请选择需要分析的 Dataset')
+  const p = scopeParams(scope)
+  p.set('kind','dataset')
+  p.set('dataset_id',datasetId)
+  if (refresh) p.set('refresh','1')
+  const {body} = await getJson('/api/data-profiles/structure?' + p, {signal})
+  if (!body?.dataset || !Array.isArray(body?.storage_type_groups)) throw new Error('Dataset 画像响应格式无效')
+  return body
+}
+
+export async function prepareFieldCatalog(scope, datasetIds) {
+  const ids=Array.isArray(datasetIds)?[...new Set(datasetIds)]:[datasetIds]
+  if (!ids.length || ids.some(id=>typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id))) {
+    throw new Error('必须选择有效 Dataset 才能准备字段目录')
+  }
+  const body = {kind:'fields',region:scope.region,delay:Number(scope.delay),universe:scope.universe,dataset_ids:ids}
+  const result = (await postJson('/api/catalog/pull',body)).body
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('字段目录准备响应格式无效')
+  return result
+}
+
+export async function prepareOperatorCatalog() {
+  const result=(await postJson('/api/catalog/pull',{kind:'operators'})).body
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('算子目录准备响应格式无效')
+  return result
+}

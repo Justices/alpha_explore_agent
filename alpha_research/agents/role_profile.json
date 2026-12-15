@@ -1,0 +1,35 @@
+{
+  "provider": "role_router",
+  "default_role": "research_lead",
+  "task_roles": {
+    "select_scope": "research_lead",
+    "select_dataset": "research_lead",
+    "plan_probes": "research_lead",
+    "construct_batch": "research_lead",
+    "construct_field_expressions": "research_lead",
+    "plan_dataset_structures": "research_lead",
+    "construct_super": "research_lead",
+    "optimize_alpha": "research_lead",
+    "decide_next": "research_lead",
+    "review_candidate": "research_lead",
+    "attribute_results": "research_executor",
+    "diagnose_failures": "research_executor",
+    "prepare_execution": "research_executor",
+    "plan_experiments": "research_lead",
+    "research_decide": "research_lead",
+    "review_dataset_results": "research_lead",
+    "analyze_dataset_semantics": "research_lead",
+    "analyze_field_semantics": "research_lead",
+    "build_field_relationship_graph": "research_lead",
+    "review_signal_expressions": "research_executor",
+    "review_native_signal": "research_executor"
+  },
+  "roles": {
+    "research_lead": {
+      "description": "Research hypothesis, expression construction, reflection"
+    },
+    "research_executor": {
+      "description": "Independent economic review and read-only attribution; simulation handled by the BRAIN gateway"
+    }
+  }
+}

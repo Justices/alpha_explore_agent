@@ -1,0 +1,155 @@
+name: Workbench frontend offline verification
+
+on:
+  push:
+    branches:
+      - main
+      - feat/workbench-vue-root-cutover
+    paths:
+      - "workbench/frontend/package.json"
+      - "workbench/frontend/package-lock.json"
+      - "workbench/frontend/src/**"
+      - "workbench/frontend/tests/**"
+      - "workbench/frontend/e2e/**"
+      - "workbench/frontend/e2e-backend/**"
+      - "workbench/frontend/playwright.config.js"
+      - "workbench/frontend/playwright.backend.config.js"
+      - "tests/e2e_workbench_server.py"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - "setup.py"
+      - "workbench/frontend/index.html"
+      - "workbench/frontend/vite.config.js"
+      - ".github/workflows/workbench-frontend.yml"
+      - "workbench/serve.py"
+      - "workbench/http/**"
+      - "workbench/persistence/**"
+      - "workbench/application/workspace.py"
+      - "workbench/application/commands.py"
+      - "alpha_research/application/task_configuration.py"
+      - "alpha_research/state/writer_lock.py"
+      - "alpha_research/state/paths.py"
+      - "alpha_research/state/store.py"
+      - "alpha_research/observability.py"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "workbench/frontend/**"
+      - ".github/workflows/workbench-frontend.yml"
+      - "tests/e2e_workbench_server.py"
+      - "workbench/serve.py"
+      - "workbench/http/**"
+      - "workbench/persistence/**"
+      - "workbench/application/workspace.py"
+      - "workbench/application/commands.py"
+      - "alpha_research/application/task_configuration.py"
+      - "alpha_research/state/writer_lock.py"
+      - "alpha_research/state/paths.py"
+      - "alpha_research/state/store.py"
+      - "alpha_research/observability.py"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - "setup.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbench-frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BRAIN_USERNAME: ""
+      BRAIN_PASSWORD: ""
+      BRAIN_API_TOKEN: ""
+      BRAIN_CREDENTIALS_FILE: ""
+      OPENAI_API_KEY: ""
+      GEMINI_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      ZAI_API_KEY: ""
+      MOONSHOT_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: workbench/frontend/package-lock.json
+      - name: Verify pinned npm toolchain
+        run: test "$(npm --version)" = "10.9.2"
+      - name: Install locked frontend dependencies
+        working-directory: workbench/frontend
+        run: npm ci --no-audit --no-fund
+      - name: Run frontend contract tests
+        working-directory: workbench/frontend
+        run: npm run test:contracts
+      - name: Compile Vue and build production assets
+        working-directory: workbench/frontend
+        run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build and verify distributable Workbench assets (sdist to wheel)
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build
+          python -m pip install --target "$RUNNER_TEMP/alpha-wheel" dist/*.whl
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$RUNNER_TEMP/alpha-wheel" python -c 'import re; from workbench.http.vue_assets import resolve_vue_asset; index, _ = resolve_vue_asset("/"); urls = re.findall(r"(?:src|href)=\x22(/assets/[^\x22]+)\x22", index.read_text(encoding="utf-8")); assert urls, "missing built assets"; [resolve_vue_asset(url) for url in urls]'
+      - name: Install local Workbench Python package
+        run: python -m pip install -e .
+      - name: Install Chromium for browser tests
+        working-directory: workbench/frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run mocked browser interaction tests against production preview
+        working-directory: workbench/frontend
+        run: npm run test:e2e
+      - name: Run real Python Workbench HTTP and ETag CAS browser integration
+        working-directory: workbench/frontend
+        run: npm run test:e2e:backend
+      - name: Upload Playwright diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results-${{ github.run_id }}
+          path: workbench/frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  browser-cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: workbench/frontend/package-lock.json
+      - name: Verify pinned npm toolchain
+        run: test "$(npm --version)" = "10.9.2"
+      - name: Install locked frontend dependencies
+        working-directory: workbench/frontend
+        run: npm ci --no-audit --no-fund
+      - name: Run frontend contract tests
+        working-directory: workbench/frontend
+        run: npm run test:contracts
+      - name: Compile Vue and build production assets
+        working-directory: workbench/frontend
+        run: npm run build
+      - name: Install Chromium for browser tests
+        working-directory: workbench/frontend
+        run: npx playwright install chromium
+      - name: Run mocked browser interaction tests against production preview
+        working-directory: workbench/frontend
+        run: npm run test:e2e

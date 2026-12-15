@@ -6,7 +6,7 @@ checked from state RA_PASSED. The Gateway calls
 `assert_correlation_allowed` before forwarding any check_correlation
 command — a second, independent layer (acceptance A2).
 """
-import math
+from alpha_research.qualification.numeric import finite_number as _finite
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.ppa import evaluate_ppa
@@ -97,16 +97,6 @@ SUPPORTED_REGIONS = frozenset({"ASI", "CHN", "DEU", "EUR", "GBR", "GLB",
                                "HKG", "IND", "KOR", "USA"})
 
 
-def _finite(value):
-    if isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return number if math.isfinite(number) else None
-
-
 def terminal_correlation_check(checks, name):
     """Return a single readable terminal platform check, without guessing duplicates."""
     if not isinstance(checks, list):
@@ -167,6 +157,23 @@ def ra_correlation_check_state(detail):
     if any(state in {"FAIL", "WARNING"} for state in states):
         return "fail"
     return "pending" if "PENDING" in states else "pass"
+
+
+def prefilter_ra_details(alpha_id, previous, prefilter):
+    """Resolve a fresh prefilter RA snapshot, rejecting inconsistent identity/state.
+
+    Legacy ports may omit both fields. A port that declares fresh RA state
+    must not contradict the supplied snapshot or use an unrelated Alpha.
+    """
+    if not isinstance(prefilter, dict):
+        return previous
+    latest = prefilter.get("ra_details", previous)
+    if not isinstance(latest, dict) or latest.get("id") != alpha_id:
+        raise GateOrderError("local self prefilter RA identity mismatch")
+    if ("ra_state" in prefilter
+            and prefilter["ra_state"] != ra_correlation_check_state(latest)):
+        raise GateOrderError("local self prefilter RA snapshot is inconsistent")
+    return latest
 
 
 def _two_year(is_data, rows):

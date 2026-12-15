@@ -228,3 +228,18 @@ needs_auth
 .idea
 .claude
 pyproject.toml
+
+
+# P7 isolated authority: never commit provisioned identities or runtime data.
+/deploy/authority/private/
+/deploy/authority/state/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+.alpha-runtime/*
+alpha-research-live
