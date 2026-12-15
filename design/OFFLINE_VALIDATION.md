@@ -1040,3 +1040,8 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - G-2 已将本轮静态路由核对固化为 `workbench/frontend/tests/api-routes.test.mjs`：枚举共享 API 模块中的显式路径，并断言后端 handler 拥有相同路由字面量。测试已写入并纳入 G-V04，但按“源码整改收口后再集中验证”的要求尚未执行。
+
+
+- G-4 工具补强：现有 `scripts/check_architecture.py` 原先仅输出 AST 模块图、循环依赖和少量硬编码依赖边界；已扩展为完整模块依赖图与静态诊断，覆盖函数内延迟 Import、缺失模块/符号、层间依赖方向、同作用域重复定义、完全相同函数体、重复模块级字面量常量、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链及动态 import。死代码、重复实现、未使用 import 和 LoD 结果均标为候选，不自动删除或直接判错，避免误删 CLI / registry / serialization / reflection 入口。
+- 新增 `tests/test_architecture_audit.py`，用临时最小仓库 fixture 覆盖延迟 import 循环、重复定义/常量、未引用定义、未使用 import、workflow → Workbench 反向依赖、动态 import 和深层私有属性链。测试与全仓扫描均未执行；G-V10 保持 PENDING。
+- 扫描器已避免对每个定义重复遍历所有模块 AST，未引用符号判断在完整模块引用集合建立后统一执行。该实现优化仍需固定 HEAD 的实际运行结果验证。
