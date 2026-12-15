@@ -72,7 +72,9 @@
 | 手工 Case / Alpha | `records.js`、`workbench.js` | `record_queries.record_page`、记录 CAS 存储 | 分页结果与 ETag / If-Match |
 | Dataset / Field / Catalog | `catalog.js` | `PlatformCatalog` 与 handler catalog routes | scope、refresh、分页、cursor、完整性与来源 |
 | 数据画像 / 图谱 | `catalog.js`、`data-intelligence.js` | `WorkbenchIntelligence`、平台目录查询 | kind、Dataset / Category、offset、limit、version |
-| 研究方向 / 知识资产 / 历史 | `intelligence.js` | `WorkbenchIntelligence` | after cursor、limit、offset、view |\n| Campaign 详情 | `research.js`、`CampaignsPanel.vue` | `QueryService.campaign_detail` | view=subtasks/unresolved/unselected_datasets；page、page_size、q、direction；列表只返回数量，不下发嵌套数组 |\n| Campaign 研究漏斗复盘 | `research.js`、`ResearchFunnelPanel.vue` | `QueryService.campaign_summary` | page、page_size、q、direction；原 summary JSON 保留，HTTP 只返回当前尝试页 |
+| 研究方向 / 知识资产 / 历史 | `intelligence.js` | `WorkbenchIntelligence` | after cursor、limit、offset、view |
+| Campaign 详情 | `research.js`、`CampaignsPanel.vue` | `QueryService.campaign_detail` | view=subtasks/unresolved/unselected_datasets；page、page_size、q、direction；列表只返回数量，不下发嵌套数组 |
+| Campaign 研究漏斗复盘 | `research.js`、`ResearchFunnelPanel.vue` | `QueryService.campaign_summary` | page、page_size、q、direction；原 summary JSON 保留，HTTP 只返回当前尝试页 |
 | 反馈 Inbox / 决策 / 重试 | `intelligence.js` | `feedback_command`、`FeedbackInbox`、Regular / Native FeedbackReview | action 字段集合、task/batch/proposal 身份、cursor、复核依据 |
 | 研究创建 / 计划 / 停止 / 恢复 | `research.js`、Research 页面 | `WorkbenchCommands`、`research_action`、`ResearchApplication` | 请求字段精确集合、工作流类型、原 task/campaign 身份、授权与幂等 |
 | 字段预研 / 认知任务 | `prestudy.js`、`intelligence.js` | commands 的 prestudy / cognition 分支 | operation_id、固定范围、模型或 Simulation 显式授权 |
