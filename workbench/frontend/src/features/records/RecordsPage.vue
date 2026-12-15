@@ -19,6 +19,12 @@ const snapshot=ref(null)
 const ready=computed(()=>!!snapshot.value?.records&&/^"[0-9a-f]{64}"$/.test(snapshot.value?.etag||''))
 const cases=computed(()=>snapshot.value?.records?.cases||[])
 const alphas=computed(()=>snapshot.value?.records?.alphas||[])
+const caseOptions=computed(()=>{
+  const rows=[...caseRows.value]
+  const selected=cases.value.find(row=>row.id===alphaForm.caseId)
+  if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected)
+  return rows
+})
 const caseQuery=usePagedQuery(args=>readRecordPage('cases',args),{key:'records-cases',initialDirection:'asc'})
 const alphaQuery=usePagedQuery(args=>readRecordPage('alphas',args),{key:'records-alphas',initialDirection:'asc'})
 const {result:casePage,items:caseRows,error:caseError,loading:caseLoading,query:caseSearch,direction:caseDirection,pageSize:caseSize,go:goCase,search:searchCase,order:orderCase,resize:resizeCase,refresh:refreshCases}=caseQuery
@@ -62,7 +68,7 @@ const caseForm=reactive({name:'',workflow:'regular',region:'',dataset:'',categor
 const alphaForm=reactive({caseId:'',name:'',alphaId:'',dataset:'',category:'',delay:'',universe:'',
   expression:'',fields:'',operators:'',operatorCount:'',idea:'',dataReason:'',operatorReason:'',
   economics:'',settings:'',receipt:'',units:''})
-const selectedCase=computed(()=>cases.value.find(row=>row.id===alphaForm.caseId)||null)
+const selectedCase=computed(()=>caseOptions.value.find(row=>row.id===alphaForm.caseId)||cases.value.find(row=>row.id===alphaForm.caseId)||null)
 watch(()=>caseForm.workflow,workflow=>{
   caseForm.delay=workflow==='regular'?'1':''
   if(workflow!=='optimization'){caseForm.sourceId='';caseForm.sourceType='';caseForm.sourceSnapshot=''}
@@ -206,7 +212,7 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
     <form v-if="mode==='alpha'" class="form-grid" @submit.prevent="addAlpha">
       <label>关联研究任务
         <select v-model="alphaForm.caseId" required>
-          <option value="">请选择任务</option><option v-for="c in cases" :key="c.id" :value="c.id">{{ c.name }} / {{ c.workflow }}</option>
+          <option value="">请选择任务（当前 Case 页）</option><option v-for="c in caseOptions" :key="c.id" :value="c.id">{{ c.name }} / {{ c.workflow }}</option>
         </select>
       </label>
       <label>Alpha 名称<input v-model="alphaForm.name" required maxlength="200" /></label>
