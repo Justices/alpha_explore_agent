@@ -14,5 +14,10 @@ def canonical_json_bytes(value):
     ).encode("utf-8")
 
 
+def canonical_json_text(value):
+    """Serialize finite JSON canonically for immutable value objects."""
+    return canonical_json_bytes(value).decode("utf-8")
+
+
 def fingerprint_json(value):
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()

@@ -1,7 +1,7 @@
 """Canonical hash helper is deterministic and excludes nonfinite JSON."""
 import unittest
 
-from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
+from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 
 
 class FingerprintTests(unittest.TestCase):
@@ -9,6 +9,7 @@ class FingerprintTests(unittest.TestCase):
         a = {"settings": {"delay": 1, "region": "CHN"}, "alpha": "A1"}
         b = {"alpha": "A1", "settings": {"region": "CHN", "delay": 1}}
         self.assertEqual(canonical_json_bytes(a), canonical_json_bytes(b))
+        self.assertEqual(canonical_json_text(a), canonical_json_text(b))
         self.assertEqual(fingerprint_json(a), fingerprint_json(b))
         self.assertEqual(len(fingerprint_json(a)), 64)
 

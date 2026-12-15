@@ -7,6 +7,12 @@ from pathlib import Path
 class LocalFileSystem:
     """Adapt only OS I/O paths; domain identities keep their original spelling."""
 
+    @classmethod
+    def is_symlink_free(cls, value):
+        """Reject a path when it or any existing ancestor is a symlink."""
+        path = Path(value)
+        return not any(cls.path(item).is_symlink() for item in (path, *path.parents))
+
     @staticmethod
     def path(value):
         path = Path(value)

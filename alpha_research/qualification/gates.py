@@ -6,7 +6,7 @@ checked from state RA_PASSED. The Gateway calls
 `assert_correlation_allowed` before forwarding any check_correlation
 command — a second, independent layer (acceptance A2).
 """
-import math
+from alpha_research.qualification.numeric import finite_number as _finite
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.ppa import evaluate_ppa
@@ -95,16 +95,6 @@ RA_CHECK_NAMES = frozenset({
 })
 SUPPORTED_REGIONS = frozenset({"ASI", "CHN", "DEU", "EUR", "GBR", "GLB",
                                "HKG", "IND", "KOR", "USA"})
-
-
-def _finite(value):
-    if isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return number if math.isfinite(number) else None
 
 
 def terminal_correlation_check(checks, name):
