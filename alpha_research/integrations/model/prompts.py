@@ -1,10 +1,9 @@
 """Canonical research decision prompts, independent of backend transport."""
 
-FIELD_EVIDENCE_KEYS = {
-    "nominal_coverage": "coverage",
-    "usable_observations": "zeroFraction",
-}
-REQUIRED_FIELD_DIMENSIONS = ("nominal_coverage",)
+from alpha_research.domain.field_probe_policy import (
+    FIELD_EVIDENCE_KEYS,
+    REQUIRED_FIELD_DIMENSIONS,
+)
 
 
 TASK_INSTRUCTIONS = {
