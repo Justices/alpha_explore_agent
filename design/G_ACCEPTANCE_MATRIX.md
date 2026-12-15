@@ -18,7 +18,7 @@
 | 工作台总览 | Agent 状态、手工任务预览 | Agent overview 有界投影；手工记录分页读取，首页只展示当前页预览 | 未发现全量历史表格 |
 | 研究创建 | Dataset 选择 | 改为 `catalogDatasetPage` 服务端分页；支持不指定 Universe 时跨全部有效 Universe 查询；跨页选择保留 ID 与已读取 Dataset 元数据 | 已整改，待运行验证 |
 | 任务监督 | Task 列表、事件与运行遥测 | `usePagedQuery(readTaskPage)`；事件接口有界读取；详情遥测随当前任务读取 | 服务端分页路径已接入 |
-| Campaign | Campaign 历史 | `usePagedQuery(readCampaignPage)` | 服务端分页路径已接入 |
+| Campaign | Campaign 历史、逐次研究漏斗尝试 | Campaign 历史使用 `usePagedQuery(readCampaignPage)`；复盘尝试由 `/api/research-summary` 独立分页 | 已整改，待运行验证 |
 | 启动监控 | 启动历史、执行事件 | 启动历史使用分页接口；事件来自有界任务事件投影 | 未发现无限事件列表 |
 | 研究证据 | Runtime / Simulation 证据 | `usePagedQuery(readRuntimePage)` | 服务端分页路径已接入 |
 | Alpha 候选 | Agent / 手工 Alpha | Agent 与手工来源分别服务端分页；跨页选择只保留 ID；详情按 ID 重读 | 服务端分页路径已接入 |
@@ -72,7 +72,7 @@
 | 手工 Case / Alpha | `records.js`、`workbench.js` | `record_queries.record_page`、记录 CAS 存储 | 分页结果与 ETag / If-Match |
 | Dataset / Field / Catalog | `catalog.js` | `PlatformCatalog` 与 handler catalog routes | scope、refresh、分页、cursor、完整性与来源 |
 | 数据画像 / 图谱 | `catalog.js`、`data-intelligence.js` | `WorkbenchIntelligence`、平台目录查询 | kind、Dataset / Category、offset、limit、version |
-| 研究方向 / 知识资产 / 历史 | `intelligence.js` | `WorkbenchIntelligence` | after cursor、limit、offset、view |
+| 研究方向 / 知识资产 / 历史 | `intelligence.js` | `WorkbenchIntelligence` | after cursor、limit、offset、view |\n| Campaign 研究漏斗复盘 | `research.js`、`ResearchFunnelPanel.vue` | `QueryService.campaign_summary` | page、page_size、q、direction；原 summary JSON 保留，HTTP 只返回当前尝试页 |
 | 反馈 Inbox / 决策 / 重试 | `intelligence.js` | `feedback_command`、`FeedbackInbox`、Regular / Native FeedbackReview | action 字段集合、task/batch/proposal 身份、cursor、复核依据 |
 | 研究创建 / 计划 / 停止 / 恢复 | `research.js`、Research 页面 | `WorkbenchCommands`、`research_action`、`ResearchApplication` | 请求字段精确集合、工作流类型、原 task/campaign 身份、授权与幂等 |
 | 字段预研 / 认知任务 | `prestudy.js`、`intelligence.js` | commands 的 prestudy / cognition 分支 | operation_id、固定范围、模型或 Simulation 显式授权 |
@@ -134,11 +134,11 @@
 | 验收编号 | 对应模块 / 源码 | 待执行验证 | 通过条件 |
 |---|---|---|---|
 | G-V01 | `workbench/frontend/src/app/*`、`navigation.test.mjs`、`router.js` | `npm run test:contracts`（含 navigation contract） | 每个可见菜单项唯一映射一个有效路由；分组和面包屑归属正确 |
-| G-V02 | `ResearchLaunchPanel.vue`、`FieldPrestudyPage.vue`、`CatalogPage.vue`、`catalog.js`、`catalog.test.mjs` | Node contract + Vue SFC build | Dataset / Category / Category 成员分页、搜索、跨页选择、范围切换、无 Universe 语义及完整性状态一致 |
+| G-V02 | `ResearchLaunchPanel.vue`、`FieldPrestudyPage.vue`、`CatalogPage.vue`、`ResearchFunnelPanel.vue`、`catalog.js`、`research.js`、Node contract tests | Node contract + Vue SFC build | Dataset / Category / Category 成员 / Campaign 漏斗尝试分页、搜索、跨页选择、范围切换、无 Universe 语义及完整性状态一致 |
 | G-V03 | 全部 Vue 页面与共享组件 | `npm run build` | 所有 Vue SFC、模板表达式、样式与动态导入编译成功 |
-| G-V04 | Task / Campaign / Runtime / Launch / Records / Alpha / Evaluation API | `tests/test_workbench_paged_http.py`、`tests/test_workbench_read_views.py`、`tests/test_workbench_evaluations.py`、`tests/test_workbench.py` | 查询参数、分页边界、筛选排序、ETag、只读不启动 Runtime、错误状态符合契约 |
+| G-V04 | Task / Campaign / Runtime / Launch / Research Summary / Records / Alpha / Evaluation API | `tests/test_workbench_paged_http.py`、`tests/test_research_summary_pagination.py`、`tests/test_workbench_read_views.py`、`tests/test_workbench_evaluations.py`、`tests/test_workbench.py` | 查询参数、分页边界、筛选排序、ETag、只读不启动 Runtime、错误状态符合契约 |
 | G-V05 | Catalog / Field / Category / Graph / Intelligence / Feedback API | 前端 Node contracts + 对应 Python HTTP / application tests | page/cursor/offset 连续性、Category 成员独立分页、范围绑定、空页、末页、无权限和未知来源处理正确 |
-| G-V06 | Regular Campaign / Batch / Qualification / Feedback | `tests/test_campaign_architecture.py`、`tests/test_campaign_pending_recovery.py`、`tests/test_candidate_pool.py`、`tests/test_intelligence_feedback.py`、相关 Regular workflow tests | 启动、停止、排空、恢复、未决隔离、RA→本地预筛→PC/SC、Candidate 与反馈顺序正确 |
+| G-V06 | Regular Campaign / Batch / Qualification / Feedback | `tests/test_campaign_architecture.py`、`tests/test_campaign_pending_recovery.py`、`tests/test_candidate_pool.py`、`tests/test_intelligence_feedback.py`、`tests/test_research_summary_pagination.py`、相关 Regular workflow tests | 启动、停止、排空、恢复、未决隔离、RA→本地预筛→PC/SC、Candidate 与反馈顺序正确 |
 | G-V07 | Super workflow / completion / native feedback | `tests/test_super_alpha_architecture.py`、`tests/test_super_feedback.py`、Super recovery / readback tests | 原生 selection/combo、读回身份、资格记录、反馈和恢复不重复执行 |
 | G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
 | G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_workbench_lifecycle.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
