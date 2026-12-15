@@ -1,6 +1,5 @@
 """Immutable content-addressed knowledge packs and batch evidence projections."""
 
-import json
 from pathlib import Path
 
 from alpha_research.state.fingerprint import fingerprint_json
