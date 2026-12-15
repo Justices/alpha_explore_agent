@@ -180,6 +180,24 @@ class ArchitectureAuditTests(unittest.TestCase):
         self.assertTrue(any("Workbench adapter bypasses application boundary" in error
                             for error in report["errors"]))
 
+    def test_layer_rules_do_not_match_similarly_prefixed_packages(self):
+        (self.root / "workbench/application").mkdir()
+        (self.root / "workbench/application/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "workbench/application/commands.py").write_text(
+            "from alpha_research.workflows_extra import handler\\n",
+            encoding="utf-8",
+        )
+        (self.root / "alpha_research/workflows_extra").mkdir()
+        (self.root / "alpha_research/workflows_extra/__init__.py").write_text(
+            "handler = object()\\n", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertFalse(any(
+            "Workbench adapter bypasses application boundary" in error
+            for error in report["errors"]
+        ))
+
     def test_knowledge_domain_cannot_depend_on_concrete_model_adapters(self):
         (self.root / "alpha_research/knowledge").mkdir()
         (self.root / "alpha_research/knowledge/__init__.py").write_text("", encoding="utf-8")
