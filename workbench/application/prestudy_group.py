@@ -14,7 +14,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
 from alpha_research.state.store import read_json
 from alpha_research.state.writer_lock import SingleWriterLock
-from alpha_research.workflows.regular.field_probe_plan import MAX_PROBES_PER_FIELD
+from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 
 
 def allocate_probe_budget(capacities, cap):
