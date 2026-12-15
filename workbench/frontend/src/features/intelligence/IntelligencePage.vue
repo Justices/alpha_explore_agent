@@ -1,16 +1,19 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { catalogSettings, catalogDatasets } from '../../shared/api/catalog.js'
+import { catalogSettings, catalogDatasetPage } from '../../shared/api/catalog.js'
 import { publishedDirections, publishedAssets, knowledgeHistory } from '../../shared/api/intelligence.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import CognitionLaunchPanel from '../cognition/CognitionLaunchPanel.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import './intelligence.css'
 
 const store=useWorkbenchStore()
 const settings=ref(null),scope=ref({region:'',delay:'',universe:''}),directory=ref(null),dataset=ref('')
+const directoryPage=ref(1),directoryPageSize=ref(20),directorySearch=ref(''),datasetOptionCache=new Map()
+let directorySearchTimer=null
 const settingsError=ref(''),catalogError=ref(''),readError=ref('')
 const readingSettings=ref(false),readingCatalog=ref(false),reading=ref(false)
 const mode=ref('directions'),results=ref(null),history=ref(null),historyId=ref(''),historyView=ref('versions'),historyOffset=ref(0)
@@ -18,8 +21,9 @@ const cursorHistory=ref([null]),page=ref(0)
 const cognitionTarget=ref(null),cognitionNotice=ref('')
 let settingsGen=0,dirGen=0,readGen=0,settingsAbort=null,dirAbort=null,readAbort=null
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes))
-const datasets=computed(()=>directory.value?.complete ? directory.value.datasets : [])
-const ready=computed(()=>validScope.value && !!dataset.value && datasets.value.some(x=>x.id===dataset.value))
+const datasets=computed(()=>directory.value?.complete ? directory.value.items||[] : [])
+const datasetOptions=computed(()=>{const rows=[...datasets.value];const selected=datasetOptionCache.get(dataset.value);if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected);return rows})
+const ready=computed(()=>validScope.value && !!dataset.value && datasetOptionCache.has(dataset.value))
 const modeLabel=computed(()=>({directions:'研究方向',research_method:'研究方法',signal_pattern:'信号模式'})[mode.value])
 function clearResults(){
   readGen++;readAbort?.abort();results.value=null;history.value=null;readError.value=''
@@ -35,18 +39,32 @@ async function loadSettings(){
   }catch(e){if(current===settingsGen && e.name!=='AbortError'){settings.value=null;settingsError.value=e.message}}
   finally{if(current===settingsGen)readingSettings.value=false}
 }
-async function loadDirectory(){
+async function loadDirectory({page=1,reset=false}={}){
   const current=++dirGen;dirAbort?.abort();dirAbort=new AbortController()
-  directory.value=null;catalogError.value='';dataset.value='';readingCatalog.value=false;clearResults()
+  if(reset){directory.value=null;dataset.value='';datasetOptionCache.clear();directoryPage.value=1;clearResults()}
+  catalogError.value=''
   if(!validScope.value || !store.credentials?.configured)return
   readingCatalog.value=true
   try{
-    const result=await catalogDatasets(scope.value,{signal:dirAbort.signal})
-    if(current===dirGen)directory.value=result
-  }catch(e){if(current===dirGen && e.name!=='AbortError')catalogError.value=e.message}
+    const result=await catalogDatasetPage(scope.value,{signal:dirAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value,direction:'asc'})
+    if(current===dirGen){
+      directory.value=result;directoryPage.value=result.page
+      for(const row of result.items||[])datasetOptionCache.set(row.id,row)
+      if(!result.complete){dataset.value='';datasetOptionCache.clear()}
+    }
+  }catch(e){if(current===dirGen && e.name!=='AbortError'){directory.value=null;catalogError.value=e.message}}
   finally{if(current===dirGen)readingCatalog.value=false}
 }
-watch(scope,loadDirectory)
+function changeDirectoryPage(page){
+  if(readingCatalog.value||!Number.isInteger(page)||page<1||page>(directory.value?.total_pages||1))return
+  loadDirectory({page})
+}
+function changeDirectoryPageSize(size){
+  if(readingCatalog.value)return
+  directoryPageSize.value=size;changeDirectoryPage(1)
+}
+watch(scope,()=>loadDirectory({page:1,reset:true}))
+watch(directorySearch,()=>{clearTimeout(directorySearchTimer);directorySearchTimer=setTimeout(()=>loadDirectory({page:1}),250)})
 watch(scope,()=>{cognitionTarget.value=null})
 watch(dataset,clearResults)
 watch(dataset,()=>{cognitionTarget.value=null})
@@ -93,7 +111,7 @@ function openResearchCognition(){if(!ready.value||!store.credentials?.configured
 function cognitionStarted(result){cognitionNotice.value='研究认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在任务监督器中核对。';cognitionTarget.value=null}
 function label(value){return value===undefined||value===null||value===''?'—':String(value)}
 onMounted(()=>{if(store.credentials?.configured)loadSettings()})
-onUnmounted(()=>{settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort()})
+onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort()})
 </script>
 <template>
   <StatePanel title="研究认知 · 范围与已发布资产" :error="''" :empty="false">
@@ -106,10 +124,11 @@ onUnmounted(()=>{settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbor
     <p v-if="readingCatalog" class="notice">正在核对 Dataset 所属范围…</p>
     <p v-if="directory?.complete===false" class="notice warn-text">Dataset 目录不完整：{{ directory.missing_universes?.join('、') || '原因未知' }}；不可使用不完整目录的研究方向。</p>
     <div class="intelligence-actions">
+      <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
       <label>Dataset
-        <select v-model="dataset" :disabled="!directory?.complete">
+        <select v-model="dataset" :disabled="readingCatalog || !directory?.complete">
           <option value="">请选择当前范围 Dataset</option>
-          <option v-for="row in datasets" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
+          <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
         </select>
       </label>
       <label>资产类型
@@ -122,6 +141,7 @@ onUnmounted(()=>{settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbor
       <button type="button" :disabled="!ready || reading" @click="load()">查询已发布知识</button>
       <button type="button" :disabled="!ready || reading || Boolean(cognitionTarget)" @click="openResearchCognition()">启动独立研究认知</button>
     </div>
+    <PaginationControls v-if="directory" :result="directory" :page-size="directoryPageSize" :busy="readingCatalog" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
     <p v-if="cognitionNotice" class="notice" role="status">{{ cognitionNotice }}</p>
     <p class="notice">目录来源 {{ directory?.cache_status || '未知' }} · 观测 {{ directory?.observed_at || '未知' }} · {{ ready?'所选 Dataset 已在当前范围目录内':'未选择合法范围与 Dataset' }}。</p>
   </StatePanel>
