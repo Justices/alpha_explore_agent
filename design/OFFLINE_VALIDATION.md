@@ -1024,3 +1024,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - G-1 对手工记录编辑入口继续检查：完整 records 快照是编辑 CAS / ETag 所需，但新建 Alpha 的关联 Case 下拉框此前直接渲染快照内全部 Case。现在下拉框只显示当前服务端 Case 页，并保留当前已选 Case；用户可通过上方 Case 搜索和分页定位其他任务。完整快照仍仅用于编辑/导入/导出事务，不用于大列表渲染。
+
+
+- Campaign 列表的 `request.dataset_ids` 也可能覆盖完整 Campaign Dataset 范围，已一并收敛为 `dataset_ids_count` 摘要；`/api/campaign-detail?view=selected_datasets` 提供已选 Dataset 的分页只读视图，CampaignsPanel 增加对应入口。这样 Campaign 列表响应不再内嵌已选 Dataset、子任务、未解决项或未选择 Dataset 全量集合。
