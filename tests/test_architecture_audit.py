@@ -69,6 +69,26 @@ class ArchitectureAuditTests(unittest.TestCase):
             row["name"] == "json"
             for row in diagnostics["unused_import_candidates"]
         ))
+        (self.root / "alpha_research/b.py").write_text(
+            "DEFAULT_LIMIT = 20\\n", encoding="utf-8"
+        )
+        (self.root / "alpha_research/a.py").write_text(
+            "DEFAULT_LIMIT = 20\\n", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(report["diagnostics"]["duplicate_module_constants"])
+
+    def test_scan_rejects_workflow_dependency_on_workbench_adapters(self):
+        (self.root / "alpha_research/workflows").mkdir()
+        (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/example.py").write_text(
+            "from workbench.http import handler\\n", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(any("workflow depends on CLI / Workbench" in error
+                            for error in report["errors"]))
 
     def test_scan_reports_dynamic_imports_and_deep_private_chains(self):
         (self.root / "alpha_research/a.py").write_text(
