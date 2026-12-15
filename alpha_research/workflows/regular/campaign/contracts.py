@@ -1,12 +1,8 @@
 """Campaign request identity, lifecycle contracts and work-item projections."""
 import hashlib
 import json
-from datetime import datetime, timezone
+from alpha_research.clock import utc_now_iso as _now
 from itertools import zip_longest
-
-def _now():
-    return datetime.now(timezone.utc).isoformat()
-
 
 def _key(request):
     raw = json.dumps(request, sort_keys=True, ensure_ascii=False,

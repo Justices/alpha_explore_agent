@@ -9,7 +9,7 @@ import os
 import re
 import sys
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
+from alpha_research.clock import utc_now_iso as now
 from pathlib import Path
 
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
@@ -19,10 +19,6 @@ from alpha_research.state.writer_lock import SingleWriterLock
 LAUNCH_ID_ENV = "ALPHA_WORKBENCH_LAUNCH_ID"
 LAUNCH_ROOT_ENV = "ALPHA_WORKBENCH_STATE_ROOT"
 PROTOCOL = 1
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def lifecycle_paths(log_dir, launch_id):

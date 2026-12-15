@@ -1,7 +1,7 @@
 """Simulation aggregate: immutable request evidence and legal state transitions."""
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from alpha_research.clock import utc_now_iso as _now
 import json
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -19,10 +19,6 @@ _TRANSITIONS = {
 
 def _digest(value):
     return fingerprint_json(value)
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 @dataclass(frozen=True)

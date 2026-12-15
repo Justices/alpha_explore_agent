@@ -2,7 +2,7 @@
 
 from collections import deque
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from alpha_research.clock import utc_now_iso as now
 import json
 from threading import Event, RLock, Thread
 from uuid import uuid4
@@ -17,10 +17,6 @@ from alpha_research.state.launch_lifecycle import PROTOCOL, read_receipt
 from alpha_research.integrations.process.observation import ProcessObserver
 from alpha_research.state.store import atomic_write_json, update_stop_flag
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 class TaskSupervisor:

@@ -16,6 +16,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from alpha_research.domain.text import nonempty_text as _is_nonempty
 from alpha_research.research_cycle.contracts import ResearchContractError
 from alpha_research.research_cycle.engine import (
     OfflineResearchCycle,
@@ -32,10 +33,6 @@ def fingerprint(value):
         return fingerprint_json(value)
     except (TypeError, ValueError) as exc:
         raise ResearchContractError("research state must be finite JSON") from exc
-
-
-def _is_nonempty(value):
-    return isinstance(value, str) and bool(value.strip())
 
 
 def _model_profile_hash(model):

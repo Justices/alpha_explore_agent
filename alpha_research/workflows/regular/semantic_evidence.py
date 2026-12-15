@@ -6,6 +6,7 @@ or an additional model invocation.
 """
 import copy
 
+from alpha_research.domain.text import nonempty_text as _text
 from alpha_research.workflows.regular.errors import ResearchError
 
 
@@ -38,10 +39,6 @@ SEMANTIC_INSTRUCTION = (
     "manufacture a hypothesis. Keep all text concise and avoid duplicating descriptions. "
     "No expression generation at this stage."
 )
-
-
-def _text(value):
-    return isinstance(value, str) and bool(value.strip())
 
 
 def require_source_descriptions(dataset_description, fields, *, allow_missing=False):

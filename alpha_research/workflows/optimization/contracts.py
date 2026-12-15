@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from alpha_research.clock import utc_now_iso as _now
 
 from alpha_research.expressions.validator import (
     Parser,
@@ -19,10 +19,6 @@ from alpha_research.domain.optimization import (
 
 class OptimizationError(ValueError):
     pass
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _digest(value):

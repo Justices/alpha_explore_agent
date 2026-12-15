@@ -2,14 +2,10 @@
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from alpha_research.clock import utc_now_iso as _now
 
 from alpha_research.qualification.contracts import QualificationResult
 from alpha_research.qualification.pool import evidence_hash
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _stable_id(value):

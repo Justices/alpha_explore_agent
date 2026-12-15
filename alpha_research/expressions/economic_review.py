@@ -1,12 +1,9 @@
 """Pure AST inventory and economic review validation shared by research workflows."""
+from alpha_research.domain.text import nonempty_text as _text
 from alpha_research.expressions.validator import Parser, walk
 
 ASSESSMENTS = ("informative", "necessary_control", "redundant", "unsupported")
 VERDICTS = ("PASS", "REVISE", "REJECT")
-
-
-def _text(value):
-    return isinstance(value, str) and bool(value.strip())
 
 
 def component_inventory(expression):

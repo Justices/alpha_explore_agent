@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import re
 
+from alpha_research.domain.text import nonempty_text as _text
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.store import atomic_write_json, read_json
@@ -20,10 +21,6 @@ DIMENSIONS = ("nominal_coverage", "nonzero_ratio", "update_cadence",
 
 def _ratio(value):
     return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
-
-
-def _text(value):
-    return isinstance(value, str) and bool(value.strip())
 
 
 def catalog_profile(field):
