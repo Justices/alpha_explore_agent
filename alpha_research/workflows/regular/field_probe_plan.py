@@ -8,11 +8,11 @@ from alpha_research.knowledge.field_probe_cache import (
     probe_cache_scope, probe_field_definition, probe_identity, valid_observation,
 )
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 PLAN_CONTRACT = "deterministic_field_probes_v1"
-MAX_PROBES_PER_FIELD = 12
 DEFAULT_POLICY = {"max_probes": 0, "production_reserve": 3, "ttl_days": 7}
 
 
