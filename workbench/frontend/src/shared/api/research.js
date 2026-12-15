@@ -61,8 +61,18 @@ export async function readTasks() {
 export const readTaskPage = options => readPage('/api/tasks', options)
 export const readCampaignPage = options => readPage('/api/campaigns', options)
 export const readRuntimePage = options => readPage('/api/runtime-history', options)
-export async function readSummary(id, taskId) {
-  return (await getJson('/api/research-summary?' + new URLSearchParams({ id, task_id: taskId || '' }))).body
+export async function readSummary(id, taskId, {page=1,pageSize=20,q='',direction='desc',signal}={}) {
+  const {body}=await getJson('/api/research-summary?'+new URLSearchParams({
+    id,task_id:taskId||'',page:String(page),page_size:String(pageSize),q,direction
+  }),{signal})
+  const p=body?.research_attempts_page
+  if(!Array.isArray(body?.research_attempts)||!Number.isInteger(p?.page)||p.page<1||
+     p.page_size!==pageSize||!Number.isInteger(p.total)||p.total<0||
+     !Number.isInteger(p.total_pages)||p.total_pages!==Math.max(1,Math.ceil(p.total/pageSize))||
+     p.page>p.total_pages||body.research_attempts.length!==Math.min(pageSize,Math.max(0,p.total-(p.page-1)*pageSize))){
+    throw new Error('研究漏斗尝试分页契约不匹配')
+  }
+  return body
 }
 export async function issuePlan(payload) { return (await postJson('/api/plan', payload)).body }
 export async function issueLaunch(payload) { return (await postJson('/api/launch', payload)).body }
