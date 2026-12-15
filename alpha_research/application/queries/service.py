@@ -174,19 +174,20 @@ class QueryService:
             raise ValueError("研究记录未唯一绑定到受管任务")
         return matches[0]
 
-    def observed_task(self, row, active=()):
+    def observed_task(self, row, active=(), *, binding=None):
         if row["task_id"] not in active and row["status"] in {
             "running",
             "recovering",
             "execution_unknown",
         }:
+            binding = self.tasks.binding(row["task_id"]) if binding is None else binding
             return {
                 **row,
                 **ProcessObserver().inspect(
-                    self.tasks.workspace(row["task_id"]),
+                    binding.root,
                     row["launch_id"],
                     workflow=row["active_workflow"],
-                    execution_lock=self.tasks.execution_lock(row["task_id"]),
+                    execution_lock=binding.execution_lock,
                 ),
             }
         return row
@@ -498,18 +499,28 @@ class QueryService:
             validate_page(page, page_size)
         source_rows = self.tasks.list()
         active = queue.get("active", ())
+        bindings = {}
+
+        def observe(row):
+            task_id = row["task_id"]
+            binding = None
+            if task_id not in active and row["status"] in {"running", "recovering", "execution_unknown"}:
+                binding = self.tasks.binding(task_id)
+                bindings[task_id] = binding
+            return self.observed_task(row, active, binding=binding)
+
         if page is not None and not needle:
             # The common unfiltered poll sorts and slices persisted task metadata
             # before touching process leases or loading per-task telemetry.
             source_rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
                              reverse=direction == "desc")
             pagination = page_rows(source_rows, page=page, page_size=page_size)
-            rows = [self.observed_task(row, active) for row in pagination["items"]]
+            rows = [observe(row) for row in pagination["items"]]
             pagination["items"] = rows
         else:
             # Search retains observed-status semantics; the query may match a
             # ProcessObserver-derived execution_unknown/exited status.
-            rows = [self.observed_task(row, active) for row in source_rows]
+            rows = [observe(row) for row in source_rows]
             rows = [row for row in rows if matches_query(
                 row, needle, ("task_id", "workflow", "status", "launch_id"))]
             rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
@@ -521,7 +532,10 @@ class QueryService:
         allocation, pending = capacity["scheduler"], capacity["platform"]
         for row in rows:
             task_id = row["task_id"]
-            binding = self.tasks.binding(task_id)
+            binding = bindings.get(task_id)
+            if binding is None:
+                binding = self.tasks.binding(task_id)
+                bindings[task_id] = binding
             row["contract_compatible"] = current_research_contract(row)
             row["reserved_slots"] = (
                 allocation["allocations"].get(task_id, 0)
