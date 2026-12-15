@@ -25,9 +25,11 @@ function canContinue(row){const m=modelSnapshot(row);return row.can_enable_conti
 function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks_count:row.subtasks_count,unresolved_count:row.unresolved_count,unselected_dataset_count:row.unselected_dataset_count},null,2)}
 async function loadDetail(row=null,view=detailView.value,page=1){
+  const previousTarget=detailTarget.value
   if(row)detailTarget.value=row
   const target=detailTarget.value
   if(!target||!campaignId(target)||['ownership_ambiguous','unreadable'].includes(target.status)||detailLoading.value)return
+  if((row&&row!==previousTarget)||view!==detailView.value)detailResult.value=null
   detailView.value=view;detailLoading.value=true;detailError.value=''
   try{detailResult.value=await readCampaignDetail(campaignId(target),target.task_id,{view,page,pageSize:detailPageSize.value})}
   catch(e){detailError.value=e.message;detailResult.value=null}
