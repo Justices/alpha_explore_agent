@@ -243,6 +243,36 @@ class QueryService:
         }
         return summary
 
+    def campaign_detail(self, campaign_id, task_id, *, view="subtasks", page=1, page_size=20,
+                        q="", direction="asc"):
+        validate_page(page, page_size)
+        needle = validate_search(q, direction)
+        if view not in {"subtasks", "unresolved", "unselected_datasets"}:
+            raise ValueError("Campaign 详情视图无效")
+        workspace = self.root
+        if task_id:
+            task = self.owner_for(campaign_id, task_id)
+            workspace = self.tasks.workspace(task["task_id"])
+        _, saved = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(campaign_id)
+        if view == "subtasks":
+            rows = saved.get("subtasks", [])
+        else:
+            plan = saved.get("plan")
+            plan = plan if isinstance(plan, dict) else {}
+            rows = plan.get("unresolved", []) if view == "unresolved" else plan.get("unselected_dataset_ids", [])
+        if not isinstance(rows, list):
+            raise ValueError("Campaign 详情记录格式无效")
+        if view == "unselected_datasets":
+            rows = [{"dataset_id": value} for value in rows if isinstance(value, str)]
+        else:
+            rows = [row for row in rows if isinstance(row, dict)]
+        keys = ("dataset_id", "id", "status", "reason", "message", "item_index", "alpha_id")
+        rows = [row for row in rows if matches_query(row, needle, keys)]
+        rows.sort(key=lambda row: str(row.get("dataset_id") or row.get("id") or row.get("item_index") or ""),
+                  reverse=direction == "desc")
+        return {"campaign_id": campaign_id, "task_id": task_id or None, "view": view,
+                **page_rows(rows, page=page, page_size=page_size)}
+
     def data_profiles(self, **params):
         if self.runtime is None:
             raise ValueError("平台工作区尚未绑定账号")
