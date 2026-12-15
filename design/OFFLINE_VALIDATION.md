@@ -1107,3 +1107,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - CampaignRepository checkpoint、Campaign summary 与 launch progress JSONL 改为 trusted evidence 读取；Campaign summary 的 HTTP trusted-read failure 返回既有 404。
 - 增补 Regular/native telemetry trusted-read rejection、共享 Campaign ownership ambiguity 与 Task/Binding 预加载身份测试素材；只写入未执行。
 - 当前源码/测试素材基线（文档更新前）：`c255097159d3bfa8e81a7532a24fe83bd09f58c6`。
+
+
+### 最终增量审查：查询错误边界（2026-12-15）
+
+- 以 `7bb3f4bd` 为父提交，修复 workspace report 对歧义 Campaign 使用 `dict.update` 无法删除旧 task_id 的缺陷；复用原 fail-closed 投影替换列表行。
+- Campaign summary 显式校验 JSON 对象和 attempts 容器；Regular telemetry 对非对象 batch context / field plan 计入 unresolved，而非传播 AttributeError。
+- 补充上述回归素材并规范化 summary 测试临时路径，避免 macOS 临时目录别名干扰可信读取。未在本维护环境执行测试；固定新 SHA 的 CI 结果仍需核实。未修改研究、授权、预算、执行或恢复规则。

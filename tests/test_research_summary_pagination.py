@@ -21,7 +21,7 @@ class ResearchSummaryPaginationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.temp.name).resolve()
         self.summary_path = root / "campaign.json"
         self.summary_path.with_name("campaign-1_summary.json").write_text(json.dumps({
             "campaign_id": "campaign-1",
@@ -51,6 +51,14 @@ class ResearchSummaryPaginationTests(unittest.TestCase):
         result = self._query(page=1, page_size=2, q="dataset-2", direction="desc")
         self.assertEqual([row["attempt"] for row in result["research_attempts"]], [2])
         self.assertEqual(result["research_attempts_total"], 1)
+
+    def test_rejects_invalid_summary_and_attempts_shape(self):
+        for value in ([], None, {"research_attempts": {}}, {"research_attempts": ""}):
+            with self.subTest(value=value):
+                self.summary_path.with_name("campaign-1_summary.json").write_text(
+                    json.dumps(value), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    self._query()
 
     def test_rejects_invalid_page_and_search_contract(self):
         with self.assertRaises(ValueError):

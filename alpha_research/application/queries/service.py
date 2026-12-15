@@ -249,7 +249,11 @@ class QueryService:
             path.with_name(f"{campaign_id}_summary.json"),
             label="campaign research summary",
         )
-        attempts = summary.get("research_attempts") or []
+        if not isinstance(summary, dict):
+            raise ValueError("研究复盘记录格式无效")
+        attempts = summary.get("research_attempts", [])
+        if attempts is None:
+            attempts = []
         if not isinstance(attempts, list):
             raise ValueError("研究漏斗尝试记录格式无效")
         rows = [row for row in attempts if isinstance(row, dict) and matches_query(
@@ -361,7 +365,7 @@ class QueryService:
         shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
         for key, values in report.items():
             if isinstance(values, list):
-                for row in values:
+                for index, row in enumerate(values):
                     if not isinstance(row, dict):
                         continue
                     owners = [task for task, binding in shared if binding.includes_record(row)]
@@ -375,7 +379,7 @@ class QueryService:
                                 compatible = current_research_contract(owner)
                                 row["contract_compatible"] = compatible and row.get("contract_compatible", True)
                     elif owners and key == "campaigns":
-                        row.update(_ambiguous_campaign_owner(row))
+                        values[index] = _ambiguous_campaign_owner(row)
         for task, binding in bindings:
             if binding.layout == "shared":
                 continue
@@ -629,10 +633,12 @@ class QueryService:
             try:
                 if binding.layout == "shared":
                     context = read_trusted_json(path.parent / "batch_context.json", label="field batch context")
+                    if not isinstance(context, dict):
+                        raise ValueError("unreadable field batch context")
                     if context.get("research_id") != binding.research_id:
                         continue
                 plan = read_trusted_json(path, label="field research plan")
-                if plan.get("schema_version") != 2:
+                if not isinstance(plan, dict) or plan.get("schema_version") != 2:
                     raise ValueError("unreadable field plan")
                 for entry in plan["groups"]:
                     counts["published_groups"] += 1

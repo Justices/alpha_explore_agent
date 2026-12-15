@@ -108,6 +108,24 @@ class LocalQueryPaginationTest(unittest.TestCase):
                 native = service.native_simulations("task", binding=binding)
             self.assertEqual(native["super"]["unreadable"], 1)
 
+    def test_non_object_field_evidence_is_unresolved(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            batch = root / "runs" / "batch-12345678"
+            batch.mkdir(parents=True)
+            plan = batch / "field_research_plan.json"
+            plan.write_text("[]", encoding="utf-8")
+            service = QueryService(root=root)
+            isolated = SimpleNamespace(root=root, layout="isolated")
+            result = service.expression_queue("task", binding=isolated)
+            self.assertEqual(result["unresolved"], 1)
+            self.assertEqual(result["waiting"], 0)
+            (batch / "batch_context.json").write_text("null", encoding="utf-8")
+            shared = SimpleNamespace(root=root, layout="shared", research_id="research")
+            result = service.expression_queue("task", binding=shared)
+            self.assertEqual(result["unresolved"], 1)
+            self.assertEqual(result["waiting"], 0)
+
     def test_slot_status_does_not_load_task_telemetry(self):
         tasks = Mock()
         tasks.list.return_value = [{"status": "queued"}, {"status": "exited"}]

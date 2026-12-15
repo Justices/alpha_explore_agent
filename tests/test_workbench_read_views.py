@@ -73,7 +73,7 @@ class WorkbenchReadViewsTests(unittest.TestCase):
         bindings = [(task_a, binding_a), (task_b, binding_b)]
         service = QueryService(root=".", tasks=tasks)
         service.research = Mock(return_value={
-            "campaigns": [{"campaign_id": "C", "status": "running",
+            "campaigns": [{"campaign_id": "C", "task_id": "stale", "status": "running",
                            "resumable": True, "can_enable_continuation": True}],
             "global_alpha_pool": {"status": "available", "entries": []},
             "candidates": [], "preferred": [], "super_runs": [],
