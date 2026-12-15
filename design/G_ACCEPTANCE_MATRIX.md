@@ -24,7 +24,7 @@
 | Alpha 候选 | Agent / 手工 Alpha | Agent 与手工来源分别服务端分页；跨页选择只保留 ID；详情按 ID 重读 | 服务端分页路径已接入 |
 | 审核与优选 | Candidate / Preferred 历史 | `EvaluationList` 使用 page / page_size / sort / direction | 服务端分页路径已接入 |
 | 指标对比 | Alpha 来源列表 | 来源分页；指定 ID 查询最多四条；不依赖当前浏览页 | 有界读取 |
-| 手工记录 | Case / Alpha 列表 | 两类列表分别服务端分页；打开编辑时才读取完整快照与 ETag | 全量快照仅用于编辑事务，不用于列表渲染 |
+| 手工记录 | Case / Alpha 列表 | 两类列表分别服务端分页；打开编辑时才读取完整快照与 ETag；新建 Alpha 的 Case 选择器只展示当前服务端 Case 页与当前已选 Case | 全量快照仅用于编辑事务，不用于列表渲染 |
 | 平台目录 | Dataset、Field、Graph | Dataset 服务端分页；Field 游标/分区分页；Graph offset/limit 分页；Dataset 选择器只渲染当前页及已选项 | 已整改，待运行验证 |
 | 字段预研 | Dataset 与 Field 选择 | Dataset 改为服务端分页与搜索；Field 使用游标分页；跨页选中的字段定义摘要继续固定 | 已整改，待运行验证 |
 | 数据画像 / 分类图谱 | Category 摘要、Category 成员 Dataset、图谱关系 | Category 摘要与单 Category 成员分别服务端分页；图谱关系使用 limit / offset；Field 列表使用游标分页 | 已整改，待运行验证 |
@@ -40,6 +40,7 @@
 4. 研究创建、字段预研与平台目录的 Dataset 选择器改为使用后端 Dataset 分页结果；不再将完整 Dataset 元数据行集渲染成大型复选框/下拉列表。
 5. 三个 Dataset 选择入口复用 `catalogDatasetPage` 和 `PaginationControls`；字段预研与研究创建跨页保留选择，并在范围变化时清理旧选择。
 6. `catalogDatasetPage` 支持省略 Universe，保持“未指定 Universe 时探索全部有效 Universe”的既有语义；服务端仍返回完整性状态、紧凑 ID 选项及当前页完整行数据。
+7. Category 画像总览只返回服务端分页的 Category 摘要；选定单一 Category 后，成员 Dataset 单独分页与搜索。Campaign 列表只返回嵌套集合计数，子任务 / 未解决项 / 未选择 Dataset 与研究漏斗尝试均通过独立分页接口读取。
 
 ### 保留的有界或事务性全量数据
 
