@@ -36,9 +36,14 @@ def run_canary_command(args, root: Path, *, gateway_factory):
                 raise CanaryError("real BRAIN reads forbidden in mock workspace")
             if not os.environ.get("BRAIN_CREDENTIALS_FILE"):
                 raise CanaryError("BRAIN_CREDENTIALS_FILE is required for read-only observation")
+            from alpha_research.integrations.brain.client import BrainHttpClient
             from alpha_research.workflows.regular.canary.recordsets import observe_canary_recordsets
-            with SingleWriterLock(root / "state" / "agent.lock"):
-                result = observe_canary_recordsets(root, args.plan_id)
+            client = BrainHttpClient()
+            try:
+                with SingleWriterLock(root / "state" / "agent.lock"):
+                    result = observe_canary_recordsets(root, args.plan_id, client=client)
+            finally:
+                client.close()
             print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.command == "canary-distribution-package":
