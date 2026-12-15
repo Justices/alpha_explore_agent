@@ -6,10 +6,12 @@ Discovery is read-only and never chooses simulation defaults.
 
 from datetime import datetime, timezone
 
-from alpha_research.integrations.brain.gateway import GatewayError
-from alpha_research.integrations.brain.catalog_discovery import dataset_category, category_matches
-from alpha_research.integrations.brain.catalog_error_codes import (
-    CATALOG_FAILURE_CODES, CATALOG_FAILURE_STAGES,
+from alpha_research.domain.catalog import dataset_category, category_matches
+from alpha_research.domain.platform_failures import (
+    GatewayError,
+    CATALOG_FAILURE_CODES,
+    CATALOG_FAILURE_STAGES,
+    CATALOG_DRIVER_PHASES,
 )
 
 
