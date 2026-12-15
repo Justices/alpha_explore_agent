@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {navigation,pageByName} from '../src/app/navigation.js'
 
 test('navigation groups routes by product lifecycle and gives each route one owner',()=>{
@@ -16,4 +17,11 @@ test('navigation groups routes by product lifecycle and gives each route one own
   assert.equal(pageByName.audit.group,'04 · 研究成果')
   assert.equal(pageByName.feedback.group,'04 · 研究成果')
   assert.equal(pageByName.records.group,'04 · 研究成果')
+})
+
+test('every visible navigation entry resolves to its matching Vue route',()=>{
+  const router=readFileSync(new URL('../src/app/router.js',import.meta.url),'utf8')
+  for(const [name,path] of navigation.flatMap(group=>group.pages.map(([name,path])=>[name,path]))){
+    assert.ok(router.includes(`path:'${path}',name:'${name}'`),`missing route ${name} -> ${path}`)
+  }
 })
