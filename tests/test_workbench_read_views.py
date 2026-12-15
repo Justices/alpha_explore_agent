@@ -62,6 +62,36 @@ class WorkbenchReadViewsTests(unittest.TestCase):
         service.runtime_history.assert_called_once_with(page_size=20, bindings=[])
         service.evaluation_history.assert_called_once_with(kind="candidate", page_size=20, bindings=[])
 
+    def test_workspace_report_uses_shared_bindings_and_marks_ambiguous_campaign(self):
+        tasks = Mock()
+        task_a = {"task_id": "task-a", "models": {"lead": "codex", "executor": "ds"}}
+        task_b = {"task_id": "task-b", "models": {"lead": "claude", "executor": "glm"}}
+        binding_a = Mock(layout="shared")
+        binding_b = Mock(layout="shared")
+        binding_a.includes_record.return_value = True
+        binding_b.includes_record.return_value = True
+        bindings = [(task_a, binding_a), (task_b, binding_b)]
+        service = QueryService(root=".", tasks=tasks)
+        service.research = Mock(return_value={
+            "campaigns": [{"campaign_id": "C", "status": "running",
+                           "resumable": True, "can_enable_continuation": True}],
+            "global_alpha_pool": {"status": "available", "entries": []},
+            "candidates": [], "preferred": [], "super_runs": [],
+            "candidate_branches": [], "optimization_sources": [],
+        })
+        with patch("alpha_research.application.queries.service.workspace_bindings",
+                   return_value=bindings) as reader, \\
+             patch("alpha_research.application.queries.service.merge_pool_entries",
+                   side_effect=lambda pool: pool):
+            report = service.workspace_report()
+        reader.assert_called_once_with(tasks)
+        tasks.load.assert_not_called()
+        campaign = report["campaigns"][0]
+        self.assertEqual(campaign["status"], "ownership_ambiguous")
+        self.assertNotIn("task_id", campaign)
+        self.assertFalse(campaign["resumable"])
+        self.assertFalse(campaign["can_enable_continuation"])
+
     def test_runtime_history_reads_beyond_old_per_root_window(self):
         service = QueryService(root=".")
         rows = [{"id": f"run-{i:03d}", "updated_at": f"{i:03d}"} for i in range(205)]
