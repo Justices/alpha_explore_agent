@@ -73,7 +73,7 @@ def scan():
                     errors.append(f"{path.relative_to(ROOT)}:{node.lineno}: missing module {target}")
                 elif module in graph:
                     graph[module].add(target)
-                if module.startswith(("alpha_research.state.", "alpha_research.knowledge.")) and target.startswith(("alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "workbench")):
+                if module.startswith(("alpha_research.state.", "alpha_research.knowledge.")) and target.startswith(("alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench")):
                     errors.append(f"{module}: infrastructure depends on application/control plane {target}")
                 if module in {"alpha_research.agents.invocation", "alpha_research.agents.router"} and target.startswith("alpha_research.integrations.model.providers"):
                     errors.append(f"{module}: generic invocation depends on concrete provider {target}")
