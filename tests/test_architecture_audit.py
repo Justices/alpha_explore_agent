@@ -52,6 +52,7 @@ class ArchitectureAuditTests(unittest.TestCase):
     def test_scan_reports_duplicate_dead_code_and_unused_import_candidates(self):
         (self.root / "alpha_research/a.py").write_text(
             "import json\n"
+            "import alpha_research_external\n"
             "def repeated(): return 1\n"
             "def repeated(): return 2\n"
             "def orphan(): return 3\n",
@@ -60,6 +61,8 @@ class ArchitectureAuditTests(unittest.TestCase):
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
         diagnostics = report["diagnostics"]
+        self.assertFalse(any("missing module alpha_research_external" in error
+                             for error in report["errors"]))
         self.assertTrue(diagnostics["duplicate_definitions_in_scope"])
         self.assertTrue(any(
             row["name"] == "orphan"
