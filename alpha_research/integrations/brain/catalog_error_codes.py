@@ -6,7 +6,11 @@ cross the driver/Gateway boundary.
 """
 
 from contextlib import contextmanager
-from alpha_research.domain.platform_failures import CATALOG_FAILURE_CODES
+from alpha_research.domain.platform_failures import (
+    CATALOG_FAILURE_CODES,
+    CATALOG_FAILURE_STAGES,
+    CATALOG_DRIVER_PHASES,
+)
 
 CATALOG_COMMANDS = frozenset({
     "get_datasets", "get_datafields", "get_dataset_details", "get_operators",
@@ -61,17 +65,6 @@ def classify_catalog_failure(exc):
         return "CATALOG_LOCAL_IO_ERROR"
     return "CATALOG_UNKNOWN"
 
-# Stage names are fixed program identifiers, never filesystem paths, URLs, or
-# untrusted exception strings. They may be safely copied to local plan records.
-CATALOG_FAILURE_STAGES = frozenset({
-    "CATALOG_CASE", "CATALOG_SCOPE", "CATALOG_LOCK",
-    "CATALOG_ACCOUNT_IDENTITY", "CATALOG_SNAPSHOT_READ",
-    "CATALOG_REMOTE_PAGINATION", "CATALOG_REMOTE_OPERATORS",
-    "CATALOG_SNAPSHOT_WRITE", "CATALOG_SNAPSHOT_CHECKSUM",
-    "CATALOG_REFERENCE_WRITE",
-})
-
-
 @contextmanager
 def catalog_stage(stage):
     """Annotate original exception without changing its class or message.
@@ -112,13 +105,6 @@ def catalog_exception_kind(exc):
     if isinstance(exc, (TypeError, ValueError, KeyError, IndexError)):
         return "DATA_SHAPE"
     return "UNEXPECTED"
-
-
-# Fixed phase names for the driver-level request/dispatch/serialization
-# boundary, which is separate from the catalog Runtime stages.
-CATALOG_DRIVER_PHASES = frozenset({
-    "FRAME_DECODE", "FRAME_VALIDATE", "PLATFORM_DISPATCH", "FRAME_WRITE",
-})
 
 
 def safe_catalog_error_source(exc):
