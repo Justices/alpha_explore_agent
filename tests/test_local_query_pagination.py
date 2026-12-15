@@ -1,5 +1,10 @@
+import hashlib
+import json
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from alpha_research.application.queries.pagination import page_rows
 from alpha_research.application.queries.service import QueryService
@@ -66,6 +71,42 @@ class LocalQueryPaginationTest(unittest.TestCase):
         self.assertEqual([row["task_id"] for row in page["items"]], ["task-041"])
         service.expression_queue.assert_called_once_with("task-041", binding=tasks.binding.return_value)
 
+
+    def test_execution_telemetry_fails_closed_when_trusted_reads_are_rejected(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = root / "runs" / "batch-12345678"
+            batch.mkdir(parents=True)
+            plan = batch / "field_research_plan.json"
+            plan.write_text(json.dumps({
+                "schema_version": 2,
+                "groups": [{"size": 1, "group": "g1"}],
+            }), encoding="utf-8")
+            suffix = hashlib.sha256(f"{batch.name}:g1".encode()).hexdigest()[:8]
+            child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
+            child.mkdir(parents=True)
+            (child / "simulation_intent.json").write_text("{}", encoding="utf-8")
+            binding = SimpleNamespace(root=root, layout="isolated")
+            service = QueryService(root=root)
+
+            def reject_intent(path, *, label):
+                if label == "field research plan":
+                    return {"schema_version": 2, "groups": [{"size": 1, "group": "g1"}]}
+                raise RuntimeError("trusted evidence rejected")
+
+            with patch("alpha_research.application.queries.service.read_trusted_json",
+                       side_effect=reject_intent):
+                result = service.expression_queue("task", binding=binding)
+            self.assertEqual(result["unresolved"], 1)
+            self.assertEqual(result["waiting"], 0)
+
+            native_root = root / "state" / "research_v1_1" / "super_runs"
+            native_root.mkdir(parents=True)
+            (native_root / "run_simulation_intent.json").write_text("{}", encoding="utf-8")
+            with patch("alpha_research.application.queries.service.read_trusted_json",
+                       side_effect=RuntimeError("trusted evidence rejected")):
+                native = service.native_simulations("task", binding=binding)
+            self.assertEqual(native["super"]["unreadable"], 1)
 
     def test_slot_status_does_not_load_task_telemetry(self):
         tasks = Mock()
