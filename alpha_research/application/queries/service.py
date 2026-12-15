@@ -213,7 +213,9 @@ class QueryService:
                     for key in ("launch_id", "task_id", "workflow", "status"))]
         return page_rows(rows, page=page, page_size=page_size)
 
-    def campaign_summary(self, campaign_id, task_id):
+    def campaign_summary(self, campaign_id, task_id, *, page=1, page_size=20, q="", direction="desc"):
+        validate_page(page, page_size)
+        needle = validate_search(q, direction)
         workspace = self.root
         if task_id:
             task = self.owner_for(campaign_id, task_id)
@@ -221,9 +223,25 @@ class QueryService:
         path, _ = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(
             campaign_id
         )
-        return json.loads(
+        summary = json.loads(
             path.with_name(f"{campaign_id}_summary.json").read_text(encoding="utf-8")
         )
+        attempts = summary.get("research_attempts") or []
+        if not isinstance(attempts, list):
+            raise ValueError("研究漏斗尝试记录格式无效")
+        rows = [row for row in attempts if isinstance(row, dict) and matches_query(
+            row, needle, ("attempt", "item_index", "dataset_id", "region", "universe",
+                          "attempt_status", "generation_outcome")
+        )]
+        if direction == "desc":
+            rows.reverse()
+        selected = page_rows(rows, page=page, page_size=page_size)
+        summary["research_attempts"] = selected["items"]
+        summary["research_attempts_total"] = selected["total"]
+        summary["research_attempts_page"] = {
+            key: selected[key] for key in ("page", "page_size", "total", "total_pages")
+        }
+        return summary
 
     def data_profiles(self, **params):
         if self.runtime is None:
