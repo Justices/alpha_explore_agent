@@ -1114,3 +1114,9 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 以 `7bb3f4bd` 为父提交，修复 workspace report 对歧义 Campaign 使用 `dict.update` 无法删除旧 task_id 的缺陷；复用原 fail-closed 投影替换列表行。
 - Campaign summary 显式校验 JSON 对象和 attempts 容器；Regular telemetry 对非对象 batch context / field plan 计入 unresolved，而非传播 AttributeError。
 - 补充上述回归素材并规范化 summary 测试临时路径，避免 macOS 临时目录别名干扰可信读取。未在本维护环境执行测试；固定新 SHA 的 CI 结果仍需核实。未修改研究、授权、预算、执行或恢复规则。
+
+
+### G 包集中验证触发策略
+
+- 源码整改期间，开发分支 `refactor/configurable-codex-agy-runtime` 暂停 runtime、authority、frontend 和 frontend lock 的 push 自动触发；保留手动入口、其他分支原触发及既有 concurrency。历史 offline-tests 分支规则不变。前端 PR 验证规则不变。
+- 不在每次整改提交后启动全量 CI；源码冻结后统一手动验证固定 SHA，再按实际结果关闭 G 包。此前 `feb7dfd` 的自动 CI 不代表最终验收；本次仅调整触发配置，不修改测试覆盖或业务授权。
