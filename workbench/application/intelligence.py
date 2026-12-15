@@ -50,7 +50,7 @@ class WorkbenchIntelligence:
             region=region, delay=delay, universe=universe,
             category=category, refresh=refresh,
         )
-        base = {key: value for key, value in result.items() if key != "datasets"}
+        base = {key: value for key, value in result.items() if key not in {"datasets", "categories"}}
         if category is not None:
             row = result["items"][0] if result["items"] else None
             members = [] if row is None else [
