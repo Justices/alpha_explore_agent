@@ -1061,3 +1061,7 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 已将 `SuperRun` 移至 `domain/super_run.py`，将 `SourceIdentity`、`CandidateBranch`、`OptimizationRun` 及源 Alpha 不含性能指标的定义摘要算法移至 `domain/optimization.py`。原两个 `workflows/*/aggregate.py` 保留同名类型的兼容 re-export，避免改变 Workflow 调用方的 import 契约；Optimization Workflow contracts 继续 re-export 原私有摘要函数名，State 直接依赖 Domain。
 - `state/native_codec.py`、`state/runs.py` 现不再 import Workflow 包；扩展 AST 规则，禁止 State / Knowledge 基础层依赖 Workflow。新增 `tests/test_native_aggregate_ownership.py` 验证兼容 re-export、Domain 类型归属、源定义摘要兼容及 State 不再导入 Workflow；架构扫描 fixture 同步增加反向依赖用例。尚未执行测试。
 - 对 24 个 State 模块的显式 import 行进行两批抽查，发现的 Workflow 反向依赖仅为上述 native codec / run repository 路径，现已整改。该人工抽查不覆盖所有延迟导入；最终 AST 全量结果仍待固定 HEAD 运行。
+
+
+- G-4 第三处边界问题：Workbench `commands.py` 与 `prestudy_group.py` 直接从 `workflows.regular.field_probe_plan` 导入 `MAX_PROBES_PER_FIELD`，使应用适配层为读取共享领域预算而穿透 Workflow 实现。已将该常量迁移至 `domain/field_probe_policy.py`；Regular planner 保留同一常量的兼容 re-export，Workbench 两处直接依赖 Domain。新增 `tests/test_field_probe_policy_ownership.py` 验证策略归属与兼容导出；Architecture scanner fixture 增加 Workbench → Workflow 反向依赖断言。
+- 对 Workbench 20 个 Python 模块的显式 import 行分批核对，发现的 Workflow 反向依赖仅为上述两处，现已整改。对 Integration 70 个模块显式 import 行分批核对，没有发现指向 Application、CLI、Orchestration、Workflow 或 Workbench 的上层依赖。此为 import 行人工抽查，不替代完整 AST 延迟导入扫描。
