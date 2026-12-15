@@ -245,8 +245,9 @@ class QueryService:
         path, _ = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(
             campaign_id
         )
-        summary = json.loads(
-            path.with_name(f"{campaign_id}_summary.json").read_text(encoding="utf-8")
+        summary = read_trusted_json(
+            path.with_name(f"{campaign_id}_summary.json"),
+            label="campaign research summary",
         )
         attempts = summary.get("research_attempts") or []
         if not isinstance(attempts, list):
