@@ -133,9 +133,7 @@ def scan():
     # Additional whole-repository diagnostics. These are deliberately reported as
     # review candidates, not automatic failures: public entrypoints, plugin hooks,
     # registries and string-based dispatch can make a symbol appear unused.
-    module_names = set(modules)
     loaded_names = {}
-    imported_names = {}
     duplicate_definitions = []
     duplicate_bodies = {}
     duplicate_constants = {}
@@ -242,7 +240,6 @@ def scan():
                 duplicate_constants.setdefault((target.id, fingerprint), []).append({
                     "module": name, "line": statement.lineno,
                 })
-        imported_names[name] = imports
         for bound, line, target in imports:
             if bound not in loaded:
                 unused_imports.append({
