@@ -1017,3 +1017,7 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - G-1 再补查 Campaign 复盘发现 `ResearchFunnelPanel` 原先仅在浏览器端对已下载的 `research_attempts` 做最近 20 条切片，原始 summary 会把完整尝试数组随单个复盘请求返回。现改为 `QueryService.campaign_summary` 在服务端按 page/page_size/q/direction 过滤和分页，HTTP `/api/research-summary` 严格校验参数；ResearchTasksPanel、CampaignsPanel 与 ResearchFunnelPanel 共用分页组件。原始 Campaign summary 文件不变，API 只投影当前页与总数/分页元数据。新增 Python 与 Node 契约测试素材，未执行。
 - 当前 Vue 审计中已额外修复 Category 成员与 Campaign 漏斗这两类“页面有分页，但嵌套/复盘列表仍全量下发”的情况。完整页面、嵌套列表和所有 HTTP 契约仍需在 G 集中验证中复核。
+
+
+- G-1 再核对 Campaign 列表详情发现，Campaign 主列表虽分页，但每行仍携带完整 `subtasks`、`unresolved` 和 `unselected_dataset_ids` 嵌套集合。现已改为主列表只返回三个集合的数量；新增只读 `GET /api/campaign-detail`，按 `subtasks / unresolved / unselected_datasets` 视图分别分页、搜索；CampaignsPanel 在展开详情后按需读取当前页。补充 QueryService、HTTP API 和 Node 客户端合同素材，未执行。
+- 任务监督器中的 `expression_queue` 与 `native_simulations` 已核对为计数投影，事件为有界读取；不需要再把它们拆成分页列表。ResearchFunnelPanel 与 CampaignsPanel 详情目前已消除两个额外的嵌套全量列表路径。
