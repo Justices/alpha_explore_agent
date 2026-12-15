@@ -6,6 +6,7 @@ import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { makePrestudyRequest, prestudySelectionCount, previewProbeBudget } from './prestudy.js'
 import './prestudy.css'
 
@@ -143,12 +144,7 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directo
     <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="settingsLoading || directoryLoading || !store.credentials?.configured" />
     <p v-if="scope.delay==='0'" class="notice warn-text">Delay 0 可用于浏览，但字段实测仍只能使用 Delay 1。</p>
     <p v-if="directory?.complete===false" class="notice warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
-    <div v-if="directory" class="prestudy-actions">
-      <button type="button" :disabled="directoryLoading||directoryPage<=1" @click="changeDirectoryPage(directoryPage-1)">上一页 Dataset</button>
-      <span>第 {{ directory.page }} / {{ directory.total_pages }} 页 · 共 {{ directory.total }} 个 Dataset</span>
-      <button type="button" :disabled="directoryLoading||directoryPage>=directory.total_pages" @click="changeDirectoryPage(directoryPage+1)">下一页 Dataset</button>
-      <label>每页<select :value="directoryPageSize" :disabled="directoryLoading" @change="changeDirectoryPageSize(Number($event.target.value))"><option :value="20">20</option><option :value="50">50</option><option :value="100">100</option></select></label>
-    </div>
+    <PaginationControls v-if="directory" :result="directory" :page-size="directoryPageSize" :busy="directoryLoading" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
     <div class="prestudy-actions">
       <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
       <label>Dataset
