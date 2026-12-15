@@ -404,7 +404,7 @@ class RegularBatchQualification:
                 verdict["status"] = current
         return gate, contenders
 
-    def _persist_qualification(self, *, batch_dir, prereg, alpha_ids, readback, gate, contenders, execution_context, started):
+    def _persist_qualification(self, *, batch_dir, prereg, alpha_ids, readback, gate, contenders, case, execution_context, started):
         self.receipts.audit(
             batch_dir,
             prereg,
@@ -521,7 +521,7 @@ class RegularBatchQualification:
         )
         self._persist_qualification(
             batch_dir=batch_dir, prereg=prereg, alpha_ids=alpha_ids,
-            readback=readback, gate=gate, contenders=contenders,
+            readback=readback, gate=gate, contenders=contenders, case=case,
             execution_context=execution_context, started=started,
         )
         return readback, scope, simulation_settings, case_path, case, gate
