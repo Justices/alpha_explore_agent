@@ -148,8 +148,8 @@ class QueryService:
                 in {"campaign_id", "run_id", "simulation_intent_ref", "record_ref"}
                 and isinstance(value, str)
             )
-            workspace = self.tasks.workspace(row["task_id"])
             binding = self.tasks.binding(row["task_id"])
+            workspace = binding.root
             owns_path = Path(target).is_absolute() and binding.owns(target)
             owns_campaign = (
                 len(target) == 32
