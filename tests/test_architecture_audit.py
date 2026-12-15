@@ -137,6 +137,27 @@ class ArchitectureAuditTests(unittest.TestCase):
         self.assertTrue(any("Workbench adapter bypasses application boundary" in error
                             for error in report["errors"]))
 
+    def test_workflow_policy_cannot_depend_on_integration_adapters(self):
+        (self.root / "alpha_research/workflows").mkdir()
+        (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/regular").mkdir()
+        (self.root / "alpha_research/workflows/regular/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/regular/scope.py").write_text(
+            "from alpha_research.integrations.brain.gateway import GatewayError\\n",
+            encoding="utf-8",
+        )
+        (self.root / "alpha_research/integrations").mkdir()
+        (self.root / "alpha_research/integrations/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/integrations/brain").mkdir()
+        (self.root / "alpha_research/integrations/brain/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/integrations/brain/gateway.py").write_text(
+            "class GatewayError(Exception): pass\\n", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(any("workflow depends on a concrete integration adapter" in error
+                            for error in report["errors"]))
+
     def test_workbench_adapter_cannot_import_workflow_implementation(self):
         (self.root / "workbench/application").mkdir()
         (self.root / "workbench/application/__init__.py").write_text("", encoding="utf-8")
