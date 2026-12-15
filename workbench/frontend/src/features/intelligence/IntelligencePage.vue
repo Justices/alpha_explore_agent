@@ -23,7 +23,7 @@ let settingsGen=0,dirGen=0,readGen=0,settingsAbort=null,dirAbort=null,readAbort=
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const datasets=computed(()=>directory.value?.complete ? directory.value.items||[] : [])
 const datasetOptions=computed(()=>{const rows=[...datasets.value];const selected=datasetOptionCache.get(dataset.value);if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected);return rows})
-const ready=computed(()=>validScope.value && !!dataset.value && datasetOptionCache.has(dataset.value))
+const ready=computed(()=>validScope.value && directory.value?.complete===true && !!dataset.value && datasetOptionCache.has(dataset.value))
 const modeLabel=computed(()=>({directions:'研究方向',research_method:'研究方法',signal_pattern:'信号模式'})[mode.value])
 function clearResults(){
   readGen++;readAbort?.abort();results.value=null;history.value=null;readError.value=''
@@ -71,7 +71,7 @@ watch(dataset,()=>{cognitionTarget.value=null})
 watch(mode,clearResults)
 watch(()=>store.credentials?.configured,enabled=>{
   if(enabled)loadSettings()
-  else {settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort();settings.value=null;directory.value=null;cognitionTarget.value=null;clearResults()}
+  else {settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort();settings.value=null;directory.value=null;dataset.value='';datasetOptionCache.clear();cognitionTarget.value=null;clearResults()}
 })
 async function load(after=null,nextPage=0) {
   if(!ready.value || reading.value)return
