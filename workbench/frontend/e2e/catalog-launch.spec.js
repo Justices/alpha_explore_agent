@@ -25,8 +25,11 @@ async function installCatalogApi(page) {
         reads.push({path,universe,refresh:url.searchParams.get('refresh')})
         const rows=universe==='TOP1000'
           ?[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000']}]
-          :[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']},
-            {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]
+          :universe==='TOP3000'
+            ?[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']},
+              {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]
+            :[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000','TOP3000']},
+              {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]
         body={source:'BRAIN',complete:true,cache_status:'brain_api',observed_at:'2026-12-14T00:00:00Z',
           datasets:rows,categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],missing_universes:[]}
       }
