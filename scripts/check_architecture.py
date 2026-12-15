@@ -243,20 +243,23 @@ def scan():
                     "module": name, "line": line, "name": bound, "target": target,
                 })
 
-        # Candidate only: dynamic registration, external CLI entrypoints and
-        # serialization hooks are not statically discoverable.
-        if not name.endswith(".__init__"):
-            top_level = [
-                node for node in tree.body
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                and not node.name.startswith("__") and node.name != "main"
-            ]
-            referenced_names = set().union(*loaded_names.values()) if loaded_names else set()
-            for node in top_level:
-                if node.name not in referenced_names:
-                    unreferenced_definitions.append({
-                        "module": name, "name": node.name, "line": node.lineno,
-                    })
+    # Candidate only: dynamic registration, external CLI entrypoints and
+    # serialization hooks are not statically discoverable. Build the global
+    # reference set only after every module has been parsed.
+    referenced_names = set().union(*loaded_names.values()) if loaded_names else set()
+    for name, (path, tree) in modules.items():
+        if path.name == "__init__.py":
+            continue
+        top_level = [
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and not node.name.startswith("__") and node.name != "main"
+        ]
+        for node in top_level:
+            if node.name not in referenced_names:
+                unreferenced_definitions.append({
+                    "module": name, "name": node.name, "line": node.lineno,
+                })
 
     duplicate_body_groups = [
         rows for rows in duplicate_bodies.values() if len(rows) > 1
