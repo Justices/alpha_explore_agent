@@ -5,17 +5,16 @@ import os
 import math
 
 from alpha_research.progress import pipeline_stage
+from alpha_research.state.trusted_evidence import open_trusted_evidence
 
 
 def recent_progress(path):
     try:
-        if path.is_symlink() or not path.is_file():
-            return []
-        with path.open("rb") as stream:
+        with open_trusted_evidence(path, label="launch progress log") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - 65536))
             lines = stream.read(65536).splitlines()
-    except OSError:
+    except (OSError, RuntimeError):
         return []
     events = []
     for line in lines[-60:]:
