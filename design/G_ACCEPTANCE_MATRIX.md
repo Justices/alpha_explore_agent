@@ -104,7 +104,7 @@
 ### 已静态复核的模块边界
 
 - Workbench HTTP / UI 是适配层；命令经 `WorkbenchCommands`、`ResearchApplication` 和既有 Query / Workspace owner。
-- `alpha_research.integrations.brain.platform_catalog` 与 Data Intelligence 域不反向依赖 Workbench 或具体 Workflow；Workbench 的 `PlatformCatalog` 是组合适配器。\n- Knowledge 域不得依赖具体 model / platform integration；通用可信证据路径和安全文件读取由 `alpha_research.state.trusted_evidence` 持有，模型层只通过兼容适配器映射回 `ModelError`。
+- `alpha_research.integrations.brain.platform_catalog` 与 Data Intelligence 域不反向依赖 Workbench 或具体 Workflow；Workbench 的 `PlatformCatalog` 是组合适配器。\n- Knowledge 域不得依赖具体 model / platform integration；通用可信证据路径和安全文件读取由 `alpha_research.state.trusted_evidence` 持有，模型层只通过兼容适配器映射回 `ModelError`。\n- State 持久化不得反向依赖 Workflow 聚合；Super / Optimization 聚合与源定义摘要由 `alpha_research.domain` 持有，原 Workflow aggregate 模块保留兼容 re-export。
 - Regular Workflow、Super Workflow、Optimization Workflow 是轻量流程适配器；平台 I/O、Source/Branch、Campaign/Batch、Qualification 与 Feedback 由各自模块持有。
 - Super / Optimization 使用 native feedback 与 qualification contracts；native qualification projection 读取既有 Candidate / Preferred 记录，不创建第二套资格评估。
 - Campaign 的 contracts、repository、aggregate、recovery、iteration projection 与 runner 分离。
@@ -152,7 +152,7 @@
 | G-V07 | Super workflow / completion / native feedback | `tests/test_super_alpha_architecture.py`、`tests/test_super_feedback.py`、Super recovery / readback tests | 原生 selection/combo、读回身份、资格记录、反馈和恢复不重复执行 |
 | G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
 | G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_workbench_lifecycle.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
-| G-V10 | 六原则与模块依赖 | `python scripts/check_architecture.py`、`tests/test_architecture_audit.py`、`tests/test_knowledge_packs.py` 及 `tests/test_*_architecture.py` | 输出固定 HEAD 的完整 AST/import graph（包含函数内延迟 import）、循环依赖、缺失模块/符号、依赖方向错误；重复定义、函数体/常量重复、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链和动态 import 均形成候选清单；逐项人工判定，不机械删除动态入口或业务策略 |
+| G-V10 | 六原则与模块依赖 | `python scripts/check_architecture.py`、`tests/test_architecture_audit.py`、`tests/test_knowledge_packs.py`、`tests/test_native_aggregate_ownership.py` 及 `tests/test_*_architecture.py` | 输出固定 HEAD 的完整 AST/import graph（包含函数内延迟 import）、循环依赖、缺失模块/符号、依赖方向错误；重复定义、函数体/常量重复、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链和动态 import 均形成候选清单；逐项人工判定，不机械删除动态入口或业务策略 |
 | G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情（含已选 Dataset）分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
 | G-V12 | 跨平台与最终提交 | 同一固定 SHA 的 Windows / macOS / Linux CI；`git diff --check`、编译 / 打包检查 | 同一源码提交通过声明的平台矩阵；所有跳过、失败和外部依赖均明确记录 |
 
