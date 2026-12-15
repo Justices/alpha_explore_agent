@@ -125,7 +125,7 @@ class ArchitectureAuditTests(unittest.TestCase):
 
     def test_dependency_rules_include_package_initializers(self):
         (self.root / "workbench/__init__.py").write_text(
-            "from alpha_research.workflows import regular\\n",
+            "from alpha_research.workflows import regular\n",
             encoding="utf-8",
         )
         (self.root / "alpha_research/workflows/regular").mkdir()
