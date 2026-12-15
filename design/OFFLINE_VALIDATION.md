@@ -1048,3 +1048,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - 架构扫描器另输出依赖 fan-in / fan-out Top 30，供人工识别被过度依赖的基础模块与职责过宽的编排模块；该指标只用于定位，不以扇入/扇出数值单独判定 SRP / DIP 违反。
 - 未引用符号分析现合并 Name Load、ImportFrom 导入名及 Attribute 成员引用后再判断，降低被其他模块导入的公开 API 被误报为死代码的概率；仍无法完整识别反射、插件注册和字符串分派，因此只输出候选。
+
+
+- G-4 实际边界整改：逐文件核对全部 38 个 `alpha_research/knowledge/*.py` 后，发现 `knowledge/packs.py` 是 Knowledge 域中唯一直接导入 `integrations.model` 的模块（依赖 `ModelError` 与 `integrations.model.evidence`）。该依赖方向与 AGENTS.md 的 DIP 要求冲突：知识包持久化不应依赖模型回放适配器。
+- 已将通用可信证据路径检查、POSIX pinned-dirfd / O_NOFOLLOW 读取、Windows 文件身份复核及 trusted JSON 读取迁移至 `alpha_research/state/trusted_evidence.py`，以 `TrustedEvidenceError` 表达基础设施安全错误；`integrations/model/evidence.py` 保留原公开函数名与 `ModelError` 错误契约的薄适配器，模型回放调用方和现有安全测试的 patch seam 不变。
+- `knowledge/packs.py` 现在只依赖 state 的通用安全文件能力，使用自身 `KnowledgePackError` 表达知识包身份 / 内容错误；补充批次路径检查，避免知识包模块借用模型错误类型。新增 `tests/test_knowledge_packs.py` 覆盖内容寻址、批次附件、越界引用、符号链接拒绝及无 model adapter import；新增 architecture scanner 规则禁止 Knowledge 域反向依赖 integrations，并补充 fixture 测试。
+- 另外逐文件抽查全部 18 个 Qualification 模块、13 个 Simulation 模块、12 个 Domain 非初始化模块和 38 个 Knowledge 模块的显式 import。Qualification / Simulation / Domain 未发现指向 Workbench / CLI / Workflow 的反向依赖；Knowledge 仅发现上述 `packs.py` 依赖，现已整改。此为显式 import 行静态抽查，不等于延迟导入完整扫描；完整 AST 扫描器尚未运行。
+- 上述修改保留 model evidence 的公开函数名、POSIX / Windows 安全实现和 ModelError 兼容适配，但仍需 G-V10 的模型证据 TOCTOU / replay tests 与知识包测试在固定 HEAD 运行，当前不宣称运行契约已通过。
