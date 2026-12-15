@@ -556,7 +556,8 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                     "unexamined_combinations": 1,
                 },
             )
-            self.assertEqual(row["unselected_dataset_ids"], ["other"])
+            self.assertEqual(row["unselected_dataset_count"], 1)
+            self.assertNotIn("unselected_dataset_ids", row)
             self.assertEqual(row["error"], "evidence missing")
 
     def test_status_projects_optimization_source_and_candidate_metrics_side_by_side(

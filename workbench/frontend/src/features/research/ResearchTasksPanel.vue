@@ -26,12 +26,14 @@ function isRecoverable(row) {
       !['CONFLICT','PARTIAL'].includes(row.outcome?.result_status)
   }
   return ['regular','super','optimization'].includes(row.workflow) &&
+    (row.workflow !== 'regular' || !campaignId(row)) &&
     ['exited','execution_unknown'].includes(row.status)
 }
 function campaignId(row) { return row.outcome?.campaign_id || row.campaign_id || '' }
 function canResume(row) {
   return row.workflow === 'regular' && row.contract_compatible !== false &&
-    !active.has(row.status) && !!campaignId(row)
+    ['exited','execution_unknown'].includes(row.status) && !!campaignId(row) &&
+    !!row.models?.lead && !!row.models?.executor
 }
 async function action(kind, row = null) {
   if (busy.value) return
@@ -44,8 +46,9 @@ async function action(kind, row = null) {
   } else if (kind === 'recover') {
     if (!isRecoverable(row) || !store.credentials?.configured) return
     const cognition=['data_cognition','research_cognition'].includes(row.workflow)
-    const target = cognition ? row.task_id : window.prompt(row.workflow === 'regular' ? '填写原 Campaign ID' : '填写原 Simulation Intent 绝对路径',
-      row.workflow === 'regular' ? campaignId(row) : row.outcome?.simulation_intent_ref || '')
+    const campaign = row.workflow === 'regular' && !!campaignId(row)
+    const target = cognition ? row.task_id : window.prompt(campaign ? '填写原 Campaign ID' : '填写原 Simulation Intent 绝对路径',
+      campaign ? campaignId(row) : row.outcome?.simulation_intent_ref || '')
     if (!target?.trim() || !window.confirm(cognition
       ?'按原 task_id、原始命令、原模型选择及冻结目录恢复认知任务；不启动 Simulation。确认？'
       :'按原任务与原证据恢复/核对，不重发未知 Simulation。确认？')) return
