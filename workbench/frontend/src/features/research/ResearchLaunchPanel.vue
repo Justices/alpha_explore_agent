@@ -240,7 +240,7 @@ onUnmounted(() => clearTimeout(datasetSearchTimer))
           <input v-model="search" type="search" placeholder="搜索 Dataset ID 或名称" :disabled="!catalog" />
           <div class="dataset-list">
             <label v-for="row in shownDatasets" :key="row.id" class="check">
-              <input type="checkbox" :checked="selected.includes(row.id)" @change="toggleDataset(row.id)" />
+              <input type="checkbox" :checked="selected.includes(row.id)" :disabled="catalogLoading" @change="toggleDataset(row.id)" />
               {{ row.id }} · {{ row.name || '名称未提供' }}
             </label>
             <p v-if="!shownDatasets.length" class="notice">暂无匹配 Dataset，不能将缺失目录当作空结果。</p>
