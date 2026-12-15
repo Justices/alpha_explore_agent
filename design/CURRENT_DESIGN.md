@@ -2030,3 +2030,11 @@ main 独有提交：
 - Workbench progress JSONL 投影通过 `open_trusted_evidence` 打开文件描述符，再从尾部读取固定 64 KiB / 最近 60 行；父目录 symlink 不再绕过最终文件 symlink 检查。
 - Campaign summary HTTP 路由将 trusted evidence 的 RuntimeError 映射为既有 404 只读错误响应。
 - `tests/test_local_query_pagination.py` 增补可信读取失败时 Regular / native telemetry fail-closed 用例；Workbench read-view fixtures 更新为新 Task/Binding 查询签名。以上测试仍未执行。
+
+
+### 14.23.2 · Campaign 与进度日志读取收口
+
+- CampaignRepository 的 checkpoint load/save 使用 trusted JSON descriptor 读取；缺失或损坏的 load 仍归入既有 Campaign 不存在/无效处理。
+- Campaign summary 由 QueryService 通过 trusted JSON 读取；Workbench HTTP 将 trusted read 的 RuntimeError 映射为原有 404 只读响应。
+- `recent_progress` 对 launch JSONL 使用 `open_trusted_evidence`，从已打开的文件描述符尾部读取固定窗口，父目录 symlink 不再绕过文件级检查。
+- 测试素材继续补充：Regular / native telemetry 在 trusted read 被拒绝时计入 unresolved/unreadable；workspace report 对多 owner Campaign fail-closed；task list fixtures 更新以接受复用 Binding。均未执行。
