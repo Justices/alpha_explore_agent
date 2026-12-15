@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { catalogSettings, catalogDatasets, catalogFields } from '../../shared/api/catalog.js'
+import { catalogSettings, catalogDatasetPage, catalogFields } from '../../shared/api/catalog.js'
 import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
@@ -11,6 +11,8 @@ import './prestudy.css'
 
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=ref(null),dataset=ref('')
+const directoryPage=ref(1),directoryPageSize=ref(20),directorySearch=ref(''),datasetOptionCache=new Map()
+let directorySearchTimer=null
 const selection=ref({}),budgetCap=ref('')
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
@@ -18,7 +20,8 @@ const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blo
 let settingsGeneration=0,directoryGeneration=0,fieldGeneration=0,settingsAbort=null,directoryAbort=null,fieldAbort=null
 const operation={fingerprint:'',id:''}
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes)&&String(scope.value.delay)==='1')
-const datasets=computed(()=>directory.value?.complete?directory.value.datasets:[])
+const datasets=computed(()=>directory.value?.complete?directory.value.items:[])
+const datasetOptions=computed(()=>{const rows=[...datasets.value];const selected=datasetOptionCache.get(dataset.value);if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected);return rows})
 const selectedCount=computed(()=>prestudySelectionCount(selection.value))
 const firstPassEstimate=computed(()=>selectedCount.value*6)
 const fullTemplateEstimate=computed(()=>selectedCount.value*12)
@@ -45,19 +48,27 @@ async function loadScope(){
   }catch(e){if(gen===settingsGeneration&&e.name!=='AbortError')error.value=e.message}
   finally{if(gen===settingsGeneration)settingsLoading.value=false}
 }
-async function loadDirectory(){
+async function loadDirectory({page=1,reset=false}={}){
   const gen=++directoryGeneration;directoryAbort?.abort();directoryAbort=new AbortController()
-  directory.value=null;dataset.value='';selection.value={};budgetCap.value=''
-  clearFields()
+  if(reset){directory.value=null;dataset.value='';selection.value={};budgetCap.value='';datasetOptionCache.clear();clearFields()}
   if(!validScope.value||!store.credentials?.configured)return
   directoryLoading.value=true;error.value=''
   try{
-    const response=await catalogDatasets(scope.value,{signal:directoryAbort.signal})
-    if(gen===directoryGeneration)directory.value=response
+    const response=await catalogDatasetPage(scope.value,{signal:directoryAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value})
+    if(gen===directoryGeneration){directory.value=response;directoryPage.value=response.page;for(const row of response.items||[])datasetOptionCache.set(row.id,row)}
   }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError')error.value=e.message}
   finally{if(gen===directoryGeneration)directoryLoading.value=false}
 }
-watch(scope,loadDirectory)
+function changeDirectoryPage(page){
+  if(directoryLoading.value||!Number.isInteger(page)||page<1||page>(directory.value?.total_pages||1))return
+  loadDirectory({page})
+}
+function changeDirectoryPageSize(size){
+  if(directoryLoading.value)return
+  directoryPageSize.value=size;changeDirectoryPage(1)
+}
+watch(scope,()=>loadDirectory({page:1,reset:true}))
+watch(directorySearch,()=>{clearTimeout(directorySearchTimer);directorySearchTimer=setTimeout(()=>loadDirectory({page:1}),250)})
 watch(dataset,()=>{q.value='';clearFields()})
 watch(q,clearFields)
 watch(()=>store.credentials?.configured,v=>{
@@ -121,7 +132,7 @@ async function inspectBeforeRetry(){
   error.value='已刷新任务状态；重试相同字段与预算时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
 }
 onMounted(()=>{if(store.credentials?.configured)loadScope()})
-onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
+onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
 </script>
 <template>
   <StatePanel title="明确 Field ID 的跨 Dataset 预研" :error="''" :empty="false">
@@ -132,11 +143,18 @@ onUnmounted(()=>{settingsGeneration++;directoryGeneration++;fieldGeneration++;se
     <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="settingsLoading || directoryLoading || !store.credentials?.configured" />
     <p v-if="scope.delay==='0'" class="notice warn-text">Delay 0 可用于浏览，但字段实测仍只能使用 Delay 1。</p>
     <p v-if="directory?.complete===false" class="notice warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
+    <div v-if="directory" class="prestudy-actions">
+      <button type="button" :disabled="directoryLoading||directoryPage<=1" @click="changeDirectoryPage(directoryPage-1)">上一页 Dataset</button>
+      <span>第 {{ directory.page }} / {{ directory.total_pages }} 页 · 共 {{ directory.total }} 个 Dataset</span>
+      <button type="button" :disabled="directoryLoading||directoryPage>=directory.total_pages" @click="changeDirectoryPage(directoryPage+1)">下一页 Dataset</button>
+      <label>每页<select :value="directoryPageSize" :disabled="directoryLoading" @change="changeDirectoryPageSize(Number($event.target.value))"><option :value="20">20</option><option :value="50">50</option><option :value="100">100</option></select></label>
+    </div>
     <div class="prestudy-actions">
+      <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
       <label>Dataset
         <select v-model="dataset" :disabled="!directory?.complete">
           <option value="">选择待浏览 Dataset</option>
-          <option v-for="row in datasets" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
+          <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
         </select>
       </label>
       <label>搜索字段<input v-model="q" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset" /></label>
