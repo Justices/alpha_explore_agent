@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from alpha_research.clock import utc_now_iso as _now
 
 from alpha_research.expressions.validator import (
     Parser,
