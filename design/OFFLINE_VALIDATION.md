@@ -1093,3 +1093,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 新增/更新的离线测试素材：架构扫描器别名动态导入与 package boundary fixtures；Workbench Campaign ownership、预加载 Task/Binding 身份、task-list binding reuse fixtures。全部仅写入，未执行。
 - 当前 HEAD 未产生新的 push-triggered 验证运行；两个验证 Workflow 在活动开发分支上的 push 触发仍暂时关闭，保留手动触发。
 - 后续继续只做源码整改；待源码与交接文档全部收口后，恢复 CI push 触发并统一执行 G-V01 至 G-V12。
+
+
+### 只读证据读取补强（源码修改，未测试）
+
+- Regular / native execution telemetry、Campaign summary、CampaignRepository checkpoint 与 Workbench progress JSONL 统一使用 state 层 trusted evidence 读取，避免最终文件或父目录 symlink 被跟随。
+- Campaign summary HTTP 将 trusted read failure 映射到原有 404 错误响应。
+- 更新 QueryService binding reuse、Campaign ownership 与 trusted-read 相关测试素材；仅补齐用例与 mock 签名，未执行。
