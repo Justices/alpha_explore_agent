@@ -1,9 +1,11 @@
 """Explicit field identities and definition fingerprints for diagnostic tasks."""
 import re
 
+from alpha_research.domain.field_probe_policy import MAX_FIELDS_PER_PRESTUDY
+
 
 def field_refs(values):
-    if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 100:
+    if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= MAX_FIELDS_PER_PRESTUDY:
         raise ValueError("field selection requires 1–100 explicit references")
     result = []
     for row in values:
@@ -29,6 +31,6 @@ def validate_selection(offset, count, refs):
         if offset is not None or count is not None:
             raise ValueError("explicit fields cannot be combined with an offset/count selection")
         return field_refs(refs)
-    if type(offset) is not int or offset < 0 or type(count) is not int or not 1 <= count <= 100:
+    if type(offset) is not int or offset < 0 or type(count) is not int or not 1 <= count <= MAX_FIELDS_PER_PRESTUDY:
         raise ValueError("field prestudy requires a bounded selection")
     return None
