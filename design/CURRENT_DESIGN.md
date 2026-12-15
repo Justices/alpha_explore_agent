@@ -1781,7 +1781,7 @@ main 独有提交：
 - Category 画像原先将所有 Category 的 Dataset 成员数组随总览响应下发。现在 `WorkbenchIntelligence.category_structure` 只返回当前页 Category 摘要；选择单一 Category 后再单独分页其 Dataset 成员。响应不再携带未使用的全量顶层 Dataset / Category 数组。HTTP 参数由 handler 校验，客户端校验分页总数、页码和嵌套成员数量。
 - Campaign 主列表不再携带完整 `subtasks`、`unresolved`、`unselected_dataset_ids` 集合，只返回数量摘要。新增只读 `GET /api/campaign-detail`，分别分页读取 Dataset 子任务、未解决项和未选择 Dataset。详情请求按原 Campaign ID 与可选 Task ID 绑定，不改变 Campaign 状态。
 - Campaign 研究漏斗复盘不再在浏览器对全量 `research_attempts` 做最近 20 条切片。QueryService 在服务端按 page/page_size/q/direction 读取当前页；`/api/research-summary` 返回分页元数据与当前页，原始 summary 文件保持不变。ResearchTasksPanel、CampaignsPanel 和 ResearchFunnelPanel 使用统一分页控件。
-- 其余已核对列表继续使用既有 Task、Campaign、Runtime、Launch、Candidate、Evaluation、Record、Field、Graph、Knowledge、Feedback 分页或游标。Task 监督器中的 expression_queue / native_simulations 是计数投影，事件有界；手工记录完整快照只在编辑事务读取；Compare 只按指定 ID 回读最多四条；首页 Agent 预览有界。
+- 其余已核对列表继续使用既有 Task、Campaign、Runtime、Launch、Candidate、Evaluation、Record、Field、Graph、Knowledge、Feedback 分页或游标。Task 监督器中的 expression_queue / native_simulations 是计数投影，事件有界；手工记录完整快照只在编辑事务读取；新建 Alpha 的 Case 选择器只渲染当前服务端 Case 页及当前已选 Case；Compare 只按指定 ID 回读最多四条；首页 Agent 预览有界。
 
 #### API / 依赖边界
 
