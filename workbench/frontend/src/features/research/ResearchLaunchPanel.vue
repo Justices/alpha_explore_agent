@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { listModels, platformSettings, readSlots, issuePlan, issueLaunch } from '../../shared/api/research.js'
 import { catalogDatasetPage } from '../../shared/api/catalog.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
@@ -245,12 +246,7 @@ onUnmounted(() => clearTimeout(datasetSearchTimer))
             </label>
             <p v-if="!shownDatasets.length" class="notice">暂无匹配 Dataset，不能将缺失目录当作空结果。</p>
           </div>
-          <div class="actions dataset-pagination">
-            <button type="button" :disabled="catalogLoading || !catalog || datasetPage<=1" @click="changeDatasetPage(datasetPage-1)">上一页</button>
-            <span>第 {{ catalog?.page ?? datasetPage }} / {{ catalog?.total_pages ?? 0 }} 页 · 共 {{ catalog?.total ?? 0 }} 个匹配 Dataset</span>
-            <button type="button" :disabled="catalogLoading || !catalog || datasetPage>=catalog.total_pages" @click="changeDatasetPage(datasetPage+1)">下一页</button>
-            <label>每页<select :value="datasetPageSize" :disabled="catalogLoading" @change="changeDatasetPageSize(Number($event.target.value))"><option :value="20">20</option><option :value="50">50</option><option :value="100">100</option></select></label>
-          </div>
+          <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
           <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
           <div class="actions">
             <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
