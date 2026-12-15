@@ -23,7 +23,7 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
           <div class="nav-group-heading">
             <span class="nav-index">{{ String(index+1).padStart(2,'0') }}</span>
             <div class="nav-group-copy">
-              <div class="navlabel">{{ group.label.replace(/^\\d+ · /,'') }}</div>
+              <div class="navlabel">{{ group.label.slice(5) }}</div>
               <small>{{ group.description }}</small>
             </div>
             <span v-if="activeGroup===group.id" class="group-indicator" aria-label="当前模块"></span>
