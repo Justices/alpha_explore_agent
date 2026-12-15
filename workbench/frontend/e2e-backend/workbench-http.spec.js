@@ -49,6 +49,9 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   })
   expect(noPrecondition.status).toBe(428)
 
+  const staleName='Stale Writer '+uniqueSuffix
+  const staleSave=await createRegularCase(second,staleName)
+
   const firstRequestPromise=page.waitForRequest(recordPost)
   const firstResponsePromise=page.waitForResponse(response=>recordPost(response.request()))
   const firstName='CAS Winner '+uniqueSuffix
@@ -65,8 +68,6 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
 
   const staleRequestPromise=second.waitForRequest(recordPost)
   const staleResponsePromise=second.waitForResponse(response=>recordPost(response.request()))
-  const staleName='Stale Writer '+uniqueSuffix
-  const staleSave=await createRegularCase(second,staleName)
   await staleSave.click()
   const staleRequest=await staleRequestPromise
   const staleResponse=await staleResponsePromise
