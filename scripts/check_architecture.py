@@ -261,6 +261,19 @@ def scan():
                 )
             elif isinstance(node, ast.Attribute):
                 referenced_names.add(node.attr)
+        # Public exports are often referenced by string in __all__, not Name nodes.
+        for statement in tree.body:
+            if isinstance(statement, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "__all__"
+                    for target in statement.targets):
+                try:
+                    exports = ast.literal_eval(statement.value)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(exports, (list, tuple, set)):
+                    referenced_names.update(
+                        value for value in exports if isinstance(value, str)
+                    )
     for name, (path, tree) in modules.items():
         if path.name == "__init__.py":
             continue
