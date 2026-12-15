@@ -715,7 +715,7 @@ def handler_for(
                         raise ValueError("Campaign 分页参数无效")
                     if len(params["q"]) > 200 or params["direction"] not in {"asc", "desc"}:
                         raise ValueError("Campaign 搜索或排序参数无效")
-                    if params["view"] not in {"subtasks", "unresolved", "unselected_datasets"}:
+                    if params["view"] not in {"subtasks", "unresolved", "unselected_datasets", "selected_datasets"}:
                         raise ValueError("Campaign 详情视图无效")
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})
