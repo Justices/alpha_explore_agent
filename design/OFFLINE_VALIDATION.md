@@ -1169,3 +1169,40 @@ Runtime 负责全量 Python/AST/CLI mock/benchmark/AGY；Authority 负责独立�
 ### 当前未完成证据
 
 G-V01–G-V12 当前均保留最终验收 pending；源码冻结候选不等于完成。尚缺当前版本全仓 AST、六原则与重复候选最终人工判定、跨平台 Python/浏览器/打包、authority 及实际 G-V 证据映射。未执行本轮验证，未授权生产或主分支集成。
+
+
+## 固定版本集中验收实际结果（2026-12-15）
+
+固定 SHA `9554e19a29640e0b98edd60a2178006fb6c5316a`；main merge `d53a3e7c86aef02faaa649edd3d9ab6ce3f3587f` 经用户授权，核对两者 tree 均为 `aef07ec69f9e88c3907e0ffdedc403fe1248c138`。后续维护只在 refactor/configurable-codex-agy-runtime，main 不自动改动。以下结果取自 GitHub job 日志而非历史测试计划。
+
+| Runtime run 49546155676 | Job | tests | skipped | failures/errors |
+|---|---|---:|---:|---:|
+| Ubuntu Python 3.11 | 152547872192 | 1939 | 1 | 0 |
+| Windows Python 3.11 | 152547872088 | 1939 | 5 | 0 |
+| macOS Python 3.11 | 152547871569 | 1939 | 1 | 0 |
+| macOS Python 3.13 | 152547872236 | 1939 | 1 | 0 |
+
+AGY job 152547872334、Linux benchmarks、CLI smoke、mock domain integration 均通过。跳过原因：POSIX 环境跳过 Windows extended-length path fixture；Windows 跳过 POSIX owner-only secret、三项 pinned descriptor/FIFO 安全测试、nvm executable fixture。各平台互补覆盖。
+
+Authority run 49546311758：Ubuntu 152548420326、Windows 152548420850、macOS 152548420931 全通过；每平台 5 deployment tests（Windows skip 1）、49 final release、9 release gate；Linux Docker/Compose 与 disposable mTLS/Stop 通过。实际 full_regression 步骤亦运行并通过（各 1939，重复统计不计入 Runtime 汇总）。
+
+Frontend run 49546365779：Ubuntu 152548609169、Windows 152548609697 各 66 Node tests 与 23 browser tests 通过；Ubuntu 额外 HTTP/ETag CAS 1 test、Vue build、sdist/wheel asset verification 通过。macOS 152548609883 cancelled，无失败日志；main 同树 run 49544947195 job 152543628123：66 Node + 23 browser tests 通过。按严格同 SHA 要求该证据为等价补充，不能标为开发分支该 job 已通过。
+
+| 验收编号 | 实际证据映射 | 状态 |
+|---|---|---|
+| G-V01 | Node contracts 66 pass | PASS |
+| G-V02 | Node contracts + Vue build | PASS |
+| G-V03 | Vue production build | PASS |
+| G-V04 | Runtime full unittest + HTTP E2E/CAS | PASS |
+| G-V05 | Node contracts + Runtime full unittest | PASS |
+| G-V06 | Runtime full unittest + Regular/PPA mock benchmark | PASS |
+| G-V07 | Runtime full unittest + native mock benchmark | PASS |
+| G-V08 | Runtime full unittest + native mock benchmark | PASS |
+| G-V09 | Runtime full unittest + prepared/domain mock CLI + authority contracts | PASS |
+| G-V10 | AST passed；诊断人工判定尚未全部完成 | PARTIAL |
+| G-V11 | Ubuntu browser 23 + HTTP E2E 1 passed | PASS |
+| G-V12 | Python 四环境、前端 build/packaging passed；macOS browser 同树补充、严格同 SHA 及 git diff --check 未完成 | PARTIAL |
+
+### G-V10 人工复核进展与剩余限制
+
+AST 789 files / 556 modules / 2229 edges，errors=[]、dependency_cycles=[]、duplicate_definitions_in_scope=[]。诊断：25 identical function groups、4 constant groups、41 unreferenced definitions、62 unused imports、46 functions >150 lines、2 deep chains、0 dynamic imports、0 modules >1000 lines。已核查候选中四个 authority SQLite _connect：同一连接参数但分别由 Grant/Spend/Canary/Recovery ledger 持有，不能据此引入通用 manager；两个 _finite/_numeric 属于浏览过滤和结构度量，均为简单数值谓词；两个深层属性链为 pathlib nvm 目录定位而非跨业务对象私有访问。Preparation 的 _VERSION/_TERMINAL 两模块候选涉及同一证据契约，尚需核对是否应统一 owner；其余候选尚未逐项完成，不宣称六原则全通过。未执行新的 CI、源码修改或生产操作。现有 CI 与日志链接按上述 run/job ID 可查；不再启动全量验证。
