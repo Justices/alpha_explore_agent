@@ -152,7 +152,7 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directo
     <div class="prestudy-actions">
       <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
       <label>Dataset
-        <select v-model="dataset" :disabled="!directory?.complete">
+        <select v-model="dataset" :disabled="directoryLoading || !directory?.complete">
           <option value="">选择待浏览 Dataset</option>
           <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
         </select>
