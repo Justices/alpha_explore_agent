@@ -104,6 +104,25 @@ class ArchitectureAuditTests(unittest.TestCase):
         self.assertTrue(any("workflow depends on CLI / Workbench" in error
                             for error in report["errors"]))
 
+    def test_state_persistence_cannot_depend_on_workflow_aggregates(self):
+        (self.root / "alpha_research/state").mkdir()
+        (self.root / "alpha_research/state/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows").mkdir()
+        (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/optimization").mkdir()
+        (self.root / "alpha_research/workflows/optimization/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/optimization/aggregate.py").write_text(
+            "class OptimizationRun: pass\\n", encoding="utf-8"
+        )
+        (self.root / "alpha_research/state/codec.py").write_text(
+            "from alpha_research.workflows.optimization.aggregate import OptimizationRun\\n",
+            encoding="utf-8",
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(any("infrastructure depends on application/control plane" in error
+                            for error in report["errors"]))
+
     def test_knowledge_domain_cannot_depend_on_concrete_model_adapters(self):
         (self.root / "alpha_research/knowledge").mkdir()
         (self.root / "alpha_research/knowledge/__init__.py").write_text("", encoding="utf-8")
