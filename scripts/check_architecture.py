@@ -85,6 +85,18 @@ def scan():
                     errors.append(f"{module}: workflow depends on concrete platform adapter {target}")
                 if module.startswith("alpha_research.integrations.") and target.startswith(("alpha_research.application", "alpha_research.cli_commands", "alpha_research.orchestration", "alpha_research.workflows", "workbench")):
                     errors.append(f"{module}: integration depends on upper layer {target}")
+                if module.startswith("alpha_research.workflows.") and target.startswith(("alpha_research.cli_commands", "alpha_research.cli_", "workbench")):
+                    errors.append(f"{module}: workflow depends on CLI / Workbench adapter {target}")
+                if module.startswith("alpha_research.qualification.") and target.startswith(("alpha_research.workflows", "alpha_research.cli_commands", "workbench")):
+                    errors.append(f"{module}: qualification policy depends on workflow / adapter {target}")
+                if module.startswith("alpha_research.simulation.") and target.startswith(("alpha_research.workflows", "alpha_research.cli_commands", "workbench")):
+                    errors.append(f"{module}: simulation contract depends on workflow / adapter {target}")
+                if module.startswith("alpha_research.knowledge.") and target.startswith(("alpha_research.workflows", "alpha_research.cli_commands", "workbench")):
+                    errors.append(f"{module}: knowledge domain depends on workflow / adapter {target}")
+                if module.startswith("alpha_research.domain.") and target.startswith(("alpha_research.application", "alpha_research.integrations", "alpha_research.orchestration", "alpha_research.workflows", "alpha_research.cli_commands", "workbench")):
+                    errors.append(f"{module}: domain model depends on an outer layer {target}")
+                if module.startswith("workbench.") and target.startswith(("alpha_research.workflows", "alpha_research.cli_commands")):
+                    errors.append(f"{module}: Workbench adapter bypasses application boundary {target}")
     index, low, stack, active, cycles = {}, {}, [], set(), []
 
     def visit(name):
@@ -283,6 +295,7 @@ def scan():
         "parsed_files": len(sources),
         "modules": len(modules),
         "dependency_edges": sum(len(targets) for targets in graph.values()),
+        "dependency_graph": {name: sorted(targets) for name, targets in sorted(graph.items())},
         "dependency_cycles": cycles,
         "errors": sorted(set(errors)),
         "diagnostics": {
