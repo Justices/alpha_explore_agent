@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from copy import deepcopy
 from pathlib import Path
 import hashlib
+import hashlib
 import json
 from alpha_research.state.store import atomic_write_json
 from alpha_research.expressions.super_alpha import (
@@ -118,8 +119,7 @@ class SuperProposalService:
                 run_id=run_id,
                 model_session_id=_decision.identity.session_id,
                 model_call_id=_decision.call_id,
-                proposal_sha256=__import__("hashlib")
-                .sha256(
+                proposal_sha256=hashlib.sha256(
                     json.dumps(proposal, ensure_ascii=False, sort_keys=True).encode("utf-8")
                 )
                 .hexdigest(),
