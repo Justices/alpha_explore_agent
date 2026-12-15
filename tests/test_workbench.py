@@ -535,7 +535,17 @@ class WorkbenchStatusPolicyTests(unittest.TestCase):
                         0,
                     )
             row = json.loads(output.getvalue())["campaigns"][0]
-            self.assertEqual(row["request"], request)
+            self.assertEqual(row["request"], {
+                "region": request["region"],
+                "category": request["category"],
+                "delay": request["delay"],
+                "universe": request["universe"],
+                "objective": request["objective"],
+                "max_batches": request["max_batches"],
+                "ppa_profile": request["ppa_profile"],
+                "dataset_ids_count": 1,
+            })
+            self.assertNotIn("dataset_ids", row["request"])
             self.assertEqual(row["budget"], budget)
             self.assertEqual(row["active_scope"], second)
             self.assertEqual(

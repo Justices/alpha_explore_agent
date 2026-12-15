@@ -53,6 +53,7 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
         self.decisions.decide.side_effect = self.decide
         self.agent.case_evidence.read_case.return_value = {}
         self.agent.simulation.coordinator.budget = None
+        self.agent.simulation.remaining_budget.return_value = None
         self.addCleanup(patch.stopall)
         patch("alpha_research.workflows.regular.field_plan.platform_settings",
               return_value=self.settings).start()

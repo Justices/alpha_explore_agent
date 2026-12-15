@@ -192,7 +192,7 @@ def scan():
                         "module": name, "function": node.name,
                         "line": node.lineno, "lines": lines,
                     })
-                normalized = ast.dump(node.body, annotate_fields=True, include_attributes=False)
+                normalized = ast.dump(ast.Module(body=node.body, type_ignores=[]), annotate_fields=True, include_attributes=False)
                 duplicate_bodies.setdefault(normalized, []).append({
                     "module": name, "function": node.name, "line": node.lineno,
                 })

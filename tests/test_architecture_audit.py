@@ -128,7 +128,7 @@ class ArchitectureAuditTests(unittest.TestCase):
             "from alpha_research.workflows import regular\n",
             encoding="utf-8",
         )
-        (self.root / "alpha_research/workflows/regular").mkdir()
+        (self.root / "alpha_research/workflows/regular").mkdir(parents=True)
         (self.root / "alpha_research/workflows/regular/__init__.py").write_text(
             "", encoding="utf-8"
         )
@@ -143,7 +143,7 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "alpha_research/workflows/regular").mkdir()
         (self.root / "alpha_research/workflows/regular/__init__.py").write_text("", encoding="utf-8")
         (self.root / "alpha_research/workflows/regular/scope.py").write_text(
-            "from alpha_research.integrations.brain.gateway import GatewayError\\n",
+            "from alpha_research.integrations.brain.gateway import GatewayError\n",
             encoding="utf-8",
         )
         (self.root / "alpha_research/integrations").mkdir()
@@ -151,7 +151,7 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "alpha_research/integrations/brain").mkdir()
         (self.root / "alpha_research/integrations/brain/__init__.py").write_text("", encoding="utf-8")
         (self.root / "alpha_research/integrations/brain/gateway.py").write_text(
-            "class GatewayError(Exception): pass\\n", encoding="utf-8"
+            "class GatewayError(Exception): pass\n", encoding="utf-8"
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
