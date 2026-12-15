@@ -45,8 +45,16 @@ let settingsGen=0,catalogGen=0,contentGen=0
 const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const rawCategories=computed(()=>catalog.value?.categories || [])
-const datasets=computed(()=>catalog.value?.datasets || [])
 const datasetRows=computed(()=>catalog.value?.items||[])
+const datasetOptionCache=new Map()
+const datasetOptions=computed(()=>{
+  const rows=[...datasetRows.value]
+  if(dataset.value&&!rows.some(row=>row.id===dataset.value)){
+    const selected=datasetOptionCache.get(dataset.value)||catalog.value?.datasets?.find(row=>row.id===dataset.value)
+    if(selected)rows.unshift(selected)
+  }
+  return rows
+})
 const datasetQuery=ref(''),datasetFilter=ref(''),datasetSize=ref(20),datasetDirection=ref('asc'),datasetPage=ref(1)
 function goDatasetPage(page){return loadDatasets(false,page)}
 function searchDatasets(){datasetFilter.value=datasetQuery.value.trim();return goDatasetPage(1)}
@@ -93,6 +101,7 @@ async function loadDatasets(refresh=false,page=datasetPage.value){
     const data=await catalogDatasetPage(scopeParams.value,{category:category.value,refresh,signal:catalogController.signal,page,pageSize:datasetSize.value,q:datasetFilter.value,direction:datasetDirection.value})
     if(generation===catalogGen) {
       catalog.value=data;datasetPage.value=data.page
+      for(const row of data.items||[])datasetOptionCache.set(row.id,row)
       if(dataset.value && !data.datasets.some(row=>row.id===dataset.value)) dataset.value=''
       if(initialDataset && data.complete===true){
         const target=initialDataset;initialDataset=''
@@ -105,7 +114,7 @@ async function loadDatasets(refresh=false,page=datasetPage.value){
   finally{if(generation===catalogGen)catalogLoading.value=false}
 }
 watch([scope,category],()=>{
-  clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null
+  clearContent();clearGraph();datasetOptionCache.clear();cognitionTarget.value=null;cognitionExpected.value=null
   if(!ready.value){category.value='';dataset.value=''}
   else if(category.value && !rawCategories.value.some(x=>x.id===category.value)) {
     // Preserve a user-selected category across the independent dataset refresh.
@@ -319,7 +328,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <label v-if="tab!=='categories'">Dataset
         <select v-model="dataset">
           <option value="">{{ tab==='fields'?'按 Dataset 分区顺序扫描':'请选择 Dataset' }}</option>
-          <option v-for="row in datasets" :key="row.id" :value="row.id">{{ row.id }}</option>
+          <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }}</option>
         </select>
       </label>
       <label v-if="tab==='fields'">字段类型
