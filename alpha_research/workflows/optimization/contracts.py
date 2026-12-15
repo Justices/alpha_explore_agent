@@ -1,5 +1,7 @@
 """Shared contracts and deterministic helpers for Alpha optimization."""
 
+import hashlib
+import json
 from datetime import datetime, timezone
 
 from alpha_research.expressions.validator import (
@@ -18,6 +20,17 @@ class OptimizationError(ValueError):
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _digest(value):
+    raw = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _code(value):
+    return value.get("code") if isinstance(value, dict) else value
 
 
 def _fields(expression):
