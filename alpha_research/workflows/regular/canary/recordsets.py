@@ -13,7 +13,6 @@ from pathlib import Path
 
 from alpha_research.workflows.regular.canary.service import CanaryError, EXPRESSION, SCOPE, _canary_path, _read
 from alpha_research.workflows.regular.canary.field_decision import decide_fields_canary
-from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.state.store import atomic_write_json, file_sha256
 
 RECORDSETS = ("coverage", "coverage-by-sector", "turnover",
@@ -108,85 +107,81 @@ def observe_canary_recordsets(root, plan_id, *, client=None, snapshot_root=None)
                             if k != "decision_path"}:
         raise CanaryError("immutable field decision differs")
 
-    owns_client = client is None
     if client is None:
-        client = BrainHttpClient()
-    try:
-        alpha_read = _get(client, "/alphas/" + alpha_id)
-        if alpha_read["status"] != "AVAILABLE":
-            return {
-                "schema_version": 1, "status": "BRAIN_ALPHA_READ_UNAVAILABLE",
-                "plan_id": plan_id, "source_alpha_id": alpha_id,
-                "read_status": alpha_read, "source_provenance_verified": False,
-                "candidate_eligible": False, "simulation_authorized": False,
-                "model_invoked": False, "simulation_invoked": False,
-                "alpha_submission_invoked": False, "alpha_tags_modified": False,
-                "next_stage": "VERIFY_ALPHA_READ_ACCESS_AND_PINNED_IDENTITY",
-            }
-        _verify_alpha(alpha_read["data"], alpha_id)
-        detail_sha = _fingerprint(alpha_read["data"])
-        listed = _get(client, "/alphas/" + alpha_id + "/recordsets")
-        if listed["status"] != "AVAILABLE":
-            names = []
-            catalog_state = listed
-        else:
-            names = _listed(listed["data"])
-            catalog_state = {"status": "AVAILABLE",
-                             "sha256": _fingerprint(listed["data"])}
-        payloads = {}
-        observations = {}
-        for name in RECORDSETS:
-            if name not in names:
-                observations[name] = {"status": "NOT_LISTED"}
-                continue
-            result = _get(client, "/alphas/" + alpha_id + "/recordsets/" + name)
-            if result["status"] != "AVAILABLE":
-                observations[name] = result
-                continue
-            obj = result["data"]
-            # Preserve exact JSON for later schema-aware offline analysis.
-            # No date series, percentage, or holdings are inferred here.
-            sha = _fingerprint(obj)
-            payloads[name] = obj
-            observations[name] = {
-                "status": "CAPTURED_SCHEMA_REVIEW_REQUIRED",
-                "sha256": sha,
-                "schema_name": (obj.get("schema", {}).get("name")
-                                if isinstance(obj.get("schema"), dict) else None),
-                "record_count": (len(obj["records"])
-                                 if isinstance(obj.get("records"), list) else None),
-            }
-        report = {
-            "schema_version": 1,
-            "status": ("ALPHA_RECORDSETS_CAPTURED_SCHEMA_REVIEW_REQUIRED"
-                       if payloads else "ALPHA_RECORDSETS_UNAVAILABLE"),
+        raise CanaryError("read-only BRAIN client must be injected by the CLI composition root")
+    alpha_read = _get(client, "/alphas/" + alpha_id)
+    if alpha_read["status"] != "AVAILABLE":
+        return {
+            "schema_version": 1, "status": "BRAIN_ALPHA_READ_UNAVAILABLE",
             "plan_id": plan_id, "source_alpha_id": alpha_id,
-            "scope": dict(SCOPE), "expression": EXPRESSION,
-            "source_field_decision_sha256": file_sha256(decision_path),
-            "brain_alpha_detail_sha256": detail_sha,
-            "recordset_catalog": catalog_state,
-            "recordsets": observations,
-            "alpha_level_recordset_not_raw_field_or_position_evidence": True,
-            "alpha_identity_settings_readback_verified": True,
-            "source_provenance_verified": bool(payloads),
-            "recordset_provenance_verified": bool(payloads),
+            "read_status": alpha_read, "source_provenance_verified": False,
             "candidate_eligible": False, "simulation_authorized": False,
             "model_invoked": False, "simulation_invoked": False,
             "alpha_submission_invoked": False, "alpha_tags_modified": False,
-            "next_stage": ("OFFLINE_RECORDSET_SCHEMA_AND_METRIC_REVIEW"
-                           if payloads else
-                           "VERIFY_RECORDSET_ACCESS_OR_OTHER_EVIDENCE"),
+            "next_stage": "VERIFY_ALPHA_READ_ACCESS_AND_PINNED_IDENTITY",
         }
-        envelope = {"report": report, "payloads": payloads}
-        digest = _fingerprint(envelope)[:16]
-        path = _canary_path(root, plan_id).with_name(
-            plan_id + "_recordsets_" + digest + ".json")
-        if path.exists() or path.is_symlink():
-            if _read(path) != envelope:
-                raise CanaryError("recordset evidence exists with differing bytes")
-        else:
-            atomic_write_json(path, envelope)
-        return {**report, "recordset_evidence_path": str(path)}
-    finally:
-        if owns_client:
-            client.close()
+    _verify_alpha(alpha_read["data"], alpha_id)
+    detail_sha = _fingerprint(alpha_read["data"])
+    listed = _get(client, "/alphas/" + alpha_id + "/recordsets")
+    if listed["status"] != "AVAILABLE":
+        names = []
+        catalog_state = listed
+    else:
+        names = _listed(listed["data"])
+        catalog_state = {"status": "AVAILABLE",
+                         "sha256": _fingerprint(listed["data"])}
+    payloads = {}
+    observations = {}
+    for name in RECORDSETS:
+        if name not in names:
+            observations[name] = {"status": "NOT_LISTED"}
+            continue
+        result = _get(client, "/alphas/" + alpha_id + "/recordsets/" + name)
+        if result["status"] != "AVAILABLE":
+            observations[name] = result
+            continue
+        obj = result["data"]
+        # Preserve exact JSON for later schema-aware offline analysis.
+        # No date series, percentage, or holdings are inferred here.
+        sha = _fingerprint(obj)
+        payloads[name] = obj
+        observations[name] = {
+            "status": "CAPTURED_SCHEMA_REVIEW_REQUIRED",
+            "sha256": sha,
+            "schema_name": (obj.get("schema", {}).get("name")
+                            if isinstance(obj.get("schema"), dict) else None),
+            "record_count": (len(obj["records"])
+                             if isinstance(obj.get("records"), list) else None),
+        }
+    report = {
+        "schema_version": 1,
+        "status": ("ALPHA_RECORDSETS_CAPTURED_SCHEMA_REVIEW_REQUIRED"
+                   if payloads else "ALPHA_RECORDSETS_UNAVAILABLE"),
+        "plan_id": plan_id, "source_alpha_id": alpha_id,
+        "scope": dict(SCOPE), "expression": EXPRESSION,
+        "source_field_decision_sha256": file_sha256(decision_path),
+        "brain_alpha_detail_sha256": detail_sha,
+        "recordset_catalog": catalog_state,
+        "recordsets": observations,
+        "alpha_level_recordset_not_raw_field_or_position_evidence": True,
+        "alpha_identity_settings_readback_verified": True,
+        "source_provenance_verified": bool(payloads),
+        "recordset_provenance_verified": bool(payloads),
+        "candidate_eligible": False, "simulation_authorized": False,
+        "model_invoked": False, "simulation_invoked": False,
+        "alpha_submission_invoked": False, "alpha_tags_modified": False,
+        "next_stage": ("OFFLINE_RECORDSET_SCHEMA_AND_METRIC_REVIEW"
+                       if payloads else
+                       "VERIFY_RECORDSET_ACCESS_OR_OTHER_EVIDENCE"),
+    }
+    envelope = {"report": report, "payloads": payloads}
+    digest = _fingerprint(envelope)[:16]
+    path = _canary_path(root, plan_id).with_name(
+        plan_id + "_recordsets_" + digest + ".json")
+    if path.exists() or path.is_symlink():
+        if _read(path) != envelope:
+            raise CanaryError("recordset evidence exists with differing bytes")
+    else:
+        atomic_write_json(path, envelope)
+    return {**report, "recordset_evidence_path": str(path)}
+
