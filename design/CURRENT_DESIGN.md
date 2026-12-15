@@ -2017,7 +2017,7 @@ main 独有提交：
 
 ### 测试顺序与 CI 控制
 
-- 新增独立索引 `design/G_ACCEPTANCE_MATRIX.md`，将 G-1 至 G-5 与 G-V01 至 G-V12 的范围、命令和通过条件集中登记；不新增阶段。
+- 将 G-1 至 G-5 与 G-V01 至 G-V12 的范围、命令和通过条件统一收录在本设计文档 14.22 节；保持 canonical design documents only，不创建独立矩阵文件。
 - 既有 Workflow #1945（SHA `e4c7a006`）的全绿结果只证明该历史 SHA；不能覆盖本节之后的源码修改。
 - 为遵守“全部源码整改完成后再集中测试”，当前开发分支暂时移除两个验证 Workflow 的 push 自动触发，保留 `workflow_dispatch`。源码整改结束后恢复自动触发，再统一执行固定 SHA 的 G-V01 至 G-V12。
 - 本节之后的源码变更没有执行 Python 测试、Node tests、npm build、Playwright、静态架构扫描或真实平台操作。旧 SHA 上已排队/已启动的自动 CI 记录不作为本轮最终验收证据。
