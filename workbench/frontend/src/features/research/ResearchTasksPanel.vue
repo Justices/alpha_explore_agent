@@ -13,6 +13,7 @@ import { makeDeleteResearchAction } from './requests.js'
 
 const store = useWorkbenchStore()
 const busy = ref(false), error = ref(''), message = ref(''), summary = ref(null)
+const summaryTarget=ref(null),summaryPageSize=ref(20),summaryLoading=ref(false)
 const {result:taskPage,items:tasks,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readTaskPage,{key:'tasks',interval:2500,canRefresh:()=>!busy.value})
 watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
 const active = new Set(['queued', 'running', 'recovering', 'execution_unknown'])
@@ -73,13 +74,17 @@ async function action(kind, row = null) {
     error.value = e.message + '。结果不确定时请核对任务状态，不要直接重试非幂等操作。'
   } finally { busy.value = false }
 }
-async function loadSummary(row) {
-  if (!campaignId(row) || !row.task_id || busy.value) return
-  busy.value = true; error.value = ''; summary.value = null
-  try { summary.value = await readSummary(campaignId(row),row.task_id) }
-  catch(e) { error.value = e.message }
-  finally { busy.value = false }
+async function loadSummary(row=null,page=1) {
+  if(row)summaryTarget.value=row
+  const target=summaryTarget.value
+  if(!target||!campaignId(target)||!target.task_id||summaryLoading.value)return
+  summaryLoading.value=true;error.value=''
+  try { summary.value=await readSummary(campaignId(target),target.task_id,{page,pageSize:summaryPageSize.value}) }
+  catch(e) { error.value=e.message }
+  finally { summaryLoading.value=false }
 }
+function changeSummaryPage(page){loadSummary(null,page)}
+function changeSummaryPageSize(size){summaryPageSize.value=size;loadSummary(null,1)}
 const taskColumns=[{"key":"c0","label":"任务类型 / ID","required":true,"class":"mono"},{"key":"c1","label":"状态 / 回执"},{"key":"c2","label":"槽位 / 在途"},{"key":"c3","label":"允许操作","required":true}]
 </script>
 
@@ -106,7 +111,7 @@ const taskColumns=[{"key":"c0","label":"任务类型 / ID","required":true,"clas
           <button v-if="active.has(row.status)" type="button" :disabled="busy || row.stop_requested" @click="action('stop',row)">停止</button>
           <button v-if="isRecoverable(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('recover',row)">{{ ['data_cognition','research_cognition'].includes(row.workflow)?'恢复认知任务':'回执恢复' }}</button>
           <button v-if="canResume(row)" type="button" :disabled="busy || !store.credentials?.configured" @click="action('resume',row)">续跑 Regular</button>
-          <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="loadSummary(row)">复盘</button>
+          <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="loadSummary(row,1)">复盘</button>
           <button v-if="row.workflow==='regular' && !active.has(row.status) && campaignId(row)" type="button" :disabled="busy" @click="action('delete',row)">删除本地证据</button>
         </div></template>
       <template #detail="{row}"><TaskTelemetry :row="row" /><details><summary>完整执行遥测 / 冻结证据 · {{ row.task_id }}</summary><pre class="detail">{{ JSON.stringify({expression_queue:row.expression_queue,native_simulations:row.native_simulations,pipeline_stages:row.pipeline_stages,pipeline_metrics:row.pipeline_metrics,runtime_observations:row.runtime_observations,batch_context:row.batch_context,budget:row.budget,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2) }}</pre></details></template>
@@ -114,7 +119,8 @@ const taskColumns=[{"key":"c0","label":"任务类型 / ID","required":true,"clas
     <PaginationControls :result="taskPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-    <ResearchFunnelPanel :summary="summary" />
+    <p v-if="summaryLoading" class="notice">正在读取研究漏斗分页…</p>
+    <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :attempts-busy="summaryLoading" @page="changeSummaryPage" @size="changeSummaryPageSize" />
     <details v-if="summary" open><summary>研究复盘（服务端证据）</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>
   </StatePanel>
 </template>
