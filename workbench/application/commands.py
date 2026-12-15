@@ -1,6 +1,7 @@
 """Workbench commands share research admission and task lifecycle owners."""
 
 from alpha_research.application.task_configuration import checked_selection
+from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
 
@@ -133,7 +134,6 @@ class WorkbenchCommands:
     def start_prestudy(self, request, credentials):
         import re
         from alpha_research.domain.requests import RegularRequest
-        from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 
         if isinstance(request, dict) and "groups" in request:
             from workbench.application.prestudy_group import FieldPrestudyGroup
