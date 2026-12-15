@@ -104,7 +104,6 @@ class ResearchProgressQuery:
                             else None,
                             "plan_evidence_ref": saved.get("plan_evidence_ref"),
                             "error": saved.get("error"),
-                            "selected_dataset_count": len(dataset_ids) if isinstance(dataset_ids, list) else None,
                             "subtasks_count": len(saved.get("subtasks", []))
                             if isinstance(saved.get("subtasks", []), list) else None,
                             "active_item": active_index,
