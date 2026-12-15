@@ -1021,3 +1021,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 - G-1 再核对 Campaign 列表详情发现，Campaign 主列表虽分页，但每行仍携带完整 `subtasks`、`unresolved` 和 `unselected_dataset_ids` 嵌套集合。现已改为主列表只返回三个集合的数量；新增只读 `GET /api/campaign-detail`，按 `subtasks / unresolved / unselected_datasets` 视图分别分页、搜索；CampaignsPanel 在展开详情后按需读取当前页。补充 QueryService、HTTP API 和 Node 客户端合同素材，未执行。
 - 任务监督器中的 `expression_queue` 与 `native_simulations` 已核对为计数投影，事件为有界读取；不需要再把它们拆成分页列表。ResearchFunnelPanel 与 CampaignsPanel 详情目前已消除两个额外的嵌套全量列表路径。
+
+
+- G-1 对手工记录编辑入口继续检查：完整 records 快照是编辑 CAS / ETag 所需，但新建 Alpha 的关联 Case 下拉框此前直接渲染快照内全部 Case。现在下拉框只显示当前服务端 Case 页，并保留当前已选 Case；用户可通过上方 Case 搜索和分页定位其他任务。完整快照仍仅用于编辑/导入/导出事务，不用于大列表渲染。
