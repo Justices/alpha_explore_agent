@@ -240,7 +240,7 @@ class QueryService:
         needle = validate_search(q, direction)
         workspace = self.root
         if task_id:
-            task, binding = self.owner_for(campaign_id, task_id, with_binding=True)
+            _, binding = self.owner_for(campaign_id, task_id, with_binding=True)
             workspace = binding.root
         path, _ = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(
             campaign_id
@@ -273,7 +273,7 @@ class QueryService:
             raise ValueError("Campaign 详情视图无效")
         workspace = self.root
         if task_id:
-            task, binding = self.owner_for(campaign_id, task_id, with_binding=True)
+            _, binding = self.owner_for(campaign_id, task_id, with_binding=True)
             workspace = binding.root
         _, saved = CampaignRepository(workspace, ResearchRecordStore(workspace)).load(campaign_id)
         if view == "subtasks":
