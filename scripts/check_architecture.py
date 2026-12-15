@@ -120,6 +120,7 @@ def scan():
     imported_names = {}
     duplicate_definitions = []
     duplicate_bodies = {}
+    duplicate_constants = {}
     unreferenced_definitions = []
     unused_imports = []
     long_modules = []
@@ -180,7 +181,7 @@ def scan():
                         "module": name, "function": node.name,
                         "line": node.lineno, "lines": lines,
                     })
-                normalized = ast.dump(node, annotate_fields=True, include_attributes=False)
+                normalized = ast.dump(node.body, annotate_fields=True, include_attributes=False)
                 duplicate_bodies.setdefault(normalized, []).append({
                     "module": name, "function": node.name, "line": node.lineno,
                 })
@@ -200,6 +201,30 @@ def scan():
                         "depth": depth, "private_members": private,
                         "expression": ast.unparse(node)[:180],
                     })
+        # Exact module-level immutable constants are reported as review
+        # candidates; identical values may still represent separate domain policy.
+        for statement in tree.body:
+            targets = []
+            value = None
+            if isinstance(statement, ast.Assign):
+                targets = [target for target in statement.targets if isinstance(target, ast.Name)]
+                value = statement.value
+            elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+                targets = [statement.target]
+                value = statement.value
+            if value is None:
+                continue
+            for target in targets:
+                if not target.id.isupper():
+                    continue
+                try:
+                    literal = ast.literal_eval(value)
+                    fingerprint = json.dumps(literal, sort_keys=True, ensure_ascii=False)
+                except (ValueError, TypeError):
+                    continue
+                duplicate_constants.setdefault((target.id, fingerprint), []).append({
+                    "module": name, "line": statement.lineno,
+                })
         imported_names[name] = imports
         for bound, line, target in imports:
             if bound not in loaded:
@@ -231,6 +256,10 @@ def scan():
     duplicate_body_groups = [
         rows for rows in duplicate_bodies.values() if len(rows) > 1
     ]
+    duplicate_constant_groups = [
+        {"name": key[0], "value": key[1], "definitions": rows}
+        for key, rows in duplicate_constants.items() if len(rows) > 1
+    ]
     # Identical ASTs across modules are useful review leads, but can be
     # intentional protocol adapters or test fixtures; do not fail the scan.
     duplicate_body_groups.sort(key=lambda rows: (-len(rows), rows[0]["module"]))
@@ -258,7 +287,8 @@ def scan():
         "errors": sorted(set(errors)),
         "diagnostics": {
             "duplicate_definitions_in_scope": duplicate_definitions,
-            "identical_function_ast_groups": duplicate_body_groups[:100],
+            "identical_function_body_groups": duplicate_body_groups[:100],
+            "duplicate_module_constants": duplicate_constant_groups[:200],
             "unreferenced_top_level_definitions": unreferenced_definitions[:200],
             "unused_import_candidates": unused_imports[:300],
             "long_modules_over_1000_lines": long_modules,
@@ -268,7 +298,8 @@ def scan():
         },
         "diagnostic_counts": {
             "duplicate_definitions_in_scope": len(duplicate_definitions),
-            "identical_function_ast_groups": len(duplicate_body_groups),
+            "identical_function_body_groups": len(duplicate_body_groups),
+            "duplicate_module_constants": len(duplicate_constant_groups),
             "unreferenced_top_level_definitions": len(unreferenced_definitions),
             "unused_import_candidates": len(unused_imports),
             "long_modules_over_1000_lines": len(long_modules),
