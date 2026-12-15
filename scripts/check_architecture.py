@@ -268,6 +268,21 @@ def scan():
         {"name": key[0], "value": key[1], "definitions": rows}
         for key, rows in duplicate_constants.items() if len(rows) > 1
     ]
+    for rows in duplicate_body_groups:
+        rows.sort(key=lambda row: (row["module"], row["line"], row["function"]))
+    duplicate_body_groups.sort(key=lambda rows: (
+        rows[0]["module"], rows[0]["line"], rows[0]["function"], len(rows)
+    ))
+    for group in duplicate_constant_groups:
+        group["definitions"].sort(key=lambda row: (row["module"], row["line"]))
+    duplicate_constant_groups.sort(key=lambda row: (row["name"], row["value"]))
+    duplicate_definitions.sort(key=lambda row: (row["module"], row["name"], row["lines"]))
+    unreferenced_definitions.sort(key=lambda row: (row["module"], row["name"], row["line"]))
+    unused_imports.sort(key=lambda row: (row["module"], row["line"], row["name"]))
+    long_modules.sort(key=lambda row: row["module"])
+    long_functions.sort(key=lambda row: (row["module"], row["line"], row["function"]))
+    private_attribute_chains.sort(key=lambda row: (row["module"], row["line"], row["expression"]))
+    dynamic_imports.sort(key=lambda row: (row["module"], row["line"]))
     # Identical ASTs across modules are useful review leads, but can be
     # intentional protocol adapters or test fixtures; do not fail the scan.
     duplicate_body_groups.sort(key=lambda rows: (-len(rows), rows[0]["module"]))
