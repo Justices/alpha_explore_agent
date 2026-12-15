@@ -1796,3 +1796,14 @@ main 独有提交：
 - 三流程启动、恢复、停止、资格与反馈的主调用链已静态追踪；不执行真实 Simulation、Alpha 提交或平台写操作。
 - G 包的完整 Python AST/import graph（含延迟导入）、循环依赖检测、全仓重复代码/死代码检测、六原则逐模块扫描尚未执行；相关验收不能标记通过。
 - G-V01 至 G-V12 的 Node、Python HTTP、Workflow recovery、Vue build、Browser E2E、固定 SHA 跨平台验证全部 PENDING。用户要求源码整改收口前不进入集中验证，因此本轮不运行测试、build 或浏览器实测。
+
+
+### 14.21 G4 领域 / 状态 / Workflow 依赖方向收敛
+
+本次 G4 复核发现两处既有依赖倒置，并按现有职责边界修正，不改变三类 Workflow 的业务规则、数据格式或执行授权。
+
+- 通用可信证据文件能力属于 State / Infrastructure。路径无符号链接校验、POSIX pinned directory descriptor + `O_NOFOLLOW` 读取、Windows 文件身份复核和 trusted JSON 读取由 `alpha_research.state.trusted_evidence` 持有，错误使用 `TrustedEvidenceError`。Model Integration 的 `integrations/model/evidence.py` 保留原公开函数名，以薄适配器把基础设施错误映射为既有 `ModelError`，并继续拥有模型调用 manifest 的 call/session/path 身份校验。
+- Knowledge Pack Repository 只依赖 State 的通用可信文件能力和既有指纹/原子写入；自身以 `KnowledgePackError` 表达 pack 身份、内容和引用错误，不再依赖 Model Integration 的异常或证据模块。知识包仍按原内容摘要、session identity 和 batch evidence reference 保存。
+- Super / Optimization 的不可变业务聚合属于 Domain，不由 State Persistence 反向依赖 Workflow。类型分别由 `domain/super_run.py` 与 `domain/optimization.py` 拥有；Optimization 源 Alpha 定义摘要算法也由 Domain 拥有。State codec / run repository 直接使用 Domain 类型。原 `workflows/super_alpha/aggregate.py` 与 `workflows/optimization/aggregate.py` 保留兼容 re-export，Optimization Workflow contracts 保留原 `_source_properties_digest` 兼容符号，现有工作流调用方不必迁移导入路径。
+- Architecture scanner 新增规则：State / Knowledge 不依赖 Workflow；Knowledge 不依赖具体 Integration；Workflow / Qualification / Simulation / Domain 不反向依赖 Workbench / CLI；保留完整 AST/import graph、延迟导入和候选诊断。新增 fixture tests 验证这些依赖方向、知识包安全和聚合类型兼容性。
+- 以上为源码结构调整。G-V10 与相关 model evidence TOCTOU、model replay、Knowledge Pack、native workflow contract 测试仍需在固定 HEAD 执行；没有以测试素材或静态改动替代运行验收。
