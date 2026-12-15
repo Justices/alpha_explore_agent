@@ -40,7 +40,7 @@ async function loadSelected(){
 watch(selection,loadSelected,{immediate:true})
 watch(source,()=>{browser.invalidate();go(1)},{flush:'sync'})
 watch(search,value=>{clearTimeout(timer);timer=setTimeout(()=>{query.value=value;applySearch()},200)})
-watch(()=>store.refreshVersion,()=>{browser.refresh();loadSelected()})
+watch(()=>store.refreshVersion,()=>{if(!loading.value){browser.refresh();loadSelected()}})
 onUnmounted(()=>{generation++;controller?.abort();clearTimeout(timer)})
 function toggle(row){
   if(selection.value.includes(row.key))selection.value=selection.value.filter(k=>k!==row.key)

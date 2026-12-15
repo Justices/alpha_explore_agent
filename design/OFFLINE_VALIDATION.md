@@ -984,3 +984,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - E/F 本轮收口：核心八表 DataTable 接线、四个浏览器 fixture 迁移、新增跨页 ID 对比且无全量快照用例；任务详情增加连接级实际 HTTP/目录逻辑读取、近期日志模型 Token 与槽位观测展示。新增遥测未知值及口径分离 Node 用例，修订 ID 类型验证、刷新序列、独立筛选选项。所有新用例均未执行，构建与实际 HTTP、完整回归、跨平台验收、实测效率对比 PENDING。尚未引入持久查询索引或改动现有目录缓存权威规则；特殊 Field/Graph 表仍保留专用交互。
+
+
+## 2026-12-15 · G 包源码复核增量（验证待执行）
+
+- 共享工作区只读查询现在可复用同一 Task/WorkspaceBinding 快照；Candidate/Preferred 与四类 Super/Optimization 历史不再为每种记录重复读取 Task Registry。总览的 pool、Campaign、runtime、audit 共用同一请求级绑定集合。未引入持久缓存，不改变共享/隔离归属和资格 owner。
+- 无搜索分页任务查询先排序/分页再执行当前页进程核验和遥测读取；带搜索保持观察后匹配，以兼容动态状态搜索。旧无分页 API 保持全量观察语义。
+- Audit 全局刷新、手工 Alpha revision 校验、跨页选择 E2E 数据修正及对应回归素材已施工。新用例与完整套件未执行；G 集成/HTTP/构建/跨平台固定 SHA 验收仍 PENDING。无真实模型、BRAIN、Simulation、Alpha 提交或平台写入。

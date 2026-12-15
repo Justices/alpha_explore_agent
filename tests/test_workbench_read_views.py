@@ -27,16 +27,42 @@ class WorkbenchReadViewsTests(unittest.TestCase):
         self.assertNotIn("subtasks", view["campaigns"][0])
         self.assertNotIn("details", view["super_runs"][0])
         self.assertNotIn("metrics", view["candidate_evaluations"][0])
-        service.campaign_history.assert_called_once_with(page_size=20)
-        service.runtime_history.assert_called_once_with(page_size=20)
-        service.evaluation_history.assert_called_once_with(kind="candidate", page_size=20)
+        service.campaign_history.assert_called_once_with(page_size=20, bindings=[])
+        service.runtime_history.assert_called_once_with(page_size=20, bindings=[])
+        service.evaluation_history.assert_called_once_with(kind="candidate", page_size=20, bindings=[])
 
     def test_runtime_history_reads_beyond_old_per_root_window(self):
         service = QueryService(root=".")
         rows = [{"id": f"run-{i:03d}", "updated_at": f"{i:03d}"} for i in range(205)]
-        with patch("alpha_research.application.queries.runtime_history.workspace_records", return_value=rows) as reader:
+        with patch("alpha_research.application.queries.runtime_history.workspace_records_many", return_value={"super_run": rows}) as reader:
             result = service.runtime_history(kind="super_runs", page=11)
         self.assertEqual(result["total"], 205)
         self.assertEqual(len(result["items"]), 5)
         self.assertEqual(result["items"][-1]["record"]["id"], "run-000")
         self.assertTrue(reader.call_args.kwargs["bind_contract"])
+
+    def test_unfiltered_task_page_observes_only_rows_on_the_requested_page(self):
+        tasks = Mock()
+        tasks.list.return_value = [
+            {"task_id": f"task-{index:03d}", "workflow": "regular", "status": "exited",
+             "created_at": f"2026-12-15T00:{index:02d}:00Z", "launch_id": None}
+            for index in range(41)
+        ]
+        service = QueryService(root=".", tasks=tasks)
+        service.observed_task = Mock(side_effect=lambda row, active: {**row, "observed": True})
+        service.capacity = Mock(return_value={
+            "scheduler": {"allocations": {}, "reserved": 0, "limit": 8, "effective_available": 8},
+            "platform": {"pending": 0, "by_task": {}},
+        })
+        service.expression_queue = Mock(return_value=[])
+        service.native_simulations = Mock(return_value={})
+        with patch("alpha_research.application.queries.service.current_research_contract", return_value=True):
+            page = service.task_list({"active": (), "waiting": (), "paused": False},
+                                     page=2, page_size=20)
+        self.assertEqual(page["total"], 41)
+        self.assertEqual(page["page"], 2)
+        self.assertEqual(len(page["items"]), 20)
+        self.assertEqual(service.observed_task.call_count, 20)
+        self.assertEqual(page["items"][0]["task_id"], "task-020")
+        self.assertTrue(all(row["observed"] for row in page["items"]))
+        tasks.list.assert_called_once_with()

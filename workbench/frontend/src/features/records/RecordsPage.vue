@@ -24,7 +24,7 @@ const alphaQuery=usePagedQuery(args=>readRecordPage('alphas',args),{key:'records
 const {result:casePage,items:caseRows,error:caseError,loading:caseLoading,query:caseSearch,direction:caseDirection,pageSize:caseSize,go:goCase,search:searchCase,order:orderCase,resize:resizeCase,refresh:refreshCases}=caseQuery
 const {result:alphaPage,items:alphaRows,error:alphaError,loading:alphaLoading,query:alphaSearch,direction:alphaDirection,pageSize:alphaSize,go:goAlpha,search:searchAlpha,order:orderAlpha,resize:resizeAlpha,refresh:refreshAlphas}=alphaQuery
 function refreshLists(){return Promise.all([refreshCases(),refreshAlphas()])}
-watch(()=>store.refreshVersion,()=>refreshLists())
+watch(()=>store.refreshVersion,()=>{if(!caseLoading.value&&!alphaLoading.value)refreshLists()})
 const busy=ref(false),error=ref(''),notice=ref(''),upload=ref(null)
 const mode=ref('')
 const editingAlpha=ref(null)
@@ -171,7 +171,7 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
       <button type="button" :disabled="busy||editorOpen" @click="exportRecords">JSON 导出</button>
       <button type="button" :disabled="busy||editorOpen" @click="upload?.click()">JSON 合并导入</button>
       <input ref="upload" type="file" accept="application/json,.json" hidden @change="importRecords" />
-      <button type="button" :disabled="busy" @click="resetSnapshot">重新读取 ETag</button>
+      <button type="button" :disabled="busy" @click="resetSnapshot">刷新列表版本</button>
     </div>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>

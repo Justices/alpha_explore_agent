@@ -1739,3 +1739,11 @@ Vue 根 store 依据路由只读实际所需资源：overview 轻量总览，aud
 
 - 任务详情复用原 `runtime_observations` 和 `pipeline_metrics`，独立显示逻辑目录读取、各级缓存命中、平台 fetch 事件与物理 HTTP 请求，避免重复算子查阅被误认为真实网络请求；Token 只累计供应方明确报告的近期日志样本，并显示未知用量次数。连接观测和日志样本不拼接为任务全生命周期总量，不参与资格或调度。
 - 公共刷新使用单调 refreshVersion，不以本地格式化时间作为事件身份。候选筛选选项按来源独立更新，切换 Compare 来源取消旧请求。浏览器分页 fixture 已按新版契约调整；待 G 批统一构建和运行验收。持久化索引、完整实测效率及特殊表格交互仍待验证/专项收口，不宣称全部验收完成。
+
+
+### 14.18 G 包源码复核与只读读取收敛
+
+- 将 TaskRepository task rows 与 WorkspaceBinding 解析合并为单次请求可复用的 `workspace_bindings`；新增 `workspace_records_many`，Candidate/Preferred、Super/Optimization 四类历史共享一次工作区归属快照。总览将同一绑定快照传入 pool、Campaign、runtime、audit 查询，避免同一 HTTP 请求重复枚举 Task Registry；各历史文件仍按原仓储读取，未缓存资格或证据。
+- Task 列表在常规无搜索分页下先按持久元数据排序、切片，再对当前页执行 ProcessObserver、队列/容量及详细遥测；带搜索的查询保留对 ProcessObserver 派生状态的匹配语义，无分页旧接口仍观察全部行。未改 Task 状态 owner、lease、stop/recovery。
+- Audit 页面接入单调 refreshVersion；避免初始请求尚未完成时重复刷新。Records/Compare 页面同样跳过进行中的重复刷新。Alpha manual 响应校验 v1 ETag revision，跨页 ID 客户端拒绝空、重复、非文本及超长标识。修正跨页 E2E 从末页选择 AGENT-25。
+- 新增无搜索任务分页仅观察当前页用例；更新 workspace 共享绑定、审核刷新与跨页回读测试素材。均未执行。源码复核不等于 G 验收；真实 Python HTTP、离线替身三流程、恢复/资格/CAS/安全/打包、三平台 SHA 验收仍 PENDING。
