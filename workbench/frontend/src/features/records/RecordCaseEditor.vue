@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const props=defineProps({caseRecord:{type:Object,required:true}})
@@ -7,6 +7,7 @@ const emit=defineEmits(['save','cancel'])
 const phases={scope:'范围验证',hypothesis:'假设与构建',simulation:'回测证据',review:'审核',closed:'复盘归档'}
 const workflows={regular:'Regular Alpha',super:'Super Alpha',optimization:'指定 Alpha 优化'}
 const form=reactive({})
+const historyPreview=computed(()=>Array.isArray(props.caseRecord.history)?props.caseRecord.history.slice(-20):[])
 function reset(){
   Object.assign(form,{
     name:props.caseRecord.name||'',
@@ -74,7 +75,7 @@ function formatTime(value){
       <div class="full record-history">
         <strong>阶段历史（只追加，不可编辑）</strong>
         <ol v-if="caseRecord.history?.length">
-          <li v-for="(item,index) in caseRecord.history" :key="index">{{ phases[item.phase]||item.phase }} · {{ formatTime(item.at) }}</li>
+          <li v-for="(item,index) in historyPreview" :key="index">{{ phases[item.phase]||item.phase }} · {{ formatTime(item.at) }}</li>
         </ol>
         <p v-else class="muted">暂无阶段变更历史。</p>
       </div>
