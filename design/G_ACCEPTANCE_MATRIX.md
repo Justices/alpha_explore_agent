@@ -143,7 +143,7 @@
 | G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
 | G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_workbench_lifecycle.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
 | G-V10 | 六原则与模块依赖 | 最终 HEAD 的 AST / import graph / cycle / duplicate 扫描及 `tests/test_*_architecture.py` | 无未解释循环依赖；无新增重复 owner / 死代码；边界违反均修复或登记例外 |
-| G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
+| G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
 | G-V12 | 跨平台与最终提交 | 同一固定 SHA 的 Windows / macOS / Linux CI；`git diff --check`、编译 / 打包检查 | 同一源码提交通过声明的平台矩阵；所有跳过、失败和外部依赖均明确记录 |
 
 ### 验证边界
