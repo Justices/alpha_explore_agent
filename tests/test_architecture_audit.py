@@ -199,14 +199,20 @@ class ArchitectureAuditTests(unittest.TestCase):
     def test_scan_reports_dynamic_imports_and_deep_private_chains(self):
         (self.root / "alpha_research/a.py").write_text(
             "import importlib\n"
-            "def load(name): return importlib.import_module(name)\n"
+            "from importlib import import_module as load_module\n"
+            "def load_attribute(name): return importlib.import_module(name)\n"
+            "def load_alias(name): return load_module(name)\n"
             "def inspect(obj): return obj._runtime.client.session.request()\n",
             encoding="utf-8",
         )
         with patch.object(AUDIT, "ROOT", self.root):
             report = AUDIT.scan()
         diagnostics = report["diagnostics"]
-        self.assertEqual(len(diagnostics["dynamic_import_calls"]), 1)
+        self.assertEqual(len(diagnostics["dynamic_import_calls"]), 2)
+        self.assertEqual(
+            {row["call"] for row in diagnostics["dynamic_import_calls"]},
+            {"importlib.import_module", "load_module"},
+        )
         self.assertTrue(diagnostics["deep_or_private_attribute_chains"])
 
     def test_property_accessors_and_protocol_stubs_are_not_duplicate_implementations(self):
