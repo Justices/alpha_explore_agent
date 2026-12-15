@@ -97,7 +97,8 @@ class FieldPlanService:
             preparation_started = time.monotonic()
             structure_plan, pipeline.producer.structure_plan = prepare_plan(
                 context, self.decisions, identity, saved.get("structure_plan"),
-                stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()))
+                stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
+                prepare_history_fn=prepare_history)
             write_pipeline_progress("字段语义与假设计划已就绪", phase="structure_ready", workflow=workflow,
                                     metrics={"elapsed_ms": round((time.monotonic() - preparation_started) * 1000, 3),
                                              "fields": len(core_fields),

@@ -6,7 +6,9 @@ from alpha_research.state.sealed import seal_state, is_sealed_state
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.field_diagnostics import load_field_diagnostics, _locked_plan
 from alpha_research.workflows.regular.field_probe_plan import validate_plan
-from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.simulation.receipts import SimulationReceiptStore
+from alpha_research.workflows.regular.field_probe_evidence import has_only_completed_probes
 from alpha_research.workflows.regular.field_probe_execution import _verify_account_output
 from alpha_research.workflows.regular.mechanism_sharing import managed_owner
 from alpha_research.workflows.regular.contracts import platform_settings
@@ -30,9 +32,10 @@ def recovery_plan(context):
 def _expected(context, profile):
     plan, digest = recovery_plan(context)
     batch = context.batch_dir
-    inspector = BatchEvidenceInspector(batch)
+    intents = IntentRepository(batch)
+    receipts = SimulationReceiptStore(intents)
     if plan["probes"]:
-        if not inspector.has_only_completed_probes():
+        if not has_only_completed_probes(batch, intents, receipts):
             raise BatchRecoveryRequired("field prestudy diagnostic readback incomplete")
         owner = managed_owner(batch)
         if owner is None:
@@ -42,8 +45,8 @@ def _expected(context, profile):
             group = plan["probes"][offset:offset+8]
             label = f"probe_{offset // 8 + 1}"
             path = batch / f"{label}_intent.json"
-            intent = inspector.intents.load(path).snapshot
-            response, receipt = inspector.receipts.readback(path, expected_count=len(group))
+            intent = intents.load(path).snapshot
+            response, receipt = receipts.readback(path, expected_count=len(group))
             if intent["settings"] != platform_settings(context.scope, probe=True) or intent["request"]["dataset_id"] != context.dataset_id:
                 raise BatchRecoveryRequired("field prestudy intent settings changed")
             _verify_account_output(context, owner, label, receipt.rows)

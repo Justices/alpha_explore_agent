@@ -7,6 +7,7 @@ from alpha_research.simulation.repository import IntentRepository
 from alpha_research.state.store import read_json
 from alpha_research.state.store import verify_prereg
 import hashlib
+from alpha_research.workflows.regular.field_probe_evidence import has_only_completed_probes
 
 
 class BatchEvidenceInspector:
@@ -143,58 +144,6 @@ class BatchEvidenceInspector:
             return False
 
     def _completed_probes(self, *, allow_results=False):
-        names = {path.name for path in self.batch_dir.iterdir()}
-        if names.intersection(
-            {
-                "simulation_intent.json",
-                "simulation_raw.json",
-                *(("results.json",) if not allow_results else ()),
-                "gate.json",
-                "void.json",
-            }
-        ):
-            return False
-        plan = read_json(self.batch_dir / "probe_plan.json")
-        probes = plan.get("probes") if isinstance(plan, dict) else None
-        if not isinstance(probes, list) or not probes:
-            return False
-        expected_intents = {self.batch_dir / f"probe_{n}_intent.json"
-                            for n in range(1, (len(probes) + 7) // 8 + 1)}
-        if set(self.batch_dir.rglob("*_intent.json")) != expected_intents:
-            return False
-        evidence = {
-            name
-            for name in names
-            if name.startswith("probe_")
-            and name.endswith(
-                (
-                    "_intent.json",
-                    "_raw.json",
-                    "_response.json",
-                    "_readback.json",
-                    "_handle.json",
-                )
-            )
-        }
-        for number, offset in enumerate(range(0, len(probes), 8), start=1):
-            name = f"probe_{number}_intent.json"
-            path = self.batch_dir / name
-            expressions = [probe["expression"] for probe in probes[offset : offset + 8]]
-            intent = self.intents.load(path).snapshot
-            if (
-                intent["workflow"] != "diagnostic"
-                or [v["expression"] for v in intent["request"]["variants"]]
-                != expressions
-            ):
-                return False
-            _, receipt = self.receipts.readback(path, expected_count=len(expressions))
-            if any(
-                row.get("success") is not True or row.get("expression") != expression
-                for expression, row in zip(expressions, receipt.rows)
-            ):
-                return False
-            evidence.difference_update(
-                f"probe_{number}_{suffix}.json"
-                for suffix in ("intent", "raw", "response", "readback")
-            )
-        return not evidence
+        return has_only_completed_probes(
+            self.batch_dir, self.intents, self.receipts, allow_results=allow_results
+        )

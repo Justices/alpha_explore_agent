@@ -10,8 +10,10 @@ from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
 from alpha_research.workflows.regular.semantic_analysis import semantic_definition_inputs
+from alpha_research.workflows.regular.mechanism_history import (
+    HISTORY_LIMIT, load_history as _load_history, read_history_snapshot,
+)
 
-HISTORY_LIMIT = 12
 HISTORY_SCAN_LIMIT = 24
 
 
@@ -301,13 +303,7 @@ def prepare_history(context):
     if path.is_symlink():
         raise BatchRecoveryRequired("mechanism history path is symlinked")
     if path.exists():
-        record = read_json(path)
-        if (not isinstance(record, dict) or record.get("contract") != MEMORY_CONTRACT
-                or record.get("source_sha256") != source_sha
-                or not isinstance(record.get("observations"), list)
-                or len(record["observations"]) > HISTORY_LIMIT
-                or record.get("research_id") != context.research_id):
-            raise BatchRecoveryRequired("saved mechanism history does not match captured sources")
+        record = read_history_snapshot(context)
     else:
         record = {"contract": MEMORY_CONTRACT, "source_sha256": source_sha,
                   "research_id": context.research_id, "observations": _history(context, source_sha)}
@@ -316,10 +312,4 @@ def prepare_history(context):
 
 
 def load_history(context, expected_sha):
-    path = context.batch_dir / "mechanism_history_snapshot.json"
-    if not path.is_file() or path.is_symlink():
-        raise BatchRecoveryRequired("frozen mechanism history is missing")
-    observations, digest = prepare_history(context)
-    if digest != expected_sha:
-        raise BatchRecoveryRequired("frozen mechanism history fingerprint changed")
-    return observations
+    return _load_history(context, expected_sha)

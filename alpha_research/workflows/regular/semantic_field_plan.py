@@ -11,6 +11,10 @@ from alpha_research.progress import write_pipeline_progress
 from alpha_research.workflows.regular.semantic_knowledge import (
     FIELD, DATASET, enrich_request, project_pack, checked_environment,
 )
+from alpha_research.workflows.regular.semantic_contracts import (
+    FIELD_ATTRIBUTES, _diagnostic_projection, _fields, _dataset,
+    _dataset_request, stable_semantic_inputs, _ordered_fields,
+)
 
 POLICY = "independent_field_semantics_v2"
 CACHE_CONTRACT = "semantic_independent_field_v2"
@@ -25,7 +29,6 @@ INDEPENDENCE = (
 
 
 def _request(inputs, dataset, ids, index, environment=None):
-    from alpha_research.workflows.regular.semantic_analysis import FIELD_ATTRIBUTES, _diagnostic_projection
     fields = {row["id"]: row for row in inputs["fields"]}
     request = {
         **{key: inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in inputs},
@@ -69,7 +72,6 @@ def _call_valid(call, task, ids):
 
 
 def _check_cached(record, account, request, field):
-    from alpha_research.workflows.regular.semantic_analysis import _fields
     from alpha_research.workflows.regular.semantic_evidence import _text
     if not isinstance(record, dict) or record.get("contract") != CACHE_CONTRACT or record.get("account_namespace") != account:
         raise ResearchError("field semantic cache account or contract changed")
@@ -162,9 +164,6 @@ def _cached_call(entry):
 
 
 def validate_field_record(record, inputs, *, complete=False):
-    from alpha_research.workflows.regular.semantic_analysis import (
-        _dataset, _fields, _dataset_request, stable_semantic_inputs,
-    )
     from alpha_research.workflows.regular.semantic_evidence import _text
     environment = checked_environment(record, inputs)
     profile, calls = record.get("profile"), record.get("analysis_calls")
@@ -235,10 +234,8 @@ def validate_field_record(record, inputs, *, complete=False):
     return profile
 
 
-def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, workflow):
-    from alpha_research.workflows.regular.semantic_analysis import (
-        _ordered_fields, stable_semantic_inputs, validate_record,
-    )
+def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, workflow,
+                  validate_record):
     stable = stable_semantic_inputs(inputs)
     dataset = record["profile"]["dataset"]
     account = inputs["semantic_account_namespace"]

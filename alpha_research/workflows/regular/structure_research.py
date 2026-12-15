@@ -23,7 +23,7 @@ from alpha_research.workflows.regular.signal_review import REVIEW_CONTRACT, veri
 from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT, valid_evaluation_rule, mechanism_key
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.semantic_analysis import semantic_inputs
-from alpha_research.workflows.regular.mechanism_memory import prepare_history, load_history
+from alpha_research.workflows.regular.mechanism_history import load_history
 from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_CONTRACT, validate_semantic_profile,
 )
@@ -130,7 +130,8 @@ def load_plan(context, reference, *, current_only=False):
         raise BatchRecoveryRequired("saved Dataset structure plan is invalid") from exc
 
 
-def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda: False):
+def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda: False,
+                  prepare_history_fn=None):
     if context.field_research_version != 3:
         raise BatchRecoveryRequired("legacy field research cannot continue; original evidence retained")
     path = context.batch_dir / "dataset_structure_plan.json"
@@ -147,7 +148,9 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     description = context.dataset_selection.get("description")
     profile, profile_sha = prepare_semantics(context, decisions, identity, stopped=stopped)
     graph, graph_sha = prepare_graph(context, decisions, identity, profile, profile_sha, stopped=stopped)
-    history, history_sha = prepare_history(context)
+    if not callable(prepare_history_fn):
+        raise BatchRecoveryRequired("mechanism history provider is not configured")
+    history, history_sha = prepare_history_fn(context)
     if stopped():
         raise ResearchError("stopped before hypothesis planning")
     decision = decisions.decide("plan_dataset_structures", {
