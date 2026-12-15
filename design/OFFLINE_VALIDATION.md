@@ -1045,3 +1045,6 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - G-4 工具补强：现有 `scripts/check_architecture.py` 原先仅输出 AST 模块图、循环依赖和少量硬编码依赖边界；已扩展为完整模块依赖图与静态诊断，覆盖函数内延迟 Import、缺失模块/符号、层间依赖方向、同作用域重复定义、完全相同函数体、重复模块级字面量常量、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链及动态 import。死代码、重复实现、未使用 import 和 LoD 结果均标为候选，不自动删除或直接判错，避免误删 CLI / registry / serialization / reflection 入口。
 - 新增 `tests/test_architecture_audit.py`，用临时最小仓库 fixture 覆盖延迟 import 循环、重复定义/常量、未引用定义、未使用 import、workflow → Workbench 反向依赖、动态 import 和深层私有属性链。测试与全仓扫描均未执行；G-V10 保持 PENDING。
 - 扫描器已避免对每个定义重复遍历所有模块 AST，未引用符号判断在完整模块引用集合建立后统一执行。该实现优化仍需固定 HEAD 的实际运行结果验证。
+
+- 架构扫描器另输出依赖 fan-in / fan-out Top 30，供人工识别被过度依赖的基础模块与职责过宽的编排模块；该指标只用于定位，不以扇入/扇出数值单独判定 SRP / DIP 违反。
+- 未引用符号分析现合并 Name Load、ImportFrom 导入名及 Attribute 成员引用后再判断，降低被其他模块导入的公开 API 被误报为死代码的概率；仍无法完整识别反射、插件注册和字符串分派，因此只输出候选。
