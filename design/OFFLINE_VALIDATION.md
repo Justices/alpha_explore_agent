@@ -1027,3 +1027,8 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 
 
 - Campaign 列表的 `request.dataset_ids` 也可能覆盖完整 Campaign Dataset 范围，已一并收敛为 `dataset_ids_count` 摘要；`/api/campaign-detail?view=selected_datasets` 提供已选 Dataset 的分页只读视图，CampaignsPanel 增加对应入口。这样 Campaign 列表响应不再内嵌已选 Dataset、子任务、未解决项或未选择 Dataset 全量集合。
+
+
+- G-1 对研究认知页面继续核对发现，原 Dataset 下拉框直接消费 `catalogDatasets` 的完整目录。现已改为复用 `catalogDatasetPage`，增加 Dataset ID / 名称搜索、页码与每页条数控制，并仅渲染当前页及当前已选项；范围变化清空旧选择，搜索/翻页不丢失已选 Dataset 的有效身份缓存。该修改只调整目录读取与展示，不改变方向/资产的 cursor 扫描和知识历史 offset 分页。
+- G-2 对前端 11 个共享 API 模块中提取到的 29 个显式 `/api/*` 路径进行静态比对，均能在当前 `workbench/http/handler.py` 找到对应路由字面量；覆盖 Campaign detail / summary、目录、字段预研、反馈、认知、启动、Task、Alpha、Evaluation、Records 等端点。此项是路由存在性静态检查，不等于每个请求字段、响应 schema 和错误状态已通过 HTTP 执行验证；完整契约验证仍列入 G-V04 / G-V05。
+- G-4 全量 import graph / cycle / duplicate / dead-code 扫描仍未执行；当前只完成 Workbench、三流程入口、Campaign、Qualification / Feedback 等主要边界的人工静态审查。不得把局部检查标记为全仓架构验收通过。
