@@ -6,23 +6,45 @@ import { useWorkbenchStore } from '../shared/state/workbench.js'
 const route = useRoute()
 const store = useWorkbenchStore()
 const currentPage = computed(() => pageByName[route.name] || pageByName.overview)
+const activeGroup = computed(() => currentPage.value.groupId)
 watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
 </script>
 <template>
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand"><span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div></div>
+      <RouterLink class="brand" to="/overview" aria-label="返回研究总览">
+        <span class="logo">α</span><div>ALPHA LAB<small>量化研究工作台</small></div>
+      </RouterLink>
+      <div class="sidebar-caption">WORKSPACE NAVIGATION</div>
       <nav aria-label="工作台导航">
-        <section v-for="group in navigation" :key="group.id" class="nav-group" :aria-label="group.label">
-          <div class="navlabel">{{ group.label }}</div>
-          <RouterLink v-for="[name,path,label] in group.pages" :key="name" :to="path">{{ label }}</RouterLink>
+        <section v-for="(group,index) in navigation" :key="group.id"
+          class="nav-group" :class="{'nav-group-active':activeGroup===group.id}"
+          :aria-label="group.label">
+          <div class="nav-group-heading">
+            <span class="nav-index">{{ String(index+1).padStart(2,'0') }}</span>
+            <div class="nav-group-copy">
+              <div class="navlabel">{{ group.label.replace(/^\\d+ · /,'') }}</div>
+              <small>{{ group.description }}</small>
+            </div>
+            <span v-if="activeGroup===group.id" class="group-indicator" aria-label="当前模块"></span>
+          </div>
+          <RouterLink v-for="[name,path,label] in group.pages" :key="name" :to="path"
+            :aria-current="route.name===name?'page':undefined">
+            <span class="nav-link-marker"></span><span>{{ label }}</span>
+          </RouterLink>
         </section>
       </nav>
-      <div class="sidebarfoot"><span class="dot"></span> 与现有 Agent 后端共享状态<small>无模拟数据</small></div>
+      <div class="sidebarfoot">
+        <span class="dot"></span> 与现有 Agent 后端共享状态
+        <small>本地工作台 · 无模拟数据</small>
+      </div>
     </aside>
     <div class="main">
       <header>
-        <div>{{ currentPage.group }} <span class="sep">/</span> <strong>{{ currentPage.label }}</strong></div>
+        <div class="breadcrumb">
+          <span>{{ currentPage.group }}</span><span class="sep">/</span>
+          <strong>{{ currentPage.label }}</strong>
+        </div>
         <div class="header-actions">
           <span v-if="store.credentials?.configured" class="tag good">BRAIN 凭证已配置（登录待验证）</span>
           <span v-else-if="store.errors.credentials" class="tag warn">凭证状态未知</span>
