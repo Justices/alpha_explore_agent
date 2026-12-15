@@ -112,7 +112,130 @@ def scan():
         if name not in index:
             visit(name)
     errors.extend("dependency cycle: " + " -> ".join(cycle) for cycle in cycles)
+    # Additional whole-repository diagnostics. These are deliberately reported as
+    # review candidates, not automatic failures: public entrypoints, plugin hooks,
+    # registries and string-based dispatch can make a symbol appear unused.
+    module_names = set(modules)
+    loaded_names = {}
+    imported_names = {}
+    duplicate_definitions = []
+    duplicate_bodies = {}
+    unreferenced_definitions = []
+    unused_imports = []
+    long_modules = []
+    long_functions = []
+    private_attribute_chains = []
+    dynamic_imports = []
+
+    def scope_definitions(body, scope):
+        seen = {}
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name in seen:
+                    duplicate_definitions.append({
+                        "module": scope, "name": node.name,
+                        "lines": [seen[node.name], node.lineno],
+                    })
+                seen[node.name] = node.lineno
+                if isinstance(node, ast.ClassDef):
+                    scope_definitions(node.body, scope + "." + node.name)
+
+    def attribute_chain(node):
+        depth = 0
+        private = []
+        current = node
+        while isinstance(current, ast.Attribute):
+            depth += 1
+            if current.attr.startswith("_") and not current.attr.startswith("__"):
+                private.append(current.attr)
+            current = current.value
+        return depth, private
+
+    for name, (path, tree) in modules.items():
+        relative = path.relative_to(ROOT).as_posix()
+        source_lines = len(path.read_text(encoding="utf-8-sig").splitlines())
+        if source_lines > 1000:
+            long_modules.append({"module": name, "lines": source_lines})
+        scope_definitions(tree.body, name)
+        loaded = {
+            node.id for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+        loaded_names[name] = loaded
+        imports = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    bound = alias.asname or alias.name.split(".")[0]
+                    imports.append((bound, node.lineno, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name != "*":
+                        imports.append((alias.asname or alias.name, node.lineno,
+                                        (node.module or "") + "." + alias.name))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                lines = (getattr(node, "end_lineno", node.lineno) - node.lineno + 1)
+                if lines > 150:
+                    long_functions.append({
+                        "module": name, "function": node.name,
+                        "line": node.lineno, "lines": lines,
+                    })
+                normalized = ast.dump(node, annotate_fields=True, include_attributes=False)
+                duplicate_bodies.setdefault(normalized, []).append({
+                    "module": name, "function": node.name, "line": node.lineno,
+                })
+            elif isinstance(node, ast.Call):
+                func = node.func
+                if ((isinstance(func, ast.Name) and func.id == "__import__")
+                        or (isinstance(func, ast.Attribute) and func.attr == "import_module")):
+                    dynamic_imports.append({
+                        "module": name, "line": node.lineno,
+                        "call": ast.unparse(func),
+                    })
+            if isinstance(node, ast.Attribute):
+                depth, private = attribute_chain(node)
+                if depth >= 4 or (depth >= 3 and private):
+                    private_attribute_chains.append({
+                        "module": name, "line": node.lineno,
+                        "depth": depth, "private_members": private,
+                        "expression": ast.unparse(node)[:180],
+                    })
+        imported_names[name] = imports
+        for bound, line, target in imports:
+            if bound not in loaded:
+                unused_imports.append({
+                    "module": name, "line": line, "name": bound, "target": target,
+                })
+
+        # Candidate only: dynamic registration, external CLI entrypoints and
+        # serialization hooks are not statically discoverable.
+        if not name.endswith(".__init__"):
+            top_level = [
+                node for node in tree.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and not node.name.startswith("__") and node.name != "main"
+            ]
+            for node in top_level:
+                references = 0
+                for other_name, (_, other_tree) in modules.items():
+                    references += sum(
+                        1 for ref in ast.walk(other_tree)
+                        if isinstance(ref, ast.Name) and isinstance(ref.ctx, ast.Load)
+                        and ref.id == node.name
+                    )
+                if references == 0:
+                    unreferenced_definitions.append({
+                        "module": name, "name": node.name, "line": node.lineno,
+                    })
+
+    duplicate_body_groups = [
+        rows for rows in duplicate_bodies.values() if len(rows) > 1
+    ]
+    # Identical ASTs across modules are useful review leads, but can be
+    # intentional protocol adapters or test fixtures; do not fail the scan.
+    duplicate_body_groups.sort(key=lambda rows: (-len(rows), rows[0]["module"]))
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
     data = project.get("tool", {}).get("setuptools", {}).get("package-data", {})
     for package, patterns in data.items():
         for pattern in patterns:
@@ -126,8 +249,34 @@ def scan():
     for entry in ("alpha_research/__main__.py", "alpha_research/cli.py", "workbench/serve.py"):
         if ROOT / entry not in sources:
             errors.append("missing/invalid entrypoint: " + entry)
-    return {"mode": "static_only", "parsed_files": len(sources), "modules": len(modules),
-            "dependency_cycles": cycles, "errors": sorted(set(errors))}
+    return {
+        "mode": "static_only",
+        "parsed_files": len(sources),
+        "modules": len(modules),
+        "dependency_edges": sum(len(targets) for targets in graph.values()),
+        "dependency_cycles": cycles,
+        "errors": sorted(set(errors)),
+        "diagnostics": {
+            "duplicate_definitions_in_scope": duplicate_definitions,
+            "identical_function_ast_groups": duplicate_body_groups[:100],
+            "unreferenced_top_level_definitions": unreferenced_definitions[:200],
+            "unused_import_candidates": unused_imports[:300],
+            "long_modules_over_1000_lines": long_modules,
+            "long_functions_over_150_lines": long_functions[:200],
+            "deep_or_private_attribute_chains": private_attribute_chains[:300],
+            "dynamic_import_calls": dynamic_imports,
+        },
+        "diagnostic_counts": {
+            "duplicate_definitions_in_scope": len(duplicate_definitions),
+            "identical_function_ast_groups": len(duplicate_body_groups),
+            "unreferenced_top_level_definitions": len(unreferenced_definitions),
+            "unused_import_candidates": len(unused_imports),
+            "long_modules_over_1000_lines": len(long_modules),
+            "long_functions_over_150_lines": len(long_functions),
+            "deep_or_private_attribute_chains": len(private_attribute_chains),
+            "dynamic_import_calls": len(dynamic_imports),
+        },
+    }
 
 
 if __name__ == "__main__":
