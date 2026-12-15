@@ -436,8 +436,8 @@ class QueryService:
             for row in pool["entries"]
         )
 
-    def events(self, task_id):
-        row = self.tasks.load(task_id)
+    def events(self, task_id, *, row=None):
+        row = self.tasks.load(task_id) if row is None else row
         return recent_progress(self.tasks.logs(task_id) / (row["launch_id"] + ".jsonl"))
 
     def capacity(self):
@@ -534,6 +534,7 @@ class QueryService:
         allocation, pending = capacity["scheduler"], capacity["platform"]
         for row in rows:
             task_id = row["task_id"]
+            binding = self.tasks.binding(task_id)
             row["contract_compatible"] = current_research_contract(row)
             row["reserved_slots"] = (
                 allocation["allocations"].get(task_id, 0)
@@ -554,9 +555,9 @@ class QueryService:
             row["pending_simulations"] = (
                 pending["by_task"].get(task_id, 0) if self.runtime is not None else None
             )
-            row["expression_queue"] = self.expression_queue(task_id)
-            row["native_simulations"] = self.native_simulations(task_id)
-            events = self.events(task_id) if row.get("launch_id") else []
+            row["expression_queue"] = self.expression_queue(task_id, binding=binding)
+            row["native_simulations"] = self.native_simulations(task_id, binding=binding)
+            events = self.events(task_id, row=row) if row.get("launch_id") else []
             row["pipeline_stages"] = latest_pipeline_stages(events)
             row["pipeline_metrics"] = observed_pipeline_metrics(events)
             # Account-owned HTTP metrics are not in the child launch log.
@@ -577,10 +578,10 @@ class QueryService:
             "items": rows,
         }
 
-    def native_simulations(self, task_id):
+    def native_simulations(self, task_id, *, binding=None):
         """Read current native intent states, not fabricated Regular groups."""
-        binding = self.tasks.binding(task_id)
-        root = self.tasks.workspace(task_id) / "state" / "research_v1_1"
+        binding = self.tasks.binding(task_id) if binding is None else binding
+        root = binding.root / "state" / "research_v1_1"
         results = {}
         for workflow, directory in (("super", "super_runs"), ("optimization", "optimization")):
             folder = root / directory
@@ -613,8 +614,9 @@ class QueryService:
                 results[workflow] = counts
         return results
 
-    def expression_queue(self, task_id):
-        runs = self.tasks.workspace(task_id) / "runs"
+    def expression_queue(self, task_id, *, binding=None):
+        binding = self.tasks.binding(task_id) if binding is None else binding
+        runs = binding.root / "runs"
         counts = {
             "published_groups": 0,
             "published_expressions": 0,
@@ -626,7 +628,6 @@ class QueryService:
             "unresolved": 0,
             "budget_skipped": 0,
         }
-        binding = self.tasks.binding(task_id)
         for path in runs.rglob("field_research_plan.json"):
             if path.is_symlink():
                 counts["unresolved"] += 1
