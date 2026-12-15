@@ -18,7 +18,7 @@ test('Dataset pages support all eligible universes without transferring the full
   const original=globalThis.fetch
   let requested=''
   const body={
-    complete:true,count_is_partial:false,categories:[],
+    complete:true,count_is_partial:false,categories:[],missing_universes:[],
     datasets:[{id:'analyst10',name:'Analyst Estimates'},{id:'fundamental6',name:'Fundamentals'}],
     items:[{id:'fundamental6',name:'Fundamentals',universes:['TOP3000']}],
     page:2,page_size:20,total:21,total_pages:2

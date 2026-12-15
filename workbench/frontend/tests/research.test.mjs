@@ -84,7 +84,7 @@ test('Campaign detail API requests a bounded view and validates response identit
   const original=globalThis.fetch
   let requested=''
   const body={campaign_id:'campaign-1',task_id:'task-1',view:'subtasks',
-    items:[{dataset_id:'dataset-3'}],page:2,page_size:2,total:5,total_pages:3}
+    items:[{dataset_id:'dataset-3'},{dataset_id:'dataset-4'}],page:2,page_size:2,total:5,total_pages:3}
   globalThis.fetch=async url=>{
     requested=String(url)
     return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body}
@@ -96,7 +96,7 @@ test('Campaign detail API requests a bounded view and validates response identit
     assert.equal(query.get('view'),'subtasks')
     assert.equal(query.get('page'),'2')
     assert.equal(query.get('page_size'),'2')
-    assert.equal(result.items[0].dataset_id,'dataset-3')
+    assert.deepEqual(result.items.map(item=>item.dataset_id),['dataset-3','dataset-4'])
   }finally{globalThis.fetch=original}
 })
 
