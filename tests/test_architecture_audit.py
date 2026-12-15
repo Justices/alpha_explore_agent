@@ -209,6 +209,31 @@ class ArchitectureAuditTests(unittest.TestCase):
         self.assertEqual(len(diagnostics["dynamic_import_calls"]), 1)
         self.assertTrue(diagnostics["deep_or_private_attribute_chains"])
 
+    def test_property_accessors_and_protocol_stubs_are_not_duplicate_implementations(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "class Gateway:\n"
+            "    @property\n"
+            "    def alpha_lookup(self): return self._alpha_lookup\n"
+            "    @alpha_lookup.setter\n"
+            "    def alpha_lookup(self, value): self._alpha_lookup = value\n"
+            "class Port:\n"
+            "    def request(self): ...\n"
+            "    def execute(self): ...\n",
+            encoding="utf-8",
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        diagnostics = report["diagnostics"]
+        self.assertFalse(any(
+            row["module"] == "alpha_research.a.Gateway" and row["name"] == "alpha_lookup"
+            for row in diagnostics["duplicate_definitions_in_scope"]
+        ))
+        self.assertFalse(any(
+            any(item["module"] == "alpha_research.a" and item["function"] in {"request", "execute"}
+                for item in group["functions"])
+            for group in diagnostics["identical_function_body_groups"]
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
