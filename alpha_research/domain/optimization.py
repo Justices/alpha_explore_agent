@@ -1,5 +1,6 @@
 """Domain Optimization source lineage, independent branches and run aggregation."""
 
+import hashlib
 import json
 from dataclasses import dataclass, replace
 
@@ -166,3 +167,27 @@ class OptimizationRun:
             or branch.settings_json != self.settings_json
         ):
             raise ValueError("branch changes its source run or locked scope")
+
+
+def source_properties(details):
+    """Return the immutable Alpha definition, excluding changing performance metrics."""
+    family = str(details.get("type") or "").upper()
+    settings = details.get("settings") if isinstance(details.get("settings"), dict) else {}
+    if family == "REGULAR":
+        definition = {"regular": details.get("regular")}
+    else:
+        block = details.get("super") if isinstance(details.get("super"), dict) else {}
+        definition = {
+            "selection": details.get("selection") or block.get("selection"),
+            "combo": details.get("combo") or block.get("combo"),
+        }
+    return {"id": details.get("id"), "type": family, "settings": settings, **definition}
+
+
+def source_properties_digest(details):
+    """Stable digest used by Optimization source identity and repository checks."""
+    raw = json.dumps(
+        source_properties(details), ensure_ascii=False, sort_keys=True,
+        separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
