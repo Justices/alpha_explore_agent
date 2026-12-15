@@ -126,6 +126,24 @@ class LocalQueryPaginationTest(unittest.TestCase):
             self.assertEqual(result["unresolved"], 1)
             self.assertEqual(result["waiting"], 0)
 
+    def test_invalid_group_shape_cannot_publish_partial_or_negative_counts(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            batch = root / "runs" / "batch-12345678"
+            batch.mkdir(parents=True)
+            service = QueryService(root=root)
+            binding = SimpleNamespace(root=root, layout="isolated")
+            for groups in ({}, [{"group": 1, "size": 2}, {"group": 2, "size": -1}],
+                           [{"group": 1, "size": True}], [{"size": 2}]):
+                with self.subTest(groups=groups):
+                    (batch / "field_research_plan.json").write_text(json.dumps({
+                        "schema_version": 2, "groups": groups}), encoding="utf-8")
+                    result = service.expression_queue("task", binding=binding)
+                    self.assertEqual(result["unresolved"], 1)
+                    self.assertEqual(result["published_groups"], 0)
+                    self.assertEqual(result["published_expressions"], 0)
+                    self.assertEqual(result["waiting"], 0)
+
     def test_slot_status_does_not_load_task_telemetry(self):
         tasks = Mock()
         tasks.list.return_value = [{"status": "queued"}, {"status": "exited"}]

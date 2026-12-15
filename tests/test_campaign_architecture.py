@@ -25,5 +25,30 @@ class CampaignArchitectureTests(unittest.TestCase):
         self.assertIn("class CampaignRunner:", runner)
 
 
+class CampaignCheckpointIdentityTests(unittest.TestCase):
+    def test_save_rejects_foreign_or_deleted_checkpoint_even_with_matching_revision(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            records = Mock()
+            repo = CampaignRepository(root, records)
+            campaign_id = "a" * 32
+            path = root / "state/research_v1_1/campaign_runs" / (campaign_id + ".json")
+            path.parent.mkdir(parents=True)
+            state = {"campaign_id": campaign_id, "updated_at": "same"}
+            for saved in ({"campaign_id": "b" * 32, "updated_at": "same"},
+                          {**state, "deleted_at": "deleted"}):
+                with self.subTest(saved=saved):
+                    path.write_text(json.dumps(saved), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "checkpoint changed"):
+                        repo.save(dict(state), path)
+                    self.assertEqual(json.loads(path.read_text(encoding="utf-8")), saved)
+                    records.put.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

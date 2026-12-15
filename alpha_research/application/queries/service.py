@@ -643,7 +643,15 @@ class QueryService:
                 plan = read_trusted_json(path, label="field research plan")
                 if not isinstance(plan, dict) or plan.get("schema_version") != 2:
                     raise ValueError("unreadable field plan")
-                for entry in plan["groups"]:
+                groups = plan.get("groups")
+                if not isinstance(groups, list) or any(
+                    not isinstance(entry, dict)
+                    or type(entry.get("size")) is not int or entry["size"] <= 0
+                    or type(entry.get("group")) not in (int, str)
+                    for entry in groups
+                ):
+                    raise ValueError("unreadable field plan groups")
+                for entry in groups:
                     counts["published_groups"] += 1
                     counts["published_expressions"] += entry["size"]
                     batch = path.parent

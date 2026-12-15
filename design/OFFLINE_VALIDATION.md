@@ -1127,3 +1127,10 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - POSIX 可信文件打开增加 O_NONBLOCK，避免 FIFO 在 fstat 常规文件验证之前阻塞读取线程；保留原 O_NOFOLLOW、目录描述符及错误契约。Windows 实现不变。
 - native history 和 workspace report 多归属记录移除旧 task_id 并明确 contract_compatible=false、ownership_ambiguous=true，禁止误认唯一归属。补充对应回归素材及有超时保护的 FIFO 测试，未执行。
 - 未触发集中 CI；不改变真实执行、预算、资格或恢复规则。六原则复核：文件安全仍由 state 单一 owner 持有，查询投影仍只读；未增加新接口或依赖。实际替换行为与跨平台回归待最终验收。
+
+
+### G 增量：Campaign checkpoint 与遥测结构校验
+
+- Campaign save 在既有版本比较之外校验保存对象的 Campaign ID 和删除标记，拒绝同 revision 的异身份或已删除 checkpoint，避免覆盖错误记录。修正方法 docstring 和未使用 import。
+- Regular 只读遥测在累计统计前校验 groups 容器、组 identity 类型和正整数 size；错误计划保持 unresolved，不生成负数、布尔或部分发布计数。保留实际执行计划与预算 owner，不改变执行准入。
+- 新增对应回归素材，未执行；CI push 暂停仍有效。六原则局部核对：checkpoint 仍由原 repository 持有，遥测仍为只读投影，无新依赖或执行权限；LSP 与跨平台行为待集中验收。

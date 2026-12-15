@@ -5,7 +5,6 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.trusted_evidence import read_trusted_json
-from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.workflows.regular.campaign.deletion import CampaignDeletionPlan
 from alpha_research.progress import write_progress
@@ -46,8 +45,8 @@ class CampaignRepository:
             self.deletion_plan(campaign_id).execute(root=deletion_root, key=deletion_key)
 
     def publish_record(self, kind, record):
-        store = self.records
         """Upsert a versioned record without timestamp regressions."""
+        store = self.records
         identity = {
             "campaign": "campaign_id",
             "dataset_subtask": "subtask_id",
@@ -96,9 +95,10 @@ class CampaignRepository:
             raise ValueError("Campaign checkpoint path differs from its identity")
         if path.exists():
             saved = read_trusted_json(path, label="Campaign state")
-            if not isinstance(saved, dict) or saved.get("updated_at") != state.get(
-                "updated_at"
-            ):
+            if (not isinstance(saved, dict)
+                    or saved.get("campaign_id") != state["campaign_id"]
+                    or saved.get("deleted_at")
+                    or saved.get("updated_at") != state.get("updated_at")):
                 raise ValueError("Campaign checkpoint changed; reload before saving")
         summaries = CampaignCoverageProjection(state).summarize()
         completed = completed_item_indexes(state)
