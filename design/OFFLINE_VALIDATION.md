@@ -998,3 +998,14 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - 新增真实本地 Python HTTP 回归素材，使用临时 state-root 与空平台凭证，覆盖 /api/record-page、/api/alpha-results manual/指定 ID、非法 5-ID、/api/runtime-history、/api/status policy/overview/非法视图；对只读请求 patch WorkbenchWorkspace.open 为失败，确保不启动研究或平台运行时。
 - main 与开发分支固定 SHA 比较：main 独有 4 个 Records 提交；逐文件核对阈值/策略 SHA 只读、toRaw 克隆、Records 分页/CAS、CSS 及原测试覆盖。开发分支版本更完整，无需直接 cherry-pick；分叉集成待 G 验收及单独授权。
 - 以上新增 HTTP/Node/浏览器/Python 用例均未执行，未触发 CI。无真实模型、BRAIN、Simulation、Alpha 提交或平台写操作。
+
+
+## 2026-12-15 · G 包源码审计继续（UI / API / 生命周期 / 验收矩阵）
+
+- 本轮继续沿用 `refactor/configurable-codex-agy-runtime`，未合并 main、未切换开发基线。分支源码提交包含：五组业务生命周期导航、当前模块/页面双层状态、导航到路由映射契约；研究创建、字段预研和平台目录的 Dataset 选择改为服务端分页，复用 `catalogDatasetPage` 与 `PaginationControls`，保留未指定 Universe 的全范围探索语义及跨页选择。新增/更新 Node 合同素材，但没有运行。
+- Vue 页面逐项静态核对：总览使用有界状态预览；研究任务、Campaign、Runtime、启动历史、候选、审核、手工记录、Dataset、Field、Graph、知识方向/资产/历史、反馈 Inbox 均使用服务端分页或游标；启动事件为有界投影；手工记录完整快照只在编辑事务中读取；对比最多按指定 ID 重新读取四条。系统模型注册信息为配置目录。当前未发现 Vue 列表直接渲染完整 Task/Campaign/Alpha/Record/Field 历史集合。
+- API 静态核对覆盖任务/启动/目录/字段/图谱/成果/审核/记录/反馈/认知/凭证/研究创建等 GET/POST 路由，逐项对照前端 API 模块、HTTP handler、WorkbenchCommands 和 QueryService。未发现本轮新增分页接口缺少后端 owner；旧无查询参数全量读取路由仍保留兼容语义，Vue 列表使用分页接口。新增导航路由映射与 Dataset 可选 Universe 分页合同用例，均未执行。
+- 三流程调用链静态复核：Regular Campaign/Case/Batch、Super native selection/combo、Optimization immutable source/branch 均由 ResearchApplication 统一启动；Workflow 分别持有执行与恢复入口；停止经 Workspace/Supervisor stop flag；资格与反馈由 RegularBatchQualification、SuperCompletion、OptimizationCompletion 及 Regular/Native FeedbackReview 持有。Regular 顺序保持 readback → RA → local self-correlation → platform PC/SC / pairwise → Candidate audit；Native completion 在 readback 后记录资格与反馈快照。此项为源码链路核对，不证明运行时恢复时序。
+- 六原则局部复核覆盖 Workbench 与领域依赖方向、三流程 Workflow、Campaign 组成、Native Qualification/Feedback 与本轮 Vue 分页边界。新增 `design/G_ACCEPTANCE_MATRIX.md`，将 G-1 至 G-5 的源码范围、模块、测试命令和通过条件集中登记。
+- **未关闭项：** 当前固定 HEAD 的完整 AST/import graph（含延迟导入）与循环依赖检测、全仓重复代码/死代码扫描、六原则全仓逐模块扫描尚未执行；不能以局部 architecture tests 或人工阅读替代。G-V01 至 G-V12 的 Node、Python HTTP、工作流恢复、Vue build、浏览器 E2E、跨平台固定 SHA 验证全部 PENDING。按用户要求，本轮没有运行自动化测试、npm build、浏览器交互或 CI。
+- 没有读取真实模型凭证、调用真实模型、BRAIN、Simulation、Alpha 提交或平台写操作；没有合并 main。
