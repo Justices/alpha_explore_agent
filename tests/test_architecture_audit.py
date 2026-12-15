@@ -1,0 +1,88 @@
+"""Contract tests for the static architecture scanner; fixtures never import app code."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "alpha_architecture_audit", ROOT / "scripts" / "check_architecture.py"
+)
+AUDIT = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(AUDIT)
+
+
+class ArchitectureAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        for folder in ("alpha_research", "workbench", "tests", "scripts", "deploy"):
+            (self.root / folder).mkdir()
+        for path in (
+            "alpha_research/__init__.py",
+            "alpha_research/__main__.py",
+            "alpha_research/cli.py",
+            "workbench/__init__.py",
+            "workbench/serve.py",
+            "setup.py",
+        ):
+            (self.root / path).write_text("", encoding="utf-8")
+        (self.root / "pyproject.toml").write_text(
+            "[tool.setuptools.package-data]\n", encoding="utf-8"
+        )
+
+    def test_scan_includes_function_local_imports_in_cycle_graph(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "import alpha_research.b\n", encoding="utf-8"
+        )
+        (self.root / "alpha_research/b.py").write_text(
+            "def delayed():\n    import alpha_research.a\n",
+            encoding="utf-8",
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(any(
+            set(cycle) == {"alpha_research.a", "alpha_research.b"}
+            for cycle in report["dependency_cycles"]
+        ))
+
+    def test_scan_reports_duplicate_dead_code_and_unused_import_candidates(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "import json\n"
+            "def repeated(): return 1\n"
+            "def repeated(): return 2\n"
+            "def orphan(): return 3\n",
+            encoding="utf-8",
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        diagnostics = report["diagnostics"]
+        self.assertTrue(diagnostics["duplicate_definitions_in_scope"])
+        self.assertTrue(any(
+            row["name"] == "orphan"
+            for row in diagnostics["unreferenced_top_level_definitions"]
+        ))
+        self.assertTrue(any(
+            row["name"] == "json"
+            for row in diagnostics["unused_import_candidates"]
+        ))
+
+    def test_scan_reports_dynamic_imports_and_deep_private_chains(self):
+        (self.root / "alpha_research/a.py").write_text(
+            "import importlib\n"
+            "def load(name): return importlib.import_module(name)\n"
+            "def inspect(obj): return obj._runtime.client.session.request()\n",
+            encoding="utf-8",
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        diagnostics = report["diagnostics"]
+        self.assertEqual(len(diagnostics["dynamic_import_calls"]), 1)
+        self.assertTrue(diagnostics["deep_or_private_attribute_chains"])
+
+
+if __name__ == "__main__":
+    unittest.main()
