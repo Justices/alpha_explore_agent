@@ -123,6 +123,25 @@ class ArchitectureAuditTests(unittest.TestCase):
         self.assertTrue(any("infrastructure depends on application/control plane" in error
                             for error in report["errors"]))
 
+    def test_workbench_adapter_cannot_import_workflow_implementation(self):
+        (self.root / "workbench/application").mkdir()
+        (self.root / "workbench/application/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "workbench/application/commands.py").write_text(
+            "from alpha_research.workflows.regular import workflow\\n",
+            encoding="utf-8",
+        )
+        (self.root / "alpha_research/workflows").mkdir()
+        (self.root / "alpha_research/workflows/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/regular").mkdir()
+        (self.root / "alpha_research/workflows/regular/__init__.py").write_text("", encoding="utf-8")
+        (self.root / "alpha_research/workflows/regular/workflow.py").write_text(
+            "", encoding="utf-8"
+        )
+        with patch.object(AUDIT, "ROOT", self.root):
+            report = AUDIT.scan()
+        self.assertTrue(any("Workbench adapter bypasses application boundary" in error
+                            for error in report["errors"]))
+
     def test_knowledge_domain_cannot_depend_on_concrete_model_adapters(self):
         (self.root / "alpha_research/knowledge").mkdir()
         (self.root / "alpha_research/knowledge/__init__.py").write_text("", encoding="utf-8")
