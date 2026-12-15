@@ -5,8 +5,8 @@ from dataclasses import fields
 
 from alpha_research.domain.native_execution import NativeExecution
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.workflows.super_alpha.aggregate import SuperRun
-from alpha_research.workflows.optimization.aggregate import (
+from alpha_research.domain.super_run import SuperRun
+from alpha_research.domain.optimization import (
     CandidateBranch,
     OptimizationRun,
     SourceIdentity,
