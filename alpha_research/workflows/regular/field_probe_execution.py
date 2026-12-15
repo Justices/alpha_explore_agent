@@ -1,7 +1,6 @@
 """Use the existing diagnostic simulation coordinator and verified readbacks."""
 from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, make_observation, probe_cache_scope
 from alpha_research.state.filesystem import LocalFileSystem as FS
-from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.state.store import read_json, file_sha256
 from alpha_research.state.task_workspace import task_identity

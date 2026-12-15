@@ -5,7 +5,7 @@ from pathlib import Path
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.mock_workspace import marker_path
-from alpha_research.state.store import atomic_write_json, read_json, file_sha256
+from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.state.task_workspace import task_identity
 from alpha_research.state.workspaces import WorkspaceRegistry
 from alpha_research.workflows.regular.batch_repository import BatchRepository

@@ -21,7 +21,7 @@ from alpha_research.research_cycle.engine import (
     OfflineResearchCycle,
     OfflineSimulationGateway,
 )
-from alpha_research.state.store import atomic_write_json, read_json
+from alpha_research.state.store import read_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import write_sealed_json, is_sealed_state

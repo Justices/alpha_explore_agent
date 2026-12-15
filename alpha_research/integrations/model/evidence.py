@@ -1,7 +1,6 @@
 """Model-specific identity checks over provider-neutral trusted evidence I/O."""
 from contextlib import contextmanager
 import re
-from pathlib import Path
 
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.state.filesystem import LocalFileSystem

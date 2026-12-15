@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 
 from alpha_research.agents.governance import ModelCallLedger
 from alpha_research.integrations.model.evidence import read_trusted_json, check_trusted_path

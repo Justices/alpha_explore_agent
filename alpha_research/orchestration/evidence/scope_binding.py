@@ -6,7 +6,6 @@ Never return an executable token, a live grant or a positive dispatch signal.
 """
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from alpha_research.orchestration.evidence.platform_read import inspect_platform_read_evidence
 from alpha_research.orchestration.admission.simulation import inspect_staged_simulation_attempt

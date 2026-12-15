@@ -2,7 +2,6 @@ from alpha_research.simulation.repository import IntentRepository
 from alpha_research.simulation.receipts import SimulationReceiptStore
 
 """File-backed scalable Bloom filter for completed backtests."""
-from datetime import datetime
 import hashlib
 import json
 import math

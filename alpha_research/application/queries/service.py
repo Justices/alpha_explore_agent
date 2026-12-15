@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 import hashlib
-import json
 from pathlib import Path
 from types import SimpleNamespace
 

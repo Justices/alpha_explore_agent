@@ -5,7 +5,6 @@ never be promoted to an authoritative Task or recovery journal. Callers
 choose their domain-specific error type; this helper performs no mutations.
 """
 import json
-from pathlib import Path
 from alpha_research.state.filesystem import LocalFileSystem
 
 

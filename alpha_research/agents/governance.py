@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from contextlib import contextmanager
 from pathlib import Path
 
-from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _sha
 from alpha_research.state.sealed import write_sealed_json, is_sealed_state

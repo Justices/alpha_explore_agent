@@ -1,7 +1,6 @@
 """Canonical launch manifests and read-only process evidence projections."""
 
 import json
-import re
 from pathlib import Path
 
 from alpha_research.integrations.process.observation import ProcessObserver
