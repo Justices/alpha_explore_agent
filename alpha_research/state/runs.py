@@ -10,7 +10,7 @@ from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state import native_codec as codec
-from alpha_research.workflows.optimization.aggregate import (
+from alpha_research.domain.optimization import (
     OptimizationRun,
     SourceIdentity,
 )
@@ -198,15 +198,13 @@ class RunRepository:
         return source, self.source_details(source)
 
     def source_details(self, source):
-        from alpha_research.workflows.optimization.contracts import (
-            _source_properties_digest,
-        )
+        from alpha_research.domain.optimization import source_properties_digest
 
         details = self.read_evidence(source.snapshot_ref)
         if (
             fingerprint_json(details) != source.snapshot_sha256
             or details.get("id") != source.alpha_id
-            or _source_properties_digest(details) != source.properties_sha256
+            or source_properties_digest(details) != source.properties_sha256
         ):
             raise ValueError("source snapshot identity or definition changed")
         return details
