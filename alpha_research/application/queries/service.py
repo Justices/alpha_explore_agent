@@ -81,6 +81,9 @@ class QueryService:
     def task(self, task_id, *, task_record=None, binding=None):
         task_record = self.tasks.load(task_id) if task_record is None else task_record
         binding = self.tasks.binding(task_id) if binding is None else binding
+        if (not isinstance(task_record, dict) or task_record.get("task_id") != task_id
+                or binding.task_id != task_id):
+            raise ValueError("task query binding identity mismatch")
         from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
         if task_record.get("workflow") in COGNITION_WORKFLOWS:
             from alpha_research.application.queries.cognition import cognition_status
