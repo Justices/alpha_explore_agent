@@ -106,7 +106,8 @@
 - Workbench HTTP / UI 是适配层；命令经 `WorkbenchCommands`、`ResearchApplication` 和既有 Query / Workspace owner。
 - `alpha_research.integrations.brain.platform_catalog` 与 Data Intelligence 域不反向依赖 Workbench 或具体 Workflow；Workbench 的 `PlatformCatalog` 是组合适配器。
 - Knowledge 域不得依赖具体 model / platform integration；通用可信证据路径和安全文件读取由 `alpha_research.state.trusted_evidence` 持有，模型层只通过兼容适配器映射回 `ModelError`。
-- State 持久化不得反向依赖 Workflow 聚合；Super / Optimization 聚合与源定义摘要由 `alpha_research.domain` 持有，原 Workflow aggregate 模块保留兼容 re-export。\n- Workbench 应用层不直接导入 Workflow 实现；跨 Dataset 字段预研使用的 `MAX_PROBES_PER_FIELD` 是领域预算策略，由 `domain.field_probe_policy` 持有，Regular Workflow 只保留兼容导出。
+- State 持久化不得反向依赖 Workflow 聚合；Super / Optimization 聚合与源定义摘要由 `alpha_research.domain` 持有，原 Workflow aggregate 模块保留兼容 re-export。
+- Workbench 应用层不直接导入 Workflow 实现；跨 Dataset 字段预研使用的 `MAX_PROBES_PER_FIELD` 是领域预算策略，由 `domain.field_probe_policy` 持有，Regular Workflow 只保留兼容导出。
 - Regular Workflow、Super Workflow、Optimization Workflow 是轻量流程适配器；平台 I/O、Source/Branch、Campaign/Batch、Qualification 与 Feedback 由各自模块持有。
 - Super / Optimization 使用 native feedback 与 qualification contracts；native qualification projection 读取既有 Candidate / Preferred 记录，不创建第二套资格评估。
 - Campaign 的 contracts、repository、aggregate、recovery、iteration projection 与 runner 分离。
