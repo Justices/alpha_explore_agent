@@ -14,7 +14,7 @@ from alpha_research.state.trusted_evidence import (
 )
 
 
-_CALL_ID = re.compile(r"[0-9a-f]{32}\\Z")
+_CALL_ID = re.compile(r"[0-9a-f]{32}\Z")
 
 
 def check_trusted_path(path, *, label):
