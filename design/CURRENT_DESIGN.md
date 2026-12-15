@@ -1813,7 +1813,7 @@ main 独有提交：
 
 > 本节归并原 G 包审计与验收矩阵，作为当前架构设计文档的一部分；不创建新的工作包或阶段。源码静态审查、自动化测试与浏览器回归分别记录，不将未执行项目标记为通过。
 
-##### 基线与边界
+### 14.22.1 基线与边界
 
 - 仓库：`Justices/alpha_explore_agent`
 - 开发分支：`refactor/configurable-codex-agy-runtime`
@@ -1822,7 +1822,7 @@ main 独有提交：
 - 不合并 `main`，不切换分支；不执行真实模型调用、BRAIN Simulation、Alpha 提交或平台写操作。
 - 继续遵循 `AGENTS.md` 的 SRP、OCP、LSP、DIP、ISP、LoD 六项原则及现有 `CURRENT_DESIGN.md`，不重新设计系统架构。
 
-##### G-1 Vue 页面与大列表分页审计
+### 14.22.2 G-1 Vue 页面与大列表分页审计
 
 | 页面 / 模块 | 大列表或数据源 | 当前读取方式 | 静态结论 |
 |---|---|---|---|
@@ -1843,7 +1843,7 @@ main 独有提交：
 | 反馈复核 | 任务来源、提议、重试阶段 | Inbox 使用 task/batch/proposal cursor；单页任务与提议数有界 | 服务端游标分页路径已接入 |
 | 系统管理 | 模型注册信息 | 读取注册中心条目，不是研究历史大列表 | 当前规模属于配置目录 |
 
-##### 本轮 UI / 分页源码整改
+#### 本轮 UI / 分页源码整改
 
 1. 菜单按业务生命周期重组为五个一级模块：工作台、研究执行、数据与认知、研究成果、系统管理。
 2. 当前模块与当前页面分别高亮；分组增加编号、描述、分隔和层级缩进；桌面端独立滚动，窄屏保留分组卡片。
@@ -1853,7 +1853,7 @@ main 独有提交：
 6. `catalogDatasetPage` 支持省略 Universe，保持“未指定 Universe 时探索全部有效 Universe”的既有语义；服务端仍返回完整性状态、紧凑 ID 选项及当前页完整行数据。
 7. Category 画像总览只返回服务端分页的 Category 摘要；选定单一 Category 后，成员 Dataset 单独分页与搜索。Campaign 列表只返回嵌套集合计数，子任务 / 未解决项 / 未选择 Dataset 与研究漏斗尝试均通过独立分页接口读取。
 
-##### 保留的有界或事务性全量数据
+#### 保留的有界或事务性全量数据
 
 - 首页的 Agent 预览最多展示有限数量的任务记录；完整列表必须进入任务监督器。
 - Task 事件是有界投影；启动历史、任务、Campaign、Runtime、候选、审核、记录及知识历史均走分页接口。
@@ -1861,9 +1861,9 @@ main 独有提交：
 - 手工记录编辑时读取完整 JSON 快照是 ETag/CAS 原子编辑所需，不作为列表数据源。
 - 后端保留无查询参数的旧 `/api/tasks`、`/api/launches` 兼容读取；Vue 列表使用分页接口。集中验证需确认无页面重新接入这些兼容全量读取路径。
 
-##### G-2 前后端 API 契约与路由静态核对
+### 14.22.3 G-2 前后端 API 契约与路由静态核对
 
-##### Vue Router / 菜单
+#### Vue Router / 菜单
 
 | 检查项 | 静态依据 | 结果 |
 |---|---|---|
@@ -1872,7 +1872,7 @@ main 独有提交：
 | 页面功能由路由组件拥有 | `router.js` | 页面路由与导航投影分离，fallback 重定向到总览 |
 | 页面标题与模块归属一致 | `pageByName` 与 `App.vue` | 当前页面展示模块 / 页面双层面包屑 |
 
-##### API 端点静态映射
+#### API 端点静态映射
 
 | API 能力 | 前端调用模块 | 后端入口 / owner | 契约核对点 |
 |---|---|---|---|
@@ -1894,7 +1894,7 @@ main 独有提交：
 
 **静态结论：** 已逐项对照当前 Vue API 模块、HTTP handler 路由分支及应用命令分派；未发现本轮新增分页 API 与后端缺少对应路由的情况。该结论不代替真实本机 HTTP 契约执行。新增 Node 与 Python HTTP 用例均保持待执行。
 
-##### G-3 三流程生命周期与资格 / 反馈链路
+### 14.22.4 G-3 三流程生命周期与资格 / 反馈链路
 
 | 流程 | 启动 | 恢复 / 接续 | 停止 | 资格与反馈 | 静态核对 |
 |---|---|---|---|---|---|
@@ -1910,9 +1910,9 @@ main 独有提交：
 - 资格缺失、pending 或证据身份不匹配不得提升 Candidate / Preferred。
 - 反馈接受是建议性知识发布，不等于平台 Alpha 资格、经济因果或 OS 表现证明。
 
-##### G-4 依赖方向、循环依赖、重复代码与六原则
+### 14.22.5 G-4 依赖方向、循环依赖、重复代码与六原则
 
-##### 已静态复核的模块边界
+#### 已静态复核的模块边界
 
 - Workbench HTTP / UI 是适配层；命令经 `WorkbenchCommands`、`ResearchApplication` 和既有 Query / Workspace owner。
 - `alpha_research.integrations.brain.platform_catalog` 与 Data Intelligence 域不反向依赖 Workbench 或具体 Workflow；Workbench 的 `PlatformCatalog` 是组合适配器。
@@ -1924,7 +1924,7 @@ main 独有提交：
 - Campaign 的 contracts、repository、aggregate、recovery、iteration projection 与 runner 分离。
 - 本轮 Vue 分页统一复用 `catalogDatasetPage` 与 `PaginationControls`，避免为三个 Dataset 选择入口维护三套分页组件。
 
-##### 六原则审查记录
+#### 六原则审查记录
 
 | 原则 | 本轮检查重点 | 结论 / 保留项 |
 |---|---|---|
@@ -1935,14 +1935,14 @@ main 独有提交：
 | ISP | 读查询、平台写、Simulation、反馈决策分别由原接口控制 | UI 列表只读；真实写操作仍走显式授权 API |
 | LoD | UI 不读取内部存储；Workflow 不穿透 Workbench / transport 实现；查询经 owner 暴露 | 已检查主要调用链；完整全仓私有属性访问扫描待执行 |
 
-##### 架构扫描工具与诊断解释
+#### 架构扫描工具与诊断解释
 
 - `scripts/check_architecture.py` 保持静态只读：只解析 AST / pyproject，不 import 应用、不创建 Runtime、不访问凭证、模型或平台。
 - 现在同时输出完整模块依赖图、循环与依赖方向错误，以及重复定义、相同函数体、同名同值模块常量、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链和动态 import 的候选诊断。
 - 候选诊断不自动等于缺陷：公开 CLI、插件注册、序列化回调、反射和字符串分派可能无法被静态引用分析识别。必须逐项结合调用路径审查，禁止仅凭未引用报告删除代码。
 - 新增 `tests/test_architecture_audit.py`，覆盖延迟 import 循环、重复定义/常量、未引用定义、未使用 import、依赖方向和动态 import / LoD 诊断；尚未执行。
 
-##### 尚未关闭的架构静态检查
+#### 尚未关闭的架构静态检查
 
 以下项目不能因局部源码审查而标记通过：
 
@@ -1951,7 +1951,7 @@ main 独有提交：
 3. 六原则的全仓逐模块扫描尚未运行；既有 `tests/test_*_architecture.py` 只覆盖部分模块边界。
 4. 需在最终固定 HEAD 上核对静态扫描输出，逐项记录例外与未修复项。
 
-##### G-5 最终集中验证矩阵
+### 14.22.6 G-5 最终集中验证矩阵
 
 以下矩阵固定模块、命令和验收条件。此前的 PENDING 是计划状态；2026-12-15 已在固定 HEAD 上执行一轮完整离线回归，实际结果见本节末尾。
 
@@ -1970,13 +1970,13 @@ main 独有提交：
 | G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情（含已选 Dataset）分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
 | G-V12 | 跨平台与最终提交 | 同一固定 SHA 的 Windows / macOS / Linux CI；`git diff --check`、编译 / 打包检查 | 同一源码提交通过声明的平台矩阵；所有跳过、失败和外部依赖均明确记录 |
 
-##### 验证边界
+#### 验证边界
 
 - 不把已编写测试、旧 SHA 的成功记录、CI 排队状态或静态检查当作当前 HEAD 的通过证据。
 - 不调用真实模型、BRAIN Simulation、Alpha 提交或平台写操作；若后续真实验证需要授权，另行确认。
 - 最终验收必须记录固定 HEAD、环境、命令、实际执行数量、通过/失败/跳过、日志或 artifact 引用及未解决项。
 
-#### 最新固定 HEAD 的 CI 实际结果（2026-12-15）
+### 14.22.7 最新固定 HEAD 的 CI 实际结果（2026-12-15）
 
 - 执行基线：`191c7abf711aae0f277ef28e387fde7969e5380a`（开发分支 `refactor/configurable-codex-agy-runtime`）。
 - `isolated readiness verification`：Windows 3.11、macOS 3.13、Ubuntu 3.11 均通过；Ubuntu 上的 Compose 构建契约及一次性 Linux mTLS / Stop rehearsal 通过。该工作流的完整回归步骤按设计跳过，不能替代全量离线回归。
@@ -1984,3 +1984,9 @@ main 独有提交：
 - 已确认失败根因包括：架构扫描器把函数体 AST 列表直接传给 `ast.dump`；架构测试夹具的父目录未创建且导入样例换行转义错误；连续表达式队列测试未给 Mock 的 `remaining_budget()` 配置无预算返回值；Workbench 测试仍期待完整 `dataset_ids`，与当前有界查询投影的 `dataset_ids_count` 契约不一致；G 矩阵独立文件未归并到规范设计文档。
 - 这些问题已进入本轮修复，不通过跳过测试、降低断言或扩大真实平台权限处理。修复后的新 HEAD 必须重新运行完整矩阵，旧 SHA 的成功结果不得继承。
 - 本轮未执行浏览器 E2E、真实模型、BRAIN Simulation、Alpha 提交或平台写操作。
+
+#### 14.22.8 架构循环依赖复核（2026-12-15）
+
+- 在 `f596ca21e4269b8049c3e22d524946424ca85513` 上，修复 AST 扫描器后首次执行完整 import graph，发现三组真实循环：BatchEvidence / FieldPrestudy、MechanismMemory / StructureResearch、SemanticAnalysis / SemanticFieldPlan。
+- 在 `a41e487941c636848210ed71c96b8e4baa8db8a2` 上，将诊断探针证据校验抽到共享证据模块，将机制历史快照读取与历史准备分离，并将语义校验契约抽到独立模块；结构计划通过显式 history provider 获取历史快照，字段计划通过校验回调完成组合校验。
+- 最新架构扫描不再报告上述三组依赖循环；当前阻塞只剩测试依赖的 `DATASET_ATTRIBUTES` 兼容导出缺失，已在本次提交补齐。其余静态诊断作为人工审查候选，不自动删除。

@@ -16,7 +16,7 @@ from alpha_research.workflows.regular.semantic_evidence import (
 )
 from alpha_research.workflows.regular.semantic_contracts import (
     PROFILE_CONTRACT, PACKET_SIZE, STABLE_REQUEST_POLICY, PACKET_CACHE_CONTRACT,
-    DATASET_CACHE_CONTRACT, FIELD_ATTRIBUTES, _diagnostic_projection,
+    DATASET_CACHE_CONTRACT, DATASET_ATTRIBUTES, FIELD_ATTRIBUTES, _diagnostic_projection,
     _dataset_request, stable_semantic_inputs, _dataset, _fields, _ordered_fields,
 )
 
