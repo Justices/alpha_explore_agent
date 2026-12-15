@@ -80,7 +80,7 @@ class WorkbenchReadViewsTests(unittest.TestCase):
             "candidate_branches": [], "optimization_sources": [],
         })
         with patch("alpha_research.application.queries.service.workspace_bindings",
-                   return_value=bindings) as reader, \\
+                   return_value=bindings) as reader, \
              patch("alpha_research.application.queries.service.merge_pool_entries",
                    side_effect=lambda pool: pool):
             report = service.workspace_report()
