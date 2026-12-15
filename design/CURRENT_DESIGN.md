@@ -2038,3 +2038,11 @@ main 独有提交：
 - Campaign summary 由 QueryService 通过 trusted JSON 读取；Workbench HTTP 将 trusted read 的 RuntimeError 映射为原有 404 只读响应。
 - `recent_progress` 对 launch JSONL 使用 `open_trusted_evidence`，从已打开的文件描述符尾部读取固定窗口，父目录 symlink 不再绕过文件级检查。
 - 测试素材继续补充：Regular / native telemetry 在 trusted read 被拒绝时计入 unresolved/unreadable；workspace report 对多 owner Campaign fail-closed；task list fixtures 更新以接受复用 Binding。均未执行。
+
+
+### 14.23.3 · G 包最终增量收口与集中验收边界（2026-12-15）
+
+- 业务源码基线 `4cbd0866ac9ccccbe3515bea637c37b316fbc9e3`：继 `7bb3f4bd` 后，已修复 Campaign 歧义归属残留、非对象复盘/遥测证据、native 归属冲突、POSIX FIFO 阻塞、checkpoint 身份/删除标记以及组大小统计问题；回归素材已写入。以该业务源码作为冻结候选，不再主动扩展重构范围。
+- 仅在实际静态检查、契约验证或集中回归发现明确缺陷时解冻修改。历史完整验收 SHA `961466f` 不覆盖这些增量；当前全仓 AST、重复候选逐项复核、运行契约和跨平台结果仍为待验收，不宣称 G/M6 已关闭。
+- 集中验收使用三个互补 workflow：`agent-runtime-offline.yml`（四个 Python 平台/版本、AST、CLI mock、基准、AGY SDK）；`authority-readiness.yml`（三平台 authority 及 Linux container rehearsal，full_regression=false）；`workbench-frontend.yml`（Ubuntu 打包、契约、浏览器及 Python HTTP E2E，Windows/macOS browser）。Runtime 中重复的 Ubuntu 前端 job 移除，完整覆盖由专属前端 workflow 保留。开发分支 push 仍暂停；固定同一提交后手动启动三者一次，避免在未验收的修复提交中恢复自动触发。
+- 本次不修改 `RESEARCH_SCOPE.md`，其现行研究约束继续生效。未执行真实模型、Simulation、Alpha 提交或平台写操作；主分支集成仍需单独授权。

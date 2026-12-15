@@ -1084,7 +1084,7 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Workflow 剩余 20 个非初始化模块完成定向 import 行复核；未发现新的跨层反向依赖。此为人工审查，不替代完整 AST/import graph。
 - G-1 至 G-5 与 G-V01 至 G-V12 的验收入口统一保留在 `CURRENT_DESIGN.md` 14.22 节，遵守 canonical design documents only 约束。
 
-**测试顺序约束：** 先完成全部源码整改与文档收口，再恢复 push CI 并在同一固定 SHA 上集中执行 G-V01 至 G-V12。当前开发分支两个验证 Workflow 的 push 自动触发已临时关闭，保留 `workflow_dispatch`。Workflow #1945（`e4c7a006`）的全绿结果属于历史 SHA，不覆盖本节之后的源码修改。旧 SHA 上已排队/已启动的自动 CI 不作为本轮最终验收证据。
+**测试顺序约束（历史记录，后续以本文件最终集中验收策略为准）：** 先完成全部源码整改与文档收口，再在同一固定 SHA 上集中执行 G-V01 至 G-V12。当前开发分支两个验证 Workflow 的 push 自动触发已临时关闭，保留 `workflow_dispatch`。Workflow #1945（`e4c7a006`）的全绿结果属于历史 SHA，不覆盖本节之后的源码修改。旧 SHA 上已排队/已启动的自动 CI 不作为本轮最终验收证据。
 
 
 ### 当前源码收口 HEAD（2026-12-15）
@@ -1134,3 +1134,11 @@ M4/M5 的软件功能以已执行的离线契约为界；M6 退出条件需在�
 - Campaign save 在既有版本比较之外校验保存对象的 Campaign ID 和删除标记，拒绝同 revision 的异身份或已删除 checkpoint，避免覆盖错误记录。修正方法 docstring 和未使用 import。
 - Regular 只读遥测在累计统计前校验 groups 容器、组 identity 类型和正整数 size；错误计划保持 unresolved，不生成负数、布尔或部分发布计数。保留实际执行计划与预算 owner，不改变执行准入。
 - 新增对应回归素材，未执行；CI push 暂停仍有效。六原则局部核对：checkpoint 仍由原 repository 持有，遥测仍为只读投影，无新依赖或执行权限；LSP 与跨平台行为待集中验收。
+
+
+### G 包冻结候选与最终集中验收
+
+- 业务源码/测试基线 `4cbd0866ac9ccccbe3515bea637c37b316fbc9e3`，当前提交只统一设计与验证编排。以提交本节的实际 HEAD 作为固定验收候选。尚未执行本候选完整 AST/import graph、全量测试、构建、浏览器或打包验收；不将候选状态误记为 PASS。
+- 最终执行一次 `agent-runtime-offline.yml`（全量 Python 回归、AST、benchmark、mock、AGY）、一次 `authority-readiness.yml`（默认 full_regression=false，避免重复全量 Python）、一次 `workbench-frontend.yml`（完整前端及打包/HTTP/浏览器矩阵）。移除 runtime 中重复的 Ubuntu 前端 job；专属前端 workflow 原覆盖不变。Frontend lock 无依赖变更，不启动生成/写入流程。
+- 整改期间开发分支 push 保持暂停，冻结后只手动触发上述三个 workflow；待验收与 G/M6 关闭后再恢复正常自动触发。此条取代早期先恢复 push 的计划。若使用 GitHub CLI，可按分支执行 `gh workflow run <workflow> --ref refactor/configurable-codex-agy-runtime`，并核对所有运行 headSha 为固定候选；若默认分支尚未注册对应 workflow，需要具备相应 Actions 权限的维护者处理，不能借用旧 SHA 的结果。
+- 六原则：本轮编排变动将前端验证归还专属 owner（SRP），保留既有手动契约、平台矩阵及授权边界（LSP/ISP），不增加业务依赖或通用管理层（DIP/OCP/LoD）。业务路径六原则和候选重复诊断仍待实际静态及运行证据复核。G-V01 至 G-V12 均未最终关闭。
