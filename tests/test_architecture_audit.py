@@ -127,7 +127,7 @@ class ArchitectureAuditTests(unittest.TestCase):
         (self.root / "workbench/application").mkdir()
         (self.root / "workbench/application/__init__.py").write_text("", encoding="utf-8")
         (self.root / "workbench/application/commands.py").write_text(
-            "from alpha_research.workflows.regular import workflow\\n",
+            "from alpha_research.workflows.regular import workflow\n",
             encoding="utf-8",
         )
         (self.root / "alpha_research/workflows").mkdir()
