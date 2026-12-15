@@ -38,14 +38,14 @@ class LocalQueryPaginationTest(unittest.TestCase):
                  "workflow": "regular", "status": "exited"} for i in range(41)]
         tasks.list.return_value = rows
         service = QueryService(root=".", tasks=tasks)
-        service.observed_task = Mock(side_effect=lambda row, active: dict(row))
+        service.observed_task = Mock(side_effect=lambda row, active, binding=None: dict(row))
         service.expression_queue = Mock(return_value={})
         service.native_simulations = Mock(return_value={})
         page = service.task_list({"active": (), "waiting": (), "paused": False},
                                  page=3, page_size=20, direction="asc")
         self.assertEqual(page["total"], 41)
         self.assertEqual([row["task_id"] for row in page["items"]], ["task-040"])
-        service.expression_queue.assert_called_once_with("task-040")
+        service.expression_queue.assert_called_once_with("task-040", binding=tasks.binding.return_value)
         self.assertEqual(page["scheduler"]["limit"], 8)
 
 
@@ -64,7 +64,7 @@ class LocalQueryPaginationTest(unittest.TestCase):
                                  page=2, page_size=20, q="SUPER", direction="asc")
         self.assertEqual(page["total"], 21)
         self.assertEqual([row["task_id"] for row in page["items"]], ["task-041"])
-        service.expression_queue.assert_called_once_with("task-041")
+        service.expression_queue.assert_called_once_with("task-041", binding=tasks.binding.return_value)
 
 
     def test_slot_status_does_not_load_task_telemetry(self):
