@@ -14,7 +14,12 @@ from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
 from alpha_research.state.store import read_json
 from alpha_research.state.writer_lock import SingleWriterLock
-from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
+from alpha_research.domain.field_probe_policy import (
+    MAX_FIELDS_PER_PRESTUDY,
+    MAX_PRESTUDY_DATASETS,
+    MAX_PRESTUDY_SIMULATIONS,
+    MAX_PROBES_PER_FIELD,
+)
 
 
 def allocate_probe_budget(capacities, cap):
@@ -59,7 +64,7 @@ class FieldPrestudyGroup:
                        for value in (region, universe))):
             raise ValueError("跨 Dataset 预研范围或操作标识无效")
         groups = request["groups"]
-        if not isinstance(groups, list) or not 1 <= len(groups) <= 16:
+        if not isinstance(groups, list) or not 1 <= len(groups) <= MAX_PRESTUDY_DATASETS:
             raise ValueError("跨 Dataset 预研需要 1–16 个明确分组")
         planned, dataset_ids, field_count = [], set(), 0
         # Validate and freeze explicit field identities before deriving any child command.
@@ -78,7 +83,7 @@ class FieldPrestudyGroup:
             refs = field_refs(group["field_refs"])
             field_count += len(refs)
             validated.append((dataset_id, refs, group))
-        if field_count > 100:
+        if field_count > MAX_FIELDS_PER_PRESTUDY:
             raise ValueError("最多 100 个字段与 1200 条诊断表达式")
         capacities = {dataset_id: len(refs) * MAX_PROBES_PER_FIELD
                       for dataset_id, refs, _ in validated}
@@ -97,7 +102,7 @@ class FieldPrestudyGroup:
                             "field_refs": [list(ref) for ref in refs],
                             "max_simulations": resolved.max_simulations, "command": command})
         derived_total = sum(row["max_simulations"] for row in planned)
-        if field_count > 100 or derived_total > 1200:
+        if field_count > MAX_FIELDS_PER_PRESTUDY or derived_total > MAX_PRESTUDY_SIMULATIONS:
             raise ValueError("最多 100 个字段与 1200 条诊断表达式")
         if legacy_budget and (type(request["max_simulations_total"]) is not int
                 or request["max_simulations_total"] != derived_total):
