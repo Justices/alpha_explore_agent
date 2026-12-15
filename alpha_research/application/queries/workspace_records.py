@@ -1,30 +1,49 @@
-"""One shared-root / isolated-root projection for read-only record history."""
+"""Share one task/workspace binding snapshot across read-only history projections."""
 from alpha_research.application.queries.research.records import record_summaries
 from alpha_research.domain.research_contract import current_research_contract
 
 
-def workspace_records(root, tasks, current_policy, kind, *, bind_contract=False):
-    rows = record_summaries(root, current_policy, kind, limit=None)
-    bindings = [(task, tasks.binding(task["task_id"])) for task in tasks.list()] if tasks is not None else []
+def workspace_bindings(tasks, task_rows=None):
+    """Resolve the registry once per HTTP read; callers may reuse this snapshot."""
+    if tasks is None:
+        return []
+    rows = tasks.list() if task_rows is None else task_rows
+    return [(task, tasks.binding(task["task_id"])) for task in rows]
+
+
+def workspace_records_many(root, tasks, current_policy, kinds, *, bind_contract=False, bindings=None):
+    """Project several record families with one ownership snapshot."""
+    kinds = tuple(dict.fromkeys(kinds))
+    bindings = workspace_bindings(tasks) if bindings is None else bindings
     shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
 
     def attach(row, task):
-        row = {**row, "task_id": task["task_id"]}
+        result = {**row, "task_id": task["task_id"]}
         if bind_contract:
-            row["contract_compatible"] = current_research_contract(task) and row.get("contract_compatible", True)
-        return row
+            result["contract_compatible"] = current_research_contract(task) and row.get("contract_compatible", True)
+        return result
 
-    output = []
-    for row in rows:
-        owners = [task for task, binding in shared if binding.includes_record(row)]
-        if len(owners) == 1:
-            output.append(attach(row, owners[0]))
-        elif owners and bind_contract:
-            output.append({**row, "contract_compatible": False, "ownership_ambiguous": True})
-        else:
-            output.append(row)
-    for task, binding in bindings:
-        if binding.layout != "shared":
-            output.extend(attach(row, task) for row in
-                          record_summaries(binding.root, current_policy, kind, limit=None))
-    return output
+    result = {}
+    for kind in kinds:
+        rows = record_summaries(root, current_policy, kind, limit=None)
+        output = []
+        for row in rows:
+            owners = [task for task, binding in shared if binding.includes_record(row)]
+            if len(owners) == 1:
+                output.append(attach(row, owners[0]))
+            elif owners and bind_contract:
+                output.append({**row, "contract_compatible": False, "ownership_ambiguous": True})
+            else:
+                output.append(row)
+        for task, binding in bindings:
+            if binding.layout != "shared":
+                output.extend(attach(row, task) for row in
+                              record_summaries(binding.root, current_policy, kind, limit=None))
+        result[kind] = output
+    return result
+
+
+def workspace_records(root, tasks, current_policy, kind, *, bind_contract=False, bindings=None):
+    """Compatibility wrapper for callers that need one record family."""
+    return workspace_records_many(root, tasks, current_policy, (kind,),
+                                  bind_contract=bind_contract, bindings=bindings)[kind]

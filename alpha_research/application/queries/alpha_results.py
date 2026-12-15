@@ -9,7 +9,8 @@ import re
 from collections import defaultdict
 
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search
-from alpha_research.application.queries.evaluations import evaluation_rows
+from alpha_research.application.queries.evaluations import evaluation_rows_many
+from alpha_research.application.queries.workspace_records import workspace_bindings
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.pool import CandidatePool, policy_hash
 from alpha_research.state.records import ResearchRecordStore
@@ -34,10 +35,10 @@ def merge_pool_entries(pool):
                                    row["preferred_status"] == "PREFERRED" for row in entries)}
 
 
-def workspace_pool(root, tasks):
+def workspace_pool(root, tasks, *, bindings=None):
     current_policy = policy_hash(DEFAULT_CONFIG)
     pool = {"status": "available", "entries": [], "schema_version": 1}
-    bindings = [tasks.binding(row["task_id"]) for row in tasks.list()] if tasks is not None else []
+    bindings = workspace_bindings(tasks) if bindings is None else bindings
     sources = [(root, None)] + [(binding.root, binding.task_id) for binding in bindings
                                 if binding.layout != "shared"]
     for folder, task_id in sources:
@@ -180,12 +181,16 @@ def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids
     return {**page_rows(selected, page=page, page_size=page_size), "options": _filter_options(rows)}
 
 
-def agent_page(root, tasks, **query):
-    pool = workspace_pool(root, tasks)
+def agent_page(root, tasks, *, bindings=None, **query):
+    bindings = workspace_bindings(tasks) if bindings is None else bindings
+    pool = workspace_pool(root, tasks, bindings=bindings)
     # Fail closed across any unreadable workspace. Counts remain unavailable,
     # and duplicate evidence in any workspace is detected before slicing.
-    rows = agent_items(pool, evaluation_rows(root, tasks, "candidate"),
-                       evaluation_rows(root, tasks, "preferred")) if pool["status"] == "available" else []
+    if pool["status"] == "available":
+        evidence = evaluation_rows_many(root, tasks, ("candidate", "preferred"), bindings=bindings)
+        rows = agent_items(pool, evidence["candidate"], evidence["preferred"])
+    else:
+        rows = []
     return {**alpha_page(rows, **query),
             "pool": {key: pool.get(key) if pool["status"] == "available" or key == "status" else None
                      for key in ("status", "alpha_count", "candidate_count", "preferred_count")}}

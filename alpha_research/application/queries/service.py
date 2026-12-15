@@ -11,6 +11,7 @@ from alpha_research.application.queries.runtime_history import runtime_history
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries, workspace_pool
+from alpha_research.application.queries.workspace_records import workspace_bindings
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
 from alpha_research.application.queries.research.progress import ResearchProgressQuery
 from alpha_research.state.capacity import effective_capacity
@@ -257,13 +258,14 @@ class QueryService:
             return {"qualification_policy": policy_projection(policy_hash(DEFAULT_CONFIG))}
         if view != "overview":
             raise ValueError("Agent 状态视图无效")
-        pool = workspace_pool(self.root, self.tasks)
+        bindings = workspace_bindings(self.tasks)
+        pool = workspace_pool(self.root, self.tasks, bindings=bindings)
         # Overview is a bounded preview, not a full research history.
         def preview(rows, keys):
             return [{key: row.get(key) for key in keys} for row in rows]
-        campaigns = self.campaign_history(page_size=20)
-        native = self.runtime_history(page_size=20)
-        audits = self.evaluation_history(kind="candidate", page_size=20)
+        campaigns = self.campaign_history(page_size=20, bindings=bindings)
+        native = self.runtime_history(page_size=20, bindings=bindings)
+        audits = self.evaluation_history(kind="candidate", page_size=20, bindings=bindings)
         result = {
             "global_alpha_pool": {key: pool.get(key) if pool["status"] == "available" or key == "status" else None
                                   for key in ("status", "alpha_count", "candidate_count", "preferred_count")},
@@ -386,12 +388,11 @@ class QueryService:
                 "available": allocation["effective_available"],
                 "queue_paused": queue["paused"], "waiting": waiting}
 
-    def campaign_history(self, *, page=1, page_size=20, q="", direction="desc"):
+    def campaign_history(self, *, page=1, page_size=20, q="", direction="desc", bindings=None):
         validate_page(page, page_size)
         needle = validate_search(q, direction)
         rows = ResearchProgressQuery(self.root).campaigns()
-        tasks = self.tasks.list() if self.tasks is not None else []
-        bindings = [(task, self.tasks.binding(task["task_id"])) for task in tasks]
+        bindings = workspace_bindings(self.tasks) if bindings is None else bindings
         shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
 
         def attach(row, task):
@@ -431,17 +432,27 @@ class QueryService:
         needle = validate_search(q, direction)
         if page is not None:
             validate_page(page, page_size)
-        rows = [
-            self.observed_task(row, queue.get("active", ()))
-            for row in self.tasks.list()
-        ]
-        rows = [row for row in rows if matches_query(
-            row, needle, ("task_id", "workflow", "status", "launch_id"))]
-        rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
-                  reverse=direction == "desc")
-        pagination = page_rows(rows, page=page, page_size=page_size) if page is not None else {}
-        if pagination:
-            rows = pagination["items"]
+        source_rows = self.tasks.list()
+        active = queue.get("active", ())
+        if page is not None and not needle:
+            # The common unfiltered poll sorts and slices persisted task metadata
+            # before touching process leases or loading per-task telemetry.
+            source_rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
+                             reverse=direction == "desc")
+            pagination = page_rows(source_rows, page=page, page_size=page_size)
+            rows = [self.observed_task(row, active) for row in pagination["items"]]
+            pagination["items"] = rows
+        else:
+            # Search retains observed-status semantics; the query may match a
+            # ProcessObserver-derived execution_unknown/exited status.
+            rows = [self.observed_task(row, active) for row in source_rows]
+            rows = [row for row in rows if matches_query(
+                row, needle, ("task_id", "workflow", "status", "launch_id"))]
+            rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
+                      reverse=direction == "desc")
+            pagination = page_rows(rows, page=page, page_size=page_size) if page is not None else {}
+            if pagination:
+                rows = pagination["items"]
         capacity = self.capacity()
         allocation, pending = capacity["scheduler"], capacity["platform"]
         for row in rows:
