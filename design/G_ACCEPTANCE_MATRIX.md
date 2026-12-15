@@ -18,7 +18,7 @@
 | 工作台总览 | Agent 状态、手工任务预览 | Agent overview 有界投影；手工记录分页读取，首页只展示当前页预览 | 未发现全量历史表格 |
 | 研究创建 | Dataset 选择 | 改为 `catalogDatasetPage` 服务端分页；支持不指定 Universe 时跨全部有效 Universe 查询；跨页选择保留 ID 与已读取 Dataset 元数据 | 已整改，待运行验证 |
 | 任务监督 | Task 列表、事件与运行遥测 | `usePagedQuery(readTaskPage)`；事件接口有界读取；详情遥测随当前任务读取 | 服务端分页路径已接入 |
-| Campaign | Campaign 历史、Dataset 子任务、未解决项、未选择 Dataset、逐次研究漏斗尝试 | Campaign 历史使用 `usePagedQuery(readCampaignPage)`；详情通过 `/api/campaign-detail` 分页；复盘尝试由 `/api/research-summary` 分页 | 已整改，待运行验证 |
+| Campaign | Campaign 历史、Dataset 子任务、已选/未选择 Dataset、未解决项、逐次研究漏斗尝试 | Campaign 历史使用 `usePagedQuery(readCampaignPage)`；详情通过 `/api/campaign-detail` 分页；复盘尝试由 `/api/research-summary` 分页 | 已整改，待运行验证 |
 | 启动监控 | 启动历史、执行事件 | 启动历史使用分页接口；事件来自有界任务事件投影 | 未发现无限事件列表 |
 | 研究证据 | Runtime / Simulation 证据 | `usePagedQuery(readRuntimePage)` | 服务端分页路径已接入 |
 | Alpha 候选 | Agent / 手工 Alpha | Agent 与手工来源分别服务端分页；跨页选择只保留 ID；详情按 ID 重读 | 服务端分页路径已接入 |
@@ -74,7 +74,7 @@
 | Dataset / Field / Catalog | `catalog.js` | `PlatformCatalog` 与 handler catalog routes | scope、refresh、分页、cursor、完整性与来源 |
 | 数据画像 / 图谱 | `catalog.js`、`data-intelligence.js` | `WorkbenchIntelligence`、平台目录查询 | kind、Dataset / Category、offset、limit、version |
 | 研究方向 / 知识资产 / 历史 | `intelligence.js` | `WorkbenchIntelligence` | after cursor、limit、offset、view |
-| Campaign 详情 | `research.js`、`CampaignsPanel.vue` | `QueryService.campaign_detail` | view=subtasks/unresolved/unselected_datasets；page、page_size、q、direction；列表只返回数量，不下发嵌套数组 |
+| Campaign 详情 | `research.js`、`CampaignsPanel.vue` | `QueryService.campaign_detail` | view=subtasks/unresolved/selected_datasets/unselected_datasets；page、page_size、q、direction；列表只返回数量，不下发嵌套数组 |
 | Campaign 研究漏斗复盘 | `research.js`、`ResearchFunnelPanel.vue` | `QueryService.campaign_summary` | page、page_size、q、direction；原 summary JSON 保留，HTTP 只返回当前尝试页 |
 | 反馈 Inbox / 决策 / 重试 | `intelligence.js` | `feedback_command`、`FeedbackInbox`、Regular / Native FeedbackReview | action 字段集合、task/batch/proposal 身份、cursor、复核依据 |
 | 研究创建 / 计划 / 停止 / 恢复 | `research.js`、Research 页面 | `WorkbenchCommands`、`research_action`、`ResearchApplication` | 请求字段精确集合、工作流类型、原 task/campaign 身份、授权与幂等 |
@@ -146,7 +146,7 @@
 | G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
 | G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_workbench_lifecycle.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
 | G-V10 | 六原则与模块依赖 | 最终 HEAD 的 AST / import graph / cycle / duplicate 扫描及 `tests/test_*_architecture.py` | 无未解释循环依赖；无新增重复 owner / 死代码；边界违反均修复或登记例外 |
-| G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
+| G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情（含已选 Dataset）分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
 | G-V12 | 跨平台与最终提交 | 同一固定 SHA 的 Windows / macOS / Linux CI；`git diff --check`、编译 / 打包检查 | 同一源码提交通过声明的平台矩阵；所有跳过、失败和外部依赖均明确记录 |
 
 ### 验证边界
