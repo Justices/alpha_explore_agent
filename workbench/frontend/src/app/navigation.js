@@ -6,7 +6,8 @@ export const navigation = [
   {id:'execution',label:'Alpha 研究',entry:'tasks',pages:[
     ['tasks','/tasks','研究任务','研究任务','统一追踪 Alpha、认知、预研及计划任务。'],
     ['research','/research','新建研究','创建 Alpha 研究','Regular（含 PPA）、Super 与指定 Alpha 优化。'],
-    ['history','/tasks/history','历史证据','历史研究证据','核对未归属研究和原始回执。',true]
+    ['history','/tasks/history','历史证据','历史研究证据','核对未归属研究和原始回执。',true],
+    ['task-detail','/tasks/:taskId','任务详情','任务详情','执行进度、成果、事件与配置。',true]
   ]},
   {id:'data',label:'数据画像',entry:'fields',pages:[
     ['fields','/data/fields','字段画像','字段画像','字段语义、六维诊断及原生定义。'],

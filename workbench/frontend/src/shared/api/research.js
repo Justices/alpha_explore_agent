@@ -89,3 +89,21 @@ export async function issueResearchAction(payload) { return (await postJson('/ap
 export async function saveCredentials({ username, password }) {
   return (await postJson('/api/credentials', { username: username.trim(), password })).body
 }
+
+function taskPath(taskId,view){
+  if(!/^[0-9a-f]{32}$/.test(taskId||''))throw new Error('Task ID 无效')
+  return '/api/tasks/'+taskId+'/'+view
+}
+export async function readTaskDetail(taskId,{signal}={}){
+  const {body}=await getJson(taskPath(taskId,'detail'),{signal})
+  if(body?.task_id!==taskId||!Array.isArray(body.available_actions))throw new Error('任务详情身份契约不匹配')
+  return body
+}
+export async function readTaskEvidence(taskId,{signal}={}){
+  return (await getJson(taskPath(taskId,'status'),{signal})).body
+}
+export async function readTaskEvents(taskId,{signal}={}){
+  const {body}=await getJson(taskPath(taskId,'events'),{signal})
+  if(!Array.isArray(body?.events))throw new Error('任务事件格式无效')
+  return body.events
+}
