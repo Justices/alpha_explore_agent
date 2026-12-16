@@ -73,7 +73,7 @@ async function loadDirectory({page=1,reset=false}={}){
       for(const row of response.items||[])datasetOptionCache.set(row.id,row)
       if(!response.complete){dataset.value='';q.value='';clearSelection();clearFields()}
     }
-  }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError')error.value=e.message}
+  }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError'){directory.value=null;dataset.value='';q.value='';datasetOptionCache.clear();clearSelection();clearFields();error.value=e.message}}
   finally{if(gen===directoryGeneration)directoryLoading.value=false}
 }
 function changeDirectoryPage(page){
@@ -93,13 +93,15 @@ function changeDirectorySearch(value){
 function changeCategory(value){
   if(value===category.value)return
   category.value=value
+  directory.value=null
   directorySearch.value=''
   dataset.value='';q.value='';clearSelection();clearFields()
   datasetOptionCache.clear()
   loadDirectory({page:1})
 }
 function selectDataset(value){
-  if(value===dataset.value)return
+  if(directoryLoading.value||directory.value?.complete!==true||value===dataset.value)return
+  if(value&&!directory.value.datasets.some(row=>row.id===value))return
   dataset.value=value;q.value='';clearSelection();clearFields()
   if(value)queryFields()
 }
@@ -119,7 +121,7 @@ async function queryFields({cursor=null,number=0}={}){
   loadingFields.value=true;fieldError.value=''
   try{
     const result=await catalogFields(requestedScope,{
-      datasetId:requestedDataset,q:requestedQuery,cursor,pageSize:25,signal:fieldAbort.signal
+      datasetId:requestedDataset,category:category.value,q:requestedQuery,cursor,pageSize:25,signal:fieldAbort.signal
     })
     if(gen!==fieldGeneration||dataset.value!==requestedDataset)return
     if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
@@ -158,14 +160,14 @@ async function selectAllFields(){
   if(bulkBusy.value||busy.value||loadingFields.value||!dataset.value||!validScope.value||!fields.value)return
   const gen=++bulkGeneration
   bulkAbort?.abort();bulkAbort=new AbortController()
-  const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim()
+  const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim(),requestedCategory=category.value
   bulkBusy.value=true;bulkError.value=''
   try{
     const items=new Map(),seen=new Set()
     let cursor=null
     // Each cursor is bound by the server to the exact field partition/snapshot.
     do{
-      const result=await catalogFields(requestedScope,{datasetId:requestedDataset,q:requestedQuery,cursor,pageSize:100,signal:bulkAbort.signal})
+      const result=await catalogFields(requestedScope,{datasetId:requestedDataset,category:requestedCategory,q:requestedQuery,cursor,pageSize:100,signal:bulkAbort.signal})
       if(gen!==bulkGeneration)return
       if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
       if(!result.snapshot_sha256||result.snapshot_sha256!==fields.value?.snapshot_sha256)throw new Error('字段目录快照已变化，请重新读取后再全选')
@@ -231,14 +233,14 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
         <h3 id="prestudy-dataset-title">2. 选择 Dataset</h3>
         <div class="prestudy-dataset-filters">
           <label>Category
-            <select :value="category" :disabled="!directory?.complete || directoryLoading || busy" @change="changeCategory($event.target.value)">
+            <select aria-label="Category" :value="category" :disabled="!categories.length || directoryLoading || busy" @change="changeCategory($event.target.value)">
               <option value="">全部 Category</option>
               <option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name || item.id }}</option>
             </select>
           </label>
           <label>搜索 Dataset<input :value="directorySearch" @input="changeDirectorySearch($event.target.value)" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete || busy" /></label>
           <label>Dataset
-            <select :value="dataset" :disabled="directoryLoading || !directory?.complete || busy" @change="selectDataset($event.target.value)">
+            <select aria-label="Dataset" :value="dataset" :disabled="directoryLoading || !directory?.complete || busy" @change="selectDataset($event.target.value)">
               <option value="">选择待浏览 Dataset</option>
               <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
             </select>
@@ -250,6 +252,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
             目录来源：{{ directory.cache_status || '未知' }}<span class="prestudy-meta-divider"> · </span>更新时间：<time v-if="directory.observed_at" :datetime="directory.observed_at">{{ directory.observed_at }}</time><span v-else>未知</span>
           </p>
         </div>
+        <button v-if="!directory && validScope && !directoryLoading && error" type="button" @click="loadDirectory({page:1})">重新读取 Dataset 目录</button>
         <p v-if="directory?.complete===false" class="prestudy-hint warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
       </section>
       <section class="prestudy-step" aria-labelledby="prestudy-field-title">

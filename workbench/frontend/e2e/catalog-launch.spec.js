@@ -18,12 +18,13 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
       else if(path==='/api/credentials')body={configured:true,authenticated:true}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
-        {region:'USA',delay:1,universes:['TOP1000','TOP3000']}
+        {region:'USA',delay:1,universes:['TOP1000','TOP3000']}, {region:'CHN',delay:1,universes:['TOP3000']}
       ]}
       else if(path==='/api/catalog/datasets'){
         const universe=url.searchParams.get('universe')
-        reads.push({path,universe,refresh:url.searchParams.get('refresh')})
-        const rows=universe==='TOP1000'
+        const region=url.searchParams.get('region')
+        reads.push({path,region,universe,refresh:url.searchParams.get('refresh')})
+        const rows=region==='CHN'?[{id:'china_news',name:'China News',categories:['news'],universes:['TOP3000']}]:universe==='TOP1000'
           ?[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000']}]
           :universe==='TOP3000'
             ?[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']},
@@ -33,8 +34,8 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
         for(let i=0;i<extraDatasets;i++)rows.push({id:'zz_dataset_'+String(i).padStart(2,'0'),name:'Long dataset description '.repeat(5),categories:['analyst'],universes:[universe||'TOP3000']})
         const category=url.searchParams.get('category')
         reads.at(-1).category=category
-        body={source:'BRAIN',complete:true,cache_status:'brain_api',observed_at:'2026-12-14T00:00:00Z',
-          datasets:category?rows.filter(row=>row.categories.includes(category)):rows,categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],missing_universes:[]}
+        body={source:'BRAIN',region,delay:1,universe,complete:true,cache_status:'brain_api',observed_at:'2026-12-14T00:00:00Z',
+          datasets:category?rows.filter(row=>row.categories.includes(category)):rows,categories:region==='CHN'?[{id:'news',name:'News'}]:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],missing_universes:[]}
       }
       else if(path==='/api/catalog/fields'){
         const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
@@ -216,5 +217,37 @@ test('Regular bulk selects matches across all server pages',async({page})=>{
   await expect(page.getByText('共 45 条 · 第 2/3 页')).toBeVisible()
   await page.getByRole('button',{name:'取消当前页选择'}).click()
   await expect(page.getByText('已选择 25 个 Dataset（跨页保留选择）')).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+test('prestudy Region and Category constrain every Dataset query and invalidate prior selections',async({page})=>{
+  const {reads,writes}=await installCatalogApi(page)
+  await page.goto('/#/prestudy')
+  const browser=page.locator('.prestudy-browser')
+  const region=browser.getByLabel('Region',{exact:true})
+  const delay=browser.getByLabel('Delay',{exact:true})
+  const universe=browser.getByLabel('Universe',{exact:true})
+  const category=browser.getByLabel('Category',{exact:true})
+  const dataset=browser.getByLabel('Dataset',{exact:true})
+  await region.selectOption('USA')
+  await delay.selectOption('1')
+  await universe.selectOption('TOP3000')
+  await category.selectOption('fundamental')
+  await expect(dataset.locator('option[value="analyst10"]')).toHaveCount(0)
+  await dataset.selectOption('fundamental20')
+  await page.getByRole('checkbox',{name:'选择字段 book_value'}).check()
+  await region.selectOption('CHN')
+  await expect(dataset).toHaveValue('')
+  await expect(page.getByRole('checkbox',{name:'选择字段 book_value'})).toHaveCount(0)
+  await expect(page.getByText('已选择 0 个明确字段 / 0 个 Dataset')).toBeVisible()
+  await delay.selectOption('1')
+  await universe.selectOption('TOP3000')
+  await expect(category.locator('option[value="news"]')).toHaveCount(1)
+  await expect(category.locator('option[value="fundamental"]')).toHaveCount(0)
+  await category.selectOption('news')
+  await expect(dataset.locator('option[value="china_news"]')).toHaveCount(1)
+  await expect(dataset.locator('option[value="fundamental20"]')).toHaveCount(0)
+  expect(reads.some(row=>row.region==='USA'&&row.category==='fundamental')).toBe(true)
+  expect(reads.some(row=>row.region==='CHN'&&row.category==='news')).toBe(true)
   expect(writes).toEqual([])
 })

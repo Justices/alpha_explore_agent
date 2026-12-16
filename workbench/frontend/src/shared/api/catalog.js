@@ -41,6 +41,14 @@ export async function catalogDatasetPage(scope,{category='',refresh=false,signal
   if(!Array.isArray(body.datasets)||!Array.isArray(body.categories)||typeof body.complete!=='boolean'||
      body.count_is_partial!==!body.complete||!Array.isArray(body.missing_universes))
     throw new Error('Dataset 分页目录响应格式不完整')
+  // Production responses identify the exact requested scope. Older read-only
+  // fixtures without scope fields retain compatibility; any present identity
+  // or Category membership disagreement fails closed.
+  if(('region' in body&&body.region!==scope.region)||('delay' in body&&String(body.delay)!==String(scope.delay))||
+     ('universe' in body&&(body.universe||'')!==(scope.universe||'')))
+    throw new Error('Dataset 目录范围与当前选择不一致')
+  if(category&&body.items.some(row=>!Array.isArray(row.categories)||!row.categories.includes(category)))
+    throw new Error('Dataset 目录包含不属于当前 Category 的记录')
   return body
 }
 export async function catalogFields(scope, { category = '', datasetId = '', q = '',

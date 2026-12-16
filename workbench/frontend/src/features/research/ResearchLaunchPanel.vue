@@ -17,7 +17,7 @@ const form = reactive({
   ppa:false, continuous:true, max_batches:'', max_simulations:'',
   simulation_slots:'1', max_iterations:'1'
 })
-const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null)
+const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null), categoryOptions=ref([])
 const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
 const datasetPage = ref(1), datasetPageSize = ref(20), selectedDatasetMetadata = new Map()
 let datasetSearchTimer = null, bulkGeneration = 0, bulkAbort = null
@@ -25,7 +25,7 @@ const bulkBusy = ref(false)
 const error = ref(''), catalogError = ref(''), result = ref(null), requiresReview = ref(false)
 const fieldPreparationBusy = ref(false), operatorPreparationBusy = ref(false)
 const directoryNotice = ref(''), directoryError = ref('')
-let catalogGeneration = 0
+let catalogGeneration = 0, catalogAbort=null
 const operation = {fingerprint:'', id:''}
 const scopes = computed(() => settings.value?.scopes || [])
 const regions = computed(() => [...new Set(scopes.value.filter(s => form.workflow !== 'regular' || s.delay === 1).map(s => s.region))].sort())
@@ -61,6 +61,9 @@ function cancelDatasetBulk(){bulkGeneration++;bulkAbort?.abort();bulkBusy.value=
 async function loadDatasets({ refresh = false, page = 1, resetSelection = false } = {}) {
   cancelDatasetBulk()
   const generation = ++catalogGeneration
+  catalogAbort?.abort();catalogAbort=new AbortController()
+  clearTimeout(datasetSearchTimer)
+  if(resetSelection){catalog.value=null;selected.value=[];selectedDatasetMetadata.clear();search.value=''}
   catalogError.value = ''
   if (form.workflow !== 'regular' || !form.region || !store.credentials?.configured) {
     catalog.value = null
@@ -72,26 +75,23 @@ async function loadDatasets({ refresh = false, page = 1, resetSelection = false 
   try {
     const result = await catalogDatasetPage(
       {region:form.region,delay:1,universe:form.universe},
-      {category:form.category,refresh,page,pageSize:datasetPageSize.value,q:search.value,direction:'asc'}
+      {category:form.category,refresh,page,pageSize:datasetPageSize.value,q:search.value,direction:'asc',signal:catalogAbort.signal}
     )
     if (generation === catalogGeneration) {
       catalog.value = result
+      if(!form.category)categoryOptions.value=result.categories
       datasetPage.value = result.page
       for (const row of result.items || []) selectedDatasetMetadata.set(row.id,row)
-      if (resetSelection) {
-        selected.value = []
-        selectedDatasetMetadata.clear()
-        for (const row of result.items || []) selectedDatasetMetadata.set(row.id,row)
-      }
       selected.value = selected.value.filter(id => result.datasets.some(row => row.id === id))
     }
   } catch (e) {
-    if (generation === catalogGeneration) { catalogError.value = e.message; catalog.value = null }
+    if (generation === catalogGeneration&&e.name!=='AbortError') { catalogError.value = e.message; catalog.value = null;selected.value=[];selectedDatasetMetadata.clear() }
   } finally {
     if (generation === catalogGeneration) catalogLoading.value = false
   }
 }
-watch(() => [form.workflow,form.region,form.universe,form.category], () => {
+watch(() => [form.workflow,form.region,form.universe,form.category], (next,previous) => {
+  if(next.slice(0,3).some((value,i)=>value!==previous[i]))categoryOptions.value=[]
   datasetPage.value=1
   loadDatasets({page:1,resetSelection:true})
 })
@@ -100,7 +100,7 @@ watch(search, () => {
   clearTimeout(datasetSearchTimer)
   datasetSearchTimer=setTimeout(()=>loadDatasets({page:1}),250)
 })
-watch(() => store.credentials?.configured, v => { if (v) { refreshOptions(); loadDatasets() } })
+watch(() => store.credentials?.configured, v => { if (v) { refreshOptions(); loadDatasets() } else {catalogGeneration++;catalogAbort?.abort();cancelDatasetBulk();catalog.value=null;categoryOptions.value=[];selected.value=[];selectedDatasetMetadata.clear();catalogLoading.value=false} })
 function changeWorkflow() {
   form.region = ''; form.universe = ''; form.category = ''; form.delay = ''; form.alpha_id = ''
   error.value = ''; result.value = null
@@ -108,6 +108,7 @@ function changeWorkflow() {
 function changeRegion() { form.universe=''; form.category=''; form.delay='' }
 function changeUniverse() { form.category='' }
 function toggleDataset(id) {
+  if(catalogLoading.value||bulkBusy.value||catalog.value?.complete!==true||!shownDatasets.value.some(row=>row.id===id))return
   selected.value = selected.value.includes(id) ? selected.value.filter(x=>x!==id) : [...selected.value,id]
 }
 function refreshDatasetCatalog() {
@@ -220,7 +221,7 @@ const preview = computed(() => {
   catch(e) { return e.message }
 })
 onMounted(() => { refreshOptions(); loadDatasets() })
-onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogGeneration++})
+onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogGeneration++;catalogAbort?.abort()})
 </script>
 
 <template>
@@ -254,9 +255,9 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
           </select>
         </label>
         <label>Category（可选）
-          <select v-model="form.category" :disabled="!catalog">
+          <select aria-label="Category" v-model="form.category" :disabled="!categoryOptions.length||catalogLoading">
             <option value="">探索所有 Category</option>
-            <option v-for="c in catalog?.categories || []" :key="c.id" :value="c.id">{{ c.name || c.id }}</option>
+            <option v-for="c in categoryOptions" :key="c.id" :value="c.id">{{ c.name || c.id }}</option>
           </select>
         </label>
         <label>回测槽位（1–8）<input v-model="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>

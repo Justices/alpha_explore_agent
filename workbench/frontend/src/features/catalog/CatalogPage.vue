@@ -46,7 +46,7 @@ let settingsGen=0,catalogGen=0,contentGen=0
 const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const rawCategories=computed(()=>catalog.value?.categories || [])
-const datasetRows=computed(()=>catalog.value?.items||[])
+const datasetRows=computed(()=>catalog.value?.complete?catalog.value.items:[])
 const datasetOptionCache=new Map()
 const datasetOptions=computed(()=>{
   const rows=[...datasetRows.value]
@@ -116,10 +116,8 @@ async function loadDatasets(refresh=false,page=datasetPage.value){
 }
 watch([scope,category],()=>{
   clearContent();clearGraph();datasetOptionCache.clear();cognitionTarget.value=null;cognitionExpected.value=null
-  if(!ready.value){category.value='';dataset.value=''}
-  else if(category.value && !rawCategories.value.some(x=>x.id===category.value)) {
-    // Preserve a user-selected category across the independent dataset refresh.
-  }
+  dataset.value=''
+  if(!ready.value)category.value=''
   datasetQuery.value='';datasetFilter.value='';datasetPage.value=1;categoryPage.value=1;categoryQuery.value=''
   loadDatasets(false,1)
 })

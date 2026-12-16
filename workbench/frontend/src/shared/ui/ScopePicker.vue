@@ -15,19 +15,19 @@ function update(field,value){emit('update:modelValue',changeScope(props.modelVal
 <template>
   <div class="catalog-scope">
     <label>Region
-      <select :value="modelValue.region" :disabled="disabled" @change="update('region',$event.target.value)">
+      <select aria-label="Region" :value="modelValue.region" :disabled="disabled" @change="update('region',$event.target.value)">
         <option value="">请选择平台 Region</option>
         <option v-for="x in regionOptions" :key="x" :value="x">{{ x }}</option>
       </select>
     </label>
     <label>Delay
-      <select :value="modelValue.delay" :disabled="disabled || !modelValue.region" @change="update('delay',$event.target.value)">
+      <select aria-label="Delay" :value="modelValue.delay" :disabled="disabled || !modelValue.region" @change="update('delay',$event.target.value)">
         <option value="">请选择平台 Delay</option>
         <option v-for="x in delayOptions" :key="x" :value="String(x)">D{{ x }}</option>
       </select>
     </label>
     <label>Universe
-      <select :value="modelValue.universe" :disabled="disabled || modelValue.delay===''" @change="update('universe',$event.target.value)">
+      <select aria-label="Universe" :value="modelValue.universe" :disabled="disabled || modelValue.delay===''" @change="update('universe',$event.target.value)">
         <option value="">请选择平台 Universe</option>
         <option v-for="x in universeOptions" :key="x" :value="x">{{ x }}</option>
       </select>
