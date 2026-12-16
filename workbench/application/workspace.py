@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import RLock
 
 from alpha_research.application.queries.service import QueryService
+from alpha_research.application.queries.task_actions import resolve_task_action
 from alpha_research.application.task_maintenance import TaskMaintenance
 from alpha_research.application.runtime_host import ResearchServiceHost
 from alpha_research.orchestration.tasks.repository import TaskRepository
@@ -102,24 +103,30 @@ class WorkbenchWorkspace:
             return self.application.supervisor.queue_snapshot()
         return {"paused": True, "waiting": (), "active": ()}
 
-    def request_stop(self, task_id, *, expected_launch_id=None):
-        if self.application is not None:
-            return self.application.stop(task_id, expected_launch_id=expected_launch_id) if expected_launch_id else self.application.stop(task_id)
-        tasks = TaskRepository(self.root)
-        row = tasks.load(task_id)
-        if expected_launch_id is not None and row.get("launch_id") != expected_launch_id:
-            raise ValueError("任务执行代次已变化，请刷新")
-        if row["status"] not in {
-            "queued",
-            "running",
-            "recovering",
-            "execution_unknown",
-        }:
-            raise ValueError("任务已退出")
-        update_stop_flag(tasks.stop_path(task_id), True)
-        return {"task_id": task_id, "stop_requested": True, "status": row["status"]}
+    def request_stop(self, task_id, *, expected_launch_id=None, expected_revision=None):
+        with self._lock, ExitStack() as stack:
+            if self.application is not None:
+                if expected_launch_id is None and expected_revision is None:
+                    return self.application.stop(task_id)
+                return self.application.stop(task_id, expected_launch_id=expected_launch_id,
+                                             expected_revision=expected_revision)
+            # A generation-bound UI stop must not race another supervisor's
+            # resume/launch. The original unversioned compatibility stop
+            # remains available for callers using its cross-process contract.
+            if expected_revision is not None:
+                stack.enter_context(SingleWriterLock(self.root / "state/task-supervisor.lock"))
+            tasks = TaskRepository(self.root)
+            row = tasks.load(task_id)
+            if ((expected_launch_id is not None and row.get("launch_id") != expected_launch_id)
+                    or (expected_revision is not None and row.get("revision") != expected_revision)):
+                raise ValueError("任务执行代次或状态版本已变化，请刷新")
+            if row["status"] not in {"queued", "running", "recovering", "execution_unknown"}:
+                raise ValueError("任务已退出")
+            update_stop_flag(tasks.stop_path(task_id), True)
+            return {"task_id": task_id, "stop_requested": True, "status": row["status"]}
 
-    def delete_research(self, campaign_id, task_id=None, *, expected_launch_id=None):
+    def delete_research(self, campaign_id, task_id=None, *, expected_launch_id=None,
+                        expected_revision=None, action_token=None):
         """Delete local evidence without authenticating or starting a Runtime."""
         with self._lock, ExitStack() as stack:
             if self._closed:
@@ -134,8 +141,15 @@ class WorkbenchWorkspace:
                     # An independently running Runtime may still be draining
                     # collectors after its research process has exited.
                     stack.enter_context(SingleWriterLock(self.root / "state/brain-runtime.lock"))
-            if expected_launch_id is not None and TaskRepository(self.root).load(task_id).get("launch_id") != expected_launch_id:
-                raise ValueError("任务执行代次已变化，请刷新")
+            if expected_launch_id is not None or expected_revision is not None:
+                tasks = TaskRepository(self.root)
+                row = tasks.load(task_id)
+                if ((expected_launch_id is not None and row.get("launch_id") != expected_launch_id)
+                        or (expected_revision is not None and row.get("revision") != expected_revision)):
+                    raise ValueError("任务执行代次或状态版本已变化，请刷新")
+                if expected_revision is not None and resolve_task_action(
+                        row, tasks.binding(task_id), "delete", action_token=action_token) != campaign_id:
+                    raise ValueError("删除证据已变化，请重新核对")
             maintenance = TaskMaintenance(TaskRepository(self.root))
             with (SharedWorkspaceLease(self.root), SubmissionGate(self.root / "state"),
                   SingleWriterLock(self.root / "state/logs/model_log.lock")):

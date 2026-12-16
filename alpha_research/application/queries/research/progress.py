@@ -1,7 +1,9 @@
 """Read-only progress projections for batches, Cases and research Campaigns."""
 
-import json
 import re
+
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.trusted_evidence import read_trusted_json
 
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.domain.research_contract import current_research_contract
@@ -34,7 +36,7 @@ class ResearchProgressQuery:
                 try:
                     if path.is_symlink() or not path.is_file():
                         raise ValueError("unsafe campaign state path")
-                    saved = json.loads(path.read_text(encoding="utf-8"))
+                    saved = read_trusted_json(path, label="Campaign state")
                     if (
                         not isinstance(saved, dict)
                         or saved.get("campaign_id") != path.stem
@@ -86,6 +88,7 @@ class ResearchProgressQuery:
                         {
                             "contract_compatible": compatible,
                             "campaign_id": saved.get("campaign_id"),
+                            "campaign_revision": fingerprint_json(saved),
                             "status": saved.get("status"),
                             "continuous": saved.get("continuous", False),
                             "batches_completed": len(saved.get("completed", [])),
@@ -120,7 +123,7 @@ class ResearchProgressQuery:
                             "path": str(path),
                         }
                     )
-                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
                     campaigns.append(
                         {
                             "campaign_id": path.stem,

@@ -14,7 +14,9 @@ class WorkbenchCommands:
     def execute(self, path, request, credentials):
         if not isinstance(request, dict):
             raise ValueError("请求必须是 JSON 对象")
-        if path == "/api/tasks" and set(request) in ({"action", "task_id", "launch_id"}, {"action", "task_id", "launch_id", "recovery_token"}):
+        if path == "/api/tasks" and "launch_id" in request:
+            if not {"action", "task_id", "launch_id", "revision"} <= set(request) or set(request) - {"action", "task_id", "launch_id", "revision", "recovery_token", "action_token"}:
+                raise ValueError("任务操作参数或版本无效，请刷新")
             return self.task_action(request, credentials)
         if path == "/api/research":
             return research_action(self.workspace, request, credentials)
@@ -58,30 +60,32 @@ class WorkbenchCommands:
         action, task_id = request["action"], request["task_id"]
         if not isinstance(request["launch_id"], str) or not request["launch_id"]:
             raise ValueError("任务执行代次无效")
+        if not isinstance(request["revision"], str) or not request["revision"]:
+            raise ValueError("任务状态版本无效")
         if "recovery_token" in request and (action != "recover" or not isinstance(request["recovery_token"], str) or not request["recovery_token"]):
             raise ValueError("恢复证据标识无效")
         if action not in {"stop", "recover", "resume", "continue", "delete", "acknowledge"}:
             raise ValueError("任务操作无效")
         with self.workspace.read_queries() as queries:
             row = queries.tasks.load(task_id)
-            if row.get("launch_id") != request["launch_id"]:
-                raise ValueError("任务执行代次已变化，请刷新")
+            if row.get("launch_id") != request["launch_id"] or row.get("revision") != request["revision"]:
+                raise ValueError("任务执行代次或状态版本已变化，请刷新")
             observed = queries.observed_task(row, self.workspace.queue()["active"])
-            target = resolve_task_action(observed, queries.tasks.binding(task_id), action, request.get("recovery_token"))
+            target = resolve_task_action(observed, queries.tasks.binding(task_id), action, request.get("recovery_token"), action_token=request.get("action_token"))
         if target is None:
             raise ValueError("当前任务没有明确可执行的操作或恢复目标")
         if action == "stop":
-            return 202, self.workspace.request_stop(task_id, expected_launch_id=request["launch_id"])
+            return 202, self.workspace.request_stop(task_id, expected_launch_id=request["launch_id"], expected_revision=request["revision"])
         if action == "delete":
-            return 200, self.workspace.delete_research(target, task_id, expected_launch_id=request["launch_id"])
+            return 200, self.workspace.delete_research(target, task_id, expected_launch_id=request["launch_id"], expected_revision=request["revision"], action_token=request.get("action_token"))
         application = self.workspace.open(credentials)
         with application.supervisor.lock:
             current = application.supervisor.tasks.load(task_id)
-            if current.get("launch_id") != request["launch_id"]:
-                raise ValueError("任务执行代次已变化，请刷新")
+            if current.get("launch_id") != request["launch_id"] or current.get("revision") != request["revision"]:
+                raise ValueError("任务执行代次或状态版本已变化，请刷新")
             binding = application.supervisor.tasks.binding(task_id)
             observed = application.queries.observed_task(current, application.supervisor.queue_snapshot()["active"], binding=binding)
-            if resolve_task_action(observed, binding, action, request.get("recovery_token")) != target:
+            if resolve_task_action(observed, binding, action, request.get("recovery_token"), action_token=request.get("action_token")) != target:
                 raise ValueError("恢复目标已变化，请重新核对")
             if action == "acknowledge":
                 return 200, application.supervisor.acknowledge_exit(task_id)

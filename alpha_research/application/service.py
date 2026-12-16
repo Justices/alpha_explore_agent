@@ -274,10 +274,13 @@ class ResearchApplication:
             }
             return self.supervisor.enqueue(row, command, workflow)
 
-    def stop(self, task_id, *, expected_launch_id=None):
-        if expected_launch_id is None:
-            return self.supervisor.request_stop(task_id)
-        return self.supervisor.request_stop(task_id, expected_launch_id=expected_launch_id)
+    def stop(self, task_id, *, expected_launch_id=None, expected_revision=None):
+        expected = {}
+        if expected_launch_id is not None:
+            expected["expected_launch_id"] = expected_launch_id
+        if expected_revision is not None:
+            expected["expected_revision"] = expected_revision
+        return self.supervisor.request_stop(task_id, **expected)
 
     def resume(self, task_id, target, workflow, *, continuous=False):
         with self.supervisor.lock:

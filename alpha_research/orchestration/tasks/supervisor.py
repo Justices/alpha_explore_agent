@@ -327,11 +327,12 @@ class TaskSupervisor:
         self.dispatch_ready()
         return {"queue_paused": self.queue_paused}
 
-    def request_stop(self, task_id, *, expected_launch_id=None):
+    def request_stop(self, task_id, *, expected_launch_id=None, expected_revision=None):
         with self.lock:
             row = self.tasks.load(task_id)
-            if expected_launch_id is not None and row.get("launch_id") != expected_launch_id:
-                raise ValueError("task launch generation changed")
+            if ((expected_launch_id is not None and row.get("launch_id") != expected_launch_id)
+                    or (expected_revision is not None and row.get("revision") != expected_revision)):
+                raise ValueError("task launch generation or revision changed")
             if row["status"] not in {
                 "queued",
                 "running",

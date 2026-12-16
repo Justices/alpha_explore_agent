@@ -17,7 +17,7 @@ ACTIVE = {"queued", "running", "recovering", "execution_unknown"}
 RECOVERY_STATES = {"exited", "execution_unknown", "cancelled"}
 
 
-def task_actions(row, binding, *, recovery_choices=None):
+def task_actions(row, binding, *, recovery_choices=None, action_versions=None, notes=None):
     """Return action-to-target mapping; never accept a browser-supplied path."""
     actions = {}
     task_id = row["task_id"]
@@ -56,8 +56,21 @@ def task_actions(row, binding, *, recovery_choices=None):
                 actions["delete"] = target
             if campaign.get("has_summary"):
                 actions["summary"] = target
+            if action_versions is not None:
+                for action in ("resume", "continue", "delete"):
+                    if action in actions:
+                        action_versions[action] = fingerprint_json({
+                            "task": task_id, "launch": row.get("launch_id"),
+                            "revision": row.get("revision"), "action": action,
+                            "campaign": target, "campaign_revision": campaign["campaign_revision"],
+                        })
+            if notes is not None and not any(key in actions for key in ("resume", "continue")):
+                notes.append("原模型快照缺失，无法继续研究" if not (models.get("lead") and models.get("executor"))
+                             else "Campaign 当前无可继续的研究范围或不符合原契约")
             return actions
         if campaigns or pinned:
+            if notes is not None:
+                notes.append("Campaign 归属不唯一或固定证据缺失，禁止猜测恢复目标")
             return actions
     if compatible and status != "cancelled" and workflow in {"regular", "super", "optimization"}:
         pinned = outcome.get("simulation_intent_ref")
@@ -91,9 +104,12 @@ def task_actions(row, binding, *, recovery_choices=None):
     return actions
 
 
-def resolve_task_action(row, binding, action, token=None):
-    choices = {}
-    actions = task_actions(row, binding, recovery_choices=choices)
+def resolve_task_action(row, binding, action, token=None, *, action_token=None):
+    choices, versions = {}, {}
+    actions = task_actions(row, binding, recovery_choices=choices, action_versions=versions)
+    if action in versions or action_token is not None:
+        if not isinstance(action_token, str) or versions.get(action) != action_token:
+            raise ValueError("Campaign 操作证据已变化或无效，请刷新")
     if token is not None:
         if action != "recover" or not isinstance(token, str) or token not in choices:
             raise ValueError("恢复证据选择已变化或无效，请刷新")
@@ -104,15 +120,20 @@ def resolve_task_action(row, binding, action, token=None):
 
 
 def action_projection(row, binding):
-    choices = {}
-    actions = task_actions(row, binding, recovery_choices=choices)
+    choices, versions, notes = {}, {}, []
+    actions = task_actions(row, binding, recovery_choices=choices, action_versions=versions, notes=notes)
     return {
         "available_actions": [name for name in actions if name != "summary"],
         "recovery_choices": [{"token": token, **{k: v for k, v in item.items() if k != "target"}}
                              for token, item in sorted(choices.items())],
         "summary_campaign_id": actions.get("summary"),
         "action_launch_id": row.get("launch_id"),
+        "action_revision": row.get("revision"),
+        "action_tokens": versions,
         "action_notice": ("旧执行契约不可恢复" if not current_research_contract(row) else
-                          "未确认唯一可恢复证据；请核对任务详情及高级诊断"
+                          "计划任务没有恢复操作" if str(row.get("workflow", "")).endswith("_plan") else
+                          "已取消任务不能重新发起研究；请按需创建新任务" if row.get("status") == "cancelled" and "recover" not in actions else
+                          notes[0] if notes else
+                          "没有通过校验的可恢复证据；请核对原始回执"
                           if row.get("status") in RECOVERY_STATES and not choices and not any(k in actions for k in ("recover", "resume", "continue")) else None),
     }

@@ -49,17 +49,19 @@ const recoveryToken=ref('')
 const choices=computed(()=>row.value?.recovery_choices||[])
 async function act(kind,token=null){
   if(busy.value||loading.value||error.value||(!row.value?.available_actions?.includes(kind)&&!(kind==='recover'&&choices.value.some(item=>item.token===token))))return
-  const launch=row.value.action_launch_id
+  const launch=row.value.action_launch_id, revision=row.value.action_revision, actionToken=row.value.action_tokens?.[kind]
+  if(!launch||!revision)return
   if(kind==='recover'&&choices.value.length===1&&!token)token=choices.value[0].token
   if(kind==='delete'){
     if(window.prompt('永久删除本地研究证据；不会撤销平台操作。输入完整 Task ID 确认：')!==props.taskId)return
   }else if(!window.confirm(confirmations[kind]))return
   busy.value=true;message.value=''
-  try{const result=await issueTaskAction({action:kind,task_id:props.taskId,launch_id:launch,...(token?{recovery_token:token}:{})});message.value='服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。';if(kind==='delete')row.value=null}
+  try{const result=await issueTaskAction({action:kind,task_id:props.taskId,launch_id:launch,revision,...(token?{recovery_token:token}:{}),...(actionToken?{action_token:actionToken}:{})});message.value='服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。';if(kind==='delete')row.value=null}
   catch(e){message.value=e.message+'。结果不确定时请先核对状态，禁止盲目重试。'}
   finally{busy.value=false;await refresh()}
 }
-onMounted(async()=>{await refresh();if(!disposed)timer=setInterval(()=>{if(!document.hidden)refresh()},2500)})
+let lastPoll=0
+onMounted(async()=>{await refresh();lastPoll=Date.now();if(!disposed)timer=setInterval(()=>{const active=['queued','running','recovering','execution_unknown'].includes(row.value?.status);if(!document.hidden&&(active||Date.now()-lastPoll>=30000)){lastPoll=Date.now();refresh()}},2500)})
 onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabController?.abort();tabGeneration++})
 </script>
 <template>
