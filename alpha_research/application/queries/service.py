@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report, policy_projection
 from alpha_research.application.queries.runtime_history import runtime_history
+from alpha_research.application.queries.simulation_results import simulation_page
 from alpha_research.application.queries.task_actions import action_projection
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
@@ -319,6 +320,9 @@ class QueryService:
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             # Optional local knowledge cannot suppress verified platform rows.
             return {**result, "knowledge_status": "UNAVAILABLE"}
+
+    def simulation_results(self, **params):
+        return simulation_page(self.root, self.tasks, **params)
 
     def alpha_results(self, **params):
         return agent_page(self.root, self.tasks, **params)

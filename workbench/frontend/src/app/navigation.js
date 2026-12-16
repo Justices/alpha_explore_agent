@@ -19,8 +19,9 @@ export const navigation = [
     ['intelligence','/intelligence','研究知识库','研究方向、方法与信号模式','查阅已发布知识及版本证据。'],
     ['feedback','/feedback','研究反馈','研究反馈复核','核对来源、人工决定与固定证据发布。']
   ]},
-  {id:'results',label:'研究成果',entry:'candidates',pages:[
-    ['candidates','/candidates','Alpha 列表','Alpha 成果索引','查看已有资格评估索引与人工记录；不是全量回测索引。'],
+  {id:'results',label:'研究成果',entry:'simulation-results',pages:[
+    ['simulation-results','/results/simulations','回测成果','本地回测成果','独立展示回测执行与已核验读回，不计算资格。'],
+    ['candidates','/candidates','Alpha 资格索引','Alpha 资格索引','查看已有资格评估索引与人工记录。'],
     ['audit','/audit','候选与优选审核','资格审核历史','完整服务端审核历史与证据。'],
     ['records','/records','人工记录','人工研究记录','保留 ETag/CAS 与来源区分。'],
     ['compare','/compare','指标对比','Alpha 指标对比','最多并排比较四条 Alpha。',true]
