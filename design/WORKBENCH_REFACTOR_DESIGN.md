@@ -158,3 +158,55 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 ## 13. 集中测试与缺陷修复记录（2026-12-16）
 
 第 12 节 PENDING 为施工时状态。当前实际测试及修复以 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md) 的“2026-12-16 工作台专项集中回归”记录为准。前端三平台契约、构建、mock E2E 及 Ubuntu 本地 HTTP/CAS 已通过；后端 Ubuntu、macOS 3.11/3.13 与 AGY SDK 已通过。Windows job 153156820255 尚在执行完整离线回归，未计 PASS。 F01–F43 为职责矩阵，不是新增开发阶段；未取得逐条独立运行证据和未授权真实平台验证，不视为全部专项退出条件已满足。
+
+## 14. 功能归属矩阵与离线回归证据索引（2026-12-16）
+
+以下 43 行均从已经执行并通过的 Ubuntu job 153156819508（源码 89b13bff，Runtime run 49718680991）的原始日志匹配 `... ok`，逐行给出至少一个代表性用例，不仅以测试文件存在为依据。它们是**历史基准的部分覆盖证据**，不是每个功能的全链路独立验收。新增生产修复后的复验状态以 OFFLINE_VALIDATION.md 的最新记录为准。
+
+| 功能 | 已执行的代表性测试（模块 / 方法） |
+|---|---|
+| F01 | `test_independent_runtime.test_injected_credentials_reauthenticate_after_read_only_401` |
+| F02 | `test_workbench_platform_catalog.test_settings_from_platform_only` |
+| F03 | `test_catalog_on_demand.test_concurrent_operator_tasks_fetch_once` |
+| F04 | `test_brain_network_recovery.test_connection_retries_stop_on_ambiguous_post_failure` |
+| F05 | `test_data_profiles_query.test_account_scoped_catalog_and_profile_read_only` |
+| F06 | `test_intelligence_knowledge.test_category_taxonomy_and_graph` |
+| F07 | `test_cognition_discovery.test_field_semantics_publish_exact_field_and_leave_missing_description_unknown` |
+| F08 | `test_prestudy_group.test_admits_exact_fields_and_retries_same_child_ids_without_new_catalog` |
+| F09 | `test_cognition_discovery.test_independent_direction_and_hallucinated_fields` |
+| F10 | `test_knowledge_packs.test_attach_rejects_pack_outside_its_evidence_repository` |
+| F11 | `test_intelligence_knowledge.test_conflict_history_is_bound_to_versions_and_account` |
+| F12 | `test_cognition_tasks.test_explicit_authorization_and_workflow_boundary` |
+| F13 | `test_workbench.test_read_only_preflight_does_not_require_model_roles` |
+| F14 | `test_campaign_coverage.test_dataset_budget_exhaustion_is_independent_of_another_dataset_pause` |
+| F15 | `test_ppa_rules.test_ppa_structural_limits_are_inclusive` |
+| F16 | `test_orchestration_domain_mock_cli.test_super_and_optimization_execute_domain_code_and_persist_intent` |
+| F17 | `test_optimization_diagnosis.test_proposal_cannot_omit_falsifiable_experiment_or_invent_evidence` |
+| F18 | `test_signal_hypothesis_contract.test_direction_and_horizon_are_required_and_skips_are_verified` |
+| F19 | `test_simulation_budget.test_diagnostic_and_production_share_limit_before_any_excess_post` |
+| F20 | `test_simulation_intent.test_intent_is_persisted_before_post` |
+| F21 | `test_campaign_feedback.test_repeated_attempts_and_failed_generation_are_visible_without_causal_claim` |
+| F22 | `test_research_agent.test_ra_failure_never_reaches_correlation` |
+| F23 | `test_independent_correlation.test_gate_parser_accepts_only_measured_local_pairwise_evidence` |
+| F24 | `test_candidate_pool.test_corrupt_derived_index_is_rebuilt_from_records` |
+| F25 | `test_candidate_pool.test_missing_preferred_is_pending_not_not_candidate` |
+| F26 | `test_workbench_simulation_results.test_readback_pending_tampering_and_diagnostic_exclusion` |
+| F27 | `test_workbench.test_project_records_reject_stale_revision` |
+| F28 | `test_m3_feedback_closure.test_feedback_inbox_filters_completed_and_paginates_sources` |
+| F29 | `test_orchestration_domain_mock_cli.test_regular_campaign_real_scheduler_with_scripted_batch` |
+| F30 | `test_stop_signal.test_dangling_global_stop_blocks_operations` |
+| F31 | `test_workbench_task_actions.test_stale_task_revision_is_rejected_before_any_execution` |
+| F32 | `test_campaign_continuous.test_continuation_survives_an_ordinary_resume` |
+| F33 | `test_workbench_lifecycle.test_hard_kill_never_becomes_completed_exit` |
+| F34 | `test_research_deletion.test_cold_workbench_deletes_without_opening_platform_or_credentials` |
+| F35 | `test_model_registry.test_business_example_can_resolve_registered_roles_without_model_copy` |
+| F36 | `test_model_budget_recovery.test_backend_change_is_rejected_during_budget_recovery` |
+| F37 | `test_strict_state_records.test_atomic_writer_never_serializes_nonfinite_json` |
+| F38 | `test_research_final_release.test_catalog_reads_allow_exact_shape_not_platform_execution` |
+| F39 | `test_workbench_read_views.test_campaign_owner_projection_uses_task_model_snapshot_and_contract` |
+| F40 | `test_execution_trace_cli.test_trace_command_verifies_journal_without_model_roles_or_network` |
+| F41 | `test_independent_runtime.test_tag_failure_keeps_completed_simulation_and_resume_retries_only_tags` |
+| F42 | `test_workbench_vue_assets.test_root_entrypoint_and_fingerprinted_assets` |
+| F43 | `test_workbench_read_views.test_overview_uses_bounded_readers_and_omits_full_pool` |
+
+需要保留的验收缺口：F01–F04 的真实平台身份、远端目录与传输；F07–F21、F28、F35–F36 的真实模型和平台调用；F22–F25 的真实资格回执；F26 只覆盖本地现行 Intent（无 Intent 的历史与平台全历史不覆盖）；F33 队列恢复/旧进程确认、F41 缓存同步/标签计划/池重建的全部入口、F40 的全部 CLI dispatcher 未逐条独立运行。F30 另有前端版本绑定停止 mock E2E；F27 有本地 HTTP ETag CAS E2E；F42 有三平台前端构建和浏览器证据。V01–V07 不因代表性用例存在而自动全部通过。

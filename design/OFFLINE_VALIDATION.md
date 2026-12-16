@@ -1415,3 +1415,12 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 - 后端最终生产源码 SHA `89b13bff8a5b599d1f0c2c8f0d2f1c6a329ad5af`：[Runtime run 49718680991](https://github.com/Justices/alpha_explore_agent/actions/runs/49718680991)。Ubuntu job 153156819508、macOS 3.11 job 153156820114、macOS 3.13 job 153156820064 均成功，各 1947 tests、1 skip、0 failure/error；AGY SDK job 153156820140 成功。Windows job 153156820255 尚在执行完整离线回归，未计 PASS。
 - 前端最终 SHA `3b8e7206a265fe52783ac279bcfee735312b6d91`：[Frontend run 49718999487](https://github.com/Justices/alpha_explore_agent/actions/runs/49718999487) 三环境全部成功。Ubuntu 153157691721、Windows 153157691983、macOS 153157692113 各 66 Node contracts、23 mock browser tests、Vue build；Ubuntu packaging 和真实本地 HTTP/CAS browser E2E 1 pass。该 SHA 相对后端验收 SHA 仅更新 HTTP E2E 页标题断言，CAS 断言与后端生产代码/Python tests 未变。此前 run 49718681049 的标题失败已修复，不把失败或被新提交取消的旧 job 计为通过。
 - V01–V07 已取得上述离线回归证据，未逐条完成 F01–F43 的独立运行取证及全部 CLI dispatcher 复核；新只读接口和恢复动作已有契约及模拟浏览器证据，不等价于真实平台端到端验证。旧记录无 Intent 的完整历史仍不可由本地索引推断。本次未执行真实平台/模型、单独 Authority workflow 或本地 git diff --check，不宣称通过。前期 Authority 与 G-V12 状态不因本次测试自动改变。
+
+### 工作台专项第二轮证据边界修复（2026-12-16）
+
+- 生产修复 SHA `65b185495e13d566c333fc606f3773612b0ec6ba`：Regular 回测预期数量依据冻结 variants，Super/Optimization 单结果；拒绝不完整/多余 readback，Optimization 请求明确记录 origin_alpha_id 时拒绝原 Alpha 当作新分支。旧 native Super-family Optimization Intent 未必记录来源 Alpha，仍不能由此只读索引宣称完整来源验证。
+- 恢复选择 token 加入 Task revision 和 canonical production Intent 版本，拒绝破坏 request_sha256/history 的 Intent；同状态回执引用变化使旧 token 失效。字段预研仍走既有诊断前缀 inspector，不以生产 Intent 校验替代预研契约。
+- 以真实本地 IntentRepository 和 WorkspaceBinding 替换恢复选择 mock，新增跨 Workspace / PREPARED 阻断，以及请求数量与回执身份负向场景。全程不发真实模型或 BRAIN 请求。
+- 上轮 Windows 后端 job 153156820255 因新提交触发并发取消策略结论 cancelled，不计 PASS。旧前端 run 49718999487 已全绿。
+- 最新 [Runtime run 49719682147](https://github.com/Justices/alpha_explore_agent/actions/runs/49719682147)：macos-prepared-domain-mock (3.13) (153159970094): queued；macos-prepared-domain-mock (3.11) (153159970448): queued；offline (ubuntu-latest) (153159970506): in_progress；agy-sdk-contract (153159970520): success；offline (windows-latest) (153159970594): in_progress。最新 [Frontend run 49719682178](https://github.com/Justices/alpha_explore_agent/actions/runs/49719682178)：frontend (153159928693): success；browser-cross-platform (macos-latest) (153159929133): success；browser-cross-platform (windows-latest) (153159929263): success。以上为本次记录时的实际状态，不将未完成作业计为通过。
+- F01–F43 的代表性已执行用例索引已补入专项设计第 14 节，依据前一已通过 Ubuntu job 的日志，不宣称逐项完整 E2E。
