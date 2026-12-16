@@ -39,10 +39,10 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
       }
       else if(path==='/api/catalog/fields'){
         const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
-        reads.push({path,dataset,q,cursor:url.searchParams.get('cursor'),coverage_min:url.searchParams.get('coverage_min'),alpha_count_max:url.searchParams.get('alpha_count_max')})
+        reads.push({path,dataset,q,cursor:url.searchParams.get('cursor'),coverage_min:url.searchParams.get('coverage_min'),alpha_count_max:url.searchParams.get('alpha_count_max'),filter_source:url.searchParams.get('filter_source'),theme:url.searchParams.get('theme')})
         const ids=dataset==='analyst10'?['estimate_earnings','estimate_revenue']:['book_value','cash_flow']
         const items=ids.map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,units:'USD'})).filter(row=>row.id.includes(q)&&(!url.searchParams.has('coverage_min')||(row.coverage!==null&&row.coverage>=Number(url.searchParams.get('coverage_min'))/100))&&(!url.searchParams.has('alpha_count_max')||row.alpha_count<=Number(url.searchParams.get('alpha_count_max'))))
-        body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64)}
+        body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64),query_snapshot_sha256:'c'.repeat(64),...(url.searchParams.get('filter_source')==='platform'?{filter_source:'platform',filter_cache_status:'brain_api',filter_observed_at:'2026-12-17T00:00:00Z'}:{filter_source:'snapshot'})}
       }
       else if(path==='/api/models')body={entries:[
         {id:'deepseek-flash',kind:'llm',provider:'deepseek'},
@@ -289,5 +289,26 @@ test('prestudy sends platform coverage and Alpha filters and uses them for all-r
   expect(reads.filter(row=>row.coverage_min==='80').length).toBeGreaterThanOrEqual(2)
   await page.getByRole('button',{name:'清空筛选'}).click()
   await expect(page.getByRole('checkbox',{name:'选择字段 estimate_revenue'})).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+test('prestudy native platform filtering is explicit and preserves the query on bulk selection',async({page})=>{
+  const {reads,writes}=await installCatalogApi(page)
+  await page.goto('/#/prestudy')
+  await page.getByLabel('Region',{exact:true}).selectOption('USA')
+  await page.getByLabel('Delay',{exact:true}).selectOption('1')
+  await page.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  await page.getByLabel('Dataset',{exact:true}).selectOption('analyst10')
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeVisible()
+  await page.getByRole('checkbox',{name:'使用平台原生筛选（联网）'}).check()
+  await page.getByRole('checkbox',{name:'Theme',exact:true}).check()
+  await expect(page.getByRole('button',{name:'应用平台筛选'})).toBeEnabled()
+  expect(reads.filter(r=>r.filter_source==='platform')).toHaveLength(0)
+  await page.getByRole('button',{name:'应用平台筛选'}).click()
+  await expect(page.getByText(/筛选来源：BRAIN 原生查询/)).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeVisible()
+  await page.getByRole('button',{name:'全选当前搜索结果'}).click()
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeChecked()
+  expect(reads.filter(r=>r.filter_source==='platform'&&r.theme==='1').length).toBeGreaterThanOrEqual(2)
   expect(writes).toEqual([])
 })
