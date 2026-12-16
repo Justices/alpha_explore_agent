@@ -210,3 +210,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 | F43 | `test_workbench_read_views.test_overview_uses_bounded_readers_and_omits_full_pool` |
 
 需要保留的验收缺口：F01–F04 的真实平台身份、远端目录与传输；F07–F21、F28、F35–F36 的真实模型和平台调用；F22–F25 的真实资格回执；F26 只覆盖本地现行 Intent（无 Intent 的历史与平台全历史不覆盖）；F33 队列恢复/旧进程确认、F41 缓存同步/标签计划/池重建的全部入口、F40 的全部 CLI dispatcher 未逐条独立运行。F30 另有前端版本绑定停止 mock E2E；F27 有本地 HTTP ETag CAS E2E；F42 有三平台前端构建和浏览器证据。V01–V07 不因代表性用例存在而自动全部通过。
+
+### 字段筛选参数校准（2026-12-17）
+
+用户提供的 BRAIN Dataset 页面 URL 包含 search、type、theme=true、underutilized=true、coverage%3C/%3E、dateCoverage%3C/%3E、alphaCount%3C/%3E、dateCreated%3C/%3E（含 ISO 时区偏移）。这是浏览器页面参数证据，不是已认证的 /data-fields API 请求/响应证明。工作台保持完整快照+本地筛选+分页的既有契约，覆盖率输入百分比转换为分数，数量为非负整数。Date added 改用 dateCreated，不将 dateAdded 或缓存时间当作平台创建时间。日期输入按示例推定 America/New_York 午夜含边界（夏令时由 tzdata 支持）；内部接受明确偏移的 ISO 时间，统一 UTC 比较。Theme/Underutilized 缺少明确布尔标记、Date added 缺少有效 timestamp 时排除该记录并显示当前分区缺失计数，不将本地匹配数冒充实时平台筛选结果。不新增远端分页或缓存写入口，不改变冻结的原始字段定义指纹。实际平台语义/响应字段仍需授权只读验证。

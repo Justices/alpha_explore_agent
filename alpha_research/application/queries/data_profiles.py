@@ -283,6 +283,7 @@ class DataProfiles:
                                   and r["description"].strip())
             prestudy_index = {field_id: index for index, field_id in enumerate(eligible_ids)}
             base["prestudy_field_count"] = len(eligible_ids)
+            base["filter_metadata_missing"] = predicate.missing_metadata(dataset_fields)
             rows = sorted((r for r in dataset_fields if r.get("type") in ("MATRIX", "VECTOR", "GROUP")
                            and predicate.matches(r)), key=lambda r: r["id"])
         base["total"] = len(rows)

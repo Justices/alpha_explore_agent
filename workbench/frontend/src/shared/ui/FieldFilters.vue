@@ -14,11 +14,11 @@ function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:v
       <span>{{label}}</span>
       <div><input type="number" min="0" :max="max" :step="integer?1:'any'" :aria-label="label+' 最小值'" :value="modelValue[key+'_min']??''" :disabled="disabled" placeholder="不限" @input="update(key+'_min',$event.target.value)"/><span>至</span><input type="number" min="0" :max="max" :step="integer?1:'any'" :aria-label="label+' 最大值'" :value="modelValue[key+'_max']??''" :disabled="disabled" placeholder="不限" @input="update(key+'_max',$event.target.value)"/></div>
     </div>
-    <div class="field-filter-range field-filter-dates"><span>Date added</span><div><input type="date" aria-label="Date added 起始日期" :value="modelValue.date_added_from||''" :disabled="disabled" @input="update('date_added_from',$event.target.value)"/><span>至</span><input type="date" aria-label="Date added 结束日期" :value="modelValue.date_added_to||''" :disabled="disabled" @input="update('date_added_to',$event.target.value)"/></div></div>
+    <div class="field-filter-range field-filter-dates"><span>Date added（美东时间）</span><div><input type="date" aria-label="Date added 起始日期" :value="modelValue.date_added_from||''" :disabled="disabled" @input="update('date_added_from',$event.target.value)"/><span>至</span><input type="date" aria-label="Date added 结束日期" :value="modelValue.date_added_to||''" :disabled="disabled" @input="update('date_added_to',$event.target.value)"/></div></div>
     <div class="field-filter-flags"><label><input type="checkbox" :checked="!!modelValue.theme" :disabled="disabled" @change="update('theme',$event.target.checked)"/>Theme</label><label><input type="checkbox" :checked="!!modelValue.underutilized" :disabled="disabled" @change="update('underutilized',$event.target.checked)"/>Underutilized</label></div>
     <button type="button" :disabled="disabled" @click="emit('clear')">清空筛选</button>
     <p v-if="error" class="error field-filter-note" role="alert">{{error}}</p>
-    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Theme、Underutilized 仅使用平台明确返回的布尔标记，Date added 仅使用 dateAdded，不推算。</p>
+    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Theme、Underutilized 仅使用平台明确返回的布尔标记，Date added 仅使用 dateCreated；日期上下限按美东时间 00:00（含边界）比较，不使用缓存时间。</p>
   </div>
 </template>
 <style scoped>

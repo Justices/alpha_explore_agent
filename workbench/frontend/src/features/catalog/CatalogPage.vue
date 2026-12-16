@@ -352,6 +352,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
     <p v-if="contentError" class="notice error" role="alert">{{ contentError }}</p>
     <p v-if="contentLoading" class="notice">正在读取目录分区及可选画像…</p>
     <template v-if="tab==='fields' && fields">
+      <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p class="notice">当前分区 {{ fields.partition_dataset_id || '未知' }} · 已完成 {{ fields.completed_partitions }}/{{ fields.partition_count }} · {{ fields.complete?'已到扫描末尾':'尚有未扫描范围' }} · 分区观测 {{ fields.observed_at || '未知' }} · 来源 {{ fields.cache_status || '未知' }}。跨 Dataset 总数不保证可得，也不保证全局快照同一时点。</p>
       <div class="scroll"><table><thead><tr><th>Dataset / Field</th><th>类型</th><th>Coverage / Date</th><th>Alpha 数</th><th>字段定义指纹</th><th v-if="isCognition">语义状态（非平台事实）</th></tr></thead>
         <tbody><tr v-for="item in fields.items" :key="item.dataset_id+':'+item.id">

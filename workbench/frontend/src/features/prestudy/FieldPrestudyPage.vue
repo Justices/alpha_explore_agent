@@ -279,6 +279,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <p v-if="bulkBusy" class="notice" role="status">正在核对全部匹配字段…</p>
     <p v-if="bulkError" class="notice error" role="alert">{{bulkError}}</p>
     <div v-if="fields" class="prestudy-field-results">
+      <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
       <div class="prestudy-field-summary">
         <span>Dataset <strong>{{ fields.partition_dataset_id }}</strong></span>

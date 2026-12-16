@@ -115,6 +115,7 @@ class FieldCatalogQuery:
             next_cursor = None
             completed = partition + 1
         return {**result, "items": items, "partition_dataset_id": dataset,
+                "filter_metadata_missing": predicate.missing_metadata(rows),
                 "partition_total": len(matches), "completed_partitions": completed,
                 "remaining_partitions": len(partitions) - completed,
                 "prestudy_field_count": len(eligible),

@@ -268,7 +268,7 @@ test('prestudy shows snapshot Alpha count and coverage without confusing zero an
   await expect(earnings.getByText('USD',{exact:true})).toBeVisible()
   const revenue=table.getByRole('row').filter({hasText:'estimate_revenue'})
   await expect(revenue.getByText('0',{exact:true})).toBeVisible()
-  await expect(revenue.getByText('未知',{exact:true})).toBeVisible()
+  await expect(revenue.getByRole('cell').nth(4)).toHaveText('未知')
   await expect(revenue.getByText('0.00%',{exact:true})).toBeVisible()
   expect(writes).toEqual([])
 })

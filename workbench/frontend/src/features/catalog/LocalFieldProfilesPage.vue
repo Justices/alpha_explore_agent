@@ -108,6 +108,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <p>本地快照 {{fields?.status||'未知'}} · 观测 {{fields?.observed_at||'未知'}} · 可预研字段 {{fields?.prestudy_field_count??'未知'}}</p>
     <form class="actions" @submit.prevent="loadFields(1)"><label>Field / 描述<input v-model="fieldQuery" maxlength="200"/></label><button :disabled="busy||preparing||!!validateFieldFilters(fieldFilters)">查询</button><button type="button" :disabled="busy||preparing" @click="loadFields(1)">重读本地画像</button><button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">显式准备字段目录</button><RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">Dataset 分类与认知</RouterLink></form>
     <div class="notice"><FieldFilters :model-value="fieldFilters" :disabled="preparing" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/></div>
+<p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
     <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}">{{row.id}}<div class="muted">{{row.description||'无描述'}}</div></template>
       <template #cell-alpha_count="{row}">{{alphaCountLabel(row.alpha_count)}}</template>

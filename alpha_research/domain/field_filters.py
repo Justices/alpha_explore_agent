@@ -3,7 +3,8 @@
 No platform calls, inferred theme membership, or underutilization thresholds.
 Missing metadata never satisfies an active filter.
 """
-from datetime import date, datetime
+from datetime import date, datetime, time, timezone
+from zoneinfo import ZoneInfo
 import math
 import re
 
@@ -30,19 +31,24 @@ def _number(value, *, count=False):
     return result
 
 
-def _day(value):
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        raise ValueError("Date added 必须为 YYYY-MM-DD")
-    return date.fromisoformat(value)
+def _timestamp(value, *, allow_day=False):
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError("Date added 必须为日期或带时区的 ISO 时间")
+    if allow_day and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        # UI date inputs follow the observed BRAIN Eastern-midnight convention.
+        stamp = datetime.combine(date.fromisoformat(value), time.min, ZoneInfo("America/New_York"))
+    else:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.utcoffset() is None:
+            raise ValueError("Date added 时间必须带时区")
+    return stamp.astimezone(timezone.utc)
 
 
-def _row_day(value):
+def _created(row):
     try:
-        if isinstance(value, str):
-            return _day(value) if len(value) == 10 else datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+        return _timestamp(row.get("dateCreated"))
     except (ValueError, TypeError, OverflowError):
-        pass
-    return None
+        return None
 
 
 def _flag(row, *keys):
@@ -54,10 +60,10 @@ def _flag(row, *keys):
 
 
 def field_filter_metadata(row):
-    day = _row_day(row.get("dateAdded"))
+    stamp = _created(row)
     return {"theme": _flag(row, "theme", "isTheme"),
             "underutilized": _flag(row, "underutilized", "isUnderutilized"),
-            "date_added": day.isoformat() if day else None}
+            "date_added": stamp.astimezone(ZoneInfo("America/New_York")).isoformat() if stamp else None}
 
 
 class FieldFilters:
@@ -78,7 +84,7 @@ class FieldFilters:
                 if value == "1":
                     criteria[key] = True
             elif key.startswith("date_added_"):
-                criteria[key] = _day(value).isoformat()
+                criteria[key] = _timestamp(value, allow_day=True).isoformat()
             else:
                 criteria[key] = _number(value, count=key.startswith("alpha_count_"))
         for lower, upper in (("coverage_min", "coverage_max"), ("date_coverage_min", "date_coverage_max"),
@@ -88,6 +94,19 @@ class FieldFilters:
         self.q = q.casefold()
         self.field_type = field_type or None
         self.criteria = criteria
+
+    def missing_metadata(self, rows):
+        """Count unknown metadata for enabled platform-only criteria, before pagination."""
+        keys = [key for key in ("theme", "underutilized") if self.criteria.get(key)]
+        if any(key.startswith("date_added_") for key in self.criteria):
+            keys.append("date_added")
+        counts = {}
+        for row in rows:
+            metadata = field_filter_metadata(row)
+            for key in keys:
+                if metadata[key] is None:
+                    counts[key] = counts.get(key, 0) + 1
+        return counts
 
     def matches(self, row):
         if self.field_type is not None and row.get("type") != self.field_type:
@@ -116,7 +135,8 @@ class FieldFilters:
                 return False
         low, high = self.criteria.get("date_added_from"), self.criteria.get("date_added_to")
         if low is not None or high is not None:
-            value = metadata["date_added"]
-            if value is None or (low is not None and value < low) or (high is not None and value > high):
+            value = _created(row)
+            if (value is None or (low is not None and value < _timestamp(low))
+                    or (high is not None and value > _timestamp(high))):
                 return False
         return True
