@@ -25,7 +25,7 @@ def _log_route(path):
     route = str(path).split("?", 1)[0]
     if route in _KNOWN_ROUTES:
         return route
-    if re.fullmatch(r"/api/tasks/[0-9a-f]{32}/(?:status|events)", route):
+    if re.fullmatch(r"/api/tasks/[0-9a-f]{32}/(?:status|events|detail)", route):
         return route
     return "<unknown>"
 
@@ -667,12 +667,14 @@ def handler_for(
             if self.path.startswith("/api/tasks/"):
                 try:
                     _, _, _, task_id, action = self.path.split("/")
-                    if action not in {"status", "events"}:
+                    if action not in {"status", "events", "detail"}:
                         raise ValueError("任务接口不可用")
                     with workspace.read_queries() as queries:
                         result = (
                             queries.task(task_id)
                             if action == "status"
+                            else queries.task_view(task_id, workspace.queue())
+                            if action == "detail"
                             else {"events": queries.events(task_id)}
                         )
                     self.respond_json(200, result)

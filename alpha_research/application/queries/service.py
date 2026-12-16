@@ -535,42 +535,7 @@ class QueryService:
             binding = bindings.get(task_id)
             if binding is None:
                 binding = self.tasks.binding(task_id)
-                bindings[task_id] = binding
-            row["contract_compatible"] = current_research_contract(row)
-            row.update(action_projection(row, binding))
-            row["reserved_slots"] = (
-                allocation["allocations"].get(task_id, 0)
-                if self.runtime is not None
-                else None
-            )
-            if row["status"] in {"queued", "running", "recovering"}:
-                row["scheduler_state"] = (
-                    "admitted" if self.runtime is not None and task_id in allocation["allocations"] else "waiting"
-                )
-            if row["status"] == "queued" and not row["contract_compatible"]:
-                row["scheduler_state"] = "incompatible"
-            row["queue_position"] = (
-                queue["waiting"].index(task_id) + 1
-                if task_id in queue["waiting"]
-                else None
-            )
-            row["pending_simulations"] = (
-                pending["by_task"].get(task_id, 0) if self.runtime is not None else None
-            )
-            row["expression_queue"] = self.expression_queue(task_id, binding=binding)
-            row["native_simulations"] = self.native_simulations(task_id, binding=binding)
-            events = self.events(task_id, row=row) if row.get("launch_id") else []
-            row["pipeline_stages"] = latest_pipeline_stages(events)
-            row["pipeline_metrics"] = observed_pipeline_metrics(events)
-            # Account-owned HTTP metrics are not in the child launch log.
-            runtime_observations = None
-            if self.runtime is not None and row.get("launch_id"):
-                reader = getattr(self.runtime, "runtime_observations", None)
-                if callable(reader):
-                    snapshot = reader(task_id, row["launch_id"])
-                    if isinstance(snapshot, dict):
-                        runtime_observations = snapshot
-            row["runtime_observations"] = runtime_observations
+            self._task_projection(row, binding, queue, allocation, pending)
         return {
             "enabled": True,
             "observed_at": datetime.now(timezone.utc).isoformat(),
@@ -579,6 +544,52 @@ class QueryService:
             **pagination,
             "items": rows,
         }
+
+    def _task_projection(self, row, binding, queue, allocation, pending):
+        task_id = row["task_id"]
+        row["contract_compatible"] = current_research_contract(row)
+        row.update(action_projection(row, binding))
+        row["reserved_slots"] = (
+            allocation["allocations"].get(task_id, 0)
+            if self.runtime is not None
+            else None
+        )
+        if row["status"] in {"queued", "running", "recovering"}:
+            row["scheduler_state"] = (
+                "admitted" if self.runtime is not None and task_id in allocation["allocations"] else "waiting"
+            )
+        if row["status"] == "queued" and not row["contract_compatible"]:
+            row["scheduler_state"] = "incompatible"
+        row["queue_position"] = (
+            queue["waiting"].index(task_id) + 1
+            if task_id in queue["waiting"]
+            else None
+        )
+        row["pending_simulations"] = (
+            pending["by_task"].get(task_id, 0) if self.runtime is not None else None
+        )
+        row["expression_queue"] = self.expression_queue(task_id, binding=binding)
+        row["native_simulations"] = self.native_simulations(task_id, binding=binding)
+        events = self.events(task_id, row=row) if row.get("launch_id") else []
+        row["pipeline_stages"] = latest_pipeline_stages(events)
+        row["pipeline_metrics"] = observed_pipeline_metrics(events)
+        # Account-owned HTTP metrics are not in the child launch log.
+        runtime_observations = None
+        if self.runtime is not None and row.get("launch_id"):
+            reader = getattr(self.runtime, "runtime_observations", None)
+            if callable(reader):
+                snapshot = reader(task_id, row["launch_id"])
+                if isinstance(snapshot, dict):
+                    runtime_observations = snapshot
+        row["runtime_observations"] = runtime_observations
+        return row
+
+    def task_view(self, task_id, queue):
+        """Read one task using the list's authoritative lifecycle projection."""
+        binding = self.tasks.binding(task_id)
+        row = self.observed_task(self.tasks.load(task_id), queue.get("active", ()), binding=binding)
+        capacity = self.capacity()
+        return self._task_projection(row, binding, queue, capacity["scheduler"], capacity["platform"])
 
     def native_simulations(self, task_id, *, binding=None):
         """Read current native intent states, not fabricated Regular groups."""

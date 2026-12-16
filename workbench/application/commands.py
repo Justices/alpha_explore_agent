@@ -56,7 +56,7 @@ class WorkbenchCommands:
 
     def task_action(self, request, credentials):
         action, task_id = request["action"], request["task_id"]
-        if action not in {"stop", "recover", "resume", "continue", "delete"}:
+        if action not in {"stop", "recover", "resume", "continue", "delete", "acknowledge"}:
             raise ValueError("任务操作无效")
         with self.workspace.read_queries() as queries:
             row = queries.tasks.load(task_id)
@@ -67,17 +67,20 @@ class WorkbenchCommands:
         if target is None:
             raise ValueError("当前任务没有明确可执行的操作或恢复目标")
         if action == "stop":
-            return 202, self.workspace.request_stop(task_id)
+            return 202, self.workspace.request_stop(task_id, expected_launch_id=request["launch_id"])
         if action == "delete":
-            return 200, self.workspace.delete_research(target, task_id)
+            return 200, self.workspace.delete_research(target, task_id, expected_launch_id=request["launch_id"])
         application = self.workspace.open(credentials)
         with application.supervisor.lock:
             current = application.supervisor.tasks.load(task_id)
             if current.get("launch_id") != request["launch_id"]:
                 raise ValueError("任务执行代次已变化，请刷新")
             binding = application.supervisor.tasks.binding(task_id)
-            if task_actions(current, binding).get(action) != target:
+            observed = application.queries.observed_task(current, application.supervisor.queue_snapshot()["active"], binding=binding)
+            if task_actions(observed, binding).get(action) != target:
                 raise ValueError("恢复目标已变化，请重新核对")
+            if action == "acknowledge":
+                return 200, application.supervisor.acknowledge_exit(task_id)
             return 202, application.resume(
                 task_id, target, current["workflow"], continuous=action == "continue"
             )

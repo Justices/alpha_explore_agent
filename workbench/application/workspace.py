@@ -102,11 +102,13 @@ class WorkbenchWorkspace:
             return self.application.supervisor.queue_snapshot()
         return {"paused": True, "waiting": (), "active": ()}
 
-    def request_stop(self, task_id):
+    def request_stop(self, task_id, *, expected_launch_id=None):
         if self.application is not None:
-            return self.application.stop(task_id)
+            return self.application.stop(task_id, expected_launch_id=expected_launch_id) if expected_launch_id else self.application.stop(task_id)
         tasks = TaskRepository(self.root)
         row = tasks.load(task_id)
+        if expected_launch_id is not None and row.get("launch_id") != expected_launch_id:
+            raise ValueError("任务执行代次已变化，请刷新")
         if row["status"] not in {
             "queued",
             "running",
@@ -117,7 +119,7 @@ class WorkbenchWorkspace:
         update_stop_flag(tasks.stop_path(task_id), True)
         return {"task_id": task_id, "stop_requested": True, "status": row["status"]}
 
-    def delete_research(self, campaign_id, task_id=None):
+    def delete_research(self, campaign_id, task_id=None, *, expected_launch_id=None):
         """Delete local evidence without authenticating or starting a Runtime."""
         with self._lock, ExitStack() as stack:
             if self._closed:
@@ -132,6 +134,8 @@ class WorkbenchWorkspace:
                     # An independently running Runtime may still be draining
                     # collectors after its research process has exited.
                     stack.enter_context(SingleWriterLock(self.root / "state/brain-runtime.lock"))
+            if expected_launch_id is not None and TaskRepository(self.root).load(task_id).get("launch_id") != expected_launch_id:
+                raise ValueError("任务执行代次已变化，请刷新")
             maintenance = TaskMaintenance(TaskRepository(self.root))
             with (SharedWorkspaceLease(self.root), SubmissionGate(self.root / "state"),
                   SingleWriterLock(self.root / "state/logs/model_log.lock")):
