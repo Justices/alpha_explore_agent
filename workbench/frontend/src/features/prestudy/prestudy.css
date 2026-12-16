@@ -12,12 +12,12 @@
 .prestudy-step h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--text)}
 .prestudy-browser .catalog-scope,.prestudy-dataset-filters,.prestudy-field-filters{display:grid;align-items:end;gap:10px 12px;padding:0;min-width:0}
 .prestudy-browser .catalog-scope{grid-template-columns:repeat(3,minmax(0,1fr));max-width:720px}
-.prestudy-dataset-filters{grid-template-columns:minmax(0,1fr) minmax(0,2fr);max-width:900px}
+.prestudy-dataset-filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr);max-width:1100px}
 .prestudy-field-filters{grid-template-columns:minmax(0,1fr) auto;max-width:720px}
 .prestudy-browser label{display:grid;gap:5px;min-width:0;color:#c5d1df}
 .prestudy-browser input,.prestudy-browser select{font:inherit;min-width:0;width:100%;min-height:36px;border:1px solid var(--line);border-radius:7px;background:#0e1725;color:var(--text);padding:7px 10px}
 .prestudy-field-filters button{min-height:36px;white-space:normal}
-.prestudy-directory-footer{max-width:900px}
+.prestudy-directory-footer{max-width:1100px}
 .prestudy-directory-footer .pagination-controls{margin-top:10px;justify-content:flex-start;gap:6px}
 .prestudy-directory-footer .pagination-controls label{display:flex;align-items:center;gap:6px}
 .prestudy-directory-footer .pagination-controls select{width:auto;min-height:32px;padding:3px 6px}

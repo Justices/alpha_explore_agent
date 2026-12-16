@@ -12,8 +12,8 @@ import './prestudy.css'
 
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=ref(null),dataset=ref('')
-const directoryPage=ref(1),directoryPageSize=ref(20),directorySearch=ref(''),datasetOptionCache=new Map()
-let directorySearchTimer=null
+const directoryPageSize=ref(20),directorySearch=ref(''),category=ref(''),categories=ref([]),datasetOptionCache=new Map()
+let directorySearchTimer=null,fieldSearchTimer=null
 const selection=ref({}),budgetCap=ref('')
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
@@ -36,6 +36,7 @@ const payloadPreview=computed(()=>{
 const budgetPreview=computed(()=>payloadPreview.value.error?null:
   previewProbeBudget(payloadPreview.value.groups,payloadPreview.value.simulation_budget_cap))
 function clearFields(){
+  clearTimeout(fieldSearchTimer);fieldSearchTimer=null
   fieldGeneration++;fieldAbort?.abort();fields.value=null;fieldError.value='';loadingFields.value=false
   cursors.value=[null];page.value=0
 }
@@ -51,12 +52,18 @@ async function loadScope(){
 }
 async function loadDirectory({page=1,reset=false}={}){
   const gen=++directoryGeneration;directoryAbort?.abort();directoryAbort=new AbortController()
-  if(reset){directory.value=null;dataset.value='';selection.value={};budgetCap.value='';datasetOptionCache.clear();clearFields()}
-  if(!validScope.value||!store.credentials?.configured)return
+  clearTimeout(directorySearchTimer);directorySearchTimer=null
+  if(reset){directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';clearSelection();datasetOptionCache.clear();clearFields()}
+  if(!validScope.value||!store.credentials?.configured){directoryLoading.value=false;return}
   directoryLoading.value=true;error.value=''
   try{
-    const response=await catalogDatasetPage(scope.value,{signal:directoryAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value})
-    if(gen===directoryGeneration){directory.value=response;directoryPage.value=response.page;for(const row of response.items||[])datasetOptionCache.set(row.id,row)}
+    const response=await catalogDatasetPage(scope.value,{signal:directoryAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value,category:category.value})
+    if(gen===directoryGeneration){
+      directory.value=response
+      if(!category.value)categories.value=response.categories
+      for(const row of response.items||[])datasetOptionCache.set(row.id,row)
+      if(!response.complete){dataset.value='';q.value='';clearSelection();clearFields()}
+    }
   }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError')error.value=e.message}
   finally{if(gen===directoryGeneration)directoryLoading.value=false}
 }
@@ -69,22 +76,44 @@ function changeDirectoryPageSize(size){
   directoryPageSize.value=size;changeDirectoryPage(1)
 }
 watch(scope,()=>loadDirectory({page:1,reset:true}))
-watch(directorySearch,()=>{clearTimeout(directorySearchTimer);directorySearchTimer=setTimeout(()=>loadDirectory({page:1}),250)})
-watch(dataset,()=>{q.value='';clearFields()})
-watch(q,clearFields)
+function changeDirectorySearch(value){
+  directorySearch.value=value
+  clearTimeout(directorySearchTimer)
+  directorySearchTimer=setTimeout(()=>loadDirectory({page:1}),250)
+}
+function changeCategory(value){
+  if(value===category.value)return
+  category.value=value
+  directorySearch.value=''
+  dataset.value='';q.value='';clearSelection();clearFields()
+  datasetOptionCache.clear()
+  loadDirectory({page:1})
+}
+function selectDataset(value){
+  if(value===dataset.value)return
+  dataset.value=value;q.value='';clearSelection();clearFields()
+  if(value)queryFields()
+}
+function changeFieldSearch(value){
+  q.value=value;clearFields()
+  if(dataset.value)fieldSearchTimer=setTimeout(()=>{fieldSearchTimer=null;queryFields()},250)
+}
 watch(()=>store.credentials?.configured,v=>{
   if(v)loadScope()
-  else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;selection.value={};budgetCap.value='';clearFields();settingsLoading.value=false;directoryLoading.value=false}
+  else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';datasetOptionCache.clear();clearTimeout(directorySearchTimer);clearSelection();clearFields();settingsLoading.value=false;directoryLoading.value=false}
 })
 async function queryFields({cursor=null,number=0}={}){
-  if(busy.value||directoryLoading.value||loadingFields.value||!validScope.value||!dataset.value||directory.value?.complete!==true)return
+  if(busy.value||loadingFields.value||!store.credentials?.configured||!validScope.value||!dataset.value||directory.value?.complete!==true)return
+  clearTimeout(fieldSearchTimer);fieldSearchTimer=null
+  const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim()
   const gen=++fieldGeneration;fieldAbort?.abort();fieldAbort=new AbortController()
   loadingFields.value=true;fieldError.value=''
   try{
-    const result=await catalogFields(scope.value,{
-      datasetId:dataset.value,q:q.value.trim(),cursor,pageSize:25,signal:fieldAbort.signal
+    const result=await catalogFields(requestedScope,{
+      datasetId:requestedDataset,q:requestedQuery,cursor,pageSize:25,signal:fieldAbort.signal
     })
-    if(gen!==fieldGeneration)return
+    if(gen!==fieldGeneration||dataset.value!==requestedDataset)return
+    if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
     fields.value=result;page.value=number
     cursors.value=[...cursors.value.slice(0,number),cursor]
     if(result.next_cursor)cursors.value[number+1]=result.next_cursor
@@ -92,7 +121,7 @@ async function queryFields({cursor=null,number=0}={}){
   finally{if(gen===fieldGeneration)loadingFields.value=false}
 }
 function toggleField(item) {
-  if(busy.value||!/^[0-9a-f]{64}$/.test(item.definition_sha256||'')||!['MATRIX','VECTOR'].includes(item.type))return
+  if(busy.value||loadingFields.value||fields.value?.partition_dataset_id!==dataset.value||!item.prestudy_eligible||!/^[0-9a-f]{64}$/.test(item.definition_sha256||'')||!['MATRIX','VECTOR'].includes(item.type))return
   const existing=selection.value[dataset.value]||{}
   const update={...existing}
   if(update[item.id]===item.definition_sha256) delete update[item.id]
@@ -103,14 +132,13 @@ function toggleField(item) {
   selection.value=next
 }
 function clearSelection(){selection.value={};budgetCap.value=''}
-function retryPage(){queryFields({cursor:cursors.value[page.value],number:page.value})}
 function operationRequest(body){
   const fingerprint=JSON.stringify(body)
   if(operation.fingerprint!==fingerprint){operation.fingerprint=fingerprint;operation.id=crypto.randomUUID().replaceAll('-','')}
   return {...body,operation_id:operation.id}
 }
 async function submit(){
-  if(busy.value||blocked.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
+  if(busy.value||blocked.value||directoryLoading.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
   let request
   try{request=makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
   catch(e){error.value=e.message;return}
@@ -133,11 +161,11 @@ async function inspectBeforeRetry(){
   error.value='已刷新任务状态；重试相同字段与预算时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
 }
 onMounted(()=>{if(store.credentials?.configured)loadScope()})
-onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
+onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
 </script>
 <template>
-  <StatePanel title="明确 Field ID 的跨 Dataset 预研" :error="''" :empty="false">
-    <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每 Dataset 独立单槽任务。可跨 Dataset 选择 1–100 个 Field、最多 16 个 Dataset。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
+  <StatePanel title="明确 Field ID 的字段预研" :error="''" :empty="false">
+    <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每 Dataset 独立单槽任务。可选择当前 Dataset 的 1–100 个 Field；切换 Dataset 或 Category 会清空已选字段。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="settingsLoading || directoryLoading" class="notice">正在核验当前范围目录…</p>
@@ -150,9 +178,15 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directo
       <section class="prestudy-step" aria-labelledby="prestudy-dataset-title">
         <h3 id="prestudy-dataset-title">2. 选择 Dataset</h3>
         <div class="prestudy-dataset-filters">
-          <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete || busy" /></label>
+          <label>Category
+            <select :value="category" :disabled="!directory?.complete || directoryLoading || busy" @change="changeCategory($event.target.value)">
+              <option value="">全部 Category</option>
+              <option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name || item.id }}</option>
+            </select>
+          </label>
+          <label>搜索 Dataset<input :value="directorySearch" @input="changeDirectorySearch($event.target.value)" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete || busy" /></label>
           <label>Dataset
-            <select v-model="dataset" :disabled="directoryLoading || !directory?.complete || busy">
+            <select :value="dataset" :disabled="directoryLoading || !directory?.complete || busy" @change="selectDataset($event.target.value)">
               <option value="">选择待浏览 Dataset</option>
               <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
             </select>
@@ -169,22 +203,23 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directo
       <section class="prestudy-step" aria-labelledby="prestudy-field-title">
         <h3 id="prestudy-field-title">3. 查询并选择字段</h3>
         <form class="prestudy-field-filters" @submit.prevent="queryFields()">
-          <label>搜索字段<input v-model="q" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
-          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">读取字段目录</button>
+          <label>搜索字段<input :value="q" @input="changeFieldSearch($event.target.value)" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
+          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">重新读取字段</button>
         </form>
-        <p v-if="!dataset" class="prestudy-hint muted">先选择 Dataset，再读取字段目录；已选字段可跨 Dataset 保留。</p>
+        <p v-if="!dataset" class="prestudy-hint muted">选择 Dataset 后自动读取字段目录；切换 Dataset 或 Category 会清空原选择。</p>
         <p v-if="fieldError" class="prestudy-hint error" role="alert">{{ fieldError }}</p>
-        <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取当前 Dataset 字段分区…</p>
+        <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取 {{ dataset }} 字段目录…</p>
       </section>
     </div>
     <div v-if="fields" class="scroll">
+      <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
       <p class="notice">当前快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }} · 字段目录 {{ fields.cache_status || '未知' }}。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。跨页选择以当时定义指纹为准，变更由服务端拒绝，不自动替换。</p>
       <table><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>描述</th><th>定义摘要</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id">
           <td>
             <input type="checkbox"
               :checked="selectedForCurrent[row.id]===row.definition_sha256"
-              :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy"
+              :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy || loadingFields"
               :aria-label="'选择字段 '+row.id" @change="toggleField(row)" />
           </td>
           <td class="mono">{{ row.id }}</td><td>{{ row.type || '未知' }}</td>
@@ -215,7 +250,7 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directo
     <p v-if="payloadPreview.error" class="notice warn-text">请求暂不可提交：{{ payloadPreview.error }}</p>
     <details v-else><summary>查看完整预研请求（未附 operation_id）</summary><pre class="detail">{{ JSON.stringify(payloadPreview,null,2) }}</pre></details>
     <div class="prestudy-actions">
-      <button class="primary" type="button" :disabled="busy || blocked || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</button>
+      <button class="primary" type="button" :disabled="busy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</button>
       <button v-if="blocked" type="button" :disabled="store.loading" @click="inspectBeforeRetry">回读任务并人工核对</button>
       <RouterLink to="/tasks">查看任务监督器与 Simulation 回执</RouterLink>
     </div>

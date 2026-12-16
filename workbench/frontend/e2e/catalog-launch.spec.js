@@ -31,8 +31,17 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
             :[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000','TOP3000']},
               {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]
         for(let i=0;i<extraDatasets;i++)rows.push({id:'zz_dataset_'+String(i).padStart(2,'0'),name:'Long dataset description '.repeat(5),categories:['analyst'],universes:[universe||'TOP3000']})
+        const category=url.searchParams.get('category')
+        reads.at(-1).category=category
         body={source:'BRAIN',complete:true,cache_status:'brain_api',observed_at:'2026-12-14T00:00:00Z',
-          datasets:rows,categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],missing_universes:[]}
+          datasets:category?rows.filter(row=>row.categories.includes(category)):rows,categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],missing_universes:[]}
+      }
+      else if(path==='/api/catalog/fields'){
+        const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
+        reads.push({path,dataset,q,cursor:url.searchParams.get('cursor')})
+        const ids=dataset==='analyst10'?['estimate_earnings','estimate_revenue']:['book_value','cash_flow']
+        const items=ids.filter(id=>id.includes(q)).map(id=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64)}))
+        body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,cache_status:'file_cache',snapshot_sha256:'b'.repeat(64)}
       }
       else if(path==='/api/models')body={entries:[
         {id:'deepseek-flash',kind:'llm',provider:'deepseek'},
@@ -121,13 +130,13 @@ test('Field prestudy groups scope, Dataset pagination and field query without cl
   const field=browser.getByRole('region',{name:'3. 查询并选择字段'})
   await expect(section.getByText('共 45 条 · 第 1/3 页')).toBeVisible()
   await expect(section.getByText('目录来源：')).toBeVisible()
-  await expect(field.getByRole('button',{name:'读取字段目录'})).toBeDisabled()
+  await expect(field.getByRole('button',{name:'重新读取字段'})).toBeDisabled()
   await section.getByRole('button',{name:'下页'}).click()
   await expect(section.getByText('共 45 条 · 第 2/3 页')).toBeVisible()
   await section.getByLabel('搜索 Dataset',{exact:true}).fill('analyst10')
   await expect(section.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
   await section.getByLabel('Dataset',{exact:true}).selectOption('analyst10')
-  await expect(field.getByRole('button',{name:'读取字段目录'})).toBeEnabled()
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeVisible()
   for(const width of [1440,768,390]){
     await page.setViewportSize({width,height:1000})
     await expect.poll(()=>browser.evaluate(node=>{
@@ -139,5 +148,40 @@ test('Field prestudy groups scope, Dataset pagination and field query without cl
     })).toBe(true)
   }
   expect(reads.some(row=>row.universe==='TOP3000')).toBe(true)
+  expect(writes).toEqual([])
+})
+
+test('prestudy loads fields automatically and clears selection when Dataset or Category changes',async({page})=>{
+  const {reads,writes}=await installCatalogApi(page)
+  await page.goto('/#/prestudy')
+  await page.getByLabel('Region',{exact:true}).selectOption('USA')
+  await page.getByLabel('Delay',{exact:true}).selectOption('1')
+  await page.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  const section=page.getByRole('region',{name:'2. 选择 Dataset'})
+  const dataset=section.getByLabel('Dataset',{exact:true})
+  const category=section.getByLabel('Category',{exact:true})
+  await dataset.selectOption('analyst10')
+  await page.getByRole('checkbox',{name:'选择字段 estimate_earnings'}).check()
+  await expect(page.getByText('已选择 1 个明确字段 / 1 个 Dataset')).toBeVisible()
+  await page.getByLabel('诊断表达式总预算（可选）').fill('6')
+  await page.getByLabel('搜索字段',{exact:true}).fill('revenue')
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_revenue'})).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toHaveCount(0)
+  await expect(page.getByText('已选择 1 个明确字段 / 1 个 Dataset')).toBeVisible()
+  await dataset.selectOption('fundamental20')
+  await expect(page.getByRole('checkbox',{name:'选择字段 book_value'})).toBeVisible()
+  await expect(page.getByLabel('搜索字段',{exact:true})).toHaveValue('')
+  await expect(page.getByText('已选择 0 个明确字段 / 0 个 Dataset')).toBeVisible()
+  await expect(page.getByLabel('诊断表达式总预算（可选）')).toHaveValue('')
+  await page.getByRole('checkbox',{name:'选择字段 book_value'}).check()
+  await category.selectOption('analyst')
+  await expect(section.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
+  await expect(dataset).toHaveValue('')
+  await expect(page.getByRole('checkbox',{name:'选择字段 book_value'})).toHaveCount(0)
+  await expect(page.getByText('已选择 0 个明确字段 / 0 个 Dataset')).toBeVisible()
+  await dataset.selectOption('analyst10')
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).not.toBeChecked()
+  expect(reads.some(row=>row.category==='analyst')).toBe(true)
+  expect(reads.some(row=>row.dataset==='fundamental20')).toBe(true)
   expect(writes).toEqual([])
 })
