@@ -10,6 +10,8 @@ ACTIVE = (
     "design/CURRENT_DESIGN.md",
     "design/RESEARCH_SCOPE.md",
     "design/OFFLINE_VALIDATION.md",
+    # Explicitly approved Workbench functional ownership and refactoring design.
+    "design/WORKBENCH_REFACTOR_DESIGN.md",
 )
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 

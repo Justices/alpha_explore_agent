@@ -144,6 +144,28 @@ class LocalQueryPaginationTest(unittest.TestCase):
                     self.assertEqual(result["published_expressions"], 0)
                     self.assertEqual(result["waiting"], 0)
 
+    def test_summary_task_page_omits_action_evidence_and_telemetry(self):
+        tasks = Mock()
+        tasks.list.return_value = [
+            {"task_id": "regular-task", "created_at": "1", "workflow": "regular",
+             "status": "exited", "args": ["run-campaign", "--region=USA", "--delay=1"]},
+            {"task_id": "prestudy-task", "created_at": "2", "workflow": "regular",
+             "status": "exited", "args": ["prestudy-fields"]},
+        ]
+        service = QueryService(root=".", tasks=tasks)
+        service.observed_task = Mock(side_effect=lambda row, active, binding=None: dict(row))
+        service.expression_queue = Mock(side_effect=AssertionError("summary read telemetry"))
+        service.native_simulations = Mock(side_effect=AssertionError("summary read native evidence"))
+        with patch("alpha_research.application.queries.service.action_projection",
+                   side_effect=AssertionError("summary read action evidence")):
+            result = service.task_list({"active": (), "waiting": (), "paused": False},
+                                       page=1, view="summary", kind="alpha")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["task_kind"], "alpha")
+        self.assertEqual(result["items"][0]["task_scope"], {"region": "USA", "delay": "1"})
+        self.assertNotIn("available_actions", result["items"][0])
+        tasks.binding.assert_not_called()
+
     def test_slot_status_does_not_load_task_telemetry(self):
         tasks = Mock()
         tasks.list.return_value = [{"status": "queued"}, {"status": "exited"}]

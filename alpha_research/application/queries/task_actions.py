@@ -23,6 +23,11 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
     task_id = row["task_id"]
     status = row.get("status")
     workflow = row.get("workflow")
+    # Unversioned historical rows can be read, but cannot authorize mutations.
+    if not all(isinstance(row.get(key), str) and row[key] for key in ("launch_id", "revision")):
+        if notes is not None:
+            notes.append("缺少任务执行代次或状态版本，仅允许读取")
+        return actions
     if status in ACTIVE and not row.get("stop_requested"):
         actions["stop"] = task_id
     if status == "execution_unknown" and not row.get("exit_acknowledged_at"):
