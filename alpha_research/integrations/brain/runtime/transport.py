@@ -17,6 +17,7 @@ from alpha_research.integrations.brain.runtime.observations import (
 logger = get_logger(__name__)
 _CATALOG_ENDPOINTS = frozenset({"DATASETS", "DATA_FIELDS", "OPERATORS"})
 _CATALOG_COOLDOWN_SECONDS = 30
+_CATALOG_PAGE_INTERVAL_SECONDS = 1.0
 
 
 def _catalog_retry_after(response):
@@ -239,4 +240,9 @@ class BrainTransport:
                 return rows
             if offset > total:
                 raise PlatformError("platform catalog contains too many rows")
+            # A complete page must be validated before the next serial GET.
+            # Delay only between remote catalog pages, never after the final
+            # page, on a cache hit, or during simulation polling.
+            if offset <= 100000 and _endpoint_kind(path) in _CATALOG_ENDPOINTS:
+                time.sleep(_CATALOG_PAGE_INTERVAL_SECONDS)
         raise PlatformError("platform catalog exceeds pagination limit")

@@ -1,5 +1,6 @@
 """Network retries must distinguish an unconnected POST from a lost response."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -127,6 +128,50 @@ class NetworkRecoveryTests(unittest.TestCase):
             transport.request("GET", "/operators")
         self.assertEqual(caught.exception.retry_after_seconds, 120)
         self.assertEqual(len(session.calls), 1)
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_catalog_pagination_waits_one_second_only_between_serial_pages(self, sleep):
+        for endpoint in ("/data-fields", "/data-sets"):
+            with self.subTest(endpoint=endpoint):
+                sleep.reset_mock()
+                pages = []
+                for start, size in ((0, 50), (50, 50), (100, 3)):
+                    page = response(200)
+                    page._content = json.dumps({
+                        "count": 103,
+                        "results": [{"id": str(i)} for i in range(start, start + size)],
+                    }).encode()
+                    pages.append(page)
+                transport, session = self.transport(pages)
+                events = []
+                original_request = session.request
+
+                def record_request(method, url, **kwargs):
+                    events.append(("GET", kwargs["params"]["offset"]))
+                    return original_request(method, url, **kwargs)
+
+                session.request = record_request
+                sleep.side_effect = lambda seconds: events.append(("sleep", seconds))
+                result = transport.paginate(endpoint, {"region": "USA"})
+                self.assertEqual(result, [{"id": str(i)} for i in range(103)])
+                self.assertEqual(events, [("GET", 0), ("sleep", 1.0),
+                                          ("GET", 50), ("sleep", 1.0), ("GET", 100)])
+                self.assertEqual([call[2]["params"]["limit"] for call in session.calls], [50] * 3)
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_catalog_single_page_or_invalid_page_does_not_sleep(self, sleep):
+        for count, rows in ((1, [{"id": "one"}]), (0, []), (1, [])):
+            with self.subTest(count=count, rows=rows):
+                page = response(200)
+                page._content = json.dumps({"count": count, "results": rows}).encode()
+                transport, session = self.transport([page])
+                if count and not rows:
+                    with self.assertRaises(PlatformError):
+                        transport.paginate("/data-fields", {})
+                else:
+                    self.assertEqual(transport.paginate("/data-fields", {}), rows)
+                self.assertEqual(len(session.calls), 1)
+                sleep.assert_not_called()
 
     def test_poll_failure_keeps_readback_classification(self):
         transport = Mock()
