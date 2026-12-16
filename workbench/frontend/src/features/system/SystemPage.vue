@@ -35,8 +35,9 @@ async function resumeQueue(){
   catch(e){queueError.value=e.message}
   finally{queueBusy.value=false}
 }
-onMounted(refreshModels)
-onUnmounted(()=>{generation++;input.password='';input.username=''})
+let queueTimer
+onMounted(()=>{refreshModels();queueTimer=setInterval(()=>{if(!document.hidden&&!queueBusy.value&&!store.loading)refreshQueue()},5000)})
+onUnmounted(()=>{clearInterval(queueTimer);generation++;input.password='';input.username=''})
 </script>
 <template>
   <StatePanel title="BRAIN 凭证与运行状态" :error="store.errors.credentials || ''">

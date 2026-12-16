@@ -1,0 +1,109 @@
+<script setup>
+import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
+import {useRoute} from 'vue-router'
+import {useWorkbenchStore} from '../../shared/state/workbench.js'
+import {localDataProfiles,prepareFieldCatalog} from '../../shared/api/catalog.js'
+import {exactScope} from '../../shared/catalog/scope.js'
+import ScopePicker from '../../shared/ui/ScopePicker.vue'
+import StatePanel from '../../shared/ui/StatePanel.vue'
+import DataTable from '../../shared/ui/DataTable.vue'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import './catalog.css'
+const store=useWorkbenchStore(),route=useRoute()
+const scope=ref({region:'',delay:'',universe:''}),scopeReport=ref(null),datasets=ref(null),fields=ref(null)
+const dataset=ref(''),datasetQuery=ref(''),fieldQuery=ref(''),datasetSize=ref(20),fieldSize=ref(25)
+const error=ref(''),message=ref(''),busy=ref(false),preparing=ref(false)
+let generation=0,controller=null,disposed=false
+const scopes=computed(()=>{
+  const map=new Map()
+  for(const row of scopeReport.value?.scopes||[]){
+    const key=row.region+':'+row.delay
+    if(!map.has(key))map.set(key,{region:row.region,delay:row.delay,universes:[]})
+    const value=map.get(key)
+    if(!value.universes.includes(row.universe))value.universes.push(row.universe)
+  }
+  return [...map.values()]
+})
+const ready=computed(()=>exactScope(scope.value,scopes.value))
+const queryScope=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
+const datasetColumns=[{key:'id',label:'Dataset',required:true},{key:'name',label:'名称'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
+const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},{key:'type',label:'类型'},{key:'coverage',label:'Coverage / Date'},{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
+const queryString=key=>typeof route.query[key]==='string'?route.query[key]:''
+async function run(reader,apply){
+  if(disposed)return false
+  const current=++generation;controller?.abort();controller=new AbortController();busy.value=true;error.value=''
+  try{const data=await reader(controller.signal);if(current!==generation)return false;apply(data);return true}
+  catch(e){if(current===generation&&e.name!=='AbortError')error.value=e.message;return false}
+  finally{if(current===generation)busy.value=false}
+}
+async function readScopes(){
+  const ok=await run(signal=>localDataProfiles({signal}),data=>scopeReport.value=data)
+  if(!ok)return
+  if(!ready.value){
+    const initial={region:queryString('region'),delay:queryString('delay'),universe:queryString('universe')}
+    if(exactScope(initial,scopes.value)){scope.value=initial;return}
+    scope.value={region:'',delay:'',universe:''};datasets.value=null;fields.value=null;dataset.value=''
+  }else await loadDatasets(1)
+}
+async function loadDatasets(page=1){
+  if(!ready.value)return
+  const selected={...queryScope.value}
+  await run(signal=>localDataProfiles({kind:'datasets',scope:selected,q:datasetQuery.value,page,pageSize:datasetSize.value,signal}),data=>datasets.value=data)
+}
+async function loadFields(page=1){
+  if(!ready.value||!dataset.value)return
+  const selected={...queryScope.value},datasetId=dataset.value
+  await run(signal=>localDataProfiles({kind:'fields',scope:selected,datasetId,q:fieldQuery.value,page,pageSize:fieldSize.value,signal}),data=>fields.value=data)
+}
+function selectDataset(id){dataset.value=id;fields.value=null;fieldQuery.value='';loadFields(1)}
+function changeScope(value){
+  scope.value=value;dataset.value='';datasets.value=null;fields.value=null;datasetQuery.value='';fieldQuery.value=''
+  generation++;controller?.abort();busy.value=false
+  if(ready.value)loadDatasets(1)
+}
+async function prepare(){
+  if(preparing.value||busy.value||!ready.value||!dataset.value||!store.credentials?.configured)return
+  if(!window.confirm('明确准备当前 Dataset 的字段目录？仅平台元数据，不发起 Simulation 或模型。'))return
+  preparing.value=true;message.value='';error.value=''
+  const selected={...queryScope.value},id=dataset.value
+  try{await prepareFieldCatalog(selected,id);message.value='字段目录准备请求已返回，请核对本地快照。';if(dataset.value===id&&JSON.stringify(selected)===JSON.stringify(queryScope.value))await loadFields(1)}
+  catch(e){error.value=e.message}
+  finally{preparing.value=false}
+}
+let mounted=false
+onMounted(async()=>{mounted=true;if(store.credentials?.configured)await readScopes()})
+watch(()=>store.credentials?.configured,enabled=>{if(!mounted)return;if(enabled)readScopes();else{generation++;controller?.abort();busy.value=false;scopeReport.value=null;scope.value={region:'',delay:'',universe:''};dataset.value='';datasets.value=null;fields.value=null}})
+onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
+</script>
+<template>
+  <StatePanel title="字段画像 · 本地证据" :empty="false">
+    <p class="notice">浏览只读取当前账号已有的目录快照与冻结诊断，不启动 Runtime、不进行平台认证或网络请求。缺少本地证据时不自动回退到平台目录；显式准备目录属于独立操作。</p>
+    <p v-if="error" class="notice error" role="alert">{{error}}；已有结果可能陈旧。</p>
+    <p v-if="message" class="notice">{{message}}</p>
+    <p v-if="!store.credentials?.configured">请在 <RouterLink to="/system">系统管理</RouterLink> 配置账号身份。</p>
+    <ScopePicker :scopes="scopes" :model-value="scope" :disabled="busy||preparing" @update:model-value="changeScope"/>
+    <div class="actions"><button :disabled="busy||preparing||!store.credentials?.configured" @click="readScopes">重新读取本地范围</button><RouterLink to="/catalog">准备平台范围与目录</RouterLink><RouterLink to="/prestudy">独立字段预研</RouterLink></div>
+    <p v-if="scopeReport?.scope_scan_limited" class="notice">范围扫描已达服务端上限；仅显示已读取范围。</p>
+    <p v-if="scopeReport&&!scopes.length">当前账号没有可读取的本地范围证据。</p>
+  </StatePanel>
+  <StatePanel v-if="ready" title="Dataset 本地快照" :empty="false">
+    <form class="actions" @submit.prevent="loadDatasets(1)"><label>搜索 Dataset<input v-model="datasetQuery" maxlength="200"/></label><button :disabled="busy||preparing">查询</button></form>
+    <DataTable v-if="datasets?.items?.length" :columns="datasetColumns" :rows="datasets.items" row-key="id" layout-key="local-profile-datasets" label="本地 Dataset">
+      <template #cell-action="{row}"><button :disabled="busy||preparing" @click="selectDataset(row.id)">查看字段</button></template>
+    </DataTable>
+    <p v-if="datasets&&!datasets.items.length">无匹配本地 Dataset。</p>
+    <PaginationControls :result="datasets" :page-size="datasetSize" :busy="busy||preparing" @page="loadDatasets" @size="datasetSize=$event;loadDatasets(1)"/>
+  </StatePanel>
+  <StatePanel v-if="ready&&dataset" :title="'字段画像 · '+dataset" :empty="false">
+    <p>本地快照 {{fields?.status||'未知'}} · 观测 {{fields?.observed_at||'未知'}} · 可预研字段 {{fields?.prestudy_field_count??'未知'}}</p>
+    <form class="actions" @submit.prevent="loadFields(1)"><label>Field / 描述<input v-model="fieldQuery" maxlength="200"/></label><button :disabled="busy||preparing">查询</button><button type="button" :disabled="busy||preparing" @click="loadFields(1)">重读本地画像</button><button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">显式准备字段目录</button><RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">Dataset 分类与认知</RouterLink></form>
+    <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
+      <template #cell-id="{row}">{{row.id}}<div class="muted">{{row.description||'无描述'}}</div></template>
+      <template #cell-coverage="{row}">{{row.coverage??'未知'}} / {{row.date_coverage??'未知'}}</template>
+      <template #cell-profile_status="{row}">{{row.profile_status||'未知'}}<div>{{row.profile_observed_at||'未观测'}}</div></template>
+      <template #cell-diagnostics="{row}"><details><summary>查看诊断</summary><p v-for="(value,key) in row.diagnostics" :key="key">{{key}} · {{value.status||'未知'}}</p><pre class="detail">{{JSON.stringify({diagnostics:row.diagnostics,scope:row.profile_scope,sha256:row.profile_sha256},null,2)}}</pre></details></template>
+    </DataTable>
+    <p v-if="fields&&!fields.items.length">无匹配字段或该分区本地证据未准备。</p>
+    <PaginationControls :result="fields" :page-size="fieldSize" :busy="busy||preparing" @page="loadFields" @size="fieldSize=$event;loadFields(1)"/>
+  </StatePanel>
+</template>

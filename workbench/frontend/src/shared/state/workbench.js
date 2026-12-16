@@ -10,34 +10,40 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
     pageName:null,agent:null,launchStatus:null,credentials:null,slots:null,
     errors:{},loading:false,refreshedAt:null,refreshVersion:0,requestSequence:0,
-    launchRequestSequence:0,agentRequestSequence:0
+    launchRequestSequence:0,agentRequestSequence:0,diagnosticRequestSequence:0
   }),
   actions: {
     async enterPage(name){
       if(name===this.pageName)return
       this.pageName=name
-      this.requestSequence++;this.launchRequestSequence++;this.agentRequestSequence++
+      this.requestSequence++;this.launchRequestSequence++;this.agentRequestSequence++;this.diagnosticRequestSequence++
       this.agent=null;this.launchStatus=null;this.slots=null
       this.errors={}
       await this.refresh()
     },
-    async refreshLaunchState({diagnostics=false}={}){
+    async refreshLaunchState(){
       const sequence=++this.launchRequestSequence
-      const reads=pageReads(this.pageName)
-      const readers={...(diagnostics&&this.pageName==='system'?{launchStatus:readLaunchStatus}:{}),...(reads.slots?{slots:readSlots}:{})}
-      const keys=Object.keys(readers)
-      const results=await Promise.allSettled(keys.map(key=>readers[key]()))
-      if(sequence!==this.launchRequestSequence)return
-      const errors={...this.errors}
-      for(const key of ['launchStatus','slots']){
-        if(!keys.includes(key)&&key!=='launchStatus'){this[key]=null;delete errors[key]}
+      if(!pageReads(this.pageName).slots){this.slots=null;return}
+      try{
+        const value=await readSlots()
+        if(sequence!==this.launchRequestSequence)return
+        this.slots=value
+        const errors={...this.errors};delete errors.slots;this.errors=errors
+      }catch(error){
+        if(sequence===this.launchRequestSequence)this.errors={...this.errors,slots:error?.message||'容量读取失败；上次值可能陈旧'}
       }
-      results.forEach((result,index)=>{
-        const key=keys[index]
-        if(result.status==='fulfilled'){this[key]=result.value;delete errors[key]}
-        else{errors[key]=result.reason?.message||'运行状态读取失败；上次值可能陈旧'}
-      })
-      this.errors=errors
+    },
+    async refreshDiagnostics(){
+      if(this.pageName!=='system')return
+      const sequence=++this.diagnosticRequestSequence
+      try{
+        const value=await readLaunchStatus()
+        if(sequence!==this.diagnosticRequestSequence||this.pageName!=='system')return
+        this.launchStatus=value
+        const errors={...this.errors};delete errors.launchStatus;this.errors=errors
+      }catch(error){
+        if(sequence===this.diagnosticRequestSequence)this.errors={...this.errors,launchStatus:error?.message||'启动诊断读取失败；上次值可能陈旧'}
+      }
     },
     async refreshAgentState(){
       const sequence=++this.agentRequestSequence

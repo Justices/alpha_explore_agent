@@ -13,6 +13,8 @@ from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.simulation.repository import IntentRepository
 from alpha_research.simulation.receipts import SimulationReceiptStore
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.filesystem import LocalFileSystem as FS
+from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.trusted_evidence import read_trusted_json, check_trusted_path
 
 
@@ -20,18 +22,18 @@ def _intent_paths(root, errors):
     for base in (root / "runs", root / "state" / "research_v1_1"):
         try:
             check_trusted_path(base)
-            if not base.exists():
+            if not FS.path(base).exists():
                 continue
-            if not base.is_dir():
+            if not FS.path(base).is_dir():
                 raise ValueError("invalid evidence directory")
         except (OSError, ValueError, RuntimeError):
             errors.append("directory")
             continue
-        for directory, dirs, files in os.walk(base, followlinks=False,
+        for directory, dirs, files in os.walk(FS.path(base), followlinks=False,
                                                onerror=lambda exc: errors.append("directory")):
-            folder = Path(directory)
+            folder = FS.logical(directory)
             for name in list(dirs):
-                if (folder / name).is_symlink():
+                if FS.path(folder / name).is_symlink():
                     dirs.remove(name)
                     errors.append("symlink")
             for name in sorted(files):
@@ -41,7 +43,7 @@ def _intent_paths(root, errors):
 
 def _read_rows(root, path, task_id, owner_status):
     record = SimulationIntent.from_record(read_trusted_json(path)).snapshot
-    if record["workflow"] == "diagnostic":
+    if record["workflow"] == "diagnostic" or record["metadata"].get("evidence_origin") == "OFFLINE_DOMAIN_MOCK":
         return []
     identity = fingerprint_json({"root": str(root), "intent": str(path)})
     settings = record["settings"]
@@ -71,7 +73,7 @@ def _read_rows(root, path, task_id, owner_status):
                        if key in {"sharpe", "fitness", "turnover", "returns", "drawdown", "margin", "weight"}
                        and type(value) in (int, float) and math.isfinite(value)} if isinstance(block, dict) else {}
             rows.append({**base, "id": fingerprint_json({"intent": identity, "alpha": row["alpha_id"]}),
-                         "alpha_id": row["alpha_id"], "metrics": metrics, "evidence_status": "VERIFIED_READBACK"})
+                         "alpha_id": row["alpha_id"], "metrics": metrics, "evidence_status": "VERIFIED_LOCAL_READBACK"})
         return rows
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         return [{**base, "evidence_status": "READBACK_UNVERIFIED"}]
@@ -87,8 +89,12 @@ def simulation_page(root, tasks, *, page=1, page_size=20, q="", direction="desc"
     shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
     sources = [(root, None)] + [(binding.root, task["task_id"]) for task, binding in bindings
                               if binding.layout != "shared" and (task_id is None or task["task_id"] == task_id)]
-    rows, errors, seen = [], [], set()
+    rows, errors, seen, mock_roots = [], [], set(), 0
     for folder, owner in sources:
+        mock = marker_path(folder)
+        if FS.path(mock).exists() or FS.path(mock).is_symlink():
+            mock_roots += 1
+            continue
         for path in _intent_paths(folder, errors):
             if path in seen:
                 continue
@@ -99,7 +105,10 @@ def simulation_page(root, tasks, *, page=1, page_size=20, q="", direction="desc"
                 if task_id is not None and resolved != task_id:
                     continue
                 state = "BOUND" if resolved else "AMBIGUOUS" if owners else "UNASSIGNED"
-                rows.extend(_read_rows(folder, path, resolved, state))
+                projected = _read_rows(folder, path, resolved, state)
+                if any(item["evidence_status"] == "READBACK_UNVERIFIED" for item in projected):
+                    errors.append("receipt")
+                rows.extend(projected)
             except (OSError, ValueError, TypeError, KeyError, RuntimeError):
                 errors.append("intent")
     rows = [row for row in rows if matches_query(row, needle, ("alpha_id", "task_id", "workflow",
@@ -107,4 +116,4 @@ def simulation_page(root, tasks, *, page=1, page_size=20, q="", direction="desc"
     rows.sort(key=lambda row: (str(row.get("updated_at") or ""), row["id"]), reverse=direction == "desc")
     return {**page_rows(rows, page=page, page_size=page_size),
             "inventory_scope": "LOCAL_INTENT_EVIDENCE", "scan_complete": not errors,
-            "unreadable_count": len(errors)}
+            "unreadable_count": len(errors), "excluded_mock_roots": mock_roots}

@@ -107,3 +107,22 @@ export async function prepareOperatorCatalog() {
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('算子目录准备响应格式无效')
   return result
 }
+
+// Account-bound local profiles; never use platform directory APIs as fallback.
+export async function localDataProfiles({kind='scopes',scope,datasetId,q='',page=1,pageSize=25,signal}={}){
+  if(!['scopes','datasets','fields'].includes(kind))throw new Error('本地画像类型无效')
+  const p=new URLSearchParams({kind,page:String(page),page_size:String(pageSize),q})
+  if(scope){for(const [key,value] of scopeParams(scope))p.set(key,value)}
+  if(datasetId)p.set('dataset_id',datasetId)
+  const {body}=await getJson('/api/data-profiles?'+p,{signal})
+  if(body?.source!=='LOCAL_CACHE_ONLY'||body.kind!==kind||!Array.isArray(body.items)||!Array.isArray(body.scopes)||
+     !Number.isInteger(body.total)||body.total<0||body.page!==page||body.page_size!==pageSize)
+    throw new Error('本地画像证据契约不匹配')
+  if(kind!=='scopes'){
+    if(scope&&(!body.scope||body.scope.region!==scope.region||String(body.scope.delay)!==String(scope.delay)||body.scope.universe!==scope.universe))
+      throw new Error('本地画像范围不匹配')
+    if(kind==='fields'&&datasetId&&body.dataset_id!==datasetId)throw new Error('本地字段归属不匹配')
+    if(body.items.length!==Math.min(pageSize,Math.max(0,body.total-(page-1)*pageSize)))throw new Error('本地画像分页不匹配')
+  }
+  return {...body,total_pages:Math.max(1,Math.ceil(body.total/pageSize))}
+}

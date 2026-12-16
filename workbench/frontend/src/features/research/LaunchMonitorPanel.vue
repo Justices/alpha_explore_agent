@@ -25,7 +25,7 @@ const events=computed(()=>Array.isArray(status.value?.events)?status.value.event
 let launchTimer=null,disposed=false
 async function pollLaunch(){
   if(disposed)return
-  if(!document.hidden)await store.refreshLaunchState({diagnostics:true})
+  if(!document.hidden)await store.refreshDiagnostics()
   if(!disposed)launchTimer=setTimeout(pollLaunch,2500)
 }
 function label(value){return value===null||value===undefined||value===''?'—':String(value)}
@@ -38,7 +38,7 @@ onUnmounted(()=>{disposed=true;historyGeneration++;historyController?.abort();cl
     <p class="notice">旧版启动状态、执行事件和启动历史已并入研究工作区。这里仅回读本地 Agent 状态，不代表平台 Simulation 已完成。</p>
     <p v-if="status" class="notice">状态 {{ status.status }} · 工作流 {{ status.workflow||'未知' }} · Launch {{ status.launch_id||'—' }} · Task {{ status.task_id||'—' }} · PID {{ status.child_pid??'—' }} · 平台待核对 {{ status.platform_pending_count??'未知' }}</p>
     <div class="actions">
-      <button type="button" :disabled="store.loading" @click="store.refreshLaunchState({diagnostics:true})">刷新启动状态</button>
+      <button type="button" :disabled="store.loading" @click="store.refreshDiagnostics()">刷新启动状态</button>
       <RouterLink v-if="status?.task_id" :to="{name:'task-detail',params:{taskId:status.task_id}}">查看对应任务</RouterLink>
     </div>
     <details v-if="events.length" open><summary>执行事件（{{ events.length }}）</summary>
