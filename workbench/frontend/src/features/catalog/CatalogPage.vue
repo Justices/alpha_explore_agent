@@ -13,7 +13,7 @@ import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import './catalog.css'
 
-const props=defineProps({area:{type:String,default:'platform'}})
+const props=defineProps({area:{type:String,default:'platform'},initialTab:{type:String,default:''}})
 const isCognition=computed(()=>props.area==='cognition')
 const route=useRoute(),router=useRouter()
 const queryText=key=>typeof route.query[key]==='string'?route.query[key]:''
@@ -23,7 +23,7 @@ const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''})
 const settings=ref(null),catalog=ref(null)
 const category=ref(''),dataset=ref(''),q=ref(''),fieldType=ref('')
-const tab=ref(isCognition.value?'categories':'fields')
+const tab=ref(props.initialTab||(isCognition.value?'categories':'fields'))
 const fields=ref(null),structure=ref(null)
 const categoryPage=ref(1),categoryPageSize=ref(20),categoryQuery=ref('')
 const settingsError=ref(''),catalogError=ref(''),contentError=ref('')

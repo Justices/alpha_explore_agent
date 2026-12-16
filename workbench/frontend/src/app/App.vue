@@ -7,6 +7,7 @@ const route = useRoute()
 const store = useWorkbenchStore()
 const currentPage = computed(() => pageByName[route.name] || pageByName.overview)
 const activeGroup = computed(() => currentPage.value.groupId)
+const activePages = computed(() => navigation.find(group=>group.id===activeGroup.value)?.pages.filter(page=>!page[5])||[])
 watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
 </script>
 <template>
@@ -17,22 +18,9 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
       </RouterLink>
       <div class="sidebar-caption">WORKSPACE NAVIGATION</div>
       <nav aria-label="工作台导航">
-        <section v-for="(group,index) in navigation" :key="group.id"
-          class="nav-group" :class="{'nav-group-active':activeGroup===group.id}"
-          :aria-label="group.label">
-          <div class="nav-group-heading">
-            <span class="nav-index">{{ String(index+1).padStart(2,'0') }}</span>
-            <div class="nav-group-copy">
-              <div class="navlabel">{{ group.label.slice(5) }}</div>
-              <small>{{ group.description }}</small>
-            </div>
-            <span v-if="activeGroup===group.id" class="group-indicator" aria-label="当前模块"></span>
-          </div>
-          <RouterLink v-for="[name,path,label] in group.pages" :key="name" :to="path"
-            :aria-current="route.name===name?'page':undefined">
-            <span class="nav-link-marker"></span><span>{{ label }}</span>
-          </RouterLink>
-        </section>
+        <RouterLink v-for="group in navigation" :key="group.id" :to="{name:group.entry}"
+          class="domain-link" :class="{'domain-active':activeGroup===group.id}"
+          :aria-current="activeGroup===group.id?'true':undefined">{{ group.label }}</RouterLink>
       </nav>
       <div class="sidebarfoot">
         <span class="dot"></span> 与现有 Agent 后端共享状态
@@ -59,6 +47,9 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
           <p>{{ currentPage.description }}</p>
         </section>
         <p class="status" role="status">上次读取：{{ store.refreshedAt || '尚未读取' }}。所有真实平台操作需用户在页面中明确授权，执行结果以服务端回执为准。</p>
+        <nav v-if="activePages.length>1" class="domain-tabs" aria-label="当前业务模块">
+          <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
+        </nav>
         <RouterView :key="route.name" />
         <footer>ALPHA LAB · 本地工作台与 Agent 共用研究状态根。</footer>
       </main>

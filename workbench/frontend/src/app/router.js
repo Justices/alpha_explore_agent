@@ -6,6 +6,8 @@ export default createRouter({
     {path:'/overview',name:'overview',component:()=>import('../features/overview/OverviewPage.vue')},
     {path:'/research',name:'research',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'launch'}},
     {path:'/tasks',name:'tasks',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'tasks'}},
+    {path:'/tasks/history',name:'history',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'history'}},
+    {path:'/data/fields',name:'fields',component:()=>import('../features/catalog/CatalogPage.vue'),props:{area:'cognition',initialTab:'fields'}},
     {path:'/system',name:'system',component:()=>import('../features/system/SystemPage.vue')},
     {path:'/candidates',name:'candidates',component:()=>import('../features/candidates/CandidatesPage.vue')},
     {path:'/compare',name:'compare',component:()=>import('../features/compare/ComparePage.vue')},
