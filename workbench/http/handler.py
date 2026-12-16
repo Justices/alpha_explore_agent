@@ -656,7 +656,7 @@ def handler_for(
             if url.path in {"/api/tasks", "/api/campaigns", "/api/runtime-history"} and (url.query or url.path != "/api/tasks"):
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    allowed = {"page", "page_size", "q", "direction"} | ({"kind"} if url.path == "/api/runtime-history" else set())
+                    allowed = {"page", "page_size", "q", "direction"} | ({"kind"} if url.path == "/api/runtime-history" else {"kind", "view"} if url.path == "/api/tasks" else set())
                     if set(query) - allowed or any(len(v) != 1 for v in query.values()):
                         raise ValueError("任务列表查询参数无效")
                     params = {k: v[0] for k, v in query.items()}

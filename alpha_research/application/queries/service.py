@@ -497,11 +497,25 @@ class QueryService:
                                         str(row.get("path") or "")), reverse=direction == "desc")
         return page_rows(projected, page=page, page_size=page_size)
 
-    def task_list(self, queue, *, page=None, page_size=20, q="", direction="desc"):
+    def task_list(self, queue, *, page=None, page_size=20, q="", direction="desc", view="full", kind="all"):
+        if view not in {"full", "summary"} or kind not in {"all", "alpha", "cognition", "prestudy", "plan"}:
+            raise ValueError("任务视图或类别无效")
         needle = validate_search(q, direction)
         if page is not None:
             validate_page(page, page_size)
         source_rows = self.tasks.list()
+        def category(row):
+            workflow = row.get("workflow", "")
+            args = row.get("args") or []
+            if workflow.endswith("_plan"):
+                return "plan"
+            if workflow in {"data_cognition", "research_cognition"}:
+                return "cognition"
+            if args and args[0] == "prestudy-fields":
+                return "prestudy"
+            return "alpha" if workflow in {"regular", "super", "optimization"} else "other"
+        if kind != "all":
+            source_rows = [row for row in source_rows if category(row) == kind]
         active = queue.get("active", ())
         bindings = {}
 
@@ -526,7 +540,7 @@ class QueryService:
             # ProcessObserver-derived execution_unknown/exited status.
             rows = [observe(row) for row in source_rows]
             rows = [row for row in rows if matches_query(
-                row, needle, ("task_id", "workflow", "status", "launch_id"))]
+                row, needle, ("task_id", "workflow", "status", "launch_id", "args"))]
             rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
                       reverse=direction == "desc")
             pagination = page_rows(rows, page=page, page_size=page_size) if page is not None else {}
@@ -537,9 +551,10 @@ class QueryService:
         for row in rows:
             task_id = row["task_id"]
             binding = bindings.get(task_id)
-            if binding is None:
+            if view == "full" and binding is None:
                 binding = self.tasks.binding(task_id)
-            self._task_projection(row, binding, queue, allocation, pending)
+            row["task_kind"] = category(row)
+            self._task_projection(row, binding, queue, allocation, pending, detailed=view == "full")
         return {
             "enabled": True,
             "observed_at": datetime.now(timezone.utc).isoformat(),
@@ -549,10 +564,9 @@ class QueryService:
             "items": rows,
         }
 
-    def _task_projection(self, row, binding, queue, allocation, pending):
+    def _task_projection(self, row, binding, queue, allocation, pending, *, detailed=True):
         task_id = row["task_id"]
         row["contract_compatible"] = current_research_contract(row)
-        row.update(action_projection(row, binding))
         row["reserved_slots"] = (
             allocation["allocations"].get(task_id, 0)
             if self.runtime is not None
@@ -572,6 +586,9 @@ class QueryService:
         row["pending_simulations"] = (
             pending["by_task"].get(task_id, 0) if self.runtime is not None else None
         )
+        if not detailed:
+            return row
+        row.update(action_projection(row, binding))
         row["expression_queue"] = self.expression_queue(task_id, binding=binding)
         row["native_simulations"] = self.native_simulations(task_id, binding=binding)
         events = self.events(task_id, row=row) if row.get("launch_id") else []

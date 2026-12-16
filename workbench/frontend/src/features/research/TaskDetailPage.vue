@@ -65,6 +65,7 @@ const choices=computed(()=>row.value?.recovery_choices||[])
 async function act(kind,token=null){
   if(busy.value||loading.value||error.value||(!row.value?.available_actions?.includes(kind)&&!(kind==='recover'&&choices.value.some(item=>item.token===token))))return
   const launch=row.value.action_launch_id
+  if(kind==='recover'&&choices.value.length===1&&!token)token=choices.value[0].token
   if(kind==='delete'){
     if(window.prompt('永久删除本地研究证据；不会撤销平台操作。输入完整 Task ID 确认：')!==props.taskId)return
   }else if(!window.confirm(confirmations[kind]))return
@@ -117,7 +118,7 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
       <div v-for="item in native" :key="item.key" class="card"><h3>{{item.kind}} · {{item.id}}</h3><p>{{item.status}} · 来源 {{item.sourceAlphaId}} · 候选 {{item.candidateAlphaId}} · {{item.scope}}</p><p>Sharpe {{item.sharpe}} · Fitness {{item.fitness}} · Turnover {{item.turnover}}</p><details><summary>来源与回执</summary><pre class="detail">{{JSON.stringify({details:item.details,refs:item.refs},null,2)}}</pre></details></div>
       <p v-if="evidence?.result_status">认知结果：{{evidence.result_status}} · 目录：{{show(evidence.catalog_status)}}</p>
       <details v-if="evidence"><summary>原始研究证据（有界状态预览）</summary><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></details>
-      <RouterLink to="/candidates">进入研究成果</RouterLink>
+      <RouterLink :to="{name:'simulation-results',query:{task_id:taskId}}">查看本任务回测成果</RouterLink>
     </StatePanel>
     <StatePanel v-else-if="tab==='events'" title="本次启动事件" :empty="false">
       <button @click="loadTab('events')" :disabled="tabBusy">刷新事件</button>

@@ -29,7 +29,7 @@ export function usePagedQuery(reader,{interval=0,canRefresh=()=>true,key='',init
   function refresh(){return load()}
   onMounted(()=>{
     load()
-    if(interval>0)timer=setInterval(()=>{if(!loading.value&&canRefresh())refresh()},interval)
+    if(interval>0)timer=setInterval(()=>{if(!document.hidden&&!loading.value&&canRefresh())refresh()},interval)
   })
   onUnmounted(()=>{rememberQuery(key,{query:query.value,applied:applied.value,pageSize:pageSize.value,direction:direction.value,page:page.value});disposed=true;generation++;controller?.abort();clearInterval(timer)})
   return {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh,invalidate}

@@ -58,7 +58,11 @@ export async function readTasks() {
   if (!Array.isArray(body?.items)) throw new Error('受管任务列表格式无效')
   return body
 }
-export const readTaskPage = options => readPage('/api/tasks', options)
+export async function readTaskPage({page=1,pageSize=20,q='',direction='desc',kind='all',signal}={}){
+  const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q,direction,kind,view:'summary'})
+  const {body}=await getJson('/api/tasks?'+params,{signal})
+  return validatePage(body,pageSize)
+}
 export const readCampaignPage = options => readPage('/api/campaigns', options)
 export const readRuntimePage = options => readPage('/api/runtime-history', options)
 export async function readCampaignDetail(id, taskId, {view='subtasks',page=1,pageSize=20,q='',direction='asc',signal}={}) {
