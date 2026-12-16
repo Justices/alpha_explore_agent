@@ -57,6 +57,24 @@ def _ambiguous_campaign_owner(row):
     return result
 
 
+def _task_scope(row):
+    """Display only explicitly recorded CLI scope; never infer platform defaults."""
+    names = {"region", "delay", "universe", "dataset", "category", "alpha-id", "objective", "max-batches"}
+    args = row.get("args") or []
+    scope = {}
+    for index, arg in enumerate(args):
+        if not isinstance(arg, str) or not arg.startswith("--"):
+            continue
+        name, sep, value = arg[2:].partition("=")
+        if name not in names:
+            continue
+        if not sep:
+            value = args[index + 1] if index + 1 < len(args) else None
+        if isinstance(value, str) and value and not value.startswith("--"):
+            scope[name.replace("-", "_")] = value
+    return scope
+
+
 def _task_kind(row):
     workflow = row.get("workflow", "")
     args = row.get("args") or []
@@ -572,6 +590,7 @@ class QueryService:
     def _task_projection(self, row, binding, queue, allocation, pending, *, detailed=True):
         task_id = row["task_id"]
         row["task_kind"] = _task_kind(row)
+        row["task_scope"] = _task_scope(row)
         row["contract_compatible"] = current_research_contract(row)
         row["reserved_slots"] = (
             allocation["allocations"].get(task_id, 0)

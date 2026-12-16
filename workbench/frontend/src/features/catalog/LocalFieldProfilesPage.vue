@@ -41,9 +41,14 @@ async function readScopes(){
   if(!ok)return
   if(!ready.value){
     const initial={region:queryString('region'),delay:queryString('delay'),universe:queryString('universe')}
-    if(exactScope(initial,scopes.value)){scope.value=initial;return}
+    if(exactScope(initial,scopes.value)){
+      scope.value=initial;await loadDatasets(1)
+      const id=queryString('dataset')
+      if(!disposed&&ready.value&&datasets.value?.items?.some(row=>row.id===id)){dataset.value=id;await loadFields(1)}
+      return
+    }
     scope.value={region:'',delay:'',universe:''};datasets.value=null;fields.value=null;dataset.value=''
-  }else await loadDatasets(1)
+  }else {await loadDatasets(1);if(!disposed&&ready.value&&dataset.value)await loadFields(1)}
 }
 async function loadDatasets(page=1){
   if(!ready.value)return

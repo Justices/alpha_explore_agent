@@ -10,9 +10,21 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
     pageName:null,agent:null,launchStatus:null,credentials:null,slots:null,
     errors:{},loading:false,refreshedAt:null,refreshVersion:0,requestSequence:0,
+    taskDetails:{},taskDetailOrder:[],
     launchRequestSequence:0,agentRequestSequence:0,diagnosticRequestSequence:0
   }),
   actions: {
+    rememberTaskDetail(row){
+      const id=row?.task_id
+      if(typeof id!=='string'||!id)return
+      this.taskDetails[id]=row
+      this.taskDetailOrder=this.taskDetailOrder.filter(key=>key!==id).concat(id)
+      while(this.taskDetailOrder.length>8)delete this.taskDetails[this.taskDetailOrder.shift()]
+    },
+    forgetTaskDetail(id){
+      delete this.taskDetails[id]
+      this.taskDetailOrder=this.taskDetailOrder.filter(key=>key!==id)
+    },
     async enterPage(name){
       if(name===this.pageName)return
       this.pageName=name

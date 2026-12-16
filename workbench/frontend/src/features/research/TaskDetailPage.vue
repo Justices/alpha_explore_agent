@@ -10,7 +10,7 @@ import {readTaskDetail,readTaskEvidence,readTaskEvents,issueTaskAction} from '..
 import './research.css'
 const props=defineProps({taskId:{type:String,required:true}})
 const store=useWorkbenchStore()
-const row=ref(null),tab=ref('progress'),error=ref(''),message=ref(''),busy=ref(false),loading=ref(false)
+const row=computed(()=>store.taskDetails[props.taskId]||null),fresh=ref(false),tab=ref('progress'),error=ref(''),message=ref(''),busy=ref(false),loading=ref(false)
 const evidence=ref(null),events=ref(null),tabError=ref(''),tabBusy=ref(false)
 const isCognition=computed(()=>row.value?.task_kind==='cognition')
 const isAlpha=computed(()=>row.value?.task_kind==='alpha')
@@ -29,8 +29,8 @@ const show=value=>value==null||value===''?'未知':typeof value==='object'?JSON.
 async function refresh(){
   if(disposed||loading.value||busy.value)return
   loading.value=true;controller=new AbortController()
-  try{row.value=await readTaskDetail(props.taskId,{signal:controller.signal});error.value=''}
-  catch(e){if(e.name!=='AbortError')error.value=e.message}
+  try{const data=await readTaskDetail(props.taskId,{signal:controller.signal});if(!disposed){if(data?.task_id!==props.taskId)throw new Error('任务身份不匹配');store.rememberTaskDetail(data);fresh.value=true;error.value=''}}
+  catch(e){if(!disposed&&e.name!=='AbortError'){fresh.value=false;error.value=e.message}}
   finally{loading.value=false}
 }
 async function loadTab(next=tab.value){
@@ -50,15 +50,15 @@ async function loadTab(next=tab.value){
 const recoveryToken=ref('')
 const choices=computed(()=>row.value?.recovery_choices||[])
 async function act(kind,token=null){
-  if(busy.value||loading.value||error.value||(!row.value?.available_actions?.includes(kind)&&!(kind==='recover'&&choices.value.some(item=>item.token===token))))return
+  if(!fresh.value||busy.value||loading.value||error.value||(!row.value?.available_actions?.includes(kind)&&!(kind==='recover'&&choices.value.some(item=>item.token===token))))return
   const launch=row.value.action_launch_id, revision=row.value.action_revision, actionToken=row.value.action_tokens?.[kind]
   if(!launch||!revision)return
   if(kind==='recover'&&choices.value.length===1&&!token)token=choices.value[0].token
   if(kind==='delete'){
     if(window.prompt('永久删除本地研究证据；不会撤销平台操作。输入完整 Task ID 确认：')!==props.taskId)return
   }else if(!window.confirm(confirmations[kind]))return
-  busy.value=true;message.value=''
-  try{const result=await issueTaskAction({action:kind,task_id:props.taskId,launch_id:launch,revision,...(token?{recovery_token:token}:{}),...(actionToken?{action_token:actionToken}:{})});message.value='服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。';if(kind==='delete')row.value=null}
+  busy.value=true;fresh.value=false;message.value=''
+  try{const result=await issueTaskAction({action:kind,task_id:props.taskId,launch_id:launch,revision,...(token?{recovery_token:token}:{}),...(actionToken?{action_token:actionToken}:{})});message.value='服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。';if(kind==='delete'){store.forgetTaskDetail(props.taskId);fresh.value=false}}
   catch(e){message.value=e.message+'。结果不确定时请先核对状态，禁止盲目重试。'}
   finally{busy.value=false;await refresh()}
 }
@@ -71,13 +71,13 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
   <StatePanel title="任务状态" :empty="false">
     <p v-if="error" class="notice error" role="alert">读取失败，已有详情可能陈旧：{{error}}</p>
     <p v-if="message" class="notice" role="status">{{message}}</p>
-    <p v-if="loading&&!row">正在读取任务…</p>
+    <p v-if="loading&&!row">正在读取任务…</p><p v-if="row&&!fresh" class="notice">当前显示上次读取的快照；重新核验前禁止操作。</p>
     <template v-if="row">
       <h3>{{row.workflow}} · {{row.status}}</h3><p class="mono">{{taskId}}</p>
-      <p>研究结果 {{show(row.outcome?.result_status||row.outcome?.status)}} · 在途回测 {{show(row.pending_simulations)}} · 更新时间 {{show(row.updated_at)}}</p>
+      <p>已记录请求范围 {{show(row.task_scope)}}（不推断平台有效范围）</p><p>研究结果 {{show(row.outcome?.result_status||row.outcome?.status)}} · 在途回测 {{show(row.pending_simulations)}} · 更新时间 {{show(row.updated_at)}}</p>
       <p v-if="row.action_notice" class="notice">{{row.action_notice}}</p>
-      <div v-if="choices.length>1" class="actions"><label>选择已核验恢复证据<select v-model="recoveryToken"><option value="">请选择</option><option v-for="item in choices" :key="item.token" :value="item.token">{{item.label}} · {{item.run_id||''}} · {{item.status}}</option></select></label><button :disabled="busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</button></div>
-      <div class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
+      <div v-if="choices.length>1" class="actions"><label>选择已核验恢复证据<select v-model="recoveryToken"><option value="">请选择</option><option v-for="item in choices" :key="item.token" :value="item.token">{{item.label}} · {{item.run_id||''}} · {{item.status}}</option></select></label><button :disabled="!fresh||busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</button></div>
+      <div class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="!fresh||busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
     </template>
   </StatePanel>
   <div v-if="row">
