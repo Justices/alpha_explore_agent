@@ -14,7 +14,7 @@ const columns=[{key:'identity',label:'Alpha / 回测批次',required:true},{key:
 <template>
   <StatePanel title="本地 Simulation 成果" :empty="false">
     <p class="notice">一条记录对应一次 Intent 或该 Intent 的一个已核验 Alpha。重复 Alpha ID 不合并不同回测证据。此列表不代表平台账号完整历史，也不计算 Candidate 或 Preferred；字段诊断排除在外。</p>
-    <div class="actions"><RouterLink to="/candidates">资格索引及指标对比</RouterLink><RouterLink to="/audit">审核历史</RouterLink><RouterLink v-if="taskId" to="/results/simulations">返回全部回测</RouterLink></div>
+    <div class="actions"><RouterLink to="/candidates">候选 Alpha</RouterLink><RouterLink to="/results/preferred">优选 Alpha</RouterLink><RouterLink to="/compare">指标对比</RouterLink><RouterLink to="/audit">审核历史</RouterLink><RouterLink v-if="taskId" to="/results/simulations">返回全部回测</RouterLink></div>
     <FilterBar v-model:query="query" :direction="direction" :busy="loading" placeholder="Alpha / Task / Batch / 状态" sort-label="更新时间" @search="search" @order="order" @refresh="refresh"/>
     <p v-if="error" class="notice error" role="alert">{{error}}</p>
     <p v-if="result&&!result.scan_complete" class="notice warn-text">本地证据扫描不完整，无法读取的路径或记录 {{result.unreadable_count}} 项；当前总数仅为已读取记录。</p>

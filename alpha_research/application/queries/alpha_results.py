@@ -16,7 +16,7 @@ from alpha_research.qualification.pool import CandidatePool, policy_hash
 from alpha_research.state.records import ResearchRecordStore
 
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-FILTERS = {"q", "region", "workflow", "status", "minSharpe", "minFitness",
+FILTERS = {"q", "region", "workflow", "status", "qualification", "minSharpe", "minFitness",
            "maxTurnover", "maxDrawdown", "metric", "minMetric", "maxMetric"}
 RULES = (("minSharpe", "sharpe", True), ("minFitness", "fitness", True),
          ("maxTurnover", "turnover", False), ("maxDrawdown", "drawdown", False))
@@ -137,6 +137,8 @@ def _filter_options(rows):
 def _parse_filters(filters):
     if set(filters) - FILTERS or any(not isinstance(v, str) or len(v) > 200 for v in filters.values()):
         raise ValueError("Alpha 筛选参数无效")
+    if filters.get("qualification", "") not in {"", "candidate", "preferred"}:
+        raise ValueError("资格索引类型无效")
     rules = list(RULES)
     if filters.get("metric"):
         rules.extend((("minMetric", filters["metric"], True), ("maxMetric", filters["metric"], False)))
@@ -164,6 +166,13 @@ def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids
     needle = filters.get("q", "").strip().casefold()
 
     def matches(row):
+        qualification = filters.get("qualification")
+        if qualification:
+            entry = row.get("entry") or {}
+            if entry.get("candidate_status") != "CANDIDATE":
+                return False
+            if qualification == "preferred" and entry.get("preferred_status") != "PREFERRED":
+                return False
         if ids is not None and row["id"] not in ids:
             return False
         if any(filters.get(key) and row.get(key) != filters[key] for key in ("region", "workflow", "status")):
