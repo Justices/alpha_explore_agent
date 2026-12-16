@@ -5,6 +5,8 @@ A projected action is advisory; it is recomputed before dispatch.
 """
 from pathlib import Path
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.trusted_evidence import read_trusted_json
+from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 
 from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
@@ -95,8 +97,23 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
                 TaskRecoveryPlanner().command(binding, row, str(target), workflow)
                 resolved = inspector.resolve_target(target)
                 _, _, intent, fingerprint = inspector.inspect(resolved)
+                # The recovery inspector supports historical artifacts. A new UI
+                # action on a current task must also bind the canonical Intent,
+                # including mutable receipt references and transition history.
+                intent_path = resolved / "simulation_intent.json" if resolved.is_dir() else resolved
+                if not resolved.is_dir() or intent_path.exists() or intent_path.is_symlink():
+                    canonical = SimulationIntent.from_record(read_trusted_json(intent_path)).snapshot
+                    if canonical["workflow"] != workflow or canonical["status"] != intent["status"]:
+                        raise ValueError("recovery intent identity changed")
+                    evidence_version = fingerprint_json(canonical)
+                else:
+                    # Independent field prestudy is inspected as an ordered
+                    # diagnostic prefix rather than a production Intent.
+                    evidence_version = fingerprint
                 token = fingerprint_json({"task": task_id, "launch": row.get("launch_id"),
+                                          "revision": row.get("revision"),
                                           "ref": str(resolved), "fingerprint": fingerprint,
+                                          "evidence_version": evidence_version,
                                           "status": intent.get("status")})
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                 continue

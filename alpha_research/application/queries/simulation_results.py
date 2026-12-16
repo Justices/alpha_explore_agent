@@ -58,12 +58,27 @@ def _read_rows(root, path, task_id, owner_status):
     if record["status"] != "READ_BACK":
         return [base]
     try:
+        # The frozen request, not the returned IDs, determines completeness.
+        request = record["request"]
+        if record["workflow"] == "regular":
+            variants = request.get("variants")
+            if not isinstance(variants, list) or not variants or any(
+                    not isinstance(item, dict) or not isinstance(item.get("expression"), str)
+                    or not item["expression"].strip() for item in variants):
+                raise ValueError("missing frozen Regular variants")
+            expected_count = len(variants)
+        else:
+            expected_count = 1
         ids = record.get("alpha_ids")
-        if not isinstance(ids, list) or not ids or any(not isinstance(x, str) or not x for x in ids):
-            raise ValueError("missing readback identities")
+        if (not isinstance(ids, list) or len(ids) != expected_count
+                or any(not isinstance(x, str) or not x.strip() for x in ids)
+                or len(set(ids)) != expected_count):
+            raise ValueError("readback identities differ from the frozen request")
+        source = request.get("origin_alpha_id") if record["workflow"] == "optimization" else None
         for key in ("receipt_ref", "response_ref"):
             check_trusted_path(Path(record[key]))
-        _, receipt = SimulationReceiptStore(IntentRepository(root)).readback(path, expected_count=len(ids))
+        _, receipt = SimulationReceiptStore(IntentRepository(root)).readback(
+            path, expected_count=expected_count, source_alpha_id=source)
         if [row["alpha_id"] for row in receipt.rows] != ids:
             raise ValueError("readback identities disagree")
         rows = []
@@ -76,7 +91,7 @@ def _read_rows(root, path, task_id, owner_status):
             rows.append({**base, "id": fingerprint_json({"intent": identity, "alpha": row["alpha_id"]}),
                          "alpha_id": row["alpha_id"], "metrics": metrics, "evidence_status": "VERIFIED_LOCAL_READBACK"})
         return rows
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         return [{**base, "evidence_status": "READBACK_UNVERIFIED"}]
 
 

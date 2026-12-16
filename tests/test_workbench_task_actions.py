@@ -1,7 +1,9 @@
 """Generation-bound Workbench mutations and recovery target safety (offline)."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from alpha_research.simulation.repository import IntentRepository
+from alpha_research.state.workspaces import WorkspaceBinding
+from alpha_research.state.store import atomic_write_json
 from unittest.mock import Mock, patch
 import unittest
 
@@ -46,30 +48,60 @@ class WorkbenchTaskActionTests(unittest.TestCase):
 
     def test_unknown_native_recovery_choices_are_opaque_and_versioned(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+            row = self.row(workflow="super")
+            binding = WorkspaceBinding(Path(directory).resolve(), row["task_id"])
+            root = binding.root
             native = root / "state/research_v1_1/super_runs"
             native.mkdir(parents=True)
+            repository = IntentRepository(root)
             refs = [native / f"{name}_simulation_intent.json" for name in ("first", "second")]
             for ref in refs:
-                ref.touch()
-            binding = SimpleNamespace(root=root)
+                repository.create(ref, workflow="super", run_id=ref.stem, batch_id="batch",
+                                  request={"selection": "x", "combo": "y"}, settings={"region": "USA"})
+                repository.transition(ref, expected_status="PREPARED", status="POSTING")
+                repository.transition(ref, expected_status="POSTING", status="OUTCOME_UNKNOWN")
+            choices = action_projection(row, binding)["recovery_choices"]
+            self.assertEqual(len(choices), 2)
+            self.assertTrue(all("target" not in item for item in choices))
+            self.assertIsNone(resolve_task_action(row, binding, "stop"))
+            with self.assertRaises(ValueError):
+                resolve_task_action(row, binding, "recover")
+            target = Path(resolve_task_action(row, binding, "recover", choices[0]["token"]))
+            self.assertIn(target, refs)
+            for changed in ({"launch_id": "1" * 32}, {"revision": "2" * 64}):
+                with self.assertRaises(ValueError):
+                    resolve_task_action({**row, **changed}, binding, "recover", choices[0]["token"])
+            # Changing a reference without changing the status must invalidate
+            # the original capability. Invalid request digests cannot authorize recovery.
+            saved = repository.load(target).snapshot
+            saved["response_ref"] = str(target.with_name("changed-response.json"))
+            atomic_write_json(target, saved)
+            with self.assertRaises(ValueError):
+                resolve_task_action(row, binding, "recover", choices[0]["token"])
+            saved["request"]["selection"] = "changed"
+            atomic_write_json(target, saved)
+            self.assertEqual(len(action_projection(row, binding)["recovery_choices"]), 1)
+
+    def test_native_recovery_cannot_select_other_workspace_or_prepared_intent(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
             row = self.row(workflow="super")
-            with patch("alpha_research.application.queries.task_actions.TaskRecoveryPlanner") as planner, \
-                 patch("alpha_research.application.queries.task_actions.RecoveryInspector") as inspector:
-                planner.return_value.command.return_value = (["recover"], "super_recovery")
-                inspector.return_value.resolve_target.side_effect = lambda target: target
-                inspector.return_value.inspect.side_effect = lambda target: (
-                    "super", target, {"status": "OUTCOME_UNKNOWN", "run_id": target.stem}, "f" * 64)
-                choices = action_projection(row, binding)["recovery_choices"]
-                self.assertEqual(len(choices), 2)
-                self.assertTrue(all("target" not in item for item in choices))
-                self.assertIsNone(resolve_task_action(row, binding, "stop"))
-                with self.assertRaises(ValueError):
-                    resolve_task_action(row, binding, "recover")
-                self.assertIn(resolve_task_action(row, binding, "recover", choices[0]["token"]),
-                              [str(ref) for ref in refs])
-                with self.assertRaises(ValueError):
-                    resolve_task_action({**row, "launch_id": "1" * 32}, binding, "recover", choices[0]["token"])
+            own = WorkspaceBinding(root, row["task_id"])
+            other = WorkspaceBinding(root, "d" * 32)
+            for binding in (own, other):
+                folder = binding.root / "state/research_v1_1/super_runs"
+                folder.mkdir(parents=True)
+                path = folder / "run_simulation_intent.json"
+                repository = IntentRepository(binding.root)
+                repository.create(path, workflow="super", run_id="run", batch_id="batch",
+                                  request={"selection": "x", "combo": "y"}, settings={})
+                if binding == other:
+                    repository.transition(path, expected_status="PREPARED", status="POSTING")
+                    foreign = path
+            self.assertEqual(action_projection(row, own)["recovery_choices"], [])
+            projected = action_projection({**row, "outcome": {"simulation_intent_ref": str(foreign)}}, own)
+            self.assertEqual(projected["recovery_choices"], [])
+            self.assertNotIn("recover", projected["available_actions"])
 
     def test_stale_task_revision_is_rejected_before_any_execution(self):
         workspace = Mock()

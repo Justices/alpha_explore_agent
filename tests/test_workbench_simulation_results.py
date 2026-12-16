@@ -22,7 +22,7 @@ class SimulationResultsTests(unittest.TestCase):
                 path = root / "runs" / name / "simulation_intent.json"
                 path.parent.mkdir(parents=True)
                 repository.create(path, workflow=workflow, run_id=name, batch_id=name,
-                                  request={"expression": "rank(close)"},
+                                  request={"variants": [{"expression": "rank(close)"}]},
                                   settings={"region": "USA", "delay": 1, "universe": "TOP3000"})
                 return path
             path = create("complete", "regular")
@@ -52,6 +52,42 @@ class SimulationResultsTests(unittest.TestCase):
             self.assertFalse(report["scan_complete"])
             self.assertIn("READBACK_UNVERIFIED", {row["evidence_status"] for row in report["items"]})
             self.assertEqual(simulation_page(root, tasks, verified_only=True)["total"], 0)
+
+    def test_readback_cardinality_is_frozen_by_request_not_receipt(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            tasks = Mock()
+            tasks.list.return_value = []
+            repository = IntentRepository(root)
+            def settle(name, workflow, request, ids):
+                path = root / "runs" / name / "simulation_intent.json"
+                path.parent.mkdir(parents=True)
+                repository.create(path, workflow=workflow, run_id=name, batch_id=name,
+                                  request=request, settings={"region": "USA", "delay": 1})
+                rows = [{"alpha_id": alpha, "details": {"id": alpha}} for alpha in ids]
+                response, receipt = path.with_name("response.json"), path.with_name("receipt.json")
+                result = {"results": rows}
+                atomic_write_json(response, result)
+                atomic_write_json(receipt, rows[0] if len(rows) == 1 else rows)
+                digest = hashlib.sha256(json.dumps(result, ensure_ascii=False, sort_keys=True,
+                                                   default=str, allow_nan=False).encode()).hexdigest()
+                repository.transition(path, expected_status="PREPARED", status="POSTING")
+                repository.transition(path, expected_status="POSTING", status="RESPONSE_RECEIVED",
+                                      response_ref=str(response), response_sha256=digest)
+                repository.transition(path, expected_status="RESPONSE_RECEIVED", status="READ_BACK",
+                                      receipt_ref=str(receipt), alpha_ids=ids)
+            variants = {"variants": [{"expression": "rank(close)"}, {"expression": "rank(volume)"}]}
+            settle("complete", "regular", variants, ["A", "B"])
+            settle("partial", "regular", variants, ["C"])
+            settle("native-extra", "super", {"selection": "x", "combo": "y"}, ["D", "E"])
+            settle("same-source", "optimization",
+                   {"origin_alpha_id": "SOURCE", "variants": [{"expression": "rank(close)"}]}, ["SOURCE"])
+            report = simulation_page(root, tasks)
+            self.assertFalse(report["scan_complete"])
+            self.assertEqual(report["unreadable_count"], 3)
+            verified = simulation_page(root, tasks, verified_only=True)
+            self.assertEqual({row["alpha_id"] for row in verified["items"]}, {"A", "B"})
+            self.assertEqual(report["total"], 5)
 
 
 if __name__ == "__main__":
