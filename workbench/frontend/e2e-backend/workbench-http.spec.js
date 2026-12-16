@@ -25,7 +25,7 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   expect(canonicalUrl.pathname).toBe('/')
   expect(canonicalUrl.hash).toBe('#/records')
   await second.goto('/#/records')
-  await expect(page.locator('main h1')).toHaveText('项目研究记录')
+  await expect(page.locator('main h1')).toHaveText('人工研究记录')
   await expect(page.getByRole('button',{name:'新建手工任务'})).toBeEnabled()
   await expect(second.getByRole('button',{name:'新建手工任务'})).toBeEnabled()
   await expect(page.getByText('BRAIN 凭证未配置')).toBeVisible()
