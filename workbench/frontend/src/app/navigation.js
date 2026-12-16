@@ -16,7 +16,8 @@ export const navigation = [
     ['prestudy','/prestudy','字段预研','字段预研','独立受管字段诊断。']
   ]},
   {id:'knowledge',label:'研究知识',entry:'intelligence',pages:[
-    ['intelligence','/intelligence','研究知识库','研究方向、方法与信号模式','查阅已发布知识及版本证据。'],
+    ['intelligence','/intelligence','研究方向','研究方向','查阅已发布研究方向及版本证据。'],
+    ['methods','/knowledge/methods','研究方法与信号','研究方法与信号模式','查阅已发布方法、信号及版本证据。'],
     ['feedback','/feedback','研究反馈','研究反馈复核','核对来源、人工决定与固定证据发布。']
   ]},
   {id:'results',label:'研究成果',entry:'simulation-results',pages:[

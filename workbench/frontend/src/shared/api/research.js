@@ -118,9 +118,11 @@ export async function readTaskEvents(taskId,{signal}={}){
   return body.events
 }
 
-export async function readSimulationPage({page=1,pageSize=20,q='',direction='desc',taskId,signal}={}) {
+export async function readSimulationPage({page=1,pageSize=20,q='',direction='desc',taskId,ids,verifiedOnly=false,signal}={}) {
   const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q,direction})
   if(taskId)params.set('task_id',taskId)
+  if(ids!==undefined)params.set('ids',JSON.stringify(ids))
+  if(verifiedOnly)params.set('verified_only','1')
   const {body}=await getJson('/api/simulation-results?'+params,{signal})
   if(body?.inventory_scope!=='LOCAL_INTENT_EVIDENCE')throw new Error('回测证据范围不匹配')
   return validatePage(body,pageSize)

@@ -322,7 +322,10 @@ def handler_for(
         def _get_simulation_results(self, url):
             try:
                 query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                if set(query) - {"page", "page_size", "q", "direction", "task_id"} or any(len(v) != 1 for v in query.values()):
+                allowed = {"page", "page_size", "q", "direction", "task_id"}
+                if url.path == "/api/simulation-results":
+                    allowed |= {"ids", "verified_only"}
+                if set(query) - allowed or any(len(v) != 1 for v in query.values()):
                     raise ValueError("回测查询参数无效")
                 params = {key: value[0] for key, value in query.items()}
                 for key in ("page", "page_size"):
@@ -334,6 +337,12 @@ def handler_for(
                             raise ValueError("字段预研结果必须指定 Task ID")
                         result = queries.prestudy_results(**params)
                     else:
+                        if "ids" in params:
+                            params["ids"] = json.loads(params["ids"])
+                        if "verified_only" in params:
+                            if params["verified_only"] not in {"0", "1"}:
+                                raise ValueError("回测证据筛选无效")
+                            params["verified_only"] = params["verified_only"] == "1"
                         result = queries.simulation_results(**params)
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})

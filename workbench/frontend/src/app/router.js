@@ -18,6 +18,7 @@ export default createRouter({
     {path:'/catalog',name:'catalog',component:()=>import('../features/catalog/CatalogPage.vue'),props:{area:'platform'}},
     {path:'/data-intelligence',name:'data-intelligence',component:()=>import('../features/catalog/CatalogPage.vue'),props:{area:'cognition'}},
     {path:'/intelligence',name:'intelligence',component:()=>import('../features/intelligence/IntelligencePage.vue')},
+    {path:'/knowledge/methods',name:'methods',component:()=>import('../features/intelligence/IntelligencePage.vue'),props:{initialMode:'research_method'}},
     {path:'/feedback',name:'feedback',component:()=>import('../features/feedback/FeedbackPage.vue')},
     {path:'/prestudy',name:'prestudy',component:()=>import('../features/prestudy/FieldPrestudyPage.vue')},
     {path:'/audit',name:'audit',component:()=>import('../features/audit/AuditPage.vue')},

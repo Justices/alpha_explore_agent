@@ -4,6 +4,7 @@ Each row represents one observed intent or one verified readback within it.
 No platform calls, state writes, or eligibility decisions are performed.
 """
 import math
+import re
 import os
 from pathlib import Path
 
@@ -79,8 +80,14 @@ def _read_rows(root, path, task_id, owner_status):
         return [{**base, "evidence_status": "READBACK_UNVERIFIED"}]
 
 
-def simulation_page(root, tasks, *, page=1, page_size=20, q="", direction="desc", task_id=None):
+def simulation_page(root, tasks, *, page=1, page_size=20, q="", direction="desc", task_id=None, ids=None, verified_only=False):
     validate_page(page, page_size)
+    if type(verified_only) is not bool:
+        raise ValueError("回测证据筛选无效")
+    if ids is not None and (not isinstance(ids, list) or not 1 <= len(ids) <= 4
+                            or any(not isinstance(i, str) or not re.fullmatch(r"[0-9a-f]{64}", i) for i in ids)
+                            or len(set(ids)) != len(ids)):
+        raise ValueError("回测证据 ID 无效（最多四条）")
     needle = validate_search(q, direction)
     root = Path(root).resolve()
     bindings = workspace_bindings(tasks)
@@ -113,6 +120,10 @@ def simulation_page(root, tasks, *, page=1, page_size=20, q="", direction="desc"
                 errors.append("intent")
     rows = [row for row in rows if matches_query(row, needle, ("alpha_id", "task_id", "workflow",
                                                                "status", "run_id", "batch_id", "region", "evidence_status"))]
+    if verified_only:
+        rows = [row for row in rows if row["evidence_status"] == "VERIFIED_LOCAL_READBACK" and row["alpha_id"]]
+    if ids is not None:
+        rows = [row for row in rows if row["id"] in ids]
     rows.sort(key=lambda row: (str(row.get("updated_at") or ""), row["id"]), reverse=direction == "desc")
     return {**page_rows(rows, page=page, page_size=page_size),
             "inventory_scope": "LOCAL_INTENT_EVIDENCE", "scan_complete": not errors,

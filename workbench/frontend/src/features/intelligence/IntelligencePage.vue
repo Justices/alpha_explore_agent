@@ -16,7 +16,8 @@ const directoryPage=ref(1),directoryPageSize=ref(20),directorySearch=ref(''),dat
 let directorySearchTimer=null
 const settingsError=ref(''),catalogError=ref(''),readError=ref('')
 const readingSettings=ref(false),readingCatalog=ref(false),reading=ref(false)
-const mode=ref('directions'),results=ref(null),history=ref(null),historyId=ref(''),historyView=ref('versions'),historyOffset=ref(0)
+const props=defineProps({initialMode:{type:String,default:'directions'}})
+const mode=ref(props.initialMode),results=ref(null),history=ref(null),historyId=ref(''),historyView=ref('versions'),historyOffset=ref(0)
 const cursorHistory=ref([null]),page=ref(0)
 const cognitionTarget=ref(null),cognitionNotice=ref('')
 let settingsGen=0,dirGen=0,readGen=0,settingsAbort=null,dirAbort=null,readAbort=null
