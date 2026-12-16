@@ -60,14 +60,16 @@ async function loadCampaign(id,view='subtasks',page=1){
   try{const data=await readCampaignDetail(id,props.taskId,{view,page,pageSize:campaignSize.value,signal:tabController?.signal});if(generation===tabGeneration&&request===campaignGeneration)campaignPage.value=data}
   catch(e){if(generation===tabGeneration&&request===campaignGeneration&&e.name!=='AbortError')tabError.value=e.message}
 }
-async function act(kind){
-  if(busy.value||loading.value||error.value||!row.value?.available_actions?.includes(kind))return
+const recoveryToken=ref('')
+const choices=computed(()=>row.value?.recovery_choices||[])
+async function act(kind,token=null){
+  if(busy.value||loading.value||error.value||(!row.value?.available_actions?.includes(kind)&&!(kind==='recover'&&choices.value.some(item=>item.token===token))))return
   const launch=row.value.action_launch_id
   if(kind==='delete'){
     if(window.prompt('永久删除本地研究证据；不会撤销平台操作。输入完整 Task ID 确认：')!==props.taskId)return
   }else if(!window.confirm(confirmations[kind]))return
   busy.value=true;message.value=''
-  try{const result=await issueTaskAction({action:kind,task_id:props.taskId,launch_id:launch});message.value='服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。';if(kind==='delete')row.value=null}
+  try{const result=await issueTaskAction({action:kind,task_id:props.taskId,launch_id:launch,...(token?{recovery_token:token}:{})});message.value='服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。';if(kind==='delete')row.value=null}
   catch(e){message.value=e.message+'。结果不确定时请先核对状态，禁止盲目重试。'}
   finally{busy.value=false;await refresh()}
 }
@@ -84,6 +86,7 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
       <h3>{{row.workflow}} · {{row.status}}</h3><p class="mono">{{taskId}}</p>
       <p>研究结果 {{show(row.outcome?.result_status||row.outcome?.status)}} · 在途回测 {{show(row.pending_simulations)}} · 更新时间 {{show(row.updated_at)}}</p>
       <p v-if="row.action_notice" class="notice">{{row.action_notice}}</p>
+      <div v-if="choices.length>1" class="actions"><label>选择已核验恢复证据<select v-model="recoveryToken"><option value="">请选择</option><option v-for="item in choices" :key="item.token" :value="item.token">{{item.label}} · {{item.run_id||''}} · {{item.status}}</option></select></label><button :disabled="busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</button></div>
       <div class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
     </template>
   </StatePanel>

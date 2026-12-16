@@ -4,7 +4,7 @@ from alpha_research.application.task_configuration import checked_selection
 from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
-from alpha_research.application.queries.task_actions import task_actions
+from alpha_research.application.queries.task_actions import resolve_task_action
 
 
 class WorkbenchCommands:
@@ -14,7 +14,7 @@ class WorkbenchCommands:
     def execute(self, path, request, credentials):
         if not isinstance(request, dict):
             raise ValueError("请求必须是 JSON 对象")
-        if path == "/api/tasks" and set(request) == {"action", "task_id", "launch_id"}:
+        if path == "/api/tasks" and set(request) in ({"action", "task_id", "launch_id"}, {"action", "task_id", "launch_id", "recovery_token"}):
             return self.task_action(request, credentials)
         if path == "/api/research":
             return research_action(self.workspace, request, credentials)
@@ -63,7 +63,7 @@ class WorkbenchCommands:
             if row.get("launch_id") != request["launch_id"]:
                 raise ValueError("任务执行代次已变化，请刷新")
             observed = queries.observed_task(row, self.workspace.queue()["active"])
-            target = task_actions(observed, queries.tasks.binding(task_id)).get(action)
+            target = resolve_task_action(observed, queries.tasks.binding(task_id), action, request.get("recovery_token"))
         if target is None:
             raise ValueError("当前任务没有明确可执行的操作或恢复目标")
         if action == "stop":
@@ -77,7 +77,7 @@ class WorkbenchCommands:
                 raise ValueError("任务执行代次已变化，请刷新")
             binding = application.supervisor.tasks.binding(task_id)
             observed = application.queries.observed_task(current, application.supervisor.queue_snapshot()["active"], binding=binding)
-            if task_actions(observed, binding).get(action) != target:
+            if resolve_task_action(observed, binding, action, request.get("recovery_token")) != target:
                 raise ValueError("恢复目标已变化，请重新核对")
             if action == "acknowledge":
                 return 200, application.supervisor.acknowledge_exit(task_id)

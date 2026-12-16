@@ -4,6 +4,8 @@ The supervisor still owns execution admission, leases and recovery validation.
 A projected action is advisory; it is recomputed before dispatch.
 """
 from pathlib import Path
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 
 from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
 from alpha_research.domain.research_contract import current_research_contract
@@ -15,7 +17,7 @@ ACTIVE = {"queued", "running", "recovering", "execution_unknown"}
 RECOVERY_STATES = {"exited", "execution_unknown", "cancelled"}
 
 
-def task_actions(row, binding):
+def task_actions(row, binding, *, recovery_choices=None):
     """Return action-to-target mapping; never accept a browser-supplied path."""
     actions = {}
     task_id = row["task_id"]
@@ -68,25 +70,47 @@ def task_actions(row, binding):
         else:
             directory = "super_runs" if workflow == "super" else "optimization"
             candidates = list((binding.root / "state/research_v1_1" / directory).glob("*_simulation_intent.json"))
-        valid = []
+        valid = {}
+        inspector = RecoveryInspector(binding.root)
         for target in candidates:
             try:
                 TaskRecoveryPlanner().command(binding, row, str(target), workflow)
+                resolved = inspector.resolve_target(target)
+                _, _, intent, fingerprint = inspector.inspect(resolved)
+                token = fingerprint_json({"task": task_id, "launch": row.get("launch_id"),
+                                          "ref": str(resolved), "fingerprint": fingerprint,
+                                          "status": intent.get("status")})
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                 continue
-            valid.append(str(target))
-        if len(set(valid)) == 1:
-            actions["recover"] = valid[0]
+            valid[token] = {"target": str(resolved), "label": resolved.name,
+                            "run_id": intent.get("run_id"), "status": intent.get("status")}
+        if len(valid) == 1:
+            actions["recover"] = next(iter(valid.values()))["target"]
+        if recovery_choices is not None:
+            recovery_choices.update(valid)
     return actions
 
 
+def resolve_task_action(row, binding, action, token=None):
+    choices = {}
+    actions = task_actions(row, binding, recovery_choices=choices)
+    if token is not None:
+        if action != "recover" or not isinstance(token, str) or token not in choices:
+            raise ValueError("恢复证据选择已变化或无效，请刷新")
+        return choices[token]["target"]
+    return actions.get(action)
+
+
 def action_projection(row, binding):
-    actions = task_actions(row, binding)
+    choices = {}
+    actions = task_actions(row, binding, recovery_choices=choices)
     return {
         "available_actions": [name for name in actions if name != "summary"],
+        "recovery_choices": [{"token": token, **{k: v for k, v in item.items() if k != "target"}}
+                             for token, item in sorted(choices.items())],
         "summary_campaign_id": actions.get("summary"),
         "action_launch_id": row.get("launch_id"),
         "action_notice": ("旧执行契约不可恢复" if not current_research_contract(row) else
                           "未确认唯一可恢复证据；请核对任务详情及高级诊断"
-                          if row.get("status") in RECOVERY_STATES and not any(k in actions for k in ("recover", "resume", "continue")) else None),
+                          if row.get("status") in RECOVERY_STATES and not choices and not any(k in actions for k in ("recover", "resume", "continue")) else None),
     }
