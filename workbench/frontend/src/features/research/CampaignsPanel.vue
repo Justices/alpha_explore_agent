@@ -19,9 +19,6 @@ const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading
 watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
 const active=new Set(['queued','running','recovering','execution_unknown'])
 function campaignId(row){return row.campaign_id||row.id||''}
-function modelSnapshot(row){return row.models||{}}
-function canResume(row){const m=modelSnapshot(row);return row.resumable===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
-function canContinue(row){const m=modelSnapshot(row);return row.can_enable_continuation===true&&row.contract_compatible!==false&&!!row.task_id&&!!campaignId(row)&&!!m.lead&&!!m.executor}
 function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks_count:row.subtasks_count,unresolved_count:row.unresolved_count,unselected_dataset_count:row.unselected_dataset_count},null,2)}
 async function loadDetail(row=null,view=detailView.value,page=1){
@@ -38,25 +35,11 @@ async function loadDetail(row=null,view=detailView.value,page=1){
 function changeDetailPage(page){loadDetail(null,detailView.value,page)}
 function changeDetailPageSize(size){detailPageSize.value=size;loadDetail(null,detailView.value,1)}
 async function act(kind,row){
-  if(busy.value||!row||!campaignId(row))return
-  if(kind!=='delete'&&!row.task_id)return
-  const models=modelSnapshot(row)
-  if(['resume','continue'].includes(kind)&&(!models.lead||!models.executor)){error.value='缺少原任务 Lead / Executor 模型快照，禁止猜测模型续跑';return}
-  if(kind==='resume'&&!canResume(row))return
-  if(kind==='continue'&&!canContinue(row))return
-  if(kind==='delete'&&(active.has(row.status)||['unreadable','ownership_ambiguous'].includes(row.status)))return
-  if(kind==='resume'&&!window.confirm('恢复原 Regular Campaign？沿用 Lead='+models.lead+'、Executor='+models.executor+'；未知 Simulation 不会自动重发。'))return
-  if(kind==='continue'&&!window.confirm('在原 Regular Campaign 上启用持续研究？沿用原模型、范围和预算约束。'))return
-  if(kind==='delete'&&window.prompt('永久删除该 Campaign 的本地日志、结果和恢复文件。输入完整 Campaign ID 确认：')!==campaignId(row))return
-  const request=kind==='delete'
-    ?makeDeleteResearchAction(row)
-    :{action:'resume',id:campaignId(row),task_id:row.task_id,lead:models.lead,executor:models.executor,...(kind==='continue'?{continuous:true}:{})}
+  if(busy.value||kind!=='delete'||!row||row.task_id||!campaignId(row)||active.has(row.status)||['unreadable','ownership_ambiguous'].includes(row.status))return
+  if(window.prompt('永久删除未归属 Campaign 的本地证据。输入完整 Campaign ID 确认：')!==campaignId(row))return
   busy.value=true;error.value='';message.value=''
-  try{
-    const result=await issueResearchAction(request)
-    message.value='服务端已返回：'+(result.status||kind)+'；正在回读原任务状态。'
-    await store.refresh()
-  }catch(e){error.value=e.message+'。若结果不确定，请先回读任务状态，避免重复执行。'}
+  try{const result=await issueResearchAction(makeDeleteResearchAction(row));message.value='服务端已返回：'+(result.status||kind);await store.refresh()}
+  catch(e){error.value=e.message+'。请先回读状态。'}
   finally{busy.value=false}
 }
 async function openAdopt(row){
@@ -105,7 +88,7 @@ function changeSummaryPageSize(size){summaryPageSize.value=size;loadSummaryPage(
 const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"mono"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"预算"},{"key":"c5","label":"操作","required":true}]
 </script>
 <template>
-  <StatePanel title="Regular Campaign 管理 · 范围、预算与续跑" :empty="false">
+  <StatePanel title="Regular 历史证据 · 范围与预算" :empty="false">
     <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="Campaign ID" @search="search" @order="order" @refresh="refresh" />
     <p v-if="queryError" class="notice error" role="alert">{{ queryError }}</p>
     <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
@@ -119,10 +102,9 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
       <template #cell-c4="{row}">{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</template>
       <template #cell-c5="{row}"><div class="actions">
           <button v-if="row.has_summary" type="button" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</button>
-          <button v-if="canResume(row)" type="button" :disabled="busy" @click="act('resume',row)">恢复研究</button>
+          <RouterLink v-if="row.task_id" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
-          <button v-if="canContinue(row)" type="button" :disabled="busy" @click="act('continue',row)">启用持续研究</button>
-          <button v-if="!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
+          <button v-if="!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></template>
       <template #detail="{row}">
         <details><summary>范围、预算与数量摘要 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details>

@@ -18,7 +18,7 @@ export function usePagedQuery(reader,{interval=0,canRefresh=()=>true,key='',init
     try{
       const data=await reader({page:next,pageSize:pageSize.value,q:applied.value,direction:direction.value,signal:controller.signal})
       if(id===generation){result.value=data;page.value=data.page}
-    }catch(e){if(id===generation&&e.name!=='AbortError'){result.value=null;error.value=e.message}}
+    }catch(e){if(id===generation&&e.name!=='AbortError'){error.value=e.message}}
     finally{if(id===generation)loading.value=false}
   }
   function invalidate(){generation++;controller?.abort();result.value=null;loading.value=false;error.value=''}
