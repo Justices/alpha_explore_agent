@@ -1,7 +1,7 @@
 import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 
-async function installCatalogApi(page) {
+async function installCatalogApi(page,{extraDatasets=0}={}) {
   const reads=[],writes=[]
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname
@@ -30,6 +30,7 @@ async function installCatalogApi(page) {
               {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]
             :[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000','TOP3000']},
               {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]
+        for(let i=0;i<extraDatasets;i++)rows.push({id:'zz_dataset_'+String(i).padStart(2,'0'),name:'Long dataset description '.repeat(5),categories:['analyst'],universes:[universe||'TOP3000']})
         body={source:'BRAIN',complete:true,cache_status:'brain_api',observed_at:'2026-12-14T00:00:00Z',
           datasets:rows,categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],missing_universes:[]}
       }
@@ -106,4 +107,37 @@ test('Catalog page force-refreshes the exact selected Region / Delay / Universe 
   await expect(page.getByText('analyst10 · Analyst estimates')).toBeVisible()
   await page.getByRole('button',{name:'刷新 Dataset 目录'}).click()
   await expect.poll(()=>reads.some(row=>row.universe==='TOP3000'&&row.refresh==='1')).toBe(true)
+})
+
+test('Field prestudy groups scope, Dataset pagination and field query without clipping',async({page})=>{
+  const {reads,writes}=await installCatalogApi(page,{extraDatasets:43})
+  await page.setViewportSize({width:1440,height:1000})
+  await page.goto('/#/prestudy')
+  const browser=page.locator('.prestudy-browser')
+  await browser.getByLabel('Region',{exact:true}).selectOption('USA')
+  await browser.getByLabel('Delay',{exact:true}).selectOption('1')
+  await browser.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  const section=browser.getByRole('region',{name:'2. 选择 Dataset'})
+  const field=browser.getByRole('region',{name:'3. 查询并选择字段'})
+  await expect(section.getByText('共 45 条 · 第 1/3 页')).toBeVisible()
+  await expect(section.getByText('目录来源：')).toBeVisible()
+  await expect(field.getByRole('button',{name:'读取字段目录'})).toBeDisabled()
+  await section.getByRole('button',{name:'下页'}).click()
+  await expect(section.getByText('共 45 条 · 第 2/3 页')).toBeVisible()
+  await section.getByLabel('搜索 Dataset',{exact:true}).fill('analyst10')
+  await expect(section.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
+  await section.getByLabel('Dataset',{exact:true}).selectOption('analyst10')
+  await expect(field.getByRole('button',{name:'读取字段目录'})).toBeEnabled()
+  for(const width of [1440,768,390]){
+    await page.setViewportSize({width,height:1000})
+    await expect.poll(()=>browser.evaluate(node=>{
+      const box=node.getBoundingClientRect()
+      return [...node.querySelectorAll('input,select,button,time')].every(el=>{
+        const rect=el.getBoundingClientRect()
+        return rect.left>=box.left-1&&rect.right<=box.right+1
+      })
+    })).toBe(true)
+  }
+  expect(reads.some(row=>row.universe==='TOP3000')).toBe(true)
+  expect(writes).toEqual([])
 })

@@ -77,7 +77,7 @@ watch(()=>store.credentials?.configured,v=>{
   else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;selection.value={};budgetCap.value='';clearFields();settingsLoading.value=false;directoryLoading.value=false}
 })
 async function queryFields({cursor=null,number=0}={}){
-  if(!validScope.value||!dataset.value||directory.value?.complete!==true)return
+  if(busy.value||directoryLoading.value||loadingFields.value||!validScope.value||!dataset.value||directory.value?.complete!==true)return
   const gen=++fieldGeneration;fieldAbort?.abort();fieldAbort=new AbortController()
   loadingFields.value=true;fieldError.value=''
   try{
@@ -141,24 +141,42 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGeneration++;directo
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="settingsLoading || directoryLoading" class="notice">正在核验当前范围目录…</p>
-    <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="settingsLoading || directoryLoading || !store.credentials?.configured" />
-    <p v-if="scope.delay==='0'" class="notice warn-text">Delay 0 可用于浏览，但字段实测仍只能使用 Delay 1。</p>
-    <p v-if="directory?.complete===false" class="notice warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
-    <PaginationControls v-if="directory" :result="directory" :page-size="directoryPageSize" :busy="directoryLoading" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
-    <div class="prestudy-actions">
-      <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
-      <label>Dataset
-        <select v-model="dataset" :disabled="directoryLoading || !directory?.complete">
-          <option value="">选择待浏览 Dataset</option>
-          <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
-        </select>
-      </label>
-      <label>搜索字段<input v-model="q" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset" /></label>
-      <button type="button" :disabled="!dataset || loadingFields" @click="queryFields()">读取字段目录</button>
-      <span class="muted">目录 {{ directory?.cache_status || '未知' }} · {{ directory?.observed_at || '未知时间' }}</span>
+    <div class="prestudy-browser">
+      <section class="prestudy-step" aria-labelledby="prestudy-scope-title">
+        <h3 id="prestudy-scope-title">1. 研究范围</h3>
+        <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="settingsLoading || directoryLoading || busy || !store.credentials?.configured" />
+        <p v-if="scope.delay==='0'" class="prestudy-hint warn-text">字段预研仅支持 Delay 1，请选择 D1。</p>
+      </section>
+      <section class="prestudy-step" aria-labelledby="prestudy-dataset-title">
+        <h3 id="prestudy-dataset-title">2. 选择 Dataset</h3>
+        <div class="prestudy-dataset-filters">
+          <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete || busy" /></label>
+          <label>Dataset
+            <select v-model="dataset" :disabled="directoryLoading || !directory?.complete || busy">
+              <option value="">选择待浏览 Dataset</option>
+              <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
+            </select>
+          </label>
+        </div>
+        <div v-if="directory" class="prestudy-directory-footer">
+          <PaginationControls :result="directory" :page-size="directoryPageSize" :busy="directoryLoading || busy" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
+          <p class="prestudy-directory-meta muted">
+            目录来源：{{ directory.cache_status || '未知' }}<span class="prestudy-meta-divider"> · </span>更新时间：<time v-if="directory.observed_at" :datetime="directory.observed_at">{{ directory.observed_at }}</time><span v-else>未知</span>
+          </p>
+        </div>
+        <p v-if="directory?.complete===false" class="prestudy-hint warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
+      </section>
+      <section class="prestudy-step" aria-labelledby="prestudy-field-title">
+        <h3 id="prestudy-field-title">3. 查询并选择字段</h3>
+        <form class="prestudy-field-filters" @submit.prevent="queryFields()">
+          <label>搜索字段<input v-model="q" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
+          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">读取字段目录</button>
+        </form>
+        <p v-if="!dataset" class="prestudy-hint muted">先选择 Dataset，再读取字段目录；已选字段可跨 Dataset 保留。</p>
+        <p v-if="fieldError" class="prestudy-hint error" role="alert">{{ fieldError }}</p>
+        <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取当前 Dataset 字段分区…</p>
+      </section>
     </div>
-    <p v-if="fieldError" class="notice error">{{ fieldError }}</p>
-    <p v-if="loadingFields" class="notice">正在读取当前 Dataset 字段分区…</p>
     <div v-if="fields" class="scroll">
       <p class="notice">当前快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }} · 字段目录 {{ fields.cache_status || '未知' }}。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。跨页选择以当时定义指纹为准，变更由服务端拒绝，不自动替换。</p>
       <table><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>描述</th><th>定义摘要</th></tr></thead>

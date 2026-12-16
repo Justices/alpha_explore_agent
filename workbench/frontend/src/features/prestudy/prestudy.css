@@ -3,3 +3,31 @@
 .prestudy-actions input,.prestudy-actions select,.prestudy-group input{font:inherit;border:1px solid var(--line);background:#0e1725;color:var(--text);border-radius:7px;padding:8px}
 .prestudy-group{padding:12px 18px;border-top:1px solid var(--line)}
 .prestudy-group strong{display:block;margin-bottom:6px}.prestudy-group details{margin:8px 0}
+
+/* Keep the selection sequence independent of global catalog-page styles.
+   Dataset pagination belongs to its selector, not the whole StatePanel. */
+.prestudy-browser{margin:0 17px 16px;border:1px solid var(--line);border-radius:9px;background:#101826;min-width:0}
+.prestudy-step{padding:14px 16px;min-width:0}
+.prestudy-step+.prestudy-step{border-top:1px solid var(--line)}
+.prestudy-step h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--text)}
+.prestudy-browser .catalog-scope,.prestudy-dataset-filters,.prestudy-field-filters{display:grid;align-items:end;gap:10px 12px;padding:0;min-width:0}
+.prestudy-browser .catalog-scope{grid-template-columns:repeat(3,minmax(0,1fr));max-width:720px}
+.prestudy-dataset-filters{grid-template-columns:minmax(0,1fr) minmax(0,2fr);max-width:900px}
+.prestudy-field-filters{grid-template-columns:minmax(0,1fr) auto;max-width:720px}
+.prestudy-browser label{display:grid;gap:5px;min-width:0;color:#c5d1df}
+.prestudy-browser input,.prestudy-browser select{font:inherit;min-width:0;width:100%;min-height:36px;border:1px solid var(--line);border-radius:7px;background:#0e1725;color:var(--text);padding:7px 10px}
+.prestudy-field-filters button{min-height:36px;white-space:normal}
+.prestudy-directory-footer{max-width:900px}
+.prestudy-directory-footer .pagination-controls{margin-top:10px;justify-content:flex-start;gap:6px}
+.prestudy-directory-footer .pagination-controls label{display:flex;align-items:center;gap:6px}
+.prestudy-directory-footer .pagination-controls select{width:auto;min-height:32px;padding:3px 6px}
+.prestudy-directory-footer .pagination-controls button{padding:5px 10px}
+.prestudy-directory-footer .pagination-controls span{margin-right:auto}
+.prestudy-directory-meta,.prestudy-hint{margin:8px 0 0;font-size:12px;overflow-wrap:anywhere}
+.prestudy-directory-meta time{font-variant-numeric:tabular-nums}
+@media(max-width:600px){
+  .prestudy-browser{margin:0 12px 12px}
+  .prestudy-step{padding:12px}
+  .prestudy-browser .catalog-scope,.prestudy-dataset-filters,.prestudy-field-filters{grid-template-columns:minmax(0,1fr)}
+  .prestudy-directory-footer .pagination-controls span{flex-basis:100%;margin-right:0}
+}
