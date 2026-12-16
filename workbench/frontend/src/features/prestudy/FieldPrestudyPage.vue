@@ -121,7 +121,7 @@ watch(()=>store.credentials?.configured,v=>{
   if(v)loadScope()
   else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';datasetOptionCache.clear();clearTimeout(directorySearchTimer);clearSelection();clearFields();settingsLoading.value=false;directoryLoading.value=false}
 })
-async function queryFields({cursor=null,number=0}={}){
+async function queryFields({cursor=null,number=0,refresh=false}={}){
   if(busy.value||bulkBusy.value||loadingFields.value||!store.credentials?.configured||!validScope.value||!dataset.value||directory.value?.complete!==true)return
   clearTimeout(fieldSearchTimer);fieldSearchTimer=null
   const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim()
@@ -129,7 +129,7 @@ async function queryFields({cursor=null,number=0}={}){
   loadingFields.value=true;fieldError.value=''
   try{
     const result=await catalogFields(requestedScope,{
-      datasetId:requestedDataset,category:category.value,q:requestedQuery,filters:{...fieldFilters.value},cursor,pageSize:25,signal:fieldAbort.signal
+      datasetId:requestedDataset,category:category.value,q:requestedQuery,filters:{...fieldFilters.value},cursor,pageSize:25,refresh,signal:fieldAbort.signal
     })
     if(gen!==fieldGeneration||dataset.value!==requestedDataset)return
     if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
@@ -267,7 +267,8 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
         <h3 id="prestudy-field-title">3. 查询并选择字段</h3>
         <form class="prestudy-field-filters" @submit.prevent="queryFields()">
           <label>搜索字段<input :value="q" @input="changeFieldSearch($event.target.value)" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
-          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">{{fieldFilters.platform_filter?'应用平台筛选':'重新读取字段'}}</button>
+          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">{{fieldFilters.platform_filter?'应用平台筛选':'查询字段'}}</button>
+          <button type="button" :disabled="!dataset||!validScope||!directory?.complete||directoryLoading||loadingFields||bulkBusy||busy" @click="queryFields({refresh:true})">刷新平台字段目录</button>
         </form>
         <FieldFilters allow-platform :model-value="fieldFilters" :disabled="!dataset||busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
         <p v-if="!dataset" class="prestudy-hint muted">选择 Dataset 后自动读取字段目录；切换 Dataset 或 Category 会清空原选择。</p>
@@ -281,14 +282,15 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <div v-if="fields" class="prestudy-field-results">
       <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
-      <p v-if="fields.filter_source==='platform'" class="notice">筛选来源：BRAIN 原生查询 · {{fields.filter_cache_status}} · {{fields.filter_observed_at}}。字段定义和展示元数据仍来自完整目录快照。</p>
+      <p v-if="fields.filter_source==='platform'" class="notice">筛选来源：BRAIN 原生查询 · {{fields.filter_cache_status}} · {{fields.filter_observed_at}}。展示元数据来自该平台筛选结果，字段定义及指纹仍来自完整目录快照。</p>
       <div class="prestudy-field-summary">
         <span>Dataset <strong>{{ fields.partition_dataset_id }}</strong></span>
         <span>匹配字段 <strong>{{ fields.partition_total ?? fields.total ?? '未知' }}</strong></span>
         <span>分区可预研字段 <strong>{{ fields.prestudy_field_count ?? '未知' }}</strong></span>
         <span>本页 <strong>{{ rows.length }}</strong></span>
       </div>
-      <p class="notice">目录来源：{{ fields.cache_status || '未知' }} · 观测时间：{{ fields.observed_at || '未知' }} · 快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }}。Alpha 数量及覆盖率来自该字段目录快照，并非实时统计；未知值不会当作 0。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。</p>
+      <p class="notice">目录来源：{{ fields.cache_status || '未知' }} · 观测时间：{{ fields.observed_at || '未知' }} · 快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }}。展示元数据来自{{fields.metadata_source==='platform_filter'?'平台筛选快照':'完整目录快照'}}，并非实时统计；未知值不会当作 0。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。</p>
+      <p v-if="fields.pyramid_multiplier_missing_count>0" class="notice warn-text">当前匹配结果中 {{fields.pyramid_multiplier_missing_count}} 个字段缺少有效的 pyramidMultiplier。可点击「刷新平台字段目录」更新证据；若刷新后仍缺失，则平台响应未提供有效值，不使用默认倍数。</p>
       <div class="scroll prestudy-field-scroll" tabindex="0" role="region" aria-label="字段元数据列表">
       <table class="prestudy-field-table"><thead><tr><th class="prestudy-select-column" scope="col">选择</th><th class="prestudy-id-column" scope="col">Field ID</th><th v-for="column in fieldMetadataColumns" :key="column.key" scope="col">{{column.label}}</th><th>描述</th><th>定义摘要</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id">

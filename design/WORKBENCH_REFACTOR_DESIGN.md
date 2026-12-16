@@ -222,3 +222,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 ### 字段原始响应投影校准（用户提供实际 data-fields row）
 
 按真实 row 结构统一 field_catalog_metadata 和前端 fieldMetadataColumns：type、alphaCount、userCount、coverage、dateCoverage、pyramidMultiplier、themes、underutilized、dateCreated、dataset/category/subcategory 对象、region/delay/universe。dateCreated 接受 YYYY-MM-DD（保留显示原值，比较按已约定美东自然日）及有时区时间戳；空 themes 数组为明确无主题，非空有效数组为本地主题成员，缺失或不合法数组为未知，兼容无数组的旧布尔标记。筛选的 canonical 工作台参数 date_created_from/to，保留旧 date_added_from/to 请求别名并拒绝冲突。Units 不再默认显示，原始字段及定义指纹不改；完整快照仍为定义来源。三处列表统一列定义和显示格式；预研保留勾选、描述及指纹，固定前两列。真实平台原生筛选语义仍以其结果为准，未进行真实平台调用。
+
+### 字段显示元数据刷新与 Pyramid Multiplier
+
+字段预研区分缓存查询与显式刷新平台字段目录（refresh=1）；明确 Dataset 时复用范围目录校验，不强制刷新整个 Dataset 目录，仅刷新对应完整字段分区及启用的原生筛选结果。完整快照保留历史版本及任务 pin。原生筛选的展示元数据取自同一筛选响应，验证 Dataset/已声明 scope/type/description 一致；完整字段定义及指纹仍取 canonical，不合并回写。缺少有效 pyramidMultiplier 的匹配字段计数独立提示，未知不填默认值。未访问真实账号验证当前缓存内容。

@@ -62,7 +62,8 @@ class FieldCatalogQuery:
             raise ValueError("平台原生筛选不可用")
         if refresh and cursor is not None:
             raise ValueError("刷新须从首页开始")
-        catalog = self.datasets(region, delay, universe, category, refresh=refresh)
+        catalog = self.datasets(region, delay, universe, category,
+                                refresh=refresh and dataset_id is None)
         if not catalog["complete"]:
             raise PlatformError("dataset catalog incomplete")
         partitions = sorted(catalog["datasets"], key=lambda row: row["id"])
@@ -99,11 +100,25 @@ class FieldCatalogQuery:
         rows, digest = evidence["rows"], evidence["snapshot_sha256"]
         query_digest = digest
         missing = {}
+        display_rows = {row['id']: row for row in rows}
         if native_params:
             remote, observed, source = self.native_filter(scope, dataset, native_params, refresh=refresh)
             ids = {row["id"] for row in remote}
             if len(ids) != len(remote) or ids - {row["id"] for row in rows}:
                 raise ValueError("平台筛选包含当前完整目录未收录的字段，请刷新字段目录后重试")
+            for row in remote:
+                owner = row.get("dataset")
+                owner = owner.get("id") if isinstance(owner, dict) else owner
+                if owner != dataset or any(key in row and row[key] != scope[key]
+                                           for key in ("region", "delay", "universe")):
+                    raise ValueError("平台筛选字段范围与当前 Dataset 不一致")
+                canonical = display_rows[row["id"]]
+                if any(key in row and row[key] != canonical.get(key)
+                       for key in ("type", "description")):
+                    raise ValueError("平台筛选字段定义已变化，请刷新完整字段目录后重试")
+            # Membership and display metadata come from the same native response.
+            # The admitted definition and hash still come from the complete snapshot.
+            display_rows = {row["id"]: row for row in remote}
             query_digest = fingerprint_json({"catalog": digest, "native": remote, "observed_at": observed})
             if pinned is not None and pinned != query_digest:
                 raise ValueError("平台筛选结果已变化，请从首页重新查询")
@@ -124,7 +139,7 @@ class FieldCatalogQuery:
                   "prestudy_eligible": row["id"] in indexes,
                   "prestudy_index": indexes.get(row["id"]),
                   "category_ids": selected["categories"], "type": row.get("type"),
-                  "description": row.get("description"), **field_catalog_metadata(row)} for row in matches[offset:end]]
+                  "description": row.get("description"), **field_catalog_metadata(display_rows[row["id"]])} for row in matches[offset:end]]
         if end < len(matches):
             next_cursor = f"{binding}:{partition}:{end}:{query_digest}"
             completed = partition
@@ -136,6 +151,9 @@ class FieldCatalogQuery:
             completed = partition + 1
         return {**result, "items": items, "partition_dataset_id": dataset,
                 "filter_metadata_missing": missing, "query_snapshot_sha256": query_digest,
+                "metadata_source": "platform_filter" if native_params else "canonical_snapshot",
+                "pyramid_multiplier_missing_count": sum(
+                    field_catalog_metadata(display_rows[row["id"]])["pyramid_multiplier"] is None for row in matches),
                 "partition_total": len(matches), "completed_partitions": completed,
                 "remaining_partitions": len(partitions) - completed,
                 "prestudy_field_count": len(eligible),

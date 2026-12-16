@@ -39,7 +39,7 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
       }
       else if(path==='/api/catalog/fields'){
         const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
-        reads.push({path,dataset,q,cursor:url.searchParams.get('cursor'),coverage_min:url.searchParams.get('coverage_min'),alpha_count_max:url.searchParams.get('alpha_count_max'),filter_source:url.searchParams.get('filter_source'),theme:url.searchParams.get('theme')})
+        reads.push({path,dataset,q,cursor:url.searchParams.get('cursor'),coverage_min:url.searchParams.get('coverage_min'),alpha_count_max:url.searchParams.get('alpha_count_max'),filter_source:url.searchParams.get('filter_source'),theme:url.searchParams.get('theme'),refresh:url.searchParams.get('refresh')})
         const ids=dataset==='analyst10'?['estimate_earnings','estimate_revenue']:['book_value','cash_flow']
         const items=ids.map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,user_count:index===0?81:null,pyramid_multiplier:1.5,theme:false,themes:[],underutilized:false,date_created:'2026-07-01',dataset:{id:dataset,name:'Dataset fixture'},category:{id:'analyst',name:'Analyst'},subcategory:{id:'estimates',name:'Estimates'},region:'USA',delay:1,universe:'TOP3000'})).filter(row=>row.id.includes(q)&&(!url.searchParams.has('coverage_min')||(row.coverage!==null&&row.coverage>=Number(url.searchParams.get('coverage_min'))/100))&&(!url.searchParams.has('alpha_count_max')||row.alpha_count<=Number(url.searchParams.get('alpha_count_max'))))
         body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64),query_snapshot_sha256:'c'.repeat(64),...(url.searchParams.get('filter_source')==='platform'?{filter_source:'platform',filter_cache_status:'brain_api',filter_observed_at:'2026-12-17T00:00:00Z'}:{filter_source:'snapshot'})}
@@ -131,7 +131,7 @@ test('Field prestudy groups scope, Dataset pagination and field query without cl
   const field=browser.getByRole('region',{name:'3. 查询并选择字段'})
   await expect(section.getByText('共 45 条 · 第 1/3 页')).toBeVisible()
   await expect(section.getByText('目录来源：')).toBeVisible()
-  await expect(field.getByRole('button',{name:'重新读取字段'})).toBeDisabled()
+  await expect(field.getByRole('button',{name:'查询字段'})).toBeDisabled()
   await section.getByRole('button',{name:'下页'}).click()
   await expect(section.getByText('共 45 条 · 第 2/3 页')).toBeVisible()
   await section.getByLabel('搜索 Dataset',{exact:true}).fill('analyst10')
@@ -314,5 +314,20 @@ test('prestudy native platform filtering is explicit and preserves the query on 
   await page.getByRole('button',{name:'全选当前搜索结果'}).click()
   await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeChecked()
   expect(reads.filter(r=>r.filter_source==='platform'&&r.theme==='1').length).toBeGreaterThanOrEqual(2)
+  expect(writes).toEqual([])
+})
+
+test('prestudy explicitly refreshes the selected field partition',async({page})=>{
+  const {reads,writes}=await installCatalogApi(page)
+  await page.goto('/#/prestudy')
+  await page.getByLabel('Region',{exact:true}).selectOption('USA')
+  await page.getByLabel('Delay',{exact:true}).selectOption('1')
+  await page.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  await page.getByLabel('Dataset',{exact:true}).selectOption('analyst10')
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeVisible()
+  expect(reads.filter(r=>r.path==='/api/catalog/fields'&&r.refresh==='1')).toHaveLength(0)
+  await page.getByRole('button',{name:'刷新平台字段目录'}).click()
+  await expect.poll(()=>reads.filter(r=>r.path==='/api/catalog/fields'&&r.refresh==='1'&&r.dataset==='analyst10').length).toBe(1)
+  await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeVisible()
   expect(writes).toEqual([])
 })

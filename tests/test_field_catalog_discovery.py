@@ -130,7 +130,7 @@ class FieldDiscoveryTests(unittest.TestCase):
     def test_native_filter_membership_keeps_canonical_definitions_and_cursor(self):
         from alpha_research.state.fingerprint import fingerprint_json
         calls = []
-        remote = [self.rows["d1"][0], self.rows["d1"][1]]
+        remote = [{**self.rows["d1"][0], "pyramidMultiplier":1.5, "userCount":81}, self.rows["d1"][1]]
         def native(scope, dataset, params, *, refresh):
             calls.append((scope, dataset, params, refresh))
             return remote, "2026-12-17T00:00:00Z", "file_cache"
@@ -140,6 +140,11 @@ class FieldDiscoveryTests(unittest.TestCase):
         self.assertEqual(first["filter_source"], "platform")
         self.assertEqual(first["partition_total"], 2)
         self.assertEqual(first["items"][0]["definition_sha256"], fingerprint_json(self.rows["d1"][0]))
+        self.assertEqual(first["items"][0]["pyramid_multiplier"], 1.5)
+        self.assertEqual(first["items"][0]["user_count"], 81)
+        self.assertEqual(first["metadata_source"], "platform_filter")
+        self.assertEqual(first["pyramid_multiplier_missing_count"], 1)
+        self.assertIsNone(self.get(dataset_id="d1")["items"][0]["pyramid_multiplier"])
         self.assertEqual(first["filter_metadata_missing"], {})
         second = self.get(**params, cursor=first["next_cursor"])
         self.assertEqual(second["items"][0]["id"], "b")
@@ -168,8 +173,13 @@ class FieldDiscoveryTests(unittest.TestCase):
             self.get(dataset_id="d1", page_size=1, cursor=cursor)
 
     def test_refresh_and_invalid_membership(self):
-        self.get(dataset_id="d1")
+        first = self.get(dataset_id="d1")
+        self.assertEqual(first["pyramid_multiplier_missing_count"], 3)
+        self.rows["d1"][0]["pyramidMultiplier"] = 1.5
         result = self.get(dataset_id="d1", refresh=True)
+        self.assertEqual(result["items"][0]["pyramid_multiplier"], 1.5)
+        self.assertEqual(result["pyramid_multiplier_missing_count"], 2)
+        self.assertNotEqual(first["snapshot_sha256"], result["snapshot_sha256"])
         self.assertEqual(result["cache_status"], "catalog_prepared")
         self.assertEqual(self.calls, [("prepare", "d1"), ("pull", "d1")])
         self.rows["d2"][0]["dataset"] = {"id": "wrong"}
