@@ -41,8 +41,8 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
         const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
         reads.push({path,dataset,q,cursor:url.searchParams.get('cursor')})
         const ids=dataset==='analyst10'?['estimate_earnings','estimate_revenue']:['book_value','cash_flow']
-        const items=ids.filter(id=>id.includes(q)).map(id=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64)}))
-        body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,cache_status:'file_cache',snapshot_sha256:'b'.repeat(64)}
+        const items=ids.filter(id=>id.includes(q)).map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,units:'USD'}))
+        body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64)}
       }
       else if(path==='/api/models')body={entries:[
         {id:'deepseek-flash',kind:'llm',provider:'deepseek'},
@@ -249,5 +249,26 @@ test('prestudy Region and Category constrain every Dataset query and invalidate 
   await expect(dataset.locator('option[value="fundamental20"]')).toHaveCount(0)
   expect(reads.some(row=>row.region==='USA'&&row.category==='fundamental')).toBe(true)
   expect(reads.some(row=>row.region==='CHN'&&row.category==='news')).toBe(true)
+  expect(writes).toEqual([])
+})
+
+test('prestudy shows snapshot Alpha count and coverage without confusing zero and unknown',async({page})=>{
+  const {writes}=await installCatalogApi(page)
+  await page.goto('/#/prestudy')
+  await page.getByLabel('Region',{exact:true}).selectOption('USA')
+  await page.getByLabel('Delay',{exact:true}).selectOption('1')
+  await page.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  await page.getByLabel('Dataset',{exact:true}).selectOption('analyst10')
+  const table=page.getByRole('region',{name:'字段元数据列表'})
+  await expect(table.getByRole('columnheader',{name:'Alpha 数量'})).toBeVisible()
+  const earnings=table.getByRole('row').filter({hasText:'estimate_earnings'})
+  await expect(earnings.getByText('1,234',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('85.00%',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('95.00%',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('USD',{exact:true})).toBeVisible()
+  const revenue=table.getByRole('row').filter({hasText:'estimate_revenue'})
+  await expect(revenue.getByText('0',{exact:true})).toBeVisible()
+  await expect(revenue.getByText('未知',{exact:true})).toBeVisible()
+  await expect(revenue.getByText('0.00%',{exact:true})).toBeVisible()
   expect(writes).toEqual([])
 })

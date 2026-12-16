@@ -4,6 +4,7 @@ import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {localDataProfiles,prepareFieldCatalog} from '../../shared/api/catalog.js'
 import {exactScope} from '../../shared/catalog/scope.js'
+import {coverageLabel,alphaCountLabel,unitsLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
@@ -27,7 +28,7 @@ const scopes=computed(()=>{
 const ready=computed(()=>exactScope(scope.value,scopes.value))
 const queryScope=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const datasetColumns=[{key:'id',label:'Dataset',required:true},{key:'name',label:'名称'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
-const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},{key:'type',label:'类型'},{key:'coverage',label:'Coverage / Date'},{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
+const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},{key:'type',label:'类型'},{key:'alpha_count',label:'Alpha 数量'},{key:'coverage',label:'Data Coverage'},{key:'date_coverage',label:'Date Coverage'},{key:'units',label:'Units'},{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
 const queryString=key=>typeof route.query[key]==='string'?route.query[key]:''
 async function run(reader,apply){
   if(disposed)return false
@@ -104,7 +105,10 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <form class="actions" @submit.prevent="loadFields(1)"><label>Field / 描述<input v-model="fieldQuery" maxlength="200"/></label><button :disabled="busy||preparing">查询</button><button type="button" :disabled="busy||preparing" @click="loadFields(1)">重读本地画像</button><button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">显式准备字段目录</button><RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">Dataset 分类与认知</RouterLink></form>
     <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}">{{row.id}}<div class="muted">{{row.description||'无描述'}}</div></template>
-      <template #cell-coverage="{row}">{{row.coverage??'未知'}} / {{row.date_coverage??'未知'}}</template>
+      <template #cell-alpha_count="{row}">{{alphaCountLabel(row.alpha_count)}}</template>
+      <template #cell-coverage="{row}">{{coverageLabel(row.coverage)}}</template>
+      <template #cell-date_coverage="{row}">{{coverageLabel(row.date_coverage)}}</template>
+      <template #cell-units="{row}">{{unitsLabel(row.units)}}</template>
       <template #cell-profile_status="{row}">{{row.profile_status||'未知'}}<div>{{row.profile_observed_at||'未观测'}}</div></template>
       <template #cell-diagnostics="{row}"><details><summary>查看诊断</summary><p v-for="(value,key) in row.diagnostics" :key="key">{{key}} · {{value.status||'未知'}}</p><pre class="detail">{{JSON.stringify({diagnostics:row.diagnostics,scope:row.profile_scope,sha256:row.profile_sha256},null,2)}}</pre></details></template>
     </DataTable>

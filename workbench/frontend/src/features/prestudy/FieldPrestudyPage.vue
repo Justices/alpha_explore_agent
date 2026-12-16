@@ -4,6 +4,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage, catalogFields } from '../../shared/api/catalog.js'
 import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
 import { exactScope } from '../../shared/catalog/scope.js'
+import {coverageLabel,alphaCountLabel,unitsLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
@@ -269,10 +270,17 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <BulkSelection v-if="fields" :keys="eligibleKeys" :selected="currentKeys" :limit="100" :busy="busy||bulkBusy||loadingFields" all-results @select-page="applyFields(eligibleRows)" @select-all="selectAllFields" @deselect-page="deselectPage" @clear="clearSelection"/>
     <p v-if="bulkBusy" class="notice" role="status">正在核对全部匹配字段…</p>
     <p v-if="bulkError" class="notice error" role="alert">{{bulkError}}</p>
-    <div v-if="fields" class="scroll">
+    <div v-if="fields" class="prestudy-field-results">
       <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
-      <p class="notice">当前快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }} · 字段目录 {{ fields.cache_status || '未知' }}。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。跨页选择以当时定义指纹为准，变更由服务端拒绝，不自动替换。</p>
-      <table><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>描述</th><th>定义摘要</th></tr></thead>
+      <div class="prestudy-field-summary">
+        <span>Dataset <strong>{{ fields.partition_dataset_id }}</strong></span>
+        <span>匹配字段 <strong>{{ fields.partition_total ?? fields.total ?? '未知' }}</strong></span>
+        <span>分区可预研字段 <strong>{{ fields.prestudy_field_count ?? '未知' }}</strong></span>
+        <span>本页 <strong>{{ rows.length }}</strong></span>
+      </div>
+      <p class="notice">目录来源：{{ fields.cache_status || '未知' }} · 观测时间：{{ fields.observed_at || '未知' }} · 快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }}。Alpha 数量及覆盖率来自该字段目录快照，并非实时统计；未知值不会当作 0。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。</p>
+      <div class="scroll prestudy-field-scroll" tabindex="0" role="region" aria-label="字段元数据列表">
+      <table class="prestudy-field-table"><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>Alpha 数量</th><th>Data Coverage</th><th>Date Coverage</th><th>Units</th><th>描述</th><th>定义摘要</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id">
           <td>
             <input type="checkbox"
@@ -280,15 +288,20 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
               :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy || bulkBusy || loadingFields || (selectedCount>=100&&!selectedForCurrent[row.id])"
               :aria-label="'选择字段 '+row.id" @change="toggleField(row)" />
           </td>
-          <td class="mono">{{ row.id }}</td><td>{{ row.type || '未知' }}</td>
-          <td class="wrap">{{ row.description || '字段描述缺失' }}
+          <td class="mono prestudy-field-id">{{ row.id }}</td><td>{{ row.type || '未知' }}</td>
+          <td class="prestudy-numeric">{{ alphaCountLabel(row.alpha_count) }}</td>
+          <td class="prestudy-numeric">{{ coverageLabel(row.coverage) }}</td>
+          <td class="prestudy-numeric">{{ coverageLabel(row.date_coverage) }}</td>
+          <td class="wrap prestudy-units">{{ unitsLabel(row.units) }}</td>
+          <td class="wrap prestudy-description">{{ row.description || '字段描述缺失' }}
             <span v-if="selectedForCurrent[row.id] && selectedForCurrent[row.id]!==row.definition_sha256" class="tag warn">原选字段定义已变更，须重新确认</span>
           </td>
           <td class="mono">{{ row.definition_sha256?.slice(0,12) || '未知' }}</td>
         </tr></tbody></table>
+      </div>
       <div class="prestudy-actions">
         <button :disabled="page<=0 || bulkBusy || loadingFields" @click="queryFields({cursor:cursors[page-1],number:page-1})">上一页</button>
-        <span>第 {{ page+1 }} 页 · 当前分区 {{ fields.partition_dataset_id }}</span>
+        <span>第 {{ page+1 }} 页<template v-if="Number.isInteger(fields.partition_total)"> / {{ Math.max(1,Math.ceil(fields.partition_total/25)) }} 页</template> · 当前分区 {{ fields.partition_dataset_id }}</span>
         <button :disabled="!fields.next_cursor || bulkBusy || loadingFields" @click="queryFields({cursor:fields.next_cursor,number:page+1})">下一页</button>
       </div>
     </div>
