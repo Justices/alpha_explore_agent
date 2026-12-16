@@ -11,6 +11,7 @@
 | [AGENTS.md](AGENTS.md) | 项目行为、安全及代理契约 |
 | [研究范围与产品边界](design/RESEARCH_SCOPE.md) | 用户批准的研究语义及资格规则 |
 | [系统设计](design/CURRENT_DESIGN.md) | 当前架构、接口职责、调度、缓存、状态、恢复及验证边界 |
+| [工作台功能归属与重构](design/WORKBENCH_REFACTOR_DESIGN.md) | F01–F43、专项施工与验收范围 |
 | [功能评估与验收记录](design/OFFLINE_VALIDATION.md) | 验收范围、执行证据、当前能力及未决项 |
 
 配置字段以 [config.example.json](config.example.json)、[模型注册中心](alpha_research/agents/model_registry.json) 与 [pyproject.toml](pyproject.toml) 为准。历史设计、阶段报告和操作指南保留在 Git 历史中，不是当前规范。
@@ -40,3 +41,5 @@ python -m alpha_research --state-root .alpha-runtime prestudy-fields --region US
 ## 本地工作台与运行日志
 
 先在仓库根目录构建唯一的 Vue 工作台前端：`cd workbench/frontend && npm ci && npm run build`，再回到仓库根目录执行 `python -m workbench.serve --port 8765 --state-root .alpha-runtime --credentials-from-config`，访问 `http://127.0.0.1:8765/`。配置凭证模式仍须预设 `BRAIN_CREDENTIALS_FILE`；未构建前端时根路径会明确返回 HTTP 503。发行带工作台的安装包前，先执行上述锁定的前端构建，再在仓库根目录执行 `python -m pip install build` 与 `python -m build`；预构建 `workbench/frontend/dist` 将进入 sdist 和 wheel，安装后仍由同一个 Vue 静态资源解析器服务。未构建 Vue 的包仅保证 CLI 使用，不宣称工作台可用；不要使用旧 HTML 兜底。默认 INFO 日志实时输出至启动控制台（stderr）和 `.alpha-runtime/state/logs/runtime/workbench.log`，包括受管研究子进程。Windows CMD 可先执行 `set ALPHA_LOG_LEVEL=DEBUG`，macOS/Linux 可先执行 `export ALPHA_LOG_LEVEL=DEBUG`，查看轮询和容量等待。业务进度 JSONL 和封存退出回执保持原契约；原始未结构化子进程诊断不输出敏感文本，CLI stdout 仍为机器可读结果。日志配置、轮转与安全边界详见[系统设计](design/CURRENT_DESIGN.md)。
+
+工作台现按研究总览、Alpha 研究、数据画像、研究知识、研究成果、系统管理六个业务模块组织。受管任务统一从任务详情操作；本地回测、Candidate、Preferred、审核与人工记录各自保留证据边界。本轮专项源码交付尚未执行集中测试、构建与真实平台验证，详见[专项重构](design/WORKBENCH_REFACTOR_DESIGN.md)。

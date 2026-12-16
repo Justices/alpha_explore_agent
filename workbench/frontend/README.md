@@ -40,18 +40,16 @@ python -m workbench.serve --port 8765
 
 ## 业务模块
 
-| 模块 | 路由 | 职责 |
+| 一级模块 | 二级入口 | 职责 |
 |---|---|---|
-| 研究总览 | `/#/overview` | Agent 状态、手工记录、Candidate/Preferred 证据状态只读 |
-| 研究任务 | `/#/research` | Regular/PPA/Super/Optimization 范围、模型与预算、计划/启动、任务停止/回执恢复/Regular 续跑/删除、执行证据 |
-| 候选看板 | `/#/candidates` | Agent Candidate 权威索引与手工 Alpha 分区展示、指标筛选、证据明细、最多四条对比 |
-| Alpha 对比 | `/#/compare` | 并排对比 Alpha，Agent 指标必须匹配唯一非模拟审核证据 |
-| 手工记录 | `/#/records` | 手工 Case/Alpha 创建编辑、审核证据回填、ETag/If-Match CAS、v1 JSON 导入导出 |
-| 数据目录 | `/#/catalog` | 平台 Region/Delay/Universe、Category/Dataset/Field、字段画像、分类图谱、增量分类 |
-| 研究认知 | `/#/intelligence` | 已发布研究方向/方法/信号模式、版本历史、冲突证据、独立研究认知任务 |
-| 反馈待办 | `/#/feedback` | 来源核验、人工接受/拒绝/待补、固定阶段反馈重试 |
-| 字段预研 | `/#/prestudy` | 明确 Field ID 与定义 SHA Pin、分组预算、用户明确授权的受管诊断入口 |
-| 审核与优选 | `/#/audit` | Candidate/Preferred 历史分页、策略及门禁证据只读展示 |
+| 研究总览 | `/#/overview` | 近期任务、异常和容量摘要，只读 |
+| Alpha 研究 | `/#/tasks`、`/#/research`、`/#/tasks/:taskId`、`/#/tasks/history` | 创建、统一受管任务、证据绑定动作及未归属历史 |
+| 数据画像 | `/#/data/fields`、`/#/data-intelligence`、`/#/catalog`、`/#/prestudy` | 本地字段画像、数据集分类、范围目录、独立预研 |
+| 研究知识 | `/#/intelligence`、`/#/knowledge/methods`、`/#/feedback` | 方向、方法与信号、反馈复核 |
+| 研究成果 | `/#/results/simulations`、`/#/candidates`、`/#/results/preferred`、`/#/audit`、`/#/records`、`/#/compare` | 本地回执、资格索引、历史审核、人工 CAS 和证据对比 |
+| 系统管理 | `/#/system` | 凭证、模型、容量与队列、按需诊断 |
+
+任务动作需要 Task/Launch 身份及 Revision；恢复及 Campaign 操作附加对应证据 token。旧快照仅供阅读，不允许写操作。回测成果是本地 Intent/Receipt 投影，不等同完整平台账号历史或资格；字段诊断、离线 mock 不计入生产成果。最多四条对比区分本地读回、Agent 审核和人工指标。
 
 ## 架构边界
 
@@ -64,6 +62,8 @@ python -m workbench.serve --port 8765
 研究启动、字段预研和反馈写操作必须由用户在页面显式确认；非幂等操作沿用固定 operation_id 和服务端回执核对。未知不等于零或通过，前端不得自行授予 Candidate/Preferred 资格。
 
 ## 验收
+
+2026-12-16 专项源码收口后尚未执行以下测试与构建；旧版本验证不代表本次通过。
 
 浏览器交互回归还覆盖受管任务停止确认、原 Task ID 绑定的恢复/续跑/本地证据删除，以及 Candidate/Preferred 审核历史独立排序和分页。
 
@@ -88,4 +88,4 @@ npm run test:e2e:backend
 
 ## 迁移映射与功能追溯
 
-旧版工作台功能到 Vue 业务模块的映射、操作边界及迁移说明统一维护在仓库根目录的 [Vue 工作台迁移映射](../../design/VUE_MIGRATION_MATRIX.md)。该映射用于追溯原业务能力，不表示旧版 HTML 仍作为运行入口；当前正式入口为 `/`，旧 `/vue/` 地址仅作 308 兼容重定向。
+旧版工作台功能到 Vue 业务模块的映射、操作边界及迁移说明统一维护在仓库根目录的 [工作台功能归属与重构设计](../../design/WORKBENCH_REFACTOR_DESIGN.md)。该映射用于追溯原业务能力，不表示旧版 HTML 仍作为运行入口；当前正式入口为 `/`，旧 `/vue/` 地址仅作 308 兼容重定向。

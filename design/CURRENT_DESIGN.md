@@ -2075,3 +2075,16 @@ main 独有提交：
 - 固定 SHA AST（152634004945）：789 parsed files、556 modules、2226 edges；errors/cycles/duplicate definitions 均为空；25 identical bodies、3 constants、16 unreferenced definitions、25 support-only、29 unused imports、46 long functions、2 deep chains、0 dynamic imports、0 >1000-line modules。原始候选已按本轮台账处置；新版数量不等于新增缺陷，未宣称形式化六原则证明。
 - 六次提交 diff 新增行人工/程序文本检查未见尾随空白、Tab 缩进或冲突标记；HTTP 六分支逆向重组与原版逐行相同。但未直接执行 git diff --check，仍记 UNEXECUTED，不把替代文本检查标为命令 PASS。
 - G-V01–G-V11：对应固定版本 CI/静态及已记录候选处置证据通过。G-V12：PARTIAL / USER_WAIVED_MACOS_AUTHORITY；Git 命令证据仍未执行。用户仅明确豁免等待中的 macOS Authority Job，并未明确豁免 git diff --check，故严格 G/M6 仍有一个命令证据待补；不再因 macOS 排队阻塞后续本地运行准备。未授权真实模型、BRAIN Simulation、Alpha 提交或平台写操作；不合并 main、不新增阶段、不恢复自动 CI 触发，避免无谓重跑。
+
+## 工作台业务归属与任务操作契约（2026-12-16 源码收口）
+
+本节为 Runtime 分支工作台现行源码契约，取代此前五一级模块的界面投影；此前验证记录仅对其固定 SHA 有效。本次不新增 P/M 阶段、不新增第二套研究引擎或任务所有者。专项功能归属、施工记录与 V01–V07 验收见 [WORKBENCH_REFACTOR_DESIGN.md](WORKBENCH_REFACTOR_DESIGN.md)。
+
+- 六个一级业务模块：研究总览、Alpha 研究、数据画像、研究知识、研究成果、系统管理。导航信息由 navigation.js 统一拥有，保留旧路径的有效深链；研究任务列表 /tasks、创建 /research、详情 /tasks/:taskId、未归属历史 /tasks/history；字段画像 /data/fields、数据集画像 /data-intelligence、研究范围 /catalog、预研 /prestudy；方向 /intelligence、方法与信号 /knowledge/methods、反馈 /feedback；本地回测 /results/simulations、候选 /candidates、优选 /results/preferred、审核 /audit、人工 /records、对比 /compare；系统 /system。
+- 研究任务一行一个 Task。列表使用 GET /api/tasks?view=summary 并按类别、搜索、分页查询；不加载逐任务恢复证据或遥测；范围仅投影明确记录的请求参数，不推断平台默认。原详细查询兼容保留。详情依 Task ID 查询，进度、成果、事件、配置独立；终态降频，隐藏页不轮询。Pinia 保留最多八条任务详情快照，刷新失败或重新进入时必须先核验，陈旧快照禁用写操作。
+- 任务操作由服务端 action projection 决定；类型化操作绑定 task_id、launch_id、revision，恢复选择绑定原证据 token，Campaign 操作附加 action_token。执行复用现有应用所有者及锁内检查，拒绝过期身份、版本和证据。停止不保证远端取消；恢复核对原 Intent，不重发未知 POST；resume、continue、acknowledge、delete、全局 resume_queue 语义独立。兼容接口保留原边界，不作为新 UI 的平行写入口。无安全归属时阻断或保留显式未归属历史接续，禁止自动收养。
+- Campaign 和原生记录按 task_id 或 owner 分页，shared workspace 的完整 owner 集合用于歧义识别。字段预研单独读取冻结诊断证据；不将其计入 Alpha 成果。字段画像经本地 /api/data-profiles 查询当前账号已有快照，缺失不自动回退到平台；显式目录准备、平台范围与认知入口保留原授权语义。
+- /api/simulation-results 扫描现有本地 Intent 与回执；记录区分仅 Intent、已核验本地读回及未核验读回；不冒充完整账号平台历史，也不将离线 mock 或诊断计入生产成果。无 Intent 的旧记录不推定为已回测。Candidate、Preferred 各用服务器资格索引；审核历史、人工记录独立。最多四条对比可按稳定证据 ID 重读已核验本地回执，并明确与审核指标、人工指标区别；前端不自行计算资格。原 RA/PC/SC/Preferred 审核规则保持不变。
+- 系统管理分别按需读取凭证/模型、slots 和启动诊断，容量未知不置零；研究总览只做近期任务与容量摘要。只读/写入及数据来源的区别必须保留，系统诊断不成为第二任务管理器。
+
+源码交付截至 1b99e3b（工作台专项），尚未运行 Python/Node 测试、Vue build、浏览器 E2E 或真实平台/模型操作；不使用此前版本的成功证据宣称本次通过。验收阶段集中更新受影响契约测试和浏览器场景，核对 F01–F43 的实际调用链与 V01–V07，修复发现的问题。离线验证与后续真实平台授权分离，既有不确定回执、账号历史与跨平台证据仍保持未决。
