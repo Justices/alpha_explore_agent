@@ -41,7 +41,7 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
         const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
         reads.push({path,dataset,q,cursor:url.searchParams.get('cursor'),coverage_min:url.searchParams.get('coverage_min'),alpha_count_max:url.searchParams.get('alpha_count_max'),filter_source:url.searchParams.get('filter_source'),theme:url.searchParams.get('theme')})
         const ids=dataset==='analyst10'?['estimate_earnings','estimate_revenue']:['book_value','cash_flow']
-        const items=ids.map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,units:'USD'})).filter(row=>row.id.includes(q)&&(!url.searchParams.has('coverage_min')||(row.coverage!==null&&row.coverage>=Number(url.searchParams.get('coverage_min'))/100))&&(!url.searchParams.has('alpha_count_max')||row.alpha_count<=Number(url.searchParams.get('alpha_count_max'))))
+        const items=ids.map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,user_count:index===0?81:null,pyramid_multiplier:1.5,theme:false,themes:[],underutilized:false,date_created:'2026-07-01',dataset:{id:dataset,name:'Dataset fixture'},category:{id:'analyst',name:'Analyst'},subcategory:{id:'estimates',name:'Estimates'},region:'USA',delay:1,universe:'TOP3000'})).filter(row=>row.id.includes(q)&&(!url.searchParams.has('coverage_min')||(row.coverage!==null&&row.coverage>=Number(url.searchParams.get('coverage_min'))/100))&&(!url.searchParams.has('alpha_count_max')||row.alpha_count<=Number(url.searchParams.get('alpha_count_max'))))
         body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64),query_snapshot_sha256:'c'.repeat(64),...(url.searchParams.get('filter_source')==='platform'?{filter_source:'platform',filter_cache_status:'brain_api',filter_observed_at:'2026-12-17T00:00:00Z'}:{filter_source:'snapshot'})}
       }
       else if(path==='/api/models')body={entries:[
@@ -265,10 +265,14 @@ test('prestudy shows snapshot Alpha count and coverage without confusing zero an
   await expect(earnings.getByText('1,234',{exact:true})).toBeVisible()
   await expect(earnings.getByText('85.00%',{exact:true})).toBeVisible()
   await expect(earnings.getByText('95.00%',{exact:true})).toBeVisible()
-  await expect(earnings.getByText('USD',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('81',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('1.5×',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('2026-07-01',{exact:true})).toBeVisible()
+  await expect(earnings.getByText('无',{exact:true})).toBeVisible()
+  await expect(table.getByRole('columnheader',{name:'Date Created'})).toBeVisible()
   const revenue=table.getByRole('row').filter({hasText:'estimate_revenue'})
-  await expect(revenue.getByText('0',{exact:true})).toBeVisible()
-  await expect(revenue.getByRole('cell').nth(4)).toHaveText('未知')
+  await expect(revenue.getByRole('cell').nth(3)).toHaveText('0')
+  await expect(revenue.getByRole('cell').nth(5)).toHaveText('未知')
   await expect(revenue.getByText('0.00%',{exact:true})).toBeVisible()
   expect(writes).toEqual([])
 })

@@ -13,7 +13,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 
 from alpha_research.domain.catalog import dataset_category, category_matches
-from alpha_research.domain.field_filters import FieldFilters, field_filter_metadata
+from alpha_research.domain.field_filters import FieldFilters, field_catalog_metadata
 
 
 def _cursor(value, binding):
@@ -124,9 +124,7 @@ class FieldCatalogQuery:
                   "prestudy_eligible": row["id"] in indexes,
                   "prestudy_index": indexes.get(row["id"]),
                   "category_ids": selected["categories"], "type": row.get("type"),
-                  "description": row.get("description"), "coverage": row.get("coverage"),
-                  "date_coverage": row.get("dateCoverage"), "alpha_count": row.get("alphaCount"),
-                  "units": row.get("units"), **field_filter_metadata(row)} for row in matches[offset:end]]
+                  "description": row.get("description"), **field_catalog_metadata(row)} for row in matches[offset:end]]
         if end < len(matches):
             next_cursor = f"{binding}:{partition}:{end}:{query_digest}"
             completed = partition

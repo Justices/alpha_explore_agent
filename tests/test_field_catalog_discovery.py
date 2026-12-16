@@ -106,16 +106,19 @@ class FieldDiscoveryTests(unittest.TestCase):
 
     def test_platform_metadata_filters_apply_before_pagination_and_bind_cursor(self):
         self.rows["d1"][0].update(coverage=.8, dateCoverage=.9, alphaCount=0,
-                                  theme=True, underutilized=True, dateCreated="2026-01-02T00:00:00-05:00")
+                                  themes=[{"id":"sample","name":"Sample"}], underutilized=True, dateCreated="2026-01-02",
+                                  userCount=81, pyramidMultiplier=1.5)
         self.rows["d1"][1].update(coverage=.9, dateCoverage=1, alphaCount=3,
-                                  theme=False, underutilized=True, dateCreated="2026-01-03T12:00:00Z")
+                                  themes=[], underutilized=True, dateCreated="2026-01-03")
         filters = {"coverage_min": "80", "date_coverage_min": "90", "alpha_count_max": "3",
                    "underutilized": "1", "date_added_from": "2026-01-02"}
         first = self.get(dataset_id="d1", filters=filters, page_size=1)
         self.assertEqual(first["partition_total"], 2)
         self.assertEqual(first["items"][0]["id"], "a")
         self.assertEqual(first["items"][0]["alpha_count"], 0)
-        self.assertEqual(first["items"][0]["date_added"], "2026-01-02T00:00:00-05:00")
+        self.assertEqual(first["items"][0]["date_created"], "2026-01-02")
+        self.assertEqual(first["items"][0]["user_count"], 81)
+        self.assertEqual(first["items"][0]["pyramid_multiplier"], 1.5)
         second = self.get(dataset_id="d1", filters=filters, page_size=1, cursor=first["next_cursor"])
         self.assertEqual(second["items"][0]["id"], "b")
         with self.assertRaises(ValueError):

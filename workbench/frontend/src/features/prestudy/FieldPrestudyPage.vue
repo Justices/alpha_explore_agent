@@ -6,7 +6,7 @@ import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
-import {coverageLabel,alphaCountLabel,unitsLabel} from '../../shared/catalog/field-metadata.js'
+import {fieldMetadataColumns,fieldMetadataLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
@@ -290,20 +290,16 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
       </div>
       <p class="notice">目录来源：{{ fields.cache_status || '未知' }} · 观测时间：{{ fields.observed_at || '未知' }} · 快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }}。Alpha 数量及覆盖率来自该字段目录快照，并非实时统计；未知值不会当作 0。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。</p>
       <div class="scroll prestudy-field-scroll" tabindex="0" role="region" aria-label="字段元数据列表">
-      <table class="prestudy-field-table"><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>Alpha 数量</th><th>Data Coverage</th><th>Date Coverage</th><th>Units</th><th>Theme</th><th>Underutilized</th><th>Date added</th><th>描述</th><th>定义摘要</th></tr></thead>
+      <table class="prestudy-field-table"><thead><tr><th class="prestudy-select-column" scope="col">选择</th><th class="prestudy-id-column" scope="col">Field ID</th><th v-for="column in fieldMetadataColumns" :key="column.key" scope="col">{{column.label}}</th><th>描述</th><th>定义摘要</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id">
-          <td>
+          <td class="prestudy-select-column">
             <input type="checkbox"
               :checked="selectedForCurrent[row.id]===row.definition_sha256"
               :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy || bulkBusy || loadingFields || (selectedCount>=100&&!selectedForCurrent[row.id])"
               :aria-label="'选择字段 '+row.id" @change="toggleField(row)" />
           </td>
-          <td class="mono prestudy-field-id">{{ row.id }}</td><td>{{ row.type || '未知' }}</td>
-          <td class="prestudy-numeric">{{ alphaCountLabel(row.alpha_count) }}</td>
-          <td class="prestudy-numeric">{{ coverageLabel(row.coverage) }}</td>
-          <td class="prestudy-numeric">{{ coverageLabel(row.date_coverage) }}</td>
-          <td class="wrap prestudy-units">{{ unitsLabel(row.units) }}</td>
-          <td>{{ row.theme===true?'是':row.theme===false?'否':'未知' }}</td><td>{{ row.underutilized===true?'是':row.underutilized===false?'否':'未知' }}</td><td>{{row.date_added||'未知'}}</td>
+          <td class="mono prestudy-field-id prestudy-id-column">{{ row.id }}</td>
+          <td v-for="column in fieldMetadataColumns" :key="column.key" :class="column.class">{{fieldMetadataLabel(row,column.key)}}</td>
           <td class="wrap prestudy-description">{{ row.description || '字段描述缺失' }}
             <span v-if="selectedForCurrent[row.id] && selectedForCurrent[row.id]!==row.definition_sha256" class="tag warn">原选字段定义已变更，须重新确认</span>
           </td>

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from alpha_research.knowledge.field_profiles import catalog_profile, CONTRACT, DIMENSIONS
-from alpha_research.domain.field_filters import FieldFilters, field_filter_metadata
+from alpha_research.domain.field_filters import FieldFilters, field_catalog_metadata
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.project_layout import ProjectLayout
@@ -296,9 +296,7 @@ class DataProfiles:
                 items.append({"id": row["id"], "type": row["type"], "description": _scalar(row, "description"),
                     "prestudy_eligible": row["id"] in prestudy_index,
                     "prestudy_index": prestudy_index.get(row["id"]),
-                    "coverage": _scalar(row, "coverage"), "date_coverage": _scalar(row, "dateCoverage"),
-                    "alpha_count": _scalar(row, "alphaCount"), "units": _scalar(row, "units"),
-                    **field_filter_metadata(row),
+                    "dataset_id": dataset_id, **field_catalog_metadata(row),
                     "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"}) for key in DIMENSIONS},
                     "profile_status": stored["status"] if stored else "CATALOG_ONLY",
                     "profile_observed_at": stored["observed_at"] if stored else None,

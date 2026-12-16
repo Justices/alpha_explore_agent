@@ -14,12 +14,12 @@ function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:v
       <span>{{label}}</span>
       <div><input type="number" min="0" :max="max" :step="integer?1:'any'" :aria-label="label+' 最小值'" :value="modelValue[key+'_min']??''" :disabled="disabled" placeholder="不限" @input="update(key+'_min',$event.target.value)"/><span>至</span><input type="number" min="0" :max="max" :step="integer?1:'any'" :aria-label="label+' 最大值'" :value="modelValue[key+'_max']??''" :disabled="disabled" placeholder="不限" @input="update(key+'_max',$event.target.value)"/></div>
     </div>
-    <div class="field-filter-range field-filter-dates"><span>Date added（美东时间）</span><div><input type="date" aria-label="Date added 起始日期" :value="modelValue.date_added_from||''" :disabled="disabled" @input="update('date_added_from',$event.target.value)"/><span>至</span><input type="date" aria-label="Date added 结束日期" :value="modelValue.date_added_to||''" :disabled="disabled" @input="update('date_added_to',$event.target.value)"/></div></div>
+    <div class="field-filter-range field-filter-dates"><span>Date Created（美东时间）</span><div><input type="date" aria-label="Date Created 起始日期" :value="modelValue.date_created_from||''" :disabled="disabled" @input="update('date_created_from',$event.target.value)"/><span>至</span><input type="date" aria-label="Date Created 结束日期" :value="modelValue.date_created_to||''" :disabled="disabled" @input="update('date_created_to',$event.target.value)"/></div></div>
     <div class="field-filter-flags"><label><input type="checkbox" :checked="!!modelValue.theme" :disabled="disabled" @change="update('theme',$event.target.checked)"/>Theme</label><label><input type="checkbox" :checked="!!modelValue.underutilized" :disabled="disabled" @change="update('underutilized',$event.target.checked)"/>Underutilized</label></div>
     <label v-if="allowPlatform" class="field-filter-platform"><input type="checkbox" :checked="!!modelValue.platform_filter" :disabled="disabled" @change="update('platform_filter',$event.target.checked)"/>使用平台原生筛选（联网）</label>
     <button type="button" :disabled="disabled" @click="emit('clear')">清空筛选</button>
     <p v-if="error" class="error field-filter-note" role="alert">{{error}}</p>
-    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Theme、Underutilized 仅使用平台明确返回的布尔标记，Date added 使用 dateCreated；美东自然日，结束日期转换为次日零点上限。平台原生筛选须显式查询，结果单独缓存；本地模式不推断缺失标记。</p>
+    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Themes 使用原始数组（空数组为无），Underutilized 使用布尔标记，Date Created 使用 dateCreated；美东自然日，结束日期转换为次日零点上限。平台原生筛选须显式查询，结果单独缓存；本地模式不推断缺失标记。</p>
   </div>
 </template>
 <style scoped>

@@ -9,6 +9,7 @@ import CognitionLaunchPanel from '../cognition/CognitionLaunchPanel.vue'
 import { exactScope } from '../../shared/catalog/scope.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
+import {fieldMetadataColumns,fieldMetadataLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
@@ -355,11 +356,10 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <p v-if="fields.filter_source==='platform'" class="notice">筛选来源：BRAIN 原生查询 · {{fields.filter_cache_status}} · {{fields.filter_observed_at}}。字段定义和展示元数据仍来自完整目录快照。</p>
       <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p class="notice">当前分区 {{ fields.partition_dataset_id || '未知' }} · 已完成 {{ fields.completed_partitions }}/{{ fields.partition_count }} · {{ fields.complete?'已到扫描末尾':'尚有未扫描范围' }} · 分区观测 {{ fields.observed_at || '未知' }} · 来源 {{ fields.cache_status || '未知' }}。跨 Dataset 总数不保证可得，也不保证全局快照同一时点。</p>
-      <div class="scroll"><table><thead><tr><th>Dataset / Field</th><th>类型</th><th>Coverage / Date</th><th>Alpha 数</th><th>字段定义指纹</th><th v-if="isCognition">语义状态（非平台事实）</th></tr></thead>
+      <div class="scroll"><table><thead><tr><th>Field ID / 描述</th><th v-for="column in fieldMetadataColumns" :key="column.key" scope="col">{{column.label}}</th><th>字段定义指纹</th><th v-if="isCognition">语义状态（非平台事实）</th></tr></thead>
         <tbody><tr v-for="item in fields.items" :key="item.dataset_id+':'+item.id">
-          <td class="wrap"><span class="mono">{{ item.dataset_id }} / {{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
-          <td>{{ item.type || '未知' }}</td><td>{{ item.coverage ?? '未知' }} / {{ item.date_coverage ?? '未知' }}</td>
-          <td>{{ item.alpha_count ?? '未知' }}</td><td class="mono">{{ item.definition_sha256?.slice(0,12) || '未提供' }}</td>
+          <td class="wrap"><span class="mono">{{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
+          <td v-for="column in fieldMetadataColumns" :key="column.key" :class="column.class">{{fieldMetadataLabel(item,column.key)}}</td><td class="mono">{{ item.definition_sha256?.slice(0,12) || '未提供' }}</td>
           <td v-if="isCognition">{{ item.semantic_status || item.profile_status || '未核验' }}
             <details><summary>字段画像 / 六维诊断</summary><pre class="detail">{{ fieldProfileDetail(item) }}</pre></details>
           </td>

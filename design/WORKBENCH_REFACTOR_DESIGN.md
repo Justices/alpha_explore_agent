@@ -218,3 +218,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 ### 原生字段筛选（实际 API URL 校准）
 
 用户进一步提供实际 /data-fields URL，确认 dataset.id、scope、search、type、theme/underutilized=true 及比较参数名（例如 alphaCount<）的请求形式。日期对照表明页面结束日转换为次日美东零点上限，日期输入据此转换；显式 timestamp 保留其时刻，快照比较采用半开日期区间，数字边界本地仍含边界，实际平台边界由原生查询决定。字段预研/平台目录提供显式“使用平台原生筛选（联网）”；预研选中此模式后需点击应用，不随输入发送远端请求。字段画像继续仅本地。原生模式使用现有账号共享 transport.paginate，50 条串行、页间 1 秒，精确范围/参数/account/origin 隔离的已有 choice cache 存储筛选结果（现行 7 天有效期），独立于完整研究快照。只使用原生匹配 ID 过滤完整快照，定义指纹仍来自 canonical；出现目录未收录 ID 拒绝并要求刷新。游标绑定两个快照版本；全选校验两者；展示目录及筛选来源/时间，不推定实时字段元数据。未运行真实 BRAIN 请求，实际返回语义待本地验证。
+
+### 字段原始响应投影校准（用户提供实际 data-fields row）
+
+按真实 row 结构统一 field_catalog_metadata 和前端 fieldMetadataColumns：type、alphaCount、userCount、coverage、dateCoverage、pyramidMultiplier、themes、underutilized、dateCreated、dataset/category/subcategory 对象、region/delay/universe。dateCreated 接受 YYYY-MM-DD（保留显示原值，比较按已约定美东自然日）及有时区时间戳；空 themes 数组为明确无主题，非空有效数组为本地主题成员，缺失或不合法数组为未知，兼容无数组的旧布尔标记。筛选的 canonical 工作台参数 date_created_from/to，保留旧 date_added_from/to 请求别名并拒绝冲突。Units 不再默认显示，原始字段及定义指纹不改；完整快照仍为定义来源。三处列表统一列定义和显示格式；预研保留勾选、描述及指纹，固定前两列。真实平台原生筛选语义仍以其结果为准，未进行真实平台调用。

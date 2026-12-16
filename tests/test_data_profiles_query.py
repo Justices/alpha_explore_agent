@@ -28,7 +28,8 @@ class DataProfilesQueryTests(unittest.TestCase):
             scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}
             runtime = SimpleNamespace(snapshot_root=knowledge, state_root=state,
                 client=SimpleNamespace(catalog_account="reader", base_url="https://api.worldquantbrain.com"))
-            field = {"id": "x", "type": "MATRIX", "dataset": {"id": "analyst10"}, "description": "x description", "coverage": 0.8}
+            field = {"id": "x", "type": "MATRIX", "dataset": {"id": "analyst10"}, "description": "x description", "coverage": 0.8,
+                     "dateCreated": "2026-07-01", "themes": [], "userCount": 81, "pyramidMultiplier": 1.5}
             fields = knowledge / "data_fields/USA/1/TOP3000/analyst10.json"
             group_field = {"id": "group", "type": "GROUP", "dataset": {"id": "analyst10"}, "description": "Group classification"}
             foreign_field = {"id": "z", "type": "MATRIX", "dataset": {"id": "fundamental6"}}
@@ -58,6 +59,10 @@ class DataProfilesQueryTests(unittest.TestCase):
             group_row = next(item for item in field_rows["items"] if item["id"] == "group")
             self.assertEqual(field_rows["prestudy_field_count"], 1)
             self.assertTrue(row["prestudy_eligible"])
+            self.assertEqual(row["date_created"], "2026-07-01")
+            self.assertEqual(row["user_count"], 81)
+            self.assertEqual(row["pyramid_multiplier"], 1.5)
+            self.assertEqual(row["themes"], [])
             self.assertEqual(row["prestudy_index"], 0)
             self.assertFalse(group_row["prestudy_eligible"])
             missing_row = next(item for item in field_rows["items"] if item["id"] == "y")

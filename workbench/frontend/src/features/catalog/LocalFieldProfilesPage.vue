@@ -6,7 +6,7 @@ import {localDataProfiles,prepareFieldCatalog} from '../../shared/api/catalog.js
 import {exactScope} from '../../shared/catalog/scope.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
-import {coverageLabel,alphaCountLabel,unitsLabel} from '../../shared/catalog/field-metadata.js'
+import {fieldMetadataColumns,fieldMetadataLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
@@ -30,7 +30,7 @@ const scopes=computed(()=>{
 const ready=computed(()=>exactScope(scope.value,scopes.value))
 const queryScope=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const datasetColumns=[{key:'id',label:'Dataset',required:true},{key:'name',label:'名称'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
-const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},{key:'type',label:'类型'},{key:'alpha_count',label:'Alpha 数量'},{key:'coverage',label:'Data Coverage'},{key:'date_coverage',label:'Date Coverage'},{key:'units',label:'Units'},{key:'theme',label:'Theme'},{key:'underutilized',label:'Underutilized'},{key:'date_added',label:'Date added'},{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
+const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},...fieldMetadataColumns,{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
 const queryString=key=>typeof route.query[key]==='string'?route.query[key]:''
 async function run(reader,apply){
   if(disposed)return false
@@ -111,13 +111,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
 <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
     <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}">{{row.id}}<div class="muted">{{row.description||'无描述'}}</div></template>
-      <template #cell-alpha_count="{row}">{{alphaCountLabel(row.alpha_count)}}</template>
-      <template #cell-coverage="{row}">{{coverageLabel(row.coverage)}}</template>
-      <template #cell-date_coverage="{row}">{{coverageLabel(row.date_coverage)}}</template>
-      <template #cell-units="{row}">{{unitsLabel(row.units)}}</template>
-      <template #cell-theme="{row}">{{row.theme===true?'是':row.theme===false?'否':'未知'}}</template>
-      <template #cell-underutilized="{row}">{{row.underutilized===true?'是':row.underutilized===false?'否':'未知'}}</template>
-      <template #cell-date_added="{row}">{{row.date_added||'未知'}}</template>
+      <template v-for="column in fieldMetadataColumns" :key="column.key" #[`cell-${column.key}`]="{row}">{{fieldMetadataLabel(row,column.key)}}</template>
       <template #cell-profile_status="{row}">{{row.profile_status||'未知'}}<div>{{row.profile_observed_at||'未观测'}}</div></template>
       <template #cell-diagnostics="{row}"><details><summary>查看诊断</summary><p v-for="(value,key) in row.diagnostics" :key="key">{{key}} · {{value.status||'未知'}}</p><pre class="detail">{{JSON.stringify({diagnostics:row.diagnostics,scope:row.profile_scope,sha256:row.profile_sha256},null,2)}}</pre></details></template>
     </DataTable>

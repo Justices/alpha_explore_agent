@@ -43,3 +43,12 @@
 .prestudy-field-table .prestudy-numeric{text-align:right;font-variant-numeric:tabular-nums}
 .prestudy-field-table .prestudy-units{min-width:75px;max-width:150px}
 .prestudy-field-table .prestudy-description{min-width:240px}
+
+/* Preserve field identity while horizontally browsing platform metadata. */
+.prestudy-field-table .prestudy-select-column{position:sticky;left:0;z-index:2;min-width:56px;width:56px;max-width:56px;box-sizing:border-box;background:#131b29}
+.prestudy-field-table .prestudy-id-column{position:sticky;left:56px;z-index:2;background:#131b29;min-width:180px;max-width:240px;overflow-wrap:anywhere}
+.prestudy-field-table th.prestudy-select-column,.prestudy-field-table th.prestudy-id-column{z-index:3}
+.prestudy-field-table .field-numeric{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.prestudy-field-table th{white-space:nowrap}
+.prestudy-field-table td.wrap{min-width:100px;max-width:220px;overflow-wrap:anywhere}
+@media(max-width:600px){.prestudy-field-table .prestudy-id-column{min-width:130px;max-width:150px}}
