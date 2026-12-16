@@ -53,6 +53,13 @@ class CatalogChoiceCache:
                     and all(isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
                             for row in value)
                     and len({row["id"] for row in value}) == len(value))
+        if key[0] == "field-filter":
+            dataset = key[4]
+            return (isinstance(value, list) and all(
+                isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+                and (row["dataset"].get("id") if isinstance(row.get("dataset"), dict)
+                     else row.get("dataset")) == dataset for row in value)
+                and len({row["id"] for row in value}) == len(value))
         if key[0] == "dataset-detail":
             return (isinstance(value, dict) and value.get("id") == key[1]
                     and isinstance(dataset_category(value.get("category")), str)
@@ -115,7 +122,7 @@ class CatalogChoiceCache:
             path = self._cache_path(account, origin, key)
             if not refresh:
                 cached = self._file_value(path, identity, key)
-                if key[0] == "settings" and cached is not None:
+                if key[0] in {"settings", "field-filter"} and cached is not None:
                     return cached[0], cached[1], "file_cache"
                 canonical = self._existing_dataset_snapshot(runtime, key)
                 if canonical is not None:

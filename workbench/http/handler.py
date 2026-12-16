@@ -419,7 +419,7 @@ def handler_for(
                     else {"region", "delay", "universe", "category", "refresh", "page", "page_size", "q", "direction"}
                     if url.path == "/api/catalog/datasets"
                     else {"region", "delay", "universe", "category", "dataset_id",
-                          "q", "field_type", "cursor", "page_size", "refresh"} | FIELD_FILTER_KEYS
+                          "q", "field_type", "cursor", "page_size", "refresh", "filter_source"} | FIELD_FILTER_KEYS
                     if url.path == "/api/catalog/fields"
                     else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
                     if url.path == "/api/data-profiles/structure"
@@ -480,6 +480,7 @@ def handler_for(
                             field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
                             page_size=int(params.get("page_size", "25")), refresh=refresh == "1",
                             filters={key: params[key] for key in FIELD_FILTER_KEYS if key in params},
+                            **({"filter_source": params["filter_source"]} if "filter_source" in params else {}),
                         )
                         with workspace.read_queries() as queries:
                             result = queries.merge_catalog_field_profiles(result)

@@ -112,7 +112,7 @@ function scheduleFieldQuery(){
   clearFields()
   const validation=validateFieldFilters(fieldFilters.value)
   if(validation){fieldError.value=validation;return}
-  if(dataset.value)fieldSearchTimer=setTimeout(()=>{fieldSearchTimer=null;queryFields()},250)
+  if(dataset.value&&!fieldFilters.value.platform_filter)fieldSearchTimer=setTimeout(()=>{fieldSearchTimer=null;queryFields()},250)
 }
 function changeFieldSearch(value){q.value=value;scheduleFieldQuery()}
 function changeFieldFilters(value){fieldFilters.value=value;scheduleFieldQuery()}
@@ -178,7 +178,7 @@ async function selectAllFields(){
       const result=await catalogFields(requestedScope,{datasetId:requestedDataset,category:requestedCategory,q:requestedQuery,filters:requestedFilters,cursor,pageSize:100,signal:bulkAbort.signal})
       if(gen!==bulkGeneration)return
       if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
-      if(!result.snapshot_sha256||result.snapshot_sha256!==fields.value?.snapshot_sha256)throw new Error('字段目录快照已变化，请重新读取后再全选')
+      if(!result.snapshot_sha256||result.snapshot_sha256!==fields.value?.snapshot_sha256||result.query_snapshot_sha256!==fields.value?.query_snapshot_sha256)throw new Error('字段目录或筛选结果快照已变化，请重新读取后再全选')
       for(const item of result.items){
         if(!eligibleField(item))continue
         if(items.has(item.id)&&items.get(item.id).definition_sha256!==item.definition_sha256)throw new Error('字段定义在分页期间发生变化')
@@ -267,9 +267,9 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
         <h3 id="prestudy-field-title">3. 查询并选择字段</h3>
         <form class="prestudy-field-filters" @submit.prevent="queryFields()">
           <label>搜索字段<input :value="q" @input="changeFieldSearch($event.target.value)" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
-          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">重新读取字段</button>
+          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">{{fieldFilters.platform_filter?'应用平台筛选':'重新读取字段'}}</button>
         </form>
-        <FieldFilters :model-value="fieldFilters" :disabled="!dataset||busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
+        <FieldFilters allow-platform :model-value="fieldFilters" :disabled="!dataset||busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
         <p v-if="!dataset" class="prestudy-hint muted">选择 Dataset 后自动读取字段目录；切换 Dataset 或 Category 会清空原选择。</p>
         <p v-if="fieldError" class="prestudy-hint error" role="alert">{{ fieldError }}</p>
         <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取 {{ dataset }} 字段目录…</p>
@@ -281,6 +281,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <div v-if="fields" class="prestudy-field-results">
       <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
+      <p v-if="fields.filter_source==='platform'" class="notice">筛选来源：BRAIN 原生查询 · {{fields.filter_cache_status}} · {{fields.filter_observed_at}}。字段定义和展示元数据仍来自完整目录快照。</p>
       <div class="prestudy-field-summary">
         <span>Dataset <strong>{{ fields.partition_dataset_id }}</strong></span>
         <span>匹配字段 <strong>{{ fields.partition_total ?? fields.total ?? '未知' }}</strong></span>

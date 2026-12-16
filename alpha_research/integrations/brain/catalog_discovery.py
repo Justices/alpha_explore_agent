@@ -39,12 +39,14 @@ class PartitionSource(Protocol):
 class FieldCatalogQuery:
     """No model, simulation, task admission or independent HTTP client."""
 
-    def __init__(self, partitions: PartitionSource, datasets):
+    def __init__(self, partitions: PartitionSource, datasets, native_filter=None):
         self.partitions = partitions
         self.datasets = datasets
+        self.native_filter = native_filter
 
     def query(self, *, region, delay, universe, dataset_id=None, category=None,
-              q="", field_type=None, cursor=None, page_size=25, refresh=False, filters=None):
+              q="", field_type=None, cursor=None, page_size=25, refresh=False, filters=None,
+              filter_source="snapshot"):
         scope = SimulationSettings.scope({"region": region, "delay": delay,
                                           "universe": universe})
         if (type(page_size) is not int or not 1 <= page_size <= 100
@@ -53,6 +55,11 @@ class FieldCatalogQuery:
                 or type(refresh) is not bool):
             raise ValueError("字段目录筛选参数无效")
         predicate = FieldFilters(q=q, field_type=field_type, filters=filters)
+        if filter_source not in {"snapshot", "platform"}:
+            raise ValueError("字段筛选来源无效")
+        native_params = predicate.platform_parameters() if filter_source == "platform" else {}
+        if native_params and self.native_filter is None:
+            raise ValueError("平台原生筛选不可用")
         if refresh and cursor is not None:
             raise ValueError("刷新须从首页开始")
         catalog = self.datasets(region, delay, universe, category, refresh=refresh)
@@ -66,7 +73,7 @@ class FieldCatalogQuery:
         account, origin = self.partitions.identity()
         binding = fingerprint_json({"account": account, "origin": origin, "scope": scope,
                            "category": category, "dataset": dataset_id, "q": q,
-                           "type": field_type, "filters": predicate.criteria, "page_size": page_size,
+                           "type": field_type, "filters": predicate.criteria, "filter_source": filter_source, "page_size": page_size,
                            "partitions": partitions, "catalog_observed_at": catalog["observed_at"]})
         partition, offset, pinned = _cursor(cursor, binding)
         result = {"source": "BRAIN", "scope": {"region": region, "delay": delay,
@@ -77,7 +84,8 @@ class FieldCatalogQuery:
                   "observed_at": None, "snapshot_sha256": None,
                   "cache_status": None, "page_size": page_size,
                   "scan_mode": "sequential_dataset_partitions",
-                  "consistency": "partition_snapshot", "remaining_partitions": len(partitions) - partition}
+                  "consistency": "partition_snapshot", "remaining_partitions": len(partitions) - partition,
+                  "filter_source": "platform" if native_params else "snapshot"}
         if not partitions:
             if cursor is not None:
                 raise ValueError("字段目录游标无效")
@@ -87,9 +95,23 @@ class FieldCatalogQuery:
         selected = partitions[partition]
         dataset = selected["id"]
         evidence = self.partitions.read_partition(region=region, delay=delay, universe=universe,
-                                       dataset=dataset, refresh=refresh, pinned=pinned)
+                                       dataset=dataset, refresh=refresh, pinned=None if native_params else pinned)
         rows, digest = evidence["rows"], evidence["snapshot_sha256"]
-        matches = sorted((row for row in rows if predicate.matches(row)), key=lambda row: row["id"])
+        query_digest = digest
+        missing = {}
+        if native_params:
+            remote, observed, source = self.native_filter(scope, dataset, native_params, refresh=refresh)
+            ids = {row["id"] for row in remote}
+            if len(ids) != len(remote) or ids - {row["id"] for row in rows}:
+                raise ValueError("平台筛选包含当前完整目录未收录的字段，请刷新字段目录后重试")
+            query_digest = fingerprint_json({"catalog": digest, "native": remote, "observed_at": observed})
+            if pinned is not None and pinned != query_digest:
+                raise ValueError("平台筛选结果已变化，请从首页重新查询")
+            matches = sorted((row for row in rows if row["id"] in ids), key=lambda row: row["id"])
+            result.update(filter_observed_at=observed, filter_cache_status=source)
+        else:
+            matches = sorted((row for row in rows if predicate.matches(row)), key=lambda row: row["id"])
+            missing = predicate.missing_metadata(rows)
         if offset > len(matches) or (offset and offset == len(matches)):
             raise ValueError("字段目录游标无效")
         end = min(offset + page_size, len(matches))
@@ -106,7 +128,7 @@ class FieldCatalogQuery:
                   "date_coverage": row.get("dateCoverage"), "alpha_count": row.get("alphaCount"),
                   "units": row.get("units"), **field_filter_metadata(row)} for row in matches[offset:end]]
         if end < len(matches):
-            next_cursor = f"{binding}:{partition}:{end}:{digest}"
+            next_cursor = f"{binding}:{partition}:{end}:{query_digest}"
             completed = partition
         elif partition + 1 < len(partitions):
             next_cursor = f"{binding}:{partition + 1}:0:-"
@@ -115,7 +137,7 @@ class FieldCatalogQuery:
             next_cursor = None
             completed = partition + 1
         return {**result, "items": items, "partition_dataset_id": dataset,
-                "filter_metadata_missing": predicate.missing_metadata(rows),
+                "filter_metadata_missing": missing, "query_snapshot_sha256": query_digest,
                 "partition_total": len(matches), "completed_partitions": completed,
                 "remaining_partitions": len(partitions) - completed,
                 "prestudy_field_count": len(eligible),

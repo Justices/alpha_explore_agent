@@ -50,6 +50,25 @@ class PlatformCatalogTests(unittest.TestCase):
         self.snapshots[path] = {"metadata": {"fetched_at": datetime.now(timezone.utc).isoformat()},
                                 "rows": rows}
 
+    def test_native_field_query_uses_shared_transport_and_separate_filter_cache(self):
+        scope = {"region":"USA", "delay":1, "universe":"TOP3000"}
+        rows = [{"id":"x", "dataset":{"id":"a"}}]
+        self.runtime.transport.paginate.return_value = rows
+        filters = {"theme":"true", "alphaCount<":5, "coverage>":.8}
+        actual, _, source = self.catalog._native_field_matches(scope, "a", filters)
+        self.assertEqual(actual, rows)
+        self.assertEqual(source, "brain_api")
+        self.runtime.transport.paginate.assert_called_once_with("/data-fields", {
+            **scope, "instrumentType":"EQUITY", "dataset.id":"a", **filters})
+        actual, _, source = self.catalog._native_field_matches(scope, "a", filters)
+        self.assertEqual(source, "file_cache")
+        self.runtime.transport.paginate.assert_called_once()
+        self.service.catalog_maintenance.prepare.assert_not_called()
+        self.runtime.transport.paginate.return_value = [{"id":"foreign","dataset":{"id":"b"}}]
+        from alpha_research.integrations.brain.common import PlatformError
+        with self.assertRaises(PlatformError):
+            self.catalog._native_field_matches(scope, "a", filters, refresh=True)
+
     def test_platform_cascades_and_union(self):
         rows = self.catalog.datasets("USA", 1, refresh=True)
         self.assertEqual([r["id"] for r in rows["datasets"]], ["a", "b"])

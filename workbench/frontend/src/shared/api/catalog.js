@@ -62,6 +62,7 @@ export async function catalogFields(scope, { category = '', datasetId = '', q = 
   if (type) p.set('field_type',type)
   const filterError=validateFieldFilters(filters);if(filterError)throw new Error(filterError)
   appendFieldFilters(p,filters)
+  if(filters.platform_filter===true)p.set("filter_source","platform")
   if (cursor) p.set('cursor',cursor)
   p.set('page_size',String(pageSize))
   if (refresh) p.set('refresh','1')

@@ -214,3 +214,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 ### 字段筛选参数校准（2026-12-17）
 
 用户提供的 BRAIN Dataset 页面 URL 包含 search、type、theme=true、underutilized=true、coverage%3C/%3E、dateCoverage%3C/%3E、alphaCount%3C/%3E、dateCreated%3C/%3E（含 ISO 时区偏移）。这是浏览器页面参数证据，不是已认证的 /data-fields API 请求/响应证明。工作台保持完整快照+本地筛选+分页的既有契约，覆盖率输入百分比转换为分数，数量为非负整数。Date added 改用 dateCreated，不将 dateAdded 或缓存时间当作平台创建时间。日期输入按示例推定 America/New_York 午夜含边界（夏令时由 tzdata 支持）；内部接受明确偏移的 ISO 时间，统一 UTC 比较。Theme/Underutilized 缺少明确布尔标记、Date added 缺少有效 timestamp 时排除该记录并显示当前分区缺失计数，不将本地匹配数冒充实时平台筛选结果。不新增远端分页或缓存写入口，不改变冻结的原始字段定义指纹。实际平台语义/响应字段仍需授权只读验证。
+
+### 原生字段筛选（实际 API URL 校准）
+
+用户进一步提供实际 /data-fields URL，确认 dataset.id、scope、search、type、theme/underutilized=true 及比较参数名（例如 alphaCount<）的请求形式。日期对照表明页面结束日转换为次日美东零点上限，日期输入据此转换；显式 timestamp 保留其时刻，快照比较采用半开日期区间，数字边界本地仍含边界，实际平台边界由原生查询决定。字段预研/平台目录提供显式“使用平台原生筛选（联网）”；预研选中此模式后需点击应用，不随输入发送远端请求。字段画像继续仅本地。原生模式使用现有账号共享 transport.paginate，50 条串行、页间 1 秒，精确范围/参数/account/origin 隔离的已有 choice cache 存储筛选结果（现行 7 天有效期），独立于完整研究快照。只使用原生匹配 ID 过滤完整快照，定义指纹仍来自 canonical；出现目录未收录 ID 拒绝并要求刷新。游标绑定两个快照版本；全选校验两者；展示目录及筛选来源/时间，不推定实时字段元数据。未运行真实 BRAIN 请求，实际返回语义待本地验证。

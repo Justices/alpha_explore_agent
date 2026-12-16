@@ -21,10 +21,23 @@ class FieldFilterTests(unittest.TestCase):
         self.assertEqual(predicate.criteria["date_added_from"], "2026-11-16T05:00:00+00:00")
         self.assertTrue(predicate.matches({"id":"x", "dateCreated":"2026-11-16T00:00:00-05:00"}))
         self.assertTrue(predicate.matches({"id":"x", "dateCreated":"2026-11-18T05:00:00Z"}))
-        self.assertFalse(predicate.matches({"id":"x", "dateCreated":"2026-11-18T05:00:01Z"}))
+        self.assertTrue(predicate.matches({"id":"x", "dateCreated":"2026-11-19T04:59:59Z"}))
+        self.assertFalse(predicate.matches({"id":"x", "dateCreated":"2026-11-19T05:00:00Z"}))
         self.assertFalse(predicate.matches({"id":"x", "dateAdded":"2026-11-17T00:00:00-05:00"}))
         self.assertEqual(predicate.missing_metadata([{"id":"x"}, {"id":"y", "dateCreated":"2026-11-17T00:00:00-05:00"}]), {"date_added":1})
         summer = FieldFilters(filters={"date_added_from":"2026-07-01"})
         self.assertEqual(summer.criteria["date_added_from"], "2026-07-01T04:00:00+00:00")
         explicit = FieldFilters(filters={"date_added_from":"2026-11-16T00:00:00-05:00"})
         self.assertEqual(explicit.criteria["date_added_from"], predicate.criteria["date_added_from"])
+
+    def test_platform_parameter_mapping_matches_observed_api(self):
+        predicate = FieldFilters(q="mdl109_bookp", field_type="MATRIX", filters={
+            "alpha_count_min":"2", "alpha_count_max":"5", "coverage_min":"80",
+            "coverage_max":"100", "date_coverage_min":"10", "date_coverage_max":"60",
+            "date_added_from":"2026-11-16", "date_added_to":"2026-11-18",
+            "theme":"1", "underutilized":"1"})
+        self.assertEqual(predicate.platform_parameters(), {
+            "search":"mdl109_bookp", "type":"MATRIX", "alphaCount>":2, "alphaCount<":5,
+            "coverage>":.8, "coverage<":1.0, "dateCoverage>":.1, "dateCoverage<":.6,
+            "dateCreated>":"2026-11-16T00:00:00-05:00",
+            "dateCreated<":"2026-11-19T00:00:00-05:00", "theme":"true", "underutilized":"true"})

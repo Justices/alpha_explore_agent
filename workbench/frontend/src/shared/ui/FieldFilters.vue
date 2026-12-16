@@ -1,7 +1,7 @@
 <script setup>
 import {computed} from 'vue'
 import {validateFieldFilters} from '../catalog/field-filters.js'
-const props=defineProps({modelValue:{type:Object,default:()=>({})},disabled:Boolean})
+const props=defineProps({modelValue:{type:Object,default:()=>({})},disabled:Boolean,allowPlatform:Boolean})
 const emit=defineEmits(['update:modelValue','clear'])
 const ranges=[['coverage','Instrument Coverage (%)',100,false],['date_coverage','Date Coverage (%)',100,false],['alpha_count','Alphas',undefined,true]]
 const error=computed(()=>validateFieldFilters(props.modelValue))
@@ -16,9 +16,10 @@ function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:v
     </div>
     <div class="field-filter-range field-filter-dates"><span>Date added（美东时间）</span><div><input type="date" aria-label="Date added 起始日期" :value="modelValue.date_added_from||''" :disabled="disabled" @input="update('date_added_from',$event.target.value)"/><span>至</span><input type="date" aria-label="Date added 结束日期" :value="modelValue.date_added_to||''" :disabled="disabled" @input="update('date_added_to',$event.target.value)"/></div></div>
     <div class="field-filter-flags"><label><input type="checkbox" :checked="!!modelValue.theme" :disabled="disabled" @change="update('theme',$event.target.checked)"/>Theme</label><label><input type="checkbox" :checked="!!modelValue.underutilized" :disabled="disabled" @change="update('underutilized',$event.target.checked)"/>Underutilized</label></div>
+    <label v-if="allowPlatform" class="field-filter-platform"><input type="checkbox" :checked="!!modelValue.platform_filter" :disabled="disabled" @change="update('platform_filter',$event.target.checked)"/>使用平台原生筛选（联网）</label>
     <button type="button" :disabled="disabled" @click="emit('clear')">清空筛选</button>
     <p v-if="error" class="error field-filter-note" role="alert">{{error}}</p>
-    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Theme、Underutilized 仅使用平台明确返回的布尔标记，Date added 仅使用 dateCreated；日期上下限按美东时间 00:00（含边界）比较，不使用缓存时间。</p>
+    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Theme、Underutilized 仅使用平台明确返回的布尔标记，Date added 使用 dateCreated；美东自然日，结束日期转换为次日零点上限。平台原生筛选须显式查询，结果单独缓存；本地模式不推断缺失标记。</p>
   </div>
 </template>
 <style scoped>
@@ -30,5 +31,6 @@ function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:v
 .field-filter-dates input{max-width:155px}
 .field-filter-flags label{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .field-filter-flags input{width:auto!important;min-height:0!important}
+ .field-filter-platform{display:flex!important;align-items:center;gap:6px}
 .field-filter-note{flex-basis:100%;font-size:12px;margin:0;overflow-wrap:anywhere}
 </style>

@@ -124,6 +124,32 @@ class FieldDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.get(dataset_id="d1", filters={"alpha_count_max": "0"})["total"], 1)
         self.assertEqual(self.calls, [("prepare", "d1")])
 
+    def test_native_filter_membership_keeps_canonical_definitions_and_cursor(self):
+        from alpha_research.state.fingerprint import fingerprint_json
+        calls = []
+        remote = [self.rows["d1"][0], self.rows["d1"][1]]
+        def native(scope, dataset, params, *, refresh):
+            calls.append((scope, dataset, params, refresh))
+            return remote, "2026-12-17T00:00:00Z", "file_cache"
+        self.query.native_filter = native
+        params = {"dataset_id":"d1", "filters":{"theme":"1"}, "filter_source":"platform", "page_size":1}
+        first = self.get(**params)
+        self.assertEqual(first["filter_source"], "platform")
+        self.assertEqual(first["partition_total"], 2)
+        self.assertEqual(first["items"][0]["definition_sha256"], fingerprint_json(self.rows["d1"][0]))
+        self.assertEqual(first["filter_metadata_missing"], {})
+        second = self.get(**params, cursor=first["next_cursor"])
+        self.assertEqual(second["items"][0]["id"], "b")
+        self.assertEqual(calls[0][2], {"theme":"true"})
+        self.assertEqual(self.calls, [("prepare","d1")])
+        remote.pop()
+        with self.assertRaises(ValueError):
+            self.get(**params, cursor=first["next_cursor"])
+        remote.append(self.field("d1","not-in-canonical"))
+        with self.assertRaises(ValueError):
+            self.get(**params)
+        self.assertEqual(self.get(dataset_id="d1")["total"],3)
+
     def test_cursor_bound_to_filters_account_and_snapshot(self):
         first = self.get(dataset_id="d1", page_size=1)
         cursor = first["next_cursor"]

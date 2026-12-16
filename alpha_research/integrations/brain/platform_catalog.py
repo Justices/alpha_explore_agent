@@ -125,8 +125,19 @@ class PlatformCatalog:
                 "datasets": [{**item, "categories": sorted(item["categories"]), "universes": sorted(item["universes"])}
                              for item in sorted(datasets.values(), key=lambda row: row["id"])]}
 
+    def _native_field_matches(self, scope, dataset, filters, *, refresh=False):
+        """Cache filtered platform rows separately; never publish a partial research catalog."""
+        query = CatalogQuery.create("get_datafields", {**scope, "dataset_id": dataset},
+                                    self.service.catalog.transport.client.base_url)
+        params = {**query.parameters, **filters}
+        key = ("field-filter", scope["region"], scope["delay"], scope["universe"], dataset,
+               _digest(params))
+        return self.cache.read(key, lambda runtime: runtime.transport.paginate(query.endpoint, params),
+                               refresh)
+
     def fields(self, **params):
-        return FieldCatalogQuery(self._field_reader(), self.datasets).query(**params)
+        return FieldCatalogQuery(self._field_reader(), self.datasets,
+                                 native_filter=self._native_field_matches).query(**params)
 
     def field_partition(self, *, region, delay, universe, dataset_id, refresh=False, retain=False):
         """Internal full-partition evidence for independent data intelligence."""

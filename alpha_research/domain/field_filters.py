@@ -3,7 +3,7 @@
 No platform calls, inferred theme membership, or underutilization thresholds.
 Missing metadata never satisfies an active filter.
 """
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 import math
 import re
@@ -31,12 +31,13 @@ def _number(value, *, count=False):
     return result
 
 
-def _timestamp(value, *, allow_day=False):
+def _timestamp(value, *, allow_day=False, end_day=False):
     if not isinstance(value, str) or len(value) > 64:
         raise ValueError("Date added 必须为日期或带时区的 ISO 时间")
     if allow_day and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         # UI date inputs follow the observed BRAIN Eastern-midnight convention.
-        stamp = datetime.combine(date.fromisoformat(value), time.min, ZoneInfo("America/New_York"))
+        day = date.fromisoformat(value) + timedelta(days=int(end_day))
+        stamp = datetime.combine(day, time.min, ZoneInfo("America/New_York"))
     else:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if stamp.utcoffset() is None:
@@ -84,16 +85,37 @@ class FieldFilters:
                 if value == "1":
                     criteria[key] = True
             elif key.startswith("date_added_"):
-                criteria[key] = _timestamp(value, allow_day=True).isoformat()
+                criteria[key] = _timestamp(value, allow_day=True, end_day=key == "date_added_to").isoformat()
             else:
                 criteria[key] = _number(value, count=key.startswith("alpha_count_"))
         for lower, upper in (("coverage_min", "coverage_max"), ("date_coverage_min", "date_coverage_max"),
                              ("alpha_count_min", "alpha_count_max"), ("date_added_from", "date_added_to")):
             if lower in criteria and upper in criteria and criteria[lower] > criteria[upper]:
                 raise ValueError("字段筛选下限不能大于上限")
+        self.search = q
         self.q = q.casefold()
         self.field_type = field_type or None
         self.criteria = criteria
+
+    def platform_parameters(self):
+        """Exact observed /data-fields parameter names; no scope or pagination here."""
+        params = {}
+        if self.search:
+            params["search"] = self.search
+        if self.field_type:
+            params["type"] = self.field_type
+        for prefix, name in (("coverage", "coverage"), ("date_coverage", "dateCoverage"), ("alpha_count", "alphaCount")):
+            for suffix, operator in (("_min", ">"), ("_max", "<")):
+                value = self.criteria.get(prefix + suffix)
+                if value is not None:
+                    params[name + operator] = value if prefix == "alpha_count" else value / 100
+        for key, operator in (("date_added_from", ">"), ("date_added_to", "<")):
+            if key in self.criteria:
+                params["dateCreated" + operator] = _timestamp(self.criteria[key]).astimezone(ZoneInfo("America/New_York")).isoformat()
+        for key in ("theme", "underutilized"):
+            if self.criteria.get(key):
+                params[key] = "true"
+        return params
 
     def missing_metadata(self, rows):
         """Count unknown metadata for enabled platform-only criteria, before pagination."""
@@ -137,6 +159,6 @@ class FieldFilters:
         if low is not None or high is not None:
             value = _created(row)
             if (value is None or (low is not None and value < _timestamp(low))
-                    or (high is not None and value > _timestamp(high))):
+                    or (high is not None and value >= _timestamp(high))):
                 return False
         return True
