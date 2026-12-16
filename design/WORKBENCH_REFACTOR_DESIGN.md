@@ -130,3 +130,6 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 ## 8. 后续施工交接
 
 当前只完成静态功能归属和目标设计，未改业务代码、未跑测试、未调用真实模型/BRAIN、未合并 main。下一次从批次 A 开始，先读取 AGENTS.md、RESEARCH_SCOPE.md、CURRENT_DESIGN.md 及本文，核对分支最新 HEAD；不要重新设计整体架构或新增阶段。所有新增功能先更新归属矩阵及退出条件。若出现无法验证的接口、权限、回执或数据，记录阻塞并保留原契约，不以模拟成功替代。施工以实际代码、提交与验收证据为准。
+
+## 9. Runtime 施工记录（首批生产代码，待验收）
+基准 50b359721 已包含 navigation.js、分页查询、alpha_results、TaskTelemetry、研究漏斗与 SystemPage，保留既有实现。首批将受管任务操作投影和恢复目标选择下沉至 application/queries/task_actions.py，新增 task_id + launch_id 的任务操作适配，继续委托原 Supervisor 与 TaskMaintenance；用户不再输入恢复路径。历史证据面板暂保留在高级诊断，待后续完成 owner 绑定和详情收敛；系统队列及 Launch 诊断迁入系统管理。未执行测试；动作投影仅为建议，最终恢复仍由既有锁及证据校验决定。尚未覆盖无明确 outcome 的单批次或 native 恢复、完整详情、历史操作去重、最终菜单重构；不得视为 A/B 批次验收完成。

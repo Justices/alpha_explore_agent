@@ -4,6 +4,7 @@ from alpha_research.application.task_configuration import checked_selection
 from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
+from alpha_research.application.queries.task_actions import task_actions
 
 
 class WorkbenchCommands:
@@ -13,6 +14,8 @@ class WorkbenchCommands:
     def execute(self, path, request, credentials):
         if not isinstance(request, dict):
             raise ValueError("请求必须是 JSON 对象")
+        if path == "/api/tasks" and set(request) == {"action", "task_id", "launch_id"}:
+            return self.task_action(request, credentials)
         if path == "/api/research":
             return research_action(self.workspace, request, credentials)
         if path == "/api/tasks" and request.get("action") == "stop":
@@ -50,6 +53,34 @@ class WorkbenchCommands:
                     request["task_id"], request["target"], request["workflow"]
                 )
         raise ValueError("任务操作无效")
+
+    def task_action(self, request, credentials):
+        action, task_id = request["action"], request["task_id"]
+        if action not in {"stop", "recover", "resume", "continue", "delete"}:
+            raise ValueError("任务操作无效")
+        with self.workspace.read_queries() as queries:
+            row = queries.tasks.load(task_id)
+            if row.get("launch_id") != request["launch_id"]:
+                raise ValueError("任务执行代次已变化，请刷新")
+            observed = queries.observed_task(row, self.workspace.queue()["active"])
+            target = task_actions(observed, queries.tasks.binding(task_id)).get(action)
+        if target is None:
+            raise ValueError("当前任务没有明确可执行的操作或恢复目标")
+        if action == "stop":
+            return 202, self.workspace.request_stop(task_id)
+        if action == "delete":
+            return 200, self.workspace.delete_research(target, task_id)
+        application = self.workspace.open(credentials)
+        with application.supervisor.lock:
+            current = application.supervisor.tasks.load(task_id)
+            if current.get("launch_id") != request["launch_id"]:
+                raise ValueError("任务执行代次已变化，请刷新")
+            binding = application.supervisor.tasks.binding(task_id)
+            if task_actions(current, binding).get(action) != target:
+                raise ValueError("恢复目标已变化，请重新核对")
+            return 202, application.resume(
+                task_id, target, current["workflow"], continuous=action == "continue"
+            )
 
     def start(self, path, request, credentials):
         request = dict(request)

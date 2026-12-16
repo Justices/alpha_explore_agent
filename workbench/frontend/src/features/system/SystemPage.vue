@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { listModels, saveCredentials } from '../../shared/api/research.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import LaunchMonitorPanel from '../research/LaunchMonitorPanel.vue'
+import { issueTaskAction, readTaskPage } from '../../shared/api/research.js'
 const store = useWorkbenchStore()
 const input = reactive({username:'',password:''})
 const editable = computed(()=>store.credentials?.source==='browser_session')
@@ -23,7 +25,19 @@ async function save(){
   catch(e){error.value=e.message}
   finally{input.password='';busy.value=false}
 }
-onMounted(refreshModels)
+const queue = ref(null), queueBusy = ref(false), queueError = ref('')
+async function refreshQueue(){
+  try{queue.value=await readTaskPage({page:1,pageSize:10})}
+  catch(e){queueError.value=e.message}
+}
+async function resumeQueue(){
+  if(queueBusy.value||!queue.value?.queue_paused||!window.confirm('恢复尚未启动的任务队列？'))return
+  queueBusy.value=true;queueError.value=''
+  try{await issueTaskAction({action:'resume-queue'});await refreshQueue()}
+  catch(e){queueError.value=e.message}
+  finally{queueBusy.value=false}
+}
+onMounted(()=>{refreshModels();refreshQueue()})
 onUnmounted(()=>{generation++;input.password='';input.username=''})
 </script>
 <template>
@@ -45,4 +59,10 @@ onUnmounted(()=>{generation++;input.password='';input.username=''})
       <tbody><tr v-for="row in models" :key="row.id"><td>{{ row.id }}</td><td>{{ row.kind || '未知' }}</td><td>{{ row.provider || '未知' }}</td></tr></tbody>
     </table></div>
   </StatePanel>
+  <StatePanel title="公共容量与任务队列" :error="queueError">
+    <p>已分配 {{ queue?.scheduler?.reserved ?? '未知' }}/{{ queue?.scheduler?.limit ?? '未知' }} · 平台在途 {{ queue?.platform?.pending ?? '未知' }} · 可分配 {{ queue?.scheduler?.effective_available ?? '未知' }}</p>
+    <button type="button" @click="refreshQueue">刷新队列</button>
+    <button v-if="queue?.queue_paused" type="button" :disabled="queueBusy||!store.credentials?.configured" @click="resumeQueue">恢复任务队列</button>
+  </StatePanel>
+  <details><summary>高级运行诊断</summary><LaunchMonitorPanel /></details>
 </template>

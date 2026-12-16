@@ -3,7 +3,6 @@ import ResearchLaunchPanel from './ResearchLaunchPanel.vue'
 import ResearchTasksPanel from './ResearchTasksPanel.vue'
 import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
 import CampaignsPanel from './CampaignsPanel.vue'
-import LaunchMonitorPanel from './LaunchMonitorPanel.vue'
 import './research.css'
 
 const props = defineProps({mode:{type:String,default:'launch'}})
@@ -14,9 +13,10 @@ const props = defineProps({mode:{type:String,default:'launch'}})
     <p class="notice"><RouterLink to="/tasks">查看任务监督器、Campaign、回执及恢复操作</RouterLink></p>
   </template>
   <template v-else>
-  <LaunchMonitorPanel />
-  <CampaignsPanel />
-  <ResearchTasksPanel />
-  <ResearchEvidencePanel />
+    <ResearchTasksPanel />
+    <details><summary>高级诊断：历史 Campaign 与回执证据</summary>
+      <CampaignsPanel />
+      <ResearchEvidencePanel />
+    </details>
   </template>
 </template>

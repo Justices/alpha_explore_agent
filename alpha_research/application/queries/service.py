@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report, policy_projection
 from alpha_research.application.queries.runtime_history import runtime_history
+from alpha_research.application.queries.task_actions import action_projection
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries, workspace_pool
@@ -536,6 +537,7 @@ class QueryService:
                 binding = self.tasks.binding(task_id)
                 bindings[task_id] = binding
             row["contract_compatible"] = current_research_contract(row)
+            row.update(action_projection(row, binding))
             row["reserved_slots"] = (
                 allocation["allocations"].get(task_id, 0)
                 if self.runtime is not None
