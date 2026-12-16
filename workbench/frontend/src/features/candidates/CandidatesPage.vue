@@ -10,6 +10,8 @@ import {readAlphaPage} from '../../shared/api/alpha-results.js'
 import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
 import {recallQuery,rememberQuery} from '../../shared/state/query-memory.js'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import './candidates.css'
 
 const props=defineProps({qualification:{type:String,default:"candidate"}})
@@ -94,6 +96,7 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
     <p v-if="agentLoading" class="notice">读取当前页…</p>
     <p v-if="agentAvailable && !visibleAgents.length" class="notice">当前筛选没有匹配的 Agent Alpha。</p>
     <p v-if="!agentAvailable" class="notice">Candidate 池状态未知；本区不展示手工记录替代结果。</p>
+    <BulkSelection :keys="visibleAgents.map(row=>row.key)" :selected="selected" :limit="4" :busy="agentLoading||!agentAvailable" @select-page="selected=mergeSelection(selected,visibleAgents.map(row=>row.key),4)||selected" @deselect-page="selected=removeSelectionKeys(selected,visibleAgents.map(row=>row.key))" @clear="selected=[]"/>
     <DataTable v-if="agentAvailable && visibleAgents.length" :columns="agentColumns" :rows="visibleAgents" row-key="key" layout-key="candidate-agent" label="Agent Candidate 池">
       <template #cell-c0="{row}">{{ row.alphaId }}</template>
       <template #cell-c1="{row}">{{ row.workflow || '—' }} / {{ row.region || '—' }}</template>

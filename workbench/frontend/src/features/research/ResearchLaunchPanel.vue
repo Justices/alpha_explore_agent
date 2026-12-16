@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import { listModels, platformSettings, readSlots, issuePlan, issueLaunch } from '../../shared/api/research.js'
 import { catalogDatasetPage } from '../../shared/api/catalog.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
@@ -18,7 +20,8 @@ const form = reactive({
 const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null)
 const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
 const datasetPage = ref(1), datasetPageSize = ref(20), selectedDatasetMetadata = new Map()
-let datasetSearchTimer = null
+let datasetSearchTimer = null, bulkGeneration = 0, bulkAbort = null
+const bulkBusy = ref(false)
 const error = ref(''), catalogError = ref(''), result = ref(null), requiresReview = ref(false)
 const fieldPreparationBusy = ref(false), operatorPreparationBusy = ref(false)
 const directoryNotice = ref(''), directoryError = ref('')
@@ -33,7 +36,7 @@ const shownDatasets = computed(() => datasets.value)
 const scopeReady = computed(() => form.workflow === 'optimization'
   ? (!form.region || regions.value.includes(form.region))
   : !!form.region && regions.value.includes(form.region))
-const ready = computed(() => !busy.value && !requiresReview.value &&
+const ready = computed(() => !busy.value && !bulkBusy.value && !requiresReview.value &&
   store.credentials?.configured === true && !optionsLoading.value &&
   scopeReady.value && (form.workflow !== 'regular' || (catalog.value?.complete === true && datasets.value.length > 0 && !catalogLoading.value)))
 const planReady = computed(() => ready.value && isResearchRequestReady(form, selected.value, 'plan'))
@@ -54,11 +57,14 @@ async function refreshOptions(force = false) {
   slots.value = res[2].status === 'fulfilled' ? res[2].value : null
   optionsLoading.value = false
 }
+function cancelDatasetBulk(){bulkGeneration++;bulkAbort?.abort();bulkBusy.value=false}
 async function loadDatasets({ refresh = false, page = 1, resetSelection = false } = {}) {
+  cancelDatasetBulk()
   const generation = ++catalogGeneration
   catalogError.value = ''
   if (form.workflow !== 'regular' || !form.region || !store.credentials?.configured) {
     catalog.value = null
+    catalogLoading.value=false
     if (resetSelection) { selected.value = []; selectedDatasetMetadata.clear() }
     return
   }
@@ -90,6 +96,7 @@ watch(() => [form.workflow,form.region,form.universe,form.category], () => {
   loadDatasets({page:1,resetSelection:true})
 })
 watch(search, () => {
+  cancelDatasetBulk()
   clearTimeout(datasetSearchTimer)
   datasetSearchTimer=setTimeout(()=>loadDatasets({page:1}),250)
 })
@@ -117,9 +124,32 @@ function changeDatasetPageSize(size) {
   changeDatasetPage(1)
 }
 function selectAllShownDatasets() {
-  selected.value = [...new Set([...selected.value,...shownDatasets.value.map(row=>row.id)])]
+  selected.value = mergeSelection(selected.value,shownDatasets.value.map(row=>row.id))
 }
 function clearDatasetSelection() { selected.value = [] }
+function deselectDatasetPage(){selected.value=removeSelectionKeys(selected.value,shownDatasets.value.map(row=>row.id))}
+async function selectAllMatchingDatasets(){
+  if(bulkBusy.value||catalogLoading.value||catalog.value?.complete!==true)return
+  const gen=++bulkGeneration
+  bulkAbort?.abort();bulkAbort=new AbortController()
+  const scope={region:form.region,delay:1,universe:form.universe},category=form.category,q=search.value
+  bulkBusy.value=true;catalogError.value=''
+  try{
+    const rows=new Map();let total=null,totalPages=null
+    for(let page=1;totalPages===null||page<=totalPages;page++){
+      const result=await catalogDatasetPage(scope,{category,q,page,pageSize:100,direction:'asc',signal:bulkAbort.signal})
+      if(gen!==bulkGeneration)return
+      if(!result.complete||result.page!==page||(total!==null&&total!==result.total))throw new Error('Dataset 目录分页发生变化，请重新读取后全选')
+      total=result.total;totalPages=result.total_pages
+      for(const row of result.items){if(rows.has(row.id))throw new Error('Dataset 分页存在重复记录');rows.set(row.id,row)}
+    }
+    if(rows.size!==total)throw new Error('Dataset 搜索结果未完整读取')
+    if(gen!==bulkGeneration)return
+    for(const [id,row] of rows)selectedDatasetMetadata.set(id,row)
+    selected.value=mergeSelection(selected.value,[...rows.keys()])
+  }catch(e){if(gen===bulkGeneration&&e.name!=='AbortError')catalogError.value=e.message}
+  finally{if(gen===bulkGeneration)bulkBusy.value=false}
+}
 async function prepareSelectedFieldCatalog() {
   if (fieldPreparationBusy.value || operatorPreparationBusy.value || !selected.value.length || catalog.value?.complete !== true) return
   const selectedIds=[...selected.value],region=form.region
@@ -190,7 +220,7 @@ const preview = computed(() => {
   catch(e) { return e.message }
 })
 onMounted(() => { refreshOptions(); loadDatasets() })
-onUnmounted(() => clearTimeout(datasetSearchTimer))
+onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogGeneration++})
 </script>
 
 <template>
@@ -241,18 +271,18 @@ onUnmounted(() => clearTimeout(datasetSearchTimer))
           <input v-model="search" type="search" placeholder="搜索 Dataset ID 或名称" :disabled="!catalog" />
           <div class="dataset-list">
             <label v-for="row in shownDatasets" :key="row.id" class="check">
-              <input type="checkbox" :checked="selected.includes(row.id)" :disabled="catalogLoading" @change="toggleDataset(row.id)" />
+              <input type="checkbox" :checked="selected.includes(row.id)" :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)" />
               {{ row.id }} · {{ row.name || '名称未提供' }}
             </label>
             <p v-if="!shownDatasets.length" class="notice">暂无匹配 Dataset，不能将缺失目录当作空结果。</p>
           </div>
-          <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
+          <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading||bulkBusy" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
           <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
+          <BulkSelection :keys="shownDatasets.map(row=>row.id)" :selected="selected" :busy="catalogLoading||bulkBusy||fieldPreparationBusy||!catalog?.complete" all-results @select-page="selectAllShownDatasets" @select-all="selectAllMatchingDatasets" @deselect-page="deselectDatasetPage" @clear="clearDatasetSelection"/>
+          <p v-if="bulkBusy" class="notice" role="status">正在读取全部匹配 Dataset…</p>
           <div class="actions">
             <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
-            <button type="button" :disabled="catalogLoading || !catalog?.complete || !shownDatasets.length" @click="selectAllShownDatasets">全选当前搜索结果</button>
-            <button type="button" :disabled="!selected.length || fieldPreparationBusy" @click="clearDatasetSelection">清空选择</button>
-            <button type="button" :disabled="!selected.length || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
+            <button type="button" :disabled="!selected.length || bulkBusy || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
             <button type="button" :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</button>
           </div>
           <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>

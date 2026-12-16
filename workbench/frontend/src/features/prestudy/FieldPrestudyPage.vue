@@ -7,13 +7,16 @@ import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import { makePrestudyRequest, prestudySelectionCount, previewProbeBudget } from './prestudy.js'
 import './prestudy.css'
 
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=ref(null),dataset=ref('')
 const directoryPageSize=ref(20),directorySearch=ref(''),category=ref(''),categories=ref([]),datasetOptionCache=new Map()
-let directorySearchTimer=null,fieldSearchTimer=null
+let directorySearchTimer=null,fieldSearchTimer=null,bulkAbort=null,bulkGeneration=0
+const bulkBusy=ref(false),bulkError=ref('')
 const selection=ref({}),budgetCap=ref('')
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
@@ -29,13 +32,19 @@ const fullTemplateEstimate=computed(()=>selectedCount.value*12)
 const groups=computed(()=>Object.entries(selection.value).filter(([,items])=>Object.keys(items||{}).length).sort(([a],[b])=>a.localeCompare(b)))
 const selectedForCurrent=computed(()=>selection.value[dataset.value]||{})
 const rows=computed(()=>fields.value?.items||[])
+const eligibleField=item=>item.prestudy_eligible&&['MATRIX','VECTOR'].includes(item.type)&&/^[0-9a-f]{64}$/.test(item.definition_sha256||'')
+const eligibleRows=computed(()=>rows.value.filter(eligibleField))
+const eligibleKeys=computed(()=>eligibleRows.value.map(item=>item.id))
+const currentKeys=computed(()=>Object.keys(selectedForCurrent.value))
 const payloadPreview=computed(()=>{
   try{return makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
   catch(e){return {error:e.message}}
 })
 const budgetPreview=computed(()=>payloadPreview.value.error?null:
   previewProbeBudget(payloadPreview.value.groups,payloadPreview.value.simulation_budget_cap))
+function cancelBulk(){bulkGeneration++;bulkAbort?.abort();bulkBusy.value=false;bulkError.value=''}
 function clearFields(){
+  cancelBulk()
   clearTimeout(fieldSearchTimer);fieldSearchTimer=null
   fieldGeneration++;fieldAbort?.abort();fields.value=null;fieldError.value='';loadingFields.value=false
   cursors.value=[null];page.value=0
@@ -103,7 +112,7 @@ watch(()=>store.credentials?.configured,v=>{
   else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';datasetOptionCache.clear();clearTimeout(directorySearchTimer);clearSelection();clearFields();settingsLoading.value=false;directoryLoading.value=false}
 })
 async function queryFields({cursor=null,number=0}={}){
-  if(busy.value||loadingFields.value||!store.credentials?.configured||!validScope.value||!dataset.value||directory.value?.complete!==true)return
+  if(busy.value||bulkBusy.value||loadingFields.value||!store.credentials?.configured||!validScope.value||!dataset.value||directory.value?.complete!==true)return
   clearTimeout(fieldSearchTimer);fieldSearchTimer=null
   const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim()
   const gen=++fieldGeneration;fieldAbort?.abort();fieldAbort=new AbortController()
@@ -120,25 +129,68 @@ async function queryFields({cursor=null,number=0}={}){
   }catch(e){if(gen===fieldGeneration&&e.name!=='AbortError'){fields.value=null;fieldError.value=e.message}}
   finally{if(gen===fieldGeneration)loadingFields.value=false}
 }
-function toggleField(item) {
-  if(busy.value||loadingFields.value||fields.value?.partition_dataset_id!==dataset.value||!item.prestudy_eligible||!/^[0-9a-f]{64}$/.test(item.definition_sha256||'')||!['MATRIX','VECTOR'].includes(item.type))return
-  const existing=selection.value[dataset.value]||{}
+function applyFields(items){
+  const existing=selectedForCurrent.value
+  const valid=items.filter(eligibleField)
+  const keys=mergeSelection(Object.keys(existing),valid.map(item=>item.id),100)
+  if(!keys){bulkError.value='最多选择 100 个字段；请缩小搜索范围或取消部分选择。';return false}
   const update={...existing}
-  if(update[item.id]===item.definition_sha256) delete update[item.id]
-  else update[item.id]=item.definition_sha256
-  const next={...selection.value}
-  if(Object.keys(update).length)next[dataset.value]=update
-  else delete next[dataset.value]
-  selection.value=next
+  for(const item of valid)update[item.id]=item.definition_sha256
+  selection.value=Object.keys(update).length?{[dataset.value]:update}:{}
+  bulkError.value=''
+  return true
 }
-function clearSelection(){selection.value={};budgetCap.value=''}
+function deselectPage(){
+  const keys=removeSelectionKeys(currentKeys.value,eligibleKeys.value)
+  selection.value=keys.length?{[dataset.value]:Object.fromEntries(keys.map(id=>[id,selectedForCurrent.value[id]]))}:{}
+  bulkError.value=''
+}
+function toggleField(item) {
+  if(busy.value||bulkBusy.value||loadingFields.value||fields.value?.partition_dataset_id!==dataset.value||!eligibleField(item))return
+  if(selectedForCurrent.value[item.id]===item.definition_sha256){
+    const keys=removeSelectionKeys(currentKeys.value,[item.id])
+    selection.value=keys.length?{[dataset.value]:Object.fromEntries(keys.map(id=>[id,selectedForCurrent.value[id]]))}:{}
+    bulkError.value=''
+  }else applyFields([item])
+}
+function clearSelection(){selection.value={};budgetCap.value='';bulkError.value=''}
+async function selectAllFields(){
+  if(bulkBusy.value||busy.value||loadingFields.value||!dataset.value||!validScope.value||!fields.value)return
+  const gen=++bulkGeneration
+  bulkAbort?.abort();bulkAbort=new AbortController()
+  const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim()
+  bulkBusy.value=true;bulkError.value=''
+  try{
+    const items=new Map(),seen=new Set()
+    let cursor=null
+    // Each cursor is bound by the server to the exact field partition/snapshot.
+    do{
+      const result=await catalogFields(requestedScope,{datasetId:requestedDataset,q:requestedQuery,cursor,pageSize:100,signal:bulkAbort.signal})
+      if(gen!==bulkGeneration)return
+      if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
+      if(!result.snapshot_sha256||result.snapshot_sha256!==fields.value?.snapshot_sha256)throw new Error('字段目录快照已变化，请重新读取后再全选')
+      for(const item of result.items){
+        if(!eligibleField(item))continue
+        if(items.has(item.id)&&items.get(item.id).definition_sha256!==item.definition_sha256)throw new Error('字段定义在分页期间发生变化')
+        items.set(item.id,item)
+      }
+      if(mergeSelection(currentKeys.value,[...items.keys()],100)===null)throw new Error('搜索结果与已有选择超过 100 个字段，未修改选择；请缩小搜索范围或全选当前页。')
+      cursor=result.next_cursor
+      if(cursor&&seen.has(cursor))throw new Error('字段目录分页游标重复')
+      if(cursor)seen.add(cursor)
+      if(!cursor&&!result.complete)throw new Error('字段目录扫描不完整，未执行全选')
+    }while(cursor)
+    if(gen===bulkGeneration)applyFields([...items.values()])
+  }catch(e){if(gen===bulkGeneration&&e.name!=='AbortError')bulkError.value=e.message}
+  finally{if(gen===bulkGeneration)bulkBusy.value=false}
+}
 function operationRequest(body){
   const fingerprint=JSON.stringify(body)
   if(operation.fingerprint!==fingerprint){operation.fingerprint=fingerprint;operation.id=crypto.randomUUID().replaceAll('-','')}
   return {...body,operation_id:operation.id}
 }
 async function submit(){
-  if(busy.value||blocked.value||directoryLoading.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
+  if(busy.value||bulkBusy.value||blocked.value||directoryLoading.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
   let request
   try{request=makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
   catch(e){error.value=e.message;return}
@@ -161,7 +213,7 @@ async function inspectBeforeRetry(){
   error.value='已刷新任务状态；重试相同字段与预算时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
 }
 onMounted(()=>{if(store.credentials?.configured)loadScope()})
-onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
+onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
 </script>
 <template>
   <StatePanel title="明确 Field ID 的字段预研" :error="''" :empty="false">
@@ -211,6 +263,9 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTime
         <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取 {{ dataset }} 字段目录…</p>
       </section>
     </div>
+    <BulkSelection v-if="fields" :keys="eligibleKeys" :selected="currentKeys" :limit="100" :busy="busy||bulkBusy||loadingFields" all-results @select-page="applyFields(eligibleRows)" @select-all="selectAllFields" @deselect-page="deselectPage" @clear="clearSelection"/>
+    <p v-if="bulkBusy" class="notice" role="status">正在核对全部匹配字段…</p>
+    <p v-if="bulkError" class="notice error" role="alert">{{bulkError}}</p>
     <div v-if="fields" class="scroll">
       <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
       <p class="notice">当前快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }} · 字段目录 {{ fields.cache_status || '未知' }}。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。跨页选择以当时定义指纹为准，变更由服务端拒绝，不自动替换。</p>
@@ -219,7 +274,7 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTime
           <td>
             <input type="checkbox"
               :checked="selectedForCurrent[row.id]===row.definition_sha256"
-              :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy || loadingFields"
+              :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy || bulkBusy || loadingFields || (selectedCount>=100&&!selectedForCurrent[row.id])"
               :aria-label="'选择字段 '+row.id" @change="toggleField(row)" />
           </td>
           <td class="mono">{{ row.id }}</td><td>{{ row.type || '未知' }}</td>
@@ -229,9 +284,9 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTime
           <td class="mono">{{ row.definition_sha256?.slice(0,12) || '未知' }}</td>
         </tr></tbody></table>
       <div class="prestudy-actions">
-        <button :disabled="page<=0 || loadingFields" @click="queryFields({cursor:cursors[page-1],number:page-1})">上一页</button>
+        <button :disabled="page<=0 || bulkBusy || loadingFields" @click="queryFields({cursor:cursors[page-1],number:page-1})">上一页</button>
         <span>第 {{ page+1 }} 页 · 当前分区 {{ fields.partition_dataset_id }}</span>
-        <button :disabled="!fields.next_cursor || loadingFields" @click="queryFields({cursor:fields.next_cursor,number:page+1})">下一页</button>
+        <button :disabled="!fields.next_cursor || bulkBusy || loadingFields" @click="queryFields({cursor:fields.next_cursor,number:page+1})">下一页</button>
       </div>
     </div>
     <h3 class="subheading">已选择 {{ selectedCount }} 个明确字段 / {{ groups.length }} 个 Dataset</h3>
@@ -240,7 +295,7 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTime
       <label>诊断表达式总预算（可选）
         <input v-model="budgetCap" type="number" :min="groups.length||1" :max="fullTemplateEstimate||1" step="1" :disabled="busy||blocked||!selectedCount" placeholder="默认完整模板上限" />
       </label>
-      <button type="button" :disabled="busy" @click="clearSelection">清空选择</button>
+      <button v-if="!fields" type="button" :disabled="busy||bulkBusy||!selectedCount" @click="clearSelection">清空选择</button>
     </div>
     <p v-if="budgetPreview" class="notice">本次总上限 {{ budgetPreview.total }} 条。按 Dataset ID 顺序轮流分配，达到各组模板上限后跳过；预算不足的诊断维度仍为未测，未使用预算不自动跨任务转移。</p>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
@@ -250,7 +305,7 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTime
     <p v-if="payloadPreview.error" class="notice warn-text">请求暂不可提交：{{ payloadPreview.error }}</p>
     <details v-else><summary>查看完整预研请求（未附 operation_id）</summary><pre class="detail">{{ JSON.stringify(payloadPreview,null,2) }}</pre></details>
     <div class="prestudy-actions">
-      <button class="primary" type="button" :disabled="busy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</button>
+      <button class="primary" type="button" :disabled="busy || bulkBusy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</button>
       <button v-if="blocked" type="button" :disabled="store.loading" @click="inspectBeforeRetry">回读任务并人工核对</button>
       <RouterLink to="/tasks">查看任务监督器与 Simulation 回执</RouterLink>
     </div>

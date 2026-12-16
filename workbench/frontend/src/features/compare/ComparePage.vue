@@ -4,6 +4,8 @@ import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import {comparisonFields,getValue} from './compare.js'
 import {resultRows} from './result-rows.js'
 import {readAlphaPage} from '../../shared/api/alpha-results.js'
@@ -59,6 +61,7 @@ function toggle(row){
     </div>
     <p v-if="error" class="notice error" role="alert">{{error}}</p>
     <p v-if="source==='agent'&&result?.pool?.status==='unavailable'" class="notice warn-text">Agent 候选池不可读取，不能补造候选指标。</p>
+    <BulkSelection :keys="filtered.map(row=>row.key)" :selected="selection" :limit="4" :busy="loading" @select-page="selection=mergeSelection(selection,filtered.map(row=>row.key),4)||selection" @deselect-page="selection=removeSelectionKeys(selection,filtered.map(row=>row.key))" @clear="selection=[]"/>
     <div class="compare-options">
       <label v-for="row in filtered" :key="row.key" class="check">
         <input type="checkbox" :checked="selection.includes(row.key)" :disabled="selection.length>=4&&!selection.includes(row.key)" @change="toggle(row)" />
