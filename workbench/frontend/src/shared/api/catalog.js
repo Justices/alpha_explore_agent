@@ -1,5 +1,6 @@
 import { getJson, postJson } from './http.js'
 import { validatePage } from './pagination.js'
+import {appendFieldFilters,validateFieldFilters} from '../catalog/field-filters.js'
 
 // The Workbench backend remains the only catalog/cache/platform reader.
 function datasetPageParams({ region, delay, universe = '' }) {
@@ -52,13 +53,15 @@ export async function catalogDatasetPage(scope,{category='',refresh=false,signal
   return body
 }
 export async function catalogFields(scope, { category = '', datasetId = '', q = '',
-  type = '', cursor = null, pageSize = 25, refresh = false, signal } = {}) {
+  type = '', filters = {}, cursor = null, pageSize = 25, refresh = false, signal } = {}) {
   if (refresh && cursor) throw new Error('刷新字段目录必须从首页开始')
   const p = scopeParams(scope)
   if (category) p.set('category',category)
   if (datasetId) p.set('dataset_id',datasetId)
   if (q) p.set('q',q)
   if (type) p.set('field_type',type)
+  const filterError=validateFieldFilters(filters);if(filterError)throw new Error(filterError)
+  appendFieldFilters(p,filters)
   if (cursor) p.set('cursor',cursor)
   p.set('page_size',String(pageSize))
   if (refresh) p.set('refresh','1')
@@ -117,11 +120,13 @@ export async function prepareOperatorCatalog() {
 }
 
 // Account-bound local profiles; never use platform directory APIs as fallback.
-export async function localDataProfiles({kind='scopes',scope,datasetId,q='',page=1,pageSize=25,signal}={}){
+export async function localDataProfiles({kind='scopes',scope,datasetId,q='',filters={},page=1,pageSize=25,signal}={}){
   if(!['scopes','datasets','fields'].includes(kind))throw new Error('本地画像类型无效')
   const p=new URLSearchParams({kind,page:String(page),page_size:String(pageSize),q})
   if(scope){for(const [key,value] of scopeParams(scope))p.set(key,value)}
   if(datasetId)p.set('dataset_id',datasetId)
+  const filterError=validateFieldFilters(filters);if(filterError)throw new Error(filterError)
+  if(kind==='fields')appendFieldFilters(p,filters)
   const {body}=await getJson('/api/data-profiles?'+p,{signal})
   if(body?.source!=='LOCAL_CACHE_ONLY'||body.kind!==kind||!Array.isArray(body.items)||!Array.isArray(body.scopes)||
      !Number.isInteger(body.total)||body.total<0||body.page!==page||body.page_size!==pageSize)

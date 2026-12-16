@@ -104,6 +104,26 @@ class FieldDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["total"], 1)
         self.assertEqual(self.calls, [("prepare", "d1")])
 
+    def test_platform_metadata_filters_apply_before_pagination_and_bind_cursor(self):
+        self.rows["d1"][0].update(coverage=.8, dateCoverage=.9, alphaCount=0,
+                                  theme=True, underutilized=True, dateAdded="2026-01-02")
+        self.rows["d1"][1].update(coverage=.9, dateCoverage=1, alphaCount=3,
+                                  theme=False, underutilized=True, dateAdded="2026-01-03T12:00:00Z")
+        filters = {"coverage_min": "80", "date_coverage_min": "90", "alpha_count_max": "3",
+                   "underutilized": "1", "date_added_from": "2026-01-02"}
+        first = self.get(dataset_id="d1", filters=filters, page_size=1)
+        self.assertEqual(first["partition_total"], 2)
+        self.assertEqual(first["items"][0]["id"], "a")
+        self.assertEqual(first["items"][0]["alpha_count"], 0)
+        self.assertEqual(first["items"][0]["date_added"], "2026-01-02")
+        second = self.get(dataset_id="d1", filters=filters, page_size=1, cursor=first["next_cursor"])
+        self.assertEqual(second["items"][0]["id"], "b")
+        with self.assertRaises(ValueError):
+            self.get(dataset_id="d1", filters={**filters, "theme": "1"}, page_size=1, cursor=first["next_cursor"])
+        self.assertEqual(self.get(dataset_id="d1", filters={"theme": "1"})["total"], 1)
+        self.assertEqual(self.get(dataset_id="d1", filters={"alpha_count_max": "0"})["total"], 1)
+        self.assertEqual(self.calls, [("prepare", "d1")])
+
     def test_cursor_bound_to_filters_account_and_snapshot(self):
         first = self.get(dataset_id="d1", page_size=1)
         cursor = first["next_cursor"]

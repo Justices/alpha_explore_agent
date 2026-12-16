@@ -13,6 +13,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 
 from alpha_research.domain.catalog import dataset_category, category_matches
+from alpha_research.domain.field_filters import FieldFilters, field_filter_metadata
 
 
 def _cursor(value, binding):
@@ -43,7 +44,7 @@ class FieldCatalogQuery:
         self.datasets = datasets
 
     def query(self, *, region, delay, universe, dataset_id=None, category=None,
-              q="", field_type=None, cursor=None, page_size=25, refresh=False):
+              q="", field_type=None, cursor=None, page_size=25, refresh=False, filters=None):
         scope = SimulationSettings.scope({"region": region, "delay": delay,
                                           "universe": universe})
         if (type(page_size) is not int or not 1 <= page_size <= 100
@@ -51,6 +52,7 @@ class FieldCatalogQuery:
                 or field_type not in (None, "MATRIX", "VECTOR", "GROUP")
                 or type(refresh) is not bool):
             raise ValueError("字段目录筛选参数无效")
+        predicate = FieldFilters(q=q, field_type=field_type, filters=filters)
         if refresh and cursor is not None:
             raise ValueError("刷新须从首页开始")
         catalog = self.datasets(region, delay, universe, category, refresh=refresh)
@@ -64,7 +66,7 @@ class FieldCatalogQuery:
         account, origin = self.partitions.identity()
         binding = fingerprint_json({"account": account, "origin": origin, "scope": scope,
                            "category": category, "dataset": dataset_id, "q": q,
-                           "type": field_type, "page_size": page_size,
+                           "type": field_type, "filters": predicate.criteria, "page_size": page_size,
                            "partitions": partitions, "catalog_observed_at": catalog["observed_at"]})
         partition, offset, pinned = _cursor(cursor, binding)
         result = {"source": "BRAIN", "scope": {"region": region, "delay": delay,
@@ -87,11 +89,7 @@ class FieldCatalogQuery:
         evidence = self.partitions.read_partition(region=region, delay=delay, universe=universe,
                                        dataset=dataset, refresh=refresh, pinned=pinned)
         rows, digest = evidence["rows"], evidence["snapshot_sha256"]
-        needle = q.casefold()
-        matches = sorted((row for row in rows
-                          if (field_type is None or row.get("type") == field_type)
-                          and needle in (row["id"] + " " + str(row.get("description") or "")).casefold()),
-                         key=lambda row: row["id"])
+        matches = sorted((row for row in rows if predicate.matches(row)), key=lambda row: row["id"])
         if offset > len(matches) or (offset and offset == len(matches)):
             raise ValueError("字段目录游标无效")
         end = min(offset + page_size, len(matches))
@@ -106,7 +104,7 @@ class FieldCatalogQuery:
                   "category_ids": selected["categories"], "type": row.get("type"),
                   "description": row.get("description"), "coverage": row.get("coverage"),
                   "date_coverage": row.get("dateCoverage"), "alpha_count": row.get("alphaCount"),
-                  "units": row.get("units")} for row in matches[offset:end]]
+                  "units": row.get("units"), **field_filter_metadata(row)} for row in matches[offset:end]]
         if end < len(matches):
             next_cursor = f"{binding}:{partition}:{end}:{digest}"
             completed = partition

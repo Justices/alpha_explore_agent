@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from alpha_research.knowledge.field_profiles import catalog_profile, CONTRACT, DIMENSIONS
+from alpha_research.domain.field_filters import FieldFilters, field_filter_metadata
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.project_layout import ProjectLayout
@@ -214,11 +215,14 @@ class DataProfiles:
         return {**result, "items": items}
 
     def query(self, *, kind="scopes", region=None, delay=None, universe=None,
-              dataset_id=None, q="", page=1, page_size=25):
+              dataset_id=None, q="", page=1, page_size=25, field_type=None, filters=None):
         if kind not in ("scopes", "datasets", "fields") or type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= 100:
             raise ValueError("画像查询参数无效")
         if not isinstance(q, str) or len(q) > 200:
             raise ValueError("搜索内容过长")
+        predicate = FieldFilters(q=q, field_type=field_type, filters=filters)
+        if kind != "fields" and (predicate.field_type or predicate.criteria):
+            raise ValueError("字段筛选仅适用于字段查询")
         if dataset_id is not None:
             _component(dataset_id)
         scopes, limited = self.scopes()
@@ -280,7 +284,7 @@ class DataProfiles:
             prestudy_index = {field_id: index for index, field_id in enumerate(eligible_ids)}
             base["prestudy_field_count"] = len(eligible_ids)
             rows = sorted((r for r in dataset_fields if r.get("type") in ("MATRIX", "VECTOR", "GROUP")
-                           and needle in (r["id"] + " " + str(r.get("description") or "")).casefold()), key=lambda r: r["id"])
+                           and predicate.matches(r)), key=lambda r: r["id"])
         base["total"] = len(rows)
         rows = rows[(page - 1) * page_size:page * page_size]
         if kind == "fields":
@@ -293,6 +297,7 @@ class DataProfiles:
                     "prestudy_index": prestudy_index.get(row["id"]),
                     "coverage": _scalar(row, "coverage"), "date_coverage": _scalar(row, "dateCoverage"),
                     "alpha_count": _scalar(row, "alphaCount"), "units": _scalar(row, "units"),
+                    **field_filter_metadata(row),
                     "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"}) for key in DIMENSIONS},
                     "profile_status": stored["status"] if stored else "CATALOG_ONLY",
                     "profile_observed_at": stored["observed_at"] if stored else None,

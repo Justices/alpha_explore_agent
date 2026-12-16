@@ -4,6 +4,8 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage, catalogFields } from '../../shared/api/catalog.js'
 import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
 import { exactScope } from '../../shared/catalog/scope.js'
+import FieldFilters from '../../shared/ui/FieldFilters.vue'
+import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
 import {coverageLabel,alphaCountLabel,unitsLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -19,7 +21,7 @@ const directoryPageSize=ref(20),directorySearch=ref(''),category=ref(''),categor
 let directorySearchTimer=null,fieldSearchTimer=null,bulkAbort=null,bulkGeneration=0
 const bulkBusy=ref(false),bulkError=ref('')
 const selection=ref({}),budgetCap=ref('')
-const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref('')
+const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref(''),fieldFilters=ref({})
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
 const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blocked=ref(false)
 let settingsGeneration=0,directoryGeneration=0,fieldGeneration=0,settingsAbort=null,directoryAbort=null,fieldAbort=null
@@ -63,7 +65,7 @@ async function loadScope(){
 async function loadDirectory({page=1,reset=false}={}){
   const gen=++directoryGeneration;directoryAbort?.abort();directoryAbort=new AbortController()
   clearTimeout(directorySearchTimer);directorySearchTimer=null
-  if(reset){directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';clearSelection();datasetOptionCache.clear();clearFields()}
+  if(reset){directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';fieldFilters.value={};clearSelection();datasetOptionCache.clear();clearFields()}
   if(!validScope.value||!store.credentials?.configured){directoryLoading.value=false;return}
   directoryLoading.value=true;error.value=''
   try{
@@ -72,7 +74,7 @@ async function loadDirectory({page=1,reset=false}={}){
       directory.value=response
       if(!category.value)categories.value=response.categories
       for(const row of response.items||[])datasetOptionCache.set(row.id,row)
-      if(!response.complete){dataset.value='';q.value='';clearSelection();clearFields()}
+      if(!response.complete){dataset.value='';q.value='';fieldFilters.value={};clearSelection();clearFields()}
     }
   }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError'){directory.value=null;dataset.value='';q.value='';datasetOptionCache.clear();clearSelection();clearFields();error.value=e.message}}
   finally{if(gen===directoryGeneration)directoryLoading.value=false}
@@ -96,20 +98,25 @@ function changeCategory(value){
   category.value=value
   directory.value=null
   directorySearch.value=''
-  dataset.value='';q.value='';clearSelection();clearFields()
+  dataset.value='';q.value='';fieldFilters.value={};clearSelection();clearFields()
   datasetOptionCache.clear()
   loadDirectory({page:1})
 }
 function selectDataset(value){
   if(directoryLoading.value||directory.value?.complete!==true||value===dataset.value)return
   if(value&&!directory.value.datasets.some(row=>row.id===value))return
-  dataset.value=value;q.value='';clearSelection();clearFields()
+  dataset.value=value;q.value='';fieldFilters.value={};clearSelection();clearFields()
   if(value)queryFields()
 }
-function changeFieldSearch(value){
-  q.value=value;clearFields()
+function scheduleFieldQuery(){
+  clearFields()
+  const validation=validateFieldFilters(fieldFilters.value)
+  if(validation){fieldError.value=validation;return}
   if(dataset.value)fieldSearchTimer=setTimeout(()=>{fieldSearchTimer=null;queryFields()},250)
 }
+function changeFieldSearch(value){q.value=value;scheduleFieldQuery()}
+function changeFieldFilters(value){fieldFilters.value=value;scheduleFieldQuery()}
+function clearFieldFilters(){q.value='';fieldFilters.value={};scheduleFieldQuery()}
 watch(()=>store.credentials?.configured,v=>{
   if(v)loadScope()
   else {settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort();settings.value=null;directory.value=null;category.value='';categories.value=[];directorySearch.value='';dataset.value='';q.value='';datasetOptionCache.clear();clearTimeout(directorySearchTimer);clearSelection();clearFields();settingsLoading.value=false;directoryLoading.value=false}
@@ -122,7 +129,7 @@ async function queryFields({cursor=null,number=0}={}){
   loadingFields.value=true;fieldError.value=''
   try{
     const result=await catalogFields(requestedScope,{
-      datasetId:requestedDataset,category:category.value,q:requestedQuery,cursor,pageSize:25,signal:fieldAbort.signal
+      datasetId:requestedDataset,category:category.value,q:requestedQuery,filters:{...fieldFilters.value},cursor,pageSize:25,signal:fieldAbort.signal
     })
     if(gen!==fieldGeneration||dataset.value!==requestedDataset)return
     if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
@@ -161,14 +168,14 @@ async function selectAllFields(){
   if(bulkBusy.value||busy.value||loadingFields.value||!dataset.value||!validScope.value||!fields.value)return
   const gen=++bulkGeneration
   bulkAbort?.abort();bulkAbort=new AbortController()
-  const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim(),requestedCategory=category.value
+  const requestedDataset=dataset.value,requestedScope={...scope.value},requestedQuery=q.value.trim(),requestedCategory=category.value,requestedFilters={...fieldFilters.value}
   bulkBusy.value=true;bulkError.value=''
   try{
     const items=new Map(),seen=new Set()
     let cursor=null
     // Each cursor is bound by the server to the exact field partition/snapshot.
     do{
-      const result=await catalogFields(requestedScope,{datasetId:requestedDataset,category:requestedCategory,q:requestedQuery,cursor,pageSize:100,signal:bulkAbort.signal})
+      const result=await catalogFields(requestedScope,{datasetId:requestedDataset,category:requestedCategory,q:requestedQuery,filters:requestedFilters,cursor,pageSize:100,signal:bulkAbort.signal})
       if(gen!==bulkGeneration)return
       if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
       if(!result.snapshot_sha256||result.snapshot_sha256!==fields.value?.snapshot_sha256)throw new Error('字段目录快照已变化，请重新读取后再全选')
@@ -262,6 +269,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
           <label>搜索字段<input :value="q" @input="changeFieldSearch($event.target.value)" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
           <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">重新读取字段</button>
         </form>
+        <FieldFilters :model-value="fieldFilters" :disabled="!dataset||busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
         <p v-if="!dataset" class="prestudy-hint muted">选择 Dataset 后自动读取字段目录；切换 Dataset 或 Category 会清空原选择。</p>
         <p v-if="fieldError" class="prestudy-hint error" role="alert">{{ fieldError }}</p>
         <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取 {{ dataset }} 字段目录…</p>
@@ -280,7 +288,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
       </div>
       <p class="notice">目录来源：{{ fields.cache_status || '未知' }} · 观测时间：{{ fields.observed_at || '未知' }} · 快照 {{ fields.snapshot_sha256?.slice(0,12) || '未知' }}。Alpha 数量及覆盖率来自该字段目录快照，并非实时统计；未知值不会当作 0。仅完整定义摘要、MATRIX/VECTOR 字段可以勾选。</p>
       <div class="scroll prestudy-field-scroll" tabindex="0" role="region" aria-label="字段元数据列表">
-      <table class="prestudy-field-table"><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>Alpha 数量</th><th>Data Coverage</th><th>Date Coverage</th><th>Units</th><th>描述</th><th>定义摘要</th></tr></thead>
+      <table class="prestudy-field-table"><thead><tr><th>选择</th><th>Field ID</th><th>类型</th><th>Alpha 数量</th><th>Data Coverage</th><th>Date Coverage</th><th>Units</th><th>Theme</th><th>Underutilized</th><th>Date added</th><th>描述</th><th>定义摘要</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id">
           <td>
             <input type="checkbox"
@@ -293,6 +301,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
           <td class="prestudy-numeric">{{ coverageLabel(row.coverage) }}</td>
           <td class="prestudy-numeric">{{ coverageLabel(row.date_coverage) }}</td>
           <td class="wrap prestudy-units">{{ unitsLabel(row.units) }}</td>
+          <td>{{ row.theme===true?'是':row.theme===false?'否':'未知' }}</td><td>{{ row.underutilized===true?'是':row.underutilized===false?'否':'未知' }}</td><td>{{row.date_added||'未知'}}</td>
           <td class="wrap prestudy-description">{{ row.description || '字段描述缺失' }}
             <span v-if="selectedForCurrent[row.id] && selectedForCurrent[row.id]!==row.definition_sha256" class="tag warn">原选字段定义已变更，须重新确认</span>
           </td>

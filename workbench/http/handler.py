@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.state.paths import default_state_root, expand_path
 from alpha_research.domain.platform_failures import CatalogRateLimitError
+from alpha_research.domain.field_filters import FIELD_FILTER_KEYS
 from alpha_research.state.writer_lock import WriterLockError
 from alpha_research.observability import get_logger, failure_detail
 
@@ -281,13 +282,14 @@ def handler_for(
                     self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
                     return
                 query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size"}
+                allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size", "field_type"} | FIELD_FILTER_KEYS
                 if set(query) - allowed or any(len(v) != 1 for v in query.values()):
                     raise ValueError("画像查询参数无效")
                 params = {k: v[0] for k, v in query.items()}
                 for key in ("delay", "page", "page_size"):
                     if key in params:
                         params[key] = int(params[key])
+                params["filters"] = {key: params.pop(key) for key in FIELD_FILTER_KEYS if key in params}
                 account = workspace.account
                 client = None
                 if account is not None:
@@ -417,7 +419,7 @@ def handler_for(
                     else {"region", "delay", "universe", "category", "refresh", "page", "page_size", "q", "direction"}
                     if url.path == "/api/catalog/datasets"
                     else {"region", "delay", "universe", "category", "dataset_id",
-                          "q", "field_type", "cursor", "page_size", "refresh"}
+                          "q", "field_type", "cursor", "page_size", "refresh"} | FIELD_FILTER_KEYS
                     if url.path == "/api/catalog/fields"
                     else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
                     if url.path == "/api/data-profiles/structure"
@@ -477,6 +479,7 @@ def handler_for(
                             dataset_id=params.get("dataset_id") or None, q=params.get("q", ""),
                             field_type=params.get("field_type") or None, cursor=params.get("cursor") or None,
                             page_size=int(params.get("page_size", "25")), refresh=refresh == "1",
+                            filters={key: params[key] for key in FIELD_FILTER_KEYS if key in params},
                         )
                         with workspace.read_queries() as queries:
                             result = queries.merge_catalog_field_profiles(result)

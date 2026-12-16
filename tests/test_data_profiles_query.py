@@ -70,6 +70,11 @@ class DataProfilesQueryTests(unittest.TestCase):
             self.assertEqual(row["diagnostics"]["value_bounds"]["status"], "PARTIAL")
             self.assertEqual(row["diagnostics"]["distribution_shape"]["status"], "UNKNOWN")
             self.assertEqual(query.query(kind="fields", q="absent")["items"], [])
+            self.assertEqual([r["id"] for r in query.query(kind="fields", filters={"coverage_min":"80"})["items"]], ["x"])
+            self.assertEqual(query.query(kind="fields", filters={"alpha_count_max":"0"})["total"], 0)
+            self.assertEqual(query.query(kind="fields", field_type="GROUP")["total"], 1)
+            with self.assertRaises(ValueError):
+                query.query(kind="fields", filters={"coverage_min":"90", "coverage_max":"80"})
             with patch("alpha_research.application.queries.data_profiles.ProjectLayout.discover",
                        return_value=SimpleNamespace(catalog_root=lambda state: knowledge)):
                 self.assertEqual(DataProfiles(runtime, now=now+timedelta(days=8))

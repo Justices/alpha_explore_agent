@@ -7,6 +7,8 @@ import { catalogSettings, catalogDatasetPage, catalogFields, categoryStructure, 
 import { classificationGraph, refreshTaxonomy } from '../../shared/api/data-intelligence.js'
 import CognitionLaunchPanel from '../cognition/CognitionLaunchPanel.vue'
 import { exactScope } from '../../shared/catalog/scope.js'
+import FieldFilters from '../../shared/ui/FieldFilters.vue'
+import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
@@ -22,7 +24,8 @@ let initialDataset=isCognition.value?queryText('dataset'):''
 const store=useWorkbenchStore()
 const scope=ref({region:'',delay:'',universe:''})
 const settings=ref(null),catalog=ref(null)
-const category=ref(''),dataset=ref(''),q=ref(''),fieldType=ref('')
+const category=ref(''),dataset=ref(''),q=ref(''),fieldFilters=ref({})
+const fieldType=computed({get:()=>fieldFilters.value.field_type||'',set:value=>{fieldFilters.value={...fieldFilters.value,field_type:value}}})
 const tab=ref(props.initialTab||(isCognition.value?'categories':'fields'))
 const fields=ref(null),structure=ref(null)
 const categoryPage=ref(1),categoryPageSize=ref(20),categoryQuery=ref('')
@@ -121,7 +124,7 @@ watch([scope,category],()=>{
   datasetQuery.value='';datasetFilter.value='';datasetPage.value=1;categoryPage.value=1;categoryQuery.value=''
   loadDatasets(false,1)
 })
-watch([dataset,q,fieldType,tab], clearContent)
+watch([dataset,q,fieldFilters,tab], clearContent)
 watch(()=>store.credentials?.configured, enabled=>{
   if(enabled)loadSettings()
   else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null}
@@ -150,7 +153,7 @@ async function loadContent({ refresh = false, cursor = null, page = 0 } = {}){
     if(tab.value==='fields'){
       result=await catalogFields(scopeParams.value,{
         category:category.value,datasetId:dataset.value,q:q.value.trim(),
-        type:fieldType.value,cursor,pageSize:25,refresh,signal:contentController.signal
+        filters:{...fieldFilters.value},cursor,pageSize:25,refresh,signal:contentController.signal
       })
     } else if(tab.value==='categories') {
       result=await categoryStructure(scopeParams.value,{
@@ -340,17 +343,12 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
           <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }}</option>
         </select>
       </label>
-      <label v-if="tab==='fields'">字段类型
-        <select v-model="fieldType">
-          <option value="">全部类型</option>
-          <option v-for="type in ['MATRIX','VECTOR','GROUP']" :key="type">{{ type }}</option>
-        </select>
-      </label>
       <label v-if="tab==='fields'">字段 ID / 描述<input v-model="q" type="search" maxlength="200" placeholder="筛选目录" /></label>
       <label v-if="tab==='categories'">Category / Dataset 搜索<input v-model="categoryQuery" type="search" maxlength="200" placeholder="搜索 Category 或成员 Dataset" /></label>
       <button :disabled="contentLoading || !catalog?.complete || (tab==='dataset' && !dataset)" @click="loadContent()">查询</button>
       <button :disabled="contentLoading || !catalog?.complete || (tab==='dataset' && !dataset)" @click="refreshContent">刷新当前分区</button>
     </div>
+    <div v-if="ready&&tab==='fields'" class="notice"><FieldFilters v-model="fieldFilters" :disabled="contentLoading" @clear="q='';fieldFilters={}"/></div>
     <p v-if="contentError" class="notice error" role="alert">{{ contentError }}</p>
     <p v-if="contentLoading" class="notice">正在读取目录分区及可选画像…</p>
     <template v-if="tab==='fields' && fields">
