@@ -4,7 +4,7 @@ name: Configurable research runtime offline verification
 on:
   push:
     branches:
-      - feat/workbench-vue-root-cutover
+      - refactor/configurable-codex-agy-runtime
     paths:
       - "scripts/check_architecture.py"
       - "alpha_research/**"

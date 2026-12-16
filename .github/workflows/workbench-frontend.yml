@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - feat/workbench-vue-root-cutover
+      - refactor/configurable-codex-agy-runtime
     paths:
       - "workbench/frontend/package.json"
       - "workbench/frontend/package-lock.json"
@@ -25,8 +25,9 @@ on:
       - "workbench/http/**"
       - "workbench/persistence/**"
       - "workbench/application/workspace.py"
-      - "workbench/application/commands.py"
+      - "workbench/application/**"
       - "alpha_research/application/task_configuration.py"
+      - "alpha_research/application/queries/**"
       - "alpha_research/state/writer_lock.py"
       - "alpha_research/state/paths.py"
       - "alpha_research/state/store.py"
