@@ -1,0 +1,69 @@
+"""Read sealed, task-owned field diagnostics without opening the platform."""
+from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
+from alpha_research.state.filesystem import LocalFileSystem as FS
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.trusted_evidence import read_trusted_json
+from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.field_prestudy import inspect_result
+from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
+
+
+def prestudy_page(tasks, *, task_id, page=1, page_size=20, q="", direction="desc"):
+    validate_page(page, page_size)
+    needle = validate_search(q, direction)
+    row = tasks.load(task_id)
+    if row.get("workflow") != "regular" or (row.get("args") or [])[:1] != ["prestudy-fields"]:
+        raise ValueError("任务不是独立字段预研")
+    binding = tasks.binding(task_id)
+    rows, unreadable = [], 0
+    runs = binding.root / "runs"
+    if not FS.is_symlink_free(runs):
+        return {**page_rows([], page=page, page_size=page_size), "task_id": task_id,
+                "source": "LOCAL_PRESTUDY_EVIDENCE", "unreadable_count": 1}
+    for path in FS.rglob(runs, "batch_context.json"):
+        batch = path.parent
+        identity = fingerprint_json({"task_id": task_id, "batch": str(batch)})
+        base = {"id": identity, "task_id": task_id, "batch_id": batch.name,
+                "field_id": None, "dataset_id": None, "scope": None, "diagnostics": {}}
+        try:
+            if not binding.owns(batch):
+                continue
+            raw = read_trusted_json(path, label="field prestudy context")
+            if not isinstance(raw, dict):
+                raise ValueError("invalid batch context")
+            if raw.get("field_prestudy") is None:
+                continue
+            context = BatchRepository(batch).load_context()
+            base.update(dataset_id=context.dataset_id, scope=context.scope)
+            completion = batch / "field_prestudy_result.json"
+            if not FS.path(completion).exists() and not FS.path(completion).is_symlink():
+                rows.append({**base, "status": "PENDING_EVIDENCE"})
+                continue
+            result = inspect_result(context)
+            profiles = project_field_diagnostics(context).get("field_diagnostics", [])
+            if not isinstance(profiles, list) or not profiles:
+                raise ValueError("field diagnostic profiles unavailable")
+            projected = []
+            for profile in profiles:
+                field_id = profile["field_id"]
+                if not isinstance(field_id, str) or not field_id or not isinstance(profile.get("diagnostics"), dict):
+                    raise ValueError("invalid field profile")
+                projected.append({**base, "id": fingerprint_json({"batch": identity, "field": field_id}),
+                                  "field_id": field_id, "status": result["status"],
+                                  "diagnostics": profile["diagnostics"],
+                                  "profile_sha256": result["profile_sha256"],
+                                  "batch_new_probes": result["new_probes"],
+                                  "batch_reused_probes": result["reused_probes"],
+                                  "batch_skipped": result["skipped"]})
+            if len({item["field_id"] for item in projected}) != len(projected):
+                raise ValueError("duplicate field profiles")
+            rows.extend(projected)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+            unreadable += 1
+            rows.append({**base, "status": "UNVERIFIED"})
+    rows = [row for row in rows if matches_query(row, needle,
+                                                ("field_id", "dataset_id", "batch_id", "status", "scope"))]
+    rows.sort(key=lambda row: (row["batch_id"], row["field_id"] or "", row["id"]),
+              reverse=direction == "desc")
+    return {**page_rows(rows, page=page, page_size=page_size), "task_id": task_id,
+            "source": "LOCAL_PRESTUDY_EVIDENCE", "unreadable_count": unreadable}

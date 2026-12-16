@@ -125,3 +125,10 @@ export async function readSimulationPage({page=1,pageSize=20,q='',direction='des
   if(body?.inventory_scope!=='LOCAL_INTENT_EVIDENCE')throw new Error('回测证据范围不匹配')
   return validatePage(body,pageSize)
 }
+
+export async function readPrestudyResults(taskId,{page=1,pageSize=20,q='',direction='desc',signal}={}){
+  const params=new URLSearchParams({task_id:taskId,page:String(page),page_size:String(pageSize),q,direction})
+  const {body}=await getJson('/api/prestudy-results?'+params,{signal})
+  if(body?.task_id!==taskId||body.source!=='LOCAL_PRESTUDY_EVIDENCE')throw new Error('字段预研结果契约不匹配')
+  return validatePage(body,pageSize)
+}

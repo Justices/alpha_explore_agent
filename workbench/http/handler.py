@@ -18,7 +18,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/simulation-results", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/campaign-detail", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/simulation-results", "/api/prestudy-results", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/campaign-detail", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -329,7 +329,12 @@ def handler_for(
                     if key in params:
                         params[key] = int(params[key])
                 with workspace.read_queries() as queries:
-                    result = queries.simulation_results(**params)
+                    if url.path == "/api/prestudy-results":
+                        if not params.get("task_id"):
+                            raise ValueError("字段预研结果必须指定 Task ID")
+                        result = queries.prestudy_results(**params)
+                    else:
+                        result = queries.simulation_results(**params)
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})
             except (OSError, TypeError, KeyError, RuntimeError) as exc:
@@ -635,7 +640,7 @@ def handler_for(
                 return
             if url.path == "/api/data-profiles":
                 return self._get_data_profiles(url)
-            if url.path == "/api/simulation-results":
+            if url.path in {"/api/simulation-results", "/api/prestudy-results"}:
                 return self._get_simulation_results(url)
             if url.path == "/api/alpha-results":
                 return self._get_alpha_results(url)

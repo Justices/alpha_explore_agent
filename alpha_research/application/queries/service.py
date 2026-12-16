@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from alpha_research.application.queries.research.service import build_status_report, policy_projection
 from alpha_research.application.queries.runtime_history import runtime_history
 from alpha_research.application.queries.simulation_results import simulation_page
+from alpha_research.application.queries.prestudy_results import prestudy_page
 from alpha_research.application.queries.task_actions import action_projection
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
@@ -54,6 +55,18 @@ def _ambiguous_campaign_owner(row):
     }
     result.pop("task_id", None)
     return result
+
+
+def _task_kind(row):
+    workflow = row.get("workflow", "")
+    args = row.get("args") or []
+    if workflow.endswith("_plan"):
+        return "plan"
+    if workflow in {"data_cognition", "research_cognition"}:
+        return "cognition"
+    if args and args[0] == "prestudy-fields":
+        return "prestudy"
+    return "alpha" if workflow in {"regular", "super", "optimization"} else "other"
 
 
 class QueryService:
@@ -321,6 +334,9 @@ class QueryService:
             # Optional local knowledge cannot suppress verified platform rows.
             return {**result, "knowledge_status": "UNAVAILABLE"}
 
+    def prestudy_results(self, **params):
+        return prestudy_page(self.tasks, **params)
+
     def simulation_results(self, **params):
         return simulation_page(self.root, self.tasks, **params)
 
@@ -504,18 +520,8 @@ class QueryService:
         if page is not None:
             validate_page(page, page_size)
         source_rows = self.tasks.list()
-        def category(row):
-            workflow = row.get("workflow", "")
-            args = row.get("args") or []
-            if workflow.endswith("_plan"):
-                return "plan"
-            if workflow in {"data_cognition", "research_cognition"}:
-                return "cognition"
-            if args and args[0] == "prestudy-fields":
-                return "prestudy"
-            return "alpha" if workflow in {"regular", "super", "optimization"} else "other"
         if kind != "all":
-            source_rows = [row for row in source_rows if category(row) == kind]
+            source_rows = [row for row in source_rows if _task_kind(row) == kind]
         active = queue.get("active", ())
         bindings = {}
 
@@ -553,7 +559,6 @@ class QueryService:
             binding = bindings.get(task_id)
             if view == "full" and binding is None:
                 binding = self.tasks.binding(task_id)
-            row["task_kind"] = category(row)
             self._task_projection(row, binding, queue, allocation, pending, detailed=view == "full")
         return {
             "enabled": True,
@@ -566,6 +571,7 @@ class QueryService:
 
     def _task_projection(self, row, binding, queue, allocation, pending, *, detailed=True):
         task_id = row["task_id"]
+        row["task_kind"] = _task_kind(row)
         row["contract_compatible"] = current_research_contract(row)
         row["reserved_slots"] = (
             allocation["allocations"].get(task_id, 0)

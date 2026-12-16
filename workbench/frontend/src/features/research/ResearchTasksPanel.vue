@@ -14,7 +14,7 @@ watch(kind,()=>go(1))
 watch(()=>store.refreshVersion,()=>{if(!loading.value)refresh()})
 const columns=[{key:'identity',label:'任务类型 / ID',required:true},{key:'status',label:'状态 / 回执'},{key:'capacity',label:'槽位 / 在途'},{key:'time',label:'更新时间'},{key:'next',label:'下一步',required:true}]
 const labels={regular:'Regular',super:'Super',optimization:'Alpha 优化',data_cognition:'数据认知',research_cognition:'研究认知',regular_plan:'Regular 预检',super_plan:'Super 预检',optimization_plan:'优化预检'}
-const name=row=>row.args?.[0]==='prestudy-fields'?'字段预研':labels[row.workflow]||row.workflow||'未知'
+const name=row=>row.task_kind==='prestudy'?'字段预研':labels[row.workflow]||row.workflow||'未知'
 const states={queued:'待执行',running:'运行中',recovering:'恢复中',execution_unknown:'执行状态待核对',exited:'进程已退出',cancelled:'已取消'}
 </script>
 <template>

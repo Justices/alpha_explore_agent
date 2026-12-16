@@ -5,14 +5,16 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import TaskTelemetry from './TaskTelemetry.vue'
 import CampaignsPanel from './CampaignsPanel.vue'
 import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
+import PrestudyResultsPanel from './PrestudyResultsPanel.vue'
 import {readTaskDetail,readTaskEvidence,readTaskEvents,issueTaskAction} from '../../shared/api/research.js'
 import './research.css'
 const props=defineProps({taskId:{type:String,required:true}})
 const store=useWorkbenchStore()
 const row=ref(null),tab=ref('progress'),error=ref(''),message=ref(''),busy=ref(false),loading=ref(false)
 const evidence=ref(null),events=ref(null),tabError=ref(''),tabBusy=ref(false)
-const isCognition=computed(()=>['data_cognition','research_cognition'].includes(row.value?.workflow))
-const isAlpha=computed(()=>['regular','super','optimization'].includes(row.value?.workflow)&&row.value?.args?.[0]!=='prestudy-fields')
+const isCognition=computed(()=>row.value?.task_kind==='cognition')
+const isAlpha=computed(()=>row.value?.task_kind==='alpha')
+const isPrestudy=computed(()=>row.value?.task_kind==='prestudy')
 const nativeTab=ref(false)
 let timer,disposed=false,controller=null,tabController=null,tabGeneration=0
 const labels={stop:'停止',recover:'恢复执行',resume:'继续研究',continue:'启用持续研究',delete:'删除本地证据',acknowledge:'确认旧进程已结束'}
@@ -38,7 +40,7 @@ async function loadTab(next=tab.value){
   tabError.value='';tabBusy.value=true
   try{
     if(next==='events'){const data=await readTaskEvents(props.taskId,{signal});if(generation===tabGeneration)events.value=data}
-    if(next==='results'&&!isAlpha.value){
+    if(next==='results'&&isCognition.value){
       const data=await readTaskEvidence(props.taskId,{signal})
       if(generation===tabGeneration)evidence.value=data
     }
@@ -99,13 +101,14 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
         <CampaignsPanel v-if="row.workflow==='regular'&&!nativeTab" :task-id="taskId"/>
         <ResearchEvidencePanel v-else :task-id="taskId"/>
       </template>
+      <PrestudyResultsPanel v-else-if="isPrestudy" :task-id="taskId"/>
       <template v-else>
-        <button @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</button>
-        <p v-if="!evidence&&!tabBusy">尚无可读取的研究证据。</p>
+        <button v-if="isCognition" @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</button>
+        <p v-if="isCognition&&!evidence&&!tabBusy">尚无可读取的认知证据。</p>
+        <template v-if="!isCognition"><p>预检或其他任务的业务回执：{{show(row.outcome?.result_status||row.outcome?.status)}}</p><details><summary>原始回执</summary><pre class="detail">{{JSON.stringify(row.outcome,null,2)}}</pre></details></template>
         <p v-if="isCognition&&evidence">认知结果：{{show(evidence.result_status)}} · 目录：{{show(evidence.catalog_status)}}</p>
         <RouterLink v-if="row.workflow==='data_cognition'" to="/data-intelligence">查看数据画像</RouterLink>
         <RouterLink v-else-if="row.workflow==='research_cognition'" to="/intelligence">查看研究知识</RouterLink>
-        <RouterLink v-else-if="row.args?.[0]==='prestudy-fields'" to="/prestudy">查看字段预研</RouterLink>
         <details v-if="evidence"><summary>原始研究证据</summary><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></details>
       </template>
     </StatePanel>
