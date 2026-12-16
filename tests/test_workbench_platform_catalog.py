@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from workbench.platform.catalog import PlatformCatalog
+from alpha_research.domain.platform_failures import CatalogRateLimitError
 
 
 class PlatformCatalogTests(unittest.TestCase):
@@ -101,6 +102,18 @@ class PlatformCatalogTests(unittest.TestCase):
         self.service.catalog_maintenance.pull.side_effect = RuntimeError("fixture unavailable")
         with self.assertRaises(RuntimeError):
             self.catalog.datasets("USA", 1, "TOP3000", refresh=True)
+
+    def test_rate_limited_miss_preserves_typed_error_and_valid_cache(self):
+        cached = self.catalog.datasets("USA", 1, "TOP3000")
+        self.service.catalog_maintenance.prepare.reset_mock()
+        self.service.catalog_maintenance.prepare.side_effect = CatalogRateLimitError(30)
+        with self.assertRaises(CatalogRateLimitError) as caught:
+            self.catalog.datasets("USA", 1, "TOP1000")
+        self.assertEqual(caught.exception.retry_after_seconds, 30)
+        result = self.catalog.datasets("USA", 1, "TOP3000", category="analyst")
+        self.assertEqual(result["datasets"], cached["datasets"])
+        self.assertEqual(result["cache_status"], "file_cache")
+        self.service.catalog_maintenance.prepare.assert_called_once()
 
     def test_restart_reads_files_and_preserves_fetched_time(self):
         first = self.catalog.datasets("USA", 1, "TOP3000", refresh=True)

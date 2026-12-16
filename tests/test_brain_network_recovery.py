@@ -11,6 +11,7 @@ from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.transport import BrainTransport
 from alpha_research.integrations.brain.common import PlatformNetworkError
+from alpha_research.domain.platform_failures import CatalogRateLimitError
 from alpha_research.integrations.brain.runtime.collector import SimulationCollector
 from alpha_research.integrations.brain.runtime.jobs import SimulationJobs
 
@@ -94,6 +95,38 @@ class NetworkRecoveryTests(unittest.TestCase):
             transport.request("POST", "/simulations")
         self.assertEqual(len(session.calls), 1)
         sleep.assert_not_called()
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    @patch("alpha_research.integrations.brain.runtime.transport.time.monotonic")
+    def test_catalog_429_stops_retries_and_blocks_other_metadata_misses(self, clock, sleep):
+        limited = response(429)
+        limited.headers["Retry-After"] = "1"
+        expected = response(200)
+        clock.return_value = 100.0
+        transport, session = self.transport([limited, expected, expected])
+        with self.assertRaises(CatalogRateLimitError) as caught:
+            transport.request("GET", "/data-sets")
+        self.assertEqual(caught.exception.retry_after_seconds, 30)
+        clock.return_value = 105.0
+        with self.assertRaises(CatalogRateLimitError) as caught:
+            transport.request("GET", "/data-fields")
+        self.assertEqual(caught.exception.retry_after_seconds, 25)
+        self.assertEqual(len(session.calls), 1)
+        self.assertIs(transport.request("GET", "/simulations/original"), expected)
+        clock.return_value = 130.0
+        self.assertIs(transport.request("GET", "/data-fields"), expected)
+        self.assertEqual(len(session.calls), 3)
+        sleep.assert_not_called()
+
+    @patch("alpha_research.integrations.brain.runtime.transport.time.monotonic", return_value=100.0)
+    def test_catalog_429_respects_long_retry_after(self, clock):
+        limited = response(429)
+        limited.headers["Retry-After"] = "120"
+        transport, session = self.transport([limited])
+        with self.assertRaises(CatalogRateLimitError) as caught:
+            transport.request("GET", "/operators")
+        self.assertEqual(caught.exception.retry_after_seconds, 120)
+        self.assertEqual(len(session.calls), 1)
 
     def test_poll_failure_keeps_readback_classification(self):
         transport = Mock()

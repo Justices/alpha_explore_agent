@@ -1,5 +1,6 @@
 """Shared read-only platform foundation; independent of Workbench and research workflows."""
 from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.domain.platform_failures import CatalogRateLimitError
 from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
 from alpha_research.integrations.brain.catalog_discovery import (
     FieldCatalogQuery, dataset_category, category_matches,
@@ -53,6 +54,8 @@ class PlatformCatalog:
         """Fill a missing/invalid snapshot without leaking upstream error text."""
         try:
             return self.service.catalog_maintenance.prepare(command, params)
+        except CatalogRateLimitError:
+            raise
         except (OSError, RuntimeError, ValueError) as exc:
             reason = classify_catalog_failure(exc)
             raise ValueError(f"自动准备{label}失败（{reason}），请稍后重试") from exc

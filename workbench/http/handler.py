@@ -13,6 +13,7 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.state.paths import default_state_root, expand_path
+from alpha_research.domain.platform_failures import CatalogRateLimitError
 from alpha_research.state.writer_lock import WriterLockError
 from alpha_research.observability import get_logger, failure_detail
 
@@ -547,6 +548,9 @@ def handler_for(
                         else:
                             result = catalog.datasets(**scope)
                 self.respond_json(200, result)
+            except CatalogRateLimitError as exc:
+                self.respond_json(429, {"error": str(exc), "code": exc.code,
+                                        "retry_after_seconds": exc.retry_after_seconds})
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})
             except (OSError, RuntimeError, KeyError, TypeError) as exc:

@@ -37,7 +37,10 @@ _MESSAGES = {
 def classify_catalog_failure(exc):
     """Map trusted exception *types* and expected messages to fixed codes."""
     from alpha_research.integrations.brain.common import PlatformError
+    from alpha_research.domain.platform_failures import CatalogRateLimitError
     from alpha_research.state.writer_lock import WriterLockError
+    if isinstance(exc, CatalogRateLimitError):
+        return "CATALOG_RATE_LIMITED"
     if isinstance(exc, WriterLockError):
         return "CATALOG_LOCK_UNAVAILABLE"
     if isinstance(exc, OSError):

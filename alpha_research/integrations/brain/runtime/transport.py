@@ -1,9 +1,13 @@
 """BrainTransport owns its injected platform capabilities."""
 
+import math
 import time
-from threading import Condition
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from threading import Condition, Lock
 import requests
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
+from alpha_research.domain.platform_failures import CatalogRateLimitError
 from alpha_research.progress import write_progress
 from alpha_research.observability import get_logger, failure_detail
 from alpha_research.integrations.brain.runtime.observations import (
@@ -11,6 +15,27 @@ from alpha_research.integrations.brain.runtime.observations import (
 )
 
 logger = get_logger(__name__)
+_CATALOG_ENDPOINTS = frozenset({"DATASETS", "DATA_FIELDS", "OPERATORS"})
+_CATALOG_COOLDOWN_SECONDS = 30
+
+
+def _catalog_retry_after(response):
+    """Respect delta-seconds or HTTP-date; avoid tight loops on short 429s."""
+    raw = response.headers.get("Retry-After")
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            date = parsedate_to_datetime(raw)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            seconds = (date - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError, AttributeError):
+            seconds = 0
+    if not math.isfinite(seconds):
+        seconds = 0
+    return max(_CATALOG_COOLDOWN_SECONDS, math.ceil(seconds))
+
 
 
 def _json_failure_metadata(response):
@@ -47,6 +72,8 @@ class BrainTransport:
         self._idle = Condition()
         self._active_calls = 0
         self._closing = False
+        self._catalog_lock = Lock()
+        self._catalog_blocked_until = 0.0
 
     def request(self, method, path, *, retry_stop=None, **kwargs):
         with self._idle:
@@ -77,12 +104,33 @@ class BrainTransport:
             while self._active_calls:
                 self._idle.wait()
 
+    def _catalog_attempt(self, method, path, kwargs):
+        # The account transport owns cooldown across metadata partitions.
+        # A 429 returns immediately instead of sleeping under a snapshot lease.
+        # Cached reads, simulation polling, and writes use their existing paths.
+        with self._catalog_lock:
+            remaining = self._catalog_blocked_until - time.monotonic()
+            if remaining > 0:
+                raise CatalogRateLimitError(math.ceil(remaining))
+            response = observe_request("transport_attempt", method, path,
+                                       self.client.request, method, path, **kwargs)
+            if getattr(response, "status_code", None) == 429:
+                delay = _catalog_retry_after(response)
+                self._catalog_blocked_until = time.monotonic() + delay
+                logger.warning("BRAIN 目录限流 endpoint=%s cooldown_s=%s",
+                               _endpoint_kind(path), delay)
+                raise CatalogRateLimitError(delay)
+            return response
+
     def _request(self, method, path, *, retry_stop=None, **kwargs):
         read_only = method in {"GET", "OPTIONS"}
         for attempt in range(len(self.retry_delays) + 1):
             try:
-                response = observe_request("transport_attempt", method, path,
-                                           lambda: self.client.request(method, path, **kwargs))
+                if method == "GET" and _endpoint_kind(path) in _CATALOG_ENDPOINTS:
+                    response = self._catalog_attempt(method, path, kwargs)
+                else:
+                    response = observe_request("transport_attempt", method, path,
+                                               lambda: self.client.request(method, path, **kwargs))
             except Exception as exc:
                 cause = exc.__cause__ if isinstance(exc, PlatformError) else exc
                 # Only the typed requests connect failure proves a write did

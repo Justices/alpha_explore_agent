@@ -8,6 +8,17 @@ class PlatformError(RuntimeError):
     pass
 
 
+class CatalogRateLimitError(PlatformError):
+    """Temporary metadata throttling; not a simulation outcome or authorization."""
+    code = "CATALOG_RATE_LIMITED"
+
+    def __init__(self, retry_after_seconds):
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        super().__init__(
+            f"BRAIN 目录请求受限（HTTP 429），请 {self.retry_after_seconds} 秒后重试；已有有效缓存仍可读取"
+        )
+
+
 class ManualCatalogRequired(PlatformError):
     """No valid local metadata snapshot; remote pull requires explicit action."""
 
