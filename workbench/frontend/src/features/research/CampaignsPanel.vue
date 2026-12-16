@@ -10,16 +10,17 @@ import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
 
+const props=defineProps({taskId:{type:String,default:''}})
 const store=useWorkbenchStore()
 const busy=ref(false),error=ref(''),message=ref(''),summary=ref(null),summaryId=ref(''),summaryTaskId=ref('')
 const summaryPageSize=ref(20),summaryLoading=ref(false)
 const detailTarget=ref(null),detailView=ref('subtasks'),detailResult=ref(null),detailPageSize=ref(20),detailLoading=ref(false),detailError=ref('')
 const adoptTarget=ref(null),adoptModels=ref([]),adoptLead=ref(''),adoptExecutor=ref(''),adoptSlots=ref('8'),adoptLoading=ref(false)
-const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readCampaignPage,{key:'campaigns',interval:30000,canRefresh:()=>!busy.value&&!adoptTarget.value})
+const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(args=>readCampaignPage({...args,taskId:props.taskId||undefined,owner:props.taskId?'all':'unassigned'}),{key:props.taskId?'':'unassigned-campaigns',interval:30000,canRefresh:()=>!busy.value&&!adoptTarget.value})
 watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
 const active=new Set(['queued','running','recovering','execution_unknown'])
 function campaignId(row){return row.campaign_id||row.id||''}
-function canAdopt(row){return row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)}
+function canAdopt(row){return !props.taskId&&row.resumable===true&&row.contract_compatible!==false&&!!campaignId(row)&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks_count:row.subtasks_count,unresolved_count:row.unresolved_count,unselected_dataset_count:row.unselected_dataset_count},null,2)}
 async function loadDetail(row=null,view=detailView.value,page=1){
   const previousTarget=detailTarget.value
@@ -35,7 +36,7 @@ async function loadDetail(row=null,view=detailView.value,page=1){
 function changeDetailPage(page){loadDetail(null,detailView.value,page)}
 function changeDetailPageSize(size){detailPageSize.value=size;loadDetail(null,detailView.value,1)}
 async function act(kind,row){
-  if(busy.value||kind!=='delete'||!row||row.task_id||!campaignId(row)||active.has(row.status)||['unreadable','ownership_ambiguous'].includes(row.status))return
+  if(props.taskId||busy.value||kind!=='delete'||!row||row.task_id||!campaignId(row)||active.has(row.status)||['unreadable','ownership_ambiguous'].includes(row.status))return
   if(window.prompt('永久删除未归属 Campaign 的本地证据。输入完整 Campaign ID 确认：')!==campaignId(row))return
   busy.value=true;error.value='';message.value=''
   try{const result=await issueResearchAction(makeDeleteResearchAction(row));message.value='服务端已返回：'+(result.status||kind);await store.refresh()}
@@ -88,7 +89,7 @@ function changeSummaryPageSize(size){summaryPageSize.value=size;loadSummaryPage(
 const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"mono"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"预算"},{"key":"c5","label":"操作","required":true}]
 </script>
 <template>
-  <StatePanel title="Regular 历史证据 · 范围与预算" :empty="false">
+  <StatePanel :title="props.taskId?'Regular Campaign · 范围与预算':'未归属 Regular 历史证据'" :empty="false">
     <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="Campaign ID" @search="search" @order="order" @refresh="refresh" />
     <p v-if="queryError" class="notice error" role="alert">{{ queryError }}</p>
     <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
@@ -101,10 +102,10 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
       <template #cell-c3="{row}">{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</template>
       <template #cell-c4="{row}">{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</template>
       <template #cell-c5="{row}"><div class="actions">
-          <button v-if="row.has_summary" type="button" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</button>
-          <RouterLink v-if="row.task_id" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink>
+          <button v-if="row.has_summary&&row.task_id" type="button" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</button>
+          <RouterLink v-if="row.task_id&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink>
           <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
-          <button v-if="!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
+          <button v-if="!props.taskId&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></template>
       <template #detail="{row}">
         <details><summary>范围、预算与数量摘要 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details>

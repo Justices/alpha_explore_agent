@@ -12,7 +12,7 @@ from alpha_research.application.queries.task_actions import action_projection
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries, workspace_pool
-from alpha_research.application.queries.workspace_records import workspace_bindings
+from alpha_research.application.queries.workspace_records import workspace_bindings, scoped_bindings, matches_owner
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
 from alpha_research.application.queries.research.progress import ResearchProgressQuery
 from alpha_research.state.capacity import effective_capacity
@@ -468,11 +468,11 @@ class QueryService:
                 "available": allocation["effective_available"],
                 "queue_paused": queue["paused"], "waiting": waiting}
 
-    def campaign_history(self, *, page=1, page_size=20, q="", direction="desc", bindings=None):
+    def campaign_history(self, *, page=1, page_size=20, q="", direction="desc", bindings=None, task_id=None, owner="all"):
         validate_page(page, page_size)
         needle = validate_search(q, direction)
         rows = ResearchProgressQuery(self.root).campaigns()
-        bindings = workspace_bindings(self.tasks) if bindings is None else bindings
+        bindings = scoped_bindings(self.tasks, bindings, task_id=task_id, owner=owner)
         shared = [(task, binding) for task, binding in bindings if binding.layout == "shared"]
 
         # Same ownership rule as workspace_report: only a uniquely matching
@@ -489,7 +489,7 @@ class QueryService:
         for task, binding in bindings:
             if binding.layout != "shared":
                 projected.extend(_attach_campaign_owner(row, task) for row in ResearchProgressQuery(binding.root).campaigns())
-        projected = [row for row in projected if matches_query(
+        projected = [row for row in projected if matches_owner(row, task_id=task_id, owner=owner) and matches_query(
             {**row, "region": (row.get("request") or {}).get("region")},
             needle, ("campaign_id", "task_id", "status", "region"))]
         projected.sort(key=lambda row: (str(row.get("campaign_id") or ""),

@@ -1,5 +1,5 @@
 import { getJson, postJson } from './http.js'
-import { readPage, validatePage } from './pagination.js'
+import { validatePage } from './pagination.js'
 import { catalogSettings, catalogDatasets } from './catalog.js'
 export async function listModels() {
   const { body } = await getJson('/api/models')
@@ -63,8 +63,14 @@ export async function readTaskPage({page=1,pageSize=20,q='',direction='desc',kin
   const {body}=await getJson('/api/tasks?'+params,{signal})
   return validatePage(body,pageSize)
 }
-export const readCampaignPage = options => readPage('/api/campaigns', options)
-export const readRuntimePage = options => readPage('/api/runtime-history', options)
+async function readResearchHistory(path,{page=1,pageSize=20,q='',direction='desc',taskId,owner='all',signal}={}){
+  const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q,direction,owner})
+  if(taskId)params.set('task_id',taskId)
+  const {body}=await getJson(path+'?'+params,{signal})
+  return validatePage(body,pageSize)
+}
+export const readCampaignPage = options => readResearchHistory('/api/campaigns', options)
+export const readRuntimePage = options => readResearchHistory('/api/runtime-history', options)
 export async function readCampaignDetail(id, taskId, {view='subtasks',page=1,pageSize=20,q='',direction='asc',signal}={}) {
   const {body}=await getJson('/api/campaign-detail?'+new URLSearchParams({
     id,task_id:taskId||'',view,page:String(page),page_size:String(pageSize),q,direction

@@ -2,18 +2,19 @@
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import TaskTelemetry from './TaskTelemetry.vue'
-import ResearchFunnelPanel from './ResearchFunnelPanel.vue'
-import {researchEvidenceRows} from './research-evidence.js'
-import {readTaskDetail,readTaskEvidence,readTaskEvents,readSummary,readCampaignDetail,issueTaskAction} from '../../shared/api/research.js'
+import CampaignsPanel from './CampaignsPanel.vue'
+import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
+import {readTaskDetail,readTaskEvidence,readTaskEvents,issueTaskAction} from '../../shared/api/research.js'
 import './research.css'
 const props=defineProps({taskId:{type:String,required:true}})
 const store=useWorkbenchStore()
 const row=ref(null),tab=ref('progress'),error=ref(''),message=ref(''),busy=ref(false),loading=ref(false)
-const evidence=ref(null),events=ref(null),tabError=ref(''),tabBusy=ref(false),summary=ref(null)
-const campaignPage=ref(null),campaignView=ref('subtasks'),campaignSize=ref(20),summarySize=ref(20)
-let timer,disposed=false,controller=null,tabController=null,tabGeneration=0,summaryGeneration=0,campaignGeneration=0
+const evidence=ref(null),events=ref(null),tabError=ref(''),tabBusy=ref(false)
+const isCognition=computed(()=>['data_cognition','research_cognition'].includes(row.value?.workflow))
+const isAlpha=computed(()=>['regular','super','optimization'].includes(row.value?.workflow)&&row.value?.args?.[0]!=='prestudy-fields')
+const nativeTab=ref(false)
+let timer,disposed=false,controller=null,tabController=null,tabGeneration=0
 const labels={stop:'停止',recover:'恢复执行',resume:'继续研究',continue:'启用持续研究',delete:'删除本地证据',acknowledge:'确认旧进程已结束'}
 const confirmations={
   stop:'向原任务发送停止信号；已发送的 Simulation 不会被撤销。确认？',
@@ -22,8 +23,6 @@ const confirmations={
   continue:'在原 Campaign 上启用持续研究，保持原范围与预算约束。确认？',
   acknowledge:'确认旧 Agent 与 Driver 已退出，并已核对可能未完成的 Simulation？此操作不证明远端已结束。'
 }
-const campaigns=computed(()=>evidence.value?.campaigns||[])
-const native=computed(()=>researchEvidenceRows(evidence.value))
 const show=value=>value==null||value===''?'未知':typeof value==='object'?JSON.stringify(value):String(value)
 async function refresh(){
   if(disposed||loading.value||busy.value)return
@@ -39,26 +38,12 @@ async function loadTab(next=tab.value){
   tabError.value='';tabBusy.value=true
   try{
     if(next==='events'){const data=await readTaskEvents(props.taskId,{signal});if(generation===tabGeneration)events.value=data}
-    if(next==='results'){
+    if(next==='results'&&!isAlpha.value){
       const data=await readTaskEvidence(props.taskId,{signal})
-      if(generation===tabGeneration){evidence.value=data;campaignPage.value=null;summary.value=null}
-      if(generation===tabGeneration&&row.value?.summary_campaign_id)await loadSummary(1)
+      if(generation===tabGeneration)evidence.value=data
     }
   }catch(e){if(generation===tabGeneration&&e.name!=='AbortError')tabError.value=e.message}
   finally{if(generation===tabGeneration)tabBusy.value=false}
-}
-async function loadSummary(page=1){
-  const id=row.value?.summary_campaign_id,generation=tabGeneration,request=++summaryGeneration
-  if(!id)return
-  try{const data=await readSummary(id,props.taskId,{page,pageSize:summarySize.value,signal:tabController?.signal});if(generation===tabGeneration&&request===summaryGeneration)summary.value=data}
-  catch(e){if(generation===tabGeneration&&request===summaryGeneration&&e.name!=='AbortError')tabError.value=e.message}
-}
-const selectedCampaign=ref('')
-async function loadCampaign(id,view='subtasks',page=1){
-  selectedCampaign.value=id;campaignView.value=view
-  const generation=tabGeneration,request=++campaignGeneration
-  try{const data=await readCampaignDetail(id,props.taskId,{view,page,pageSize:campaignSize.value,signal:tabController?.signal});if(generation===tabGeneration&&request===campaignGeneration)campaignPage.value=data}
-  catch(e){if(generation===tabGeneration&&request===campaignGeneration&&e.name!=='AbortError')tabError.value=e.message}
 }
 const recoveryToken=ref('')
 const choices=computed(()=>row.value?.recovery_choices||[])
@@ -106,19 +91,21 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
       <details><summary>阶段观测及原始证据（非完整生命周期计数）</summary><pre class="detail">{{JSON.stringify({stages:row.pipeline_stages,metrics:row.pipeline_metrics,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2)}}</pre></details>
     </StatePanel>
     <StatePanel v-else-if="tab==='results'" title="研究成果与复盘" :empty="false">
-      <button @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</button>
-      <p v-if="!evidence&&!tabBusy">尚无可读取的研究证据。</p>
-      <template v-for="campaign in campaigns" :key="campaign.campaign_id">
-        <h3>Campaign {{campaign.campaign_id}}</h3>
-        <p>{{show(campaign.status)}} · 批次 {{show(campaign.batches_completed)}} / {{show(campaign.batches_attempted)}} · 范围覆盖 {{show(campaign.coverage?.completed_combinations)}} / {{show(campaign.coverage?.eligible_combinations)}}</p>
-        <div class="actions"><button v-for="[view,label] in [['subtasks','Dataset 子任务'],['unresolved','未解决项'],['selected_datasets','已选 Dataset'],['unselected_datasets','未选 Dataset']]" :key="view" @click="loadCampaign(campaign.campaign_id,view)">{{label}}</button></div>
+      <template v-if="isAlpha">
+        <RouterLink :to="{name:'simulation-results',query:{task_id:taskId}}">查看本任务回测成果</RouterLink>
+        <nav v-if="row.workflow==='regular'" class="domain-tabs" aria-label="研究证据类型"><button :aria-current="!nativeTab?'page':undefined" @click="nativeTab=false">Campaign 与复盘</button><button :aria-current="nativeTab?'page':undefined" @click="nativeTab=true">原生优化分支</button></nav>
+        <CampaignsPanel v-if="row.workflow==='regular'&&!nativeTab" :task-id="taskId"/>
+        <ResearchEvidencePanel v-else :task-id="taskId"/>
       </template>
-      <template v-if="campaignPage"><h3>{{selectedCampaign}} · {{campaignView}}</h3><div v-for="(item,index) in campaignPage.items" :key="index" class="card"><p>{{show(item.dataset_id||item.id||item.item_index)}} · {{show(item.status)}}</p><details><summary>证据详情</summary><pre class="detail">{{JSON.stringify(item,null,2)}}</pre></details></div><PaginationControls :result="campaignPage" :page-size="campaignSize" @page="loadCampaign(selectedCampaign,campaignView,$event)" @size="campaignSize=$event;loadCampaign(selectedCampaign,campaignView,1)"/></template>
-      <ResearchFunnelPanel :summary="summary" :attempts-page-size="summarySize" @page="loadSummary" @size="summarySize=$event;loadSummary(1)"/>
-      <div v-for="item in native" :key="item.key" class="card"><h3>{{item.kind}} · {{item.id}}</h3><p>{{item.status}} · 来源 {{item.sourceAlphaId}} · 候选 {{item.candidateAlphaId}} · {{item.scope}}</p><p>Sharpe {{item.sharpe}} · Fitness {{item.fitness}} · Turnover {{item.turnover}}</p><details><summary>来源与回执</summary><pre class="detail">{{JSON.stringify({details:item.details,refs:item.refs},null,2)}}</pre></details></div>
-      <p v-if="evidence?.result_status">认知结果：{{evidence.result_status}} · 目录：{{show(evidence.catalog_status)}}</p>
-      <details v-if="evidence"><summary>原始研究证据（有界状态预览）</summary><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></details>
-      <RouterLink :to="{name:'simulation-results',query:{task_id:taskId}}">查看本任务回测成果</RouterLink>
+      <template v-else>
+        <button @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</button>
+        <p v-if="!evidence&&!tabBusy">尚无可读取的研究证据。</p>
+        <p v-if="isCognition&&evidence">认知结果：{{show(evidence.result_status)}} · 目录：{{show(evidence.catalog_status)}}</p>
+        <RouterLink v-if="row.workflow==='data_cognition'" to="/data-intelligence">查看数据画像</RouterLink>
+        <RouterLink v-else-if="row.workflow==='research_cognition'" to="/intelligence">查看研究知识</RouterLink>
+        <RouterLink v-else-if="row.args?.[0]==='prestudy-fields'" to="/prestudy">查看字段预研</RouterLink>
+        <details v-if="evidence"><summary>原始研究证据</summary><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></details>
+      </template>
     </StatePanel>
     <StatePanel v-else-if="tab==='events'" title="本次启动事件" :empty="false">
       <button @click="loadTab('events')" :disabled="tabBusy">刷新事件</button>

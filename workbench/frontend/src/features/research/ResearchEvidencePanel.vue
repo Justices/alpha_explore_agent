@@ -10,14 +10,15 @@ import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { ref } from 'vue'
 import { researchEvidenceRows } from './research-evidence.js'
 import './research-evidence.css'
+const props=defineProps({taskId:{type:String,default:''}})
 const store=useWorkbenchStore()
 const busy=ref(false),actionError=ref(''),actionMessage=ref('')
-const {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(readRuntimePage,{key:'runtime-evidence',interval:30000,canRefresh:()=>!busy.value})
+const {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(args=>readRuntimePage({...args,taskId:props.taskId||undefined,owner:props.taskId?'all':'unassigned'}),{key:props.taskId?'':'unassigned-runtime-evidence',interval:30000,canRefresh:()=>!busy.value})
 const rows=computed(()=>items.value.flatMap(item=>researchEvidenceRows({[item.kind]:[item.record]}).map(row=>({...row,key:row.key+':'+(item.record.task_id||'')+':'+(item.record.path||'')}))))
 watch(()=>store.refreshVersion,()=>{if(!loading.value)refresh()})
 function detail(row){return JSON.stringify({details:row.details,references:row.refs},null,2)}
 async function recover(row){
-  if(busy.value||!row.recoverable||row.taskId)return
+  if(props.taskId||busy.value||!row.recoverable||row.taskId)return
   if(!window.confirm('按原任务和冻结的 Simulation Intent 核对平台回执；不会重新发起 Simulation。确认继续？'))return
   busy.value=true;actionError.value='';actionMessage.value=''
   try{
@@ -32,7 +33,7 @@ const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":
 <template>
   <p v-if="actionMessage" class="notice" role="status">{{ actionMessage }}</p>
   <p v-if="actionError" class="notice error" role="alert">{{ actionError }}</p>
-  <StatePanel title="Super / Optimization 执行证据与回执恢复" :empty="false">
+  <StatePanel :title="props.taskId?'原生 Super / Optimization 执行证据':'未归属原生执行证据'" :empty="false">
     <FilterBar v-model:query="query" :direction="direction" :busy="loading||busy" placeholder="研究 ID / Alpha / Task / 状态 / Region" sort-label="更新时间" @search="search" @order="order" @refresh="refresh" />
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="loading&&!result" class="notice">正在读取执行证据页…</p>
@@ -59,7 +60,7 @@ const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":
       <template #cell-c17="{row}">{{ row.drawdown }}</template>
       <template #cell-c18="{row}">{{ row.margin }}</template>
       <template #cell-c19="{row}">{{ row.weight }}</template>
-      <template #cell-c20="{row}">{{ row.recoveryStatus }} <RouterLink v-if="row.taskId" :to="{name:'task-detail',params:{taskId:row.taskId}}">查看任务</RouterLink><button v-else-if="row.recoverable" type="button" :disabled="busy" @click="recover(row)">接管未归属回执</button></template>
+      <template #cell-c20="{row}">{{ row.recoveryStatus }} <RouterLink v-if="row.taskId&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.taskId}}">查看任务</RouterLink><button v-else-if="!props.taskId&&row.recoverable&&!row.taskId" type="button" :disabled="busy" @click="recover(row)">接管未归属回执</button></template>
       <template #detail="{row}"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
     </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading||busy" @page="go" @size="resize" />
