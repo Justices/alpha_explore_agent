@@ -1405,3 +1405,13 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 - 固定 SHA AST（152634004945）：789 parsed files、556 modules、2226 edges；errors/cycles/duplicate definitions 均为空；25 identical bodies、3 constants、16 unreferenced definitions、25 support-only、29 unused imports、46 long functions、2 deep chains、0 dynamic imports、0 >1000-line modules。原始候选已按本轮台账处置；新版数量不等于新增缺陷，未宣称形式化六原则证明。
 - 六次提交 diff 新增行人工/程序文本检查未见尾随空白、Tab 缩进或冲突标记；HTTP 六分支逆向重组与原版逐行相同。但未直接执行 git diff --check，仍记 UNEXECUTED，不把替代文本检查标为命令 PASS。
 - G-V01–G-V11：对应固定版本 CI/静态及已记录候选处置证据通过。G-V12：PARTIAL / USER_WAIVED_MACOS_AUTHORITY；Git 命令证据仍未执行。用户仅明确豁免等待中的 macOS Authority Job，并未明确豁免 git diff --check，故严格 G/M6 仍有一个命令证据待补；不再因 macOS 排队阻塞后续本地运行准备。未授权真实模型、BRAIN Simulation、Alpha 提交或平台写操作；不合并 main、不新增阶段、不恢复自动 CI 触发，避免无谓重跑。
+
+
+### 2026-12-16 工作台专项集中回归（V01–V07）
+
+用户授权后恢复 Runtime 分支离线 CI 触发；不执行真实模型、BRAIN Simulation、Alpha 提交及平台写操作，不新建阶段、不合并 main。
+
+- 首轮 a3b4b6b0：Python Ubuntu 1941 tests，1 failure、2 errors、1 skip；macOS 3.13 同类错误。Node 66 tests 中旧导航断言 1 fail。根因：旧 canonical 文档白名单、缺少执行版本的历史任务进入动作证据扫描、旧五模块导航断言。修复提交 258d695e、89b13bff；保留版本及证据校验，增加任务动作、轻量查询、回测回执篡改回归测试。
+- 后端最终生产源码 SHA `89b13bff8a5b599d1f0c2c8f0d2f1c6a329ad5af`：[Runtime run 49718680991](https://github.com/Justices/alpha_explore_agent/actions/runs/49718680991)。Ubuntu job 153156819508、macOS 3.11 job 153156820114、macOS 3.13 job 153156820064 均成功，各 1947 tests、1 skip、0 failure/error；AGY SDK job 153156820140 成功。Windows job 153156820255 尚在执行完整离线回归，未计 PASS。
+- 前端最终 SHA `3b8e7206a265fe52783ac279bcfee735312b6d91`：[Frontend run 49718999487](https://github.com/Justices/alpha_explore_agent/actions/runs/49718999487) 三环境全部成功。Ubuntu 153157691721、Windows 153157691983、macOS 153157692113 各 66 Node contracts、23 mock browser tests、Vue build；Ubuntu packaging 和真实本地 HTTP/CAS browser E2E 1 pass。该 SHA 相对后端验收 SHA 仅更新 HTTP E2E 页标题断言，CAS 断言与后端生产代码/Python tests 未变。此前 run 49718681049 的标题失败已修复，不把失败或被新提交取消的旧 job 计为通过。
+- V01–V07 已取得上述离线回归证据，未逐条完成 F01–F43 的独立运行取证及全部 CLI dispatcher 复核；新只读接口和恢复动作已有契约及模拟浏览器证据，不等价于真实平台端到端验证。旧记录无 Intent 的完整历史仍不可由本地索引推断。本次未执行真实平台/模型、单独 Authority workflow 或本地 git diff --check，不宣称通过。前期 Authority 与 G-V12 状态不因本次测试自动改变。
