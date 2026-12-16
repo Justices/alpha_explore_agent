@@ -4,7 +4,7 @@ import { readSlots } from '../api/research.js'
 
 export function pageReads(name){
   return {agentView:name==='overview'?'overview':name==='audit'?'policy':null,
-    launch:name==='system',slots:['research','system'].includes(name)}
+    launch:false,slots:['research','system'].includes(name)}
 }
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
@@ -21,21 +21,21 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
       this.errors={}
       await this.refresh()
     },
-    async refreshLaunchState(){
+    async refreshLaunchState({diagnostics=false}={}){
       const sequence=++this.launchRequestSequence
       const reads=pageReads(this.pageName)
-      const readers={...(reads.launch?{launchStatus:readLaunchStatus}:{}),...(reads.slots?{slots:readSlots}:{})}
+      const readers={...(diagnostics&&this.pageName==='system'?{launchStatus:readLaunchStatus}:{}),...(reads.slots?{slots:readSlots}:{})}
       const keys=Object.keys(readers)
       const results=await Promise.allSettled(keys.map(key=>readers[key]()))
       if(sequence!==this.launchRequestSequence)return
       const errors={...this.errors}
       for(const key of ['launchStatus','slots']){
-        if(!keys.includes(key)){this[key]=null;delete errors[key]}
+        if(!keys.includes(key)&&key!=='launchStatus'){this[key]=null;delete errors[key]}
       }
       results.forEach((result,index)=>{
         const key=keys[index]
         if(result.status==='fulfilled'){this[key]=result.value;delete errors[key]}
-        else{this[key]=null;errors[key]=result.reason?.message||'运行状态读取失败'}
+        else{errors[key]=result.reason?.message||'运行状态读取失败；上次值可能陈旧'}
       })
       this.errors=errors
     },
@@ -50,7 +50,7 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
         const errors={...this.errors};delete errors.agent;this.errors=errors
       }catch(error){
         if(sequence!==this.agentRequestSequence)return
-        this.agent=null;this.errors={...this.errors,agent:error?.message||'Agent 状态读取失败'}
+        this.errors={...this.errors,agent:error?.message||'Agent 状态读取失败；上次值可能陈旧'}
       }
     },
     async refresh(){

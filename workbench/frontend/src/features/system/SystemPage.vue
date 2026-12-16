@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { listModels, saveCredentials, issueTaskAction, readSlots } from '../../shared/api/research.js'
+import { listModels, saveCredentials, issueTaskAction } from '../../shared/api/research.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import LaunchMonitorPanel from '../research/LaunchMonitorPanel.vue'
 const store = useWorkbenchStore()
@@ -25,19 +25,17 @@ async function save(){
   finally{input.password='';busy.value=false}
 }
 const diagnosticsOpen=ref(false)
-const queue = ref(null), queueBusy = ref(false), queueError = ref('')
-async function refreshQueue(){
-  try{queue.value=await readSlots();queueError.value=''}
-  catch(e){queueError.value=e.message}
-}
+const queue = computed(()=>store.slots), queueBusy = ref(false), queueError = ref('')
+const queueNotice=computed(()=>queueError.value||store.errors.slots||'')
+async function refreshQueue(){await store.refreshLaunchState()}
 async function resumeQueue(){
-  if(queueBusy.value||!queue.value?.queue_paused||!window.confirm('恢复尚未启动的任务队列？'))return
+  if(queueBusy.value||store.errors.slots||!queue.value?.queue_paused||!window.confirm('恢复尚未启动的任务队列？'))return
   queueBusy.value=true;queueError.value=''
   try{await issueTaskAction({action:'resume-queue'});await refreshQueue()}
   catch(e){queueError.value=e.message}
   finally{queueBusy.value=false}
 }
-onMounted(()=>{refreshModels();refreshQueue()})
+onMounted(refreshModels)
 onUnmounted(()=>{generation++;input.password='';input.username=''})
 </script>
 <template>
@@ -51,7 +49,7 @@ onUnmounted(()=>{generation++;input.password='';input.username=''})
       <button type="submit" :disabled="busy">{{ busy?'设置中…':'保存 24 小时本地凭证' }}</button>
     </form>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-    <p class="notice">可用公共槽位 {{ store.slots?.available ?? '未知' }}。<RouterLink to="/tasks">查看任务运行状态</RouterLink></p>
+    <p class="notice"><RouterLink to="/tasks">查看任务运行状态</RouterLink></p>
   </StatePanel>
   <StatePanel title="Agent / LLM 注册中心 · 只读" :error="modelError" :loading="loading" :empty="!models.length">
     <button type="button" :disabled="loading" @click="refreshModels">刷新模型注册信息</button>
@@ -59,10 +57,10 @@ onUnmounted(()=>{generation++;input.password='';input.username=''})
       <tbody><tr v-for="row in models" :key="row.id"><td>{{ row.id }}</td><td>{{ row.kind || '未知' }}</td><td>{{ row.provider || '未知' }}</td></tr></tbody>
     </table></div>
   </StatePanel>
-  <StatePanel title="公共容量与任务队列" :error="queueError">
+  <StatePanel title="公共容量与任务队列" :error="queueNotice">
     <p>已分配 {{ queue?.reserved ?? '未知' }}/{{ queue?.limit ?? '未知' }} · 平台在途 {{ queue?.pending ?? '未知' }} · 可分配 {{ queue?.available ?? '未知' }}</p>
     <button type="button" @click="refreshQueue">刷新队列</button>
-    <button v-if="queue?.queue_paused" type="button" :disabled="queueBusy||!store.credentials?.configured" @click="resumeQueue">恢复任务队列</button>
+    <button v-if="queue?.queue_paused" type="button" :disabled="queueBusy||!!store.errors.slots||!store.credentials?.configured" @click="resumeQueue">恢复任务队列</button>
   </StatePanel>
   <details @toggle="diagnosticsOpen=$event.target.open"><summary>高级运行诊断</summary><LaunchMonitorPanel v-if="diagnosticsOpen" /></details>
 </template>

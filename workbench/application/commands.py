@@ -56,6 +56,10 @@ class WorkbenchCommands:
 
     def task_action(self, request, credentials):
         action, task_id = request["action"], request["task_id"]
+        if not isinstance(request["launch_id"], str) or not request["launch_id"]:
+            raise ValueError("任务执行代次无效")
+        if "recovery_token" in request and (action != "recover" or not isinstance(request["recovery_token"], str) or not request["recovery_token"]):
+            raise ValueError("恢复证据标识无效")
         if action not in {"stop", "recover", "resume", "continue", "delete", "acknowledge"}:
             raise ValueError("任务操作无效")
         with self.workspace.read_queries() as queries:

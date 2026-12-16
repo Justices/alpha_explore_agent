@@ -50,7 +50,7 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
         <nav v-if="activePages.length>1" class="domain-tabs" aria-label="当前业务模块">
           <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
         </nav>
-        <RouterView :key="route.name==='task-detail'?route.fullPath:route.name" />
+        <RouterView :key="['task-detail','simulation-results','compare','fields','data-intelligence'].includes(route.name)?route.fullPath:route.name" />
         <footer>ALPHA LAB · 本地工作台与 Agent 共用研究状态根。</footer>
       </main>
     </div>

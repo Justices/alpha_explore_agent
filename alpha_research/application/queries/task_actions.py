@@ -25,7 +25,7 @@ def task_actions(row, binding, *, recovery_choices=None):
     workflow = row.get("workflow")
     if status in ACTIVE and not row.get("stop_requested"):
         actions["stop"] = task_id
-    if status == "execution_unknown":
+    if status == "execution_unknown" and not row.get("exit_acknowledged_at"):
         actions["acknowledge"] = task_id
     if status not in RECOVERY_STATES:
         return actions
@@ -98,6 +98,8 @@ def resolve_task_action(row, binding, action, token=None):
         if action != "recover" or not isinstance(token, str) or token not in choices:
             raise ValueError("恢复证据选择已变化或无效，请刷新")
         return choices[token]["target"]
+    if action == "recover" and choices:
+        raise ValueError("恢复操作必须携带当前证据选择标识，请刷新")
     return actions.get(action)
 
 
