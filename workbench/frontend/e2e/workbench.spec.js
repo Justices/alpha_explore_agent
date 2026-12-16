@@ -90,7 +90,9 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
       else if(path==='/api/credentials')body={configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
-      else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'task-stop-1',workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
+      else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'1'.repeat(32),workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
+      else if(path==='/api/tasks/'+'1'.repeat(32)+'/detail')body={task_id:'1'.repeat(32),workflow:'regular',task_kind:'alpha',status:'running',action_launch_id:'2'.repeat(32),action_revision:'3'.repeat(64),available_actions:taskStopRequested?[]:['stop'],stop_requested:taskStopRequested,recovery_choices:[]}
+      else if(path==='/api/simulation-results')body={...mockPage([],url.searchParams),inventory_scope:'LOCAL_INTENT_EVIDENCE',scan_complete:true}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
         {region:'USA',delay:1,universes:['TOP3000']}
       ]}
@@ -184,21 +186,19 @@ test('all migrated routes render without issuing platform writes',async({page})=
   await expect(page.getByRole('link',{name:/旧版完整工作台/})).toHaveCount(0)
   await expect(page.locator('main h1')).toHaveText('Alpha 研究工作台')
   const routes=[
-    ['创建研究','创建 Alpha 研究'],
-    ['任务监督与恢复','任务运行与恢复'],
-    ['模型与凭证','系统配置与状态'],
-    ['数据画像与分类图谱','数据认知与分类图谱'],
-    ['Alpha 候选','Agent Candidate 与手工 Alpha'],
-    ['指标对比','指标对比'],
-    ['手工研究记录','项目研究记录'],
-    ['平台数据目录','平台数据目录'],
-    ['研究认知与知识资产','经济假设与知识资产'],
-    ['反馈复核','研究反馈人工复核'],
-    ['字段预研','明确 Field ID 的受管预研'],
-    ['审核与优选','候选审核']
+    ['Alpha 研究','研究任务','研究任务'],
+    ['数据画像','字段画像','字段画像'],
+    ['研究知识','研究方向','研究方向'],
+    ['研究成果','回测成果','本地回测成果'],
+    ['系统管理','系统管理','系统配置与运行']
   ]
-  for(const [label,title] of routes){
-    await page.locator('aside nav').getByRole('link',{name:new RegExp(label)}).click()
+  await expect(page.locator('aside nav a')).toHaveCount(6)
+  for(const [domain,label,title] of routes){
+    await page.locator('aside nav').getByRole('link',{name:domain,exact:true}).click()
+    await expect(page.locator('main h1')).toHaveText(title)
+  }
+  for(const [path,title] of [['/research','创建 Alpha 研究'],['/tasks/history','历史研究证据'],['/data-intelligence','数据集画像与分类'],['/catalog','平台范围与目录'],['/knowledge/methods','研究方法与信号模式'],['/feedback','研究反馈复核'],['/candidates','候选 Alpha'],['/results/preferred','优选 Alpha'],['/audit','资格审核历史'],['/records','人工研究记录'],['/compare','Alpha 指标对比'],['/prestudy','字段预研']]){
+    await page.goto('/#'+path)
     await expect(page.locator('main h1')).toHaveText(title)
   }
   expect(writes).toEqual([])
@@ -233,25 +233,29 @@ test('audit history sorting, paging and page size remain independent per list',a
   await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.direction==='asc')).toBe(true)
   await candidate.getByLabel('每页').selectOption('50')
   await expect.poll(()=>writes.reads.some(x=>x.kind==='candidate'&&x.page_size===50)).toBe(true)
+  await page.getByRole('button',{name:'Preferred 复核',exact:true}).click()
+  await expect(preferred.getByText('共 45 条')).toBeVisible()
   await preferred.getByRole('button',{name:'下页'}).click()
   await expect.poll(()=>writes.reads.some(x=>x.kind==='preferred'&&x.page===2)).toBe(true)
   expect(writes.reads.some(x=>x.kind==='candidate'&&x.page===1&&x.page_size===50)).toBe(true)
   expect(writes).toHaveLength(0)
 })
 
-test('global refresh reloads both audit histories without requesting the legacy full status',async({page})=>{
+test('global refresh reloads only the visible audit history without requesting the legacy full status',async({page})=>{
   const writes=await mockWorkbenchApi(page)
   await page.goto('/#/audit')
   const candidate=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
   const preferred=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Preferred 复核历史 · 只读'})})
   await expect(candidate.getByText('共 45 条')).toBeVisible()
-  await expect(preferred.getByText('共 45 条')).toBeVisible()
+  await expect(preferred).toHaveCount(0)
   await expect(page.getByRole('button',{name:'刷新状态'})).toBeEnabled()
   const beforeCandidate=writes.reads.filter(row=>row.kind==='candidate').length
   const beforePreferred=writes.reads.filter(row=>row.kind==='preferred').length
   await page.getByRole('button',{name:'刷新状态'}).click()
   await expect.poll(()=>writes.reads.filter(row=>row.kind==='candidate').length).toBeGreaterThan(beforeCandidate)
-  await expect.poll(()=>writes.reads.filter(row=>row.kind==='preferred').length).toBeGreaterThan(beforePreferred)
+  expect(writes.reads.filter(row=>row.kind==='preferred').length).toBe(beforePreferred)
+  await page.getByRole('button',{name:'Preferred 复核',exact:true}).click()
+  await expect(preferred.getByText('共 45 条')).toBeVisible()
   expect(writes.reads.some(row=>row.path==='/api/status'&&row.view==='policy')).toBe(true)
   expect(writes.reads.some(row=>row.path==='/api/status'&&!row.view)).toBe(false)
   expect(writes).toHaveLength(0)
@@ -260,7 +264,7 @@ test('global refresh reloads both audit histories without requesting the legacy 
 test('Candidate filters, evidence matching and four-item comparison work in the browser',async({page})=>{
   await mockWorkbenchApi(page)
   await page.goto('/#/candidates')
-  await expect(page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'候选 Alpha · 服务端资格索引'})).toBeVisible()
   await expect(page.getByText('pass / 0.21').first()).toBeVisible()
   const evidenceDetails=page.locator('details').filter({hasText:'AGENT-1 · 研究与证据详情'})
   await evidenceDetails.locator('summary').click()
@@ -274,7 +278,7 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
   for(let i=1;i<=4;i++)await page.getByRole('checkbox',{name:'选择 AGENT-'+i+' 对比'}).check()
   await expect(page.getByRole('checkbox',{name:'选择 AGENT-5 对比'})).toBeDisabled()
   await page.getByRole('button',{name:'对比所选（4/4）'}).click()
-  await expect(page.locator('main h1')).toHaveText('指标对比')
+  await expect(page.locator('main h1')).toHaveText('Alpha 指标对比')
   await expect(page.getByText('已选择 4/4')).toBeVisible()
   for(let i=1;i<=4;i++)await expect(page.getByRole('columnheader',{name:'AGENT-'+i,exact:true})).toBeVisible()
 })
@@ -474,27 +478,26 @@ test('research cognition requires explicit model-call consent and sends the sele
 })
 
 
-test('task supervisor stop requires confirmation and uses the original task id',async({page})=>{
+test('task stop requires confirmation and original task generation',async({page})=>{
   const writes=await mockWorkbenchApi(page,{taskStopEnabled:true})
   await page.goto('/#/tasks')
-  const supervisor=page.locator('.panel').filter({has:page.getByRole('heading',{name:'任务监督器 / 公共槽位'})})
-  await expect(supervisor.getByText('regular / task-stop-1')).toBeVisible()
+  await page.locator('tr').filter({hasText:'1'.repeat(32)}).getByRole('link',{name:'查看任务'}).click()
+  const button=page.getByRole('button',{name:'停止',exact:true})
+  await expect(button).toBeEnabled()
   page.once('dialog',dialog=>dialog.dismiss())
-  await supervisor.getByRole('button',{name:'停止'}).click()
+  await button.click()
   expect(writes).toHaveLength(0)
   page.once('dialog',dialog=>dialog.accept())
-  await supervisor.getByRole('button',{name:'停止'}).click()
-  await expect(supervisor.locator('.notice[role="status"]')).toContainText('STOP_REQUESTED')
-  await expect(supervisor.getByText('已请求停止')).toBeVisible()
-  await expect(supervisor.getByRole('button',{name:'停止'})).toBeDisabled()
-  expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({path:'/api/tasks',payload:{action:'stop',task_id:'task-stop-1'}})
+  await button.click()
+  await expect(page.locator('.notice[role="status"]')).toContainText('STOP_REQUESTED')
+  await expect(button).toHaveCount(0)
+  expect(writes).toEqual([expect.objectContaining({path:'/api/tasks',payload:{action:'stop',task_id:'1'.repeat(32),launch_id:'2'.repeat(32),revision:'3'.repeat(64)}})])
 })
 
 test('candidate selection spans pages and comparison reloads exact IDs without full snapshots',async({page})=>{
   const writes=await mockWorkbenchApi(page,{candidateCount:25})
   await page.goto('/#/candidates')
-  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Agent Candidate 池 · 平台索引只读'})})
+  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'候选 Alpha · 服务端资格索引'})})
   await panel.getByRole('checkbox',{name:'选择 AGENT-1 对比',exact:true}).check()
   await panel.getByRole('button',{name:'末页'}).click()
   await expect(panel.getByText('共 25 条 · 第 2/2 页')).toBeVisible()

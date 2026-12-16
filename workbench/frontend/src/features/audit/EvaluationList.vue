@@ -5,10 +5,12 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { readEvaluations, sortOptions, evidenceOrigin } from '../../shared/api/evaluations.js'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
+import {recallQuery,rememberQuery} from '../../shared/state/query-memory.js'
 const props=defineProps({kind:{type:String,required:true,validator:x=>['candidate','preferred'].includes(x)}})
 const store=useWorkbenchStore()
 const rows=ref(null),error=ref(''),busy=ref(false)
-const page=ref(1),pageSize=ref(20),sort=ref('updated_at'),direction=ref('desc')
+const saved=recallQuery('evaluation:'+props.kind,{page:1,pageSize:20,sort:'updated_at',direction:'desc'})
+const page=ref(saved.page),pageSize=ref(saved.pageSize),sort=ref(saved.sort),direction=ref(saved.direction)
 let request=0,controller=null,initialLoadSettled=false
 const options=computed(()=>sortOptions[props.kind])
 const result=computed(()=>rows.value?.rows||[])
@@ -38,7 +40,7 @@ async function load(){
 watch([page,pageSize,sort,direction],load)
 watch(()=>store.refreshVersion,()=>{if(initialLoadSettled)load()})
 onMounted(load)
-onUnmounted(()=>{request++;controller?.abort()})
+onUnmounted(()=>{rememberQuery('evaluation:'+props.kind,{page:page.value,pageSize:pageSize.value,sort:sort.value,direction:direction.value});request++;controller?.abort()})
 function changeSize(size){pageSize.value=size;page.value=1}
 function changeSort(){page.value=1}
 function flip(){direction.value=direction.value==='desc'?'asc':'desc';page.value=1}

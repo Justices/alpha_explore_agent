@@ -75,7 +75,7 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
     <template v-if="row">
       <h3>{{row.workflow}} · {{row.status}}</h3><p class="mono">{{taskId}}</p>
       <p>已记录请求范围 {{show(row.task_scope)}}（不推断平台有效范围）</p><p>研究结果 {{show(row.outcome?.result_status||row.outcome?.status)}} · 在途回测 {{show(row.pending_simulations)}} · 更新时间 {{show(row.updated_at)}}</p>
-      <p v-if="row.action_notice" class="notice">{{row.action_notice}}</p>
+      <p v-if="row.stop_requested" class="notice">已请求停止，远端回执仍需核对。</p><p v-if="row.action_notice" class="notice">{{row.action_notice}}</p>
       <div v-if="choices.length>1" class="actions"><label>选择已核验恢复证据<select v-model="recoveryToken"><option value="">请选择</option><option v-for="item in choices" :key="item.token" :value="item.token">{{item.label}} · {{item.run_id||''}} · {{item.status}}</option></select></label><button :disabled="!fresh||busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</button></div>
       <div class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="!fresh||busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
     </template>
