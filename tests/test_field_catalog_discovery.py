@@ -24,7 +24,7 @@ class FieldDiscoveryTests(unittest.TestCase):
             "d2": [self.field("d2", "a"), self.field("d2", "z")],
         }
         self.service = SimpleNamespace(
-            catalog=SimpleNamespace(snapshots=self.repository,
+            catalog=SimpleNamespace(snapshots=self.repository, origin=self.origin,
                                     transport=SimpleNamespace(client=SimpleNamespace(base_url=self.origin))),
             catalog_maintenance=SimpleNamespace(prepare=self.prepare, pull=self.pull),
         )

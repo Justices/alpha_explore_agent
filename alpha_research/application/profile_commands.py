@@ -9,7 +9,7 @@ from alpha_research.config import default_config
 from alpha_research.domain.profile_build import (
     ProfileBuildRequest, ProfilePlanConflict, profile_scope, dataset_targets, checked_target,
 )
-from alpha_research.integrations.brain.catalog_evidence import LocalProfileCatalog
+from alpha_research.integrations.brain.profile_catalog import LocalProfileCatalog
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.knowledge.intelligence_contracts import digest_value
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository

@@ -22,6 +22,7 @@ class PlatformCatalogTests(unittest.TestCase):
         self.runtime = Mock()
         self.service.identity.namespace.return_value = "a" * 64
         self.runtime.transport.client.base_url = "https://api.worldquantbrain.com"
+        self.runtime.origin = self.runtime.transport.client.base_url
         self.snapshots = {}
         self.runtime.snapshots.path_for.side_effect = lambda relative: service.state_root / relative
         def cached(path, expected, rows_key):

@@ -85,7 +85,7 @@ class BrainAccountRuntime:
 
     def local_profile_catalog(self):
         """Expose only local, account-bound catalog evidence for profile plans."""
-        from alpha_research.integrations.brain.catalog_evidence import LocalProfileCatalog
+        from alpha_research.integrations.brain.profile_catalog import LocalProfileCatalog
         return LocalProfileCatalog.for_account(self.snapshot_root, self.catalog_account, self.client.base_url)
 
     def replace_credentials(self, credentials):

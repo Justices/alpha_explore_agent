@@ -19,6 +19,10 @@ class CatalogReader:
         self.snapshots = snapshots
         self.operator_root = operator_root
 
+    @property
+    def origin(self):
+        return self.transport.client.base_url
+
     def _pin_version(self, root, query, snapshot, path, digest):
         self.snapshots.pin(root, query.relative, {
             "snapshot_ref": str(path), "sha256": digest,

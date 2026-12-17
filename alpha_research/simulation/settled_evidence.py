@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 from alpha_research.state.store import file_sha256, read_json
+from alpha_research.state.filesystem import LocalFileSystem as FS
 
 
 def settled_platform_evidence(workspace, *, task_id, account_namespace, binding, batch_id, label, rows, strict=True):
@@ -16,8 +17,8 @@ def settled_platform_evidence(workspace, *, task_id, account_namespace, binding,
     paths = {"output": output, "marker": output.with_suffix(".post_started.json"),
              "progress": output.with_suffix(".progress.json"), "request": output.with_suffix(".request.json"),
              "admission": output.with_suffix(".admission.json")}
-    if any(not path.is_relative_to(root) or path.resolve() != path
-           or any(item.is_symlink() for item in (path, *path.parents)) or not path.is_file()
+    if any(not path.is_relative_to(root) or FS.resolve(path) != path
+           or not FS.is_symlink_free(path) or not FS.path(path).is_file()
            for path in paths.values()):
         raise ValueError("settled platform evidence unavailable")
     marker, progress = read_json(paths["marker"]), read_json(paths["progress"])

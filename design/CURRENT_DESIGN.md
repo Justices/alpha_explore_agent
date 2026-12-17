@@ -2455,6 +2455,8 @@ Next bounded implementation (DP-02/04/06): `scope_dataset_taxonomy` now has an e
 
 六原则源码审查。SRP 由规划、证据、提案、进度及只读查询各自承担职责。OCP 通过阶段与对象类型契约、任务指令表及原匹配器扩展。LSP 要求旧入口及版本保留，恢复端口必须拒绝未知回执重发。DIP 与 ISP 约束建设器只使用所需的知识读写、决策及用量接口，目录读取无刷新能力。LoD 通过目录和仓库的公开接口核验原始归档和具体版本，页面不推断成员归属或资格。单次预览和完整分区投影仍需与成员数成比例的内存，族诊断统计读取所有族成员的已有引用。跨对象不提供原子事务。验证证据另记 OFFLINE_VALIDATION，源码记录不代表模型准确性或平台实测结果。
 
+集中验收修订。LocalProfileCatalog 位于 integrations/brain/profile_catalog.py，单向组合 FieldPartitionReader 和 ExactCatalogEvidence。CatalogReader.origin 提供来源，目录消费者无需穿透 transport 和 client。字段查询只在单次请求内保留已校验分区，跨请求不复用读取时刻。历史 Dataset v1 的附带 Dataset 标识必须与目标相同，新 Dataset scope 证据不允许过滤标识。反馈读回统一经 LocalFileSystem 处理 Windows 长路径，仍核验路径归属、链接、完整文件集、账号、请求、回执与结果。
+
 **本段源码交付与边界**
 
 工作台从「数据画像 → 归类与画像构建 → Dataset 归类（全范围）」进入。读取完整目录，选择模式、模型和预算，明确归档并预览。界面将预览的目录摘要、完整目标数和先前目录选择核对。变更参数会清空旧授权。任务提交前保存原请求，网络结果未明时只允许以同一操作重读或重试。任务中心的「研究成果与复盘」可查看工作项进度、模型用量及知识发布结果。系统不将认知任务合并到 Alpha 池。

@@ -24,7 +24,7 @@ class PlatformCatalog:
 
     def _field_reader(self):
         runtime = self.service.catalog
-        return FieldPartitionReader(runtime.snapshots, runtime.transport.client.base_url,
+        return FieldPartitionReader(runtime.snapshots, runtime.origin,
                                     self.service.catalog_maintenance)
 
     def settings(self, refresh=False):
@@ -132,7 +132,7 @@ class PlatformCatalog:
     def _native_field_matches(self, scope, dataset, filters, *, refresh=False):
         """Cache filtered platform rows separately; never publish a partial research catalog."""
         query = CatalogQuery.create("get_datafields", {**scope, "dataset_id": dataset},
-                                    self.service.catalog.transport.client.base_url)
+                                    self.service.catalog.origin)
         params = {**query.parameters, **filters}
         key = ("field-filter", scope["region"], scope["delay"], scope["universe"], dataset,
                _digest(params))
@@ -166,7 +166,7 @@ class PlatformCatalog:
     def scope_dataset_partition(self, *, region, delay, universe, refresh=False, retain=False, pinned=None):
         """Retain the exact full scope archive, including uncategorized rows."""
         runtime = self.service.catalog
-        origin = runtime.transport.client.base_url
+        origin = runtime.origin
         scope = {"region": region, "delay": delay, "universe": universe}
         query = CatalogQuery.create("get_datasets", scope, origin)
         snapshot, digest, source = ExactCatalogEvidence(
@@ -180,7 +180,7 @@ class PlatformCatalog:
         if not directory["complete"] or not any(row["id"] == category_id for row in directory["categories"]):
             raise ValueError("Category 不属于当前范围")
         runtime = self.service.catalog
-        origin = runtime.transport.client.base_url
+        origin = runtime.origin
         scope = {"region": region, "delay": delay, "universe": universe}
         query = CatalogQuery.create("get_datasets", scope, origin)
         snapshot, digest, source = ExactCatalogEvidence(
@@ -213,7 +213,7 @@ class PlatformCatalog:
     def historical_field_partition(self, run_root, *, region, delay, universe, dataset_id):
         """Resolve the already archived research pin only; never fetch latest."""
         runtime = self.service.catalog
-        origin = runtime.transport.client.base_url
+        origin = runtime.origin
         scope = {"region": region, "delay": delay, "universe": universe}
         query = CatalogQuery.create("get_datafields", {**scope, "dataset_id": dataset_id}, origin)
         with runtime.snapshots.lease():
@@ -235,7 +235,7 @@ class PlatformCatalog:
 
     def read_verified_catalog(self, evidence):
         runtime = self.service.catalog
-        return read_verified_catalog(runtime.snapshots, runtime.transport.client.base_url, evidence)
+        return read_verified_catalog(runtime.snapshots, runtime.origin, evidence)
 
     def pull_fields(self, region, delay, universe, dataset_ids):
         if (not isinstance(dataset_ids, list) or not dataset_ids

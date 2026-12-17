@@ -19,7 +19,7 @@ from alpha_research.config import default_config
 from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.cognition_tasks import CognitionTask
 from alpha_research.domain.profile_build import ProfileBuildRequest, ProfilePlanConflict, STAGES
-from alpha_research.integrations.brain.catalog_evidence import LocalProfileCatalog
+from alpha_research.integrations.brain.profile_catalog import LocalProfileCatalog
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository

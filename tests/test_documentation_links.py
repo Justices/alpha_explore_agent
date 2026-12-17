@@ -9,6 +9,8 @@ ACTIVE = (
     "AGENTS.md",
     "design/CURRENT_DESIGN.md",
     "design/RESEARCH_SCOPE.md",
+    # Product requirements maintained under the project agent contract.
+    "design/DATA_PROFILE_REQUIREMENTS.md",
     "design/OFFLINE_VALIDATION.md",
     # Explicitly approved Workbench functional ownership and refactoring design.
     "design/WORKBENCH_REFACTOR_DESIGN.md",

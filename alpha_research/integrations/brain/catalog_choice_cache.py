@@ -98,7 +98,7 @@ class CatalogChoiceCache:
         if not path.is_file() or path.is_symlink():
             return None
         expected = {"region": region, "delay": delay, "universe": universe,
-                    "instrument_type": "EQUITY", "source": runtime.transport.client.base_url + "/data-sets"}
+                    "instrument_type": "EQUITY", "source": runtime.origin + "/data-sets"}
         snapshot, digest, _ = runtime.snapshots.cached(path, expected, "rows")
         if snapshot is None:
             return None
@@ -117,7 +117,7 @@ class CatalogChoiceCache:
                 raise PlatformError("shared runtime closing")
             runtime = self.service.catalog
             account = self.service.identity.namespace()
-            origin = runtime.transport.client.base_url
+            origin = runtime.origin
             if (not isinstance(account, str) or len(account) != 64
                     or any(ch not in "0123456789abcdef" for ch in account)
                     or not isinstance(origin, str) or not origin):
