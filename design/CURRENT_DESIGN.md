@@ -2149,3 +2149,112 @@ Dataset 分类至少考虑经济领域、信息类型、数据来源、生成机
 六原则定向审查：SRP 纯派生与发布/查询/UI 独立；DIP/ISP 使用原 taxonomy、KnowledgeReader/EvidencePublisher，不引入平台/模型权限；OCP 新投影契约与旧记录兼容，不更改 matcher；LSP 原 CAS/发布状态与分类语义保留；LoD UI 仅消费服务端投影。新增纯/仓库契约及浏览器导航用例，未执行测试、构建或真实平台操作；全量原则与集成验收待补。此批不代表 M4 完成。
 
 补充源码核对：Dataset 逻辑 ID 与 Category 归属解耦，同一 scope 下 Category 成员分类索引和 Dataset 字段画像共用身份；分类索引版本独立绑定 Category、规则版本及标签摘要。Category/Dataset 画像版本明确绑定当前目录和规则摘要。新增身份一致性契约测试，尚未执行；此修订与上一提交均为同一未验收施工批次，若其间已生成旧投影，须重建当前分类版本，不将不匹配的投影当作有效证据。
+
+
+### 专项设计复核与缺口收口（2026-12-17，基线 142cdeb）
+
+本节补足上文专项设计的可实施契约；与 §11.1–11.11、AGENTS.md、RESEARCH_SCOPE.md 共同生效。只在本专项范围内具体化旧设计，不修改三类 Alpha 工作流、不新增阶段。以下为目标契约，不是已实现声明。当前优先完成语义归类与画像建设，扩展探针及统计实测另行明确授权。
+
+#### A. 建设范围、模式与覆盖
+
+| 建设目标 | 允许范围 | 完成的分母 |
+| --- | --- | --- |
+| Dataset 分类与语义画像 | 精确 scope 下全部可读 Dataset、单 Category、显式 Dataset 集合 | 冻结的唯一 Dataset ID 集合；多 Category 重叠去重 |
+| DataField 分类及字段族 | 单 Dataset、明确多 Dataset 或明确 Category 展开后的 Dataset 集合 | 各完整字段分区的唯一 (Dataset ID, Field ID) |
+| 单对象语义补齐 | 全部目标成员、明确 Field IDs 或已锁定分类/族成员 | 选定成员集合；同时展示其占完整分区比例 |
+| 已有知识维护 | 仅缺失/过期/定义变化、现有规则重算、明确重新发现规则或人工修订 | 当前计划目标与影响集合分别计数 |
+| 特征诊断 | 已明确 Field IDs、可辨识诊断问题和预算 | 各字段/诊断维度，单独计数，不计入语义完成率 |
+
+全量建设必须能按合法范围启动；单次样本/模型调用预算不等于总覆盖上限。支持先构建 Dataset，再针对其 DataField；也支持独立选择明确字段目标，缺少 Category 画像不阻断单 Dataset。第一批现行 cognition-data 只支持单 Category 或单 Dataset，扩展批量范围应复用 managed task/Campaign 的父子编排或现有等价所有者，不能在浏览器循环 POST。每个子任务保留真实 scope、目录 SHA 和唯一执行标识，禁止跨范围混合分母。用户指定范围是硬约束，不自动扩大。无 Category 的 Dataset 进入显式未归属分区；若现有平台目录不能形成可验证的该分区证据，标 UNRESOLVED，不伪造 Category 或漏报。覆盖完整但没有成员、目录未读、目录失败分别表示；0 分母时覆盖率为 null。
+
+构建模式语义：preview（只读计划）、build_missing（默认只补缺口）、reclassify（固定已有规则）、rediscover（明确授权重新发现规则）、rebuild_selected（明确目标及原因）、diagnostics（独立预研）。名称为拟议模式值，接线时固定 schema；现有 CLI/API 行为不静默改变。计划预览返回实际对象清单摘要、未读取分区、预计模型调用及预算上界，不承诺实际 Token。授权后冻结 scope、目录、选定 ID、规则/语义依赖、模型路由、每对象预期版本及预算；过期或变更时重新预览，不在在途任务替换快照。目录未准备时先显式准备，再构建真实计划。
+
+#### B. 分类轴、标签与字段族
+
+分类轴具有稳定 axis_id、中文显示名、含义、适用对象层级、允许多标签/排他性、标签集合、版本与来源。公共轴优先复用，扩展轴必须有可解释含义；标签拥有稳定 taxon_id、定义、别名、可选 parent_id 与状态。首批兼容自由字符串轴/标签，但不得将同名字面标签直接认作跨 Dataset 同一概念。公共经济概念词表从实际目录归纳和人工复核形成，非硬编码的示例分类结果。禁止把语言翻译、大小写或同义词变化自动当作经济语义变化；经确认的别名映射可共享概念 ID。
+
+| 层级 | 核心轴（缺证据允许 UNKNOWN） |
+| --- | --- |
+| Dataset | economic_domain, economic_object, data_source, generation_mechanism, information_type, temporal_characteristics, indicator_system, research_boundary |
+| DataField | economic_object, information_type, measurement_type, statistical_form, calculation_form, time_basis, forecast_horizon, event_attribute, unit_basis, field_family |
+| 原生独立维度 | Category/Subcategory、MATRIX/VECTOR/GROUP、覆盖、使用量、主题等；仅平台事实，不代替经济分类 |
+
+信息类型区分实际/预测/修正/预期差/分歧/风险/事件等候选概念。字段族是具有共同经济对象与可解释计量或生成关系的逻辑集合，不按 ID 前缀、存储类型或信息类型之一机械归族；命名模式、描述、单位及时间口径须足以支持共同定义。一个字段可属于多个不同目的的族，分类轴若声明排他则保留冲突，不择优掩盖。族记录说明纳入/排除条件、代表成员及其选择理由、可共享语义、不共享属性、成员变体（期限、统计形式、方向、单位等）与不确定性。无法判定归属可未入族，即使已有其他标签。规则匹配必须有真实支持，采用受限 matcher；新增受限正则、元数据条件、显式映射须独立验证复杂度/类型/缺失值，禁止任意代码。
+
+族 ID 在当前 v1 仍以 account/origin/scope/dataset/axis/label 生成；这是现有实现，不是永久跨词表身份。引入稳定 taxon_id 后，标签重命名/合并/拆分应记录显式旧新身份关系、规则变更预览及历史映射；不可原地重写已发布身份或静默自动合并。跨 Dataset 的相近字段族只能先建立 EconomicConcept/候选关联，不能合并平台字段身份或统计观测，更不能放宽 Regular 单 Dataset 约束。身份范围沿用现有 region/delay/universe；若平台扩展 instrument_type 等身份条件，须先核实并版本化，不能默认混同。
+
+#### C. 画像内容及证据字段
+
+统一 FieldProfile 是聚合读模型，不是另一份原始目录或探针仓库。每个画像由不同证据所有者提供内容；每个 claim 保留类型、来源 ref+SHA、目标字段/族/数据集、适用 scope、限制、观测时间（若有）、模型调用/规则版本、状态及历史。明确区别原生字段缺失与模型无法判断。不得为了补齐 schema 强行生成推断。
+
+| 画像 | 必须设计的内容 |
+| --- | --- |
+| CategoryProfile | 原生归属、经济主题、Dataset 分类树/矩阵、语义覆盖、跨类关系假设、未归属及冲突 |
+| DatasetProfile | 原生名称/描述/来源，经济对象、生成机制、信息/时间/单位口径、指标体系、命名规律、字段/族分布、质量局限、研究机会；独立对象主张不由 Category 总体主张冒充 |
+| FieldFamily | 稳定身份、成员 ID 与定义摘要、公共语义、变体矩阵、关系、语义支持成员、冲突及可比实测覆盖；不把代表样本等同全族 |
+| FieldProfile | 完整原生定义与来源；分类标签、族关系；自身经济对象、计量、统计、时间/预测期限、单位、信息事件、更新/披露属性、质量风险与研究机会；已有诊断引用及历史；独立未知/冲突状态 |
+
+平台事实列复用当前 field_catalog_metadata：type、alphaCount、userCount、coverage、dateCoverage、pyramidMultiplier、themes、underutilized、dateCreated、dataset/category/subcategory、scope；缺失不填默认值，units/updateFrequency/publicationLag 等仅在真实来源支持时展示。pyramidMultiplier 是平台元数据，不推断信号价值；覆盖率与用户数不代表预测效果。区分模型推断的风险或机会与实测验证。关系采用 §11.4 既有节点/边语义，保留 PLATFORM_CONTAINS、CLASSIFIED_AS、MEMBER_OF 的区别；同指标跨期限、预期/实际、组成/总量、标准化、互补/冗余、领先滞后为证据化假设，未验证不得当作数值关系。族的公共语义建设需要以代表成员及反例为证据单独推断；现行 classified_profiles 仅派生支持样本主张，不代表此功能已实现。
+
+#### D. 增量、语义复用与失效
+
+保留完整目录 SHA 及原始定义指纹，另以明确版本化白名单构造 semantic_input_sha256（仅实际参与语义分析的字段、必要的上下文和分类依赖），区分动态平台统计和稳定语义输入；不能从完整行 hash 相等之外的任意近似自行断定内容等价。模型、prompt/schema、分类规则、族语义版本及输入指纹分别记录。规则变更只使实际依赖该规则的结果重新评估，不无条件重做所有语义。成员稳定性、变更差异与复用理由可审计。
+
+| 变化 | 应对 |
+| --- | --- |
+| 目录整体 SHA 变，目标定义及实际语义输入不变 | 校验旧归档来源与新目录成员身份/输入等价后，用当前证据引用原有效主张及原调用 lineage；不调用模型，不把历史观测改为当前观测 |
+| 描述、经济语义输入、必要分类依赖改变 | 仅标记受影响语义过期，进入待建队列 |
+| 动态覆盖率、userCount、alphaCount、multiplier 等变化 | 更新原生事实及依赖它的诊断/统计；只有实际进入语义输入时才触发语义失效 |
+| 新增成员、删除成员 | 新增按现有规则分类并补语义；删除保留历史并从当前成员/分母移除；不能静默替换运行任务 |
+| 模型/prompt/schema、规则或族定义变更 | 记录旧版本；按兼容策略判断可复用、待复核或需重建，不自动覆盖人工确认 |
+| 来源损坏、无法核验旧归档、账号或 scope 错配 | 拒绝复用、UNAVAILABLE 或待重建；不删除原证据 |
+
+现有 FieldSemanticQuery 要求整个 partition SHA 一致，FieldSemanticDiscovery 每次重新抽样；因此“只分析新增/变化成员”仍是待实现功能，不能直接放宽查询条件。新版本必须用可核验的 rebind 记录证明旧主张如何绑定当前目录，不能修改旧记录或让旧 ref 指向 latest。已冻结研究继续使用原版本。画像记录内容变化需产生新版本，派生投影契约变化必须显式版本化。对旧 classified_profiles_v1（包括同一未验收批次之间产生的投影）须按已知 schema 核验或显式重建；同目录 SHA 下的 taxonomy refresh UNCHANGED 分支不能让损坏/过时派生投影永远无法修复。修复采用可核对来源、明确 expected CAS 的新版本，旧记录保留；不把全部 UNAVAILABLE 当作无历史可直接覆盖。
+
+#### E. 分包、模型治理、构建进度与故障恢复
+
+应用编排只依赖现有 catalog、taxonomy、semantic decision port、KnowledgeReader/EvidencePublisher、managed task、model journal。冻结计划（逻辑 ProfileBuildPlan）记录 task/operation ID、scope、真实目标/顺序、各目录 SHA、目标版本/依赖、预算、计划摘要。全量 Dataset/Field 语义分析按稳定排序及缺口选择明确成员包；每包不超过现行任务上限 100 对象，模型实际 prompt 仍受字节/token 和 governance 限制；单包可再拆成更小调用，不截断未处理成员冒充完成。100 不是新总量配额，完整建设在明确授权的总预算内分批推进；预算耗尽保留剩余待处理对象。优先规则和族公共语义复用，字段特有差异必须独立核对；避免为同类字段无差别发送全量重复模型上下文。独立 Dataset 语义调用必须针对该 Dataset 的冻结真实描述/字段证据，而非把 Category 样本总体主张复制到每个成员。
+
+执行阶段：PLAN_FROZEN → 按目标/包分类与语义 → 单对象或有界包校验发布 → 进度持久化 → 汇总；诊断另行启动，不作为语义完成门槛。模型请求前固定输入与 expected 版本；回执先持久化再发布，发布成功后记录版本与游标。中途崩溃按同一冻结模型请求、回执和 CAS 核对接续，不重新抽样；已发布对象不重复调用。现行 DataCognition 先收集整批语义后发布、且发布时读取 latest：后续必须整改为可恢复逐包/逐对象提交和固定 CAS，防止中途失败丢失进度、覆盖并发知识。UNKNOWN（定义不足/无支持主张）应持久化原因及输入版本，避免无效反复调用；模型协议失败、超时、读取故障属 FAILED/UNRESOLVED，不是 UNKNOWN。冲突保留竞争版本，不自动选择或改变 expected 重试。停止后不派发新调用、不强制取消已发送远端模型、不丢已保存结果；恢复复用原任务身份和冻结计划，兼容性检查失败则保留历史并要求显式新任务。授权、max_calls/max_reported_tokens、并发、失败策略仍由原治理；认知 0 Simulation 槽，不新增第二调度器。
+
+进度区分任务状态、分类覆盖、语义评估、证据可用性、发布状态与诊断覆盖。唯一目标集合下每对象当前状态互斥计数：PENDING/RUNNING/PROPOSED/UNKNOWN/STALE/CONFLICT/UNAVAILABLE/FAILED（必要时记录 NOT_APPLICABLE 及原因）；历史尝试与当前状态分开。只有所有计划对象有终结评估（包括有依据 UNKNOWN）才能报告计划处理完成；预算不足、技术失败、未扫分区、冲突未解决均单独披露，不称全量画像可用。PROPOSED 表示有来源的语义推断，不等于人工确认、真实观测或通过预测验证。
+
+#### F. 特征画像与质量验证
+
+保留 catalog_field_profile_v1 六维：nominal_coverage、nonzero_ratio、update_cadence、value_bounds、sign_and_center、distribution_shape。每维注明证据状态、适用口径、时间窗口、adapter、settings、来源/版本与局限；平台直接值、间接探针、真实观测分列。没有原始样本或明确分母时不能补写原始分位数、方差、相关性、发布日期、前视性判断等。后续可按研究问题扩展时序稳定/持续性、横截面差异、缺失/异常/更新、冗余等，但不作为本轮语义建设必做实测。
+
+族/数据集统计只汇总可比较成员：明确 scope、adapter、定义、单位、测量方法、窗口、样本及时间一致性；对每维记录符合条件的成员数、实际有效观测数、未测/不可比数、来源版本和聚合方法。不能将覆盖率直接相加或把不同分母的比例当同一总体；成员值聚合与股票级统计明确区别。质量验收不以100%归类为单一目标：需要分类准确性抽查（按族/类型/低置信和未归类分层选样）、规则过宽/过窄与冲突复核、反例及新增成员回归、语义主张来源支持核对。抽查记录样本、人工/独立验证依据、正确/错误/未知分母，不在无数据时承诺固定准确率；异常分类可人工修订并发布新版本，保留原规则、理由、影响预览。数值实测与经济假设验证保持各自证据门槛。
+
+#### G. 服务边界、持久化与工作台验收
+
+| 责任所有者 | 现行入口及后续责任 |
+| --- | --- |
+| Platform Foundation | 原目录/身份/保留快照/准备与刷新；不接管经济分类 |
+| Taxonomy 与 classified_profiles | 规则验证、确定性成员归类、同版本派生；不发起模型或 Simulation |
+| Data Cognition 应用 | 计划、缺口、模型语义、包进度与出版协调；复用 cognition_execution 和任务监督器 |
+| IntelligenceRepository | 不可变版本、CAS、冲突、history、可重建索引；新增逻辑种类须校验具体 key/body/evidence 及版本，不复制原目录 |
+| FieldProfileRepository / 预研 | 六维观测的唯一所有者；保留预算、Intent、槽位与恢复 |
+| Workbench Query/HTTP | 按 scope/对象/版本有界聚合只读；不直读领域私有存储、不做前端权威分类 |
+| Research Intelligence/Execution | 可选消费与反馈 proposal，不能直接覆盖画像或以缺画像阻塞一般研究 |
+
+当前实际任务入口为 POST /api/intelligence/tasks（workflow=data_cognition）及 cognition-data；上文 §11.9 的分域 tasks 路径属早期建议，不是当前已实现路径，不新增平行写入口。已有 GET /api/data-profiles 本地查询、/api/data-profiles/structure、/api/data-profiles/graph、/api/catalog/*、POST /api/data-intelligence/refresh-taxonomy、/api/intelligence/history 和既有任务详情/动作继续复用。新增模式、批量、预览、画像详情/族成员查询需在既有路由所有者内明确 schema、授权、分页上限、版本/operation ID、错误语义和 CLI 等价契约后接入；不能宣称接口已经完成。知识详情/成员分页稳定绑定 scope、筛选及 taxonomy/profile/catalog 版本，旧版本游标不得默默改为当前版本。索引支持按 Dataset/Field/Taxon/Family 反查及缺口扫描、从已验证不可变记录重建；大规模分类与投影避免每页遍历全库或每字段重复加载完整分区，性能基准按 §11.11 PERF-01/02 验证。
+
+当前菜单权威为六一级域、数据画像下五个左侧子菜单：归类与画像构建 /data/build、字段画像 /data/fields、数据集画像 /data-intelligence、研究范围 /catalog、字段预研 /prestudy。数据版图、Category 画像、字段族、分类树/矩阵、关系图、版本与冲突均为数据集/字段画像内的可下钻视图，不另设无依据的一级菜单；构建页唯一负责发起语义建设，任务中心负责运行控制。字段画像 /data/fields 保持本地只读，补齐语义/族引用不得隐式调用平台；结构/图谱页按原明确目录读取授权，联网刷新、模型、诊断分别授权。构建页必须展示覆盖/缺口、目标、计划/预算、现有版本、进度和未完成原因；浏览页必须支持按分类/族搜索、成员分页、原生值/推断/观测分列、证据详情及历史/冲突。用户切换范围、账号、目标时取消或丢弃旧响应，原 pending operation 不可被新请求覆盖。与 WORKBENCH_REFACTOR_DESIGN 的 F05–F08、V01/V05/V06/V07 同步收口。
+
+#### H. 复核后施工清单及退出条件
+
+下表是既有 M4/M5/M6 的细化施工项，不新增阶段；每项以源码、可验证输出及测试证据验收。前置依赖未实现的条目不得提前标 PASS。
+
+| 施工项 | 基线状态 | 必须覆盖的退出条件 |
+| --- | --- | --- |
+| 分类、基础派生画像与版本 | SOURCE_PARTIAL | 现有 taxonomy 权威保留；独立 scope/账号、完整唯一覆盖、标签版本、族身份与成员版本、派生 schema 兼容及显式修复 |
+| 全量 Dataset 分类与独立语义 | PENDING | 全部/Category/指定 Dataset 真实目标含未归属；独立主张、跨类别去重、缺失/冲突、可复用规则 |
+| DataField 分类与字段族归并 | SOURCE_PARTIAL | 全分区规则应用、族纳入/排除及变体、无 field_family 规则时真实缺口、同名隔离、类别变化与人工复核 |
+| 逐对象语义与族公共语义 | PENDING | 支持真实描述/反例，公共与个体分列，持久化有依据 UNKNOWN，非重复调用、版本可核验 |
+| 全量计划与增量编排 | PENDING | >100 对象多包、预算耗尽、停止/崩溃后恢复、成功回执未发布、并发 CAS、重复 operation、未知模型结果、删除/变化成员 |
+| 统一 FieldProfile/关系/统计 | PENDING | 同源分类和族引用、无诊断仍返回字段、实测与推断分列、可比性/分母、过期诊断、无原始样本不伪造统计、关系证据 |
+| 索引、查询与工作台 | SOURCE_PARTIAL | 本地无网络查询、明确准备、分页/版本、五子菜单/旧深链、分类矩阵/成员下钻、计划进度/错误/冲突/历史、权限隔离 |
+| 研究按需消费与反馈 | 既有链路需增量核验 | 冻结版本、有/无画像均可研究、反馈不自动回测、不覆盖权威事实、不改变 RA/PC/SC 与单 Dataset 约束 |
+| 专项集中验收 | PENDING | 固定 HEAD Python 契约/恢复/集成、Node、Vue build、mock E2E 与 backend E2E；现有跨平台验收、实际覆盖与性能基准、人工语义抽查；真实平台/模型另行授权 |
+
+复核结论：基线分类基础不是完整画像实现；本节补齐全量目标、词表与字段族定义、画像字段、语义增量与失效、分包恢复、实测边界、接口/菜单与可执行验收。具体模型语义准确性、真实平台目录覆盖/字段原始样本可获得性、实际成本与性能仍需证据，不能仅凭设计消除这些未知。施工优先序：先修复分类基础投影契约与可恢复语义核心，再接全量计划和统一查询，最后按授权集中验收。前述接口模式与词表字段是本轮设计决策，实际接口与 schema 在源码落地前逐项核对。未修改业务代码，未执行测试/CI、模型、Simulation 或 Alpha 提交，未合并 main。

@@ -21,9 +21,9 @@
 | F02 | 平台基础/平台范围 | Region/Delay/Universe 合法组合、设置 | AR integrations/brain/platform_catalog；WB platform/catalog | catalog/settings；brain-readonly-check | 目录、研究启动 → 数据画像/研究范围；共享选择器 | 复用 |
 | F03 | 平台基础/目录 | Category、Dataset、Field、Operator 原生事实、版本和缓存 | AR integrations/brain/runtime/catalog*, catalog_discovery；WB platform/catalog | catalog/datasets,fields,pull | 数据目录 → 数据画像；算子缓存内部 | 合并 |
 | F04 | 平台基础/传输 | HTTP Session、重试、读取、账号隔离 | AR integrations/brain/client,gateway,runtime/transport | 内部 | 无 → 内部 | 保留 |
-| F05 | 数据认知/字段画像 | 字段定义、类型、语义、六维实测及来源 | AR data_intelligence.py、knowledge/field_profiles,field_semantic_query；QueryService | data-profiles, catalog/fields | 数据目录 → 数据画像/字段画像 | 迁移 |
+| F05 | 数据认知/字段画像 | 字段定义、类型、语义、六维实测及来源 | AR data_intelligence.py、knowledge/field_profiles,field_semantic_query；QueryService | data-profiles, catalog/fields | 数据目录 → 数据画像/字段画像（本地事实、语义及族引用目标） | 迁移 |
 | F06 | 数据认知/数据集画像 | Dataset/Category 分类、语义、关系图谱 | AR knowledge/taxonomy*,classification_graph；WB application/intelligence | data-profiles/structure,graph；data-intelligence/taxonomy,category-taxonomy,refresh-taxonomy | 数据目录 → 数据画像/数据集画像 | 收敛 |
-| F07 | 数据认知/认知任务 | 模型驱动分类与字段语义发现，固定证据发布 | AR application/data_cognition,cognition_execution；WB Commands.start_cognition | intelligence/tasks；cognition-data（应用接受命令） | Catalog 认知操作 → 数据画像对象操作；运行记录进任务列表 | 保留 |
+| F07 | 数据认知/认知任务 | 模型驱动分类与字段语义发现，固定证据发布 | AR application/data_cognition,cognition_execution；WB Commands.start_cognition | intelligence/tasks；cognition-data（应用接受命令） | Catalog 认知操作 → 数据画像/归类与画像构建；运行记录进任务列表 | 保留 |
 | F08 | 数据认知/字段预研 | 明确 Field ID、SHA pin、跨 Dataset 预算、诊断 Simulation | AR workflows/regular/field_prestudy,field_probe_*；WB prestudy_group,Commands.start_prestudy | field-prestudy；prestudy-fields | 字段预研 → 数据画像/字段预研 | 迁移 |
 | F09 | 研究认知/方向 | 研究方向、经济假设与证据来源 | AR research_intelligence.py、knowledge/direction_discovery；WB intelligence | research-intelligence/directions | 研究认知 → 研究知识/研究方向 | 保留 |
 | F10 | 研究认知/知识资产 | 研究方法、信号模式、经济机制记忆、检索 | AR knowledge/mechanisms,research_pattern_discovery,retrieval,research_asset_hints；application/research_knowledge | research-intelligence/assets；knowledge list/show/search | 研究认知 → 研究知识/方法与信号；机制独立展示需投影核实 | 收敛 |
@@ -74,7 +74,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 |---|---|---|
 | 研究总览 | 任务活动、待处理异常、成果统计、容量摘要 | 只读摘要，链接到真实对象，不复制管理操作 |
 | Alpha 研究 | 研究任务（默认）、新建研究 | 三类 Alpha 流程；任务列表可切换全部/Alpha/认知/预研/计划；跨域任务由所属页面发起，在此统一追踪 |
-| 数据画像 | 字段画像、数据集画像、研究范围、字段预研 | 保留 CURRENT_DESIGN 已确认四项；认知任务在对象上下文启动 |
+| 数据画像 | 归类与画像构建、字段画像、数据集画像、研究范围、字段预研 | 五个左侧子菜单；构建由 /data/build 唯一拥有，其他画像页按对象深链跳转；统一任务中心追踪 |
 | 研究知识 | 研究方向、研究方法与信号模式、研究反馈 | 经济机制如有独立可读投影再展示；版本/冲突在对象详情 |
 | 研究成果 | Alpha 列表、候选 Alpha、优选 Alpha、人工记录 | 审核证据在详情；完整审核历史独立子视图/筛选；对比为列表选择操作 |
 | 系统管理（底部） | 平台连接、模型、运行容量与队列、系统诊断 | 只暴露已有安全用例；配置写入能力未实现则明确只读 |
@@ -115,7 +115,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 |---|---|---|
 | A 功能基线与任务应用收敛 | 对 F01–F43 核对调用链和当前 HEAD 差异；确定统一 Task 投影、动作契约、历史孤立证据处理；实现后端复用 | 所有旧任务操作有明确归属；同一语义不产生第二执行通路；锁/版本/授权/回执约束保留 |
 | B Alpha 研究与任务中心 | 统一创建、列表、详情、停止、恢复、续跑、复盘；移除重复六面板与原始路径输入；共享状态 | 三流程及认知/预研任务可追踪；未知 POST 不重发；原 Task/模型/证据保持；旧契约阻断 |
-| C 业务页面重整 | 数据画像四视图、研究知识与反馈、研究成果及人工记录；整合导航与旧路由 | 十个旧菜单全部有归属；无功能遗失；独立预研/认知仍可运行；资格分页与证据来源保留 |
+| C 业务页面重整 | 数据画像五视图、研究知识与反馈、研究成果及人工记录；整合导航与旧路由 | 十个旧菜单全部有归属；无功能遗失；独立预研/认知仍可运行；资格分页与证据来源保留 |
 | D 系统管理及清理 | 凭证、模型、容量、队列、诊断；清理过期说明、重复组件/API 包装，更新 README/迁移矩阵/总体设计必要章节 | 六入口导航；无重复写入口；代码依赖检查、完整离线验收及交接记录 |
 
 ### 验收矩阵（未执行）
@@ -226,3 +226,10 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 ### 字段显示元数据刷新与 Pyramid Multiplier
 
 字段预研区分缓存查询与显式刷新平台字段目录（refresh=1）；明确 Dataset 时复用范围目录校验，不强制刷新整个 Dataset 目录，仅刷新对应完整字段分区及启用的原生筛选结果。完整快照保留历史版本及任务 pin。原生筛选的展示元数据取自同一筛选响应，验证 Dataset/已声明 scope/type/description 一致；完整字段定义及指纹仍取 canonical，不合并回写。缺少有效 pyramidMultiplier 的匹配字段计数独立提示，未知不填默认值。未访问真实账号验证当前缓存内容。
+
+
+## 数据画像专项导航与验收同步（2026-12-17）
+
+现行源码基线 142cdeb；画像领域及建设契约的唯一设计来源是 [CURRENT_DESIGN.md](CURRENT_DESIGN.md) 的「数据认知画像专项实施设计」及「专项设计复核与缺口收口」。本文件仅同步 F05–F08、C/D/E 和 V01/V05/V06/V07 的界面归属与验收，不创建重复领域契约。数据画像五个二级入口由 navigation.js/Router 统一拥有；/data/build 负责归类与语义构建，/data/fields 保持本地只读，/data-intelligence 保留 Category/Dataset/分类/族/关系下钻与历史深链，/catalog 负责平台目录范围，/prestudy 负责明确授权的特征诊断。实际任务写入口继续 POST /api/intelligence/tasks；构建目标、计划/预算、缺口、版本和授权在构建页，任务状态/停止/恢复在既有任务中心。新增计划、批量构建与统一查询尚待实现。
+
+V01 增补五子菜单、旧深链与范围/目标传递；V05 增补分类、字段族、独立语义、完整唯一覆盖、证据类型/版本/冲突、目录/模型/诊断分离授权；V06 增补计划预算、分包/部分状态、停止恢复、陈旧响应丢弃；V07 增补专项契约与分页/构建 E2E。此前固定版本测试证据不覆盖当前基线及后续实现。本次仅设计复核与文档同步，未执行自动化测试或真实操作。
