@@ -103,6 +103,19 @@ export async function datasetStructure(scope, { datasetId, refresh = false, sign
   return body
 }
 
+export async function fieldMemberPage(scope,{datasetId,page=1,pageSize=25,q='',axis='',label='',version='',signal}={}){
+  if(!datasetId)throw new Error('Dataset is required')
+  const p=scopeParams(scope)
+  p.set('dataset_id',datasetId);p.set('page',String(page));p.set('page_size',String(pageSize));p.set('q',q)
+  if(axis||label){if(!axis||!label)throw new Error('Axis and label must be selected together');p.set('axis',axis);p.set('label',label)}
+  if(version)p.set('version',version)
+  const {body}=await getJson('/api/data-profiles/members?'+p,{signal})
+  validatePage(body,pageSize)
+  if(body.dataset_id!==datasetId||typeof body.version!=='string'||!Array.isArray(body.families))
+    throw new Error('Field profile response does not match the selected Dataset')
+  return body
+}
+
 export async function prepareFieldCatalog(scope, datasetIds) {
   const ids=Array.isArray(datasetIds)?[...new Set(datasetIds)]:[datasetIds]
   if (!ids.length || ids.some(id=>typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id))) {

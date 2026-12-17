@@ -86,6 +86,33 @@ def _dataset_members(key, rows, classification):
     return output
 
 
+def _field_members(key, rows, classification, families):
+    """Project exact catalog members without promoting group claims to fields."""
+    assignments = classification["assignments"]
+    conflicts = {}
+    for row in classification["conflicts"]:
+        conflicts.setdefault(row["id"], set()).add(row["axis"])
+    family_ids = {row["label"]: row["family_id"] for row in families}
+    output = []
+    for row in sorted(rows, key=lambda item: item["id"]):
+        member = row["id"]
+        tags = assignments[member]
+        identity = {**_scope(key), "field_id": member}
+        linked = sorted({family_ids[tag["label"]] for tag in tags
+                         if tag["axis"] == FAMILY_AXIS})
+        output.append(_version({
+            "profile_id": fingerprint_json(identity), "field_id": member,
+            "dataset_id": key.dataset_id, "source_definition_sha256": fingerprint_json(row),
+            "rule_version": classification["rule_version"],
+            "classification": tags, "family_ids": linked,
+            "classification_status": ("CONFLICT" if member in conflicts else
+                                      "PROPOSED" if tags else "UNCLASSIFIED"),
+            "conflicting_axes": sorted(conflicts.get(member, ())),
+            "individual_semantic_status": "UNKNOWN", "observations_status": "UNKNOWN",
+        }))
+    return output
+
+
 def classified_profiles(key, evidence, taxonomy, classification, rows, *, discovery=None):
     """Build one deterministic projection from the canonical taxonomy assignment.
 
@@ -136,4 +163,5 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
         "observations_status": "UNKNOWN",
         "family_versions": [row["version"] for row in families]})
     result["field_families"] = families
+    result["field_members"] = _field_members(key, rows, classification, families)
     return result

@@ -150,7 +150,8 @@ class CognitionCommandApplication:
                 result = DataCognition(source, source, TaxonomyDiscovery(decisions), publisher,
                     field_discovery=FieldSemanticDiscovery(decisions), knowledge=knowledge).discover_and_publish(
                     **task.scope, **task.target, maximum=task.maximum, expected=task.expected,
-                    include_field_semantics=task.include_field_semantics)
+                    include_field_semantics=task.include_field_semantics,
+                    field_limit=min(100, max(0, config["model_governance"]["max_calls"] - 1)))
             else:
                 result = ResearchCognition(source, ResearchDirectionDiscovery(decisions), publisher,
                     pattern_discovery=ResearchPatternDiscovery(decisions), knowledge=knowledge).discover_and_publish(

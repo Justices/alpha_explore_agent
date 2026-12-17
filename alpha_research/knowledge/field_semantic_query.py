@@ -21,13 +21,16 @@ class FieldSemanticQuery:
                     result = self.knowledge.latest(key)
                     if result["status"] == "AVAILABLE":
                         body = result["record"]["body"]
+                        value["semantic_sha256"] = result["sha256"]
                         if (body["field_id"] != field["id"] or
                                 body["source_definition_sha256"] != field["definition_sha256"] or
                                 result["record"]["evidence"]["sha256"] != partition["snapshot_sha256"]):
                             value["semantic_status"] = "STALE"
                         else:
-                            value.update(semantic_status="PROPOSED", semantic_sha256=result["sha256"],
-                                         semantic_claims=body["claims"],
+                            status = body["status"]
+                            if status not in {"PROPOSED", "UNKNOWN"}:
+                                raise ValueError("invalid field semantic status")
+                            value.update(semantic_status=status, semantic_claims=body.get("claims", []),
                                          semantic_observations_status=body["observations_status"])
                 except (OSError, RuntimeError, ValueError, KeyError, TypeError):
                     value["semantic_status"] = "UNAVAILABLE"

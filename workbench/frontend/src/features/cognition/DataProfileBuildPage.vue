@@ -2,7 +2,7 @@
 import {computed,onUnmounted,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
-import {catalogSettings,catalogDatasetPage,categoryStructure,datasetStructure} from '../../shared/api/catalog.js'
+import {catalogSettings,catalogDatasetPage,categoryStructure,datasetStructure,fieldMemberPage} from '../../shared/api/catalog.js'
 import {refreshTaxonomy} from '../../shared/api/data-intelligence.js'
 import {exactScope} from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
@@ -17,6 +17,7 @@ const scope=ref({region:query('region'),delay:query('delay'),universe:query('uni
 const mode=ref(query('dataset')?'fields':'datasets')
 const category=ref(query('category')),dataset=ref(query('dataset'))
 const settings=ref(null),directory=ref(null),profile=ref(null),launch=ref(null)
+const members=ref(null),memberSearch=ref(''),memberFamily=ref(''),memberSize=ref(25)
 const search=ref(''),pageSize=ref(20),error=ref(''),notice=ref(''),busy=ref(false),publishing=ref(false)
 let generation=0,controller=null,disposed=false
 const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
@@ -38,7 +39,7 @@ const canBuild=computed(()=>verifiedTarget.value&&profile.value&&profile.value.t
   ['NOT_FOUND','PROPOSED','STALE'].includes(profile.value.taxonomy_status)&&
   (profile.value.taxonomy_status==='NOT_FOUND'||/^[0-9a-f]{64}$/.test(profile.value.taxonomy_sha256||'')))
 function invalidate(){
-  generation++;controller?.abort();busy.value=false;profile.value=null;launch.value=null;error.value='';notice.value=''
+  generation++;controller?.abort();busy.value=false;profile.value=null;launch.value=null;members.value=null;memberFamily.value='';memberSearch.value='';error.value='';notice.value=''
 }
 function scopeChanged(value){
   invalidate();scope.value=value;directory.value=null;category.value='';dataset.value='';search.value=''
@@ -61,7 +62,7 @@ async function readSettings(){
 }
 async function readDirectory(page=1){
   if(!ready.value)return
-  profile.value=null;launch.value=null;directory.value=null
+  profile.value=null;launch.value=null;members.value=null;memberFamily.value='';directory.value=null
   const selected={...scope.value}
   await run(signal=>catalogDatasetPage(selected,{signal,page,pageSize:pageSize.value,q:search.value.trim()}),value=>{
     directory.value=value
@@ -74,7 +75,7 @@ function selectCategory(id){invalidate();category.value=id}
 async function inspect(){
   const target=verifiedTarget.value
   if(!target)return
-  profile.value=null;launch.value=null
+  profile.value=null;launch.value=null;members.value=null
   const selected={...scope.value}
   await run(async signal=>{
     if(target.dataset_id)return datasetStructure(selected,{datasetId:target.dataset_id,signal})
@@ -83,6 +84,17 @@ async function inspect(){
     if(!row)throw new Error('当前 Category 未返回可核对的分类证据')
     return row
   },value=>profile.value=value)
+  if(profile.value&&target.dataset_id)await loadMembers(1)
+}
+async function loadMembers(page=1){
+  const target=verifiedTarget.value
+  if(!target?.dataset_id||!profile.value)return
+  const family=classifiedProfiles.value?.field_families?.find(row=>row.family_id===memberFamily.value)
+  const version=page>1?members.value?.version||'':''
+  members.value=null
+  await run(signal=>fieldMemberPage({...scope.value},{datasetId:target.dataset_id,page,
+    pageSize:memberSize.value,q:memberSearch.value.trim(),axis:family?.axis||'',
+    label:family?.label||'',version,signal}),value=>members.value=value)
 }
 function openBuild(){
   if(!canBuild.value||busy.value||publishing.value)return
@@ -145,8 +157,28 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <p v-if="datasetMembers.length">逐 Dataset 分类索引 {{datasetMembers.length}}；独立 Dataset 语义画像尚待补齐。</p>
     <p v-if="claims.length">当前分区语义主张（模型推断，非实测）：</p>
     <div v-for="(claim,index) in claims" :key="index" class="notice"><strong>{{claim.axis}}</strong> · {{claim.statement}}<div class="muted">{{claim.limitations}}</div></div>
-    <p class="notice">分类规则对完整分区执行，但模型发现及逐字段语义单次最多覆盖 100 个样本；尚无全量语义覆盖或字段族实测统计聚合证明。六维诊断由字段预研单独负责。</p>
+    <p class="notice">字段语义按模型调用预算分批补全。请在任务结果中核对剩余字段、缺少描述和冲突，再为同一目录版本显式启动下一批；此操作不触发 Simulation。</p>
     <div class="actions"><button class="primary" :disabled="!canBuild||busy||publishing||!!launch" @click="openBuild">构建分类与语义画像</button><button :disabled="!canBuild||!profile.taxonomy_sha256||busy||publishing||!!launch" @click="updateRules">使用现有规则增量归类</button></div>
+  </StatePanel>
+  <StatePanel v-if="profile&&verifiedTarget?.dataset_id" title="字段成员与语义覆盖" :empty="false">
+    <p v-if="profile.field_semantic_coverage" class="notice">逐字段语义 {{profile.field_semantic_coverage.proposed}} / {{profile.field_semantic_coverage.total}}；缺失 {{profile.field_semantic_coverage.missing}}，过期 {{profile.field_semantic_coverage.stale}}，不可读 {{profile.field_semantic_coverage.unavailable}}。语义为推断，实测仍未知。</p>
+    <form class="actions" @submit.prevent="loadMembers(1)">
+      <label>字段搜索 <input v-model="memberSearch" maxlength="200" :disabled="busy||publishing"/></label>
+      <label>字段族 <select v-model="memberFamily" :disabled="busy||publishing" @change="loadMembers(1)">
+        <option value="">全部</option><option v-for="family in families" :key="family.family_id" :value="family.family_id">{{family.label}} ({{family.member_count}})</option>
+      </select></label>
+      <button :disabled="busy||publishing">查询成员</button>
+    </form>
+    <p v-if="members" class="notice">当前目录 {{members.catalog_sha256?.slice(0,12)}}；分类 {{members.taxonomy_status}}；匹配 {{members.total}} 条。</p>
+    <div v-if="members?.items?.length" class="scroll"><table><thead><tr><th>字段 / 原始定义</th><th>分类与字段族</th><th>逐字段语义 / 来源</th></tr></thead><tbody>
+      <tr v-for="row in members.items" :key="row.id">
+        <td>{{row.id}}<div class="muted">{{row.description||row.name||'定义缺失'}} · {{row.type||'类型未知'}}</div><div class="muted">定义 SHA {{row.definition_sha256?.slice(0,12)}}</div></td>
+        <td>{{row.classification_status}}<div v-for="tag in row.classification" :key="tag.axis+tag.label">{{tag.axis}} / {{tag.label}}</div><div v-if="row.conflicting_axes.length" class="warn-text">冲突 {{row.conflicting_axes.join('、')}}</div></td>
+        <td>{{row.semantic_status}}<div v-for="claim in row.semantic_claims" :key="claim.axis">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div><div class="muted">语义 SHA {{row.semantic_sha256?.slice(0,12)||'无'}}；观测 {{row.semantic_observations_status}}</div></td>
+      </tr>
+    </tbody></table></div>
+    <p v-else-if="members">没有匹配的字段成员。</p>
+    <PaginationControls :result="members" :page-size="memberSize" :busy="busy||publishing" @page="loadMembers" @size="memberSize=$event;loadMembers(1)"/>
   </StatePanel>
   <CognitionLaunchPanel v-if="launch" :scope="scope" :target="launch.target" workflow="data_cognition" :expected="launch.expected" :default-field-semantics="true" @started="started" @cancel="launch=null"/>
 </template>

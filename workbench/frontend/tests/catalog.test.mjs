@@ -1,8 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { regions, delays, universes, exactScope, changeScope } from '../src/shared/catalog/scope.js'
-import { catalogDatasetPage, categoryStructure } from '../src/shared/api/catalog.js'
+import { catalogDatasetPage, categoryStructure, fieldMemberPage } from '../src/shared/api/catalog.js'
 const scopes=[{region:'USA',delay:0,universes:['TOP3000']},{region:'USA',delay:1,universes:['TOP1000','TOP3000']},{region:'CHN',delay:1,universes:['TOP2000']}]
+
+test('field member page pins Dataset, family and evidence version',async()=>{
+  const original=globalThis.fetch
+  let requested=''
+  globalThis.fetch=async url=>{
+    requested=String(url)
+    return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>({
+      dataset_id:'analyst10',version:'a'.repeat(64),families:[],items:[{id:'eps'}],
+      page:2,page_size:25,total:26,total_pages:2})}
+  }
+  try{
+    const result=await fieldMemberPage({region:'USA',delay:1,universe:'TOP3000'},
+      {datasetId:'analyst10',page:2,axis:'field_family',label:'EPS',version:'a'.repeat(64)})
+    const query=new URLSearchParams(requested.split('?')[1])
+    assert.equal(requested.split('?')[0],'/api/data-profiles/members')
+    assert.equal(query.get('dataset_id'),'analyst10')
+    assert.equal(query.get('axis'),'field_family')
+    assert.equal(query.get('label'),'EPS')
+    assert.equal(query.get('version'),'a'.repeat(64))
+    assert.equal(result.items[0].id,'eps')
+  }finally{globalThis.fetch=original}
+})
 test('platform options follow exact independent region delay universe scope',()=>{
   assert.deepEqual(regions(scopes),['CHN','USA'])
   assert.deepEqual(delays(scopes,'USA'),[0,1])

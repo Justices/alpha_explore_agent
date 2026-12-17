@@ -20,7 +20,7 @@ from alpha_research.observability import get_logger, failure_detail
 
 logger = get_logger(__name__)
 _POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/simulation-results", "/api/prestudy-results", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/campaign-detail", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
+_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/simulation-results", "/api/prestudy-results", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/campaign-detail", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/members", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
 
 
 def _log_route(path):
@@ -423,6 +423,8 @@ def handler_for(
                     if url.path == "/api/catalog/fields"
                     else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
                     if url.path == "/api/data-profiles/structure"
+                    else {"region", "delay", "universe", "dataset_id", "page", "page_size", "q", "axis", "label", "version"}
+                    if url.path == "/api/data-profiles/members"
                     else {"region", "delay", "universe", "dataset_id", "category_id", "axis", "offset", "limit", "version"}
                     if url.path == "/api/data-profiles/graph"
                     else {"region", "delay", "universe", "dataset_id", "direction_id", "after", "limit"}
@@ -510,6 +512,17 @@ def handler_for(
                             dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
                             axis=params.get("axis") or None, offset=int(params.get("offset", "0")),
                             limit=int(params.get("limit", "25")), version=params.get("version") or None,
+                        )
+                    elif url.path == "/api/data-profiles/members":
+                        from workbench.application.intelligence import WorkbenchIntelligence
+                        if not all(params.get(key) for key in ("region", "delay", "universe", "dataset_id")):
+                            raise ValueError("field member scope and Dataset required")
+                        result = WorkbenchIntelligence(catalog, workspace.root).field_member_page(
+                            region=params["region"], delay=int(params["delay"]),
+                            universe=params["universe"], dataset_id=params["dataset_id"],
+                            page=int(params.get("page", "1")), page_size=int(params.get("page_size", "25")),
+                            q=params.get("q", ""), axis=params.get("axis") or None,
+                            label=params.get("label") or None, version=params.get("version") or None,
                         )
                     elif url.path == "/api/research-intelligence/directions":
                         from workbench.application.intelligence import WorkbenchIntelligence
@@ -668,6 +681,7 @@ def handler_for(
                 "/api/catalog/datasets",
                 "/api/catalog/fields",
                 "/api/data-profiles/structure",
+                "/api/data-profiles/members",
                 "/api/data-profiles/graph",
                 "/api/intelligence/history",
                 "/api/research-intelligence/directions",

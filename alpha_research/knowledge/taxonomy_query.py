@@ -31,8 +31,15 @@ class TaxonomyQuery:
                     profiles = classified_profiles(key, partition["evidence"], taxonomy,
                                                    result["research_classification"], partition["rows"],
                                                    discovery=discovery)
-                    if "classified_profiles" in body and body["classified_profiles"] != profiles:
-                        raise ValueError("stored classified profile differs from canonical taxonomy")
+                    if "classified_profiles" in body:
+                        stored = body["classified_profiles"]
+                        # Earlier v1 projections did not materialize field members.
+                        # Every retained key must still match the canonical source.
+                        if (not isinstance(stored, dict) or
+                                any(key not in profiles or profiles[key] != value
+                                    for key, value in stored.items()) or
+                                any(key not in stored for key in profiles if key != "field_members")):
+                            raise ValueError("stored classified profile differs from canonical taxonomy")
                     result["classified_profiles"] = profiles
                     result["taxonomy_status"] = "PROPOSED"
                     if "semantic_profile" in discovery:

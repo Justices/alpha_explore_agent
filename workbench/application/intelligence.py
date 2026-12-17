@@ -10,22 +10,25 @@ from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
 from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
+from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 from alpha_research.research_intelligence import ResearchIntelligence
 from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 class WorkbenchIntelligence:
     def __init__(self, catalog, state_root):
         self.catalog = catalog
         self.repository = IntelligenceRepository(ProjectLayout.discover().catalog_root(state_root))
-        self.data = DataIntelligence(catalog, catalog, self.repository, catalog)
+        self.field_semantics = FieldSemanticQuery(self.repository)
+        self.data = DataIntelligence(catalog, catalog, self.repository, catalog,
+                                     field_semantics=self.field_semantics)
         self.category_taxonomy = CategoryTaxonomyPublication(catalog, self.repository)
         self.taxonomy = TaxonomyPublication(catalog, self.repository)
         self.taxonomy_refresh = TaxonomyRefresh(self.repository, self.repository, verify=catalog.verify_catalog_evidence)
         self.research = ResearchIntelligence(catalog, self.repository)
         self.graph = ClassificationGraph(catalog, catalog, self.repository)
-        self.field_semantics = FieldSemanticQuery(self.repository)
 
     def enrich_fields(self, result):
         if not result.get("items"):
@@ -40,6 +43,54 @@ class WorkbenchIntelligence:
             items = [{**row, "semantic_status": "UNAVAILABLE", "semantic_sha256": None,
                       "semantic_claims": [], "semantic_observations_status": "UNKNOWN"} for row in result["items"]]
         return {**result, "items": items}
+
+    def field_member_page(self, *, region, delay, universe, dataset_id, page=1, page_size=25,
+                          q="", axis=None, label=None, version=None):
+        """Read one bounded page from exact catalog and optional taxonomy evidence."""
+        validate_page(page, page_size)
+        needle = validate_search(q, "asc")
+        if (axis is None) != (label is None) or any(
+                not isinstance(value, str) or not value or len(value) > 120
+                for value in (axis, label) if value is not None):
+            raise ValueError("invalid field classification filter")
+        partition = self.catalog.field_partition(region=region, delay=delay, universe=universe,
+                                                 dataset_id=dataset_id)
+        taxonomy = TaxonomyQuery(self.repository).read(partition, "dataset_taxonomy")
+        profiles = taxonomy.get("classified_profiles", {})
+        classified = {row["field_id"]: row for row in profiles.get("field_members", [])}
+        stamp = fingerprint_json({"catalog": partition["evidence"],
+                                  "taxonomy_sha256": taxonomy.get("taxonomy_sha256"),
+                                  "taxonomy_status": taxonomy["taxonomy_status"],
+                                  "q": q, "axis": axis, "label": label, "page_size": page_size})
+        if (page > 1 and version is None) or (version is not None and version != stamp):
+            raise ValueError("field profile evidence changed; restart from first page")
+        rows = []
+        for raw in sorted(partition["rows"], key=lambda row: row["id"]):
+            member = classified.get(raw["id"])
+            tags = member["classification"] if member else []
+            if axis is not None and not any(tag["axis"] == axis and tag["label"] == label for tag in tags):
+                continue
+            if not matches_query(raw, needle, ("id", "name", "description")):
+                continue
+            rows.append({"id": raw["id"], "name": raw.get("name"),
+                         "description": raw.get("description"), "type": raw.get("type"),
+                         "units": raw.get("units"), "definition_sha256": fingerprint_json(raw),
+                         "classification": tags,
+                         "classification_status": member["classification_status"] if member else "UNKNOWN",
+                         "conflicting_axes": member["conflicting_axes"] if member else [],
+                         "family_ids": member["family_ids"] if member else [],
+                         "profile_id": member["profile_id"] if member else None,
+                         "profile_version": member["version"] if member else None})
+        selected = page_rows(rows, page=page, page_size=page_size)
+        selected["items"] = self.field_semantics.read(partition, selected["items"])
+        return {**selected, "version": stamp, "scope": partition["scope"],
+                "dataset_id": dataset_id, "catalog_sha256": partition["snapshot_sha256"],
+                "taxonomy_status": taxonomy["taxonomy_status"],
+                "taxonomy_sha256": taxonomy.get("taxonomy_sha256"),
+                "coverage": profiles.get("coverage"),
+                "families": [{"id": row["family_id"], "label": row["label"],
+                              "count": row["member_count"], "version": row["version"]}
+                             for row in profiles.get("field_families", [])]}
 
     def category_structure(self, *, region, delay, universe, category=None, refresh=False,
                            page=1, page_size=20, q="", direction="asc"):

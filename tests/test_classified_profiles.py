@@ -1,6 +1,7 @@
 """Pure and repository-level contracts for the first data profile layer."""
 import unittest
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 from alpha_research.knowledge.classified_profiles import classified_profiles
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal
@@ -59,6 +60,13 @@ class ClassifiedProfilesTests(unittest.TestCase):
         self.assertEqual(len(earnings["semantic_claims"]), 1)
         self.assertEqual(revision["semantic_status"], "UNKNOWN")
         self.assertEqual(earnings["observations_status"], "UNKNOWN")
+        fields = {row["field_id"]: row for row in result["field_members"]}
+        self.assertEqual(len(fields), result["coverage"]["total"])
+        self.assertEqual(len(fields["eps_revision"]["family_ids"]), 2)
+        self.assertEqual(fields["eps_revision"]["classification_status"], "CONFLICT")
+        self.assertEqual(fields["opaque"]["classification_status"], "UNCLASSIFIED")
+        self.assertEqual(fields["eps_mean"]["individual_semantic_status"], "UNKNOWN")
+        self.assertNotIn("semantic_claims", fields["eps_mean"])
 
     def test_identity_stable_but_version_changes_and_stale_claims_are_excluded(self):
         first = self.build()["field_families"][0]
@@ -70,6 +78,15 @@ class ClassifiedProfilesTests(unittest.TestCase):
         self.assertEqual(later["semantic_status"], "STALE")
         other = self.build(ev=evidence(dataset="other"))["field_families"][0]
         self.assertNotEqual(first["family_id"], other["family_id"])
+        old_field = self.build()["field_members"][0]
+        new_field = next(row for row in self.build(self.rows + [{"id": "eps_future"}])["field_members"]
+                         if row["field_id"] == old_field["field_id"])
+        self.assertEqual(old_field["profile_id"], new_field["profile_id"])
+        changed = [{**row, "description": "updated"} if row["id"] == old_field["field_id"] else row
+                   for row in self.rows]
+        changed_field = next(row for row in self.build(changed)["field_members"]
+                             if row["field_id"] == old_field["field_id"])
+        self.assertNotEqual(old_field["version"], changed_field["version"])
 
     def test_category_member_profiles_do_not_inherit_group_claims(self):
         ev = evidence(kind="dataset_catalog")
@@ -109,8 +126,15 @@ class ClassifiedProfilesTests(unittest.TestCase):
             partition = {"evidence": self.ev, "snapshot_sha256": self.ev["sha256"], "rows": self.rows}
             query = TaxonomyQuery(repository)
             self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
+            legacy_projection = self.build()
+            legacy_projection.pop("field_members")
+            legacy["classified_profiles"] = legacy_projection
+            legacy_receipt = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"),
+                                                expected=old["sha256"])
+            self.assertEqual(legacy_receipt["status"], "PUBLISHED")
+            self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
             published = publish_classification(repository, self.key, self.ev, self.tax, self.rows,
-                                               "fixture", old["sha256"], discovery=self.discovery)
+                                               "fixture", legacy_receipt["sha256"], discovery=self.discovery)
             self.assertEqual(published["status"], "PUBLISHED")
             self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
             ev = evidence(sha="d")
@@ -132,3 +156,44 @@ class ClassifiedProfilesTests(unittest.TestCase):
         classification["classified_count"] = 99
         with self.assertRaises(ValueError):
             classified_profiles(self.key, self.ev, self.tax, classification, self.rows)
+
+    def test_legacy_member_projection_is_recomputed_and_divergence_rejected(self):
+        partition = {"evidence": self.ev, "snapshot_sha256": self.ev["sha256"], "rows": self.rows}
+        legacy = self.build()
+        legacy.pop("field_members")
+        body = {"specification": self.tax.specification(), "classification": self.tax.classify(self.rows),
+                "member_inputs": self.tax.member_inputs(self.rows), "discovery": self.discovery,
+                "classified_profiles": legacy}
+        saved = {"status": "AVAILABLE", "sha256": "e" * 64,
+                 "record": proposal(self.key, self.ev, body, "fixture")}
+        knowledge = type("Knowledge", (), {"latest": lambda self, key: saved})()
+        self.assertEqual(TaxonomyQuery(knowledge).read(partition, "dataset_taxonomy")["classified_profiles"],
+                         self.build())
+        legacy["coverage"]["classified"] = 999
+        self.assertEqual(TaxonomyQuery(knowledge).read(partition, "dataset_taxonomy")["taxonomy_status"],
+                         "UNAVAILABLE")
+
+    def test_member_page_filters_family_and_pins_evidence(self):
+        from workbench.application.intelligence import WorkbenchIntelligence
+        partition = {"evidence": self.ev, "snapshot_sha256": self.ev["sha256"], "rows": self.rows,
+                     "scope": self.key.scope}
+        body = {"specification": self.tax.specification(), "classification": self.tax.classify(self.rows),
+                "member_inputs": self.tax.member_inputs(self.rows), "discovery": self.discovery}
+        saved = {"status": "AVAILABLE", "sha256": "e" * 64,
+                 "record": proposal(self.key, self.ev, body, "fixture")}
+        app = WorkbenchIntelligence.__new__(WorkbenchIntelligence)
+        app.catalog = SimpleNamespace(field_partition=lambda **kwargs: partition)
+        app.repository = SimpleNamespace(latest=lambda key: saved)
+        app.field_semantics = SimpleNamespace(read=lambda source, rows: [
+            {**row, "semantic_status": "NOT_FOUND", "semantic_claims": [],
+             "semantic_observations_status": "UNKNOWN"} for row in rows])
+        params = {**self.key.scope, "dataset_id": self.key.dataset_id, "page_size": 1,
+                  "axis": "field_family", "label": "earnings"}
+        first = app.field_member_page(**params)
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(first["items"][0]["classification_status"], "PROPOSED")
+        self.assertEqual(first["items"][0]["semantic_status"], "NOT_FOUND")
+        second = app.field_member_page(**params, page=2, version=first["version"])
+        self.assertNotEqual(first["items"][0]["id"], second["items"][0]["id"])
+        with self.assertRaises(ValueError):
+            app.field_member_page(**params, page=2, version="f" * 64)

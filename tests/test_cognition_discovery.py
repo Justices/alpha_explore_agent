@@ -143,8 +143,11 @@ class CognitionDiscoveryTests(unittest.TestCase):
         self.assertEqual([task for task, _ in calls],
                          ["discover_data_taxonomy_v2", "discover_field_semantics_v1"])
         self.assertEqual(result["field_semantics"]["sample_count"], 2)
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(result["field_semantics"]["unknown_count"], 1)
+        self.assertFalse(result["field_semantics"]["sample_complete"])
         self.assertEqual({row["field_id"]: row["status"] for row in result["field_semantics"]["items"]},
-                         {"eps_revision": "PUBLISHED", "opaque": "UNKNOWN"})
+                         {"eps_revision": "PUBLISHED", "opaque": "PUBLISHED"})
         key = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "eps_revision")
         saved = repository.latest(key)["record"]["body"]
         self.assertEqual(saved["source_definition_sha256"], fingerprint_json(self.partition["rows"][0]))
@@ -176,7 +179,68 @@ class CognitionDiscoveryTests(unittest.TestCase):
         self.assertEqual(app.enrich_fields({**page, "snapshot_sha256": "e" * 64})["items"][0]["semantic_status"],
                          "UNAVAILABLE")
         missing = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "opaque")
-        self.assertEqual(repository.latest(missing)["status"], "NOT_FOUND")
+        self.assertEqual(repository.latest(missing)["record"]["body"]["status"], "UNKNOWN")
+        opaque = [{"id": "opaque", "definition_sha256": fingerprint_json(self.partition["rows"][1])}]
+        self.assertEqual(query.read(self.partition, opaque)[0]["semantic_status"], "UNKNOWN")
+
+    def test_field_semantics_incrementally_reuse_exact_saved_members(self):
+        from alpha_research.application.data_cognition import DataCognition
+        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
+        from alpha_research.state.fingerprint import fingerprint_json
+
+        self.partition["rows"] = [{"id": "a_missing", "type": "MATRIX"}] + [
+            {"id": f"f{i}", "name": f"Economic field {i}", "type": "MATRIX"}
+            for i in range(3)]
+        self.partition["cognition_schema_version"] = 3
+        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
+        self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
+            scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
+            observed_at="2026-01-01T00:00:00+00:00", retained=True)
+        answer = {"rules": [], "exclusive_axes": [], "rationale": "No supported rule", "limitations": [],
+                  "semantic_profile": {"claims": [], "relations": []}}
+        calls = []
+        def decide(task, context):
+            calls.append((task, context))
+            decision = answer if task == "discover_data_taxonomy_v2" else {
+                "claims": [{"axis": "economic_domain", "statement": "Inferred economic measure",
+                            "limitations": "Only the supplied name is known"}], "limitations": []}
+            return {"decision": decision, "call_id": "c" * 32, "research_id": "intelligence:fixture"}
+        records = {}
+        def latest(key):
+            value = records.get((key.kind, key.entity_id))
+            return {"status": "AVAILABLE", **value} if value else {"status": "NOT_FOUND", "sha256": None}
+        def publish(key, record, *, expected):
+            identity = (key.kind, key.entity_id)
+            current = records.get(identity)
+            digest = fingerprint_json(record)
+            if current and current["sha256"] == digest:
+                return {"status": "UNCHANGED", "sha256": digest}
+            if (current or {}).get("sha256") != expected:
+                return {"status": "CONFLICT", "sha256": digest}
+            records[identity] = {"sha256": digest, "record": record}
+            return {"status": "PUBLISHED", "sha256": digest}
+        repository = SimpleNamespace(latest=latest, publish=publish)
+        fields = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
+        service = DataCognition(fields, SimpleNamespace(), TaxonomyDiscovery(SimpleNamespace(decide=decide)),
+                                repository, field_discovery=FieldSemanticDiscovery(SimpleNamespace(decide=decide)),
+                                knowledge=repository)
+        previous = None
+        for expected_remaining in (2, 1, 0):
+            result = service.discover_and_publish(**self.partition["scope"], dataset_id="d1",
+                include_field_semantics=True, field_limit=1, expected=previous)
+            previous = result["sha256"]
+            self.assertEqual(result["field_semantics"]["remaining_count"], expected_remaining)
+            self.assertEqual(result["status"], "PARTIAL")
+            self.assertEqual(result["field_semantics"]["unknown_count"], 1)
+        self.assertEqual([context["field"]["id"] for task, context in calls
+                          if task == "discover_field_semantics_v1"], ["f0", "f1", "f2"])
+        self.assertEqual(sum(task == "discover_data_taxonomy_v2" for task, _ in calls), 1)
+        for row in self.partition["rows"][1:]:
+            key = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", row["id"])
+            self.assertEqual(repository.latest(key)["record"]["body"]["source_definition_sha256"],
+                             fingerprint_json(row))
+        missing = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "a_missing")
+        self.assertEqual(repository.latest(missing)["record"]["body"]["reason"], "DESCRIPTION_UNAVAILABLE")
 
     def test_field_semantics_reject_unsupported_axis(self):
         self.partition["rows"] = [{"id": "x", "description": "described"}]

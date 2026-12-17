@@ -4,6 +4,7 @@ from typing import Protocol
 from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, RetainedCategoryDirectory
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 class DatasetDirectory(Protocol):
@@ -14,6 +15,10 @@ class FieldDirectory(Protocol):
     def field_partition(self, *, region, delay, universe, dataset_id, refresh=False) -> dict: ...
 
 
+class FieldSemanticReader(Protocol):
+    def read(self, partition: dict, fields: list) -> list: ...
+
+
 class DataIntelligence:
     """Independent read-only structural profiling use cases.
 
@@ -22,11 +27,13 @@ class DataIntelligence:
     """
     def __init__(self, datasets: DatasetDirectory, fields: FieldDirectory,
                  knowledge: KnowledgeReader | None = None,
-                 categories: RetainedCategoryDirectory | None = None):
+                 categories: RetainedCategoryDirectory | None = None,
+                 field_semantics: FieldSemanticReader | None = None):
         self.datasets = datasets
         self.fields = fields
         self.taxonomies = TaxonomyQuery(knowledge) if knowledge is not None else None
         self.category_source = categories
+        self.field_semantics = field_semantics
 
     def categories(self, *, region, delay, universe, category=None, refresh=False, taxonomy=None):
         result = self.datasets.datasets(region, delay, universe, refresh=refresh)
@@ -91,4 +98,14 @@ class DataIntelligence:
             result["taxonomy_status"] = "PROPOSED"
         elif self.taxonomies is not None:
             result.update(self.taxonomies.read(evidence, "dataset_taxonomy"))
+        if self.field_semantics is not None:
+            semantic_rows = self.field_semantics.read(evidence, [
+                {"id": row["id"], "definition_sha256": fingerprint_json(row)} for row in rows])
+            semantic_counts = Counter(row["semantic_status"] for row in semantic_rows)
+            result["field_semantic_coverage"] = {
+                "total": len(rows), "proposed": semantic_counts["PROPOSED"],
+                "missing": semantic_counts["NOT_FOUND"], "stale": semantic_counts["STALE"],
+                "unavailable": semantic_counts["UNAVAILABLE"],
+                "catalog_sha256": evidence["snapshot_sha256"],
+            }
         return result

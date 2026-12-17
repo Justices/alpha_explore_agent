@@ -105,6 +105,21 @@ class StructuralProfileTests(unittest.TestCase):
         self.assertEqual(enriched["research_classification"]["classified_count"], 2)
         self.assertEqual(enriched["taxonomy_status"], "PROPOSED")
 
+    def test_semantic_coverage_counts_exact_catalog_members_without_claiming_observation(self):
+        seen = []
+        def read(partition, fields):
+            seen.extend(fields)
+            return [{**field, "semantic_status": status} for field, status in zip(fields,
+                    ("PROPOSED", "STALE", "NOT_FOUND"))]
+        service = DataIntelligence(SimpleNamespace(datasets=self.catalog),
+            SimpleNamespace(field_partition=self.partition), field_semantics=SimpleNamespace(read=read))
+        result = service.dataset(**self.scope, dataset_id="d1")
+        self.assertEqual(result["field_semantic_coverage"], {
+            "total": 3, "proposed": 1, "missing": 1, "stale": 1, "unavailable": 0,
+            "catalog_sha256": "b" * 64})
+        self.assertEqual([field["id"] for field in seen], ["eps_revision", "eps_mean", "unknown"])
+        self.assertTrue(all(len(field["definition_sha256"]) == 64 for field in seen))
+
 
 if __name__ == "__main__":
     unittest.main()
