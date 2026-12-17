@@ -7,6 +7,7 @@ from alpha_research.knowledge.cognition_discovery import _result, _limitations, 
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.knowledge.semantic_claims import PROFILE_AXES
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.knowledge.semantic_inputs import field_input
 
 
 class FieldSemanticDiscovery:
@@ -50,6 +51,8 @@ class FieldSemanticDiscovery:
                 claims.append({**claim, "evidence_kind": "SEMANTIC_INFERRED", "status": "PROPOSED"})
             output.append({"field_id": field_id, "status": "PROPOSED" if claims else "UNKNOWN",
                            "source_definition_sha256": source_sha, "claims": claims,
+                           "semantic_input_sha256": field_input(rows[field_id]),
+                           **({"reason": "NO_SUPPORTED_CLAIM"} if not claims else {}),
                            "limitations": decision["limitations"], "lineage": lineage,
                            "observations_status": "UNKNOWN"})
         return {"items": output, "sample_count": sample["sample_count"],

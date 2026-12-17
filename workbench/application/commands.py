@@ -135,7 +135,8 @@ class WorkbenchCommands:
         from alpha_research.domain.cognition_tasks import CognitionTask, COGNITION_WORKFLOWS
         common = {"workflow", "region", "delay", "universe", "maximum", "lead", "executor",
                   "allow_model_call", "operation_id"}
-        target = set(request) - common - {"include_field_semantics", "include_signal_patterns"}
+        target = set(request) - common - {"include_field_semantics", "include_dataset_semantics",
+                                          "include_signal_patterns"}
         if (not common <= set(request) or request["workflow"] not in COGNITION_WORKFLOWS
                 or request["allow_model_call"] is not True
                 or type(request["delay"]) is not int or type(request["maximum"]) is not int
@@ -144,9 +145,13 @@ class WorkbenchCommands:
             raise ValueError("认知任务需要明确模型授权、范围和任务标识")
         data = request["workflow"] == "data_cognition"
         include_field_semantics = request.get("include_field_semantics", False)
+        include_dataset_semantics = request.get("include_dataset_semantics", False)
         include_signal_patterns = request.get("include_signal_patterns", False)
         if type(include_field_semantics) is not bool or (include_field_semantics and not data):
             raise ValueError("逐字段语义仅适用于数据认知")
+        if type(include_dataset_semantics) is not bool or (include_dataset_semantics and
+                (not data or "dataset_id" not in target)):
+            raise ValueError("独立 Dataset 语义仅适用于 Dataset 数据认知")
         if type(include_signal_patterns) is not bool or (include_signal_patterns and data):
             raise ValueError("信号模式仅适用于研究认知")
         if target not in ({"dataset_id"}, {"category_id"}, {"dataset_id", "expected"}, {"category_id", "expected"}) or (
@@ -162,6 +167,8 @@ class WorkbenchCommands:
                    "--sample-size", str(request["maximum"]), "--allow-model-call"]
         if include_field_semantics:
             command.append("--include-field-semantics")
+        if include_dataset_semantics:
+            command.append("--include-dataset-semantics")
         if include_signal_patterns:
             command.append("--include-signal-patterns")
         if request.get("expected") is not None:

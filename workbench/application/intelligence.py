@@ -6,6 +6,7 @@ manual publication and query use cases.
 from alpha_research.data_intelligence import DataIntelligence
 from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
+from alpha_research.knowledge.dataset_semantic_query import DatasetSemanticQuery
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
@@ -22,8 +23,11 @@ class WorkbenchIntelligence:
         self.catalog = catalog
         self.repository = IntelligenceRepository(ProjectLayout.discover().catalog_root(state_root))
         self.field_semantics = FieldSemanticQuery(self.repository)
+        self.dataset_semantics = DatasetSemanticQuery(self.repository)
         self.data = DataIntelligence(catalog, catalog, self.repository, catalog,
-                                     field_semantics=self.field_semantics)
+                                     field_semantics=self.field_semantics,
+                                     dataset_semantics=self.dataset_semantics,
+                                     scope_datasets=catalog)
         self.category_taxonomy = CategoryTaxonomyPublication(catalog, self.repository)
         self.taxonomy = TaxonomyPublication(catalog, self.repository)
         self.taxonomy_refresh = TaxonomyRefresh(self.repository, self.repository, verify=catalog.verify_catalog_evidence)

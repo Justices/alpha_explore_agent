@@ -86,6 +86,10 @@ class CognitionAdmissionTests(unittest.TestCase):
                 WorkbenchCommands(workspace).start_cognition({**req, "allow_model_call": False}, None)
             WorkbenchCommands(workspace).start_cognition({**req, "include_field_semantics": True}, None)
             self.assertTrue(CognitionTask.parse(app.start.call_args.args[1]).include_field_semantics)
+            WorkbenchCommands(workspace).start_cognition({**req, "include_dataset_semantics": True}, None)
+            self.assertTrue(CognitionTask.parse(app.start.call_args.args[1]).include_dataset_semantics)
+            with self.assertRaises(ValueError):
+                WorkbenchCommands(workspace).start_cognition({**req, "include_dataset_semantics": "true"}, None)
             with self.assertRaises(ValueError):
                 WorkbenchCommands(workspace).start_cognition({**req, "workflow": "research_cognition",
                     "include_field_semantics": True}, None)
@@ -95,6 +99,9 @@ class CognitionAdmissionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             CognitionTask.parse(["cognition-data", "--region", "USA", "--delay", "1", "--universe", "TOP3000",
                 "--category", "analyst", "--allow-model-call", "--include-field-semantics"])
+        with self.assertRaises(ValueError):
+            CognitionTask.parse(["cognition-data", "--region", "USA", "--delay", "1", "--universe", "TOP3000",
+                "--category", "analyst", "--allow-model-call", "--include-dataset-semantics"])
 
     def test_terminal_projection_is_not_a_simulation_receipt(self):
         report = {"status": "PUBLISHED", "cognition_result_ref": "result.json",

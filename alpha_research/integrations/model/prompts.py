@@ -7,6 +7,15 @@ from alpha_research.domain.field_probe_policy import (
 
 
 TASK_INSTRUCTIONS = {
+    "discover_dataset_semantics_v1": (
+        "Analyze only the frozen native Dataset definition and its bounded field sample. Return exactly "
+        "{claims, limitations}. Each claim has {axis, statement, limitations}; axes are economic_domain, "
+        "economic_object, data_source, generation_mechanism, information_type, temporal_characteristics, "
+        "indicator_system, research_boundary, quality_risks, research_opportunities. At most one claim per axis. "
+        "State that interpretations are inferred from supplied definitions, not measured member properties. "
+        "Leave claims empty when the Dataset description and field evidence cannot support them. "
+        "Do not invent fields, values, update timing, predictive results or platform properties. No tools or simulations."
+    ),
     "discover_research_patterns_v1": (
         "Using only the supplied frozen Dataset field sample and proposed research directions, return exactly "
         "{methods, patterns, limitations}. Each method has {id, name, purpose, preconditions, limitations}. "

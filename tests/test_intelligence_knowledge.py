@@ -7,7 +7,9 @@ import unittest
 from alpha_research.data_intelligence import DataIntelligence
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
-from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
+from alpha_research.knowledge.taxonomy_publication import (
+    TaxonomyPublication, CategoryTaxonomyPublication, ScopeDatasetTaxonomyPublication,
+)
 from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.research_intelligence import ResearchIntelligence
 
@@ -63,6 +65,32 @@ class KnowledgeContracts(unittest.TestCase):
         self.assertEqual(updated["status"], "PUBLISHED")
         self.assertEqual(updated["sha256"], conflict["sha256"])
         self.assertEqual(self.repo.version(self.key(), first["sha256"])["status"], "AVAILABLE")
+
+    def test_scope_dataset_taxonomy_covers_uncategorized_members_and_is_scope_bound(self):
+        rows = [{"id": "d1", "name": "Analyst data", "category": {"id": "analyst"}},
+                {"id": "d2", "name": "Uncategorized data"}]
+        def scope_partition(*, region, delay, universe, retain=False):
+            scope = {"region": region, "delay": delay, "universe": universe}
+            return {"rows": rows, "snapshot_sha256": self.digest, "scope": scope,
+                    "evidence": {"kind": "dataset_scope_catalog", "scope": scope,
+                                 "account_namespace": self.account,
+                                 "origin": "https://example.invalid", "sha256": self.digest,
+                                 "retained": retain, "observed_at": "2026-01-01T00:00:00+00:00"}}
+        publisher = ScopeDatasetTaxonomyPublication(
+            SimpleNamespace(scope_dataset_partition=scope_partition), self.repo)
+        first = publisher.publish(**self.scope, rules=self.rules(), producer="fixture")
+        self.assertEqual(first["status"], "PUBLISHED")
+        key = KnowledgeKey(self.account, "https://example.invalid", **self.scope,
+                           dataset_id=None, kind="scope_dataset_taxonomy", entity_id="default")
+        saved = self.repo.latest(key)["record"]
+        members = saved["body"]["classified_profiles"]["dataset_members"]
+        self.assertEqual({row["dataset_id"] for row in members}, {"d1", "d2"})
+        self.assertIsNone(members[1]["category_id"])
+        self.assertEqual(publisher.publish(**self.scope, rules=self.rules(),
+                                          producer="fixture")["status"], "UNCHANGED")
+        with self.assertRaises(ValueError):
+            KnowledgeKey.from_evidence({**saved["evidence"], "kind": "dataset_catalog"},
+                                       "scope_dataset_taxonomy", "default")
 
     def test_conflict_history_is_bound_to_versions_and_account(self):
         first = self.publish()

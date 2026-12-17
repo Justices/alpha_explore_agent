@@ -61,7 +61,8 @@ export async function retryFeedbackPublication({source,phase}) {
 
 export function buildCognitionRequest({
   scope,target,workflow,maximum,lead,executor,allowModelCall,
-  operationId,expected=null,includeFieldSemantics=false,includeSignalPatterns=false
+  operationId,expected=null,includeFieldSemantics=false,includeDatasetSemantics=false,
+  includeSignalPatterns=false
 }) {
   const delay=Number(scope?.delay)
   if(!scope?.region||!['0','1'].includes(String(scope.delay))||!scope?.universe)
@@ -85,6 +86,8 @@ export function buildCognitionRequest({
     throw new Error('研究认知必须以 Dataset 为目标')
   if(typeof includeFieldSemantics!=='boolean'||(includeFieldSemantics&&(workflow!=='data_cognition'||targetKey!=='dataset_id')))
     throw new Error('逐字段语义仅适用于 Dataset 数据认知')
+  if(typeof includeDatasetSemantics!=='boolean'||(includeDatasetSemantics&&(workflow!=='data_cognition'||targetKey!=='dataset_id')))
+    throw new Error('独立 Dataset 语义仅适用于 Dataset 数据认知')
   if(typeof includeSignalPatterns!=='boolean'||(includeSignalPatterns&&workflow!=='research_cognition'))
     throw new Error('信号模式建议仅适用于研究认知')
   if(expected!==null&&(workflow!=='data_cognition'||typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)))
@@ -94,6 +97,7 @@ export function buildCognitionRequest({
     allow_model_call:true,operation_id:operationId}
   if(expected)request.expected=expected
   if(workflow==='data_cognition'&&targetKey==='dataset_id')request.include_field_semantics=includeFieldSemantics
+  if(workflow==='data_cognition'&&targetKey==='dataset_id')request.include_dataset_semantics=includeDatasetSemantics
   if(workflow==='research_cognition')request.include_signal_patterns=includeSignalPatterns
   return request
 }

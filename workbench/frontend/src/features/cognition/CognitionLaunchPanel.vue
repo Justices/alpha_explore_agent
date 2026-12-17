@@ -37,18 +37,22 @@ const samePending=Boolean(pending&&!pending.invalid&&JSON.stringify(pending.cont
 const operationId=ref(samePending?pending.operation_id:newOperationId())
 if(pending&&!samePending)blockedByPending.value=true
 const form=reactive({lead:'',executor:'',maximum:100,allowModelCall:false,
-  includeFieldSemantics:props.workflow==='data_cognition'&&Boolean(props.target.dataset_id)&&props.defaultFieldSemantics,includeSignalPatterns:false})
+  includeFieldSemantics:props.workflow==='data_cognition'&&Boolean(props.target.dataset_id)&&props.defaultFieldSemantics,
+  includeDatasetSemantics:props.workflow==='data_cognition'&&Boolean(props.target.dataset_id)&&props.defaultFieldSemantics,
+  includeSignalPatterns:false})
 if(samePending){
   form.lead=pending.request.lead||'';form.executor=pending.request.executor||''
   form.maximum=pending.request.maximum||100;form.allowModelCall=pending.request.allow_model_call===true
   form.includeFieldSemantics=pending.request.include_field_semantics===true
+  form.includeDatasetSemantics=pending.request.include_dataset_semantics===true
   form.includeSignalPatterns=pending.request.include_signal_patterns===true
   try{
     const restored=buildCognitionRequest({
       scope:props.scope,target:props.target,workflow:props.workflow,maximum:form.maximum,
       lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
       operationId:operationId.value,expected:props.expected,
-      includeFieldSemantics:form.includeFieldSemantics,includeSignalPatterns:form.includeSignalPatterns
+      includeFieldSemantics:form.includeFieldSemantics,includeDatasetSemantics:form.includeDatasetSemantics,
+      includeSignalPatterns:form.includeSignalPatterns
     })
     if(JSON.stringify(restored)!==JSON.stringify(pending.request))throw new Error('pending request mismatch')
     attemptedSignature.value=JSON.stringify(restored)
@@ -92,6 +96,7 @@ async function submit(){
       lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
       operationId:operationId.value,expected:props.expected,
       includeFieldSemantics:form.includeFieldSemantics,
+      includeDatasetSemantics:form.includeDatasetSemantics,
       includeSignalPatterns:form.includeSignalPatterns
     })
   }catch(e){error.value=e.message;return}
@@ -158,6 +163,10 @@ async function submit(){
       <label v-if="workflow==='data_cognition'&&target.dataset_id" class="check">
         <input v-model="form.includeFieldSemantics" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
         对样本字段逐一分析语义（最多额外 100 次模型调用）
+      </label>
+      <label v-if="workflow==='data_cognition'&&target.dataset_id" class="check">
+        <input v-model="form.includeDatasetSemantics" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
+        构建独立 Dataset 语义画像
       </label>
       <label v-if="workflow==='research_cognition'" class="check">
         <input v-model="form.includeSignalPatterns" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />

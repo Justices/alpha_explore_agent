@@ -1424,3 +1424,14 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 - 上轮 Windows 后端 job 153156820255 因新提交触发并发取消策略结论 cancelled，不计 PASS。旧前端 run 49718999487 已全绿。
 - 最新 [Runtime run 49719682147](https://github.com/Justices/alpha_explore_agent/actions/runs/49719682147)：macos-prepared-domain-mock (3.13) (153159970094): queued；macos-prepared-domain-mock (3.11) (153159970448): queued；offline (ubuntu-latest) (153159970506): in_progress；agy-sdk-contract (153159970520): success；offline (windows-latest) (153159970594): in_progress。最新 [Frontend run 49719682178](https://github.com/Justices/alpha_explore_agent/actions/runs/49719682178)：frontend (153159928693): success；browser-cross-platform (macos-latest) (153159929133): success；browser-cross-platform (windows-latest) (153159929263): success。以上为本次记录时的实际状态，不将未完成作业计为通过。
 - F01–F43 的代表性已执行用例索引已补入专项设计第 14 节，依据前一已通过 Ubuntu job 的日志，不宣称逐项完整 E2E。
+
+### 2026-12-17 数据语义证据专项（当前未提交工作树）
+
+- 按用户要求，源码施工完成后集中运行测试。`python -m unittest tests.test_cognition_discovery tests.test_cognition_tasks tests.test_data_intelligence`：29 tests，26 通过、3 个 Windows `TemporaryDirectory.cleanup` 的 WinError 145；错误均发生在测试临时目录清理阶段，不能据此宣称完整专项通过，也未发现断言失败。
+- 对本轮边界直接相关的 3 个用例单独运行通过：独立 Dataset 语义来源/UNKNOWN、受证据约束的语义 rebind、增量字段语义发布。`compileall`（两个修改的知识模块）及 `git diff --check` 通过。
+- 尚未运行当前工作树的全量 Python/Node/Vue/浏览器/跨平台集中验收；DP-01–12 和 M4–M6 继续 pending。未调用真实模型、BRAIN Simulation 或 Alpha 提交。
+
+### 2026-12-17 全范围 Dataset 分类发布契约（同一未提交工作树）
+
+- 本段源码完成后运行 `python -m unittest tests.test_intelligence_knowledge.KnowledgeContracts.test_scope_dataset_taxonomy_covers_uncategorized_members_and_is_scope_bound tests.test_intelligence_knowledge.KnowledgeContracts.test_publish_reuse_conflict_and_compare_and_set`：2/2 通过。覆盖完整 scope 目录含未归属 Dataset、知识来源种类拒绝、已有 CAS 发布契约。
+- 三个受影响知识模块的 `compileall` 通过；`git diff --check` 通过（只有既有 LF/CRLF 提示）。全量回归、受管任务与 UI 验收仍待后续统一进行；当前只完成发布契约，不标 DP-01–12 或 M4–M6 总体验收通过。

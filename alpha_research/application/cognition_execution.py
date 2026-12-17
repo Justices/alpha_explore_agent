@@ -19,6 +19,7 @@ from alpha_research.domain.research_contract import require_current_research_con
 from alpha_research.integrations.process.admission_client import TaskAdmissionClient
 from alpha_research.knowledge.direction_discovery import ResearchDirectionDiscovery
 from alpha_research.knowledge.field_semantic_discovery import FieldSemanticDiscovery
+from alpha_research.knowledge.dataset_semantic_discovery import DatasetSemanticDiscovery
 from alpha_research.knowledge.research_pattern_discovery import ResearchPatternDiscovery
 from alpha_research.knowledge.taxonomy_discovery import TaxonomyDiscovery
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
@@ -147,11 +148,16 @@ class CognitionCommandApplication:
             publisher = StoppablePublisher(knowledge, signals.exists)
             write_progress("正在分析独立认知任务")
             if task.workflow == "data_cognition":
+                if task.include_dataset_semantics and config["model_governance"]["max_calls"] < 2:
+                    raise ValueError("Dataset semantics require a model budget of at least two calls")
                 result = DataCognition(source, source, TaxonomyDiscovery(decisions), publisher,
-                    field_discovery=FieldSemanticDiscovery(decisions), knowledge=knowledge).discover_and_publish(
+                    field_discovery=FieldSemanticDiscovery(decisions),
+                    dataset_discovery=DatasetSemanticDiscovery(decisions), knowledge=knowledge).discover_and_publish(
                     **task.scope, **task.target, maximum=task.maximum, expected=task.expected,
                     include_field_semantics=task.include_field_semantics,
-                    field_limit=min(100, max(0, config["model_governance"]["max_calls"] - 1)))
+                    include_dataset_semantics=task.include_dataset_semantics,
+                    field_limit=min(100, max(0, config["model_governance"]["max_calls"] -
+                                            (2 if task.include_dataset_semantics else 1))))
             else:
                 result = ResearchCognition(source, ResearchDirectionDiscovery(decisions), publisher,
                     pattern_discovery=ResearchPatternDiscovery(decisions), knowledge=knowledge).discover_and_publish(

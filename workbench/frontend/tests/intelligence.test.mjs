@@ -10,7 +10,8 @@ const base={scope,target:{dataset_id:'analyst10'},workflow:'data_cognition',
 test('cognition request pins scope, target, roles, zero-simulation authorization and operation identity',()=>{
   assert.deepEqual(buildCognitionRequest(base),{
     workflow:'data_cognition',region:'USA',delay:1,universe:'TOP3000',dataset_id:'analyst10',
-    maximum:100,lead:'deepseek-lead',executor:'codex-executor',allow_model_call:true,operation_id:'a'.repeat(32),include_field_semantics:false
+    maximum:100,lead:'deepseek-lead',executor:'codex-executor',allow_model_call:true,operation_id:'a'.repeat(32),
+    include_field_semantics:false,include_dataset_semantics:false
   })
 })
 test('data cognition accepts Category targets but research cognition requires Dataset',()=>{
@@ -19,6 +20,8 @@ test('data cognition accepts Category targets but research cognition requires Da
 })
 test('field semantics is limited to Dataset data cognition and signal patterns to research cognition',()=>{
   assert.equal(buildCognitionRequest({...base,includeFieldSemantics:true}).include_field_semantics,true)
+  assert.equal(buildCognitionRequest({...base,includeDatasetSemantics:true}).include_dataset_semantics,true)
+  assert.throws(()=>buildCognitionRequest({...base,target:{category_id:'analyst'},includeDatasetSemantics:true}),/Dataset/)
   assert.throws(()=>buildCognitionRequest({...base,target:{category_id:'analyst'},includeFieldSemantics:true}),/逐字段语义/)
   assert.equal(buildCognitionRequest({...base,workflow:'research_cognition',includeSignalPatterns:true}).include_signal_patterns,true)
   assert.throws(()=>buildCognitionRequest({...base,includeSignalPatterns:true}),/信号模式/)
@@ -35,6 +38,7 @@ test('model permission, sample bounds, operation id and expected version fail cl
 test('legacy optional flags are explicit false only for their supported target',()=>{
   const category=buildCognitionRequest({...base,target:{category_id:'analyst'}})
   assert.equal(Object.hasOwn(category,'include_field_semantics'),false)
+  assert.equal(Object.hasOwn(category,'include_dataset_semantics'),false)
   const research=buildCognitionRequest({...base,workflow:'research_cognition'})
   assert.equal(research.include_signal_patterns,false)
   assert.equal(Object.hasOwn(research,'include_field_semantics'),false)

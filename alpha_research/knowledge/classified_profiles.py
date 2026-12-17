@@ -119,7 +119,7 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
     The existing classification supplies member IDs and rule provenance.
     Consumers join by axis/label or member ID instead of reclassifying.
     """
-    if key.kind not in {"category_taxonomy", "dataset_taxonomy"}:
+    if key.kind not in {"category_taxonomy", "scope_dataset_taxonomy", "dataset_taxonomy"}:
         raise ValueError("classified profile requires taxonomy identity")
     if taxonomy.summarize(classification["assignments"]) != classification:
         raise ValueError("classification summary disagrees with assignments")
@@ -136,12 +136,14 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
               "rule_version": taxonomy.version, "coverage": coverage,
               "semantic_status": semantic_status,
               "observations_status": "UNKNOWN"}
-    if key.kind == "category_taxonomy":
-        result["category_profile"] = _version({
-            "profile_id": fingerprint_json(identity), "category_id": key.category_id,
-            "catalog_sha256": evidence["sha256"], "rule_version": taxonomy.version,
-            "coverage": coverage, "semantic_status": semantic_status,
-            "semantic_claims": claims, "observations_status": "UNKNOWN"})
+    if key.kind in {"category_taxonomy", "scope_dataset_taxonomy"}:
+        profile = _version({
+            "profile_id": fingerprint_json(identity), "catalog_sha256": evidence["sha256"],
+            "rule_version": taxonomy.version, "coverage": coverage,
+            "semantic_status": semantic_status, "semantic_claims": claims,
+            "observations_status": "UNKNOWN",
+            **({"category_id": key.category_id} if key.kind == "category_taxonomy" else {})})
+        result["category_profile" if key.kind == "category_taxonomy" else "scope_dataset_profile"] = profile
         result["dataset_members"] = _dataset_members(key, rows, classification)
         return result
 

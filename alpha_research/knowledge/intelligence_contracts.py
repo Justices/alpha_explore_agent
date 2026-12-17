@@ -6,7 +6,7 @@ import re
 from alpha_research.state.fingerprint import fingerprint_json
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
-KINDS = frozenset({"category_taxonomy", "dataset_taxonomy", "research_direction",
+KINDS = frozenset({"category_taxonomy", "scope_dataset_taxonomy", "dataset_taxonomy", "dataset_semantics", "research_direction",
                    "field_semantics", "research_method", "signal_pattern",
                    "data_feedback", "research_feedback", "native_research_feedback"})
 
@@ -38,7 +38,11 @@ class KnowledgeKey:
     def __post_init__(self):
         digest_value(self.account_namespace)
         text_value(self.origin)
-        if self.kind == "category_taxonomy":
+        if self.kind == "scope_dataset_taxonomy":
+            if self.dataset_id is not None or self.category_id is not None or self.entity_id != "default":
+                raise ValueError("scope Dataset taxonomy target required")
+            target = self.region
+        elif self.kind == "category_taxonomy":
             if self.dataset_id is not None or self.category_id is None:
                 raise ValueError("category knowledge target required")
             target = self.category_id
@@ -76,10 +80,12 @@ class KnowledgeKey:
             return cls(evidence["account_namespace"], evidence["origin"], **evidence["scope"],
                        dataset_id=None, kind=kind, entity_id=entity_id)
         category = kind == "category_taxonomy"
-        if evidence.get("kind") != ("dataset_catalog" if category else "field_catalog"):
+        scope_datasets = kind == "scope_dataset_taxonomy"
+        required = "dataset_scope_catalog" if scope_datasets else "dataset_catalog" if category else "field_catalog"
+        if evidence.get("kind") != required:
             raise ValueError("verified platform catalog evidence required")
         return cls(evidence["account_namespace"], evidence["origin"], **evidence["scope"],
-                   dataset_id=None if category else evidence["dataset_id"], kind=kind,
+                   dataset_id=None if category or scope_datasets else evidence["dataset_id"], kind=kind,
                    entity_id=entity_id, category_id=evidence["category_id"] if category else None)
 
 

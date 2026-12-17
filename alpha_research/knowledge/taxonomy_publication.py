@@ -49,3 +49,21 @@ class CategoryTaxonomyPublication:
         if key.scope != {"region": region, "delay": delay, "universe": universe} or key.category_id != category_id:
             raise ValueError("category partition identity mismatch")
         return publish_classification(self.publisher, key, evidence, taxonomy, partition["rows"], producer, expected)
+
+
+class ScopeDatasetTaxonomyPublication:
+    """Publish one taxonomy over every Dataset in an exact scope archive."""
+
+    def __init__(self, datasets, publisher: EvidencePublisher):
+        self.datasets, self.publisher = datasets, publisher
+
+    def publish(self, *, region, delay, universe, rules, exclusive_axes=(), producer, expected=None):
+        taxonomy = Taxonomy(rules, exclusive_axes=exclusive_axes)
+        scope = {"region": region, "delay": delay, "universe": universe}
+        partition = self.datasets.scope_dataset_partition(**scope, retain=True)
+        evidence = partition["evidence"]
+        key = KnowledgeKey.from_evidence(evidence, "scope_dataset_taxonomy", "default")
+        if key.scope != scope or evidence["sha256"] != partition["snapshot_sha256"]:
+            raise ValueError("scope Dataset taxonomy evidence mismatch")
+        return publish_classification(self.publisher, key, evidence, taxonomy, partition["rows"],
+                                      producer, expected)

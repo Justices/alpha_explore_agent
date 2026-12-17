@@ -12,7 +12,8 @@ class FieldSemanticQuery:
         output = []
         for field in fields:
             value = {"semantic_status": "NOT_FOUND", "semantic_sha256": None,
-                     "semantic_claims": [], "semantic_observations_status": "UNKNOWN"}
+                     "semantic_claims": [], "semantic_reason": None,
+                     "semantic_observations_status": "UNKNOWN"}
             if current.get(field["id"]) != field["definition_sha256"]:
                 value["semantic_status"] = "UNAVAILABLE"
             else:
@@ -31,6 +32,7 @@ class FieldSemanticQuery:
                             if status not in {"PROPOSED", "UNKNOWN"}:
                                 raise ValueError("invalid field semantic status")
                             value.update(semantic_status=status, semantic_claims=body.get("claims", []),
+                                         semantic_reason=body.get("reason"),
                                          semantic_observations_status=body["observations_status"])
                 except (OSError, RuntimeError, ValueError, KeyError, TypeError):
                     value["semantic_status"] = "UNAVAILABLE"

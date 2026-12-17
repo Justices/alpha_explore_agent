@@ -27,6 +27,7 @@ def add_arguments(parser, *, data):
         target.add_argument("--category", dest="category_id")
         parser.add_argument("--expected")
         parser.add_argument("--include-field-semantics", action="store_true")
+        parser.add_argument("--include-dataset-semantics", action="store_true")
     else:
         parser.add_argument("--dataset", dest="dataset_id", required=True)
         parser.add_argument("--include-signal-patterns", action="store_true")
@@ -46,6 +47,7 @@ class CognitionTask:
     expected: str | None
     include_field_semantics: bool = False
     include_signal_patterns: bool = False
+    include_dataset_semantics: bool = False
 
     @classmethod
     def parse(cls, command):
@@ -67,11 +69,15 @@ class CognitionTask:
         if expected is not None:
             digest_value(expected)
         include_field_semantics = getattr(args, "include_field_semantics", False)
+        include_dataset_semantics = getattr(args, "include_dataset_semantics", False)
         include_signal_patterns = getattr(args, "include_signal_patterns", False)
         if include_field_semantics and args.dataset_id is None:
             raise ValueError("field semantics require a Dataset target")
+        if include_dataset_semantics and args.dataset_id is None:
+            raise ValueError("Dataset semantics require a Dataset target")
         return cls(workflow, args.region, args.delay, args.universe, args.dataset_id,
-                   category, args.sample_size, expected, include_field_semantics, include_signal_patterns)
+                   category, args.sample_size, expected, include_field_semantics, include_signal_patterns,
+                   include_dataset_semantics)
 
     @property
     def scope(self):

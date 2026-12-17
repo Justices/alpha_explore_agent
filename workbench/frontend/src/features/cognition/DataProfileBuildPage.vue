@@ -36,6 +36,7 @@ const datasetProfile=computed(()=>classifiedProfiles.value?.dataset_profile)
 const families=computed(()=>classifiedProfiles.value?.field_families||[])
 const datasetMembers=computed(()=>classifiedProfiles.value?.dataset_members||[])
 const canBuild=computed(()=>verifiedTarget.value&&profile.value&&profile.value.taxonomy_status!=='UNAVAILABLE'&&
+  profile.value.profile_build_plan?.status!=='UNRESOLVED'&&
   ['NOT_FOUND','PROPOSED','STALE'].includes(profile.value.taxonomy_status)&&
   (profile.value.taxonomy_status==='NOT_FOUND'||/^[0-9a-f]{64}$/.test(profile.value.taxonomy_sha256||'')))
 function invalidate(){
@@ -161,7 +162,11 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <div class="actions"><button class="primary" :disabled="!canBuild||busy||publishing||!!launch" @click="openBuild">构建分类与语义画像</button><button :disabled="!canBuild||!profile.taxonomy_sha256||busy||publishing||!!launch" @click="updateRules">使用现有规则增量归类</button></div>
   </StatePanel>
   <StatePanel v-if="profile&&verifiedTarget?.dataset_id" title="字段成员与语义覆盖" :empty="false">
-    <p v-if="profile.field_semantic_coverage" class="notice">逐字段语义 {{profile.field_semantic_coverage.proposed}} / {{profile.field_semantic_coverage.total}}；缺失 {{profile.field_semantic_coverage.missing}}，过期 {{profile.field_semantic_coverage.stale}}，不可读 {{profile.field_semantic_coverage.unavailable}}。语义为推断，实测仍未知。</p>
+    <p v-if="profile.profile_build_plan" class="notice">建设预览 {{profile.profile_build_plan.status}}：目标 {{profile.profile_build_plan.target_count}} 字段；待模型分析 {{profile.profile_build_plan.pending_model_fields}}；定义不足 {{profile.profile_build_plan.pending_definition_unknown}}；不可读 {{profile.profile_build_plan.unavailable}}。分类调用 {{profile.profile_build_plan.taxonomy_model_call?'需要':'可复用'}}，Dataset 语义调用 {{profile.profile_build_plan.dataset_model_call?'需要':'可复用'}}；模型调用数上界 {{profile.profile_build_plan.model_call_upper_bound}}，实际按任务额度分批。目录 SHA {{profile.profile_build_plan.catalog_sha256?.slice(0,12)}}。</p>
+    <p class="notice">独立 Dataset 语义：{{profile.individual_dataset_semantics?.status||'NOT_FOUND'}}；语义版本 {{profile.individual_dataset_semantics?.sha256?.slice(0,12)||'无'}}；实测 {{profile.individual_dataset_semantics?.observations_status||'UNKNOWN'}}。</p>
+    <p v-if="profile.individual_dataset_semantics?.reason" class="notice">未形成语义主张：{{profile.individual_dataset_semantics.reason}}</p>
+    <div v-for="claim in profile.individual_dataset_semantics?.claims||[]" :key="claim.axis" class="notice">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div>
+    <p v-if="profile.field_semantic_coverage" class="notice">逐字段语义 {{profile.field_semantic_coverage.proposed}} / {{profile.field_semantic_coverage.total}}；缺失 {{profile.field_semantic_coverage.missing}}，定义不足 {{profile.field_semantic_coverage.unknown}}，过期 {{profile.field_semantic_coverage.stale}}，不可读 {{profile.field_semantic_coverage.unavailable}}。语义为推断，实测仍未知。</p>
     <form class="actions" @submit.prevent="loadMembers(1)">
       <label>字段搜索 <input v-model="memberSearch" maxlength="200" :disabled="busy||publishing"/></label>
       <label>字段族 <select v-model="memberFamily" :disabled="busy||publishing" @change="loadMembers(1)">
@@ -174,7 +179,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
       <tr v-for="row in members.items" :key="row.id">
         <td>{{row.id}}<div class="muted">{{row.description||row.name||'定义缺失'}} · {{row.type||'类型未知'}}</div><div class="muted">定义 SHA {{row.definition_sha256?.slice(0,12)}}</div></td>
         <td>{{row.classification_status}}<div v-for="tag in row.classification" :key="tag.axis+tag.label">{{tag.axis}} / {{tag.label}}</div><div v-if="row.conflicting_axes.length" class="warn-text">冲突 {{row.conflicting_axes.join('、')}}</div></td>
-        <td>{{row.semantic_status}}<div v-for="claim in row.semantic_claims" :key="claim.axis">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div><div class="muted">语义 SHA {{row.semantic_sha256?.slice(0,12)||'无'}}；观测 {{row.semantic_observations_status}}</div></td>
+        <td>{{row.semantic_status}}<div v-if="row.semantic_reason" class="muted">{{row.semantic_reason}}</div><div v-for="claim in row.semantic_claims" :key="claim.axis">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div><div class="muted">语义 SHA {{row.semantic_sha256?.slice(0,12)||'无'}}；观测 {{row.semantic_observations_status}}</div></td>
       </tr>
     </tbody></table></div>
     <p v-else-if="members">没有匹配的字段成员。</p>

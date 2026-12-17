@@ -112,13 +112,21 @@ class StructuralProfileTests(unittest.TestCase):
             return [{**field, "semantic_status": status} for field, status in zip(fields,
                     ("PROPOSED", "STALE", "NOT_FOUND"))]
         service = DataIntelligence(SimpleNamespace(datasets=self.catalog),
-            SimpleNamespace(field_partition=self.partition), field_semantics=SimpleNamespace(read=read))
+            SimpleNamespace(field_partition=self.partition), field_semantics=SimpleNamespace(read=read),
+            dataset_semantics=SimpleNamespace(read=lambda partition: {
+                "status": "PROPOSED", "sha256": "e" * 64, "claims": [],
+                "observations_status": "UNKNOWN"}))
         result = service.dataset(**self.scope, dataset_id="d1")
         self.assertEqual(result["field_semantic_coverage"], {
-            "total": 3, "proposed": 1, "missing": 1, "stale": 1, "unavailable": 0,
+            "total": 3, "proposed": 1, "missing": 1, "unknown": 0, "stale": 1, "unavailable": 0,
             "catalog_sha256": "b" * 64})
         self.assertEqual([field["id"] for field in seen], ["eps_revision", "eps_mean", "unknown"])
         self.assertTrue(all(len(field["definition_sha256"]) == 64 for field in seen))
+        self.assertEqual(result["individual_dataset_semantics"]["status"], "PROPOSED")
+        self.assertEqual(result["profile_build_plan"]["target_count"], 3)
+        self.assertEqual(result["profile_build_plan"]["pending_model_fields"], 0)
+        self.assertEqual(result["profile_build_plan"]["pending_definition_unknown"], 2)
+        self.assertEqual(result["profile_build_plan"]["model_call_upper_bound"], 1)
 
 
 if __name__ == "__main__":
