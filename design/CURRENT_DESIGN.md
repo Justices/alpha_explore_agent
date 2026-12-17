@@ -2147,3 +2147,5 @@ Dataset 分类至少考虑经济领域、信息类型、数据来源、生成机
 新增 knowledge/classified_profiles.py 作为纯派生域：CategoryProfile、逐 Dataset 分类索引、DatasetProfile、FieldFamily 稳定逻辑身份和版本；完整分类成员覆盖、去重统计、排他冲突、来源定义指纹、族样本语义与 UNKNOWN 观测分离。taxonomy_publication 与 taxonomy_refresh 在同一不可变 taxonomy 记录内保存投影，taxonomy_query 核对精确目录及派生一致性；旧记录只读派生，不迁移或伪造语义。独立构建页显示族摘要与语义支持边界。现有分类规则、模型 prompt/journal、CAS 和任务编排未改变；不把其他分类轴自动当 field_family。新旧模型可能未提出该轴，此时族为空并明确覆盖缺口。未实现跨 Dataset 概念合并、独立 Dataset 模型画像、字段语义全量增量编排、族诊断聚合及分页下钻。
 
 六原则定向审查：SRP 纯派生与发布/查询/UI 独立；DIP/ISP 使用原 taxonomy、KnowledgeReader/EvidencePublisher，不引入平台/模型权限；OCP 新投影契约与旧记录兼容，不更改 matcher；LSP 原 CAS/发布状态与分类语义保留；LoD UI 仅消费服务端投影。新增纯/仓库契约及浏览器导航用例，未执行测试、构建或真实平台操作；全量原则与集成验收待补。此批不代表 M4 完成。
+
+补充源码核对：Dataset 逻辑 ID 与 Category 归属解耦，同一 scope 下 Category 成员分类索引和 Dataset 字段画像共用身份；分类索引版本独立绑定 Category、规则版本及标签摘要。Category/Dataset 画像版本明确绑定当前目录和规则摘要。新增身份一致性契约测试，尚未执行；此修订与上一提交均为同一未验收施工批次，若其间已生成旧投影，须重建当前分类版本，不将不匹配的投影当作有效证据。

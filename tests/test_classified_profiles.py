@@ -83,6 +83,23 @@ class ClassifiedProfilesTests(unittest.TestCase):
         self.assertTrue(all(row["individual_semantic_status"] == "UNKNOWN"
                             for row in result["dataset_members"]))
 
+    def test_dataset_identity_matches_category_members_and_field_partition(self):
+        ev = evidence(kind="dataset_catalog")
+        rows = [{"id": "analyst10"}]
+        tax = Taxonomy([rule("r", "economic_domain", "analyst", "analyst10")])
+        def member(category):
+            source = {**ev, "category_id": category}
+            key = KnowledgeKey.from_evidence(source, "category_taxonomy", "default")
+            return classified_profiles(key, source, tax, tax.classify(rows), rows)["dataset_members"][0]
+        first, second = member("analyst"), member("fundamental")
+        self.assertEqual(first["profile_id"], second["profile_id"])
+        self.assertEqual(first["profile_id"], self.build()["dataset_profile"]["profile_id"])
+        self.assertNotEqual(first["version"], second["version"])
+        other_tax = Taxonomy([rule("r", "economic_domain", "new_label", "analyst10")])
+        key = KnowledgeKey.from_evidence(ev, "category_taxonomy", "default")
+        updated = classified_profiles(key, ev, other_tax, other_tax.classify(rows), rows)
+        self.assertNotEqual(first["version"], updated["dataset_members"][0]["version"])
+
     def test_publication_query_refresh_and_legacy_projection(self):
         with TemporaryDirectory() as root:
             repository = IntelligenceRepository(root)

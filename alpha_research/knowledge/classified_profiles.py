@@ -19,6 +19,12 @@ def _scope(key):
             if name not in {"kind", "entity_id"}}
 
 
+def _dataset_identity(key, dataset_id):
+    # Category is an association, not part of a Dataset's identity.
+    return {name: value for name, value in _scope(key).items()
+            if name not in {"dataset_id", "category_id"}} | {"dataset_id": dataset_id}
+
+
 def _claims(discovery, evidence, member_ids):
     if not discovery or "semantic_profile" not in discovery:
         return "UNKNOWN", []
@@ -57,17 +63,20 @@ def _family(key, group, definitions, classification, claims):
                      "evidence_kind": "SEMANTIC_INFERRED"})
 
 
-def _dataset_members(key, rows, assignments, conflicts):
+def _dataset_members(key, rows, classification):
+    assignments, conflicts = classification["assignments"], classification["conflicts"]
     by_member = {}
     for row in conflicts:
         by_member.setdefault(row["id"], []).append(row["axis"])
     output = []
     for row in sorted(rows, key=lambda item: item["id"]):
         member = row["id"]
-        identity = {**_scope(key), "dataset_id": member}
+        identity = _dataset_identity(key, member)
         output.append(_version({"profile_id": fingerprint_json(identity),
-                                "dataset_id": member,
+                                "dataset_id": member, "category_id": key.category_id,
+                                "rule_version": classification["rule_version"],
                                 "source_definition_sha256": fingerprint_json(row),
+                                "classification_sha256": fingerprint_json(assignments[member]),
                                 "classification_status": ("CONFLICT" if member in by_member else
                                                           "PROPOSED" if assignments[member] else "UNCLASSIFIED"),
                                 "classification_axes": sorted({tag["axis"] for tag in assignments[member]}),
@@ -103,10 +112,10 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
     if key.kind == "category_taxonomy":
         result["category_profile"] = _version({
             "profile_id": fingerprint_json(identity), "category_id": key.category_id,
+            "catalog_sha256": evidence["sha256"], "rule_version": taxonomy.version,
             "coverage": coverage, "semantic_status": semantic_status,
             "semantic_claims": claims, "observations_status": "UNKNOWN"})
-        result["dataset_members"] = _dataset_members(
-            key, rows, assignments, classification["conflicts"])
+        result["dataset_members"] = _dataset_members(key, rows, classification)
         return result
 
     family_groups = [group for group in classification["groups"] if group["axis"] == FAMILY_AXIS]
@@ -115,7 +124,8 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
     types = Counter(row["type"] if isinstance(row.get("type"), str) and row["type"]
                     else "UNKNOWN" for row in rows)
     result["dataset_profile"] = _version({
-        "profile_id": fingerprint_json(identity), "dataset_id": key.dataset_id,
+        "profile_id": fingerprint_json(_dataset_identity(key, key.dataset_id)), "dataset_id": key.dataset_id,
+        "catalog_sha256": evidence["sha256"], "rule_version": taxonomy.version,
         "coverage": coverage,
         "member_definitions_sha256": fingerprint_json(definitions),
         "storage_type_counts": dict(sorted(types.items())),
