@@ -12,7 +12,7 @@ test('six product domains own all routes and distinguish contextual destinations
   assert.equal(pages.length,Object.keys(pageByName).length)
   for(const group of navigation)assert.ok(group.pages.some(page=>page[0]===group.entry&&!page[5]))
   for(const name of ['tasks','research','history','task-detail'])assert.equal(pageByName[name].groupId,'execution')
-  for(const name of ['fields','catalog','data-intelligence','prestudy'])assert.equal(pageByName[name].groupId,'data')
+  for(const name of ['data-profile-build','fields','catalog','data-intelligence','prestudy'])assert.equal(pageByName[name].groupId,'data')
   for(const name of ['intelligence','methods','feedback'])assert.equal(pageByName[name].groupId,'knowledge')
   for(const name of ['simulation-results','candidates','preferred','audit','records','compare'])assert.equal(pageByName[name].groupId,'results')
   for(const name of ['history','task-detail','compare'])assert.equal(pageByName[name].hidden,true)

@@ -8,6 +8,7 @@ export default createRouter({
     {path:'/tasks',name:'tasks',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'tasks'}},
     {path:'/tasks/history',name:'history',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'history'}},
     {path:'/tasks/:taskId',name:'task-detail',component:()=>import('../features/research/TaskDetailPage.vue'),props:true},
+    {path:'/data/build',name:'data-profile-build',component:()=>import('../features/cognition/DataProfileBuildPage.vue')},
     {path:'/data/fields',name:'fields',component:()=>import('../features/catalog/LocalFieldProfilesPage.vue')},
     {path:'/system',name:'system',component:()=>import('../features/system/SystemPage.vue')},
     {path:'/results/simulations',name:'simulation-results',component:()=>import('../features/results/SimulationResultsPage.vue')},

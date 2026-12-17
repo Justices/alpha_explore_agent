@@ -9,7 +9,8 @@ const props=defineProps({
   scope:{type:Object,required:true},
   target:{type:Object,required:true},
   workflow:{type:String,required:true},
-  expected:{type:String,default:null}
+  expected:{type:String,default:null},
+  defaultFieldSemantics:{type:Boolean,default:false}
 })
 const emit=defineEmits(['started','cancel'])
 const store=useWorkbenchStore()
@@ -36,7 +37,7 @@ const samePending=Boolean(pending&&!pending.invalid&&JSON.stringify(pending.cont
 const operationId=ref(samePending?pending.operation_id:newOperationId())
 if(pending&&!samePending)blockedByPending.value=true
 const form=reactive({lead:'',executor:'',maximum:100,allowModelCall:false,
-  includeFieldSemantics:false,includeSignalPatterns:false})
+  includeFieldSemantics:props.workflow==='data_cognition'&&Boolean(props.target.dataset_id)&&props.defaultFieldSemantics,includeSignalPatterns:false})
 if(samePending){
   form.lead=pending.request.lead||'';form.executor=pending.request.executor||''
   form.maximum=pending.request.maximum||100;form.allowModelCall=pending.request.allow_model_call===true

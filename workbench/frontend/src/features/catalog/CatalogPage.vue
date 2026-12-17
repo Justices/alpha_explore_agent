@@ -4,8 +4,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute, useRouter } from 'vue-router'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage, catalogFields, categoryStructure, datasetStructure, prepareFieldCatalog } from '../../shared/api/catalog.js'
-import { classificationGraph, refreshTaxonomy } from '../../shared/api/data-intelligence.js'
-import CognitionLaunchPanel from '../cognition/CognitionLaunchPanel.vue'
+import { classificationGraph } from '../../shared/api/data-intelligence.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
@@ -34,7 +33,6 @@ const settingsError=ref(''),catalogError=ref(''),contentError=ref('')
 const settingsLoading=ref(false),catalogLoading=ref(false),contentLoading=ref(false)
 const cursors=ref([null]),fieldPage=ref(0)
 const graph=ref(null),graphTarget=ref(null),graphError=ref(''),graphLoading=ref(false),graphPages=ref([0]),graphPage=ref(0),graphVersion=ref(null),graphAxis=ref(''),graphEdgeFilter=ref('all'),graphAxisOptions=ref([])
-const cognitionTarget=ref(null),cognitionExpected=ref(null),cognitionNotice=ref(''),taxonomyNotice=ref(''),taxonomyBusy=ref(false)
 const preparingDataset=ref(''),prepareNotice=ref(''),prepareError=ref('')
 const graphAxes=computed(()=>graphAxisOptions.value)
 const graphNodeLabels=computed(()=>Object.fromEntries((graph.value?.nodes||[]).map(node=>[node.id,node.label])))
@@ -51,6 +49,7 @@ const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const rawCategories=computed(()=>catalog.value?.categories || [])
 const datasetRows=computed(()=>catalog.value?.complete?catalog.value.items:[])
+const datasets=computed(()=>catalog.value?.complete?catalog.value.datasets:[])
 const datasetOptionCache=new Map()
 const datasetOptions=computed(()=>{
   const rows=[...datasetRows.value]
@@ -119,7 +118,7 @@ async function loadDatasets(refresh=false,page=datasetPage.value){
   finally{if(generation===catalogGen)catalogLoading.value=false}
 }
 watch([scope,category],()=>{
-  clearContent();clearGraph();datasetOptionCache.clear();cognitionTarget.value=null;cognitionExpected.value=null
+  clearContent();clearGraph();datasetOptionCache.clear()
   dataset.value=''
   if(!ready.value)category.value=''
   datasetQuery.value='';datasetFilter.value='';datasetPage.value=1;categoryPage.value=1;categoryQuery.value=''
@@ -128,7 +127,7 @@ watch([scope,category],()=>{
 watch([dataset,q,fieldFilters,tab], clearContent)
 watch(()=>store.credentials?.configured, enabled=>{
   if(enabled)loadSettings()
-  else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent();clearGraph();cognitionTarget.value=null;cognitionExpected.value=null}
+  else {settingsGen++;catalogGen++;contentGen++;settingsController?.abort();catalogController?.abort();contentController?.abort();settings.value=null;catalog.value=null;clearContent();clearGraph()}
 })
 function switchScope(value){initialDataset='';scope.value=value;category.value='';dataset.value='';prepareNotice.value='';prepareError.value=''}
 async function prepareDatasetFields(datasetId){
@@ -263,25 +262,9 @@ async function drillGraph(edge){
     await loadContent()
   }
 }
-function openCognition(target,expected=null){
-  if(!ready.value||!store.credentials?.configured||cognitionTarget.value)return
-  cognitionTarget.value=target;cognitionExpected.value=expected||null;cognitionNotice.value=''
-}
-async function cognitionStarted(result){
-  cognitionNotice.value='认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在任务运行中心核对。'
-  cognitionTarget.value=null;cognitionExpected.value=null
-  clearGraph();await loadContent()
-}
-async function refreshCurrentTaxonomy(target,expected){
-  if(taxonomyBusy.value||!expected||!ready.value)return
-  if(!window.confirm('使用现有分类规则按当前平台目录增量更新？该操作不调用模型、不提交 Simulation。'))return
-  taxonomyBusy.value=true;taxonomyNotice.value=''
-  try{
-    const result=await refreshTaxonomy(scopeParams.value,target,expected)
-    taxonomyNotice.value='分类版本更新：'+result.status+' · 复用 '+(result.reused??0)+' · 重新分类 '+(result.classified??0)+' · 删除 '+(result.removed??0)+' · 新增 '+(result.added??0)+' · 历史证据 '+(result.prior_evidence_status||'未提供')
-    clearGraph();await loadContent()
-  }catch(e){taxonomyNotice.value=e.message}
-  finally{taxonomyBusy.value=false}
+function buildLink(target){
+  return {name:'data-profile-build',query:{...scopeParams.value,
+    ...(target.dataset_id?{dataset:target.dataset_id}:{category:target.category_id})}}
 }
 
 onMounted(()=>{if(store.credentials?.configured)loadSettings()})
@@ -315,8 +298,6 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
     <p v-if="catalogError" class="notice error" role="alert">{{ catalogError }}</p>
     <p v-if="catalogLoading" class="notice">正在读取 Dataset 目录…</p>
     <p class="notice">{{ sourceNote }}</p>
-    <p v-if="cognitionNotice" class="notice" role="status">{{ cognitionNotice }}</p>
-    <p v-if="taxonomyNotice" class="notice" role="status">{{ taxonomyNotice }}</p>
     <p v-if="prepareNotice" class="notice" role="status">{{ prepareNotice }}</p>
     <p v-if="prepareError" class="notice error" role="alert">{{ prepareError }}</p>
     <FilterBar v-if="!isCognition && ready" v-model:query="datasetQuery" :direction="datasetDirection" :busy="catalogLoading" placeholder="Dataset ID / 名称 / Category" sort-label="Dataset ID" @search="searchDatasets" @order="orderDatasets" @refresh="loadDatasets(false)" />
@@ -376,12 +357,12 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
 </template>
     <template v-else-if="tab==='categories' && structure">
       <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 未分类 {{ structure.uncategorized_count ?? '未知' }}；原生归属不代表经济研究分类。</p>
-      <p v-if="!category" class="notice">选择一个具体 Category 并重新查询后，才会读取该类别的当前知识版本并启用独立数据认知与增量更新。</p>
+      <p v-if="!category" class="notice">选择具体 Category 读取当前知识版本；分类建设与增量更新由独立子菜单负责。</p>
       <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
         <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
         <details v-if="category"><summary>归属数据集（当前页 {{ row.datasets?.length || 0 }}）</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
         <details><summary>研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(row) }}</pre></details>
-        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><button v-if="category===row.id" type="button" :disabled="taxonomyBusy||Boolean(cognitionTarget)||row.taxonomy_status==='UNAVAILABLE'" @click="openCognition({category_id:row.id},row.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="category===row.id && row.taxonomy_status==='STALE' && row.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({category_id:row.id},row.taxonomy_sha256)">增量更新分类</button></div>
+        <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><RouterLink :to="buildLink({category_id:row.id})">前往归类与画像构建</RouterLink></div>
       </article></div>
       <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
       <PaginationControls :result="structure" :page-size="categoryPageSize" :busy="contentLoading" :sizes="[20,50,100]" @page="changeCategoryPage" @size="changeCategoryPageSize" />
@@ -395,11 +376,10 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       </div>
       <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
       <details><summary>Dataset 研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(structure) }}</pre></details>
-      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><button type="button" :disabled="Boolean(cognitionTarget)||structure.taxonomy_status==='UNAVAILABLE'" @click="openCognition({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">启动数据认知 / 分类发布</button><button v-if="structure.taxonomy_status==='STALE' && structure.taxonomy_sha256" type="button" :disabled="taxonomyBusy" @click="refreshCurrentTaxonomy({dataset_id:structure.dataset?.id||dataset},structure.taxonomy_sha256)">增量更新分类</button></div>
+      <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><RouterLink :to="buildLink({dataset_id:structure.dataset?.id||dataset})">前往归类与画像构建</RouterLink></div>
     </template>
     <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
   </StatePanel>
-  <CognitionLaunchPanel v-if="isCognition && cognitionTarget" :key="['data',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id||cognitionTarget.category_id,cognitionExpected||'none'].join(':')" :scope="scopeParams" :target="cognitionTarget" workflow="data_cognition" :expected="cognitionExpected" @started="cognitionStarted" @cancel="cognitionTarget=null" />
   <StatePanel v-if="isCognition && graphTarget" :title="graphTitle" :error="''" :loading="graphLoading" :empty="false">
     <p class="notice">平台归属边是平台事实；CLASSIFIED_AS 是研究分类推断；PROPOSED 关系是假设，不代表相关性、领先滞后或因果实证。成员 {{ graph?.member_count ?? '未知' }} · 分类状态 {{ graph?.taxonomy_status || '未知' }} · Catalog SHA {{ graph?.catalog_sha256 || '未知' }} · Taxonomy SHA {{ graph?.taxonomy_sha256 || '未发布' }} · 关系假设 {{ graph?.proposed_relationship_count ?? 0 }} · 被截断分类边 {{ graph?.omitted_classification_edges ?? '未知' }}。</p>
     <p v-if="graphError" class="notice error" role="alert">{{ graphError }}</p>

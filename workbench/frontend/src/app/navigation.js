@@ -1,4 +1,4 @@
-// One sidebar destination per product domain; preserve existing deep links.
+// Product domains own their destinations; data construction has a separate submenu.
 export const navigation = [
   {id:'workspace',label:'研究总览',entry:'overview',pages:[
     ['overview','/overview','研究总览','Alpha 研究工作台','查看研究活动与成果。']
@@ -10,7 +10,8 @@ export const navigation = [
     ['task-detail','/tasks/:taskId','任务详情','任务详情','执行进度、成果、事件与配置。',true]
   ]},
   {id:'data',label:'数据画像',entry:'fields',pages:[
-    ['fields','/data/fields','字段画像','字段画像','字段语义、六维诊断及原生定义。'],
+    ['data-profile-build','/data/build','归类与画像构建','数据认知构建','独立构建 Dataset 分类、字段分类及有来源的语义画像。'],
+    ['fields','/data/fields','字段画像','字段画像','本地六维诊断及原生定义。'],
     ['data-intelligence','/data-intelligence','数据集画像','数据集画像与分类','Dataset、Category、分类与关系图谱。'],
     ['catalog','/catalog','研究范围','平台范围与目录','Region、Delay、Universe 及原生数据目录。'],
     ['prestudy','/prestudy','字段预研','字段预研','独立受管字段诊断。']

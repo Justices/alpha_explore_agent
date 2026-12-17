@@ -18,9 +18,13 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
       </RouterLink>
       <div class="sidebar-caption">WORKSPACE NAVIGATION</div>
       <nav aria-label="工作台导航">
-        <RouterLink v-for="group in navigation" :key="group.id" :to="{name:group.entry}"
-          class="domain-link" :class="{'domain-active':activeGroup===group.id}"
-          :aria-current="activeGroup===group.id?'true':undefined">{{ group.label }}</RouterLink>
+        <template v-for="group in navigation" :key="group.id">
+          <RouterLink :to="{name:group.entry}" class="domain-link" :class="{'domain-active':activeGroup===group.id}"
+            :aria-current="activeGroup===group.id?'true':undefined">{{ group.label }}</RouterLink>
+          <div v-if="group.id==='data'&&activeGroup==='data'" class="domain-submenu" aria-label="数据画像子菜单">
+            <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
+          </div>
+        </template>
       </nav>
       <div class="sidebarfoot">
         <span class="dot"></span> 与现有 Agent 后端共享状态
@@ -47,10 +51,10 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
           <p>{{ currentPage.description }}</p>
         </section>
         <p class="status" role="status">上次读取：{{ store.refreshedAt || '尚未读取' }}。所有真实平台操作需用户在页面中明确授权，执行结果以服务端回执为准。</p>
-        <nav v-if="activePages.length>1" class="domain-tabs" aria-label="当前业务模块">
+        <nav v-if="activePages.length>1&&activeGroup!=='data'" class="domain-tabs" aria-label="当前业务模块">
           <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
         </nav>
-        <RouterView :key="['task-detail','simulation-results','compare','fields','data-intelligence'].includes(route.name)?route.fullPath:route.name" />
+        <RouterView :key="['task-detail','simulation-results','compare','fields','data-intelligence','data-profile-build'].includes(route.name)?route.fullPath:route.name" />
         <footer>ALPHA LAB · 本地工作台与 Agent 共用研究状态根。</footer>
       </main>
     </div>
