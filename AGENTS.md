@@ -13,6 +13,40 @@ research-scope conflicts, the approved scope document takes precedence.
 requirements and historical phase documents live only in Git history. Do not
 inject superseded constraints from them. The user's current request takes precedence.
 
+## Product, architecture, and implementation responsibilities
+
+For substantive product functionality, use three distinct review perspectives
+within the existing work packages, not three new project phases or automatic
+agents:
+
+- Product expert: state user scenarios, functional and non-functional
+  requirements, boundaries, information architecture, acceptance criteria and
+  open product decisions. Maintain a traceable PRD for substantial features
+  (data profiling: `design/DATA_PROFILE_REQUIREMENTS.md`); the approved
+  `RESEARCH_SCOPE.md` remains authoritative for research boundaries.
+- Senior architect: inspect the actual repository and convert the PRD into an
+  executable technical solution in `design/CURRENT_DESIGN.md`. Specify
+  existing/new/changed modules and owners, concrete data models, public
+  contracts, storage, algorithms, call sequence, state transitions,
+  authorization, concurrency, recovery, compatibility, capacity and tests.
+  Identify real alternatives and decisions where meaningful. A list of
+  requirements or aspirational component names is not an implementation
+  design. Do not begin substantive implementation with unresolved blocking
+  technical contracts; document and resolve them first.
+- Senior developer: implement against the reviewed technical contracts,
+  preserving the six principles below, actual repository conventions and
+  existing work-package boundaries. Trace changes and tests back to requirement
+  IDs; if implementation exposes a design error, correct the design first or
+  in the same reviewed change, then implement. Record source and actual
+  verification evidence separately. Do not use an authored test or UI mock as
+  proof of a passing runtime.
+
+The perspectives are a delivery discipline, not a mandate to create separate
+services, teams or model calls. Continue across small implementation steps
+without unnecessary confirmation; honor existing test, real-platform and
+branch authorization boundaries. Technical design remains single-source in
+CURRENT_DESIGN.md.
+
 ## Architecture implementation principles (mandatory)
 
 These six principles are standing engineering requirements for **all future
