@@ -30,6 +30,10 @@ const verifiedTarget=computed(()=>{
 })
 const classification=computed(()=>profile.value?.research_classification)
 const claims=computed(()=>profile.value?.semantic_profile?.claims||[])
+const classifiedProfiles=computed(()=>profile.value?.classified_profiles)
+const datasetProfile=computed(()=>classifiedProfiles.value?.dataset_profile)
+const families=computed(()=>classifiedProfiles.value?.field_families||[])
+const datasetMembers=computed(()=>classifiedProfiles.value?.dataset_members||[])
 const canBuild=computed(()=>verifiedTarget.value&&profile.value&&profile.value.taxonomy_status!=='UNAVAILABLE'&&
   ['NOT_FOUND','PROPOSED','STALE'].includes(profile.value.taxonomy_status)&&
   (profile.value.taxonomy_status==='NOT_FOUND'||/^[0-9a-f]{64}$/.test(profile.value.taxonomy_sha256||'')))
@@ -136,9 +140,12 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <p v-if="classification">扫描 {{classification.scanned_count}} · 已归类 {{classification.classified_count}} · 未归类 {{classification.unclassified_ids?.length??'未知'}} · 冲突 {{classification.conflicts?.length??'未知'}}</p>
     <p v-else>没有当前有效分类；不能将未知视为已建成。</p>
     <div v-if="classification?.groups?.length" class="scroll"><table><thead><tr><th>分类轴</th><th>标签</th><th>成员数</th></tr></thead><tbody><tr v-for="group in classification.groups" :key="group.axis+':'+group.label"><td>{{group.axis}}</td><td>{{group.label}}</td><td>{{group.count}}</td></tr></tbody></table></div>
+    <div v-if="datasetProfile" class="notice">字段族 {{datasetProfile.family_count}} · 已进入字段族 {{datasetProfile.family_member_count}} / {{datasetProfile.coverage.total}} · 未进入字段族 {{datasetProfile.without_family_count}} · 实测 {{datasetProfile.observations_status}}<div class="muted">Dataset 画像版本 {{datasetProfile.version}}</div></div>
+    <details v-if="families.length"><summary>字段族画像（{{families.length}}）</summary><div v-for="family in families" :key="family.family_id" class="notice"><strong>{{family.label}}</strong> · 成员 {{family.member_count}} · 支持语义样本 {{family.semantic_support_count}} · 冲突 {{family.conflicting_member_ids.length}} · 实测 {{family.observations_status}}<div v-for="(claim,index) in family.semantic_claims" :key="index">{{claim.axis}} · {{claim.statement}}（代表样本：{{claim.support_member_ids.join('、')}}；{{claim.limitations}}）</div><div class="muted">族版本 {{family.version}}</div></div></details>
+    <p v-if="datasetMembers.length">逐 Dataset 分类索引 {{datasetMembers.length}}；独立 Dataset 语义画像尚待补齐。</p>
     <p v-if="claims.length">当前分区语义主张（模型推断，非实测）：</p>
     <div v-for="(claim,index) in claims" :key="index" class="notice"><strong>{{claim.axis}}</strong> · {{claim.statement}}<div class="muted">{{claim.limitations}}</div></div>
-    <p class="notice">分类规则对完整分区执行，但模型发现及逐字段语义单次最多覆盖 100 个样本；尚无全量语义覆盖或字段族聚合画像证明。六维诊断由字段预研单独负责。</p>
+    <p class="notice">分类规则对完整分区执行，但模型发现及逐字段语义单次最多覆盖 100 个样本；尚无全量语义覆盖或字段族实测统计聚合证明。六维诊断由字段预研单独负责。</p>
     <div class="actions"><button class="primary" :disabled="!canBuild||busy||publishing||!!launch" @click="openBuild">构建分类与语义画像</button><button :disabled="!canBuild||!profile.taxonomy_sha256||busy||publishing||!!launch" @click="updateRules">使用现有规则增量归类</button></div>
   </StatePanel>
   <CognitionLaunchPanel v-if="launch" :scope="scope" :target="launch.target" workflow="data_cognition" :expected="launch.expected" :default-field-semantics="true" @started="started" @cancel="launch=null"/>

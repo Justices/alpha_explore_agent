@@ -6,6 +6,7 @@ assignments. A legacy record lacking member inputs is classified in full.
 """
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, KnowledgeReader, EvidencePublisher, proposal, digest_value
 from alpha_research.knowledge.taxonomy import Taxonomy
+from alpha_research.knowledge.classified_profiles import classified_profiles
 
 
 class TaxonomyRefresh:
@@ -54,6 +55,8 @@ class TaxonomyRefresh:
                    "member_inputs": inputs, "previous_version": expected}
         if "discovery" in body:
             updated["discovery"] = body["discovery"]
+        updated["classified_profiles"] = classified_profiles(
+            key, partition["evidence"], taxonomy, result, rows, discovery=updated.get("discovery"))
         receipt = self.publisher.publish(key, proposal(key, partition["evidence"], updated, producer),
                                          expected=expected)
         return {**receipt, "classification": result, "reused": len(reusable),

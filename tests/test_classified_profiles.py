@@ -1,0 +1,117 @@
+"""Pure and repository-level contracts for the first data profile layer."""
+import unittest
+from tempfile import TemporaryDirectory
+
+from alpha_research.knowledge.classified_profiles import classified_profiles
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal
+from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+from alpha_research.knowledge.taxonomy import Taxonomy
+from alpha_research.knowledge.taxonomy_publication import publish_classification
+from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
+from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
+
+
+def evidence(kind="field_catalog", dataset="analyst10", sha="a"):
+    return {"kind": kind, "sha256": sha * 64, "account_namespace": "b" * 64,
+            "origin": "https://example.invalid",
+            "scope": {"region": "USA", "delay": 1, "universe": "TOP3000"},
+            "observed_at": "2026-01-01T00:00:00+00:00", "retained": True,
+            **({"dataset_id": dataset} if kind == "field_catalog" else {"category_id": "analyst"})}
+
+
+def rule(identity, axis, label, value):
+    return {"id": identity, "axis": axis, "label": label, "attribute": "id",
+            "matcher": "token", "value": value, "source_ref": "fixture", "source_sha256": "c" * 64}
+
+
+class ClassifiedProfilesTests(unittest.TestCase):
+    def setUp(self):
+        self.ev = evidence()
+        self.key = KnowledgeKey.from_evidence(self.ev, "dataset_taxonomy", "default")
+        self.rows = [{"id": "eps_revision", "type": "MATRIX"}, {"id": "eps_mean", "type": "VECTOR"},
+                     {"id": "revenue_revision", "type": "MATRIX"}, {"id": "opaque"}]
+        self.tax = Taxonomy([rule("r1", "field_family", "earnings", "eps"),
+                             rule("r2", "field_family", "revision", "revision")],
+                            exclusive_axes=["field_family"])
+        self.discovery = {"catalog_sha256": self.ev["sha256"], "semantic_profile": {"claims": [
+            {"axis": "economic_domain", "statement": "EPS", "support_member_ids": ["eps_mean"],
+             "limitations": "Only a representative", "evidence_kind": "SEMANTIC_INFERRED", "status": "PROPOSED"},
+            {"axis": "time_basis", "statement": "Mixed", "support_member_ids": ["eps_mean", "revenue_revision"],
+             "limitations": "Different families", "evidence_kind": "SEMANTIC_INFERRED", "status": "PROPOSED"}]}}
+
+    def build(self, rows=None, ev=None, discovery=None):
+        rows = self.rows if rows is None else rows
+        ev = self.ev if ev is None else ev
+        return classified_profiles(KnowledgeKey.from_evidence(ev, "dataset_taxonomy", "default"),
+                                   ev, self.tax, self.tax.classify(rows), rows,
+                                   discovery=self.discovery if discovery is None else discovery)
+
+    def test_families_cover_members_without_counting_overlaps_twice(self):
+        result = self.build()
+        profile = result["dataset_profile"]
+        self.assertEqual(profile["family_member_count"], 3)
+        self.assertEqual(profile["without_family_count"], 1)
+        self.assertEqual(profile["coverage"]["conflicting"], 1)
+        self.assertEqual(profile["storage_type_counts"], {"MATRIX": 2, "VECTOR": 1, "UNKNOWN": 1})
+        earnings, revision = result["field_families"]
+        self.assertEqual(earnings["conflicting_member_ids"], ["eps_revision"])
+        self.assertEqual(earnings["semantic_support_count"], 1)
+        self.assertEqual(len(earnings["semantic_claims"]), 1)
+        self.assertEqual(revision["semantic_status"], "UNKNOWN")
+        self.assertEqual(earnings["observations_status"], "UNKNOWN")
+
+    def test_identity_stable_but_version_changes_and_stale_claims_are_excluded(self):
+        first = self.build()["field_families"][0]
+        later = self.build(self.rows + [{"id": "eps_future"}], evidence(sha="d"))
+        second = later["field_families"][0]
+        self.assertEqual(first["family_id"], second["family_id"])
+        self.assertNotEqual(first["version"], second["version"])
+        self.assertEqual(second["semantic_claims"], [])
+        self.assertEqual(later["semantic_status"], "STALE")
+        other = self.build(ev=evidence(dataset="other"))["field_families"][0]
+        self.assertNotEqual(first["family_id"], other["family_id"])
+
+    def test_category_member_profiles_do_not_inherit_group_claims(self):
+        ev = evidence(kind="dataset_catalog")
+        key = KnowledgeKey.from_evidence(ev, "category_taxonomy", "default")
+        rows = [{"id": "eps_forecast"}, {"id": "opaque"}]
+        taxonomy = Taxonomy([rule("r", "economic_domain", "earnings", "eps")])
+        result = classified_profiles(key, ev, taxonomy, taxonomy.classify(rows), rows)
+        self.assertEqual(result["coverage"]["total"], 2)
+        self.assertEqual([row["classification_status"] for row in result["dataset_members"]],
+                         ["PROPOSED", "UNCLASSIFIED"])
+        self.assertTrue(all(row["individual_semantic_status"] == "UNKNOWN"
+                            for row in result["dataset_members"]))
+
+    def test_publication_query_refresh_and_legacy_projection(self):
+        with TemporaryDirectory() as root:
+            repository = IntelligenceRepository(root)
+            legacy = {"specification": self.tax.specification(), "classification": self.tax.classify(self.rows),
+                      "member_inputs": self.tax.member_inputs(self.rows), "discovery": self.discovery}
+            old = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"), expected=None)
+            partition = {"evidence": self.ev, "snapshot_sha256": self.ev["sha256"], "rows": self.rows}
+            query = TaxonomyQuery(repository)
+            self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
+            published = publish_classification(repository, self.key, self.ev, self.tax, self.rows,
+                                               "fixture", old["sha256"], discovery=self.discovery)
+            self.assertEqual(published["status"], "PUBLISHED")
+            self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
+            ev = evidence(sha="d")
+            rows = self.rows + [{"id": "eps_future"}]
+            current = {"evidence": ev, "snapshot_sha256": ev["sha256"], "rows": rows}
+            self.assertEqual(query.read(current, "dataset_taxonomy")["taxonomy_status"], "STALE")
+            updated = TaxonomyRefresh(repository, repository).refresh(
+                current, "dataset_taxonomy", expected=published["sha256"], producer="refresh")
+            self.assertEqual(updated["status"], "PUBLISHED")
+            result = query.read(current, "dataset_taxonomy")["classified_profiles"]
+            self.assertEqual(result["dataset_profile"]["family_member_count"], 4)
+            self.assertEqual(result["semantic_status"], "STALE")
+            self.assertEqual(result["field_families"][0]["semantic_claims"], [])
+            self.assertEqual(TaxonomyRefresh(repository, repository).refresh(
+                current, "dataset_taxonomy", expected=published["sha256"], producer="refresh")["status"], "CONFLICT")
+
+    def test_reject_malformed_summary(self):
+        classification = self.tax.classify(self.rows)
+        classification["classified_count"] = 99
+        with self.assertRaises(ValueError):
+            classified_profiles(self.key, self.ev, self.tax, classification, self.rows)

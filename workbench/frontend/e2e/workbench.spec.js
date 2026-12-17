@@ -196,8 +196,12 @@ test('all migrated routes render without issuing platform writes',async({page})=
   for(const [domain,label,title] of routes){
     await page.locator('aside nav').getByRole('link',{name:domain,exact:true}).click()
     await expect(page.locator('main h1')).toHaveText(title)
+    if(domain==='数据画像'){
+      await page.locator('aside nav').getByRole('link',{name:'归类与画像构建',exact:true}).click()
+      await expect(page.locator('main h1')).toHaveText('数据认知构建')
+    }
   }
-  for(const [path,title] of [['/research','创建 Alpha 研究'],['/tasks/history','历史研究证据'],['/data-intelligence','数据集画像与分类'],['/catalog','平台范围与目录'],['/knowledge/methods','研究方法与信号模式'],['/feedback','研究反馈复核'],['/candidates','候选 Alpha'],['/results/preferred','优选 Alpha'],['/audit','资格审核历史'],['/records','人工研究记录'],['/compare','Alpha 指标对比'],['/prestudy','字段预研']]){
+  for(const [path,title] of [['/research','创建 Alpha 研究'],['/tasks/history','历史研究证据'],['/data/build','数据认知构建'],['/data-intelligence','数据集画像与分类'],['/catalog','平台范围与目录'],['/knowledge/methods','研究方法与信号模式'],['/feedback','研究反馈复核'],['/candidates','候选 Alpha'],['/results/preferred','优选 Alpha'],['/audit','资格审核历史'],['/records','人工研究记录'],['/compare','Alpha 指标对比'],['/prestudy','字段预研']]){
     await page.goto('/#'+path)
     await expect(page.locator('main h1')).toHaveText(title)
   }

@@ -1,6 +1,7 @@
 """Optional taxonomy query: only current exact evidence can enrich a view."""
 from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, KnowledgeKey
 from alpha_research.knowledge.taxonomy import Taxonomy
+from alpha_research.knowledge.classified_profiles import classified_profiles
 
 
 class TaxonomyQuery:
@@ -26,8 +27,14 @@ class TaxonomyQuery:
                         result["research_classification"] = body["classification"]
                     else:
                         result["research_classification"] = taxonomy.classify(partition["rows"])
-                    result["taxonomy_status"] = "PROPOSED"
                     discovery = body.get("discovery", {})
+                    profiles = classified_profiles(key, partition["evidence"], taxonomy,
+                                                   result["research_classification"], partition["rows"],
+                                                   discovery=discovery)
+                    if "classified_profiles" in body and body["classified_profiles"] != profiles:
+                        raise ValueError("stored classified profile differs from canonical taxonomy")
+                    result["classified_profiles"] = profiles
+                    result["taxonomy_status"] = "PROPOSED"
                     if "semantic_profile" in discovery:
                         if discovery.get("catalog_sha256") == partition["snapshot_sha256"]:
                             result["semantic_profile"] = discovery["semantic_profile"]
@@ -37,5 +44,5 @@ class TaxonomyQuery:
                 else:
                     result["taxonomy_status"] = "STALE"
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            result["taxonomy_status"] = "UNAVAILABLE"
+            result = {"taxonomy_status": "UNAVAILABLE", "research_classification": None}
         return result

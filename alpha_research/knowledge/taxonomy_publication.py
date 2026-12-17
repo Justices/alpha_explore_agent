@@ -1,5 +1,6 @@
 """Independent dataset taxonomy publication; reuse the classification engine."""
 from alpha_research.knowledge.taxonomy import Taxonomy
+from alpha_research.knowledge.classified_profiles import classified_profiles
 from alpha_research.knowledge.intelligence_contracts import (
     RetainedFieldDirectory, RetainedCategoryDirectory, EvidencePublisher, KnowledgeKey, proposal,
 )
@@ -28,6 +29,8 @@ def publish_classification(publisher, key, evidence, taxonomy, rows, producer, e
             "member_inputs": taxonomy.member_inputs(rows)}
     if discovery is not None:
         body["discovery"] = discovery
+    body["classified_profiles"] = classified_profiles(
+        key, evidence, taxonomy, result, rows, discovery=discovery)
     record = proposal(key, evidence, body, producer)
     return {**publisher.publish(key, record, expected=expected), "classification": result}
 
