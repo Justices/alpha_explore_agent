@@ -201,7 +201,8 @@ def build_regular_batch_runner(
         origin=origin,
     )
     diagnostics = DiagnosticService(
-        gateway=gateway, simulation=simulation, simulation_cache=simulation_cache
+        gateway=gateway, simulation=simulation, simulation_cache=simulation_cache,
+        slots=slots, stop_flag=stop_flag, restore_probe=recovery.restore_probe,
     )
     proposals = ProposalService(
         batches=batches,

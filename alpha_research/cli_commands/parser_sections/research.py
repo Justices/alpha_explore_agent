@@ -1,6 +1,8 @@
 """Regular, Super, Optimization and recovery command argument definitions."""
 import argparse
 
+from alpha_research.domain.simulation_limits import MAX_SLOTS
+
 
 def register_research_commands(sub, path_argument):
     prestudy = sub.add_parser("prestudy-fields", help="prepare measured field profiles without model calls")
@@ -14,7 +16,7 @@ def register_research_commands(sub, path_argument):
     selection.add_argument("--field-ref", action="append", help="exact FIELD_ID=definition_SHA256; repeat for each field")
     prestudy.add_argument("--max-simulations", type=int,
                           help="legacy explicit cap; omitted uses the full deterministic probe template")
-    prestudy.add_argument("--simulation-slots", type=int, choices=[1], default=1)
+    prestudy.add_argument("--simulation-slots", type=int, choices=range(1, MAX_SLOTS + 1), default=1)
     prestudy.add_argument("--allow-brain-simulation", action="store_true", required=True)
     prestudy.add_argument("--brain-credentials-stdin", action="store_true", help=argparse.SUPPRESS)
     run = sub.add_parser("run-once", help="execute one admitted research batch")
@@ -53,7 +55,7 @@ def register_research_commands(sub, path_argument):
     campaign.add_argument("--continuous", action="store_true",
                           help="continue generating Dataset rounds until stopped or an explicit budget/blocker is reached")
     campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets, probes and optimization branches")
-    campaign.add_argument("--simulation-slots", type=int, choices=range(1, 9),
+    campaign.add_argument("--simulation-slots", type=int, choices=range(1, MAX_SLOTS + 1),
                           help="Regular field pipeline slot allocation (1–8; saved on resume)")
     campaign.add_argument("--ppa", action="store_true",
                           help="apply the optional PPA Profile")

@@ -1,22 +1,23 @@
 """Single-batch Regular Alpha research planning and execution."""
 
 from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.workflows.regular.contracts import platform_settings
-import hashlib
+from alpha_research.workflows.regular.probe_dispatcher import ProbeDispatcher
 import re
-import json
 from alpha_research.state.store import (
     atomic_write_json,
 )
 from alpha_research.domain.field_probe_policy import FIELD_EVIDENCE_KEYS
+from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.progress import write_progress
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.domain.events import emit_execution_event
-from alpha_research.simulation.budget import SimulationBudgetExceeded
 
 
 class DiagnosticService:
-    def __init__(self, *, gateway, simulation, simulation_cache):
+    def __init__(self, *, gateway, simulation, simulation_cache, slots, stop_flag, restore_probe):
+        self.slots = slots
+        self.stop_flag = stop_flag
+        self.restore_probe = restore_probe
         self.gateway = gateway
         self.simulation = simulation
         self.simulation_cache = simulation_cache
@@ -26,169 +27,22 @@ class DiagnosticService:
         *,
         probes,
         probe_results,
-        scope,
-        dataset_id,
-        batch_dir,
-        platform_case_key,
-        platform_run_id,
+        context,
         execution_context,
         core_fields,
         field_rows,
         catalog,
         required_dimensions,
     ):
+        batch_dir, dataset_id, scope = context.batch_dir, context.dataset_id, context.scope
         identity = BatchRepository(batch_dir).decision_identity()
-        if probes and len(probe_results) < len(probes):
-            probe_settings = platform_settings(scope, probe=True)
-            self.gateway.call("validate_simulation_settings", settings=probe_settings)
-            if len(probe_results) % 8:
-                raise ResearchError("recovered diagnostic prefix is incomplete")
-            self.simulation_cache.ensure_uncached(
-                [probe["expression"] for probe in probes[len(probe_results) :]],
-                dataset_id,
-                scope,
-                probe_settings,
-                batch_dir,
-                label="diagnostic probes",
+        if len(probe_results) < len(probes):
+            dispatcher = ProbeDispatcher(
+                context=context, execution_context=execution_context, gateway=self.gateway,
+                simulation=self.simulation, cache=self.simulation_cache,
+                slots=self.slots, stop_flag=self.stop_flag, restore_probe=self.restore_probe,
             )
-            for offset in range(len(probe_results), len(probes), 8):
-                group = probes[offset : offset + 8]
-                expressions = [probe["expression"] for probe in group]
-                label = f"probe_{offset // 8 + 1}"
-                runner_ref = {
-                    "case_key": platform_case_key,
-                    "run_id": platform_run_id,
-                    "batch_id": batch_dir.name,
-                    "label": label,
-                }
-                if not runner_ref["case_key"] or not runner_ref["run_id"]:
-                    raise ResearchError(
-                        "diagnostic batch lacks its local platform case reference"
-                    )
-                simulation_variants = [
-                    {
-                        "name": f"probe_{offset + index + 1}",
-                        "expression": probe["expression"],
-                        "dataset": dataset_id,
-                        "research": probe["research"],
-                    }
-                    for index, probe in enumerate(group)
-                ]
-                self.simulation.prepare_probe(
-                    batch_dir,
-                    label=label,
-                    variants=simulation_variants,
-                    settings=probe_settings,
-                    dataset_id=dataset_id,
-                    runner=runner_ref,
-                )
-                emit_execution_event(
-                    execution_context,
-                    "regular.probe_simulation_intent_prepared",
-                    research_id=identity.research_id,
-                    dataset_id=dataset_id,
-                    batch_ref=str(batch_dir),
-                    probe_batch=label,
-                    simulation_intent_ref=str(batch_dir / f"{label}_intent.json"),
-                    expression_count=len(expressions),
-                )
-                emit_execution_event(
-                    execution_context,
-                    "regular.probe_simulation_posting",
-                    research_id=identity.research_id,
-                    dataset_id=dataset_id,
-                    batch_ref=str(batch_dir),
-                    probe_batch=label,
-                )
-                try:
-                    raw_probe = self.simulation.submit(
-                        simulation_variants,
-                        platform_settings(scope, probe=True),
-                        dataset_id,
-                        batch_dir,
-                        label,
-                    )
-                except SimulationBudgetExceeded:
-                    emit_execution_event(execution_context, "regular.simulation_budget_exhausted",
-                                         batch_ref=str(batch_dir), submitted=False)
-                    raise
-                except Exception as exc:
-                    emit_execution_event(
-                        execution_context,
-                        "regular.probe_simulation_outcome_unknown",
-                        research_id=identity.research_id,
-                        dataset_id=dataset_id,
-                        batch_ref=str(batch_dir),
-                        probe_batch=label,
-                        exception_type=type(exc).__name__,
-                        simulation_intent_ref=str(batch_dir / f"{label}_intent.json"),
-                    )
-                    raise
-                atomic_write_json(batch_dir / f"{label}_raw.json", raw_probe)
-                probe_response_sha256 = hashlib.sha256(
-                    json.dumps(
-                        raw_probe,
-                        ensure_ascii=False,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ).encode("utf-8")
-                ).hexdigest()
-                emit_execution_event(
-                    execution_context,
-                    "regular.probe_simulation_response_received",
-                    research_id=identity.research_id,
-                    dataset_id=dataset_id,
-                    batch_ref=str(batch_dir),
-                    probe_batch=label,
-                    response_ref=str(batch_dir / f"{label}_raw.json"),
-                    response_sha256=probe_response_sha256,
-                )
-                if not isinstance(raw_probe, dict) or raw_probe.get("error"):
-                    raise ResearchError(
-                        "diagnostic simulation unresolved; do not resubmit"
-                    )
-                rows = raw_probe.get("alpha_results") or []
-                if len(group) == 1 and raw_probe.get("alpha_id"):
-                    rows = [raw_probe]
-                if len(rows) != len(group):
-                    raise ResearchError(
-                        "diagnostic children unresolved; do not resubmit"
-                    )
-                alpha_ids = [
-                    row.get("alpha_id")
-                    for row in rows
-                    if isinstance(row, dict)
-                    and isinstance(row.get("alpha_id"), str)
-                    and row["alpha_id"]
-                ]
-                if len(alpha_ids) != len(group) or len(set(alpha_ids)) != len(
-                    alpha_ids
-                ):
-                    raise ResearchError(
-                        "diagnostic children unresolved; do not mark READ_BACK"
-                    )
-                probe_results.extend(
-                    {"probe": probe, "simulation": row}
-                    for probe, row in zip(group, rows)
-                )
-                self.simulation_cache.record_probe_batch(
-                    dataset_id,
-                    scope,
-                    expressions,
-                    rows,
-                    probe_settings,
-                )
-                emit_execution_event(
-                    execution_context,
-                    "regular.probe_simulation_readback_committed",
-                    research_id=identity.research_id,
-                    dataset_id=dataset_id,
-                    batch_ref=str(batch_dir),
-                    probe_batch=label,
-                    simulation_intent_ref=str(batch_dir / f"{label}_intent.json"),
-                    response_ref=str(batch_dir / f"{label}_raw.json"),
-                    response_sha256=probe_response_sha256,
-                )
+            probe_results.extend(dispatcher.run(probes, start=len(probe_results)))
         sources = {
             field_id: {dimension: set() for dimension in FIELD_EVIDENCE_KEYS}
             for field_id in core_fields
@@ -204,7 +58,7 @@ class DiagnosticService:
             if not isinstance(simulation, dict) or not simulation.get("alpha_id"):
                 continue
             probe = item["probe"]
-            probe_source = (batch_dir / f"probe_{index // 8 + 1}_raw.json").resolve()
+            probe_source = (batch_dir / f"probe_{index // GROUP_SIZE + 1}_raw.json").resolve()
             report = {
                 "probe_id": f"probe:{index}",
                 "field_id": probe.get("field_id"),

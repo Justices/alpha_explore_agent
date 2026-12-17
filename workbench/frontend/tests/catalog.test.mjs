@@ -4,6 +4,20 @@ import { regions, delays, universes, exactScope, changeScope } from '../src/shar
 import { catalogDatasetPage, categoryStructure, fieldMemberPage, scopeDatasetMembers } from '../src/shared/api/catalog.js'
 const scopes=[{region:'USA',delay:0,universes:['TOP3000']},{region:'USA',delay:1,universes:['TOP1000','TOP3000']},{region:'CHN',delay:1,universes:['TOP2000']}]
 
+test('profile body cancellation retains AbortError and malformed JSON is still reported',async()=>{
+  const original=globalThis.fetch
+  const abort=new DOMException('selection changed','AbortError')
+  let failure=abort
+  globalThis.fetch=async()=>({ok:true,status:200,headers:{get:()=> 'application/json'},
+    json:async()=>{throw failure}})
+  try{
+    const scope={region:'USA',delay:1,universe:'TOP3000'}
+    await assert.rejects(categoryStructure(scope),error=>error===abort)
+    failure=new SyntaxError('malformed')
+    await assert.rejects(categoryStructure(scope),error=>error.name==='ApiError'&&error.status===200)
+  }finally{globalThis.fetch=original}
+})
+
 test('field member page pins Dataset, family and evidence version',async()=>{
   const original=globalThis.fetch
   let requested=''

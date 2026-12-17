@@ -1,5 +1,6 @@
 """Immutable platform identity and capacity for one admitted execution."""
 
+from alpha_research.domain.simulation_limits import MAX_SLOTS
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +17,7 @@ class TaskCapacityBinding:
     def __post_init__(self):
         object.__setattr__(self, "state_root", Path(self.state_root).resolve())
         object.__setattr__(self, "shared_state", Path(self.shared_state).resolve())
-        if type(self.slots) is not int or not 0 <= self.slots <= 8:
+        if type(self.slots) is not int or not 0 <= self.slots <= MAX_SLOTS:
             raise ValueError("task capacity must be between zero and eight")
         if self.slots and (not self.task_id or not self.launch_id):
             raise ValueError("simulation capacity requires an admitted task and launch")

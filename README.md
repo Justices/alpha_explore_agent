@@ -33,7 +33,7 @@
 等价 CLI（仅在明确允许真实诊断回测时执行，示例预算上限为 24 条表达式）：
 
 ```bash
-python -m alpha_research --state-root .alpha-runtime prestudy-fields --region USA --delay 1 --universe TOP3000 --dataset analyst10 --field-offset 0 --field-count 20 --max-simulations 24 --allow-brain-simulation
+python -m alpha_research --state-root .alpha-runtime prestudy-fields --region USA --delay 1 --universe TOP3000 --dataset analyst10 --field-offset 0 --field-count 20 --max-simulations 24 --simulation-slots 2 --allow-brain-simulation
 ```
 
 字段以 ID 排序分批选择；仅纳入所选 Dataset 中描述非空的 MATRIX/VECTOR，GROUP 和缺少描述的字段不参与。偏移从 0 开始，与字段画像表格中的「预研序号」一致。每任务至多 100 字段和 1200 条探针，一个回测槽；目录变更后偏移不保证仍指向同一批字段，实际字段集合在任务中冻结。只有相同账号、字段定义、范围、实际诊断设置和算子快照下的有效证据才复用。结果保留未知、过期和预算未覆盖维度，不能以诊断完成证明原始数据分布、收益或提交资格。当前新入口仍需通过最新提交的完整离线验收及后续受限平台验证。

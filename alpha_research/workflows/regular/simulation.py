@@ -94,22 +94,27 @@ class RegularSimulationService:
             BatchRepository(batch_dir).record_readback()
         return raw
 
-    def collect(self, batch_dir, result):
-        path = self.intent_path(batch_dir)
+    def collect(self, batch_dir, result, *, label="production"):
+        prefix = "simulation" if label == "production" else label
+        path = self.intent_path(batch_dir, label)
         record = self.coordinator.intents.load(path).snapshot
         response = self.coordinator.record_response(
-            path, result, response_path=Path(batch_dir) / "simulation_response.json"
+            path, result, response_path=Path(batch_dir) / f"{prefix}_response.json"
         )
         self.coordinator.accept_readback(
             path,
             response,
-            receipt_path=Path(batch_dir) / "simulation_readback.json",
+            receipt_path=Path(batch_dir) / f"{prefix}_readback.json",
             expected_count=len(record["request"]["variants"]),
         )
         raw = normalize_runner_result(response.result)
-        atomic_write_json(Path(batch_dir) / "simulation_raw.json", raw)
-        BatchRepository(batch_dir).record_readback()
+        atomic_write_json(Path(batch_dir) / f"{prefix}_raw.json", raw)
+        if label == "production":
+            BatchRepository(batch_dir).record_readback()
         return raw
+
+    def mark_unresolved(self, batch_dir, label):
+        self.coordinator.mark_outcome_unknown(self.intent_path(batch_dir, label))
 
     def reconcile(self, batch_dir, label="production", *, deferred=False, allow_submit=False):
         path = self.intent_path(batch_dir, label)

@@ -22,7 +22,23 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
         dispatcher = (self.package / "dispatcher.py").read_text(encoding="utf-8")
         self.assertIn("class ExpressionProducer:", producer)
         self.assertIn("class ExpressionGroupRepository:", repository)
-        self.assertIn("class SimulationDispatcher:", dispatcher)
+        self.assertIn("class SimulationDispatcher(SimulationQueue):", dispatcher)
+
+    def test_simulation_queue_is_shared_and_has_no_upper_layer_imports(self):
+        import ast
+        from alpha_research.simulation.queue import SimulationQueue
+        from alpha_research.workflows.regular.field_pipeline.dispatcher import SimulationDispatcher
+        from alpha_research.workflows.regular.probe_dispatcher import ProbeDispatcher
+        for implementation in (ProbeDispatcher, SimulationDispatcher):
+            self.assertTrue(issubclass(implementation, SimulationQueue))
+            for operation in ("publish", "wait_slot", "collect", "restore_original"):
+                self.assertIs(getattr(implementation, operation), getattr(SimulationQueue, operation))
+        foundation = self.package.parents[2] / "simulation" / "queue.py"
+        for node in ast.walk(ast.parse(foundation.read_text(encoding="utf-8"))):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for name in ([node.module] if isinstance(node, ast.ImportFrom) else [n.name for n in node.names]):
+                    self.assertFalse(name.startswith(("alpha_research.workflows", "alpha_research.application",
+                                                      "alpha_research.knowledge", "workbench")), name)
 
 
 if __name__ == "__main__":

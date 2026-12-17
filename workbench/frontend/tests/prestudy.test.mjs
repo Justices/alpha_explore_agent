@@ -25,3 +25,12 @@ test('optional total cap previews deterministic bounded allocation without chang
   assert.deepEqual(previewProbeBudget(payload.groups,5),{total:5,limits:{a:3,b:2}})
   for(const cap of [0,1,25,2.5])assert.throws(()=>makePrestudyRequest(scope,groups,cap))
 })
+
+test('prestudy slot reservation is independent from diagnostic budget',()=>{
+  const fields={a:{x:sha}}
+  assert.equal(makePrestudyRequest(scope,fields).simulation_slots,1)
+  const body=makePrestudyRequest(scope,fields,7,3)
+  assert.equal(body.simulation_slots,3)
+  assert.equal(body.simulation_budget_cap,7)
+  for(const value of [null,false,0,9,2.5,'2'])assert.throws(()=>makePrestudyRequest(scope,fields,null,value))
+})

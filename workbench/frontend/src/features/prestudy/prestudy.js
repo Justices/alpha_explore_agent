@@ -1,5 +1,5 @@
 // Pure request builder. Python FieldPrestudyGroup owns exact pin verification,
-// task identity, 1-slot admission, durable budget and simulation receipts.
+// task identity, shared slot admission, durable budget and simulation receipts.
 const shaPattern=/^[0-9a-f]{64}$/
 const validId=x=>typeof x==='string' && /^[A-Za-z0-9_-]{1,120}$/.test(x)
 export function prestudySelectionCount(groups) {
@@ -21,7 +21,8 @@ export function previewProbeBudget(groups,cap){
   }
   return {total:limit,limits}
 }
-export function makePrestudyRequest(scope,selection,cap=null){
+export function makePrestudyRequest(scope,selection,cap=null,slots=1){
+  if(!Number.isInteger(slots)||slots<1||slots>8)throw new Error('每个 Dataset 的回测槽位必须是 1–8 的整数')
   if(!validId(scope?.region)||String(scope.delay)!=='1'||!validId(scope.universe)) {
     throw new Error('字段实测仅支持合法 Region / Delay 1 / Universe')
   }
@@ -37,6 +38,6 @@ export function makePrestudyRequest(scope,selection,cap=null){
   })
   const budget=previewProbeBudget(groups,cap)
   return {region:scope.region,delay:1,universe:scope.universe,
-    groups,allow_brain_simulation:true,
+    groups,simulation_slots:slots,allow_brain_simulation:true,
     ...(cap!==null&&cap!==undefined&&cap!==''?{simulation_budget_cap:budget.total}:{})}
 }

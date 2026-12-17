@@ -4,6 +4,7 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import (
     platform_settings,
     production_runner_variant,
+    verified_runner,
 )
 from datetime import datetime
 from pathlib import Path
@@ -180,29 +181,7 @@ class BatchRecoveryService:
 
     def _validate_intent(self, batch_dir, context, label, variants, settings):
         intent = self.simulation.intent(batch_dir, label)
-        runner = {
-            "case_key": context.platform_binding.case_key,
-            "run_id": context.platform_binding.run_id,
-            "batch_id": batch_dir.name,
-            "label": label,
-        }
-        request = {
-            "variants": variants,
-            "dataset_id": context.dataset_id,
-            "label": label,
-        }
-        if (
-            intent["request"] != request
-            or intent["settings"] != settings
-            or intent["metadata"].get("runner") != runner
-            or intent["run_id"] != runner["run_id"]
-            or intent["batch_id"] != batch_dir.name
-            or intent["workflow"]
-            != ("regular" if label == "production" else "diagnostic")
-        ):
-            raise ResearchError(
-                "simulation intent differs from locked research evidence"
-            )
+        runner = verified_runner(intent, batch_dir, context, label, variants, settings)
         return intent, runner
 
     def _restore(
@@ -268,6 +247,13 @@ class BatchRecoveryService:
         )
         return raw
 
+    def restore_probe(self, context, group, *, execution_context, deferred, allow_submit):
+        return self._restore(
+            context.batch_dir, context, group.name, group.variants(context.dataset_id),
+            platform_settings(context.scope, probe=True), execution_context=execution_context,
+            deferred=deferred, allow_submit=allow_submit,
+        )
+
     def recover_diagnostics(
         self, batch_dir, *, completed_only=False, execution_context=None
     ):
@@ -323,6 +309,11 @@ class BatchRecoveryService:
         probes = plan.get("probes")
         if not isinstance(probes, list):
             raise ResearchError("probe plan is unreadable")
+        if context.field_prestudy is not None and not completed_only:
+            # The queue validates the full prefix and restores all original
+            # readers before dispatching the unsubmitted tail.
+            return RecoveredDiagnostics(context=context, results_json="[]",
+                                        probe_plan_json=json.dumps(plan, allow_nan=False))
         results = []
         for offset in range(0, len(probes), 8):
             group = probes[offset : offset + 8]

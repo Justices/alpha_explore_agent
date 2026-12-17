@@ -1,6 +1,7 @@
 """Shared research application boundary for CLI and Workbench adapters."""
 
 from uuid import uuid4
+from alpha_research.domain.simulation_limits import simulation_slots
 from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS, validate_cognition_admission
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION, require_current_research_contract
 from dataclasses import replace
@@ -151,8 +152,7 @@ class ResearchApplication:
             if workspace_binding is not None and workspace_binding.layout == "shared":
                 raise ValueError("cognition requires its own workspace")
         else:
-            if type(slots) is not int or not 1 <= slots <= 8:
-                raise ValueError("simulation slots must be an integer from 1 to 8")
+            simulation_slots(slots)
             if workflow != "regular" and slots != 1:
                 raise ValueError("Super, Optimization and planning use one slot")
         if (
@@ -192,9 +192,20 @@ class ResearchApplication:
         }
         if command[0] not in allowed.get(workflow, set()):
             raise ValueError("research command conflicts with the requested workflow")
-        if command[0] == "prestudy-fields" and (selection is not None or slots != 1
-                or "--allow-brain-simulation" not in command):
-            raise ValueError("field prestudy requires one slot, explicit authorization and no model roles")
+        if command[0] == "prestudy-fields":
+            if selection is not None or "--allow-brain-simulation" not in command:
+                raise ValueError("field prestudy requires explicit authorization and no model roles")
+            requested = []
+            for index, item in enumerate(command):
+                name, separator, value = item.partition("=")
+                if name == "--simulation-slots":
+                    if not separator:
+                        if index + 1 >= len(command):
+                            raise ValueError("field prestudy slot count is missing")
+                        value = command[index + 1]
+                    requested.append(value)
+            if (requested or ["1"]) != [str(slots)]:
+                raise ValueError("field prestudy slots differ from task reservation")
         task_id = operation_id or (
             workspace_binding.task_id if workspace_binding else uuid4().hex
         )

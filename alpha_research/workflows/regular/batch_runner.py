@@ -310,8 +310,7 @@ class RegularBatchRunner:
             raise ResearchError("field prestudy cannot fall through to production")
         if deterministic:
             self.diagnostics.collect(
-                probes=probes, probe_results=probe_results, scope=scope, dataset_id=dataset_id,
-                batch_dir=batch_dir, platform_case_key=platform_case_key, platform_run_id=platform_run_id,
+                probes=probes, probe_results=probe_results, context=context,
                 execution_context=execution_context, core_fields=core_fields, field_rows=field_rows,
                 catalog=catalog, required_dimensions=required_dimensions,
             )
@@ -346,11 +345,7 @@ class RegularBatchRunner:
         (sources, probe_observations) = self.diagnostics.collect(
             probes=probes,
             probe_results=probe_results,
-            scope=scope,
-            dataset_id=dataset_id,
-            batch_dir=batch_dir,
-            platform_case_key=platform_case_key,
-            platform_run_id=platform_run_id,
+            context=context,
             execution_context=execution_context,
             core_fields=core_fields,
             field_rows=field_rows,

@@ -76,3 +76,27 @@ CATALOG_FAILURE_STAGES = frozenset({
 CATALOG_DRIVER_PHASES = frozenset({
     "FRAME_DECODE", "FRAME_VALIDATE", "PLATFORM_DISPATCH", "FRAME_WRITE",
 })
+
+
+def network_recovery_code(exc):
+    """Read only fixed driver codes, never infer recovery safety from text."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        code = getattr(exc, "recovery_code", None) or getattr(exc, "code", None)
+        if isinstance(code, str) and code in NETWORK_FAILURE_MESSAGES:
+            return code
+        exc = exc.__cause__
+    return None
+
+
+def recovery_failure_code(exc):
+    """Safe diagnostics include terminal failures without treating them as outages."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        code = getattr(exc, "recovery_code", None) or getattr(exc, "code", None)
+        if isinstance(code, str) and code in (NETWORK_FAILURE_MESSAGES | SIMULATION_FAILURE_MESSAGES):
+            return code
+        exc = exc.__cause__
+    return None

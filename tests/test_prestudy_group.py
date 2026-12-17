@@ -70,6 +70,21 @@ class FieldPrestudyGroupTests(unittest.TestCase):
         self.assertEqual([call[-1] for call in self.application.calls[:2]],
                          [call[-1] for call in self.application.calls[2:]])
 
+    def test_shared_slots_are_validated_and_bound_to_every_child_and_retry(self):
+        body = request(self.catalog)
+        for slots in (True, 0, 9, 2.5, "3", None):
+            with self.assertRaises(ValueError):
+                self.group.start({**body, "simulation_slots": slots})
+        self.assertEqual(self.application.calls, [])
+        first = self.group.start({**body, "simulation_slots": 3})
+        self.assertEqual(first["simulation_slots"], 3)
+        for workflow, command, models, slots, _ in self.application.calls:
+            self.assertEqual((workflow, models, slots), ("regular", None, 3))
+            self.assertEqual(command[command.index("--simulation-slots") + 1], "3")
+        with self.assertRaisesRegex(ValueError, "different prestudy group"):
+            self.group.start({**body, "simulation_slots": 2})
+        self.assertEqual(self.group.start({**body, "simulation_slots": 3}), first)
+
     def test_rejects_bad_definition_or_budget_before_any_child(self):
         bad = request(self.catalog)
         bad["groups"][1]["field_refs"][0][1] = "0" * 64

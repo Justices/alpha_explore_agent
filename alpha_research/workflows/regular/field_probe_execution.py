@@ -1,10 +1,11 @@
 """Use the existing diagnostic simulation coordinator and verified readbacks."""
+from alpha_research.workflows.regular.probe_groups import probe_groups
 from alpha_research.knowledge.field_probe_cache import FieldProbeRepository, make_observation, probe_cache_scope
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.state.store import read_json, file_sha256
 from alpha_research.state.task_workspace import task_identity
-from alpha_research.workflows.regular.contracts import platform_settings
+from alpha_research.workflows.regular.contracts import platform_settings, verified_runner
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.mechanism_sharing import managed_owner, capture_memory_namespace
 from alpha_research.workflows.regular.field_probe_plan import build_plan, validate_plan
@@ -63,17 +64,13 @@ def collect_verified(context, plan, simulation):
     if capture_memory_namespace(context.batch_dir, simulation.coordinator.gateway) != context.memory_account_namespace:
         raise BatchRecoveryRequired("field diagnostic account identity changed")
     measurements = list(plan["reused_observations"])
-    for offset in range(0, len(plan["probes"]), 8):
-        group = plan["probes"][offset:offset + 8]
-        label = f"probe_{offset // 8 + 1}"
+    for planned in probe_groups(plan["probes"]):
+        group, label = planned.probes, planned.name
         intent_path = simulation.intent_path(context.batch_dir, label)
         intent = simulation.intent(context.batch_dir, label)
         response, receipt = simulation.coordinator.receipts.readback(intent_path, expected_count=len(group))
-        if (intent.get("workflow") != "diagnostic"
-                or intent.get("settings") != platform_settings(context.scope, probe=True)
-                or intent.get("request", {}).get("dataset_id") != context.dataset_id
-                or [v["expression"] for v in intent["request"]["variants"]] != [p["expression"] for p in group]):
-            raise BatchRecoveryRequired("diagnostic intent differs from frozen plan")
+        verified_runner(intent, context.batch_dir, context, label, planned.variants(context.dataset_id),
+                        platform_settings(context.scope, probe=True))
         _verify_account_output(context, owner, label, receipt.rows)
         observed = next((row["at"] for row in reversed(intent.get("history", []))
                          if row["status"] == "READ_BACK"), None)

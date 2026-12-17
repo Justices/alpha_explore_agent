@@ -5,6 +5,7 @@ from alpha_research.application.profile_commands import ProfileCommands
 from alpha_research.application.profile_build_state import ProfilePlanStore
 from alpha_research.domain.profile_build import ProfileBuildRequest, ProfilePlanConflict, validate_plan_start
 from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
+from alpha_research.domain.simulation_limits import simulation_slots
 from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
 from alpha_research.application.queries.task_actions import resolve_task_action
@@ -216,6 +217,9 @@ class WorkbenchCommands:
             return 202, FieldPrestudyGroup(self.workspace.root, self.workspace.catalog, application).start(request)
         common = {"region", "delay", "universe", "dataset_id",
                   "allow_brain_simulation", "operation_id"}
+        slots = simulation_slots(request.get("simulation_slots", 1))
+        if "simulation_slots" in request:
+            common.add("simulation_slots")
         explicit_limit = "max_simulations" in request
         if explicit_limit:
             common.add("max_simulations")
@@ -243,8 +247,10 @@ class WorkbenchCommands:
             for field_id, digest in resolved.prestudy_fields:
                 arguments.extend(["--field-ref", field_id + "=" + digest])
         arguments.extend(["--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"])
+        if slots != 1:
+            arguments.extend(["--simulation-slots", str(slots)])
         application = self.workspace.open(credentials)
-        return 202, application.start("regular", arguments, None, 1, operation_id=operation)
+        return 202, application.start("regular", arguments, None, slots, operation_id=operation)
 
     def pull_catalog(self, request):
         kind = request.get("kind")

@@ -15,6 +15,11 @@ const evidence=ref(null),events=ref(null),tabError=ref(''),tabBusy=ref(false)
 const isCognition=computed(()=>row.value?.task_kind==='cognition')
 const isAlpha=computed(()=>row.value?.task_kind==='alpha')
 const isPrestudy=computed(()=>row.value?.task_kind==='prestudy')
+const queueStats=computed(()=>[
+  ['published_expressions',isPrestudy.value?'诊断表达式':'已发布表达式'],['published_groups','总组数'],
+  ['waiting','待执行组'],['submitted','提交中或在途组'],['read_back','已读回组'],
+  ...(!isPrestudy.value?[['qualification_pending','待资格组']]:[]),['unresolved','未决组'],
+])
 const nativeTab=ref(false)
 let timer,disposed=false,controller=null,tabController=null,tabGeneration=0
 const labels={stop:'停止',recover:'恢复执行',resume:'继续研究',continue:'启用持续研究',delete:'删除本地证据',acknowledge:'确认旧进程已结束'}
@@ -88,7 +93,7 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
     <StatePanel v-if="tab==='progress'" title="执行进度" :empty="false">
       <p>槽位 {{show(row.reserved_slots)}} / {{show(row.slots)}} · 队列位置 {{show(row.queue_position)}} · 远端待核对 {{show(row.pending_simulations)}}</p>
       <div v-if="row.expression_queue" class="stats">
-        <div v-for="[key,label] in [['published_expressions','已发布表达式'],['waiting','待执行组'],['submitted','已提交组'],['read_back','已读回组'],['qualification_pending','待资格组'],['unresolved','未决组']]" :key="key" class="stat"><span>{{label}}</span><strong>{{show(row.expression_queue[key])}}</strong></div>
+        <div v-for="[key,label] in queueStats" :key="key" class="stat"><span>{{label}}</span><strong>{{show(row.expression_queue[key])}}</strong></div>
       </div>
       <div v-for="(counts,workflow) in row.native_simulations||{}" :key="workflow"><h3>{{workflow}} 原生回测</h3><p>准备 {{show(counts.prepared)}} · 已提交 {{show(counts.submitted)}} · 已读回 {{show(counts.read_back)}} · 未决 {{show(counts.unresolved)}}</p></div>
       <TaskTelemetry :row="row"/>

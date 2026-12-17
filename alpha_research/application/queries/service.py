@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from alpha_research.application.queries.research.service import build_status_report, policy_projection
 from alpha_research.application.queries.runtime_history import runtime_history
 from alpha_research.application.queries.simulation_results import simulation_page
-from alpha_research.application.queries.prestudy_results import prestudy_page
+from alpha_research.application.queries.prestudy_results import prestudy_page, count_prestudy_groups
 from alpha_research.application.queries.task_actions import action_projection
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
@@ -28,8 +28,10 @@ from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
+from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.state.trusted_evidence import read_trusted_json
+from alpha_research.state.filesystem import LocalFileSystem as FS
 
 
 def _attach_campaign_owner(row, task):
@@ -478,7 +480,7 @@ class QueryService:
         if self.runtime is None:
             return {
                 "scheduler": {
-                    "limit": 8,
+                    "limit": MAX_SLOTS,
                     "reserved": None,
                     "effective_available": None,
                     "allocations": {},
@@ -695,7 +697,16 @@ class QueryService:
             "unresolved": 0,
             "budget_skipped": 0,
         }
-        for path in runs.rglob("field_research_plan.json"):
+        if not FS.is_symlink_free(runs):
+            counts["unresolved"] += 1
+            return counts
+        probe_plans = []
+        for path in FS.rglob(runs, "*plan.json"):
+            if path.name == "probe_plan.json":
+                probe_plans.append(path)
+                continue
+            if path.name != "field_research_plan.json":
+                continue
             if path.is_symlink():
                 counts["unresolved"] += 1
                 continue
@@ -755,4 +766,8 @@ class QueryService:
                         counts["waiting"] += 1
             except (OSError, ValueError, KeyError, TypeError, RuntimeError):
                 counts["unresolved"] += 1
+        # Independent prestudy cannot also publish production groups. Avoid
+        # reading every diagnostic context in ordinary production campaigns.
+        if probe_plans and not counts["published_groups"]:
+            count_prestudy_groups(binding, counts, probe_plans)
         return counts

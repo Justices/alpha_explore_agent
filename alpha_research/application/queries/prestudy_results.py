@@ -4,8 +4,42 @@ from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.workflows.regular.field_prestudy import inspect_result
+from alpha_research.workflows.regular.field_prestudy import inspect_result, published_plan
+from alpha_research.workflows.regular.probe_groups import probe_groups, probe_intent_states
 from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
+
+
+def count_prestudy_groups(binding, counts, plans):
+    """Project the durable plan, including the tail outside the in-memory queue."""
+    for path in plans:
+        batch = path.parent
+        try:
+            if not FS.is_symlink_free(path):
+                raise ValueError("untrusted diagnostic plan")
+            raw = read_trusted_json(batch / "batch_context.json", label="field prestudy context")
+            if not isinstance(raw, dict) or raw.get("field_prestudy") is None:
+                continue
+            if binding.layout == "shared" and raw.get("research_id") != binding.research_id:
+                continue
+            context = BatchRepository(batch).load_context()
+            plan, _ = published_plan(context)
+            groups = probe_groups(plan["probes"])
+            counts["published_groups"] += len(groups)
+            counts["published_expressions"] += len(plan["probes"])
+            try:
+                states = probe_intent_states(context, groups)
+            except (OSError, ValueError, KeyError, RuntimeError, TypeError, AttributeError):
+                # A broken prefix cannot be presented as safe, waiting work.
+                counts["unresolved"] += max(1, len(groups))
+                continue
+            for group in groups:
+                bucket = {
+                    None: "waiting", "PREPARED": "waiting", "STOPPED_BEFORE_SUBMISSION": "waiting",
+                    "POSTING": "submitted", "RESPONSE_RECEIVED": "submitted", "READ_BACK": "read_back",
+                }.get(states.get(group.name), "unresolved")
+                counts[bucket] += 1
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError):
+            counts["unresolved"] += 1
 
 
 def prestudy_page(tasks, *, task_id, page=1, page_size=20, q="", direction="desc"):

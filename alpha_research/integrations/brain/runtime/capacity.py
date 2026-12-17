@@ -1,4 +1,5 @@
 """Enforce a task's fixed quota against account-wide unresolved occupancy."""
+from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.state.filesystem import LocalFileSystem
 from alpha_research.state.store import read_json
 from alpha_research.observability import get_logger
@@ -52,10 +53,10 @@ class TaskSimulationCapacity:
                 if registered else path.is_relative_to(own_root))
         ]
         own = len(own_markers)
-        available = max(0, min(8 - len(markers), self.binding.slots - own))
+        available = max(0, min(MAX_SLOTS - len(markers), self.binding.slots - own))
         logger.debug("simulation_capacity account_pending=%s task_pending=%s task_reserved=%s available=%s",
                      len(markers), own, self.binding.slots, available)
-        result = {"limit": 8, "pending": len(markers), "available": available}
+        result = {"limit": MAX_SLOTS, "pending": len(markers), "available": available}
         if include_diagnostics:
             # Only explicit observation requests do extra local reads. The
             # admission snapshot and ledger authority remain unchanged.

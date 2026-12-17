@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from alpha_research.workflows.regular.field_pipeline.common import research_slots
+from alpha_research.simulation.queue import supports_deferred
 from alpha_research.workflows.regular.field_pipeline.groups import (
     ExpressionGroupRepository,
 )
@@ -53,11 +54,7 @@ class FieldPipelineFactory:
             batches=self.batches,
             stop_flag=self.stop_flag,
             slots=self.slots,
-            deferred=(
-                (execution_context is None
-                or not execution_context.controlled)and getattr(self.gateway, "supports_deferred_simulations", False)
-                is True
-            ),
+            deferred=supports_deferred(self.gateway, execution_context),
             execution_context=execution_context,
             # Signal research has fewer, higher-value families. Start as soon
             # as the first durable, approved family group exists.

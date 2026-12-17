@@ -1,5 +1,6 @@
 """Own the account HTTP session, workers, capacity and admitted task bindings."""
 
+from alpha_research.domain.simulation_limits import MAX_SLOTS
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -66,7 +67,7 @@ class BrainAccountRuntime:
             transport=self.transport, snapshots=self.snapshots,
             closing=self.closing)
         self.executor = ThreadPoolExecutor(
-            max_workers=8, thread_name_prefix="brain-account"
+            max_workers=MAX_SLOTS, thread_name_prefix="brain-account"
         )
         self.poll_timeout = poll_timeout
         self._lock = RLock()
@@ -272,9 +273,9 @@ class BrainAccountRuntime:
             if task_id is not None:
                 by_task[task_id] = by_task.get(task_id, 0) + 1
         return {
-            "limit": 8,
+            "limit": MAX_SLOTS,
             "pending": len(markers),
-            "available": max(0, 8 - len(markers)),
+            "available": max(0, MAX_SLOTS - len(markers)),
             "by_task": by_task,
         }
 

@@ -1,5 +1,6 @@
 """SimulationSubmissionService owns its injected platform capabilities."""
 
+from alpha_research.domain.simulation_limits import GROUP_SIZE, MAX_SLOTS
 from alpha_research.state.filesystem import LocalFileSystem
 from datetime import datetime, timezone
 import hashlib
@@ -18,8 +19,8 @@ from alpha_research.integrations.brain.runtime.evidence import (
 
 
 class SimulationSubmissionService:
-    BATCH_LIMIT = 8
-    SLOT_LIMIT = 8
+    BATCH_LIMIT = GROUP_SIZE
+    SLOT_LIMIT = MAX_SLOTS
 
     def __init__(
         self,

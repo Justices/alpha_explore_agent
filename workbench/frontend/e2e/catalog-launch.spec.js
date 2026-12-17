@@ -331,3 +331,33 @@ test('prestudy explicitly refreshes the selected field partition',async({page})=
   await expect(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'})).toBeVisible()
   expect(writes).toEqual([])
 })
+
+test('prestudy shows shared capacity and submits the selected slots after explicit authorization',async({page})=>{
+  await installCatalogApi(page)
+  const posted=[]
+  await page.route('**/api/field-prestudy',async route=>{
+    posted.push(route.request().postDataJSON())
+    return route.fulfill({status:202,json:{status:'ADMITTED',tasks:[{task_id:'prestudy'}]}})
+  })
+  await page.goto('/#/prestudy')
+  await page.getByLabel('Region',{exact:true}).selectOption('USA')
+  await page.getByLabel('Delay',{exact:true}).selectOption('1')
+  await page.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  await page.getByRole('region',{name:'2. 选择 Dataset'}).getByLabel('Dataset',{exact:true}).selectOption('analyst10')
+  await page.getByRole('checkbox',{name:'选择字段 estimate_earnings'}).check()
+  await expect(page.getByText(/账户当前可用 8 \/ 8 槽/)).toBeVisible()
+  const slots=page.getByLabel('每个 Dataset 的回测槽位')
+  await expect(slots).toHaveValue('2')
+  await slots.selectOption('3')
+  const start=page.getByRole('button',{name:'明确授权并启动真实字段诊断'})
+  page.once('dialog',dialog=>dialog.dismiss())
+  await start.click()
+  expect(posted).toEqual([])
+  let confirmation
+  page.once('dialog',async dialog=>{confirmation=dialog.message();await dialog.accept()})
+  await start.click()
+  await expect.poll(()=>posted.length).toBe(1)
+  expect(confirmation).toContain('申请 3 个共享回测槽位')
+  expect(posted[0].simulation_slots).toBe(3)
+  expect(posted[0].allow_brain_simulation).toBe(true)
+})

@@ -563,7 +563,7 @@ M1/M5 显示字段数、六维命中/部分命中/miss/过期/不支持、实际
 
 **工作台数据画像与独立字段预研（用户补充确认）。** 一级「数据画像」，二级「字段画像」「数据集画像」「研究范围」「字段预研」。Region/Delay/Universe 作为组合，不拆成没有独立证据的统计面板。查询仅使用当前账号已存在的目录/画像，分页搜索，明确目录值、未知及历史观测；首次读取仅构造临时身份上下文，不启动 BRAIN Runtime、不认证、不创建身份密钥、不发起平台网络请求。字段画像中的预研序号与实测选择共享同一 Dataset 成员过滤、描述非空约束和 MATRIX/VECTOR ID 排序规则，GROUP 与缺少描述的字段明确排除。
 
-目录准备与实测预研是两个独立动作：目录准备只拉取明确选择的元数据；实测预研已接入 Regular 受管任务的诊断专用模式，入口为 `prestudy-fields` / `POST /api/field-prestudy`。固定 Region/Delay 1/Universe/Dataset，按零基偏移选择最多 100 个可诊断字段，单任务最多 1200 条诊断表达式、占用一个回测槽，显式授权才可启动。仅执行缺失且受支持的探针，复用共享 FieldProbeRepository、SimulationCoordinator、Intent、任务级 SimulationBudget 和恢复机制；不调用 Lead/Executor，不构建表达式家族，不进入 RA、相关性、Candidate 或 Alpha 提交链。字段画像展示实际探针设置（Decay=0、Neutralization=NONE 及其余有效参数）、画像版本与逐项观测时间；Long/Short count 是组合掩码计数，不是原始字段分布，也不能证明数据发布时间或无前视。
+目录准备与实测预研是两个独立动作：目录准备只拉取明确选择的元数据；实测预研已接入 Regular 受管任务的诊断专用模式，入口为 `prestudy-fields` / `POST /api/field-prestudy`。固定 Region/Delay 1/Universe/Dataset，按零基偏移选择最多 100 个可诊断字段，单任务最多 1200 条诊断表达式、按受管 Regular 配额申请 1–8 个回测槽，显式授权才可启动。仅执行缺失且受支持的探针，复用共享 FieldProbeRepository、SimulationCoordinator、Intent、任务级 SimulationBudget 和恢复机制；不调用 Lead/Executor，不构建表达式家族，不进入 RA、相关性、Candidate 或 Alpha 提交链。字段画像展示实际探针设置（Decay=0、Neutralization=NONE 及其余有效参数）、画像版本与逐项观测时间；Long/Short count 是组合掩码计数，不是原始字段分布，也不能证明数据发布时间或无前视。
 
 共享探针身份 `field_probe_v2` 绑定账号、Dataset、Region/Delay/Universe、字段定义、算子快照和实际探针设置；不把生产 Decay、Neutralization 或模型设置解释纳入身份键。旧 `field_diagnostics_v2` / `field_probe_v1` 证据保持原契约，不自动迁移。新 `field_diagnostics_v3` 冻结字段选择、探针计划、画像与回执。完成只表示本次有界预研任务结束，不表示 Dataset 全字段或六维均已实测；预算不足、不支持、缓存过期及其他跳过原因必须保留。恢复只核对原锁定计划和已提交 Intent 前缀，不重放未知 POST；尚未提交任何探针的草稿不通过恢复入口自动提交。代码已接入，离线 CI 负责验证实现；真实探针语法、Long/Short count 解释及 raw distribution 可用性仍需另行授权的受限平台验收。
 
@@ -1008,7 +1008,7 @@ runtime state/                          # 原任务、意图、预算、原回�
 
 保留 §10.4.4 的六维探针协议作为基础特征诊断工具；扩展认知研究域而非强制增加固定维数：时间序列持续性/突变/周期，横截面结构，缺失与更新机制，单位和样本口径，字段关系等。实际诊断按问题和可辨识性选择，必须记录 question、维度、输入字段、adapter、参数、合法表达式、实际 settings、预期读回、解释方法、失败条件、预算和依赖。优先直接可读且可信的证据，其次历史有效观测，再考虑探针。无法读取原始股票级数据时不能从组合 Long/Short count 推断完整原始分布、发布日期、前视性或共同样本；无法辨识则 UNKNOWN/UNSUPPORTED。全命中不新发 Simulation，部分命中只补必要测量。
 
-实测字段探索新入口选择明确 Field IDs（可跨 Dataset 多选，后端按 scope、Dataset、兼容 adapter 分组；每个诊断仍独立满足平台和现有执行约束）。批量选择封存实际 ID 与目录摘要，分页勾选不得随目录变化漂移；「选择所有匹配」需预览真实数量和有界列表，超过限额要求缩小范围或明确分批。复用现有 prestudy-fields / field-prestudy 的受管执行、单槽及最多 100 字段/1200 诊断表达式的现行任务上限；新入口可扩展选择契约但不隐式放宽配额。旧 offset/count 命令兼容仅在现有执行契约允许时保留，不用作新 UI 的间接选字段方式。Delay 0 浏览可用不等于诊断支持，独立校验当前诊断策略。探针不进入生产候选/资格链，原 Intent、预算和未决占用完全复用；未授权只展示计划。
+实测字段探索新入口选择明确 Field IDs（可跨 Dataset 多选，后端按 scope、Dataset、兼容 adapter 分组；每个诊断仍独立满足平台和现有执行约束）。批量选择封存实际 ID 与目录摘要，分页勾选不得随目录变化漂移；「选择所有匹配」需预览真实数量和有界列表，超过限额要求缩小范围或明确分批。复用现有 prestudy-fields / field-prestudy 的受管执行、共享槽位及最多 100 字段/1200 诊断表达式的现行任务上限；新入口可扩展选择契约但不隐式放宽配额。旧 offset/count 命令兼容仅在现有执行契约允许时保留，不用作新 UI 的间接选字段方式。Delay 0 浏览可用不等于诊断支持，独立校验当前诊断策略。探针不进入生产候选/资格链，原 Intent、预算和未决占用完全复用；未授权只展示计划。
 
 ### 11.7 研究认知独立工作流
 
@@ -1227,7 +1227,7 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - 运行体系：保持原查询契约，只有明确认知 workflow 才使用 cognition_status。两个认知引擎的真实端到端启动/恢复仍待验收。
 - M4 认知深化（eb7f801、e9fbfdb）：新冻结任务增加 cognition_schema_version=2，现有知识有界读取并封入原证据，研究认知读有效 taxonomy，数据认知读当前 Dataset 的研究方向；不因知识空、过期、错误阻塞，已冻结任务不重新读取 latest。旧冻结任务保持 v1 prompt/模型任务名和模型角色配置。V2 语义提议包含经济域、生成机制、信息、时间/单位、质量风险、机会等主张及待核实关系，均绑定样本成员及模型记录；语义关系和实测属性分别展示，observations_status=UNKNOWN。分类刷新后语义主张不随规则自动提升为新快照有效。图谱增添 PROPOSED 关系的有界源成员分页。尚未完成独立逐字段语义普查、可用实证关系、研究方法和信号模式专门资产。
 - M3 反馈（deae305）：在既有 Regular V3 verified production readback/qualification 边界，调用 BatchRepository 验证原 prereg/Intent/响应/receipt 后，通过 observed_signal_rows 生成独立 data_feedback/research_feedback 待复核提议；按内容摘要幂等封存于原批次 intelligence_feedback 下，不改资格或 latest，不增加平台请求。写失败只记录类型，保留原证据可重建。只覆盖匹配 V3 信号假设的观测，未完成接收域核验/全局发布、显式重试应用入口、Super/Optimization 或三个工作流的新知识消费；不得标记双向闭环已经完成。
-- M5 明确字段选择（7cc8063 及本次收口）：新增 field_refs / --field-ref FIELD_ID=definition_SHA256；现有 RegularRequest、BatchSpec、BatchContext、prestudy-fields、/api/field-prestudy、单槽/最多100字段及1200表达式预算复用。准备阶段按原目录逐个验证明确 ID 与完整定义摘要，失败拒绝，不换为其他字段；冻结批次记录精确字段与选择版本，恢复读原字段。旧 offset/count 序列化保持原契约；UI 主路径改为同一 Dataset 跨页勾选及预览。当前单 Dataset / Delay 1；跨 Dataset 自动分组执行、跨分区总预算和持久选择仍待实施。未授权真实模拟。
+- M5 明确字段选择（7cc8063 及本次收口）：新增 field_refs / --field-ref FIELD_ID=definition_SHA256；现有 RegularRequest、BatchSpec、BatchContext、prestudy-fields、/api/field-prestudy、共享槽位/最多100字段及1200表达式预算复用。准备阶段按原目录逐个验证明确 ID 与完整定义摘要，失败拒绝，不换为其他字段；冻结批次记录精确字段与选择版本，恢复读原字段。旧 offset/count 序列化保持原契约；UI 主路径改为同一 Dataset 跨页勾选及预览。当前单 Dataset / Delay 1；跨 Dataset 自动分组执行、跨分区总预算和持久选择仍待实施。未授权真实模拟。
 - 验证：新增兼容查询、可选知识冻结及降级、语义关系非法成员拒绝、反馈幂等及篡改拒绝、非连续字段明确选择/定义变更及原契约测试；提交 HTML JavaScript 解析通过。最终 CI 与 Python 端到端/浏览器交互以实际结果为准。本批无真实 BRAIN/模型/Simulation/Alpha 提交，不新增工作包、不切分支、不合并 main。
 
 继续按 §11.10 既有工作包：核验本次最终 CI，补齐 M3 反馈接收与重试以及三流程可选消费、深化语义和实证关系、明确跨 Dataset 分组诊断并集中验收，保留既有资格/恢复不变量。
@@ -1292,7 +1292,7 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 - **M4 数据认知**：Dataset 认知任务可显式选择逐字段语义；新任务冻结 v3 目录/知识证据，逐字段依据精确 Field 定义摘要记录经济语义、局限和模型调用来源。描述缺失保持 UNKNOWN，所有语义主张为 SEMANTIC_INFERRED/PROPOSED，原始分布和预测效果不因此变成实测。旧 v1/v2 任务的命令、冻结证据和模型任务名保持原契约。Category/Dataset 分类、增量重分类、字段族、多层历史/冲突和有界图谱沿用既有 §11.15–§11.23 实现。
 - **M4 研究认知及消费**：Dataset 研究认知可显式选择方法与信号模式资产；模型决定经方向 ID、字段 ID 和样本上限核验后，以原 CAS 知识仓库发布独立版本，执行状态固定 UNVERIFIED。`ResearchAssetHints` 只读取当前目录绑定的有效资产，按字段池过滤信号模式并限制字节；Regular/PPA 的新冻结阶段及独立研究认知可选消费。Super/Optimization 保持原 native scope-only 反馈与来源验证，不把 Dataset 模式硬套到无 Dataset 来源。知识缺失、陈旧或不可读不阻塞平台准入。
 - **M4 知识恢复**：`IntelligenceRepository.history` 在 latest 指针损坏时继续核验不可变版本，返回指针不可用状态；正常消费仍拒绝。`recover_latest` 仅在索引丢失或显式损坏恢复时，由调用者选定已校验的版本摘要并在同一实体写锁下恢复指针；不按文件名猜测发布时间，也不覆盖健康指针。工作台历史显示当前索引状态；恢复本身未给浏览器开放写权限。
-- **M5 明确字段预研**：`FieldPrestudyGroup` 对 D1、账号有效目录中的每个 Dataset 与 Field 定义进行预检，最多 16 个 Dataset/100 字段/1200 条诊断表达式，要求总预算与每组预算精确相等。封存分组清单和确定性子任务 ID，子任务复用原 `prestudy-fields`、TaskSupervisor、单槽位与原 Intent/恢复通路；临时准入失败显式返回 PARTIAL，重试沿用原标识。旧 HTML 和 §12 Vue 页面均保留跨 Dataset 字段选择和预算；反馈待办、历史冲突及研究资产浏览复用原 API。
+- **M5 明确字段预研**：`FieldPrestudyGroup` 对 D1、账号有效目录中的每个 Dataset 与 Field 定义进行预检，最多 16 个 Dataset/100 字段/1200 条诊断表达式，要求总预算与每组预算精确相等。封存分组清单和确定性子任务 ID，子任务复用原 `prestudy-fields`、TaskSupervisor、共享槽位与原 Intent/恢复通路；临时准入失败显式返回 PARTIAL，重试沿用原标识。旧 HTML 和 §12 Vue 页面均保留跨 Dataset 字段选择和预算；反馈待办、历史冲突及研究资产浏览复用原 API。
 - **M6 Windows 测试可移植性**：测试专用 `PortableTemporaryDirectory` 在 Windows 用原生长路径清理深层知识夹具；不改变生产证据路径或吞掉清理错误。两个 Gateway Popen 替身显式隔离本机共享 Runtime 环境。此修正只影响测试边界，不改变共享 Runtime 准入。
 
 六原则复核：SRP 把逐字段/研究资产发现、知识版本持久化、可选提示、分组任务协调和 UI 展示分别交给所有者；OCP 通过已有任务/知识 kind 扩展，不新增平台提交路径；LSP 保留旧认知冻结版本、Regular 单 Dataset 子任务和未知 POST 语义；DIP 由应用组合注入模型、目录、知识和任务端口；ISP 将只读资产/历史与显式发布/索引恢复分离；LoD 工作台只调用应用 API，不穿透平台 Runtime 或状态文件。已触及路径的运行契约需结合同日测试记录判断；本节不是全仓库六原则或真实研究质量证明。
@@ -1611,7 +1611,16 @@ Vue 3 是 Workbench 唯一正式前端，服务端根路径 `/` 提供 Vite 构�
 
 ### 13.3 字段预研的自动探针上限与维度优先顺序（2026-12-15）
 
-独立字段预研不再让新 Workbench 请求填写模拟次数。请求只固定范围、精确 Field ID 与定义摘要以及真实 Simulation 授权；`FieldPrestudyGroup` 根据探针策略拥有的每字段 12 条候选模板推导每 Dataset 和总任务内部上限，仍遵守 100 字段、1200 表达式、单任务槽位、账户八槽、Intent 与回执恢复约束。CLI 省略 `--max-simulations` 时采用同一推导；旧显式预算请求及其封存任务继续按原身份回放。实际平台请求只来自冻结计划中受支持、未命中缓存且未由目录事实满足的探针，不因上限而补跑无意义表达式。
+**字段预研共享回测队列（DP-12 / M5）**
+
+平台基础层拥有槽位与批量上限、准入账本、队列、提交、回执核验和恢复。供上层使用的 `alpha_research.simulation.queue.SimulationQueue` 只依赖平台端口、停止信号、共享失败语义和已预约配额。账户 Runtime 负责串行化最终准入，工作流读取容量快照只用于调度。Regular 组和预研组通过各自的派发与证据处理方法接入；数据认知、研究认知和研究执行只定义各自的选择、解释及成果发布规则，互不依赖对方内部链路。纯认知任务仍为零槽、无 Simulation 写入权限。需要实测时须通过原有受管授权入口。
+
+- 显式字段预研与普通研究共享账户容量、派发算法和异步 reader。每个 Dataset 子任务持有自己的有界队列与完整预约，沿用 TaskSupervisor 的 FIFO 和账户未决占用账本。CLI `--simulation-slots`、单 Dataset 与分组 API `simulation_slots` 均为每个子任务 1–8 的整数，省略沿用 1。新页面默认选择 2 槽，可在授权前调整并核对配额。槽位随命令和操作标识封存，重放不得换配额。已启动任务不热切换，恢复使用原配额。
+- `probe_plan.json` 是已验证、去重并锁定的探针来源。按原顺序每组最多 8 条，以原批次和 `probe_N` 标识。生产与诊断通过 `SimulationQueue` 共用 2N 有界 FIFO、槽位检查、任一完成即补位、故障隔离、停止与排空。预研的 `ProbeDispatcher` 只消费冻结分组，无模型、资格、归因或候选产物。受控执行及无异步能力的端口保留同步执行约束。计费仍按表达式由 SimulationCoordinator 的原预算账本负责。
+- 每组独立保留 Intent、异步 handle、response、readback、raw。handle 仅供定位，不能证明读回。恢复先核对整个连续 Intent 前缀、冻结请求及原回执，再恢复已提交组的 reader，按剩余容量处理确认未提交组和未启动尾部。未知 POST 保留原占用，绝不重投。按标签归并乱序结果，全部核验后才发布原顺序画像。任务详情从冻结计划与各组 Intent 投影已发布、等待、在途、已读回、未决；已发布包括暂未装入内存窗口的尾部。预研不累计待资格组。
+- 集中验收包含槽位与重放、两槽乱序补位、跨任务配额、停止排空、未决与原 reader 恢复、预算及工作台投影。实现和运行验证分别记入 OFFLINE_VALIDATION。
+
+独立字段预研的 Workbench 请求可省略模拟次数，保留可选预算上限。请求固定范围、精确 Field ID 与定义摘要、子任务槽位及真实 Simulation 授权。`FieldPrestudyGroup` 根据探针策略拥有的每字段 12 条候选模板推导每 Dataset 和总任务内部上限，仍遵守 100 字段、1200 表达式、每任务预约 1–8 槽、账户共享八槽、Intent 与回执恢复约束。CLI 省略 `--max-simulations` 时采用同一推导；旧显式预算请求及其封存任务继续按原身份回放。实际平台请求只来自冻结计划中受支持、未命中缓存且未由目录事实满足的探针，不因上限而补跑无意义表达式。
 
 确定性计划先为每字段的六个维度安排一条代表模板，再安排额外窗口或阈值。六维不是六次回测；当前模板按维度为 1+1+3+3+3+1 条。目录 `coverage` 可满足名义覆盖维度而无需模拟。Long/Short count 是经过平台组合处理后的掩码代理，当前记录维持 `PARTIAL`，不能据此推断原始字段完整分布、精确覆盖率、发布时点或 Alpha 绩效。外部《平台回测机制.md》的六维方法用作诊断问题参考，其中必须回填、固定阈值或从持仓计数推出原始字段性质的断言，不替代本项目批准的范围和证据边界。
 
@@ -2470,3 +2479,9 @@ CLI 在同一状态根下先以 `cognition-profile-prepare --region REGION --del
 - ISP 与 LSP。规划目录端口无联网准备能力。历史版本、模型回放及 CAS 各自复用原所有者。旧命令仍按原语法和 catalog.json 处理。新命令使用独立封存格式，恢复不补写旧任务。替换适配器的回放、异常和停止语义仍待运行核验。
 
 尚待 T7 后续实现的范围包括词表与派生画像 v2、对象语义 v2、多 Dataset 和逐字段分包、字段族依赖展开及诊断与研究消费。当前全范围计划包含一个分类工作项，不能以此证明多阶段调度或实测经济效果。
+
+#### T6 工作台画像查询断连与刷新（DP-01/08/12）
+
+切换对象或离开页面时，浏览器可取消旧查询。服务端完成目录准备后，原连接可能已关闭。HTTP 适配器只在发送响应头和正文时判定写出结果。正常访问日志在本地写出完成后记录。连接中止、重置或管道断开时关闭本次连接，读取请求记调试日志，写请求记警告，其他输出异常保留错误日志。日志只含已过滤的路由、方法、拟发送状态、耗时及异常类别和代码位置。禁止在已断开的连接上补发 503 或重做原操作。目录、知识及平台读取阶段的异常仍由原路由按原契约处理。浏览器读取正文被取消时保留 AbortError。
+
+单 Dataset 画像的显式刷新由 PlatformCatalog.datasets 完成一次范围目录刷新。field_partition 以返回的 snapshot_sha256 读取相同原始 Dataset 定义，再按原授权刷新字段分区。目录发生并发变化返回 409，不换用新版本。保留已有快照、任务、预算和发布回执。

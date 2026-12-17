@@ -151,8 +151,10 @@ class PlatformCatalog:
         dataset = next((row for row in result["datasets"] if row["id"] == dataset_id), None)
         if dataset is None:
             raise ValueError("Dataset 不属于当前范围")
+        # datasets() already performed any authorized refresh. Pin its exact
+        # snapshot when reading native definitions, including during retention.
         directory = self.scope_dataset_partition(region=region, delay=delay, universe=universe,
-                                                 refresh=refresh, retain=retain)
+                                                 pinned=result["snapshot_sha256"], retain=retain)
         native = next((row for row in directory["rows"] if row["id"] == dataset_id), None)
         if native is None:
             raise PlatformError("Dataset membership changed before evidence read")

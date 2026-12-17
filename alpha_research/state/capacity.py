@@ -1,5 +1,6 @@
 """FIFO research slot reservations; remote capacity is governed by POST evidence."""
 
+from alpha_research.domain.simulation_limits import MAX_SLOTS
 from collections import deque
 from threading import Condition
 from time import monotonic
@@ -10,7 +11,7 @@ class SlotAdmissionError(RuntimeError):
 
 
 class SlotAllocator:
-    def __init__(self, limit=8):
+    def __init__(self, limit=MAX_SLOTS):
         self.limit = limit
         self._condition = Condition()
         self._waiting = deque()
@@ -74,7 +75,7 @@ class SlotAllocator:
             self._condition.notify_all()
 
 
-def effective_capacity(allocations, platform, limit=8):
+def effective_capacity(allocations, platform, limit=MAX_SLOTS):
     """Unowned durable POSTs keep physical slots even after a child exits."""
     by_task = platform["by_task"]
     legacy = max(0, platform["pending"] - sum(by_task.values()))
@@ -85,7 +86,7 @@ def effective_capacity(allocations, platform, limit=8):
     return max(0, limit - used)
 
 
-def can_allocate(task, slots, allocations, platform, limit=8):
+def can_allocate(task, slots, allocations, platform, limit=MAX_SLOTS):
     if task in allocations:
         return False
     if slots == 0:

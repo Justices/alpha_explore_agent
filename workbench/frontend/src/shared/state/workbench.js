@@ -4,7 +4,7 @@ import { readSlots } from '../api/research.js'
 
 export function pageReads(name){
   return {agentView:name==='overview'?'overview':name==='audit'?'policy':null,
-    launch:false,slots:['research','system'].includes(name)}
+    launch:false,slots:['research','system','prestudy'].includes(name)}
 }
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({

@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+from alpha_research.state.store import file_sha256
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.writer_lock import SingleWriterLock
@@ -10,7 +11,7 @@ from alpha_research.workflows.regular.batch_repository import BatchRepository
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline.common import (
-    _sha, GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
+    GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
 )
 
 
@@ -40,7 +41,7 @@ class ExpressionGroupRepository:
         # Preserve the original plan and every preregistration that signs it.
         # Only the derived execution index is materialized; all execution uses
         # the same group dispatcher after this explicit storage migration.
-        digest = _sha(self.plan_path)
+        digest = file_sha256(self.plan_path)
         groups = [
             {
                 "group": offset // GROUP_SIZE + 1,
@@ -127,7 +128,7 @@ class ExpressionGroupRepository:
             entry.get("ref") != str(expected.relative_to(self.batch))
             or any(item.is_symlink() for item in (expected, *expected.parents))
             or not expected.is_file()
-            or _sha(expected) != entry.get("sha256")
+            or file_sha256(expected) != entry.get("sha256")
         ):
             raise BatchRecoveryRequired("field group fingerprint changed")
         group = read_strict_object(

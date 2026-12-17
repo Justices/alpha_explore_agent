@@ -49,6 +49,13 @@ class SimulationCoordinator:
         if self.budget is not None:
             self.budget.reserve(path, self.intents.load(path))
 
+    def mark_outcome_unknown(self, path):
+        """A failed deferred reader must not make a possible POST replayable."""
+        if self.intents.load(path).status != "POSTING":
+            return False
+        self.intents.transition(path, expected_status="POSTING", status="OUTCOME_UNKNOWN")
+        return True
+
     def submit(self, path, *, response_path, deferred=False):
         """A persisted request is the only source of transport arguments."""
         intent = self.intents.load(path)
@@ -83,8 +90,8 @@ class SimulationCoordinator:
         if self.in_flight is not None:
             self.in_flight.register(path, "simulation")
         self.intents.transition(path, expected_status=intent.status, status="POSTING")
-        logger.info("Simulation 已预登记并进入 POSTING batch_id=%s operation=%s",
-                    record["batch_id"], command)
+        logger.info("Simulation 已预登记并进入 POSTING batch_id=%s label=%s operation=%s",
+                    record["batch_id"], request.get("label", record["workflow"]), command)
         started = time.monotonic()
         expression_count = 1 if native else len(request.get("variants", []))
         write_pipeline_progress("回测已预登记，进入提交阶段", phase="simulation_posting",
@@ -122,11 +129,7 @@ class SimulationCoordinator:
             logger.error("Simulation 响应未确认 batch_id=%s error=%s",
                          record["batch_id"], failure_detail(exc))
             try:
-                current = self.intents.load(path)
-                if current.status == "POSTING":
-                    self.intents.transition(
-                        path, expected_status="POSTING", status="OUTCOME_UNKNOWN"
-                    )
+                if self.mark_outcome_unknown(path):
                     write_pipeline_progress("回测提交结果待恢复", phase="simulation_outcome_unknown",
                                             workflow=record["workflow"], metrics={"expressions": expression_count})
             except Exception as checkpoint_error:
@@ -176,6 +179,11 @@ class SimulationCoordinator:
             )
             and len({row["alpha_id"] for row in rows}) == expected_count
         )
+        # A job finishing out of order cannot satisfy a different group's intent.
+        if valid and record["workflow"] == "diagnostic":
+            valid = [row.get("expression") for row in rows] == [
+                variant["expression"] for variant in record["request"]["variants"]
+            ]
         if not valid:
             self.intents.transition(
                 path, expected_status="RESPONSE_RECEIVED", status="OUTCOME_UNKNOWN"
@@ -198,7 +206,8 @@ class SimulationCoordinator:
         )
         if self.in_flight is not None:
             self.in_flight.settle(path)
-        logger.info("Simulation 读回已核验 batch_id=%s count=%s", record["batch_id"], expected_count)
+        logger.info("Simulation 读回已核验 batch_id=%s label=%s count=%s", record["batch_id"],
+                    record["request"].get("label", record["workflow"]), expected_count)
         write_pipeline_progress("回测读回证据已核验", phase="simulation_readback_verified",
                                 workflow=record["workflow"], metrics={"expressions": expected_count,
                                     "elapsed_ms": elapsed_since_intent_state(record, "POSTING"),

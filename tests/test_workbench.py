@@ -1010,6 +1010,23 @@ class WorkbenchFieldPrestudyAdmissionTests(unittest.TestCase):
         self.assertNotIn("--lead", args[1])
         self.assertNotIn("--executor", args[1])
 
+    def test_single_dataset_prestudy_binds_shared_slot_count(self):
+        from unittest.mock import Mock
+        from workbench.application.commands import WorkbenchCommands
+        app = Mock()
+        commands = WorkbenchCommands(SimpleNamespace(open=lambda _: app))
+        request = {"region": "USA", "delay": 1, "universe": "TOP3000", "dataset_id": "analyst10",
+                   "field_offset": 0, "field_count": 20, "simulation_slots": 4,
+                   "allow_brain_simulation": True, "operation_id": "b" * 32}
+        commands.execute("/api/field-prestudy", request, None)
+        workflow, arguments, models, slots = app.start.call_args.args
+        self.assertEqual((workflow, models, slots), ("regular", None, 4))
+        self.assertEqual(build_parser().parse_args(arguments).simulation_slots, 4)
+        for bad in (False, 0, 9):
+            with self.assertRaises(ValueError):
+                commands.execute("/api/field-prestudy", {**request, "simulation_slots": bad}, None)
+        self.assertEqual(app.start.call_count, 1)
+
     def test_workbench_rejects_implicit_or_unbounded_prestudy(self):
         application = SimpleNamespace(start=lambda *args, **kwargs: self.fail("must not start"))
         workspace = SimpleNamespace(open=lambda supplied: application,
@@ -1168,6 +1185,50 @@ class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
             status, _, detail = call("GET", history + "&sha256=" + records["current"], cookie=cookie)
             self.assertEqual(status, 200, detail)
             self.assertEqual(detail["record"]["body"]["entity_id"], "f001")
+            network.assert_not_called()
+
+    def test_dataset_structure_refresh_pins_one_directory_and_rejects_a_racing_change(self):
+        from alpha_research.integrations.brain.platform_catalog import PlatformCatalog
+        from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+        from alpha_research.state.project_layout import ProjectLayout
+        from tests.portable_temp import TemporaryDirectory as PortableDirectory
+
+        path = "/api/data-profiles/structure?kind=dataset&region=USA&delay=1&universe=TOP3000&dataset_id=d1"
+        choices = {"instrument_options": [{"InstrumentType": "EQUITY", "Region": "USA",
+                                            "Delay": 1, "Universe": ["TOP3000"]}]}
+        native = [{"id": "d1", "name": "Fixture"}]
+        fields = [{"id": "field1", "type": "MATRIX", "dataset": {"id": "d1"}}]
+        with (
+            PortableDirectory() as root,
+            patch.object(ProjectLayout, "catalog_root", return_value=Path(root) / "knowledge"),
+            workbench_runtime(),
+            self.profile_server(root) as (handler, call),
+            patch("requests.sessions.Session.request", side_effect=AssertionError("offline only")) as network,
+        ):
+            status, headers, _ = call("POST", "/api/credentials", self.credentials)
+            self.assertEqual(status, 200)
+            cookie = headers.split(";", 1)[0]
+            account = handler.workspace_resources.account
+
+            def publish_snapshot(command, params):
+                query = CatalogQuery.create(command, params, account.client.base_url)
+                rows = {"get_datasets": native, "get_datafields": fields}[command]
+                with account.snapshots.lease():
+                    account.snapshots.save(query, rows)
+                return rows
+
+            with (patch.object(account.catalog, "setting_options", return_value=choices),
+                  patch.object(account.catalog_maintenance, "pull", side_effect=publish_snapshot) as pull):
+                status, _, result = call("GET", path + "&refresh=1", cookie=cookie)
+                self.assertEqual(status, 200, result)
+                self.assertEqual(result["scanned_field_count"], 1)
+                self.assertEqual([c.args[0] for c in pull.call_args_list], ["get_datasets", "get_datafields"])
+                pull.reset_mock()
+                self.assertEqual(call("GET", path, cookie=cookie)[0], 200)
+                old = {"complete": True, "datasets": native, "categories": [], "snapshot_sha256": "f" * 64}
+                with patch.object(PlatformCatalog, "datasets", return_value=old):
+                    self.assertEqual(call("GET", path, cookie=cookie)[0], 409)
+                pull.assert_not_called()
             network.assert_not_called()
 
     def test_scope_classification_over_http_pins_directory_and_pages_without_network(self):

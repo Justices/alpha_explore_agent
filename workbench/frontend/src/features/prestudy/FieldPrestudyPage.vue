@@ -20,7 +20,7 @@ const scope=ref({region:'',delay:'',universe:''}),settings=ref(null),directory=r
 const directoryPageSize=ref(20),directorySearch=ref(''),category=ref(''),categories=ref([]),datasetOptionCache=new Map()
 let directorySearchTimer=null,fieldSearchTimer=null,bulkAbort=null,bulkGeneration=0
 const bulkBusy=ref(false),bulkError=ref('')
-const selection=ref({}),budgetCap=ref('')
+const selection=ref({}),budgetCap=ref(''),simulationSlots=ref(2)
 const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref(''),fieldFilters=ref({})
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
 const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blocked=ref(false)
@@ -40,7 +40,7 @@ const eligibleRows=computed(()=>rows.value.filter(eligibleField))
 const eligibleKeys=computed(()=>eligibleRows.value.map(item=>item.id))
 const currentKeys=computed(()=>Object.keys(selectedForCurrent.value))
 const payloadPreview=computed(()=>{
-  try{return makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
+  try{return makePrestudyRequest(scope.value,selection.value,budgetCap.value,simulationSlots.value)}
   catch(e){return {error:e.message}}
 })
 const budgetPreview=computed(()=>payloadPreview.value.error?null:
@@ -202,9 +202,9 @@ function operationRequest(body){
 async function submit(){
   if(busy.value||bulkBusy.value||blocked.value||directoryLoading.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
   let request
-  try{request=makePrestudyRequest(scope.value,selection.value,budgetCap.value)}
+  try{request=makePrestudyRequest(scope.value,selection.value,budgetCap.value,simulationSlots.value)}
   catch(e){error.value=e.message;return}
-  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+previewProbeBudget(request.groups,request.simulation_budget_cap).total+' 条候选表达式，目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
+  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+previewProbeBudget(request.groups,request.simulation_budget_cap).total+' 条候选表达式，每个 Dataset 申请 '+request.simulation_slots+' 个共享回测槽位。目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
   busy.value=true;error.value='';message.value=''
   try{
     const result=await issueFieldPrestudy(operationRequest(request))
@@ -220,14 +220,14 @@ async function submit(){
 async function inspectBeforeRetry(){
   await store.refresh()
   blocked.value=false
-  error.value='已刷新任务状态；重试相同字段与预算时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
+  error.value='已刷新任务状态；重试相同字段、预算和槽位时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
 }
 onMounted(()=>{if(store.credentials?.configured)loadScope()})
 onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
 </script>
 <template>
   <StatePanel title="明确 Field ID 的字段预研" :error="''" :empty="false">
-    <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每 Dataset 独立单槽任务。可选择当前 Dataset 的 1–100 个 Field；切换 Dataset 或 Category 会清空已选字段。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
+    <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每个 Dataset 独立排队，与普通研究共享账户的 8 个回测槽位。可选择当前 Dataset 的 1–100 个 Field；切换 Dataset 或 Category 会清空已选字段。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="settingsLoading || directoryLoading" class="notice">正在核验当前范围目录…</p>
@@ -317,11 +317,20 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <h3 class="subheading">已选择 {{ selectedCount }} 个明确字段 / {{ groups.length }} 个 Dataset</h3>
     <p v-if="selectedCount" class="notice">已选字段 {{ selectedCount }} 个；每字段有六个诊断维度、最多 12 条候选表达式。首轮每维一条最多 {{ firstPassEstimate }} 条，完整模板最多 {{ fullTemplateEstimate }} 条。目录证据、缓存命中和不支持的模板会减少实际提交量；未取得的观测仍显示未测状态。</p>
     <div class="prestudy-actions">
+      <label>每个 Dataset 的回测槽位
+        <select v-model.number="simulationSlots" :disabled="busy||blocked">
+          <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
+        </select>
+      </label>
       <label>诊断表达式总预算（可选）
         <input v-model="budgetCap" type="number" :min="groups.length||1" :max="fullTemplateEstimate||1" step="1" :disabled="busy||blocked||!selectedCount" placeholder="默认完整模板上限" />
       </label>
       <button v-if="!fields" type="button" :disabled="busy||bulkBusy||!selectedCount" @click="clearSelection">清空选择</button>
     </div>
+    <p class="prestudy-hint">
+      账户当前可用 {{ store.errors.slots ? '未知' : (store.slots?.available ?? '未知') }} / 8 槽。
+      每槽同时处理一组，每组最多 8 条表达式。配额不足时任务排队，任一组完成后自动接续。
+    </p>
     <p v-if="budgetPreview" class="notice">本次总上限 {{ budgetPreview.total }} 条。按 Dataset ID 顺序轮流分配，达到各组模板上限后跳过；预算不足的诊断维度仍为未测，未使用预算不自动跨任务转移。</p>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
       <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段 · 预算 {{ budgetPreview?.limits[datasetId] ?? "待确认" }}</strong>

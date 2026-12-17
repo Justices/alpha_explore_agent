@@ -1,12 +1,10 @@
 """Shared constants and deterministic helpers for the Regular field pipeline."""
 import os
 
-from alpha_research.state.store import file_sha256 as _sha
+from alpha_research.domain.simulation_limits import GROUP_SIZE, MAX_SLOTS, simulation_slots
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 
 
-MAX_SLOTS = 8
-GROUP_SIZE = 8
 # Model output includes full research rationale for up to three variants per
 # field. Keep this budget separate from the BRAIN submission group size.
 MODEL_FIELD_PACKET_SIZE = 4
@@ -65,10 +63,13 @@ def field_generation_progress(saved, field_count):
 
 
 def research_slots(value=None):
-    raw = os.environ.get("ALPHA_SIMULATION_SLOTS", "8") if value is None else str(value)
-    if raw not in {str(i) for i in range(1, MAX_SLOTS + 1)}:
-        raise ResearchError("ALPHA_SIMULATION_SLOTS must be an integer from 1 to 8")
-    return int(raw)
+    raw = os.environ.get("ALPHA_SIMULATION_SLOTS", str(MAX_SLOTS)) if value is None else str(value)
+    try:
+        if not raw.isascii() or not raw.isdecimal() or str(int(raw)) != raw:
+            raise ValueError
+        return simulation_slots(int(raw))
+    except ValueError as exc:
+        raise ResearchError(f"ALPHA_SIMULATION_SLOTS must be an integer from 1 to {MAX_SLOTS}") from exc
 
 
 

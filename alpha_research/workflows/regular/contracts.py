@@ -71,3 +71,31 @@ def saved_research_id(context):
     if not isinstance(value, str) or not value:
         raise ResearchError("saved batch lacks its research identity")
     return value
+
+
+def verified_runner(intent, batch_dir, context, label, variants, settings):
+    """Require an exact frozen request and platform binding for readback or replay."""
+    runner = {
+        "case_key": context.platform_binding.case_key,
+        "run_id": context.platform_binding.run_id,
+        "batch_id": batch_dir.name,
+        "label": label,
+    }
+    request = {
+        "variants": variants,
+        "dataset_id": context.dataset_id,
+        "label": label,
+    }
+    if (
+        intent["request"] != request
+        or intent["settings"] != settings
+        or intent["metadata"].get("runner") != runner
+        or intent["run_id"] != runner["run_id"]
+        or intent["batch_id"] != batch_dir.name
+        or intent["workflow"]
+        != ("regular" if label == "production" else "diagnostic")
+    ):
+        raise ResearchError(
+            "simulation intent differs from locked research evidence"
+        )
+    return runner

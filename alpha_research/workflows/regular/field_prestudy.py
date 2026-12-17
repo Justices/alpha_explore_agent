@@ -1,6 +1,7 @@
 """Diagnostic-only completion and recovery evidence; no Alpha production."""
 from collections import Counter
 
+from alpha_research.workflows.regular.probe_groups import probe_groups
 from alpha_research.state.store import atomic_write_json, read_json, file_sha256
 from alpha_research.state.sealed import seal_state, is_sealed_state
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
@@ -11,7 +12,7 @@ from alpha_research.simulation.receipts import SimulationReceiptStore
 from alpha_research.workflows.regular.field_probe_evidence import has_only_completed_probes
 from alpha_research.workflows.regular.field_probe_execution import _verify_account_output
 from alpha_research.workflows.regular.mechanism_sharing import managed_owner
-from alpha_research.workflows.regular.contracts import platform_settings
+from alpha_research.workflows.regular.contracts import platform_settings, verified_runner
 
 
 def assert_diagnostic_only(context):
@@ -22,9 +23,14 @@ def assert_diagnostic_only(context):
         raise BatchRecoveryRequired("field prestudy cannot contain production evidence")
 
 
-def recovery_plan(context):
+def published_plan(context):
+    """Read the sealed publication for display. No eligibility or recovery authority."""
     assert_diagnostic_only(context)
-    plan, digest = _locked_plan(context)
+    return _locked_plan(context)
+
+
+def recovery_plan(context):
+    plan, digest = published_plan(context)
     validate_plan(context, plan)
     return plan, digest
 
@@ -41,14 +47,13 @@ def _expected(context, profile):
         if owner is None:
             raise BatchRecoveryRequired("field prestudy task ownership missing")
         measured = {item["probe_key"]: item["record"] for item in profile["measurements"]}
-        for offset in range(0, len(plan["probes"]), 8):
-            group = plan["probes"][offset:offset+8]
-            label = f"probe_{offset // 8 + 1}"
+        for planned in probe_groups(plan["probes"]):
+            group, label = planned.probes, planned.name
             path = batch / f"{label}_intent.json"
             intent = intents.load(path).snapshot
             response, receipt = receipts.readback(path, expected_count=len(group))
-            if intent["settings"] != platform_settings(context.scope, probe=True) or intent["request"]["dataset_id"] != context.dataset_id:
-                raise BatchRecoveryRequired("field prestudy intent settings changed")
+            verified_runner(intent, batch, context, label, planned.variants(context.dataset_id),
+                            platform_settings(context.scope, probe=True))
             _verify_account_output(context, owner, label, receipt.rows)
             for probe, row in zip(group, receipt.rows):
                 record = measured[probe["probe_key"]]

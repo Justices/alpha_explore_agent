@@ -1,3 +1,4 @@
+from alpha_research.simulation.queue import available_slots
 from alpha_research.domain.execution import ExecutionContext
 from alpha_research.workflows.regular.batch_context import BatchSpec
 from alpha_research.workflows.regular.batch_evidence import BatchEvidenceInspector
@@ -230,11 +231,7 @@ class CampaignRunner:
                     state["error"] = f"尚有 {len(state.get('pending_batches', []))} 批回测待恢复，预算预留已保留"
                     break
                 elif state.get("pending_batches"):
-                    capacity = gateway.call("simulation_slots")
-                    if (not isinstance(capacity, dict) or capacity.get("limit") != 8
-                            or type(capacity.get("available")) is not int
-                            or not 0 <= capacity["available"] <= 8):
-                        raise ResearchError("simulation slot state unavailable")
+                    capacity = available_slots(gateway)
                     if capacity["available"] == 0:
                         state["status"] = "unresolved"
                         state["error"] = "未决回测已占满可用槽位；保留原计划，恢复后继续"

@@ -1,6 +1,6 @@
 """Durable admission of explicit multi-Dataset diagnostic child tasks.
 
-Every child uses the existing Regular prestudy runner and one Simulation slot.
+Each child uses the existing Regular runner and shared account reservation.
 The group owns only request identity and budget partitioning, not POSTs or
 platform occupancy. A retry reuses the original child operation IDs.
 """
@@ -9,6 +9,7 @@ import re
 from uuid import UUID, uuid5
 
 from alpha_research.domain.field_selection import field_refs
+from alpha_research.domain.simulation_limits import simulation_slots
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
@@ -48,6 +49,8 @@ class FieldPrestudyGroup:
         required = {"region", "delay", "universe", "groups", "allow_brain_simulation", "operation_id"}
         legacy_budget = isinstance(request, dict) and "max_simulations_total" in request
         capped = isinstance(request, dict) and "simulation_budget_cap" in request
+        if isinstance(request, dict) and "simulation_slots" in request:
+            required.add("simulation_slots")
         if legacy_budget and capped:
             raise ValueError("不可混合两种显式预算契约")
         if legacy_budget:
@@ -56,6 +59,7 @@ class FieldPrestudyGroup:
             required.add("simulation_budget_cap")
         if not isinstance(request, dict) or set(request) != required or request["allow_brain_simulation"] is not True:
             raise ValueError("跨 Dataset 预研需要明确范围、字段分组和回测授权")
+        slots = simulation_slots(request.get("simulation_slots", 1))
         region, delay, universe, operation = (request[key] for key in
                                               ("region", "delay", "universe", "operation_id"))
         if (type(delay) is not int or delay != 1 or not isinstance(operation, str)
@@ -98,6 +102,9 @@ class FieldPrestudyGroup:
             for field_id, digest in refs:
                 command.extend(["--field-ref", field_id + "=" + digest])
             command.extend(["--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"])
+            # Preserve exact command bytes for previously sealed single-slot requests.
+            if slots != 1:
+                command.extend(["--simulation-slots", str(slots)])
             planned.append({"dataset_id": dataset_id, "task_id": uuid5(UUID(hex=operation), dataset_id).hex,
                             "field_refs": [list(ref) for ref in refs],
                             "max_simulations": resolved.max_simulations, "command": command})
@@ -111,6 +118,8 @@ class FieldPrestudyGroup:
         manifest = {"schema_version": 3 if capped else 1 if legacy_budget else 2, "operation_id": operation,
                     "scope": {"region": region, "delay": delay, "universe": universe},
                     "max_simulations_total": derived_total, "groups": planned}
+        if slots != 1:
+            manifest["simulation_slots"] = slots
         folder = self.root / "state" / "field_prestudy_groups"
         path = folder / (operation + ".json")
         if any(item.is_symlink() for item in (path, *path.parents)):
@@ -134,7 +143,7 @@ class FieldPrestudyGroup:
             tasks = []
             for group in planned:
                 try:
-                    row = self.application.start("regular", group["command"], None, 1,
+                    row = self.application.start("regular", group["command"], None, slots,
                                                  operation_id=group["task_id"])
                 except RuntimeError as exc:
                     tasks.append({"dataset_id": group["dataset_id"], "task_id": group["task_id"],
@@ -144,5 +153,5 @@ class FieldPrestudyGroup:
                 tasks.append({"dataset_id": group["dataset_id"], "task_id": row["task_id"],
                               "status": row["status"], "max_simulations": group["max_simulations"]})
         status = "PARTIAL" if any(row["status"] == "ADMISSION_PENDING" for row in tasks) else "ADMITTED"
-        return {"group_id": operation, "status": status, "tasks": tasks,
+        return {"group_id": operation, "status": status, "tasks": tasks, "simulation_slots": slots,
                 "max_simulations_total": derived_total, "field_count": field_count}

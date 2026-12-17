@@ -1,11 +1,12 @@
 """Persist field-expression groups and publish their durable references."""
 
+from alpha_research.state.store import file_sha256
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.json_contract import read_strict_object
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline.common import (
-    _sha, GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
+    GROUP_SIZE, FAMILY_GROUP_POLICY, pack_signal_families,
 )
 from alpha_research.progress import write_progress, write_pipeline_progress
 
@@ -78,7 +79,7 @@ class ExpressionProducer:
                 "group": index,
                 "size": len(items),
                 "ref": str(path.relative_to(self.repository.batch)),
-                "sha256": _sha(path),
+                "sha256": file_sha256(path),
             }
             self.groups.append(entry)
             new_groups.append(entry)

@@ -1,5 +1,6 @@
 """HTTP adapter for the local Chinese Alpha Workbench."""
 
+from contextlib import contextmanager
 from http.cookies import CookieError, SimpleCookie
 import json
 import re
@@ -83,25 +84,44 @@ def handler_for(
             self._request_started = monotonic()
             return super().handle_one_request()
 
-        def log_request(self, code="-", size="-"):
-            # No request body, query string, cookie, or authorization header.
-            status = int(code) if str(code).isdigit() else 0
+        @contextmanager
+        def _response_output(self, code):
+            """Keep socket write failures out of application error and retry paths."""
+            status = int(code)
             route = _log_route(getattr(self, "path", ""))
             method = getattr(self, "command", "")
             method = method if method in {"GET", "POST", "HEAD", "OPTIONS"} else "OTHER"
-            elapsed = (monotonic() - getattr(self, "_request_started", monotonic())) * 1000
+            try:
+                yield
+            except OSError as exc:
+                self.close_connection = True
+                elapsed = (monotonic() - self._request_started) * 1000
+                if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+                    log = logger.warning if method == "POST" else logger.debug
+                    outcome = "响应连接已断开"
+                else:
+                    log = logger.error
+                    outcome = "响应写入失败"
+                log("HTTP %s method=%s route=%s intended_code=%s elapsed_ms=%.1f error=%s",
+                    outcome, method, route, status, elapsed, failure_detail(exc))
+                return
+            elapsed = (monotonic() - self._request_started) * 1000
             log = (logger.error if status >= 500 else logger.warning if status >= 400
                    else logger.debug if method == "GET" and (route in _POLL_ROUTES or route.startswith("/api/tasks/"))
                    else logger.info)
             log("HTTP %s %s status=%s elapsed_ms=%.1f", method, route, status, elapsed)
 
         def log_message(self, format, *args):
-            # BaseHTTPRequestHandler formats untrusted request lines here.
-            # The structured log_request above is the only access-log owner.
+            # send_response logs before any bytes are sent and includes the raw URL.
+            # Only _response_output records the delivery outcome.
             pass
 
         def log_error(self, format, *args):
             logger.debug("HTTP 协议错误 route=%s", _log_route(getattr(self, "path", "")))
+
+        def send_error(self, code, message=None, explain=None):
+            with self._response_output(code):
+                super().send_error(code, message, explain)
 
         def respond(self, code, content_type, body, cookie=None, etag=None):
             self.send_response(code)
@@ -113,8 +133,9 @@ def handler_for(
                 self.send_header("Set-Cookie", cookie)
             if etag:
                 self.send_header("ETag", etag)
-            self.end_headers()
-            self.wfile.write(body)
+            with self._response_output(code):
+                self.end_headers()
+                self.wfile.write(body)
 
         def respond_json(self, code, payload, cookie=None, etag=None):
             self.respond(
@@ -692,7 +713,8 @@ def handler_for(
                 self.send_header("Location", "/")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", "0")
-                self.end_headers()
+                with self._response_output(308):
+                    self.end_headers()
                 return
             if url.path == "/" or url.path.startswith("/assets/"):
                 try:
