@@ -4,10 +4,11 @@ from typing import Protocol
 from datetime import datetime
 import re
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.domain.profile_semantic_schema import validate_semantic_body, CONTRACT
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 KINDS = frozenset({"category_taxonomy", "scope_dataset_taxonomy", "dataset_taxonomy", "dataset_semantics", "research_direction",
-                   "field_semantics", "research_method", "signal_pattern",
+                   "field_semantics", "field_family_semantics", "research_method", "signal_pattern",
                    "data_feedback", "research_feedback", "native_research_feedback"})
 
 
@@ -80,12 +81,15 @@ class KnowledgeKey:
             return cls(evidence["account_namespace"], evidence["origin"], **evidence["scope"],
                        dataset_id=None, kind=kind, entity_id=entity_id)
         category = kind == "category_taxonomy"
-        scope_datasets = kind == "scope_dataset_taxonomy"
+        dataset_object = kind == "dataset_semantics" and evidence.get("kind") == "dataset_scope_catalog"
+        scope_datasets = kind == "scope_dataset_taxonomy" or dataset_object
         required = "dataset_scope_catalog" if scope_datasets else "dataset_catalog" if category else "field_catalog"
         if evidence.get("kind") != required:
             raise ValueError("verified platform catalog evidence required")
+        if scope_datasets and (evidence.get("dataset_id") is not None or evidence.get("category_id") is not None):
+            raise ValueError("scope Dataset evidence cannot restrict membership")
         return cls(evidence["account_namespace"], evidence["origin"], **evidence["scope"],
-                   dataset_id=None if category or scope_datasets else evidence["dataset_id"], kind=kind,
+                   dataset_id=entity_id if dataset_object else None if category or scope_datasets else evidence["dataset_id"], kind=kind,
                    entity_id=entity_id, category_id=evidence["category_id"] if category else None)
 
 
@@ -102,6 +106,10 @@ def proposal(key, evidence, body, producer):
     text_value(producer, 120)
     if not isinstance(body, dict):
         raise ValueError("invalid knowledge body")
+    if (body.get("contract") == CONTRACT or key.kind == "field_family_semantics"
+            or key.kind == "field_semantics" and ("entity_type" in body or "evaluation" in body)
+            or key.kind == "dataset_semantics" and evidence["kind"] == "dataset_scope_catalog"):
+        validate_semantic_body(key, evidence, body)
     record = {"schema_version": 1, "key": key.payload(),
               "evidence": dict(evidence), "evidence_kind": "SEMANTIC_INFERRED",
               "status": "PROPOSED", "producer": producer, "body": body}

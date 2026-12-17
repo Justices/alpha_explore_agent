@@ -2414,3 +2414,57 @@ Further source review: the Dataset structure query now exposes an exact-catalog 
 Dataset semantic evidence tightening (DP-03/05/06): the independent scope archive identity and SHA, exact sampled member IDs and versioned model-input digest are checked on every read. A changed or missing source is STALE/UNAVAILABLE and cannot be counted as reusable. A Dataset without a native description produces a terminal DESCRIPTION_UNAVAILABLE UNKNOWN record without a model call; it retains the two catalog references and input digest. This uses the existing DatasetSemanticDiscovery/Query owners, adds no research gate or platform operation, and leaves prior immutable versions untouched. Source inspection and authored regression cases are not runtime verification; concentrated validation remains pending with the rest of M6. The full multi-Dataset plan, object-semantics v2, family semantics and UI/browser acceptance remain open.
 
 Next bounded implementation (DP-02/04/06): `scope_dataset_taxonomy` now has an exact scope-only KnowledgeKey bound to retained `dataset_scope_catalog` evidence; it cannot accept a category or field archive. ScopeDatasetTaxonomyPublication uses the existing taxonomy, projection and CAS publisher over the full archived Dataset rows, including uncategorized members. Its derived `scope_dataset_profile` and `dataset_members` retain individual identity and UNKNOWN observation status. This is the publication contract only; managed full-scope task admission, model discovery, query/API/UI exposure and multi-Dataset planning remain pending. All six principles were checked on the touched path: the key owns identity, publication coordinates the existing classifier/repository, and projection remains deterministic; no new platform client, execution route, budget or knowledge authority was added.
+
+#### T6 增量实现约定（DP-01/02/08/10/12，全范围 Dataset 分类只读视图）
+
+研究员在「数据集画像 → Category 分布」不指定 Category 时，查看当前范围全部唯一 Dataset 的经济分类覆盖，可核对冲突、未分类和原生未归属成员。原生分布与推断分列。分类分母包括无 Category 的 Dataset，冲突数是有标签成员的子集。分母为零时显示覆盖率未知。规则发现抽样数仅在同源记录可核验时显示。分类缺失、证据失效或不可读时仍显示原生分布。
+
+沿用有凭证及账号检查的 GET /api/data-profiles/structure。kind=categories 的全范围汇总附 scope_dataset_taxonomy（status、catalog_sha256、sha256、coverage、profile、sample_count）。CatalogChoiceCache 返回本次实际使用的规范快照 SHA，DataIntelligence 以该 SHA 通过既有 ExactCatalogEvidence 读取分区，核对范围、目录、观测时间及成员，再由 TaxonomyQuery 读取该账号和来源的版本。仅原目录查询沿用现有准备或显式刷新权限，附加分类与成员下钻只读已准备的本地快照，禁止二次刷新。Category 筛选保持其独立分类。
+
+同一 GET 的 kind=scope_members 使用完整 region/delay/universe、catalog_sha256、taxonomy_sha256，支持 filter=all/unclassified/conflict/uncategorized、q（ID、名称、分类轴或标签）、page、page_size（1–100）。按 ID 升序分页，返回 items、分页计数、scope、两个 SHA 和 version。version 绑定证据、筛选和页大小，续页必填。无效参数 400，版本缺失、目录或知识变化 409，提示重读汇总。成员只带本页原生标识、名称、原生 Category、分类状态、标签及冲突轴。查询复用 DataIntelligence 的范围校验与分类投影，Workbench 负责传输、筛选和分页，Vue 丢弃旧请求并展示服务端结果。沿用现有只读工作台权限，不增加任务、CLI 执行命令、模型调用或 Simulation。
+
+源码复核（DP-01/02/08/10/12）已完成本段概览和成员查询。SRP 与 LoD 由目录所有者返回规范快照摘要，HTTP 经 WorkbenchIntelligence 访问分页用例，Vue 通过共享 API 读取。DIP 与 ISP 由 DataIntelligence 定义只接收固定 SHA 的目录读取端口，工作台适配器不向该端口暴露刷新和归档写入。OCP 复用 TaxonomyQuery 的成员投影，列表筛选集中在同一个筛选表。LSP 保留原缓存 read 三元组、原 Category 分页和单 Dataset 查询契约，范围读取端口由共享目录和工作台适配器提供相同的固定版本语义。可选分类损坏仅降级分类视图。实际验证见 OFFLINE_VALIDATION 同日专项。
+
+本段只浏览已发布的全范围规则。受管任务创建该版本、词表及画像 v2、跨版本历史与冲突审查仍按 T7 推进。当前成员分页每次读取并核验一个范围的完整分区，HTTP 只返回所选页。大目录性能需按 PERF-01/02 取证。
+
+#### T3–T5 全范围 Dataset 规则建设的受管入口（DP-01/02/06/07/10/12）
+
+本段实现 target.kind=scope、stages=[dataset_taxonomy]。完整目标为当前账号、来源及精确 Region/Delay/Universe 的全部唯一 Dataset，含原生未归属项。无可读目录、空目录、旧版本损坏与无法送入模型的样本明确阻断。其他阶段仍按 T7 接续，不把它们折算为范围分类。分类工作项为一个范围规则集，最多一次规则发现，确定性扫描全部成员，独立展示样本数、命中、未分类和冲突。
+
+- 在构建页明确读取目录后，POST /api/catalog/pull 的 kind=profile_scope 要求 scope 和 snapshot_sha256，在目录锁下仅归档匹配的已有本地快照。CLI cognition-profile-prepare 使用同一逻辑，可显式归档当前版本。预览经 POST /api/intelligence/profile-plans 或 CLI cognition-profile-plan --request JSON文件，均不登录、不联网、不创建模型客户端，凭既有账号键读取当前快照及其留存版本。范围计划不接受额外筛选。缺失证据返回 UNRESOLVED，需补齐后重新预览。
+- ProfileBuildRequest 负责封闭请求。ProfilePlanner 生成工作项及模型/治理摘要。ProfilePlanStore 以原子封存文件及 operation 锁保存，plan_sha256 使用 state_sha256。ID 重放只返回同请求同账号原计划。启动使用 T3 v2 请求和原 cognition-data。CLI 与 Web 共用 ResearchApplication.start 对 operation ID、原范围、当前来源和配置进行校验，再沿用 supervisor 的持久化 operation。变更前置条件返回 409。独立恢复绑定首次冻结的归档及期望版本，不切换 latest。只接收 READY，尚无可分割的部分目标。
+- build_missing 对当前有效规则复用，目录变化时复用原有规则确定性重分，不自动替换人工规则。reclassify 要求已有规则。rediscover 与有原因的 rebuild_selected 明确允许新发现。模型输入按稳定 ID 等距抽样并在预览确定样本及摘要，过大时减小样本。执行核对原输入，不另选对象。沿用 discover_data_taxonomy_v2、注册角色和 journal，禁止 Dataset 规则使用 field_family 轴。普通治理的有效上限为 null，取显式预算。已报告 token 只能在调用后核算，超出则保留证据和已完成发布、报告 PARTIAL，未知用量单列。历史尝试只允许精确回放，不能因缺失回执发起新调用。
+- CognitionEvidence 仅在当前 launch 取得零槽分配后查验归档并封存 profile_plan.json。ProfileBuilder 在任务执行锁内将输入、决策摘要、待发布提案摘要和回执依次写入 profile_items。恢复校验同一计划与工作项，发布前检查停止，使用计划冻结的 expected。已提交但未写回回执时复用相同版本，其他并发写入按 CAS 保留冲突。任务中心只读进度和结果。本段及后续各段的自动检查、构建、离线运行与 CI 按用户要求统一推迟至完整实现后。
+
+#### T2–T6 多对象接线决策（DP-01–12）
+
+此前单范围预览是过渡结构。公开请求仍为 v1，多对象封存计划 schema_version=2，不升级旧预览。范围及 Category 可建对应 Dataset 规则，多 Dataset 目标支持逐 Dataset 语义及完整字段分区。明确字段只建所选个体，明确族只处理固定分类版本下的本族及其成员。reclassify 仅应用原规则，人工修改通过已有 taxonomy 发布路径提供只读影响预览和附原因、抽查依据及原 SHA 的修订。适配旧标签时在本对象内生成稳定 ID，保留旧族 ID 对照。目录准备显式留存所选本地分区，缺失分区逐一返回，绝不隐式刷新。PARTIAL 在原启动请求及命令 --accept-partial 中确认。
+
+模型侧已有不同响应格式的 discover_dataset_semantics_v1。保留旧入口，新计划使用 discover_dataset_semantics_v2，另两类沿用 T4 命名。对象输入不引用未采用的上游知识，族采用固定分类版本及确定性代表和对照样本，个体仅用自身原生定义。族验证额外封存代表 ID。相同模型输入的旧新归档逐项核对，证明绑定两次定义和原版本。旧字段记录可查，不能证明 v2 输入相同。模型能力按实际决策类型绑定契约，预算与运行参数不改变已知语义。新分类产生后按确定版本一次封存 expanded.json，冻结新族 expected。相同研究 ID 统一计费，工作项的调用前计数绑定 journal，恢复只回放已尝试的输入。未知用量停止新派发，已完成项仍可核查。任务查看按封存工作项汇总。
+
+资料读取只由原目录适配器和知识仓库提供。字段页仅查询本页对象，族分页绑定当前版本，诊断由历史记录归并，口径不全不得计算数值分布。研究入口按原可选知识预算冻结可信引用。缺失画像、局部失败和冲突不得提升为研究证据。
+
+#### T7 代码对应与审查记录（DP-01–12）
+
+| 用户场景 | 已接入的代码路径和约束 |
+| --- | --- |
+| DP-01/06/07/12 建设与恢复 | ProfileCommands 与本地目录适配器共用显式留存。CLI 的 cognition-profile-prepare 可用 --target 指定目标 JSON 文件，cognition-profile-plan 用 --request 传入 T3 请求。ProfilePlanner 与 profile_items 解析真实目标，公开预览列前 100 项影响及是否截断，封存计划保留全部。CognitionEvidence 核对留存目录、原版本及换绑证明。ProfileBuildState 按工作项持久化，ProfileBuilder 注入决策端口、账本查询与可停止发布器，profile_proposals 只用明确版本重建。 |
+| DP-02/04/10 分类与修订 | Taxonomy、taxonomy_vocabulary、classified_profiles 和 TaxonomyQuery 处理两版投影。旧词表按分区派生，允许显式维护定义和别名。ProfileEvidence 读取历史版本及冲突，复用 taxonomy 路径的 preview/revise 请求。taxonomy_revision 核对抽查对象、定义、规则支持和影响摘要，人工准确率只按已判断样本统计。族成员重叠关系供复核，不将合并或拆分推定为概念等价。 |
+| DP-03/05/08/09 对象与查询 | profile_semantic_schema 为输出和存储共用校验，profile_semantics 为输入与换绑所有者。ProfileMembers、dataset_profiles、DataProfiles 在本地分区上查询，按 scope 与 Category 分列分类来源。family_members 固定版本，profile_diagnostics 按族全部成员而非搜索页统计。分类图谱使用 MEMBER_OF，关系主张保留推断属性。 |
+| DP-11 研究消费 | CatalogReader 在已有字段 pin 旁查找相同 case 的 Dataset pin。CognitionHints 仅投影匹配版本的独立主张，research_hint_projection 将族引用限制在可用字段集内。原有反馈审核和冻结机制不修改画像权威指针。 |
+
+六原则源码审查。SRP 由规划、证据、提案、进度及只读查询各自承担职责。OCP 通过阶段与对象类型契约、任务指令表及原匹配器扩展。LSP 要求旧入口及版本保留，恢复端口必须拒绝未知回执重发。DIP 与 ISP 约束建设器只使用所需的知识读写、决策及用量接口，目录读取无刷新能力。LoD 通过目录和仓库的公开接口核验原始归档和具体版本，页面不推断成员归属或资格。单次预览和完整分区投影仍需与成员数成比例的内存，族诊断统计读取所有族成员的已有引用。跨对象不提供原子事务。验证证据另记 OFFLINE_VALIDATION，源码记录不代表模型准确性或平台实测结果。
+
+**本段源码交付与边界**
+
+工作台从「数据画像 → 归类与画像构建 → Dataset 归类（全范围）」进入。读取完整目录，选择模式、模型和预算，明确归档并预览。界面将预览的目录摘要、完整目标数和先前目录选择核对。变更参数会清空旧授权。任务提交前保存原请求，网络结果未明时只允许以同一操作重读或重试。任务中心的「研究成果与复盘」可查看工作项进度、模型用量及知识发布结果。系统不将认知任务合并到 Alpha 池。
+
+CLI 在同一状态根下先以 `cognition-profile-prepare --region REGION --delay DELAY --universe UNIVERSE [--snapshot-sha256 DIGEST]` 归档已有目录。随后使用 `cognition-profile-plan --request PATH` 读取 T3 的 JSON 请求文件。请求中明确指定两角色，target 为 `{"kind":"scope"}`，stages 为 `["dataset_taxonomy"]`。仅 READY 计划可通过 `--lead LEAD --executor EXECUTOR cognition-data --region REGION --delay DELAY --universe UNIVERSE --profile-plan PLAN_ID --plan-sha256 DIGEST --allow-model-call` 启动。PLAN_ID 与 DIGEST 分别取本次预览的 plan_id 与 plan_sha256。max_model_calls 与 max_reported_tokens 均须显式为正整数。无固定账号身份时不封存可执行计划。用量不全记 UNKNOWN，任务结果为 PARTIAL，知识发布回执独立保留。
+
+六原则源码复核（尚待统一运行验收）
+
+- SRP 与 LoD。平台端 LocalProfileCatalog 持有目录身份和归档读取，ProfilePlanStore / ProfileBuildState 分别管理计划和任务检查点。工作台、CLI 和任务监督器通过公开契约协作。
+- OCP 与 DIP。复用现有 data_cognition 工作流、规则发现、模型 journal 和分类提案构造。任务组合根注入计划准入策略，构建用例接收只读版本查询、发布、决策、用量和停止检查。当前计划语法仅开放全范围规则工作项。
+- ISP 与 LSP。规划目录端口无联网准备能力。历史版本、模型回放及 CAS 各自复用原所有者。旧命令仍按原语法和 catalog.json 处理。新命令使用独立封存格式，恢复不补写旧任务。替换适配器的回放、异常和停止语义仍待运行核验。
+
+尚待 T7 后续实现的范围包括词表与派生画像 v2、对象语义 v2、多 Dataset 和逐字段分包、字段族依赖展开及诊断与研究消费。当前全范围计划包含一个分类工作项，不能以此证明多阶段调度或实测经济效果。

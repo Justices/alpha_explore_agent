@@ -45,12 +45,29 @@ class CatalogReader:
             return {"status": "NOT_FOUND"}
         snapshot, _, digest = pinned
         scope = {key: query.expected[key] for key in ("region", "delay", "universe")}
-        return {"status": "AVAILABLE", "scope": scope, "rows": self._rows(query, snapshot),
+        result = {"status": "AVAILABLE", "scope": scope, "rows": self._rows(query, snapshot),
                 "snapshot_sha256": digest, "evidence": {"kind": "field_catalog",
                     "scope": scope, "dataset_id": params["dataset_id"], "origin": origin,
                     "account_namespace": snapshot["metadata"]["account_namespace"],
                     "sha256": digest, "observed_at": snapshot["metadata"]["fetched_at"],
                     "retained": False}}
+        # The scope catalog is optional and must already be pinned by this case.
+        try:
+            directory = CatalogQuery.create("get_datasets", scope, origin)
+            bound = self.snapshots.referenced(self.workspace.run_root, directory.relative,
+                                              directory.expected, directory.rows_key)
+            if bound is not None:
+                catalog, _, sha = bound
+                metadata = catalog["metadata"]
+                members = [r for r in catalog[directory.rows_key] if r["id"] == params["dataset_id"]]
+                if len(members) == 1 and metadata["account_namespace"] == result["evidence"]["account_namespace"]:
+                    result.update(dataset=members[0], dataset_evidence={
+                        "kind": "dataset_scope_catalog", "origin": origin, "scope": scope, "sha256": sha,
+                        "account_namespace": metadata["account_namespace"], "retained": False,
+                        "observed_at": metadata["fetched_at"]})
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+            pass
+        return result
 
     def settings_schema(self):
         response = self.transport.json(

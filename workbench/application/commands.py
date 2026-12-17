@@ -1,6 +1,9 @@
 """Workbench commands share research admission and task lifecycle owners."""
 
 from alpha_research.application.task_configuration import checked_selection
+from alpha_research.application.profile_commands import ProfileCommands
+from alpha_research.application.profile_build_state import ProfilePlanStore
+from alpha_research.domain.profile_build import ProfileBuildRequest, ProfilePlanConflict, validate_plan_start
 from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
@@ -28,6 +31,17 @@ class WorkbenchCommands:
             return self.start(path, request, credentials)
         if path == "/api/field-prestudy":
             return self.start_prestudy(request, credentials)
+        if path == "/api/catalog/pull" and request.get("kind") == "profile_scope":
+            if (set(request) - {"target"} != {"kind", "region", "delay", "universe", "snapshot_sha256"}
+                    or ("target" in request and not isinstance(request["target"], dict))
+                    or not request["snapshot_sha256"]):
+                raise ValueError("归档必须指定范围和当前目录版本")
+            profiles = ProfileCommands(self.workspace.root, account=self.workspace.account, credentials=credentials)
+            return 200, profiles.prepare(**{k: v for k, v in request.items() if k != "kind"})
+        if path == "/api/intelligence/profile-plans":
+            preview = ProfileBuildRequest.parse(request)
+            profiles = ProfileCommands(self.workspace.root, account=self.workspace.account, credentials=credentials)
+            return 200, profiles.preview(preview, self.workspace.arguments)
         if path == "/api/intelligence/feedback":
             self.workspace.open(credentials)
             from workbench.application.feedback import feedback_command
@@ -133,6 +147,18 @@ class WorkbenchCommands:
     def start_cognition(self, request, credentials):
         import re
         from alpha_research.domain.cognition_tasks import CognitionTask, COGNITION_WORKFLOWS
+        if "profile_plan_id" in request:
+            from alpha_research.domain.profile_build import startable
+            validate_plan_start(request)
+            plan = ProfilePlanStore(self.workspace.root).load(request["profile_plan_id"], request["plan_sha256"])
+            original = ProfileBuildRequest.parse(plan["request"])
+            if (not startable(plan["status"], request["accept_partial"])
+                    or any(request[k] != v for k, v in original.roles.items())):
+                raise ProfilePlanConflict("画像计划不可执行或模型已变化，请重新预览")
+            selection = checked_selection(original.roles, self.workspace.arguments, self.workspace.root)
+            application = self.workspace.open(credentials)
+            return 202, application.start("data_cognition", original.command(request["plan_sha256"], request["accept_partial"]),
+                                          selection, 0, operation_id=original.operation_id)
         common = {"workflow", "region", "delay", "universe", "maximum", "lead", "executor",
                   "allow_model_call", "operation_id"}
         target = set(request) - common - {"include_field_semantics", "include_dataset_semantics",

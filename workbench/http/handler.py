@@ -13,6 +13,8 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.state.paths import default_state_root, expand_path
+from alpha_research.domain.catalog import CatalogVersionChanged
+from alpha_research.domain.profile_build import ProfilePlanConflict
 from alpha_research.domain.platform_failures import CatalogRateLimitError
 from alpha_research.domain.field_filters import FIELD_FILTER_KEYS
 from alpha_research.state.writer_lock import WriterLockError
@@ -25,7 +27,7 @@ _KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/runtime-history", "/api/simulation-re
 
 def _log_route(path):
     route = str(path).split("?", 1)[0]
-    if route in _KNOWN_ROUTES:
+    if route in _KNOWN_ROUTES or route == "/api/intelligence/profile-plans":
         return route
     if re.fullmatch(r"/api/tasks/[0-9a-f]{32}/(?:status|events|detail)", route):
         return route
@@ -178,6 +180,7 @@ def handler_for(
                 "/api/tasks",
                 "/api/catalog/pull",
                 "/api/intelligence/tasks",
+                "/api/intelligence/profile-plans",
                 "/api/intelligence/feedback",
                 "/api/data-intelligence/taxonomy",
                 "/api/data-intelligence/category-taxonomy",
@@ -195,6 +198,7 @@ def handler_for(
                 length = int(self.headers.get("Content-Length", "0"))
                 maximum = (
                     5 * 1024 * 1024 if self.path == "/api/workbench-records"
+                    else 2 * 1024 * 1024 if self.path in {"/api/intelligence/profile-plans", "/api/catalog/pull"}
                     else 256 * 1024 if self.path in {"/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions"}
                     else 16384
                 )
@@ -257,6 +261,8 @@ def handler_for(
                     )
                     return
                 self.respond_json(*commands.execute(self.path, request, credentials))
+            except (ProfilePlanConflict, CatalogVersionChanged) as exc:
+                self.respond_json(409, {"error": str(exc), "code": "PROFILE_PLAN_CHANGED"})
             except WriterLockError:
                 self.respond_json(
                     409, {"error": "研究工作区正在使用，请等待当前操作结束"}
@@ -283,13 +289,27 @@ def handler_for(
                     return
                 query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
                 allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size", "field_type"} | FIELD_FILTER_KEYS
+                structure = url.path == "/api/data-profiles/structure"
+                if structure:
+                    allowed = {"kind", "region", "delay", "universe", "dataset_id"}
+                    if query.get("kind") == ["family_members"]:
+                        allowed |= {"family_id", "taxonomy_sha256", "q", "page", "page_size"}
+                        if not query.get("family_id", [""])[0] or not query.get("dataset_id", [""])[0]:
+                            raise ValueError("请选择 Dataset 和字段族")
+                    if not {"region", "delay", "universe"} <= set(query):
+                        raise ValueError("请选择完整范围")
+                elif query.get("kind", ["scopes"])[0] not in {"scopes", "datasets", "fields"}:
+                    raise ValueError("画像类型无效")
                 if set(query) - allowed or any(len(v) != 1 for v in query.values()):
                     raise ValueError("画像查询参数无效")
                 params = {k: v[0] for k, v in query.items()}
                 for key in ("delay", "page", "page_size"):
                     if key in params:
                         params[key] = int(params[key])
-                params["filters"] = {key: params.pop(key) for key in FIELD_FILTER_KEYS if key in params}
+                if not structure:
+                    params["filters"] = {key: params.pop(key) for key in FIELD_FILTER_KEYS if key in params}
+                elif params.get("kind") == "family_members":
+                    params.setdefault("taxonomy_sha256", None)
                 account = workspace.account
                 client = None
                 if account is not None:
@@ -316,6 +336,8 @@ def handler_for(
                     if client is not None:
                         client.close()
                 self.respond_json(200, report)
+            except CatalogVersionChanged as exc:
+                self.respond_json(409, {"error": str(exc)})
             except ValueError:
                 self.respond_json(400, {"error": "画像查询参数无效"})
             except (OSError, RuntimeError, KeyError, TypeError) as exc:
@@ -421,6 +443,9 @@ def handler_for(
                     else {"region", "delay", "universe", "category", "dataset_id",
                           "q", "field_type", "cursor", "page_size", "refresh", "filter_source"} | FIELD_FILTER_KEYS
                     if url.path == "/api/catalog/fields"
+                    else {"kind", "region", "delay", "universe", "catalog_sha256", "taxonomy_sha256",
+                          "filter", "page", "page_size", "q", "version"}
+                    if url.path == "/api/data-profiles/structure" and query.get("kind") == ["scope_members"]
                     else {"kind", "region", "delay", "universe", "category", "dataset_id", "refresh", "page", "page_size", "q", "direction"}
                     if url.path == "/api/data-profiles/structure"
                     else {"region", "delay", "universe", "dataset_id", "page", "page_size", "q", "axis", "label", "version"}
@@ -431,7 +456,8 @@ def handler_for(
                     if url.path == "/api/research-intelligence/directions"
                     else {"region", "delay", "universe", "dataset_id", "kind", "after", "limit"}
                     if url.path == "/api/research-intelligence/assets"
-                    else {"region", "delay", "universe", "dataset_id", "category_id", "direction_id", "offset", "limit", "view"}
+                    else {"region", "delay", "universe", "dataset_id", "category_id", "direction_id", "offset", "limit", "view",
+                          "kind", "entity_id", "sha256"}
                     if url.path == "/api/intelligence/history"
                     else set()
                 )
@@ -490,17 +516,28 @@ def handler_for(
                         result = WorkbenchIntelligence(catalog, workspace.root).enrich_fields(result)
                     elif url.path == "/api/data-profiles/structure":
                         from workbench.application.intelligence import WorkbenchIntelligence
-                        if not all(params.get(key) for key in ("region", "delay", "universe")):
+                        if (params.get("delay") not in {"0", "1"} or not all(
+                                re.fullmatch(r"[A-Za-z0-9_-]+", params.get(key, ""))
+                                for key in ("region", "universe"))):
                             raise ValueError("请选择完整的平台研究范围")
                         scope = {"region": params["region"], "delay": int(params["delay"]),
-                                 "universe": params["universe"], "refresh": refresh == "1"}
-                        intelligence = WorkbenchIntelligence(catalog, workspace.root).data
-                        if params.get("kind") == "categories" and not params.get("dataset_id"):
-                            result = intelligence.category_structure(**scope, category=params.get("category") or None,
-                            page=int(params.get("page", "1")), page_size=int(params.get("page_size", "20")),
-                            q=params.get("q", ""), direction=params.get("direction", "asc"))
+                                 "universe": params["universe"]}
+                        intelligence = WorkbenchIntelligence(catalog, workspace.root)
+                        if params.get("kind") == "scope_members":
+                            result = intelligence.scope_member_page(
+                                **scope, catalog_sha256=params.get("catalog_sha256"),
+                                taxonomy_sha256=params.get("taxonomy_sha256"),
+                                member_filter=params.get("filter", "all"), version=params.get("version"),
+                                page=int(params.get("page", "1")), page_size=int(params.get("page_size", "20")),
+                                q=params.get("q", ""))
+                        elif params.get("kind") == "categories" and not params.get("dataset_id"):
+                            result = intelligence.category_structure(
+                                **scope, category=params.get("category") or None, refresh=refresh == "1",
+                                page=int(params.get("page", "1")), page_size=int(params.get("page_size", "20")),
+                                q=params.get("q", ""), direction=params.get("direction", "asc"))
                         elif params.get("kind") == "dataset" and params.get("dataset_id") and not params.get("category"):
-                            result = intelligence.dataset(**scope, dataset_id=params["dataset_id"])
+                            result = intelligence.data.dataset(**scope, dataset_id=params["dataset_id"],
+                                                               refresh=refresh == "1")
                         else:
                             raise ValueError("画像结构查询参数无效")
                     elif url.path == "/api/data-profiles/graph":
@@ -551,6 +588,7 @@ def handler_for(
                             dataset_id=params.get("dataset_id") or None, category_id=params.get("category_id") or None,
                             direction_id=params.get("direction_id") or None,
                             offset=int(params.get("offset", "0")), limit=int(params.get("limit", "25")),
+                            kind=params.get("kind"), entity_id=params.get("entity_id"), sha256=params.get("sha256"),
                             view=params.get("view", "versions"),
                         )
                     else:
@@ -568,6 +606,8 @@ def handler_for(
             except CatalogRateLimitError as exc:
                 self.respond_json(429, {"error": str(exc), "code": exc.code,
                                         "retry_after_seconds": exc.retry_after_seconds})
+            except CatalogVersionChanged as exc:
+                self.respond_json(409, {"error": str(exc)})
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})
             except (OSError, RuntimeError, KeyError, TypeError) as exc:
@@ -668,7 +708,9 @@ def handler_for(
                     )
                     self.respond(code, "text/plain; charset=utf-8", message.encode("utf-8"))
                 return
-            if url.path == "/api/data-profiles":
+            if url.path == "/api/data-profiles" or (
+                    url.path == "/api/data-profiles/structure" and parse_qs(url.query).get("kind")
+                    in (["family_members"], ["dataset_profile"], ["scope_dataset_taxonomy"])):
                 return self._get_data_profiles(url)
             if url.path in {"/api/simulation-results", "/api/prestudy-results"}:
                 return self._get_simulation_results(url)

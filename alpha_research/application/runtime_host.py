@@ -77,7 +77,7 @@ class ResearchServiceHost:
                                    feedback=FeedbackHints(knowledge, verify=verify_feedback),
                                    native_feedback=NativeFeedbackHints(knowledge, verify_feedback))
             cognition_evidence = CognitionEvidence(tasks, self.catalog, account.runtime_id,
-                                                   account.allocator, hints=hints)
+                                                   account.allocator, hints=hints, knowledge=knowledge)
             self.transport.attach_task_control(TaskControlEndpoint(self.application,
                                                                   cognition_evidence=cognition_evidence))
             logger.info("共享 Research Runtime 已就绪")

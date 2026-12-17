@@ -6,6 +6,7 @@ missing store or stale knowledge is not a failure of platform admission.
 from typing import Protocol
 from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, digest_value
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
+from alpha_research.knowledge.profile_query import profile_hints
 from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
 from alpha_research.knowledge.research_asset_hints import ResearchAssetHints
 from alpha_research.state.fingerprint import canonical_json_bytes
@@ -18,6 +19,7 @@ class DirectionReader(Protocol):
 class CognitionHints:
     def __init__(self, taxonomy: KnowledgeReader, directions: DirectionReader, *, feedback=None, native_feedback=None):
         self.taxonomies = TaxonomyQuery(taxonomy)
+        self.knowledge = taxonomy
         self.field_semantics = FieldSemanticQuery(taxonomy)
         self.assets = ResearchAssetHints(directions)
         self.directions = directions
@@ -31,15 +33,17 @@ class CognitionHints:
             if workflow == "research_cognition":
                 result = self.taxonomies.read(partition, "dataset_taxonomy")
                 classification = result["research_classification"]
+                objects = profile_hints(self.knowledge, partition, result)
                 if result["taxonomy_status"] != "PROPOSED" or classification is None:
-                    return self._with_feedback(partition, workflow, {"status": result["taxonomy_status"], "items": []})
+                    return self._with_feedback(partition, workflow, {
+                        "status": "PARTIAL" if objects else result["taxonomy_status"], "items": objects})
                 groups = [{"axis": row["axis"], "label": row["label"], "count": row["count"],
                            "member_ids": row["member_ids"][:12]}
                           for row in classification["groups"][:24]]
                 payload = {"status": "AVAILABLE", "items": [{"kind": "dataset_taxonomy",
                     "sha256": digest_value(result["taxonomy_sha256"]), "evidence_kind": "SEMANTIC_INFERRED",
                     "groups": groups, "classified_count": classification["classified_count"],
-                    "scanned_count": classification["scanned_count"]}],
+                    "scanned_count": classification["scanned_count"]}, *objects],
                     "partial": len(classification["groups"]) > 24 or any(row["count"] > 12 for row in groups)}
             elif workflow == "data_cognition":
                 result = self.directions.directions(partition, limit=8)

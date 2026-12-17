@@ -27,6 +27,7 @@ from alpha_research.state.task_workspace import task_identity, task_stop_flag
 from alpha_research.workflows.regular.campaign import campaign_can_resume
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.domain.research_contract import current_research_contract
+from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
 from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.state.trusted_evidence import read_trusted_json
 
@@ -59,7 +60,8 @@ def _ambiguous_campaign_owner(row):
 
 def _task_scope(row):
     """Display only explicitly recorded CLI scope; never infer platform defaults."""
-    names = {"region", "delay", "universe", "dataset", "category", "alpha-id", "objective", "max-batches"}
+    names = {"region", "delay", "universe", "dataset", "category", "alpha-id", "objective", "max-batches",
+             "profile-plan"}
     args = row.get("args") or []
     scope = {}
     for index, arg in enumerate(args):
@@ -80,7 +82,7 @@ def _task_kind(row):
     args = row.get("args") or []
     if workflow.endswith("_plan"):
         return "plan"
-    if workflow in {"data_cognition", "research_cognition"}:
+    if workflow in COGNITION_WORKFLOWS:
         return "cognition"
     if args and args[0] == "prestudy-fields":
         return "prestudy"
@@ -117,7 +119,6 @@ class QueryService:
         if (not isinstance(task_record, dict) or task_record.get("task_id") != task_id
                 or binding.task_id != task_id):
             raise ValueError("task query binding identity mismatch")
-        from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
         if task_record.get("workflow") in COGNITION_WORKFLOWS:
             from alpha_research.application.queries.cognition import cognition_status
             return cognition_status(task_record, binding.root)
@@ -339,6 +340,13 @@ class QueryService:
         if self.runtime is None:
             raise ValueError("平台工作区尚未绑定账号")
         from alpha_research.application.queries.data_profiles import DataProfiles
+        if params.get("kind") == "family_members":
+            params.pop("kind")
+            return DataProfiles(self.runtime).family_members(**params)
+        if params.get("kind") in {"dataset_profile", "scope_dataset_taxonomy"}:
+            if (params.pop("kind") == "dataset_profile") != bool(params.get("dataset_id")):
+                raise ValueError("画像对象与查询范围不一致")
+            return DataProfiles(self.runtime).dataset_profile(**params)
         return DataProfiles(self.runtime).query(**params)
 
     def merge_catalog_field_profiles(self, result):
@@ -422,7 +430,7 @@ class QueryService:
                         row.pop("task_id", None)
                         row.update(contract_compatible=False, ownership_ambiguous=True)
         for task, binding in bindings:
-            if binding.layout == "shared":
+            if binding.layout == "shared" or task.get("workflow") in COGNITION_WORKFLOWS:
                 continue
             snapshot = self.task(task["task_id"], task_record=task, binding=binding)
             for key, values in snapshot.items():

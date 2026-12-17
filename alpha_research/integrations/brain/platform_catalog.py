@@ -7,7 +7,9 @@ from alpha_research.integrations.brain.catalog_discovery import (
 )
 from alpha_research.integrations.brain.catalog_choice_cache import CatalogChoiceCache, CATALOG_TTL, _digest
 from alpha_research.integrations.brain.field_partition import FieldPartitionReader
-from alpha_research.integrations.brain.catalog_evidence import ExactCatalogEvidence
+from alpha_research.integrations.brain.catalog_evidence import (
+    ExactCatalogEvidence, dataset_partition, read_verified_catalog,
+)
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 
 
@@ -78,7 +80,8 @@ class PlatformCatalog:
                     return self.service.catalog_maintenance.pull("get_datasets", params)
                 return self._prepare("get_datasets", params,
                                      f"{region}/D{delay}/{current} 数据集目录")
-            rows, observed, cache_status = self.cache.read(("datasets", region, delay, current), load, refresh)
+            rows, observed, cache_status, digest = self.cache.read_with_snapshot(
+                ("datasets", region, delay, current), load, refresh)
             cache_sources.append(cache_status)
             if cache_status == "choice_cache":
                 missing.append(current)
@@ -115,6 +118,7 @@ class PlatformCatalog:
         cache_status = (next(iter(distinct_sources)) if len(distinct_sources) == 1
                         else "mixed")
         return {"source": "BRAIN", "observed_at": min(times) if times else None,
+                **({"snapshot_sha256": digest} if universe is not None and not missing else {}),
                 "complete": not missing, "missing_universes": missing,
                 "cache_status": cache_status,
                 "cache_hits": sum(source in {"file_cache", "research_snapshot", "choice_cache"} for source in cache_sources),
@@ -159,7 +163,7 @@ class PlatformCatalog:
                 "categories": result["categories"], "scope": {"region": region, "delay": delay,
                                                                "universe": universe}}
 
-    def scope_dataset_partition(self, *, region, delay, universe, refresh=False, retain=False):
+    def scope_dataset_partition(self, *, region, delay, universe, refresh=False, retain=False, pinned=None):
         """Retain the exact full scope archive, including uncategorized rows."""
         runtime = self.service.catalog
         origin = runtime.transport.client.base_url
@@ -167,17 +171,8 @@ class PlatformCatalog:
         query = CatalogQuery.create("get_datasets", scope, origin)
         snapshot, digest, source = ExactCatalogEvidence(
             runtime.snapshots, self.service.catalog_maintenance).read(
-                "get_datasets", scope, query, refresh=refresh, retain=retain)
-        rows = snapshot[query.rows_key]
-        if len({row["id"] for row in rows}) != len(rows):
-            raise PlatformError("duplicate Dataset in scope catalog")
-        observed = snapshot["metadata"]["fetched_at"]
-        return {"rows": sorted(rows, key=lambda row: row["id"]), "snapshot_sha256": digest,
-                "scope": scope, "observed_at": observed, "cache_status": source,
-                "evidence": {"kind": "dataset_scope_catalog",
-                             "account_namespace": snapshot["metadata"]["account_namespace"],
-                             "origin": origin, "scope": scope, "sha256": digest,
-                             "retained": retain, "observed_at": observed}}
+                "get_datasets", scope, query, refresh=refresh, retain=retain, pinned=pinned)
+        return dataset_partition(snapshot, digest, source, scope, origin, retained=retain)
 
     def category_partition(self, *, region, delay, universe, category_id, refresh=False, retain=False):
         """Prove native Category membership from the exact Dataset directory."""
@@ -201,6 +196,10 @@ class PlatformCatalog:
                 "evidence": {"kind": "dataset_catalog", "account_namespace": snapshot["metadata"]["account_namespace"],
                              "origin": origin, "scope": scope, "category_id": category_id,
                              "sha256": digest, "retained": retain, "observed_at": observed}}
+
+    def profile_identity(self):
+        """Read the existing catalog identity without opening a platform session."""
+        return self.service.catalog.knowledge_identity()
 
     def feedback_identity(self):
         """Map two account namespaces using their existing authoritative keys."""
@@ -231,48 +230,12 @@ class PlatformCatalog:
 
     def verify_catalog_evidence(self, evidence):
         """Verify historical source identity and bytes; never refresh or admit work."""
-        runtime = self.service.catalog
-        origin = runtime.transport.client.base_url
-        if evidence.get("origin") != origin or evidence.get("retained") is not True:
-            raise ValueError("catalog evidence origin or retention mismatch")
-        kind = evidence["kind"]
-        if kind not in {"field_catalog", "dataset_catalog", "dataset_scope_catalog"}:
-            raise ValueError("unsupported catalog evidence kind")
-        params = dict(evidence["scope"])
-        command = "get_datafields" if kind == "field_catalog" else "get_datasets"
-        if kind == "field_catalog":
-            params["dataset_id"] = evidence["dataset_id"]
-        query = CatalogQuery.create(command, params, origin)
-        snapshot = runtime.snapshots.verified_archive(evidence["sha256"], query.expected, query.rows_key)
-        metadata = snapshot["metadata"]
-        if (metadata["account_namespace"] != evidence["account_namespace"]
-                or metadata["fetched_at"] != evidence["observed_at"]):
-            raise ValueError("archived catalog evidence identity mismatch")
-        rows = snapshot[query.rows_key]
-        if kind == "dataset_catalog" and not any(
-                dataset_category(row.get("category")) == evidence["category_id"] for row in rows):
-            raise ValueError("archived category membership unavailable")
-        if kind == "field_catalog":
-            for row in rows:
-                owner = row.get("dataset")
-                if (owner.get("id") if isinstance(owner, dict) else owner) != evidence["dataset_id"]:
-                    raise ValueError("archived field membership mismatch")
+        self.read_verified_catalog(evidence)
         return {"status": "VERIFIED_HISTORICAL", "sha256": evidence["sha256"]}
 
     def read_verified_catalog(self, evidence):
-        """Return archived rows after the same identity and membership checks."""
-        self.verify_catalog_evidence(evidence)
         runtime = self.service.catalog
-        params = dict(evidence["scope"])
-        if evidence["kind"] == "field_catalog":
-            params["dataset_id"] = evidence["dataset_id"]
-        command = "get_datafields" if evidence["kind"] == "field_catalog" else "get_datasets"
-        query = CatalogQuery.create(command, params, evidence["origin"])
-        snapshot = runtime.snapshots.verified_archive(evidence["sha256"], query.expected, query.rows_key)
-        rows = snapshot[query.rows_key]
-        if evidence["kind"] == "dataset_catalog":
-            rows = [row for row in rows if dataset_category(row.get("category")) == evidence["category_id"]]
-        return sorted(rows, key=lambda row: row["id"])
+        return read_verified_catalog(runtime.snapshots, runtime.transport.client.base_url, evidence)
 
     def pull_fields(self, region, delay, universe, dataset_ids):
         if (not isinstance(dataset_ids, list) or not dataset_ids

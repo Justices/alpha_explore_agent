@@ -1,7 +1,7 @@
 """Offline discovery contracts with recorded decision substitutes."""
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tests.portable_temp import TemporaryDirectory
 from types import SimpleNamespace
 
 from alpha_research.knowledge.taxonomy_discovery import TaxonomyDiscovery

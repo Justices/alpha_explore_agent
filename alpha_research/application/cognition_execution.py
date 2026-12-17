@@ -6,6 +6,10 @@ launch lifecycle. No BRAIN Gateway, Simulation coordinator or new scheduler.
 import json
 import os
 from pathlib import Path
+from alpha_research.agents.registry import load_registry
+from alpha_research.application.profile_build import ProfileBuilder
+from alpha_research.application.profile_build_state import ProfileBuildState
+from alpha_research.application.profile_planning import model_contract
 from alpha_research.application.cognition_evidence import evidence_path, verify_frozen
 from alpha_research.application.cognition_decisions import RecordedCognitionDecisions
 from alpha_research.application.data_cognition import DataCognition
@@ -15,6 +19,7 @@ from alpha_research.application.model_setup import prepare_registered_model_runt
 from alpha_research.application.task_configuration import TaskConfiguration
 from alpha_research.config import load_config
 from alpha_research.domain.cognition_tasks import CognitionTask, validate_cognition_admission
+from alpha_research.domain.profile_build import ProfileBuildRequest
 from alpha_research.domain.research_contract import require_current_research_contract
 from alpha_research.integrations.process.admission_client import TaskAdmissionClient
 from alpha_research.knowledge.direction_discovery import ResearchDirectionDiscovery
@@ -118,7 +123,7 @@ class CognitionCommandApplication:
             result_path = evidence_path(root).with_name("result.json")
             if result_path.is_symlink():
                 raise ValueError("untrusted cognition result")
-            if result_path.exists():
+            if result_path.exists() and not task.profile_plan:
                 saved = read_json(result_path)
                 if (not is_sealed_state(saved) or saved.get("schema_version") != 1 or saved.get("task_id") != task_id
                         or saved.get("command_sha256") != fingerprint_json(row["args"])):
@@ -127,8 +132,16 @@ class CognitionCommandApplication:
                 return saved["exit_code"]
             write_progress("正在冻结认知目录证据")
             client = TaskAdmissionClient(shared / "state" / "brain-runtime.json")
-            receipt = client.request("cognition-evidence", task_id=task_id, launch_id=row["launch_id"],
-                                     response_timeout=1230)
+            try:
+                receipt = client.request("cognition-evidence", task_id=task_id, launch_id=row["launch_id"],
+                                         response_timeout=1230)
+            except (ValueError, RuntimeError, OSError):
+                if signals.exists():
+                    raise CognitionStopped()
+                raise
+            if task.profile_plan:
+                return self._run_profile(root, shared, row, task, signals, config,
+                                         registry_path, receipt, result_path)
             record = read_json(evidence_path(root))
             partition = verify_frozen(record, row)
             if receipt["record_sha256"] != record["state_sha256"] or receipt["catalog_sha256"] != partition["snapshot_sha256"]:
@@ -171,3 +184,57 @@ class CognitionCommandApplication:
                 "command_sha256": fingerprint_json(row["args"]), "result": result, "report": report, "exit_code": code})
             print(json.dumps(report, ensure_ascii=False))
             return code
+
+    def _run_profile(self, root, shared, row, task, signals, config, registry_path, receipt, result_path):
+        state = ProfileBuildState(root)
+        record = state.frozen(row, task)
+        plan = record["plan"]
+        request = ProfileBuildRequest.parse(plan["request"])
+        if (receipt.get("status") != "FROZEN" or receipt["record_sha256"] != record["state_sha256"]
+                or receipt["catalog_sha256"] != plan["sources"]["scope"]["sha256"]
+                or model_contract(request, {"config": config, "registry": load_registry(registry_path)}) != plan["model"]):
+            raise ValueError("画像任务冻结回执或模型契约不一致")
+
+        def check_stop():
+            if signals.exists():
+                raise CognitionStopped()
+
+        check_stop()
+        if result_path.exists():
+            saved = read_json(result_path)
+            if (not is_sealed_state(saved) or saved.get("schema_version") != 1
+                    or saved.get("task_id") != row["task_id"]
+                    or saved.get("command_sha256") != record["command_sha256"]
+                    or saved["result"]["plan_sha256"] != task.plan_sha256
+                    or saved["result"]["progress_sha256"] != state.summary(plan)["progress_sha256"]):
+                raise ValueError("invalid saved profile result")
+        research_id = "intelligence:" + row["task_id"]
+        knowledge = IntelligenceRepository(ProjectLayout.discover().catalog_root(shared))
+        provider = (self.dependencies.model_client_factory(config["model"])
+                    if plan["estimated_model_calls"] or plan["expansions"] else None)
+        invocations = build_model_invocations(provider, root / "state", governance=config["model_governance"])
+
+        def usage():
+            return invocations.usage_status(research_id)
+
+        def decisions(item, replay):
+            return RecordedCognitionDecisions(
+                invocations, research_id=research_id, batch_dir=state.directory / "profile_calls" / item["item_id"],
+                stopped=check_stop, allow_model=True, replay_only=replay)
+
+        write_progress("正在执行数据画像计划")
+        result = ProfileBuilder(state, knowledge, StoppablePublisher(knowledge, signals.exists),
+                                decisions=decisions, usage=usage, check_stop=check_stop).run(plan, record["rows"])
+        report = {"status": result["status"], "plan_id": task.profile_plan,
+                  "dataset_count": plan["dataset_count"], "catalog_sha256": plan["sources"]["scope"]["sha256"],
+                  "cognition_result_ref": str(result_path), "simulation_invoked": False,
+                  "alpha_submission_invoked": False}
+        code = 0 if result["status"] in {"PUBLISHED", "UNCHANGED"} else 2
+        if not result_path.exists():
+            write_sealed_json(result_path, {"schema_version": 1, "task_id": row["task_id"],
+                              "command_sha256": record["command_sha256"], "result": result,
+                              "report": report, "exit_code": code})
+        else:
+            report, code = saved["report"], saved["exit_code"]
+        print(json.dumps(report, ensure_ascii=False))
+        return code

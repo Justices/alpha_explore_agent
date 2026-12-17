@@ -191,7 +191,7 @@ class StandaloneResearchExecution:
         ]
         args = copy(args)
         args.command_arguments = tuple(command)
-        operation_id = uuid4().hex
+        operation_id = getattr(args, "profile_plan", None) or uuid4().hex
         endpoint = shared_root / "state" / "brain-runtime.json"
         if endpoint.exists() or endpoint.is_symlink():
             try:

@@ -11,6 +11,16 @@ class TaxonomyDiscovery:
 
     def discover(self, partition, *, maximum=100):
         context = sample_context(partition, maximum=maximum)
+        result = self.propose_rules(partition, context)
+        taxonomy = Taxonomy(**result["specification"])
+        return {**result, "classification": taxonomy.classify(partition["rows"])}
+
+    def propose_rules(self, partition, context):
+        """Validate rules against the actual model sample before full classification."""
+        if (context["kind"] != partition["evidence"]["kind"] or context["scope"] != partition["scope"]
+                or context["catalog_sha256"] != partition["snapshot_sha256"]
+                or context["total_count"] != len(partition["rows"])):
+            raise ValueError("rule discovery input differs from catalog")
         if not context["members"]:
             raise ValueError("no platform members available")
         versioned = partition.get("cognition_schema_version") in (2, 3)
@@ -30,8 +40,10 @@ class TaxonomyDiscovery:
         for rule in rules:
             if not isinstance(rule, dict) or set(rule) != {"id", "axis", "label", "attribute", "matcher", "value"}:
                 raise ValueError("invalid discovered rule shape")
-            if context["kind"] == "dataset_catalog" and rule["axis"] == "field_family":
+            if context["kind"] != "field_catalog" and rule["axis"] == "field_family":
                 raise ValueError("field family axis requires a field partition")
+            if context["kind"] == "dataset_scope_catalog" and rule["attribute"] not in ("id", "name", "description"):
+                raise ValueError("unsupported Dataset classification attribute")
             checked.append({**rule, "source_ref": "model-call:" + lineage["call_id"],
                             "source_sha256": lineage["decision_sha256"]})
         taxonomy = Taxonomy(checked, exclusive_axes=decision["exclusive_axes"])
@@ -42,7 +54,6 @@ class TaxonomyDiscovery:
         if supported != {rule["id"] for rule in checked}:
             raise ValueError("discovered rule has no supporting sample member")
         result = {"status": "PROPOSED", "specification": taxonomy.specification(),
-                "classification": taxonomy.classify(partition["rows"]),
                 "lineage": lineage, "rationale": decision["rationale"],
                 "limitations": decision["limitations"], "sample_count": context["sample_count"],
                 "total_count": context["total_count"], "sample_complete": context["sample_complete"],

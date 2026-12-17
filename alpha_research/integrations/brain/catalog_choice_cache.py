@@ -99,15 +99,19 @@ class CatalogChoiceCache:
             return None
         expected = {"region": region, "delay": delay, "universe": universe,
                     "instrument_type": "EQUITY", "source": runtime.transport.client.base_url + "/data-sets"}
-        snapshot, _, _ = runtime.snapshots.cached(path, expected, "rows")
+        snapshot, digest, _ = runtime.snapshots.cached(path, expected, "rows")
         if snapshot is None:
             return None
         observed = snapshot["metadata"]["fetched_at"]
         if self._valid_time(observed) and self._valid_value(key, snapshot["rows"]):
-            return snapshot["rows"], observed
+            return snapshot["rows"], observed, digest
         return None
 
     def read(self, key, load, refresh=False):
+        return self.read_with_snapshot(key, load, refresh)[:3]
+
+    def read_with_snapshot(self, key, load, refresh=False):
+        """Keep the SHA of the exact canonical Dataset snapshot behind the choices."""
         with self.lock:
             if self.service.closing.is_set():
                 raise PlatformError("shared runtime closing")
@@ -120,15 +124,16 @@ class CatalogChoiceCache:
                 raise PlatformError("catalog account identity unavailable")
             identity = {"account_namespace": account, "origin": origin, "query": list(key)}
             path = self._cache_path(account, origin, key)
+            canonical = None
             if not refresh:
                 cached = self._file_value(path, identity, key)
                 if key[0] in {"settings", "field-filter"} and cached is not None:
-                    return cached[0], cached[1], "file_cache"
+                    return cached[0], cached[1], "file_cache", None
                 canonical = self._existing_dataset_snapshot(runtime, key)
                 if canonical is not None:
-                    if cached == canonical:
-                        return canonical[0], canonical[1], "file_cache"
-                    cached = canonical
+                    if cached == canonical[:2]:
+                        return canonical[0], canonical[1], "file_cache", canonical[2]
+                    cached = canonical[:2]
                 elif key[0] == "datasets":
                     # Choice-cache bytes cannot substitute for the canonical
                     # research snapshot. Prepare that snapshot on a cache miss.
@@ -154,5 +159,5 @@ class CatalogChoiceCache:
                                      "complete": True, "fetched_at": observed, "value": value,
                                      "sha256": _digest({"value": value, "fetched_at": observed,
                                                         "identity": identity})})
-            return value, observed, source
+            return value, observed, source, canonical[2] if canonical is not None else None
 

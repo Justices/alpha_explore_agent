@@ -6,6 +6,48 @@ function scopeQuery(scope) {
   return new URLSearchParams({region:scope.region,delay:String(scope.delay),universe:scope.universe})
 }
 
+export async function profileHistory(scope,target,{signal,offset=0,view='versions',sha}={}){
+  const params=scopeQuery(scope)
+  for(const [key,value] of Object.entries(target))if(value)params.set(key,value)
+  if(sha)params.set('sha256',sha)
+  else{params.set('view',view);params.set('offset',String(offset))}
+  const {body}=await getJson('/api/intelligence/history?'+params,{signal})
+  if(sha?body?.sha256!==sha||body?.evidence_status!=='VERIFIED_HISTORICAL':!Array.isArray(body?.items))
+    throw new Error('知识版本或目录证据不可用')
+  return body
+}
+
+export async function reviseTaxonomy(scope,target,expected,specification,reviews,reason,impact){
+  const {body}=await postJson('/api/data-intelligence/taxonomy',{
+    region:scope.region,delay:Number(scope.delay),universe:scope.universe,
+    dataset_id:target.dataset_id||null,category_id:target.category_id||null,kind:target.kind,
+    operation:impact?'revise':'preview',expected,specification,reviews,reason,
+    ...(impact?{impact_sha256:impact}:{})
+  })
+  if(impact?!['PUBLISHED','UNCHANGED'].includes(body?.status):body?.status!=='PREVIEW'||!body.impact_sha256)
+    throw new Error('未取得可核对的修订结果')
+  return body
+}
+
+export async function familyMembers(scope,dataset,family,taxonomy,{signal,page=1,q=''}={}){
+  const params=scopeQuery(scope)
+  for(const [k,v] of Object.entries({kind:'family_members',dataset_id:dataset,family_id:family,
+    taxonomy_sha256:taxonomy,page,page_size:25,q}))params.set(k,String(v))
+  const {body}=await getJson('/api/data-profiles/structure?'+params,{signal})
+  if(body?.family_id!==family||body?.dataset_id!==dataset||body?.taxonomy_sha256!==taxonomy||
+     body?.complete!==true||!Array.isArray(body?.items))throw new Error('字段族版本已变化，请重新读取')
+  return body
+}
+
+export async function datasetProfile(scope,dataset,signal){
+  const params=scopeQuery(scope)
+  params.set('kind','dataset_profile')
+  params.set('dataset_id',dataset)
+  const {body}=await getJson('/api/data-profiles/structure?'+params,{signal})
+  if(body?.status!=='NOT_PREPARED'&&body?.dataset?.id!==dataset)throw new Error('Dataset 画像目标不一致')
+  return body
+}
+
 export function buildGraphQuery(scope,{
   datasetId='',categoryId='',axis='',offset=0,limit=12,version=null
 }={}) {

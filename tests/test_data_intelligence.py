@@ -91,6 +91,27 @@ class StructuralProfileTests(unittest.TestCase):
         self.assertEqual(row["research_classification"]["unclassified_ids"], ["d2"])
         self.assertEqual(row["taxonomy_status"], "PROPOSED")
 
+    def test_missing_or_unreadable_scope_evidence_preserves_native_categories(self):
+        from unittest.mock import Mock
+        directory = {**self.catalog(**self.scope), "snapshot_sha256": "b" * 64}
+        platform = Mock()
+        platform.datasets.return_value = directory
+        knowledge = Mock()
+        service = DataIntelligence(platform, platform, knowledge, scope_datasets=platform)
+        directory["complete"] = False
+        result = service.categories(**self.scope)
+        self.assertEqual(result["scope_dataset_taxonomy"]["status"], "INCOMPLETE")
+        platform.scope_dataset_partition.assert_not_called()
+        directory["complete"] = True
+        platform.scope_dataset_partition.side_effect = OSError("unreadable")
+        result = service.categories(**self.scope, refresh=True)
+        platform.scope_dataset_partition.assert_called_once_with(**self.scope, pinned="b" * 64)
+        self.assertEqual(result["scope_dataset_taxonomy"]["status"], "UNAVAILABLE")
+        self.assertIsNone(result["scope_dataset_taxonomy"]["coverage"])
+        self.assertEqual(result["items"][0]["dataset_count"], 2)
+        self.assertEqual(result["uncategorized_count"], 1)
+        knowledge.latest.assert_not_called()
+
     def test_dataset_profiles_use_exact_partition_not_directory_count(self):
         result = self.service.dataset(**self.scope, dataset_id="d1")
         self.assertEqual(result["scanned_field_count"], 3)

@@ -1,5 +1,10 @@
 """Pure Dataset catalog identity and Category matching rules."""
 
+
+class CatalogVersionChanged(ValueError):
+    """A pinned directory or its classification can no longer serve this page."""
+
+
 def dataset_category(value):
     if isinstance(value, str) and value:
         return value

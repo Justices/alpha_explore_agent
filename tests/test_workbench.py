@@ -1094,6 +1094,175 @@ class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=3)
 
+    def test_profile_plan_shared_cli_http_and_local_family_evidence(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from tests.portable_temp import TemporaryDirectory as PortableDirectory
+        from tests.test_profile_build_contracts import field, payload, SCOPE, Journal
+        from alpha_research.cli import main
+        from alpha_research.application.profile_build import ProfileBuilder
+        from alpha_research.application.profile_build_state import ProfileBuildState, ProfilePlanStore
+        from alpha_research.integrations.brain.client import BrainHttpClient
+        from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+        from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+        from alpha_research.state.project_layout import ProjectLayout
+
+        with (
+            PortableDirectory() as tmp,
+            patch.object(ProjectLayout, "catalog_root", return_value=Path(tmp) / "knowledge"),
+            workbench_runtime(),
+            self.profile_server(tmp) as (handler, call),
+            patch("requests.sessions.Session.request", side_effect=AssertionError("offline only")) as network,
+            patch.object(BrainHttpClient, "configured_account", return_value=self.credentials["username"]),
+        ):
+            root = Path(tmp)
+            status, headers, _ = call("POST", "/api/credentials", self.credentials)
+            self.assertEqual(status, 200)
+            cookie = headers.split(";", 1)[0]
+            account = handler.workspace_resources.account
+            for name, members in (("get_datasets", [{"id": "d1", "description": "earnings estimates"}]),
+                                  ("get_datafields", [field(1), field(2)])):
+                query = CatalogQuery.create(name, {**SCOPE, "dataset_id": "d1"}, account.client.base_url)
+                with account.snapshots.lease():
+                    account.snapshots.save(query, members)
+            local = account.local_profile_catalog()
+            sha = local.current(SCOPE)["snapshot_sha256"]
+            req = payload()
+            prepare = {**SCOPE, "kind": "profile_scope", "snapshot_sha256": sha, "target": req["target"]}
+            status, _, result = call("POST", "/api/catalog/pull", prepare, cookie)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result["status"], "RETAINED")
+            status, _, preview = call("POST", "/api/intelligence/profile-plans", req, cookie)
+            self.assertEqual(status, 200, preview)
+            self.assertEqual(preview["status"], "READY")
+            self.assertNotIn("offline-secret", json.dumps(preview))
+            request_file = root / "request.json"
+            request_file.write_text(json.dumps(req), encoding="utf-8")
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main(["--state-root", tmp, "cognition-profile-plan", "--request", str(request_file)]), 0)
+            self.assertEqual(json.loads(out.getvalue()), preview)
+            self.assertEqual(call("POST", "/api/intelligence/profile-plans", {**req, "maximum": 1}, cookie)[0], 409)
+            self.assertEqual(call("POST", "/api/intelligence/profile-plans", {**req, "refresh": True}, cookie)[0], 400)
+            plan = ProfilePlanStore(root).load(preview["plan_id"], preview["plan_sha256"])
+            repo, journal = IntelligenceRepository(account.snapshot_root), Journal()
+            ProfileBuilder(ProfileBuildState(root / "worker"), repo, repo, decisions=journal.port,
+                           usage=journal.usage, check_stop=lambda: None).run(
+                plan, {k: local.read_verified_catalog(v) for k, v in plan["sources"].items()})
+            base = "/api/data-profiles/structure?region=USA&delay=1&universe=TOP3000&kind="
+            status, _, data = call("GET", base + "dataset_profile&dataset_id=d1", cookie=cookie)
+            self.assertEqual(status, 200, data)
+            self.assertEqual(data["individual_dataset_semantics"]["status"], "PROPOSED")
+            status, _, fields = call("GET", "/api/data-profiles?region=USA&delay=1&universe=TOP3000&kind=fields&dataset_id=d1", cookie=cookie)
+            self.assertEqual(status, 200, fields)
+            family = fields["items"][0]["family_refs"][0]
+            url = base + "family_members&dataset_id=d1&family_id=" + family["family_id"]
+            self.assertEqual(call("GET", url, cookie=cookie)[0], 409)
+            status, _, page = call("GET", url + "&page=2&page_size=1&taxonomy_sha256=" + family["taxonomy_sha256"], cookie=cookie)
+            self.assertEqual(status, 200, page)
+            self.assertEqual(page["items"][0]["id"], "f002")
+            history = "/api/intelligence/history?region=USA&delay=1&universe=TOP3000&dataset_id=d1&kind=field_semantics&entity_id=f001"
+            status, _, records = call("GET", history, cookie=cookie)
+            self.assertEqual(status, 200, records)
+            self.assertEqual(records["total"], 1)
+            status, _, detail = call("GET", history + "&sha256=" + records["current"], cookie=cookie)
+            self.assertEqual(status, 200, detail)
+            self.assertEqual(detail["record"]["body"]["entity_id"], "f001")
+            network.assert_not_called()
+
+    def test_scope_classification_over_http_pins_directory_and_pages_without_network(self):
+        from tests.portable_temp import TemporaryDirectory as PortableDirectory
+        from alpha_research.integrations.brain.platform_catalog import PlatformCatalog
+        from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+        from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+        from alpha_research.knowledge.taxonomy_publication import ScopeDatasetTaxonomyPublication
+        from alpha_research.state.project_layout import ProjectLayout
+
+        scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}
+        rows = [{"id": "z_unknown", "category": "other"},
+                {"id": "eps_revision", "category": {"id": "analyst", "name": "Analyst"}},
+                {"id": "eps_mean", "name": "Mean"}]
+        rules = [{"id": token, "axis": "information", "label": label, "attribute": "id",
+                  "matcher": "token", "value": token, "source_ref": "fixture", "source_sha256": "a" * 64}
+                 for token, label in (("eps", "Estimates"), ("revision", "Change"))]
+        base = "/api/data-profiles/structure?region=USA&delay=1&universe=TOP3000&kind="
+        with (
+            PortableDirectory() as root,
+            patch.object(ProjectLayout, "catalog_root", return_value=Path(root) / "knowledge"),
+            workbench_runtime(),
+            self.profile_server(root) as (handler, call),
+            patch("requests.sessions.Session.request", side_effect=AssertionError("offline only")) as network,
+        ):
+            status, headers, _ = call("POST", "/api/credentials", self.credentials)
+            self.assertEqual(status, 200)
+            cookie = headers.split(";", 1)[0]
+            account = handler.workspace_resources.account
+            query = CatalogQuery.create("get_datasets", scope, account.client.base_url)
+            with account.snapshots.lease():
+                account.snapshots.save(query, rows)
+            choices = {"instrument_options": [{"InstrumentType": "EQUITY", "Region": "USA",
+                                                "Delay": 1, "Universe": ["TOP3000"]}]}
+            with patch.object(account.catalog, "setting_options", return_value=choices):
+                status, _, result = call("GET", base + "categories", cookie=cookie)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result["scope_dataset_taxonomy"]["status"], "NOT_FOUND")
+            publication = ScopeDatasetTaxonomyPublication(
+                PlatformCatalog(account), IntelligenceRepository(account.snapshot_root))
+            saved = publication.publish(**scope, rules=rules, exclusive_axes=["information"], producer="fixture")
+            with patch.object(account.catalog_maintenance, "pull", return_value=rows) as pull:
+                status, _, result = call("GET", base + "categories&refresh=1&page_size=1", cookie=cookie)
+            pull.assert_called_once_with("get_datasets", scope)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result["unique_dataset_count"], 3)
+            self.assertEqual(result["uncategorized_count"], 1)
+            self.assertEqual(len(result["items"]), 1)
+            summary = result["scope_dataset_taxonomy"]
+            self.assertEqual(summary["status"], "PROPOSED")
+            self.assertEqual(summary["sha256"], saved["sha256"])
+            self.assertEqual(summary["coverage"], {"classified": 2, "total": 3,
+                                                   "unclassified": 1, "conflicting": 1})
+            self.assertNotIn("dataset_members", summary)
+            self.assertNotIn("account_namespace", json.dumps(result))
+            self.assertIsNone(summary["sample_count"])
+            status, _, selected = call("GET", base + "categories&category=analyst", cookie=cookie)
+            self.assertEqual(status, 200, selected)
+            self.assertEqual(selected["view"], "category_members")
+            self.assertIsNone(selected["scope_dataset_taxonomy"])
+            self.assertEqual(selected["items"][0]["datasets"][0]["id"], "eps_revision")
+            members = (base + "scope_members&catalog_sha256=" + summary["catalog_sha256"]
+                       + "&taxonomy_sha256=" + summary["sha256"] + "&page_size=1")
+            status, _, first = call("GET", members + "&q=ESTIMATES", cookie=cookie)
+            self.assertEqual(status, 200, first)
+            self.assertEqual(first["total"], 2)
+            self.assertEqual(first["items"][0]["id"], "eps_mean")
+            next_page = members + "&q=ESTIMATES&page=2&version=" + first["version"]
+            status, _, second = call("GET", next_page, cookie=cookie)
+            self.assertEqual(status, 200, second)
+            self.assertEqual(second["items"][0]["id"], "eps_revision")
+            self.assertEqual(second["items"][0]["conflicting_axes"], ["information"])
+            for key, expected in (("conflict", "eps_revision"), ("uncategorized", "eps_mean"),
+                                  ("unclassified", "z_unknown")):
+                status, _, filtered = call("GET", members + "&filter=" + key, cookie=cookie)
+                self.assertEqual(status, 200, filtered)
+                self.assertEqual(filtered["total"], 1)
+                self.assertEqual(filtered["items"][0]["id"], expected)
+            for path, code in ((members + "&page=2", 409), (next_page + "&filter=conflict", 409),
+                               (members + "&refresh=1", 400), (members + "&filter=hidden", 400),
+                               (members.replace("delay=1", "delay=2"), 400),
+                               (members.replace("USA", "EUR"), 409)):
+                self.assertEqual(call("GET", path, cookie=cookie)[0], code)
+            publication.publish(**scope, rules=[], producer="fixture", expected=saved["sha256"])
+            self.assertEqual(call("GET", next_page, cookie=cookie)[0], 409)
+            with account.snapshots.lease():
+                account.snapshots.save(query, [{**item, "name": "Renamed"} for item in rows])
+            status, _, changed = call("GET", base + "categories", cookie=cookie)
+            self.assertEqual(status, 200, changed)
+            self.assertEqual(changed["scope_dataset_taxonomy"]["status"], "STALE")
+            self.assertIsNone(changed["scope_dataset_taxonomy"]["coverage"])
+            self.assertEqual(changed["unique_dataset_count"], 3)
+            self.assertEqual(call("GET", members, cookie=cookie)[0], 409)
+            network.assert_not_called()
+
     def test_first_profile_request_uses_local_read_only_account_context(self):
         from alpha_research.integrations.brain.client import BrainHttpClient
 

@@ -12,6 +12,7 @@ from alpha_research.knowledge.taxonomy_publication import (
 )
 from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.research_intelligence import ResearchIntelligence
+from alpha_research.state.filesystem import LocalFileSystem
 
 
 class KnowledgeContracts(unittest.TestCase):
@@ -91,6 +92,10 @@ class KnowledgeContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             KnowledgeKey.from_evidence({**saved["evidence"], "kind": "dataset_catalog"},
                                        "scope_dataset_taxonomy", "default")
+        for restricted in ({"category_id": "analyst"}, {"dataset_id": "d1"}):
+            with self.assertRaises(ValueError):
+                KnowledgeKey.from_evidence({**saved["evidence"], **restricted},
+                                           "scope_dataset_taxonomy", "default")
 
     def test_conflict_history_is_bound_to_versions_and_account(self):
         first = self.publish()
@@ -109,13 +114,13 @@ class KnowledgeContracts(unittest.TestCase):
     def test_conflict_history_rejects_damaged_record_and_missing_proposal(self):
         self.publish()
         conflict = self.publish("Change")
-        path = next(self.repo.root.rglob("conflicts/*.json"))
+        path = next(LocalFileSystem.path(self.repo.root).rglob("conflicts/*.json"))
         original = path.read_bytes()
         path.write_text("{}", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.repo.conflicts(self.key())
         path.write_bytes(original)
-        proposal = next(self.repo.root.rglob(conflict["sha256"] + ".json"))
+        proposal = next(LocalFileSystem.path(self.repo.root).rglob(conflict["sha256"] + ".json"))
         proposal.unlink()
         with self.assertRaises(ValueError):
             self.repo.conflicts(self.key())
@@ -179,7 +184,7 @@ class KnowledgeContracts(unittest.TestCase):
         key = self.key()
         self.account = "d" * 64
         self.assertEqual(self.repo.latest(self.key())["status"], "NOT_FOUND")
-        version = next(self.repo.root.rglob(first["sha256"] + ".json"))
+        version = next(LocalFileSystem.path(self.repo.root).rglob(first["sha256"] + ".json"))
         version.write_text("{}", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.repo.latest(key)

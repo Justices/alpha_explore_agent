@@ -7,6 +7,7 @@ assignments. A legacy record lacking member inputs is classified in full.
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, KnowledgeReader, EvidencePublisher, proposal, digest_value
 from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.classified_profiles import classified_profiles
+from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 
 
 class TaxonomyRefresh:
@@ -26,14 +27,17 @@ class TaxonomyRefresh:
             return {"status": "CONFLICT", "current": previous.get("sha256")}
         record = previous["record"]
         body = record["body"]
-        if record["evidence"]["sha256"] == partition["snapshot_sha256"]:
+        same = record["evidence"]["sha256"] == partition["snapshot_sha256"]
+        if (same and "classified_profiles" in body
+                and (kind != "dataset_taxonomy" or "field_members" in body["classified_profiles"])
+                and TaxonomyQuery.project(partition, kind, previous)["taxonomy_status"] == "PROPOSED"):
             return {"status": "UNCHANGED", "sha256": expected,
                     "classification": body["classification"], "reused": len(partition["rows"]),
                     "classified": 0, "removed": 0, "added": 0}
         taxonomy = Taxonomy(**body["specification"])
         rows = partition["rows"]
         inputs = taxonomy.member_inputs(rows)
-        previous_inputs = body.get("member_inputs", {})
+        previous_inputs = {} if same else body.get("member_inputs", {})
         old = body["classification"]
         assignments = old["assignments"]
         if old["rule_version"] != taxonomy.version:

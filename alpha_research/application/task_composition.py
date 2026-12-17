@@ -3,6 +3,8 @@
 from alpha_research.application.queries.service import QueryService
 from alpha_research.application.service import ResearchApplication
 from alpha_research.application.task_configuration import TaskConfiguration
+from alpha_research.application.profile_build_state import ProfilePlanStore
+from alpha_research.application.profile_planning import admit_profile_plan
 from alpha_research.integrations.process.launcher import SubprocessLauncher
 from alpha_research.orchestration.admission.service import AdmissionService
 from alpha_research.orchestration.recovery.task_resume import TaskRecoveryPlanner
@@ -16,6 +18,11 @@ from alpha_research.application.research_ownership import (
 
 
 def build_task_application(root, arguments, runtime, project, *, launcher=None):
+    def profile_admission(task, selection, snapshot, task_id, *, existing):
+        catalog = runtime.local_profile_catalog()
+        admit_profile_plan(ProfilePlanStore(root), catalog, task, selection, snapshot,
+                           task_id, existing=existing)
+
     tasks = TaskRepository(root)
     configuration = TaskConfiguration(root=root, arguments=arguments)
     supervisor = TaskSupervisor(
@@ -27,6 +34,7 @@ def build_task_application(root, arguments, runtime, project, *, launcher=None):
         migrations=TaskSchemaMigration(tasks),
     )
     return ResearchApplication(
+        profile_admission=profile_admission,
         supervisor=supervisor,
         configuration=configuration,
         queries=QueryService(root=root, tasks=tasks, runtime=runtime),

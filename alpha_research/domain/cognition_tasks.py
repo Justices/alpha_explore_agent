@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import argparse
 import re
 from alpha_research.knowledge.intelligence_contracts import digest_value
+from alpha_research.domain.profile_build import operation_id
 
 COGNITION_WORKFLOWS = frozenset({"data_cognition", "research_cognition"})
 COMMANDS = {"cognition-data": "data_cognition", "cognition-research": "research_cognition"}
@@ -25,13 +26,16 @@ def add_arguments(parser, *, data):
         target = parser.add_mutually_exclusive_group(required=True)
         target.add_argument("--dataset", dest="dataset_id")
         target.add_argument("--category", dest="category_id")
+        target.add_argument("--profile-plan")
+        parser.add_argument("--plan-sha256")
+        parser.add_argument("--accept-partial", action="store_true")
         parser.add_argument("--expected")
         parser.add_argument("--include-field-semantics", action="store_true")
         parser.add_argument("--include-dataset-semantics", action="store_true")
     else:
         parser.add_argument("--dataset", dest="dataset_id", required=True)
         parser.add_argument("--include-signal-patterns", action="store_true")
-    parser.add_argument("--sample-size", type=int, default=100)
+    parser.add_argument("--sample-size", type=int, default=None if data else 100)
     parser.add_argument("--allow-model-call", action="store_true", required=True)
 
 
@@ -48,6 +52,9 @@ class CognitionTask:
     include_field_semantics: bool = False
     include_signal_patterns: bool = False
     include_dataset_semantics: bool = False
+    profile_plan: str | None = None
+    plan_sha256: str | None = None
+    accept_partial: bool = False
 
     @classmethod
     def parse(cls, command):
@@ -60,10 +67,24 @@ class CognitionTask:
         add_arguments(parser, data=workflow == "data_cognition")
         args = parser.parse_args(command[1:])
         category = getattr(args, "category_id", None)
-        for value in (args.region, args.universe, args.dataset_id or category):
+        plan = getattr(args, "profile_plan", None)
+        digest = getattr(args, "plan_sha256", None)
+        if plan is not None:
+            operation_id(plan)
+            digest_value(digest)
+            if (args.sample_size is not None or args.expected is not None
+                    or args.include_field_semantics or args.include_dataset_semantics):
+                raise ValueError("画像计划不允许覆盖样本、版本或建设阶段")
+            names = [part.split("=", 1)[0] for part in command[1:] if part.startswith("--")]
+            if len(names) != len(set(names)):
+                raise ValueError("画像计划参数不能重复")
+        elif digest is not None or getattr(args, "accept_partial", False):
+            raise ValueError("计划摘要必须与计划标识一起提供")
+        for value in (args.region, args.universe, plan or args.dataset_id or category):
             if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", value):
                 raise ValueError("invalid cognition platform scope or target")
-        if not 1 <= args.sample_size <= 100:
+        maximum = 100 if args.sample_size is None else args.sample_size
+        if not 1 <= maximum <= 100:
             raise ValueError("invalid cognition sample size")
         expected = getattr(args, "expected", None)
         if expected is not None:
@@ -76,8 +97,8 @@ class CognitionTask:
         if include_dataset_semantics and args.dataset_id is None:
             raise ValueError("Dataset semantics require a Dataset target")
         return cls(workflow, args.region, args.delay, args.universe, args.dataset_id,
-                   category, args.sample_size, expected, include_field_semantics, include_signal_patterns,
-                   include_dataset_semantics)
+                   category, maximum, expected, include_field_semantics, include_signal_patterns,
+                   include_dataset_semantics, plan, digest, getattr(args, "accept_partial", False))
 
     @property
     def scope(self):
@@ -85,6 +106,8 @@ class CognitionTask:
 
     @property
     def target(self):
+        if self.profile_plan is not None:
+            return {"profile_plan": self.profile_plan, "plan_sha256": self.plan_sha256}
         return {"dataset_id": self.dataset_id} if self.dataset_id is not None else {"category_id": self.category_id}
 
 
@@ -96,5 +119,7 @@ def validate_cognition_admission(workflow, command, selection, slots):
                    for key in ("lead", "executor"))):
         raise ValueError("cognition requires explicitly selected registered models")
     digest_value(selection["profile_sha256"])
-    if CognitionTask.parse(command).workflow != workflow:
+    task = CognitionTask.parse(command)
+    if task.workflow != workflow:
         raise ValueError("cognition workflow mismatch")
+    return task

@@ -1,6 +1,8 @@
 """Read optional per-field inferred semantics against exact current catalog rows."""
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.knowledge.profile_query import current_object
+from alpha_research.domain.profile_semantic_schema import CONTRACT
 
 
 class FieldSemanticQuery:
@@ -8,13 +10,13 @@ class FieldSemanticQuery:
         self.knowledge = knowledge
 
     def read(self, partition, fields):
-        current = {row["id"]: fingerprint_json(row) for row in partition["rows"]}
+        native = {row["id"]: row for row in partition["rows"]}
         output = []
         for field in fields:
             value = {"semantic_status": "NOT_FOUND", "semantic_sha256": None,
                      "semantic_claims": [], "semantic_reason": None,
                      "semantic_observations_status": "UNKNOWN"}
-            if current.get(field["id"]) != field["definition_sha256"]:
+            if field["id"] not in native or fingerprint_json(native[field["id"]]) != field["definition_sha256"]:
                 value["semantic_status"] = "UNAVAILABLE"
             else:
                 try:
@@ -23,7 +25,11 @@ class FieldSemanticQuery:
                     if result["status"] == "AVAILABLE":
                         body = result["record"]["body"]
                         value["semantic_sha256"] = result["sha256"]
-                        if (body["field_id"] != field["id"] or
+                        if body.get("contract") == CONTRACT:
+                            current = current_object(result, key, partition["evidence"], native)
+                            value.update(semantic_status=current["status"], semantic_claims=current["claims"],
+                                         semantic_reason=current.get("reason"), semantic_evidence=current)
+                        elif (body["field_id"] != field["id"] or
                                 body["source_definition_sha256"] != field["definition_sha256"] or
                                 result["record"]["evidence"]["sha256"] != partition["snapshot_sha256"]):
                             value["semantic_status"] = "STALE"

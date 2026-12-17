@@ -1,4 +1,6 @@
 <script setup>
+import ProfileEvidence from './ProfileEvidence.vue'
+import {datasetProfile} from '../../shared/api/data-intelligence.js'
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
@@ -15,6 +17,9 @@ import './catalog.css'
 const store=useWorkbenchStore(),route=useRoute()
 const scope=ref({region:'',delay:'',universe:''}),scopeReport=ref(null),datasets=ref(null),fields=ref(null)
 const dataset=ref(''),datasetQuery=ref(''),fieldQuery=ref(''),datasetSize=ref(20),fieldSize=ref(25),fieldFilters=ref({})
+const nativeProfile=ref(null)
+watch([dataset,queryScopeValue],()=>{nativeProfile.value=null})
+function queryScopeValue(){return JSON.stringify(scope.value)}
 const error=ref(''),message=ref(''),busy=ref(false),preparing=ref(false)
 let generation=0,controller=null,disposed=false
 const scopes=computed(()=>{
@@ -30,7 +35,7 @@ const scopes=computed(()=>{
 const ready=computed(()=>exactScope(scope.value,scopes.value))
 const queryScope=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const datasetColumns=[{key:'id',label:'Dataset',required:true},{key:'name',label:'名称'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
-const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},...fieldMetadataColumns,{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
+const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},{key:'classification_tags',label:'分类与字段族'},{key:'semantic_status',label:'个体语义'},...fieldMetadataColumns,{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
 const queryString=key=>typeof route.query[key]==='string'?route.query[key]:''
 async function run(reader,apply){
   if(disposed)return false
@@ -105,12 +110,34 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <PaginationControls :result="datasets" :page-size="datasetSize" :busy="busy||preparing" @page="loadDatasets" @size="datasetSize=$event;loadDatasets(1)"/>
   </StatePanel>
   <StatePanel v-if="ready&&dataset" :title="'字段画像 · '+dataset" :empty="false">
+    <div class="actions"><button :disabled="busy||preparing" @click="run(signal=>datasetProfile(queryScope,dataset,signal),value=>nativeProfile=value)">读取本地 Dataset 画像</button></div>
+    <template v-if="nativeProfile">
+      <p v-if="nativeProfile.status==='NOT_PREPARED'">本地 Dataset 目录未准备。</p>
+      <template v-else>
+        <p>{{nativeProfile.dataset.description||nativeProfile.dataset.name}} · 独立语义 {{nativeProfile.individual_dataset_semantics.status}}</p>
+        <p v-for="c in nativeProfile.individual_dataset_semantics.claims" :key="c.axis">{{c.axis}} · {{c.statement}}（{{c.limitations}}）</p>
+        <p v-for="(source,kind) in nativeProfile.classifications" :key="kind">{{kind}} · {{source.status}} · {{source.tags.map(t=>t.axis+' / '+t.label).join('、')}}</p>
+        <p v-if="nativeProfile.disagreeing_axes.length" class="warn-text">来源间标签不同 {{nativeProfile.disagreeing_axes.join('、')}}</p>
+        <ProfileEvidence :scope="queryScope" :target="{kind:'dataset_semantics',dataset_id:dataset,entity_id:dataset}"/>
+      </template>
+    </template>
     <p>本地快照 {{fields?.status||'未知'}} · 观测 {{fields?.observed_at||'未知'}} · 可预研字段 {{fields?.prestudy_field_count??'未知'}}</p>
     <form class="actions" @submit.prevent="loadFields(1)"><label>Field / 描述<input v-model="fieldQuery" maxlength="200"/></label><button :disabled="busy||preparing||!!validateFieldFilters(fieldFilters)">查询</button><button type="button" :disabled="busy||preparing" @click="loadFields(1)">重读本地画像</button><button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">显式准备字段目录</button><RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">Dataset 分类与认知</RouterLink></form>
     <div class="notice"><FieldFilters :model-value="fieldFilters" :disabled="preparing" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/></div>
 <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
     <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}">{{row.id}}<div class="muted">{{row.description||'无描述'}}</div></template>
+      <template #cell-classification_tags="{row}">
+        {{row.classification_status||'未知'}}
+        <div v-for="tag in row.classification_tags" :key="tag.axis+tag.label">{{tag.axis}} · {{tag.label}}</div>
+        <div v-for="f in row.family_refs" :key="f.family_id">{{f.label}} · {{f.version.slice(0,12)}}</div>
+        <span class="warn-text" v-if="row.conflicting_axes?.length">冲突 {{row.conflicting_axes.join('、')}}</span>
+      </template>
+      <template #cell-semantic_status="{row}">
+        {{row.semantic_status||'未建设'}} {{row.semantic_reason}}
+        <p v-for="c in row.semantic_claims" :key="c.axis">{{c.axis}} · {{c.statement}}（{{c.limitations}}）</p>
+        <ProfileEvidence :scope="queryScope" :target="{kind:'field_semantics',dataset_id:dataset,entity_id:row.id}"/>
+      </template>
       <template v-for="column in fieldMetadataColumns" :key="column.key" #[`cell-${column.key}`]="{row}">{{fieldMetadataLabel(row,column.key)}}</template>
       <template #cell-profile_status="{row}">{{row.profile_status||'未知'}}<div>{{row.profile_observed_at||'未观测'}}</div></template>
       <template #cell-diagnostics="{row}"><details><summary>查看诊断</summary><p v-for="(value,key) in row.diagnostics" :key="key">{{key}} · {{value.status||'未知'}}</p><pre class="detail">{{JSON.stringify({diagnostics:row.diagnostics,scope:row.profile_scope,sha256:row.profile_sha256},null,2)}}</pre></details></template>

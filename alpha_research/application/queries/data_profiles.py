@@ -1,15 +1,19 @@
 """Local-only, account-bound projection of existing field knowledge."""
 from datetime import datetime, timedelta, timezone
-import hashlib
-import hmac
 import math
+import hashlib
+import json
 from pathlib import Path
 import re
 
 from alpha_research.knowledge.field_profiles import catalog_profile, CONTRACT, DIMENSIONS
+from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
+from alpha_research.application.queries.profile_members import ProfileMembers
+from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.field_filters import FieldFilters, field_catalog_metadata
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.filesystem import LocalFileSystem as FS
+from alpha_research.state.catalog_identity import existing_namespace as _namespace
 from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.state.store import read_json
 
@@ -22,17 +26,6 @@ _safe = FS.is_symlink_free
 
 def _read(path):
     return read_json(path) if _safe(path) else None
-
-
-def _namespace(path, account):
-    # Read an existing key only. A browser view cannot create an identity.
-    if not isinstance(account, str) or not account or not _safe(path):
-        return None
-    try:
-        key = FS.path(path).read_bytes()
-    except OSError:
-        return None
-    return hmac.new(key, account.encode(), hashlib.sha256).hexdigest() if len(key) == 32 else None
 
 
 def _children(path, *, files=False):
@@ -76,11 +69,16 @@ class DataProfiles:
     def __init__(self, runtime, *, profile_root=None, now=None):
         self.root = Path(runtime.snapshot_root)
         self.profile_root = Path(profile_root or ProjectLayout.discover().catalog_root(Path(runtime.state_root).parent))
-        self.now = now or datetime.now(timezone.utc)
+        self._clock_override = now
         account = getattr(runtime.client, "catalog_account", None)
         self.catalog_account = _namespace(self.root / ".catalog-snapshot-key", account)
         self.profile_account = _namespace(Path(runtime.state_root) / "platform" / ".catalog-snapshot-key", account)
         self.origin = runtime.client.base_url
+        self.knowledge = IntelligenceRepository(self.root)
+
+    @property
+    def now(self):
+        return self._clock_override or datetime.now(timezone.utc)
 
     @staticmethod
     def _folder(root, kind, scope):
@@ -89,7 +87,13 @@ class DataProfiles:
     def _snapshot(self, path, scope, dataset=None):
         if self.catalog_account is None:
             return None
-        record = _read(path)
+        if not _safe(path):
+            return None
+        try:
+            payload = FS.path(path).read_bytes()
+            record = json.loads(payload.decode("utf-8"))
+        except (OSError, ValueError):
+            return None
         if not isinstance(record, dict):
             return None
         meta, rows = record.get("metadata"), record.get("fields" if dataset else "rows")
@@ -105,7 +109,8 @@ class DataProfiles:
             return None
         observed = meta.get("fetched_at")
         status = _status(observed, self.now)
-        return {"rows": rows, "observed_at": observed, "status": status} if status else None
+        return {"rows": rows, "observed_at": observed, "status": status,
+                "sha256": hashlib.sha256(payload).hexdigest()} if status else None
 
     def _datasets(self, scope):
         return self._snapshot(self._folder(self.root, "datasets", scope) / "datasets.json", scope)
@@ -113,7 +118,42 @@ class DataProfiles:
     def _fields(self, scope, dataset):
         return self._snapshot(self._folder(self.root, "data_fields", scope) / (dataset + ".json"), scope, dataset)
 
-    def scopes(self):
+    def _members(self, snap, scope, dataset):
+        source = {"account_namespace": self.catalog_account, "origin": self.origin, "scope": scope,
+                  "dataset_id": dataset, "sha256": snap["sha256"], "observed_at": snap["observed_at"],
+                  "kind": "field_catalog", "retained": False}
+        return ProfileMembers({"evidence": source, "rows": snap["rows"], "snapshot_sha256": snap["sha256"],
+                               "scope": scope}, self.knowledge)
+
+    def dataset_profile(self, *, region, delay, universe, dataset_id=None):
+        from alpha_research.application.queries.dataset_profiles import dataset_profile
+        scope = {"region": _component(region), "delay": delay, "universe": _component(universe)}
+        if type(delay) is not int or delay not in (0, 1):
+            raise ValueError("Delay 无效")
+        if dataset_id is not None:
+            _component(dataset_id)
+        snap = self._datasets(scope)
+        if snap is None:
+            return {"status": "NOT_PREPARED", "scope": scope, "total": None}
+        source = {"account_namespace": self.catalog_account, "origin": self.origin, "scope": scope,
+                  "sha256": snap["sha256"], "observed_at": snap["observed_at"],
+                  "kind": "dataset_scope_catalog", "retained": False}
+        return {"status": snap["status"], **dataset_profile(self.knowledge, source, snap["rows"], dataset_id)}
+
+    def family_members(self, *, region, delay, universe, dataset_id, family_id, taxonomy_sha256,
+                       q="", page=1, page_size=25):
+        scope = {"region": _component(region), "delay": delay, "universe": _component(universe)}
+        if type(delay) is not int or delay not in (0, 1):
+            raise ValueError("Delay 无效")
+        snap = self._fields(scope, _component(dataset_id))
+        if snap is None or any((r.get("dataset", {}).get("id") if isinstance(r.get("dataset"), dict)
+                                else r.get("dataset")) != dataset_id for r in snap["rows"]):
+            raise CatalogVersionChanged("当前本地字段目录不可用")
+        return self._members(snap, scope, dataset_id).family(
+            family_id, taxonomy_sha256, q=q, page=page, page_size=page_size,
+            read_profile=lambda field: self._profile(scope, dataset_id, field))
+
+    def scopes(self, *, requested=None, cached=None):
         if self.catalog_account is None:
             return [], False
         choices = set()
@@ -127,9 +167,15 @@ class DataProfiles:
         for region, delay, universe in sorted(choices)[:256]:
             scope = {"region": region, "delay": delay, "universe": universe}
             ds = self._datasets(scope)
-            if ds is None and not any(self._fields(scope, p.stem) is not None
-                    for p in _children(self._folder(self.root, "data_fields", scope), files=True)):
-                continue
+            if ds is None:
+                for path in _children(self._folder(self.root, "data_fields", scope), files=True):
+                    snap = self._fields(scope, path.stem)
+                    if cached is not None and requested == (scope, path.stem):
+                        cached[path.stem] = snap
+                    if snap is not None:
+                        break
+                else:
+                    continue
             rows.append({**scope, "dataset_count": len(ds["rows"]) if ds else None,
                          "observed_at": ds["observed_at"] if ds else None,
                          "status": ds["status"] if ds else "FIELD_CACHE_ONLY"})
@@ -225,7 +271,9 @@ class DataProfiles:
             raise ValueError("字段筛选仅适用于字段查询")
         if dataset_id is not None:
             _component(dataset_id)
-        scopes, limited = self.scopes()
+        requested = ({"region": region, "delay": delay, "universe": universe}, dataset_id)
+        cached = {}
+        scopes, limited = self.scopes(requested=requested, cached=cached)
         base = {"kind": kind, "source": "LOCAL_CACHE_ONLY", "scopes": scopes,
                 "scope_scan_limited": limited, "scope": None,
                 "dataset_id": dataset_id, "items": [], "total": 0, "page": page,
@@ -245,9 +293,12 @@ class DataProfiles:
         catalog = self._datasets(scope)
         catalog_rows = {r["id"]: r for r in catalog["rows"]} if catalog else {}
         field_info = {}
-        for path in _children(self._folder(self.root, "data_fields", scope), files=True):
+        for path in ([] if kind == "fields" and dataset_id else
+                     _children(self._folder(self.root, "data_fields", scope), files=True)):
             snap = self._fields(scope, path.stem)
             if snap is not None:
+                if kind == "fields" and not dataset_id and not cached:
+                    cached[path.stem] = snap
                 field_info[path.stem] = {"cached_field_count": len(snap["rows"]),
                                         "fields_observed_at": snap["observed_at"], "fields_status": snap["status"]}
         datasets = sorted(set(catalog_rows) | set(field_info))
@@ -269,7 +320,7 @@ class DataProfiles:
         else:
             dataset_id = dataset_id or next(iter(sorted(field_info)), None) or next(iter(datasets), None)
             base["dataset_id"] = dataset_id
-            snap = self._fields(scope, dataset_id) if dataset_id else None
+            snap = cached[dataset_id] if dataset_id in cached else self._fields(scope, dataset_id) if dataset_id else None
             if snap is None:
                 return base
             base.update(observed_at=snap["observed_at"], status=snap["status"])
@@ -302,7 +353,14 @@ class DataProfiles:
                     "profile_observed_at": stored["observed_at"] if stored else None,
                     "profile_sha256": stored["sha256"] if stored else None,
                     "profile_scope": stored["effective_scope"] if stored else None})
-            rows = items
+            base["catalog_sha256"] = snap["sha256"]
+            if len(dataset_fields) == len(snap["rows"]):
+                members = self._members(snap, scope, dataset_id)
+                base["taxonomy_status"] = members.taxonomy["taxonomy_status"]
+                rows = members.page(items)
+            else:
+                base["taxonomy_status"] = "UNAVAILABLE"
+                rows = items
         base["items"] = rows
         if base["status"] == "EMPTY" and base["total"]:
             base["status"] = catalog["status"] if catalog else "FIELD_CACHE_ONLY"

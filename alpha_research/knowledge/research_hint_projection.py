@@ -23,6 +23,13 @@ def project_research_hints(hints, allowed):
         elif item["kind"] == "research_feedback":
             if not item["field_ids"] or not set(item["field_ids"]) <= allowed:
                 continue
+        elif item["kind"] == "field_family_semantics":
+            item["field_ids"] = [field for field in item["field_ids"] if field in allowed]
+            if not item["field_ids"]:
+                continue
+        elif item["kind"] == "dataset_semantics":
+            if not allowed:
+                continue
         elif item["kind"] == "field_semantics":
             if item["field_id"] not in allowed:
                 continue

@@ -11,13 +11,15 @@ from alpha_research.orchestration.recovery.control_target import ControlRecovery
 
 class ResearchApplication:
     def __init__(
-        self, *, supervisor, queries, configuration, ownership, ownership_migration
+        self, *, supervisor, queries, configuration, ownership, ownership_migration,
+        profile_admission=None
     ):
         self.supervisor = supervisor
         self.queries = queries
         self.configuration = configuration
         self.ownership = ownership
         self.ownership_migration = ownership_migration
+        self.profile_admission = profile_admission
 
     def adopt(
         self,
@@ -143,8 +145,9 @@ class ResearchApplication:
         configuration_snapshot=None,
         workspace_binding=None,
     ):
+        cognition = None
         if workflow in COGNITION_WORKFLOWS:
-            validate_cognition_admission(workflow, command, selection, slots)
+            cognition = validate_cognition_admission(workflow, command, selection, slots)
             if workspace_binding is not None and workspace_binding.layout == "shared":
                 raise ValueError("cognition requires its own workspace")
         else:
@@ -196,6 +199,13 @@ class ResearchApplication:
             workspace_binding.task_id if workspace_binding else uuid4().hex
         )
         tasks = self.supervisor.tasks
+        if cognition is not None and cognition.profile_plan is not None:
+            if cognition.profile_plan != task_id or self.profile_admission is None:
+                raise ValueError("画像计划必须使用原操作标识和受管启动入口")
+            if configuration_snapshot is None:
+                configuration_snapshot = self.configuration.snapshot(selection)
+            self.profile_admission(cognition, selection, configuration_snapshot, task_id,
+                                   existing=tasks.operation(task_id) is not None)
         with self.supervisor.lock:
             if self.supervisor.closed or not self.supervisor.accepting:
                 raise RuntimeError("research application is closed")

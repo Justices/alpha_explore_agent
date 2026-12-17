@@ -34,6 +34,9 @@ def run_application(args, dependencies):
         logger.info("CLI 准入检查通过 command=%s", args.command)
 
     registry_path, registry_assignments = resolve_registry(args, root)
+    if args.command in {"cognition-profile-prepare", "cognition-profile-plan"}:
+        from alpha_research.application.profile_commands import run_profile_command
+        return run_profile_command(args, root, registry_path)
     result = dependencies.control_command_dispatcher(
         args, root, stop_flag, registry_path, registry_assignments, dependencies
     )

@@ -1,8 +1,9 @@
 """Independent structural profile use cases consuming narrow read ports."""
 from collections import Counter, defaultdict
 from typing import Protocol
+from alpha_research.domain.catalog import CatalogVersionChanged, dataset_category
 from alpha_research.knowledge.taxonomy import Taxonomy
-from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, RetainedCategoryDirectory
+from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, RetainedCategoryDirectory, digest_value
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -16,8 +17,7 @@ class FieldDirectory(Protocol):
 
 
 class ScopeDatasetDirectory(Protocol):
-    def scope_dataset_partition(self, *, region, delay, universe,
-                                refresh=False, retain=False) -> dict: ...
+    def scope_dataset_partition(self, *, region, delay, universe, pinned: str) -> dict: ...
 
 
 class FieldSemanticReader(Protocol):
@@ -47,6 +47,65 @@ class DataIntelligence:
         self.field_semantics = field_semantics
         self.dataset_semantics = dataset_semantics
         self.scope_datasets = scope_datasets
+
+    def _scope_classification(self, scope, catalog_sha256):
+        """Resolve only the current local bytes matching the requested version."""
+        digest_value(catalog_sha256)
+        if self.scope_datasets is None or self.taxonomies is None:
+            raise ValueError("全范围分类读取服务不可用")
+        partition = self.scope_datasets.scope_dataset_partition(**scope, pinned=catalog_sha256)
+        evidence = partition["evidence"]
+        if (partition["scope"] != scope or evidence["scope"] != scope
+                or evidence["kind"] != "dataset_scope_catalog"
+                or evidence["sha256"] != catalog_sha256 or partition["snapshot_sha256"] != catalog_sha256
+                or evidence["observed_at"] != partition["observed_at"]):
+            raise CatalogVersionChanged("Dataset 目录范围或版本已变化，请重新查询分类概览")
+        return partition, self.taxonomies.read(partition, "scope_dataset_taxonomy")
+
+    def _scope_summary(self, scope, directory):
+        digest = directory.get("snapshot_sha256")
+        summary = {"status": "UNAVAILABLE", "catalog_sha256": digest, "sha256": None,
+                   "coverage": None, "profile": None, "sample_count": None}
+        if directory["complete"] is not True:
+            return {**summary, "status": "INCOMPLETE"}
+        try:
+            partition, read = self._scope_classification(scope, digest)
+            ids = {row["id"] for row in partition["rows"]}
+            if (partition["observed_at"] != directory["observed_at"]
+                    or len(ids) != len(partition["rows"]) or len(ids) != len(directory["datasets"])
+                    or ids != {row["id"] for row in directory["datasets"]}):
+                return {**summary, "status": "STALE"}
+            profiles = read.get("classified_profiles", {})
+            return {**summary, "status": read["taxonomy_status"], "sha256": read.get("taxonomy_sha256"),
+                    "coverage": profiles.get("coverage"), "profile": profiles.get("scope_dataset_profile"),
+                    "sample_count": read.get("sample_count")}
+        except CatalogVersionChanged:
+            return {**summary, "status": "STALE"}
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            return summary
+
+    def scope_dataset_members(self, *, region, delay, universe, catalog_sha256, taxonomy_sha256):
+        """Join classified members with native Category on one exact Dataset directory."""
+        digest_value(taxonomy_sha256)
+        scope = {"region": region, "delay": delay, "universe": universe}
+        partition, read = self._scope_classification(scope, catalog_sha256)
+        if read["taxonomy_status"] != "PROPOSED" or read["taxonomy_sha256"] != taxonomy_sha256:
+            raise CatalogVersionChanged("Dataset 分类版本不可用或已变化，请重新查询分类概览")
+        members = read["classified_profiles"]["dataset_members"]
+        native = {row["id"]: row for row in partition["rows"]}
+        assignments = read["research_classification"]["assignments"]
+        items = []
+        for member in members:
+            identity = member["dataset_id"]
+            row = native[identity]
+            category = dataset_category(row.get("category"))
+            items.append({"id": identity, "name": row.get("name"),
+                          "category_id": category if isinstance(category, str) and category else None,
+                          "classification_status": member["classification_status"],
+                          "classification": assignments[identity],
+                          "conflicting_axes": member["conflicting_axes"]})
+        return {"scope": scope, "items": items, "catalog_sha256": catalog_sha256,
+                "taxonomy_sha256": taxonomy_sha256}
 
     def categories(self, *, region, delay, universe, category=None, refresh=False, taxonomy=None):
         result = self.datasets.datasets(region, delay, universe, refresh=refresh)
@@ -83,26 +142,11 @@ class DataIntelligence:
                 items[0]["taxonomy_status"] = "UNAVAILABLE"
         if category is not None and category not in labels and result["complete"]:
             raise ValueError("Category 不属于当前平台数据目录")
-        scope_taxonomy = {"status": "NOT_FOUND", "sha256": None, "coverage": None,
-                          "profile": None}
-        if (category is None and universe is not None and result["complete"]
-                and self.taxonomies is not None and self.scope_datasets is not None):
-            try:
-                partition = self.scope_datasets.scope_dataset_partition(
-                    region=region, delay=delay, universe=universe, refresh=refresh)
-                if {row["id"] for row in partition["rows"]} != {row["id"] for row in result["datasets"]}:
-                    scope_taxonomy["status"] = "STALE"
-                else:
-                    read = self.taxonomies.read(partition, "scope_dataset_taxonomy")
-                    profile = read.get("classified_profiles", {})
-                    scope_taxonomy = {"status": read["taxonomy_status"],
-                                      "sha256": read.get("taxonomy_sha256"),
-                                      "coverage": profile.get("coverage"),
-                                      "profile": profile.get("scope_dataset_profile")}
-            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-                scope_taxonomy["status"] = "UNAVAILABLE"
+        scope = {"region": region, "delay": delay, "universe": universe}
+        scope_taxonomy = (self._scope_summary(scope, result)
+                          if category is None and universe is not None else None)
         return {"kind": "categories", "source": result["source"],
-                "scope": {"region": region, "delay": delay, "universe": universe},
+                "scope": scope,
                 "observed_at": result["observed_at"], "cache_status": result["cache_status"],
                 "complete": result["complete"], "items": items,
                 "category_count": len(labels), "unique_dataset_count": len(result["datasets"]),

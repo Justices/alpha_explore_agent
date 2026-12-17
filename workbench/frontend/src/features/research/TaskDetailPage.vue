@@ -107,6 +107,17 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
         <p v-if="isCognition&&!evidence&&!tabBusy">尚无可读取的认知证据。</p>
         <template v-if="!isCognition"><p>预检或其他任务的业务回执：{{show(row.outcome?.result_status||row.outcome?.status)}}</p><details><summary>原始回执</summary><pre class="detail">{{JSON.stringify(row.outcome,null,2)}}</pre></details></template>
         <p v-if="isCognition&&evidence">认知结果：{{show(evidence.result_status)}} · 目录：{{show(evidence.catalog_status)}}</p>
+        <template v-if="isCognition&&evidence?.profile_plan">
+          <p>数据画像 · {{evidence.profile_plan.mode}} · 已处理 {{evidence.profile_plan.processed}} / {{evidence.profile_plan.planned}} · {{evidence.profile_plan.state}}</p>
+          <p>目标 {{evidence.profile_plan.targets_total}} · 规则样本 {{evidence.profile_plan.sample_count}} · 计划 {{evidence.profile_plan.plan_id}}</p>
+          <p v-if="evidence.profile_plan.missing_partitions?.length">未读取 {{evidence.profile_plan.missing_partitions.join('、')}}</p>
+          <template v-if="evidence.result">
+            <p>{{evidence.result.status}} · 模型调用 {{evidence.result.model_calls}} 次 · 已报告 {{evidence.result.reported_tokens}} token · 用量不明 {{evidence.result.unknown_usage_attempts}} 次 · 预算 {{evidence.result.budget_status}}</p>
+            <p>复用 {{evidence.result.reused}} · 换绑 {{evidence.result.rebound}} · 冲突 {{evidence.result.conflict}} · 不可用 {{evidence.result.unavailable}} · 失败 {{evidence.result.failed}} · 阻塞 {{evidence.result.blocked}} · 预算待处理 {{evidence.result.pending}}</p>
+            <p v-if="evidence.result.semantic_total">语义评估 {{evidence.result.semantic_evaluated}} / {{evidence.result.semantic_total}} · 推断可用 {{evidence.result.semantic_usable}} / {{evidence.result.semantic_total}} · 未知 {{evidence.result.unknown}}</p>
+          </template>
+          <p v-if="evidence.result?.coverage">已归类 {{evidence.result.coverage.classified}} / {{evidence.result.coverage.total}} · 未分类 {{evidence.result.coverage.unclassified}} · 冲突 {{evidence.result.coverage.conflicting}}</p>
+        </template>
         <RouterLink v-if="row.workflow==='data_cognition'" to="/data-intelligence">查看数据画像</RouterLink>
         <RouterLink v-else-if="row.workflow==='research_cognition'" to="/intelligence">查看研究知识</RouterLink>
         <details v-if="evidence"><summary>原始研究证据</summary><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></details>

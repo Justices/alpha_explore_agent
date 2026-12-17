@@ -1435,3 +1435,24 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 
 - 本段源码完成后运行 `python -m unittest tests.test_intelligence_knowledge.KnowledgeContracts.test_scope_dataset_taxonomy_covers_uncategorized_members_and_is_scope_bound tests.test_intelligence_knowledge.KnowledgeContracts.test_publish_reuse_conflict_and_compare_and_set`：2/2 通过。覆盖完整 scope 目录含未归属 Dataset、知识来源种类拒绝、已有 CAS 发布契约。
 - 三个受影响知识模块的 `compileall` 通过；`git diff --check` 通过（只有既有 LF/CRLF 提示）。全量回归、受管任务与 UI 验收仍待后续统一进行；当前只完成发布契约，不标 DP-01–12 或 M4–M6 总体验收通过。
+
+### 2026-12-17 全范围 Dataset 分类概览与成员查询（DP-01/02/08/10/12）
+
+基线 `4a2dcc7e` 加当前未提交改动。实现范围与六原则复核见 CURRENT_DESIGN 的 T6 增量实现约定。
+
+- Windows 本地集中验证首轮 95 个 Python 用例有 3 个测试错误。修正一条错位断言，两个长路径文件篡改夹具改用 LocalFileSystem.path。分类投影与认知发现测试复用 tests.portable_temp，既有原生筛选缓存用例改经目录公开接口验证。
+- 复跑 `python -m unittest tests.test_data_intelligence tests.test_intelligence_knowledge tests.test_classified_profiles tests.test_cognition_discovery tests.test_cognition_tasks tests.test_catalog_domain_ownership tests.test_workbench_category_pagination tests.test_workbench_platform_catalog tests.test_field_catalog_discovery tests.test_workbench.WorkbenchDataProfilesEndpointTests tests.test_workbench_architecture`，95/95 通过。含上次清理失败的认知发现用例。临时隔离目录、真实知识版本和本地 HTTP 验证了未发布、分类覆盖、无归属、原生筛选、成员搜索与分页、显式刷新仅拉取一次、范围不符和版本变更返回 409。夹具禁止外部 HTTP，未使用线上账号。
+- workbench/frontend 的 `npm run test:contracts` 71/71 通过，`npm run build` 成功（111 模块）。Playwright Chromium 定向用例 `scope Dataset classification separates native membership and drops expired member pages` 1/1 通过，使用模拟 API 核对覆盖率、成员下钻和 409 失效后的重读。另有上述独立本地 HTTP 测试。Git 工作树 `git diff --check` 通过。
+- 未执行全仓及跨平台回归、完整浏览器和后端联调、全范围受管构建、真实语义抽查或性能基准。无真实模型、BRAIN、Simulation 或 Alpha 提交。DP 总体验收及 M4–M6 仍待完成。
+
+### 2026-12-17 全范围 Dataset 受管分类（DP-01/02/06/07/10/12，运行验收待执行）
+
+用户明确要求整个数据画像需求完整实现后统一测试。以下是待验收场景。本段仅完成源码施工和人工阅读，未执行测试、编译、构建、自动静态检查或 CI。上段 95 个 Python 用例、71 个 Node 用例和浏览器结果均不能用于本段验收。
+
+| 对应契约 | 完整实现后集中取证 | 当前状态 |
+| --- | --- | --- |
+| 本地准备与预览 | 未归档、空目录、跨账号、目录换版、同 ID 原请求重放及修改拒绝，CLI 与 HTTP 等价，预览无网络及模型调用 | PENDING |
+| 范围和模型 | 101 以上唯一 Dataset 含无原生 Category，规则样本与全目录计数独立，字节上限、非法字段族规则、空规则、同版本复用与旧规则重分 | PENDING |
+| 启动与停止 | 拒绝旧参数混入、未授权、伪造摘要及变更模型配置，双入口同 ID 只启动一个零槽任务，排队停止和冻结后换版 | PENDING |
+| 发布和恢复 | 决策后及发布前后崩溃、旧提案复算、CAS 冲突、未知调用无重投、已报告 token 超预算与缺失、历史归档损坏 | PENDING |
+| 工作台 | 旧入口和深链、切换范围或修改预算后失效、未知提交后原操作恢复、任务详情进度与结果、汇总不计入 Alpha 池 | PENDING |

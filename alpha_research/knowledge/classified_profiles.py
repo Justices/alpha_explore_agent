@@ -5,6 +5,7 @@ from representative members are not observations of every member.
 """
 from collections import Counter
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.knowledge.taxonomy_vocabulary import family_details, quality_review
 
 CONTRACT = "classified_profiles_v1"
 FAMILY_AXIS = "field_family"
@@ -136,6 +137,9 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
               "rule_version": taxonomy.version, "coverage": coverage,
               "semantic_status": semantic_status,
               "observations_status": "UNKNOWN"}
+    if taxonomy.vocabulary is not None:
+        result.update(contract="classified_profiles_v2", vocabulary=taxonomy.vocabulary,
+                      quality=quality_review(classification, rows))
     if key.kind in {"category_taxonomy", "scope_dataset_taxonomy"}:
         profile = _version({
             "profile_id": fingerprint_json(identity), "catalog_sha256": evidence["sha256"],
@@ -150,6 +154,14 @@ def classified_profiles(key, evidence, taxonomy, classification, rows, *, discov
     family_groups = [group for group in classification["groups"] if group["axis"] == FAMILY_AXIS]
     assigned = {member for group in family_groups for member in group["member_ids"]}
     families = [_family(key, group, definitions, classification, claims) for group in family_groups]
+    if taxonomy.vocabulary is not None:
+        index = {row["id"]: row for row in rows}
+        for i, (family, group) in enumerate(zip(families, family_groups)):
+            details = family_details(group, index, taxonomy, classification, family["family_id"])
+            identity = {**_scope(key), "axis": FAMILY_AXIS, "label_id": details["label_id"]}
+            families[i] = _version({**{k: v for k, v in family.items() if k != "version"}, **details,
+                                    "family_id": fingerprint_json(identity)})
+        result["identity_mapping"] = {row["legacy_family_id"]: row["family_id"] for row in families}
     types = Counter(row["type"] if isinstance(row.get("type"), str) and row["type"]
                     else "UNKNOWN" for row in rows)
     result["dataset_profile"] = _version({

@@ -70,7 +70,13 @@ class BrainHttpClient:
                 self.authenticated = False
                 self.session.cookies.clear()
 
-    def _file_credentials(self):
+    @classmethod
+    def configured_account(cls):
+        """Resolve the configured account without creating a transport session."""
+        return cls._file_credentials()[0]
+
+    @staticmethod
+    def _file_credentials():
         source = os.environ.get("BRAIN_CREDENTIALS_FILE")
         if not source:
             raise PlatformError("BRAIN_CREDENTIALS_FILE is not configured")

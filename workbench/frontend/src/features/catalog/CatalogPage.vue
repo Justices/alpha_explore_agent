@@ -1,4 +1,6 @@
 <script setup>
+import ProfileEvidence from './ProfileEvidence.vue'
+import FamilyExplorer from './FamilyExplorer.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -13,6 +15,7 @@ import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
+import ScopeDatasetTaxonomy from './ScopeDatasetTaxonomy.vue'
 import './catalog.css'
 
 const props=defineProps({area:{type:String,default:'platform'},initialTab:{type:String,default:''}})
@@ -95,6 +98,7 @@ async function loadSettings(refresh=false){
   } finally{if(generation===settingsGen)settingsLoading.value=false}
 }
 async function loadDatasets(refresh=false,page=datasetPage.value){
+  if(refresh){clearContent();clearGraph()}
   datasetPage.value=page
   const generation=++catalogGen
   catalogController?.abort();catalogController=new AbortController()
@@ -356,12 +360,20 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
     
 </template>
     <template v-else-if="tab==='categories' && structure">
-      <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 未分类 {{ structure.uncategorized_count ?? '未知' }}；原生归属不代表经济研究分类。</p>
-      <p v-if="!category" class="notice">选择具体 Category 读取当前知识版本；分类建设与增量更新由独立子菜单负责。</p>
+      <p class="notice">平台 Category {{ structure.category_count ?? '未知' }} · 唯一 Dataset {{ structure.unique_dataset_count ?? '未知' }} · 平台未归属 {{ structure.uncategorized_count ?? '未知' }}</p>
+      <ScopeDatasetTaxonomy v-if="!category && !contentLoading" :scope="scopeParams"
+        :summary="structure.scope_dataset_taxonomy" :uncategorized="structure.uncategorized_count"
+        @reload="loadContent()" @select="chooseDataset" />
+      <ProfileEvidence v-if="!category" :scope="scopeParams" :target="{kind:'scope_dataset_taxonomy'}" @published="loadContent()"/>
+      <p v-if="!category" class="notice">
+        <RouterLink :to="{name:'data-profile-build',query:{...scopeParams,target:'scope'}}">构建全范围 Dataset 分类</RouterLink>
+        · 选择具体 Category 可查看该类别的独立分类。
+      </p>
       <div class="cards"><article v-for="row in structure.items" :key="row.id" class="card">
         <h3>{{ row.name || row.id }}</h3><p>Dataset {{ row.dataset_count ?? '未知' }} · 平台报告字段总和 {{ row.reported_field_count_sum ?? '未知' }}</p>
         <details v-if="category"><summary>归属数据集（当前页 {{ row.datasets?.length || 0 }}）</summary><p v-for="item in row.datasets || []" :key="item.id">{{ item.id }} · {{ item.name || '未知' }}</p></details>
         <details><summary>研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(row) }}</pre></details>
+        <ProfileEvidence :scope="scopeParams" :target="{kind:'category_taxonomy',category_id:row.id}" @published="loadContent()"/>
         <div class="actions"><button type="button" @click="openGraph({categoryId:row.id})">分类关系图</button><RouterLink :to="buildLink({category_id:row.id})">前往归类与画像构建</RouterLink></div>
       </article></div>
       <p v-if="!structure.items.length" class="notice">无匹配 Category，或暂无已核验归属。</p>
@@ -376,6 +388,12 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       </div>
       <p v-if="!structure.storage_type_groups?.length" class="notice">Dataset 类型分布没有可展示的有效记录。</p>
       <details><summary>Dataset 研究分类 / 语义画像</summary><pre class="detail">{{ classificationDetail(structure) }}</pre></details>
+      <ProfileEvidence :scope="scopeParams" :target="{kind:'dataset_taxonomy',dataset_id:dataset}" @published="loadContent()"/>
+      <h3>独立 Dataset 语义 · {{structure.individual_dataset_semantics?.status||'未建设'}}</h3>
+      <p>{{structure.dataset?.description||structure.dataset?.name||'原生描述缺失'}}</p>
+      <p v-for="c in structure.individual_dataset_semantics?.claims||[]" :key="c.axis">{{c.axis}} · {{c.statement}}（{{c.limitations}}）</p>
+      <ProfileEvidence :scope="scopeParams" :target="{kind:'dataset_semantics',dataset_id:dataset,entity_id:dataset}"/>
+      <FamilyExplorer :scope="scopeParams" :dataset="dataset" :structure="structure"/>
       <div class="catalog-actions"><button type="button" @click="openGraph({datasetId:structure.dataset?.id||dataset})">分类关系图</button><RouterLink :to="buildLink({dataset_id:structure.dataset?.id||dataset})">前往归类与画像构建</RouterLink></div>
     </template>
     <p v-else-if="!contentLoading && !structure && !fields" class="notice">选择查询维度后读取对应目录或知识结构，不会主动发起 Alpha Simulation。</p>
@@ -392,7 +410,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <label>关系类型
         <select v-model="graphEdgeFilter" :disabled="graphLoading">
           <option value="all">全部关系</option><option value="PLATFORM_CONTAINS">平台归属</option>
-          <option value="CLASSIFIED_AS">研究分类</option><option value="proposed">关系假设</option>
+          <option value="CLASSIFIED_AS">研究分类</option><option value="MEMBER_OF">字段族归属</option><option value="proposed">关系假设</option>
         </select>
       </label>
       <button type="button" :disabled="graphLoading" @click="loadGraph(0,null,0)">重新读取第一页</button>

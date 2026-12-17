@@ -23,6 +23,12 @@ class TaxonomyPublication:
 
 
 def publish_classification(publisher, key, evidence, taxonomy, rows, producer, expected, *, discovery=None):
+    record = classification_proposal(key, evidence, taxonomy, rows, producer, discovery=discovery)
+    return {**publisher.publish(key, record, expected=expected), "classification": record["body"]["classification"]}
+
+
+def classification_proposal(key, evidence, taxonomy, rows, producer, *, discovery=None):
+    """Materialize the same immutable proposal for immediate or checkpointed publication."""
     # Declared rule provenance is not verified economic truth.
     result = taxonomy.classify(rows)
     body = {"specification": taxonomy.specification(), "classification": result,
@@ -31,8 +37,7 @@ def publish_classification(publisher, key, evidence, taxonomy, rows, producer, e
         body["discovery"] = discovery
     body["classified_profiles"] = classified_profiles(
         key, evidence, taxonomy, result, rows, discovery=discovery)
-    record = proposal(key, evidence, body, producer)
-    return {**publisher.publish(key, record, expected=expected), "classification": result}
+    return proposal(key, evidence, body, producer)
 
 
 class CategoryTaxonomyPublication:

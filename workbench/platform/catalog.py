@@ -59,8 +59,21 @@ class PlatformCatalog:
     def category_partition(self, **params):
         return self.catalog.category_partition(**params)
 
+    def scope_dataset_partition(self, *, region, delay, universe, pinned):
+        """Only read a scope version already selected by the catalog query."""
+        if not pinned:
+            raise ValueError("缺少 Dataset 目录版本")
+        return self.catalog.scope_dataset_partition(
+            region=region, delay=delay, universe=universe, pinned=pinned)
+
     def feedback_identity(self):
         return self.catalog.feedback_identity()
+
+    def profile_identity(self):
+        return self.catalog.profile_identity()
+
+    def read_verified_catalog(self, evidence):
+        return self.catalog.read_verified_catalog(evidence)
 
     def verify_catalog_evidence(self, evidence):
         return self.catalog.verify_catalog_evidence(evidence)

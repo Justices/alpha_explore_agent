@@ -84,14 +84,62 @@ export async function categoryStructure(scope, { category = '', refresh = false,
   p.set('page',String(page));p.set('page_size',String(pageSize))
   p.set('q',q);p.set('direction',direction)
   const {body} = await getJson('/api/data-profiles/structure?' + p, {signal})
-  if (!Array.isArray(body?.items) || !['categories','category_members'].includes(body.view)) {
+  if (!Array.isArray(body?.items) || body.view !== (category ? 'category_members' : 'categories') ||
+      (body.scope && !sameScope(body.scope, scope))) {
     throw new Error('Category 画像响应格式无效')
   }
   const pageBody=body.view==='categories'?body:{...body,items:body.items[0]?.datasets||[]}
   validatePage(pageBody,pageSize)
-  if(body.view==='category_members'&&body.items.length>1)throw new Error('Category 成员分页契约不匹配')
+  if(category && (body.items.length>1 || body.items.some(row=>row.id!==category)))
+    throw new Error('Category 成员分页契约不匹配')
+  if(!category && body.scope_dataset_taxonomy?.status==='PROPOSED' &&
+     (!sameScope(body.scope,scope) || !validScopeSummary(body))){
+    // Keep native Category facts visible if optional knowledge cannot be verified.
+    return {...body,scope_dataset_taxonomy:{status:'UNAVAILABLE'}}
+  }
   return body
 }
+
+const digest = value => typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+function sameScope(actual,scope){
+  return actual?.region===scope.region && String(actual.delay)===String(scope.delay) &&
+    actual.universe===scope.universe
+}
+function validScopeSummary(body){
+  const {coverage,profile,sha256,catalog_sha256,sample_count}=body.scope_dataset_taxonomy
+  const {total,classified,unclassified,conflicting}=coverage||{}
+  return body.complete===true && digest(sha256) && digest(catalog_sha256) &&
+    profile?.catalog_sha256===catalog_sha256 && digest(profile.rule_version) &&
+    [total,classified,unclassified,conflicting].every(n=>Number.isInteger(n)&&n>=0) &&
+    total===body.unique_dataset_count && classified+unclassified===total && conflicting<=classified &&
+    (sample_count==null || (Number.isInteger(sample_count)&&sample_count>=0&&sample_count<=total))
+}
+
+export async function scopeDatasetMembers(scope,summary,{
+  filter='all',page=1,pageSize=20,q='',version='',signal
+}={}){
+  if(summary?.status!=='PROPOSED'||!digest(summary.catalog_sha256)||!digest(summary.sha256)||
+     (page>1&&!version)||(version&&!digest(version)))throw new Error('请重新查询全范围分类版本')
+  const params=scopeParams(scope)
+  params.set('kind','scope_members')
+  params.set('catalog_sha256',summary.catalog_sha256)
+  params.set('taxonomy_sha256',summary.sha256)
+  params.set('filter',filter)
+  params.set('q',q)
+  params.set('page',String(page))
+  params.set('page_size',String(pageSize))
+  if(version)params.set('version',version)
+  const {body}=await getJson('/api/data-profiles/structure?'+params,{signal})
+  validatePage(body,pageSize)
+  if(body.view!=='scope_members'||!sameScope(body.scope,scope)||body.filter!==filter||
+     body.catalog_sha256!==summary.catalog_sha256||body.taxonomy_sha256!==summary.sha256||
+     !digest(body.version)||(version&&body.version!==version)||
+     body.items.some(row=>!row?.id||!Array.isArray(row.classification)||!Array.isArray(row.conflicting_axes))){
+    throw new Error('全范围分类成员与查询版本不一致，请重新查询分类概览')
+  }
+  return body
+}
+
 export async function datasetStructure(scope, { datasetId, refresh = false, signal } = {}) {
   if (!datasetId) throw new Error('请选择需要分析的 Dataset')
   const p = scopeParams(scope)

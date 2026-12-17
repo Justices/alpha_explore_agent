@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { regions, delays, universes, exactScope, changeScope } from '../src/shared/catalog/scope.js'
-import { catalogDatasetPage, categoryStructure, fieldMemberPage } from '../src/shared/api/catalog.js'
+import { catalogDatasetPage, categoryStructure, fieldMemberPage, scopeDatasetMembers } from '../src/shared/api/catalog.js'
 const scopes=[{region:'USA',delay:0,universes:['TOP3000']},{region:'USA',delay:1,universes:['TOP1000','TOP3000']},{region:'CHN',delay:1,universes:['TOP2000']}]
 
 test('field member page pins Dataset, family and evidence version',async()=>{
@@ -88,5 +88,38 @@ test('Category summaries and Category Dataset membership both enforce server pag
     assert.equal(members.items[0].datasets[0].id,'dataset21')
     assert.equal(new URLSearchParams(requested[1].split('?')[1]).get('page'),'2')
     assert.equal(new URLSearchParams(requested[1].split('?')[1]).get('category'),'cat1')
+  }finally{globalThis.fetch=original}
+})
+
+test('scope classification cannot mix coverage or page versions across directories',async()=>{
+  const original=globalThis.fetch
+  const scope={region:'USA',delay:1,universe:'TOP3000'}
+  const summary={status:'PROPOSED',sha256:'a'.repeat(64),catalog_sha256:'b'.repeat(64),
+    profile:{catalog_sha256:'b'.repeat(64),rule_version:'c'.repeat(64)},
+    coverage:{classified:2,total:3,unclassified:1,conflicting:1},sample_count:null}
+  const overview={view:'categories',scope,complete:true,unique_dataset_count:4,
+    scope_dataset_taxonomy:summary,items:[{id:'analyst'}],page:1,page_size:20,total:1,total_pages:1}
+  const version='d'.repeat(64)
+  const memberPage={view:'scope_members',scope,catalog_sha256:summary.catalog_sha256,
+    taxonomy_sha256:summary.sha256,filter:'conflict',version,
+    items:[{id:'d1',classification:[],conflicting_axes:[]}],page:2,page_size:1,total:2,total_pages:2}
+  const responses=[overview,memberPage,{...memberPage,taxonomy_sha256:'e'.repeat(64)}]
+  const requests=[]
+  globalThis.fetch=async url=>{
+    requests.push(new URLSearchParams(String(url).split('?')[1]))
+    return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>responses.shift()}
+  }
+  try{
+    const result=await categoryStructure(scope)
+    assert.equal(result.scope_dataset_taxonomy.status,'UNAVAILABLE')
+    assert.equal(result.items[0].id,'analyst')
+    const query={filter:'conflict',page:2,pageSize:1,version,q:'eps'}
+    await scopeDatasetMembers(scope,summary,query)
+    assert.equal(requests[1].get('version'),version)
+    assert.equal(requests[1].get('q'),'eps')
+    assert.equal(requests[1].get('catalog_sha256'),summary.catalog_sha256)
+    assert.equal(requests[1].get('taxonomy_sha256'),summary.sha256)
+    assert.equal(requests[1].has('refresh'),false)
+    await assert.rejects(scopeDatasetMembers(scope,summary,query),/版本不一致/)
   }finally{globalThis.fetch=original}
 })

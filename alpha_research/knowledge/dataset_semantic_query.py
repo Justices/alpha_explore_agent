@@ -2,6 +2,7 @@
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.knowledge.semantic_inputs import dataset_input
+from alpha_research.knowledge.profile_query import current_object
 
 
 class DatasetSemanticQuery:
@@ -16,11 +17,18 @@ class DatasetSemanticQuery:
             if dataset["id"] != partition["evidence"]["dataset_id"]:
                 raise ValueError("Dataset identity mismatch")
             source = partition["dataset_evidence"]
-            if (source["kind"] != "dataset_scope_catalog" or source["retained"] is not True
+            if (source["kind"] != "dataset_scope_catalog"
                     or source["scope"] != partition["evidence"]["scope"]
                     or source["account_namespace"] != partition["evidence"]["account_namespace"]
                     or source["origin"] != partition["evidence"]["origin"]):
                 raise ValueError("Dataset source identity mismatch")
+            if source.get("dataset_id") is None:
+                key = KnowledgeKey.from_evidence(source, "dataset_semantics", dataset["id"])
+                saved = self.knowledge.latest(key)
+                if saved["status"] == "AVAILABLE":
+                    return current_object(saved, key, source, {dataset["id"]: dataset})
+            elif source["dataset_id"] != dataset["id"] or source.get("retained") is not True:
+                raise ValueError("legacy Dataset source mismatch")
             key = KnowledgeKey.from_evidence(partition["evidence"], "dataset_semantics", "default")
             saved = self.knowledge.latest(key)
             if saved["status"] == "AVAILABLE":

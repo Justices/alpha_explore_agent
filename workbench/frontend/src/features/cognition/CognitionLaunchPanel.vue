@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { buildCognitionRequest, cognitionModels, startCognitionTask } from '../../shared/api/intelligence.js'
+import { buildScopePreview, buildScopeStart, retainAndPreview, stageNames, stagesFor } from '../../shared/api/profile-plans.js'
+import {prepareFieldCatalog} from '../../shared/api/catalog.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './cognition.css'
 
@@ -10,10 +12,23 @@ const props=defineProps({
   target:{type:Object,required:true},
   workflow:{type:String,required:true},
   expected:{type:String,default:null},
+  catalogSha:{type:String,default:null},
   defaultFieldSemantics:{type:Boolean,default:false}
 })
 const emit=defineEmits(['started','cancel'])
 const store=useWorkbenchStore()
+const scopePlan=props.workflow==='data_cognition'&&Boolean(props.target.kind)
+const preview=ref(null),previewRequest=ref(null)
+let previewController=null
+const blockers={
+  CATALOG_NOT_PREPARED:'本地目录缺失或归档不可读，请重新读取目录',
+  EMPTY_CATALOG:'当前目录没有 Dataset',
+  TAXONOMY_UNAVAILABLE:'已有的分类版本或其原始目录无法核验',
+  NO_RULES:'没有可用规则，请选择补缺或重新发现',
+  SAMPLE_TOO_LARGE:'规则样本超过模型输入限制'
+}
+const actions={BUILD:'模型分析',REUSE:'复用',RECLASSIFY:'应用原规则',REBIND:'复核后沿用',UNKNOWN:'定义不足',MULTIPLE:'分项处理',UNAVAILABLE:'证据不可用'}
+const targetNames={scope:'全范围',category:'指定 Category',datasets:'指定 Dataset',fields:'指定字段',family:'指定字段族'}
 const models=ref([]),modelsLoading=ref(false),modelError=ref('')
 const busy=ref(false),error=ref(''),attemptedSignature=ref(''),blockedByPending=ref(false)
 const STORAGE_KEY='alpha-research-workbench.cognition-operation.v1'
@@ -37,36 +52,86 @@ const samePending=Boolean(pending&&!pending.invalid&&JSON.stringify(pending.cont
 const operationId=ref(samePending?pending.operation_id:newOperationId())
 if(pending&&!samePending)blockedByPending.value=true
 const form=reactive({lead:'',executor:'',maximum:100,allowModelCall:false,
+  stages:scopePlan?stagesFor(props.target.kind,'build_missing'):[],acceptPartial:false,
+  mode:'build_missing',maxCalls:1,maxTokens:'',reason:'',
   includeFieldSemantics:props.workflow==='data_cognition'&&Boolean(props.target.dataset_id)&&props.defaultFieldSemantics,
   includeDatasetSemantics:props.workflow==='data_cognition'&&Boolean(props.target.dataset_id)&&props.defaultFieldSemantics,
   includeSignalPatterns:false})
 if(samePending){
   form.lead=pending.request.lead||'';form.executor=pending.request.executor||''
-  form.maximum=pending.request.maximum||100;form.allowModelCall=pending.request.allow_model_call===true
+  form.maximum=pending.previewRequest?.maximum??pending.request.maximum??100
+  form.allowModelCall=pending.request.allow_model_call===true
   form.includeFieldSemantics=pending.request.include_field_semantics===true
   form.includeDatasetSemantics=pending.request.include_dataset_semantics===true
   form.includeSignalPatterns=pending.request.include_signal_patterns===true
   try{
-    const restored=buildCognitionRequest({
-      scope:props.scope,target:props.target,workflow:props.workflow,maximum:form.maximum,
-      lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
-      operationId:operationId.value,expected:props.expected,
-      includeFieldSemantics:form.includeFieldSemantics,includeDatasetSemantics:form.includeDatasetSemantics,
-      includeSignalPatterns:form.includeSignalPatterns
-    })
+    if(scopePlan){
+      const saved=pending.previewRequest
+      Object.assign(form,{stages:saved.stages,acceptPartial:pending.request.accept_partial,mode:saved.mode,maxCalls:saved.max_model_calls,
+        maxTokens:saved.max_reported_tokens,reason:saved.reason||''})
+      preview.value=pending.preview
+      previewRequest.value=saved
+    }
+    const restored=currentRequest()
     if(JSON.stringify(restored)!==JSON.stringify(pending.request))throw new Error('pending request mismatch')
     attemptedSignature.value=JSON.stringify(restored)
-  }catch{blockedByPending.value=true;attemptedSignature.value=''}
+  }catch{blockedByPending.value=true;attemptedSignature.value='';preview.value=null;previewRequest.value=null}
 }
 let modelController=null,modelGeneration=0
-const targetLabel=computed(()=>props.target.dataset_id?'Dataset '+props.target.dataset_id:'Category '+props.target.category_id)
+const targetLabel=computed(()=>scopePlan?targetNames[props.target.kind]:props.target.dataset_id?'Dataset '+props.target.dataset_id:'Category '+props.target.category_id)
 const workflowLabel=computed(()=>props.workflow==='data_cognition'?'数据认知':'研究认知')
 const ready=computed(()=>{
   const ids=new Set(models.value.map(row=>row.id))
   return store.credentials?.configured===true&&!modelsLoading.value&&!busy.value&&!blockedByPending.value&&
     Number.isSafeInteger(form.maximum)&&form.maximum>=1&&form.maximum<=100&&
-    ids.has(form.lead)&&ids.has(form.executor)&&form.allowModelCall===true
+    ids.has(form.lead)&&ids.has(form.executor)&&form.allowModelCall===true&&
+    (!scopePlan||preview.value?.status==='READY'||preview.value?.status==='PARTIAL'&&form.acceptPartial)
 })
+function invalidatePreview(){
+  previewController?.abort()
+  preview.value=null;previewRequest.value=null;form.allowModelCall=false;form.acceptPartial=false
+}
+const permitted=computed(()=>stagesFor(props.target.kind,form.mode))
+if(scopePlan)watch(()=>form.mode,()=>{
+  if(!attemptedSignature.value)form.stages=form.stages.filter(s=>permitted.value.includes(s))
+})
+if(scopePlan)watch(()=>[form.mode,form.stages.join(','),form.maximum,form.lead,form.executor,form.maxCalls,form.maxTokens,form.reason,
+  props.scope.region,props.scope.delay,props.scope.universe,props.catalogSha],()=>{
+  if(!attemptedSignature.value)invalidatePreview()
+},{flush:'sync'})
+async function prepareMissing(){
+  const ids=preview.value?.missing_partitions?.filter(id=>id!=='dataset_scope_catalog')
+  if(!ids?.length||busy.value||attemptedSignature.value)return
+  busy.value=true;error.value='';invalidatePreview()
+  try{await prepareFieldCatalog(props.scope,ids)}
+  catch(e){error.value=e.message}
+  finally{busy.value=false}
+}
+async function planScope(){
+  if(busy.value||attemptedSignature.value||blockedByPending.value)return
+  invalidatePreview()
+  error.value='';busy.value=true
+  previewController=new AbortController()
+  const {signal}=previewController
+  try{
+    operationId.value=newOperationId()
+    const request=buildScopePreview(props.scope,form,operationId.value,props.target)
+    const result=await retainAndPreview(request,props.catalogSha,signal)
+    if(!signal.aborted){previewRequest.value=request;preview.value=result}
+  }catch(e){if(!signal.aborted)error.value=e.message}
+  finally{busy.value=false}
+}
+function currentRequest(){
+  if(scopePlan){
+    const request=buildScopePreview(props.scope,form,operationId.value,props.target)
+    if(JSON.stringify(previewRequest.value)!==JSON.stringify(request))throw new Error('参数已变化，请重新预览')
+    return buildScopeStart(preview.value,request,form.allowModelCall,form.acceptPartial)
+  }
+  return buildCognitionRequest({scope:props.scope,target:props.target,workflow:props.workflow,
+    maximum:form.maximum,lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
+    operationId:operationId.value,expected:props.expected,includeFieldSemantics:form.includeFieldSemantics,
+    includeDatasetSemantics:form.includeDatasetSemantics,includeSignalPatterns:form.includeSignalPatterns})
+}
 async function loadModels(){
   const generation=++modelGeneration
   modelController?.abort();modelController=new AbortController()
@@ -81,32 +146,33 @@ async function loadModels(){
 }
 watch(()=>store.credentials?.configured,loadModels)
 onMounted(loadModels)
-onUnmounted(()=>{modelGeneration++;modelController?.abort()})
+onUnmounted(()=>{modelGeneration++;modelController?.abort();previewController?.abort()})
 function reconcilePending(){
   if(!window.confirm('请先在任务监督器回读并确认浏览器中待核实的认知操作不存在。确认后才清除该操作标记并允许创建新任务。'))return
   try{sessionStorage.removeItem(STORAGE_KEY)}catch{error.value='无法清除待核实操作标记；请检查浏览器会话存储后重试。';return}
   blockedByPending.value=false;attemptedSignature.value='';operationId.value=newOperationId();error.value=''
+  if(scopePlan)invalidatePreview()
 }
 async function submit(){
   if(busy.value||blockedByPending.value)return
   let request
   try{
-    request=buildCognitionRequest({
-      scope:props.scope,target:props.target,workflow:props.workflow,maximum:form.maximum,
-      lead:form.lead,executor:form.executor,allowModelCall:form.allowModelCall,
-      operationId:operationId.value,expected:props.expected,
-      includeFieldSemantics:form.includeFieldSemantics,
-      includeDatasetSemantics:form.includeDatasetSemantics,
-      includeSignalPatterns:form.includeSignalPatterns
-    })
+    request=currentRequest()
   }catch(e){error.value=e.message;return}
   const signature=JSON.stringify(request)
+  const retry=Boolean(attemptedSignature.value)
   if(attemptedSignature.value&&attemptedSignature.value!==signature){
     error.value='本次操作结果尚未核实，不能改变请求内容或更换操作标识。请先在任务监督器核对。'
     return
   }
   try{
-    sessionStorage.setItem(STORAGE_KEY,JSON.stringify({context:currentContext(),operation_id:operationId.value,request}))
+    const prior=readPending()
+    if(prior&&(prior.operation_id!==operationId.value||JSON.stringify(prior.request)!==signature)){
+      blockedByPending.value=true
+      return
+    }
+    sessionStorage.setItem(STORAGE_KEY,JSON.stringify({context:currentContext(),operation_id:operationId.value,request,
+      ...(scopePlan?{preview:preview.value,previewRequest:previewRequest.value}:{})}))
   }catch{
     error.value='浏览器无法保存本次 operation_id；为避免未知提交后重复创建，已阻止发送。'
     return
@@ -115,16 +181,19 @@ async function submit(){
   busy.value=true;error.value=''
   try{
     const result=await startCognitionTask(request)
+    if(scopePlan&&result.task_id!==operationId.value)throw new Error('任务标识与计划不一致')
     try{sessionStorage.removeItem(STORAGE_KEY)}catch{}
     try{await store.refresh()}catch{}
     emit('started',result)
   }catch(e){
-    const rejected=[400,401,403,404,405,413,415,422].includes(e.status)
-    if(rejected){
+    const rejected=[400,401,403,404,405,413,415,422].includes(e.status)||
+      (scopePlan&&e.status===409&&e.code==='PROFILE_PLAN_CHANGED')
+    if(rejected&&!retry){
       try{
         sessionStorage.removeItem(STORAGE_KEY)
         attemptedSignature.value=''
         operationId.value=newOperationId()
+        if(scopePlan)invalidatePreview()
         error.value=e.message+'。服务端明确拒绝了请求，可以修正参数后重新提交。'
       }catch{
         error.value=e.message+'。无法清除原操作标记；请勿更换 operation_id。'
@@ -157,14 +226,70 @@ async function submit(){
           <option v-for="model in models" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option>
         </select>
       </label>
-      <label>语义样本上限（1–100）
+      <label>{{scopePlan?'每包对象及规则样本上限（1–100）':'语义样本上限（1–100）'}}
         <input v-model.number="form.maximum" type="number" min="1" max="100" step="1" required :disabled="busy||Boolean(attemptedSignature)" />
       </label>
-      <label v-if="workflow==='data_cognition'&&target.dataset_id" class="check">
+      <template v-if="scopePlan">
+        <label>建设模式
+          <select v-model="form.mode" :disabled="busy||!!attemptedSignature">
+            <option value="build_missing">补缺或复用当前分类</option>
+            <option v-if="stagesFor(target.kind,'reclassify').length" value="reclassify">使用原规则重新分类</option>
+            <option value="rediscover">重新发现规则</option>
+            <option value="rebuild_selected">重建所选范围</option>
+          </select>
+        </label>
+        <label v-if="form.mode==='rebuild_selected'" class="full">重建原因
+          <input v-model="form.reason" required maxlength="1000" :disabled="busy||!!attemptedSignature"/>
+        </label>
+        <label>模型调用预算
+          <input v-model.number="form.maxCalls" type="number" min="1" step="1" required :disabled="busy||!!attemptedSignature"/>
+        </label>
+        <label>已报告 token 预算
+          <input v-model.number="form.maxTokens" type="number" min="1" step="1" required placeholder="请填写本次预算" :disabled="busy||!!attemptedSignature"/>
+        </label>
+        <fieldset class="full" :disabled="busy||!!attemptedSignature">
+          <legend>本次建设内容</legend>
+          <label v-for="stage in permitted" :key="stage" class="check">
+            <input v-model="form.stages" type="checkbox" :value="stage"/> {{stageNames[stage]}}
+          </label>
+          <details><summary>核对所选目标</summary><pre class="detail">{{JSON.stringify(target,null,2)}}</pre></details>
+        </fieldset>
+        <p class="notice full">每包最多 100 个对象，分包不限制总数。逐对象分析按实际缺口调用模型。token 用量在每次调用后核算。</p>
+        <div class="actions full">
+          <button type="button" :disabled="busy||modelsLoading||!!attemptedSignature||blockedByPending||!form.lead||!form.executor"
+            @click="planScope">归档当前目录并预览计划</button>
+        </div>
+        <div v-if="preview" class="notice full" role="status">
+          <p>计划 {{preview.plan_id}} · {{preview.status}} · Dataset {{preview.dataset_count??'未知'}} · 目标对象 {{preview.targets_total??'未知'}}</p>
+          <template v-if="preview.status!=='UNRESOLVED'">
+            <p>已知工作项 {{preview.planned_items}} · 分包 {{preview.pack_count}} · 可复用 {{preview.reusable_items}} · 尚需处理 {{preview.missing_items}}</p>
+            <p v-if="preview.pending_family_partitions">还有 {{preview.pending_family_partitions}} 个分区的字段族待分类后确定。含这些族的模型调用上限为 {{preview.estimated_call_upper_bound}} 次。</p>
+            <p v-if="preview.budget_pending" class="warn-text">按当前预算预计至少有 {{preview.budget_pending}} 次调用待后续计划处理。</p>
+            <p>{{actions[preview.action]}} · 平台未归属 {{preview.uncategorized_count}} · 本次规则样本 {{preview.sample_count}} · 预计调用 {{preview.estimated_model_calls}} 次</p>
+            <p>有效预算 {{preview.effective_budget.max_model_calls}} 次调用，{{preview.effective_budget.max_reported_tokens}} 个已报告 token</p>
+            <p v-if="preview.coverage">已有标签 {{preview.coverage.classified}} / {{preview.coverage.total}} · 未分类 {{preview.coverage.unclassified}} · 分类冲突 {{preview.coverage.conflicting}}</p>
+            <details><summary>查看分区和版本影响{{preview.impact_truncated?'（前 100 项）':''}}</summary>
+              <pre class="detail">{{JSON.stringify(preview.members_by_partition,null,2)}}</pre>
+              <p v-for="(row,i) in preview.impact" :key="i">第 {{row.pack}} 包 · {{stageNames[row.stage]}} · {{row.key.dataset_id||row.key.category_id||'范围'}} / {{row.key.entity_id}} · {{actions[row.action]}} · {{row.expected||'新建'}} {{row.reason}}</p>
+            </details>
+            <details><summary>核对计划与发布依据</summary>
+              <p class="mono">目录 {{preview.catalog_sha256}}</p>
+              <p class="mono">原分类 {{preview.expected||'尚未发布'}}</p>
+              <p class="mono">计划 {{preview.plan_sha256}}</p>
+            </details>
+          </template>
+          <p v-if="preview.missing_partitions?.length" class="warn-text">未读分区 {{preview.missing_partitions.join('、')}}
+            <button v-if="!preview.missing_partitions.includes('dataset_scope_catalog')" type="button" :disabled="busy||!!attemptedSignature" @click="prepareMissing">从平台准备这些字段目录，完成后请重新预览</button>
+          </p>
+          <label v-if="preview.status==='PARTIAL'" class="check"><input type="checkbox" v-model="form.acceptPartial" :disabled="busy||!!attemptedSignature"/>我接受本次部分覆盖和未处理范围</label>
+          <p v-for="reason in preview.blockers" :key="reason" class="warn-text">{{blockers[reason]||reason}}</p>
+        </div>
+      </template>
+      <label v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" class="check">
         <input v-model="form.includeFieldSemantics" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
         对样本字段逐一分析语义（最多额外 100 次模型调用）
       </label>
-      <label v-if="workflow==='data_cognition'&&target.dataset_id" class="check">
+      <label v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" class="check">
         <input v-model="form.includeDatasetSemantics" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
         构建独立 Dataset 语义画像
       </label>
@@ -172,9 +297,9 @@ async function submit(){
         <input v-model="form.includeSignalPatterns" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
         生成独立研究方法和信号模式建议（额外 1 次模型调用）
       </label>
-      <label class="full check">
+      <label v-if="!scopePlan||preview?.status==='READY'||preview?.status==='PARTIAL'&&form.acceptPartial" class="full check">
         <input v-model="form.allowModelCall" type="checkbox" required :disabled="busy||Boolean(attemptedSignature)" />
-        我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作
+        {{scopePlan?'我授权执行以上封存计划，仅在所示预算内调用模型':'我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作'}}
       </label>
       <p v-if="attemptedSignature" class="notice warn-text full">请求内容和 operation_id 已写入当前浏览器会话并冻结。若提交结果未知，只能核对或重试完全相同的请求。</p>
       <div v-if="blockedByPending||attemptedSignature" class="actions full"><button type="button" :disabled="busy" @click="reconcilePending">我已核对任务列表，清除待核实操作</button></div>

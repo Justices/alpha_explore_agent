@@ -14,7 +14,11 @@ async function requestJson(method, path, { body, signal, headers = {} } = {}) {
   let result
   try { result = await response.json() }
   catch { throw new ApiError(response.status, '工作台接口返回了无效 JSON。') }
-  if (!response.ok) throw new ApiError(response.status, result?.error || '请求失败（HTTP ' + response.status + '）')
+  if (!response.ok) {
+    const error=new ApiError(response.status, result?.error || '请求失败（HTTP ' + response.status + '）')
+    if(typeof result?.code==='string')error.code=result.code
+    throw error
+  }
   return { body: result, etag: response.headers.get('ETag') }
 }
 export function getJson(path, options) { return requestJson('GET', path, options) }

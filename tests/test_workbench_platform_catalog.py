@@ -1,6 +1,7 @@
 """Offline catalog selection contracts, no BRAIN login."""
 import unittest
 import json
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -51,23 +52,35 @@ class PlatformCatalogTests(unittest.TestCase):
                                 "rows": rows}
 
     def test_native_field_query_uses_shared_transport_and_separate_filter_cache(self):
+        from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
         scope = {"region":"USA", "delay":1, "universe":"TOP3000"}
         rows = [{"id":"x", "dataset":{"id":"a"}}]
+        self._publish_fixture(scope, [{"id": "a"}])
+        self.runtime.snapshots.account_namespace.return_value = "a" * 64
+        self.runtime.snapshots.lease.return_value = nullcontext()
+        query = CatalogQuery.create("get_datafields", {**scope, "dataset_id": "a"},
+                                    self.runtime.transport.client.base_url)
+        self.snapshots[self.service.state_root / query.relative] = {
+            "fields": rows, "metadata": {"fetched_at": datetime.now(timezone.utc).isoformat(),
+                                         "account_namespace": "a" * 64}}
         self.runtime.transport.paginate.return_value = rows
         filters = {"theme":"true", "alphaCount<":5, "coverage>":.8}
-        actual, _, source = self.catalog._native_field_matches(scope, "a", filters)
-        self.assertEqual(actual, rows)
-        self.assertEqual(source, "brain_api")
+        params = {**scope, "dataset_id": "a", "filter_source": "platform",
+                  "filters": {"theme": "1", "alpha_count_max": 5, "coverage_min": 80}}
+        actual = self.catalog.fields(**params)
+        self.assertEqual([row["id"] for row in actual["items"]], ["x"])
+        self.assertEqual(actual["filter_cache_status"], "brain_api")
         self.runtime.transport.paginate.assert_called_once_with("/data-fields", {
             **scope, "instrumentType":"EQUITY", "dataset.id":"a", **filters})
-        actual, _, source = self.catalog._native_field_matches(scope, "a", filters)
-        self.assertEqual(source, "file_cache")
+        self.assertEqual(self.catalog.fields(**params)["filter_cache_status"], "file_cache")
         self.runtime.transport.paginate.assert_called_once()
         self.service.catalog_maintenance.prepare.assert_not_called()
         self.runtime.transport.paginate.return_value = [{"id":"foreign","dataset":{"id":"b"}}]
+        self.service.catalog_maintenance.pull.side_effect = None
+        self.service.catalog_maintenance.pull.return_value = rows
         from alpha_research.integrations.brain.common import PlatformError
         with self.assertRaises(PlatformError):
-            self.catalog._native_field_matches(scope, "a", filters, refresh=True)
+            self.catalog.fields(**params, refresh=True)
 
     def test_platform_cascades_and_union(self):
         rows = self.catalog.datasets("USA", 1, refresh=True)

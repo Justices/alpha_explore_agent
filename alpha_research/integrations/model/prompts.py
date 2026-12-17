@@ -4,9 +4,20 @@ from alpha_research.domain.field_probe_policy import (
     FIELD_EVIDENCE_KEYS,
     REQUIRED_FIELD_DIMENSIONS,
 )
+from alpha_research.domain.profile_semantic_schema import AXES, TASKS
 
 
 TASK_INSTRUCTIONS = {
+    **{task: (
+        f"Analyze only this {entity} using the supplied native definitions. Return exactly "
+        "{claims, limitations}. Each claim has {axis, statement, support_member_ids, limitations}. "
+        "Use one claim per supported axis, at most 24 claims, statements up to 1200 characters, "
+        "limitations up to 1000 characters, and at most 32 overall limitations. Cite only the supplied "
+        "representative IDs. Contrast nonmembers without citing them as support. Distinguish common "
+        "traits from variants and give uncertainty and failure criteria. Use empty claims for insufficient "
+        "evidence. No invented facts, observed metrics, performance, tools or simulations. Allowed axes "
+        + ", ".join(sorted(AXES[entity]))
+    ) for entity, task in TASKS.items()},
     "discover_dataset_semantics_v1": (
         "Analyze only the frozen native Dataset definition and its bounded field sample. Return exactly "
         "{claims, limitations}. Each claim has {axis, statement, limitations}; axes are economic_domain, "

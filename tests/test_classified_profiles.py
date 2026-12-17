@@ -1,6 +1,6 @@
 """Pure and repository-level contracts for the first data profile layer."""
 import unittest
-from tempfile import TemporaryDirectory
+from tests.portable_temp import TemporaryDirectory
 from types import SimpleNamespace
 
 from alpha_research.knowledge.classified_profiles import classified_profiles

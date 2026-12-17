@@ -85,7 +85,12 @@ class ModelInvocationService:
             else None,
         )
 
-    def invoke(self, request):
+    def usage_status(self, research_id):
+        if self.budget is None:
+            raise ModelError("recorded usage requires the governed model ledger")
+        return self.budget.status(research_id)
+
+    def invoke(self, request, *, replay_only=False):
         if not isinstance(request, DecisionRequest):
             raise ModelError("recorded invocation requires an explicit DecisionRequest")
         identity = request.identity
@@ -103,7 +108,7 @@ class ModelInvocationService:
                     )
                 logger.debug("model_queue wait_ms=%.3f",
                              (time.monotonic() - waiting_since) * 1000)
-                return self._execute_model_call(request)
+                return self._execute_model_call(request, replay_only=replay_only)
         except WriterLockError as exc:
             raise ModelError(
                 "another model call is active for this research or batch"
@@ -314,7 +319,7 @@ class ModelInvocationService:
             ),
         )
 
-    def _execute_model_call(self, request):
+    def _execute_model_call(self, request, *, replay_only=False):
         identity = request.identity
         task, context, knowledge_pack_ref = (
             request.task,
@@ -368,6 +373,8 @@ class ModelInvocationService:
             return DecisionResult.create(
                 recovered_identity, replayed_call[0], replay, replayed=True
             )
+        if replay_only:
+            raise ModelError("verified response required for this previously attempted decision")
         if self.budget is not None:
             self.budget.reserve(
                 identity.research_id,

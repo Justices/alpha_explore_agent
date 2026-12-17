@@ -209,6 +209,99 @@ test('all migrated routes render without issuing platform writes',async({page})=
   expect(pageErrors).toEqual([])
 })
 
+test('profile build binds authorized partial plan to the original budget and operation',async({page})=>{
+  await mockWorkbenchApi(page,{cognitionEnabled:true})
+  const sha='5'.repeat(64),scope={region:'USA',delay:1,universe:'TOP3000'},previews=[],starts=[]
+  await page.route('**/api/catalog/datasets?**',route=>route.fulfill({json:mockDatasetPage({
+    ...scope,source:'BRAIN',complete:true,missing_universes:[],snapshot_sha256:sha,
+    datasets:[{id:'d1',name:'Estimates'}],categories:[]},new URL(route.request().url()).searchParams)}))
+  await page.route('**/api/catalog/pull',route=>route.fulfill({json:{status:'RETAINED',catalog_sha256:sha,scope,targets_total:1}}))
+  await page.route('**/api/intelligence/profile-plans',route=>{
+    const payload=route.request().postDataJSON()
+    previews.push(payload)
+    return route.fulfill({json:{plan_id:payload.operation_id,mode:payload.mode,status:'PARTIAL',
+      catalog_sha256:sha,plan_sha256:'6'.repeat(64),planned_items:103,pack_count:2,dataset_count:1,
+      targets_total:101,blockers:[],missing_partitions:[],sample_count:10,estimated_model_calls:101,
+      budget_pending:100,effective_budget:{max_model_calls:1,max_reported_tokens:payload.max_reported_tokens}}})
+  })
+  await page.route('**/api/intelligence/tasks',route=>{
+    const request=route.request().postDataJSON()
+    starts.push(request)
+    return route.fulfill({status:202,json:{task_id:request.operation_id}})
+  })
+  await page.goto('/#/data/build?region=USA&delay=1&universe=TOP3000&target=scope')
+  await page.getByRole('button',{name:'读取平台范围'}).click()
+  await page.getByRole('button',{name:'制定全范围分类计划'}).click()
+  await page.getByLabel('Lead 模型').selectOption('deepseek-flash')
+  await page.getByLabel('Executor 模型').selectOption('codex-cli')
+  const budget=page.getByLabel('已报告 token 预算')
+  await budget.fill('500')
+  const preview=page.getByRole('button',{name:'归档当前目录并预览计划'})
+  await preview.click()
+  const accept=page.getByLabel('我接受本次部分覆盖和未处理范围')
+  await expect(accept).toBeVisible()
+  await budget.fill('800')
+  await expect(accept).toHaveCount(0)
+  await preview.click()
+  await accept.check()
+  const submit=page.getByRole('button',{name:'启动认知任务'})
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('我授权执行以上封存计划').check()
+  await submit.click()
+  await expect(page.getByRole('status').filter({hasText:'认知任务已受理'})).toBeVisible()
+  expect(previews).toHaveLength(2)
+  expect(previews[0].operation_id).not.toBe(previews[1].operation_id)
+  expect(starts).toHaveLength(1)
+  expect(starts[0]).toMatchObject({accept_partial:true,plan_sha256:'6'.repeat(64),operation_id:previews[1].operation_id})
+})
+
+test('scope Dataset classification separates native membership and drops expired member pages',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{cognitionEnabled:true})
+  const scope={region:'USA',delay:1,universe:'TOP3000'}
+  const datasets=[{id:'analyst10',name:'Analyst estimates',categories:['analyst']},
+    {id:'opaque',name:'Other source',categories:[]}]
+  const taxonomy='a'.repeat(64),catalog='b'.repeat(64)
+  let expired=false
+  await page.route('**/api/catalog/datasets?**',route=>route.fulfill({json:mockDatasetPage({
+    ...scope,source:'BRAIN',complete:true,missing_universes:[],datasets,
+    categories:[{id:'analyst',name:'Analyst'}]},new URL(route.request().url()).searchParams)}))
+  await page.route('**/api/data-profiles/structure?**',route=>{
+    const params=new URL(route.request().url()).searchParams
+    if(params.get('kind')==='categories'){
+      return route.fulfill({json:{view:'categories',scope,complete:true,category_count:1,
+        unique_dataset_count:2,uncategorized_count:1,...mockPage([{id:'analyst',name:'Analyst',dataset_count:1}],params),
+        scope_dataset_taxonomy:expired?{status:'STALE'}:{status:'PROPOSED',sha256:taxonomy,catalog_sha256:catalog,
+          coverage:{total:2,classified:1,unclassified:1,conflicting:0},sample_count:1,
+          profile:{catalog_sha256:catalog,rule_version:'c'.repeat(64),semantic_claims:[]}}}})
+    }
+    if(expired)return route.fulfill({status:409,json:{error:'目录已变化，请重新查询分类概览'}})
+    const member={...datasets[1],category_id:null,classification_status:'UNCLASSIFIED',
+      classification:[],conflicting_axes:[]}
+    return route.fulfill({json:{view:'scope_members',scope,version:'d'.repeat(64),
+      catalog_sha256:catalog,taxonomy_sha256:taxonomy,filter:params.get('filter'),...mockPage([member],params)}})
+  })
+  await page.goto('/#/data-intelligence')
+  await page.getByLabel('Region',{exact:true}).selectOption('USA')
+  await page.getByLabel('Delay',{exact:true}).selectOption('1')
+  await page.getByLabel('Universe',{exact:true}).selectOption('TOP3000')
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  const overview=page.getByRole('region',{name:'全范围 Dataset 经济分类'})
+  await expect(overview).toContainText('覆盖率 50%')
+  await expect(overview).toContainText('规则发现样本 1')
+  await overview.getByRole('button',{name:'平台未归属 1'}).click()
+  const table=overview.getByRole('table',{name:'全范围分类成员'})
+  await expect(table).toContainText('opaque')
+  await expect(table).toContainText('未分类')
+  expired=true
+  await overview.getByRole('button',{name:'搜索成员'}).click()
+  await expect(overview.getByRole('alert')).toContainText('目录已变化')
+  await expect(table).toHaveCount(0)
+  await overview.getByRole('button',{name:'重读分类概览'}).click()
+  await expect(overview).toContainText('原分类无法用于当前范围')
+  await expect(overview).not.toContainText('50%')
+  expect(writes).toEqual([])
+})
+
 test('audit history exposes all stored metrics and gate evidence without recalculating qualification',async({page})=>{
   await mockWorkbenchApi(page)
   await page.goto('/#/audit')

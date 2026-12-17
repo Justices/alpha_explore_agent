@@ -13,13 +13,21 @@ class CognitionDecisionPort(Protocol):
     def decide(self, task: str, context: dict) -> dict: ...
 
 
-def sample_context(partition, *, maximum=100):
+def sample_context(partition, *, maximum=100, member_ids=None):
     if type(maximum) is not int or not 1 <= maximum <= 100:
         raise ValueError("invalid cognition sample size")
     rows = sorted(partition["rows"], key=lambda row: row["id"])
     # Spread the sample across the sorted catalog rather than take its first family.
     count = min(maximum, len(rows))
-    selected = [rows[i * len(rows) // count] for i in range(count)] if count else []
+    if member_ids is None:
+        selected = [rows[i * len(rows) // count] for i in range(count)] if count else []
+    else:
+        index = {row["id"]: row for row in rows}
+        if (len(index) != len(rows) or not isinstance(member_ids, list)
+                or len(member_ids) != count or len(set(member_ids)) != count
+                or any(member not in index for member in member_ids)):
+            raise ValueError("frozen rule sample differs from catalog")
+        selected = [index[member] for member in member_ids]
     members = []
     for row in selected:
         item = {"id": row["id"]}
@@ -36,6 +44,12 @@ def sample_context(partition, *, maximum=100):
                "kind": partition["evidence"]["kind"], "members": members,
                "sample_count": len(members), "total_count": len(rows),
                "sample_complete": len(members) == len(rows)}
+    if context["kind"] == "dataset_scope_catalog":
+        context["target"] = "scope"
+        context["classification_unit"] = "Dataset"
+        context["classification_constraints"] = (
+            "Classify entire Datasets by economic object, source, information type or timing. "
+            "Use only id, name or description rules. Never infer a field_family or measured results.")
     if len(canonical_json_bytes(context)) > 60000:
         raise ValueError("cognition sample exceeds evidence budget; choose a smaller sample")
     if partition.get("cognition_schema_version") in (2, 3):

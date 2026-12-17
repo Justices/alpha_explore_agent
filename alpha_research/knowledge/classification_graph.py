@@ -48,6 +48,8 @@ class ClassificationGraph:
         if offset > len(rows):
             raise ValueError("invalid graph offset")
         assignments = classification["assignments"] if classification else {}
+        families = {f["label"]: f["family_id"] for f in
+                    taxonomy.get("classified_profiles", {}).get("field_families", [])}
         # Stable bounded edge limit in addition to the member page limit.
         # Omitting excess classification edges is explicit, never silent.
         omitted = 0
@@ -63,9 +65,12 @@ class ClassificationGraph:
                     omitted += 1
                     continue
                 tag_type = "FIELD_FAMILY" if root_type == "DATASET" and tag["axis"] == "field_family" else "TAXON"
-                tag_id = node_id(tag_type, [tag["axis"], tag["label"]])
+                family = families.get(tag["label"]) if tag_type == "FIELD_FAMILY" else None
+                tag_id = node_id(tag_type, family or [tag["axis"], tag["label"]])
                 nodes[tag_id] = {"id": tag_id, "type": tag_type, "label": tag["label"], "axis": tag["axis"]}
-                edges.append({"source": member, "target": tag_id, "type": "CLASSIFIED_AS",
+                if family:
+                    nodes[tag_id]["family_id"] = family
+                edges.append({"source": member, "target": tag_id, "type": "MEMBER_OF" if family else "CLASSIFIED_AS",
                               "evidence_kind": "SEMANTIC_INFERRED", "sha256": taxonomy["taxonomy_sha256"],
                               "rule_ids": tag["rule_ids"]})
         # Relations are paged by their source member; a neighbor may be outside
