@@ -14,6 +14,21 @@ async function createRegularCase(page,name){
 }
 const recordPost=request=>request.url().endsWith('/api/workbench-records')&&request.method()==='POST'
 
+test('Python static routes serve overview, task and result chunks including Vue helpers',async({page})=>{
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  page.on('response',res=>{
+    if(new URL(res.url()).pathname.startsWith('/assets/') && !res.ok())errors.push(res.url())
+  })
+  await page.goto('/#/overview')
+  await expect(page.getByRole('heading',{name:'最近创建的任务'})).toBeVisible()
+  await page.getByRole('link',{name:'Alpha 研究',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'任务列表'})).toBeVisible()
+  await page.getByRole('link',{name:'研究成果',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'回测记录'})).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser sessions',async({page,context})=>{
   const pageErrors=[]
   page.on('pageerror',error=>pageErrors.push(error.message))

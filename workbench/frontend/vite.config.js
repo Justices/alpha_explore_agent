@@ -28,6 +28,8 @@ export default defineConfig({
     }
   },
   build: {
+    // Keep generated helper chunks within the Workbench asset naming contract.
+    rolldownOptions: {output: {chunkFileNames:'assets/chunk-[name]-[hash].js'}},
     outDir: 'dist',
     emptyOutDir: true
   }

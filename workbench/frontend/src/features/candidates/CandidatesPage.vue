@@ -1,4 +1,5 @@
 <script setup>
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -63,20 +64,30 @@ function detail(row){
   },null,2)
 }
 function clearFilters(){Object.assign(filters,defaults)}
-const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono"},{"key":"c1","label":"Workflow / Region"},{"key":"c2","label":"Candidate"},{"key":"c3","label":"Preferred"},{"key":"c4","label":"RA fail count"},{"key":"c5","label":"本地 SC 预检"},{"key":"c6","label":"Sharpe / Fitness"},{"key":"c7","label":"Turnover / Drawdown"},{"key":"c8","label":"PC / SC"},{"key":"c9","label":"评估证据"},{"key":"c10","label":"对比","required":true}]
+const metricFilters=computed(()=>['minSharpe','minFitness','maxTurnover','maxDrawdown','metric','minMetric','maxMetric']
+  .filter(key=>filters[key]!==''&&filters[key]!=null).length)
+const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono"},{"key":"c1","label":"Workflow / Region"},{"key":"c2","label":"Candidate"},{"key":"c3","label":"Preferred"},{"key":"c4","hiddenByDefault":true,"label":"RA fail count"},{"key":"c5","label":"本地 SC 预检"},{"key":"c6","label":"Sharpe / Fitness"},{"key":"c7","hiddenByDefault":true,"label":"Turnover / Drawdown"},{"key":"c8","hiddenByDefault":true,"label":"PC / SC"},{"key":"c9","label":"评估证据","required":true},{"key":"c10","label":"对比","required":true}]
 </script>
 <template>
-  <StatePanel :title="viewTitle+' · 仅浏览，不计算资格'" :error="''" :loading="false" :empty="false">
-    <p class="notice">筛选条件仅用于缩小研究浏览范围，不等于 RA、相关性、Candidate 或 Preferred 通过。Agent 指标必须绑定唯一非模拟评估证据；手工 Alpha 始终单独标记为非权威。</p>
-    <p v-if="agentError" class="notice error" role="alert">Agent 成果不可读：{{ agentError }}</p>
-    <p v-if="agentLoading" class="notice">正在读取 Agent Candidate 池…</p>
-    <p v-else-if="!agentAvailable" class="notice warn-text">Agent Candidate 池不可读取或尚未发布；不会用手工记录代替。请刷新状态后重试。</p>
-    <p v-else class="notice">Agent Candidate {{ pool.candidate_count ?? '未知' }} · Preferred {{ pool.preferred_count ?? '未知' }} · 当前索引记录 {{ pool.alpha_count ?? '未知' }}。</p>
+  <StatePanel :title="viewTitle+' 列表'">
+    <template #actions>
+      <RouterLink v-if="!selected.length" to="/compare">指标对比</RouterLink>
+      <button v-else type="button" class="primary" @click="compareSelected">对比所选（{{selected.length}}/4）</button>
+    </template>
+    <p v-if="agentError" class="notice error" role="alert">读取失败。{{agentError}}</p>
+    <p v-else-if="agentLoading" role="status">正在读取结果…</p>
+    <p v-else-if="!agentAvailable" class="warn-text">资格记录不可用或尚未发布，请刷新重试。</p>
+    <p v-else>仅显示已获相应资格的 Alpha。筛选不会改变资格。失败与待补项可在审核历史中查看。</p>
     <div class="candidate-filters">
       <label>Alpha / Candidate ID<input v-model="filters.query" type="search" placeholder="搜索标识" /></label>
       <label>Region<select v-model="filters.region"><option value="">全部 Region</option><option v-for="value in options.regions" :key="value" :value="value">{{ value }}</option></select></label>
       <label>Workflow<select v-model="filters.workflow"><option value="">全部 Workflow</option><option v-for="value in options.workflows" :key="value" :value="value">{{ value }}</option></select></label>
-      <p class="notice">当前视图仅显示服务端已判定的 {{viewTitle}}，历史失败及待补证据请查看审核历史。</p>
+      <label>Alpha ID 排序<select :value="agentDirection" @change="orderAgent($event.target.value)"><option value="asc">升序</option><option value="desc">降序</option></select></label>
+    </div>
+    <details>
+      <summary>更多指标筛选{{metricFilters?'（已设置 '+metricFilters+' 项）':''}}</summary>
+      <p>缺失或未核验的指标不匹配数值条件。</p>
+      <div class="candidate-filters">
       <label>Sharpe ≥<input v-model="filters.minSharpe" type="number" step="any" /></label>
       <label>Fitness ≥<input v-model="filters.minFitness" type="number" step="any" /></label>
       <label>Turnover ≤<input v-model="filters.maxTurnover" type="number" step="any" /></label>
@@ -84,18 +95,15 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
       <label>其他指标<select v-model="filters.metric"><option value="">不启用</option><option v-for="key in options.metrics" :key="key" :value="key">{{ key }}</option></select></label>
       <label>所选指标 ≥<input v-model="filters.minMetric" type="number" step="any" /></label>
       <label>所选指标 ≤<input v-model="filters.maxMetric" type="number" step="any" /></label>
-      <div class="actions"><button type="button" @click="clearFilters">清空筛选</button><button type="button" @click="refresh">刷新结果</button><button type="button" class="primary" :disabled="!selected.length" @click="compareSelected">对比所选（{{ selected.length }}/4）</button></div>
+      </div>
+    </details>
+    <div class="actions">
+      <button type="button" @click="clearFilters">清空筛选</button>
+      <button type="button" @click="refresh">刷新结果</button>
+      <button v-for="key in selected" :key="key" type="button" @click="removeSelection(key)">移除 {{key.slice(key.indexOf(':')+1)}}</button>
     </div>
-    <div v-if="selected.length" class="actions"><span>跨页已选：</span><button v-for="key in selected" :key="key" type="button" @click="removeSelection(key)">移除 {{ key }}</button></div>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-    <p class="notice">启用数值条件时，缺失或未核验指标不会被当作 0，也不会匹配该条件。当前筛选：{{ agentAvailable ? agentPage.total : '未知' }} 条。<RouterLink to="/audit">审核历史</RouterLink> · <RouterLink to="/compare">打开对比工作区（含手工记录）</RouterLink>。</p>
-  </StatePanel>
-
-  <StatePanel :title="viewTitle+' · 服务端资格索引'" :error="''" :loading="false" :empty="false">
-    <div class="actions"><label>Alpha ID 排序<select :value="agentDirection" @change="orderAgent($event.target.value)"><option value="asc">升序</option><option value="desc">降序</option></select></label></div>
-    <p v-if="agentLoading" class="notice">读取当前页…</p>
-    <p v-if="agentAvailable && !visibleAgents.length" class="notice">当前筛选没有匹配的 Agent Alpha。</p>
-    <p v-if="!agentAvailable" class="notice">Candidate 池状态未知；本区不展示手工记录替代结果。</p>
+    <p v-if="agentAvailable && !visibleAgents.length">没有匹配的{{viewTitle}}。</p>
     <BulkSelection :keys="visibleAgents.map(row=>row.key)" :selected="selected" :limit="4" :busy="agentLoading||!agentAvailable" @select-page="selected=mergeSelection(selected,visibleAgents.map(row=>row.key),4)||selected" @deselect-page="selected=removeSelectionKeys(selected,visibleAgents.map(row=>row.key))" @clear="selected=[]"/>
     <DataTable v-if="agentAvailable && visibleAgents.length" :columns="agentColumns" :rows="visibleAgents" row-key="key" layout-key="candidate-agent" label="Agent Candidate 池">
       <template #cell-c0="{row}">{{ row.alphaId }}</template>
@@ -107,9 +115,16 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
       <template #cell-c6="{row}">{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</template>
       <template #cell-c7="{row}">{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</template>
       <template #cell-c8="{row}">{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</template>
-      <template #cell-c9="{row}">{{ row.evidenceAvailable ? '唯一 SHA 匹配' : '评估明细待核验' }}</template>
+      <template #cell-c9="{row}">{{ row.evidenceAvailable ? '已匹配' : '评估明细待核验' }}</template>
       <template #cell-c10="{row}"><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></template>
-      <template #detail="{row}"><details><summary>{{ row.alphaId }} · 研究与证据详情</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
+      <template #detail="{row}"><OnDemandDetails :label="row.alphaId+' · 研究与证据详情'">
+        <p v-if="row.expression">表达式 {{row.expression}}</p>
+        <p v-if="row.idea">研究思路 {{row.idea}}</p>
+        <p>RA 失败项 {{getValue(row,'ra')}} · PC {{getValue(row,'metrics.prod')}} · SC {{getValue(row,'metrics.self')}}</p>
+        <p v-if="row.failures?.length" class="error">失败 {{getValue(row,'failures')}}</p>
+        <p v-if="row.pending?.length" class="warn-text">待补 {{getValue(row,'pending')}}</p>
+        <OnDemandDetails label="核对原始证据"><pre class="detail">{{detail(row)}}</pre></OnDemandDetails>
+      </OnDemandDetails></template>
     </DataTable>
     <PaginationControls :result="agentAvailable?agentPage:null" :page-size="agentSize" :busy="agentLoading" @page="goAgent" @size="resizeAgent" />
   </StatePanel>

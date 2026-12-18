@@ -34,7 +34,9 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
 }
 async function openTask(page,id=taskId){
   await page.goto('/#/tasks')
-  await page.locator('tr').filter({hasText:id}).getByRole('link',{name:'查看任务'}).click()
+  const link=page.getByRole('link',{name:'查看任务',exact:true})
+  await expect(link).toHaveAttribute('href','#/tasks/'+id)
+  await link.click()
   await expect(page.getByRole('heading',{name:'任务详情',exact:true})).toBeVisible()
 }
 test('recovery submits only generation and server evidence token, not a filesystem path',async({page})=>{
@@ -81,11 +83,16 @@ test('task list reads bounded server pages without detail polling and searches c
   const rows=Array.from({length:41},(_,i)=>({...task,task_id:i.toString(16).padStart(32,'0')}))
   const {reads,writes}=await installTaskApi(page,rows)
   await page.goto('/#/tasks')
-  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'研究任务',exact:true})})
+  const panel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'任务列表',exact:true})})
   await expect(panel.getByText('共 41 条 · 第 1/3 页')).toBeVisible()
   await panel.getByRole('button',{name:'末页'}).click()
   await expect(panel.getByText('共 41 条 · 第 3/3 页')).toBeVisible()
+  await expect(panel.getByText(rows[40].task_id)).toHaveCount(0)
+  await panel.locator('.table-settings summary').click()
+  await panel.getByRole('checkbox',{name:'任务编号'}).check()
   await expect(panel.getByText(rows[40].task_id)).toBeVisible()
+  await panel.getByRole('button',{name:'恢复默认列'}).click()
+  await expect(panel.getByText(rows[40].task_id)).toHaveCount(0)
   await panel.getByLabel('搜索').fill(rows[5].task_id)
   await panel.getByRole('button',{name:'查询'}).click()
   await expect(panel.getByText('共 1 条 · 第 1/1 页')).toBeVisible()

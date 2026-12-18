@@ -1,4 +1,6 @@
 <script setup>
+import {scopeLabel,statusLabel} from '../../shared/ui/research-labels.js'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
@@ -86,18 +88,19 @@ async function openSummary(row){
 }
 function changeSummaryPage(page){loadSummaryPage(page)}
 function changeSummaryPageSize(size){summaryPageSize.value=size;loadSummaryPage(1)}
-const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"mono"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"预算"},{"key":"c5","label":"操作","required":true}]
+const viewLabels={subtasks:'数据集进度',unresolved:'未解决项',unselected_datasets:'未选数据集',selected_datasets:'已选数据集'}
+const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class":"wrap"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"预算"},{"key":"c5","label":"操作","required":true}]
 </script>
 <template>
   <StatePanel :title="props.taskId?'Regular Campaign · 范围与预算':'未归属 Regular 历史证据'" :empty="false">
     <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="Campaign ID" @search="search" @order="order" @refresh="refresh" />
     <p v-if="queryError" class="notice error" role="alert">{{ queryError }}</p>
     <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
-    <p class="notice">此处迁移旧版 Campaign 管理：显示用户硬约束、Dataset 子任务、覆盖率、预算与失败证据。恢复与持续研究沿用原任务模型快照；缺少快照时禁止猜测。删除只作用于本地研究证据，不会撤销已发送的平台请求。</p>
+    <p v-if="!props.taskId">以下为未关联任务的历史研究。接续时需核对原始范围，删除本地记录不会撤销平台请求。</p>
     <p v-if="campaignPage && !campaigns.length" class="notice">当前查询没有匹配的 Regular Campaign 记录。</p>
     <DataTable v-if="campaigns.length" :columns="campaignColumns" :rows="campaigns" :row-key="row=>campaignId(row)+':'+(row.task_id||'')+':'+(row.path||'')" layout-key="campaigns" label="Campaign 管理">
-      <template #cell-c0="{row}">{{ campaignId(row) }}</template>
-      <template #cell-c1="{row}">{{ row.status||'未知' }} <span v-if="row.contract_compatible===false" class="tag warn">旧契约不可续跑</span></template>
+      <template #cell-c0="{row}">{{ scopeLabel(row.request||row.active_scope||row) }}<div class="mono muted" :title="campaignId(row)">{{props.taskId?campaignId(row).slice(0,8):campaignId(row)}}</div></template>
+      <template #cell-c1="{row}">{{ statusLabel(row.status) }} <span v-if="row.contract_compatible===false" class="tag warn">旧契约不可续跑</span></template>
       <template #cell-c2="{row}">{{ row.batches_completed??'未知' }} / {{ row.batches_attempted??'未知' }}</template>
       <template #cell-c3="{row}">{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</template>
       <template #cell-c4="{row}">{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</template>
@@ -108,22 +111,31 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
           <button v-if="!props.taskId&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
         </div></template>
       <template #detail="{row}">
-        <details><summary>范围、预算与数量摘要 · {{ campaignId(row) }}</summary><pre class="detail">{{ detail(row) }}</pre></details>
-        <div class="actions">
-          <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'subtasks',1)">Dataset 子任务页</button>
-          <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'unresolved',1)">未解决项页</button>
-          <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'unselected_datasets',1)">未选择 Dataset 页</button>
-          <button type="button" :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)" @click="loadDetail(row,'selected_datasets',1)">已选 Dataset 页</button>
-        </div>
+        <details>
+          <summary>范围详情 · 数据集任务 {{row.subtasks_count??'未知'}} · 未解决 {{row.unresolved_count??'未知'}}</summary>
+          <div class="actions">
+            <button v-for="(label,view) in viewLabels" :key="view" type="button"
+              :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)"
+              @click="loadDetail(row,view,1)">{{label}}</button>
+          </div>
+          <details><summary>原始范围与预算 · {{campaignId(row)}}</summary><pre class="detail">{{ detail(row) }}</pre></details>
+        </details>
       </template>
     </DataTable>
     <PaginationControls :result="campaignPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <section v-if="detailTarget" class="panel" aria-label="Campaign 分页详情">
-      <div class="panel-head"><h3>Campaign 详情 · {{ campaignId(detailTarget) }} · {{ detailView }}</h3><button type="button" :disabled="detailLoading" @click="detailTarget=null;detailResult=null">关闭</button></div>
+      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · {{ campaignId(detailTarget).slice(0,8) }}</h3><button type="button" :disabled="detailLoading" @click="detailTarget=null;detailResult=null">关闭</button></div>
       <p v-if="detailError" class="notice error" role="alert">{{ detailError }}</p>
       <p v-if="detailLoading" class="notice">正在读取 Campaign 详情页…</p>
       <div v-if="detailResult?.items?.length" class="cards">
-        <article v-for="(item,index) in detailResult.items" :key="item.dataset_id||item.id||item.item_index||index" class="card"><pre class="detail">{{ JSON.stringify(item,null,2) }}</pre></article>
+        <article v-for="(item,index) in detailResult.items" :key="index" class="card">
+          <h3>{{item.dataset_id||item.alpha_id||item.id||'记录 '+(index+1)}}</h3>
+          <template v-if="detailView==='subtasks'||detailView==='unresolved'">
+            <p>{{statusLabel(item.status)}} · {{scopeLabel(item.scope||item)}}</p>
+            <p v-if="item.reason||item.message">{{item.reason||item.message}}</p>
+            <details><summary>查看原始记录</summary><pre class="detail">{{JSON.stringify(item,null,2)}}</pre></details>
+          </template>
+        </article>
       </div>
       <p v-else-if="detailResult" class="notice">当前详情视图没有匹配记录。</p>
       <PaginationControls :result="detailResult" :page-size="detailPageSize" :busy="detailLoading" :sizes="[10,20,50,100]" @page="changeDetailPage" @size="changeDetailPageSize" />
@@ -147,6 +159,6 @@ const campaignColumns=[{"key":"c0","label":"Campaign","required":true,"class":"m
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="summaryLoading" class="notice">正在读取研究漏斗分页…</p>
     <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :attempts-busy="summaryLoading" @page="changeSummaryPage" @size="changeSummaryPageSize" />
-    <details v-if="summary" open><summary>研究复盘 · {{ summaryId }}</summary><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></details>
+    <OnDemandDetails v-if="summary" :label="'原始复盘记录 · '+summaryId.slice(0,8)"><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>

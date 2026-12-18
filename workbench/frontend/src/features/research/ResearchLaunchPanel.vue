@@ -5,7 +5,7 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
-import { listModels, platformSettings, readSlots, issuePlan, issueLaunch } from '../../shared/api/research.js'
+import { listModels, platformSettings, issuePlan, issueLaunch } from '../../shared/api/research.js'
 import { catalogDatasetPage } from '../../shared/api/catalog.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
 import { makeResearchRequest, isResearchRequestReady } from './requests.js'
@@ -17,7 +17,7 @@ const form = reactive({
   ppa:false, continuous:true, max_batches:'', max_simulations:'',
   simulation_slots:'1', max_iterations:'1'
 })
-const settings = ref(null), models = ref([]), catalog = ref(null), slots = ref(null), categoryOptions=ref([])
+const settings = ref(null), models = ref([]), catalog = ref(null), categoryOptions=ref([])
 const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
 const datasetPage = ref(1), datasetPageSize = ref(20), selectedDatasetMetadata = new Map()
 let datasetSearchTimer = null, bulkGeneration = 0, bulkAbort = null
@@ -44,17 +44,24 @@ const researchReady = computed(() => ready.value && models.value.length > 0 && i
 const catalogStatus = computed(() => !catalog.value ? '目录尚未读取' : catalog.value.complete
   ? '有效目录 · ' + (catalog.value.cache_status || '来源未标记')
   : '目录不完整：' + (catalog.value.missing_universes || []).join('、'))
-watch(() => store.slots, value => { if (value) slots.value = value }, { immediate:true })
+const launchHint = computed(() => {
+  if (!store.credentials?.configured || busy.value || requiresReview.value) return ''
+  if (optionsLoading.value) return '正在读取可选范围和模型…'
+  if (!scopeReady.value) return '请选择研究地区。'
+  if (form.workflow === 'regular' && !ready.value) return '请先确认数据集目录完整且有匹配项。'
+  try { makeResearchRequest(form,selected.value,'research'); return '' }
+  catch (e) { return e.message }
+})
 
 async function refreshOptions(force = false) {
   if (!store.credentials?.configured) return
   optionsLoading.value = true
-  const res = await Promise.allSettled([platformSettings(force), listModels(), readSlots()])
+  if (force) store.refreshLaunchState()
+  const res = await Promise.allSettled([platformSettings(force), listModels()])
   if (res[0].status === 'fulfilled') settings.value = res[0].value
   else { settings.value = null; error.value = res[0].reason.message }
   if (res[1].status === 'fulfilled') models.value = res[1].value
   else { models.value = []; error.value = '模型注册中心不可用：' + res[1].reason.message }
-  slots.value = res[2].status === 'fulfilled' ? res[2].value : null
   optionsLoading.value = false
 }
 function cancelDatasetBulk(){bulkGeneration++;bulkAbort?.abort();bulkBusy.value=false}
@@ -225,67 +232,75 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
 </script>
 
 <template>
-  <StatePanel title="创建研究 / 平台范围预检">
-    <p class="notice">Regular、PPA、Super、指定 Alpha 优化共用现有 Agent 编排。已填写的 Region/Dataset/Category/Universe 是硬约束，留空项保留探索语义。</p>
+  <StatePanel title="选择研究范围">
+    <template #actions>
+      <button type="button" :disabled="busy || optionsLoading || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</button>
+    </template>
     <p v-if="store.errors.credentials" class="notice error">{{ store.errors.credentials }}</p>
     <div v-if="!store.credentials?.configured" class="notice warn-text">
       BRAIN 凭证未配置；不可发起平台研究。
       <RouterLink to="/system">前往系统管理配置凭证</RouterLink>
     </div>
     <div class="form-grid">
-      <label>工作流
+      <label>研究类型
         <select v-model="form.workflow" @change="changeWorkflow">
           <option value="regular">Regular / PPA</option>
           <option value="super">Super Alpha</option>
           <option value="optimization">指定 Alpha 优化</option>
         </select>
       </label>
-      <label>Region{{ form.workflow === 'optimization' ? '（可留空，以来源为准）' : '（必选）' }}
+      <label>地区 Region{{ form.workflow === 'optimization' ? '（可留空，以来源为准）' : '（必选）' }}
         <select v-model="form.region" :disabled="optionsLoading || !store.credentials?.configured" @change="changeRegion">
           <option value="">{{ form.workflow === 'optimization' ? '从来源 Alpha 自动确定' : '请选择实际平台 Region' }}</option>
           <option v-for="region in regions" :key="region" :value="region">{{ region }}</option>
         </select>
       </label>
       <template v-if="form.workflow==='regular'">
-        <label>Delay<input value="1" readonly /></label>
-        <label>Universe（可选）
+        <label>延迟天数 Delay<input value="1" readonly /></label>
+        <label>股票池 Universe（可选）
           <select v-model="form.universe" :disabled="!form.region" @change="changeUniverse">
             <option value="">探索全部有效 Universe</option>
             <option v-for="u in universes" :key="u" :value="u">{{ u }}</option>
           </select>
         </label>
-        <label>Category（可选）
+        <label>分类 Category（可选）
           <select aria-label="Category" v-model="form.category" :disabled="!categoryOptions.length||catalogLoading">
             <option value="">探索所有 Category</option>
             <option v-for="c in categoryOptions" :key="c.id" :value="c.id">{{ c.name || c.id }}</option>
           </select>
         </label>
-        <label>回测槽位（1–8）<input v-model="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>
-        <label>每 Dataset 批次预算（可选）<input v-model="form.max_batches" type="number" min="1" step="1" placeholder="沿用配置" /></label>
-        <label>Simulation 总预算（可选）<input v-model="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
-        <label class="check"><input v-model="form.continuous" type="checkbox" /> 自动持续研究</label>
-        <label class="check"><input v-model="form.ppa" type="checkbox" /> PPA Profile</label>
         <div class="full">
-          <strong>Dataset（可多选，不选则按有效范围自动探索）</strong>
-          <p class="notice">{{ catalogLoading ? '目录读取中…' : catalogStatus }}</p>
-          <p v-if="catalogError" class="notice error">{{ catalogError }}</p>
-          <input v-model="search" type="search" placeholder="搜索 Dataset ID 或名称" :disabled="!catalog" />
-          <div class="dataset-list">
-            <label v-for="row in shownDatasets" :key="row.id" class="check">
-              <input type="checkbox" :checked="selected.includes(row.id)" :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)" />
-              {{ row.id }} · {{ row.name || '名称未提供' }}
-            </label>
-            <p v-if="!shownDatasets.length" class="notice">暂无匹配 Dataset，不能将缺失目录当作空结果。</p>
-          </div>
-          <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading||bulkBusy" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
-          <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
-          <BulkSelection :keys="shownDatasets.map(row=>row.id)" :selected="selected" :busy="catalogLoading||bulkBusy||fieldPreparationBusy||!catalog?.complete" all-results @select-page="selectAllShownDatasets" @select-all="selectAllMatchingDatasets" @deselect-page="deselectDatasetPage" @clear="clearDatasetSelection"/>
-          <p v-if="bulkBusy" class="notice" role="status">正在读取全部匹配 Dataset…</p>
-          <div class="actions">
-            <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
+          <p v-if="!form.region" class="muted">先选择地区，再按需限定股票池、分类和数据集。留空的可选项将探索全部有效范围。</p>
+          <template v-else>
+            <strong>Dataset（可多选，不选则按有效范围自动探索）</strong>
+            <p class="notice">{{ catalogLoading ? '目录读取中…' : catalogStatus }}</p>
+            <p v-if="catalogError" class="notice error">{{ catalogError }}</p>
+            <template v-if="catalog">
+              <input v-model="search" type="search" placeholder="搜索 Dataset ID 或名称" :disabled="!catalog" />
+              <div class="dataset-list">
+                <label v-for="row in shownDatasets" :key="row.id" class="check">
+                  <input type="checkbox" :checked="selected.includes(row.id)" :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)" />
+                  {{ row.id }} · {{ row.name || '名称未提供' }}
+                </label>
+                <p v-if="!catalogLoading && catalog.complete && !shownDatasets.length" class="notice">没有匹配的数据集，请调整搜索或分类。</p>
+              </div>
+              <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading||bulkBusy" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
+              <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
+              <BulkSelection :keys="shownDatasets.map(row=>row.id)" :selected="selected" :busy="catalogLoading||bulkBusy||fieldPreparationBusy||!catalog?.complete" all-results @select-page="selectAllShownDatasets" @select-all="selectAllMatchingDatasets" @deselect-page="deselectDatasetPage" @clear="clearDatasetSelection"/>
+            </template>
+            <p v-if="bulkBusy" class="notice" role="status">正在读取全部匹配 Dataset…</p>
+            <div class="actions">
+              <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
+            </div>
+          </template>
+          <details class="catalog-tools">
+            <summary>提前准备目录（可选）</summary>
+            <p>研究时会按需读取字段与算子。提前准备只读取平台元数据。</p>
+            <div class="actions">
             <button type="button" :disabled="!selected.length || bulkBusy || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
             <button type="button" :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</button>
-          </div>
+            </div>
+          </details>
           <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>
           <p v-if="directoryError" class="notice error" role="alert">{{ directoryError }}</p>
         </div>
@@ -299,17 +314,27 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
         </label>
       </template>
       <label v-if="form.workflow==='optimization'">来源 Alpha ID<input v-model="form.alpha_id" placeholder="YPaepL9o" /></label>
+      <h3 class="full">研究目标与预算</h3>
+      <template v-if="form.workflow==='regular'">
+        <label>回测槽位（1–8）<input v-model="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>
+        <label>每 Dataset 批次预算（可选）<input v-model="form.max_batches" type="number" min="1" step="1" placeholder="沿用配置" /></label>
+        <label>回测总预算（可选）<input v-model="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
+        <div class="actions">
+          <label class="check"><input v-model="form.continuous" type="checkbox" /> 自动持续研究</label>
+          <label class="check"><input v-model="form.ppa" type="checkbox" /> PPA Profile</label>
+        </div>
+      </template>
       <label v-if="form.workflow!=='regular'">最大研究轮次（1–20）<input v-model="form.max_iterations" type="number" min="1" max="20" /></label>
       <label class="full">{{ form.workflow==='optimization' ? '优化目标' : '研究目标' }}
         <textarea v-model="form.objective" rows="3" />
       </label>
-      <label>研究 Lead
+      <label>研究规划 Lead
         <select v-model="form.lead" :disabled="!models.length">
           <option value="">请选择模型 / Agent</option>
           <option v-for="m in models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.kind }} / {{ m.provider }}</option>
         </select>
       </label>
-      <label>研究 Executor
+      <label>研究执行 Executor
         <select v-model="form.executor" :disabled="!models.length">
           <option value="">请选择模型 / Agent</option>
           <option v-for="m in models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.kind }} / {{ m.provider }}</option>
@@ -317,11 +342,13 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
       </label>
     </div>
     <div class="actions launch-actions">
-      <button type="button" :disabled="busy || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</button>
+      <span class="muted">可用槽位 {{ store.errors.slots?'未知':store.slots?.available??'未知' }}</span>
       <button type="button" :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</button>
       <button type="button" class="primary" :disabled="!researchReady" @click="submit('research')">{{ busy ? '创建中…' : '启动研究（可能真实回测）' }}</button>
     </div>
-    <p class="notice">可用槽位 {{ slots?.available ?? '未知' }}；最终以服务端调度为准。</p>
+    <p v-if="launchHint && (form.region || form.workflow==='optimization')" role="status">{{launchHint}}</p>
+    <p v-if="store.errors.slots" class="warn-text">{{store.errors.slots}}</p>
+    <p v-if="result?.task_id"><RouterLink :to="{name:'task-detail',params:{taskId:result.task_id}}">查看本次任务</RouterLink></p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="requiresReview" class="notice warn-text">上次操作已发起或状态未知。先核对受管任务、启动历史和平台回执，切勿盲目重复提交。
       <button type="button" :disabled="store.loading" @click="reconcile">刷新本地状态并核对</button>

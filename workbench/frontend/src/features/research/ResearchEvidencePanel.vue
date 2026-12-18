@@ -1,4 +1,5 @@
 <script setup>
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
@@ -28,7 +29,7 @@ async function recover(row){
   }catch(e){actionError.value=e.message+'。请先回读任务与原回执，不要直接重发。'}
   finally{busy.value=false}
 }
-const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":"c1","label":"来源 Alpha","class":"mono"},{"key":"c2","label":"执行状态"},{"key":"c3","label":"Candidate / Preferred"},{"key":"c4","label":"策略"},{"key":"c5","label":"候选 Alpha","class":"mono"},{"key":"c6","label":"范围"},{"key":"c7","label":"符合范围 Alpha"},{"key":"c8","label":"未解决"},{"key":"c9","label":"目标 / 改动","class":"wrap"},{"key":"c10","label":"Simulation"},{"key":"c11","label":"Alpha 提交"},{"key":"c12","label":"来源完整性"},{"key":"c13","label":"Sharpe"},{"key":"c14","label":"Fitness"},{"key":"c15","label":"Turnover"},{"key":"c16","label":"Returns"},{"key":"c17","label":"Drawdown"},{"key":"c18","label":"Margin"},{"key":"c19","label":"Weight"},{"key":"c20","label":"恢复","required":true}]
+const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":"c1","label":"来源 Alpha","class":"mono"},{"key":"c2","label":"执行状态"},{"key":"c3","label":"Candidate / Preferred"},{"key":"c4","hiddenByDefault":true,"label":"策略"},{"key":"c5","label":"候选 Alpha","class":"mono"},{"key":"c6","label":"范围"},{"key":"c7","hiddenByDefault":true,"label":"符合范围 Alpha"},{"key":"c8","label":"未解决"},{"key":"c9","hiddenByDefault":true,"label":"目标 / 改动","class":"wrap"},{"key":"c10","hiddenByDefault":true,"label":"Simulation"},{"key":"c11","hiddenByDefault":true,"label":"Alpha 提交"},{"key":"c12","hiddenByDefault":true,"label":"来源完整性"},{"key":"c13","label":"Sharpe"},{"key":"c14","label":"Fitness"},{"key":"c15","hiddenByDefault":true,"label":"Turnover"},{"key":"c16","hiddenByDefault":true,"label":"Returns"},{"key":"c17","hiddenByDefault":true,"label":"Drawdown"},{"key":"c18","hiddenByDefault":true,"label":"Margin"},{"key":"c19","hiddenByDefault":true,"label":"Weight"},{"key":"c20","label":"恢复","required":true}]
 </script>
 <template>
   <p v-if="actionMessage" class="notice" role="status">{{ actionMessage }}</p>
@@ -40,7 +41,7 @@ const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":
     <p class="notice">此处展示 Agent 已保存的运行、来源快照和候选分支证据。指标变化不代表审核通过；Simulation 与 Alpha 提交标记按原记录显示，未知保持未记录。</p>
     <p v-if="result&&!rows.length" class="notice">当前查询没有匹配的 Super / Optimization 执行证据。</p>
     <DataTable v-if="rows.length" :columns="runtimeColumns" :rows="rows" row-key="key" layout-key="runtime" label="执行证据">
-      <template #cell-c0="{row}">{{ row.kind }}<div class="mono muted">{{ row.id }}</div></template>
+      <template #cell-c0="{row}">{{ row.kind }}<div class="mono muted" :title="row.id">{{ String(row.id).slice(0,8) }}</div></template>
       <template #cell-c1="{row}">{{ row.sourceAlphaId }}</template>
       <template #cell-c2="{row}">{{ row.status }}</template>
       <template #cell-c3="{row}">{{ row.candidateStatus }} / {{ row.preferredStatus }}</template>
@@ -61,7 +62,7 @@ const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":
       <template #cell-c18="{row}">{{ row.margin }}</template>
       <template #cell-c19="{row}">{{ row.weight }}</template>
       <template #cell-c20="{row}">{{ row.recoveryStatus }} <RouterLink v-if="row.taskId&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.taskId}}">查看任务</RouterLink><button v-else-if="!props.taskId&&row.recoverable&&!row.taskId" type="button" :disabled="busy" @click="recover(row)">接管未归属回执</button></template>
-      <template #detail="{row}"><details><summary>展开 {{ row.kind }} · 原始证据引用与执行详情（{{ row.refs.length }} 项引用）</summary><pre class="detail">{{ detail(row) }}</pre></details></template>
+      <template #detail="{row}"><OnDemandDetails :label="'查看运行编号与证据（'+row.refs.length+' 项引用）'"><p class="mono wrap">{{row.id}}</p><pre class="detail">{{ detail(row) }}</pre></OnDemandDetails></template>
     </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading||busy" @page="go" @size="resize" />
   </StatePanel>

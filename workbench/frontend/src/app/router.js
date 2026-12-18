@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 export default createRouter({
   history:createWebHashHistory('/'),
+  scrollBehavior(to,from,saved){ return saved || {top:0} },
   routes:[
     {path:'/',redirect:'/overview'},
     {path:'/overview',name:'overview',component:()=>import('../features/overview/OverviewPage.vue')},

@@ -16,7 +16,11 @@ const values=value=>Array.isArray(value)?value.filter(v=>typeof v==='string'&&v)
 const selection=ref([...new Set([...values(route.query.agent).map(id=>'agent:'+id),...values(route.query.manual).map(id=>'manual:'+id),...values(route.query.simulation).map(id=>'simulation:'+id)])].slice(0,4))
 const source=ref(route.query.simulation?'simulation':'agent'),search=ref('')
 const readResults=(kind,args)=>kind==='simulation'?readSimulationPage({...args,verifiedOnly:true}):readAlphaPage(kind,args)
-const browser=usePagedQuery(args=>readResults(source.value,args),{initialDirection:'asc'})
+const picking=ref(!selection.value.length)
+const browser=usePagedQuery(args=>readResults(source.value,args),{initialDirection:'asc',initialLoad:picking.value})
+const coreFields=new Set(['source','region','status','preferred','metrics.sharpe','metrics.fitness','metrics.turnover','metrics.drawdown','metrics.prod','metrics.self'])
+const expanded=ref(false)
+const visibleFields=computed(()=>expanded.value ? comparisonFields : comparisonFields.filter(([field])=>coreFields.has(field)))
 const {result,items,error,loading,query,pageSize,go,search:applySearch,resize}=browser
 const filtered=computed(()=>resultRows(source.value,items.value))
 const selected=ref([]),selectionError=ref(''),selectionLoading=ref(false),missing=ref([])
@@ -41,10 +45,20 @@ async function loadSelected(){
   }catch(e){if(id===generation&&e.name!=='AbortError')selectionError.value=e.message}
   finally{if(id===generation)selectionLoading.value=false}
 }
-watch(selection,loadSelected,{immediate:true})
+watch(selection,keys=>{if(!keys.length)picking.value=true;loadSelected()},{immediate:true})
+watch(picking,open=>{
+  if(open) {
+    if(query.value===search.value)browser.refresh()
+    else {query.value=search.value;applySearch()}
+  } else {clearTimeout(timer);browser.invalidate()}
+})
+function selectionName(key) {
+  const id=key.slice(key.indexOf(':')+1)
+  return selected.value.find(row=>row.key===key)?.name || (key.startsWith('simulation:')?'回测 '+id.slice(0,8):id)
+}
 watch(source,()=>{browser.invalidate();go(1)},{flush:'sync'})
 watch(search,value=>{clearTimeout(timer);timer=setTimeout(()=>{query.value=value;applySearch()},200)})
-watch(()=>store.refreshVersion,()=>{if(!loading.value){browser.refresh();loadSelected()}})
+watch(()=>store.refreshVersion,()=>{if(picking.value&&!loading.value)browser.refresh();loadSelected()})
 onUnmounted(()=>{generation++;controller?.abort();clearTimeout(timer)})
 function toggle(row){
   if(selection.value.includes(row.key))selection.value=selection.value.filter(k=>k!==row.key)
@@ -53,7 +67,11 @@ function toggle(row){
 </script>
 <template>
   <StatePanel title="Alpha 指标并排对比（最多四条）" :empty="false">
-    <p class="notice">只有 Agent Candidate ID、Alpha ID、策略与证据 SHA 严格关联的唯一非模拟审核记录才提供 Agent 指标；本地已核验回执仅展示本次回测指标，不代表审核或资格通过；手工 Alpha 非权威，不参与资格判断。按所选 ID 重新读取当前证据，不依赖浏览页。</p>
+    <template #actions>
+      <button v-if="selection.length" :aria-expanded="picking" @click="picking=!picking">{{picking?'收起选择列表':'添加或更换 Alpha'}}</button>
+    </template>
+    <p>审核指标仅来自已匹配的审核记录。回测指标与手工记录不代表资格通过。</p>
+    <template v-if="picking">
     <div class="actions">
       <label>来源<select v-model="source"><option value="agent">Agent</option><option value="simulation">已核验本地回执</option><option value="manual">手工记录</option></select></label>
       <label>搜索 Alpha<input v-model="search" type="search" maxlength="200" placeholder="Alpha ID" /></label>
@@ -71,16 +89,25 @@ function toggle(row){
       <p v-else-if="result&&!filtered.length" class="notice">没有匹配记录。</p>
     </div>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="go" @size="resize" />
-    <div v-if="selection.length" class="actions"><button v-for="key in selection" :key="key" type="button" @click="selection=selection.filter(value=>value!==key)">移除 {{key}}</button></div>
+    </template>
+    <div v-if="selection.length" class="actions"><button v-for="key in selection" :key="key" type="button" @click="selection=selection.filter(value=>value!==key)" :title="key">移除 {{selectionName(key)}}</button></div>
     <p v-if="selectionError" class="notice error" role="alert">{{selectionError}}</p>
     <p v-if="missing.length" class="notice warn-text">当前不存在的记录：{{missing.join('、')}}</p>
     <p v-if="selectionLoading" class="notice">重新核对所选证据…</p>
-    <p class="notice">已选择 {{selected.length}}/4</p>
+    <div class="actions">
+      <span>已选择 {{selection.length}}/4</span>
+      <button v-if="selected.length" :aria-expanded="expanded" @click="expanded=!expanded">{{expanded?'只看核心指标':'展开全部指标和证据'}}</button>
+    </div>
     <div v-if="selected.length" class="scroll"><table>
       <thead><tr><th>指标</th><th v-for="r in selected" :key="r.key">{{r.name}}</th></tr></thead>
-      <tbody><tr v-for="[field,label] in comparisonFields" :key="field">
+      <tbody><tr v-for="[field,label] in visibleFields" :key="field">
         <th>{{label}}</th><td v-for="r in selected" :key="r.key" class="wrap">{{getValue(r,field)}}</td>
       </tr></tbody></table></div>
     <p v-else-if="!selectionLoading" class="notice">请选择需要比较的 Alpha。</p>
   </StatePanel>
 </template>
+<style scoped>
+.compare-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px;margin:12px 17px;max-height:250px;overflow:auto}
+.compare-options label{display:flex;gap:6px;align-items:center;overflow-wrap:anywhere}
+.compare-options input{flex-shrink:0}
+</style>

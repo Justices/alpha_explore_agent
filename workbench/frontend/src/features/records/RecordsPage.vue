@@ -167,10 +167,10 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
 <template>
   <RecordCaseEditor v-if="editingCase" :case-record="editingCase" @save="updateCase" @cancel="closeEditor" />
   <RecordAlphaEditor v-if="editingAlpha" :alpha="editingAlpha" :case-record="cases.find(c=>c.id===editingAlpha.caseId)" @save="updateAlpha" @cancel="closeEditor" />
-  <StatePanel title="手工研究记录 · 项目状态存储" :error="''" :loading="false" :empty="false">
+  <StatePanel title="手工研究记录" :error="''" :loading="false" :empty="false">
     <p v-if="caseError||alphaError" class="notice error" role="alert">{{ caseError||alphaError }}</p>
     <p v-if="caseLoading||alphaLoading" class="notice">正在读取项目记录页…</p>
-    <p class="notice">手工记录不是 Agent 的实测审核证据。此处管理 v1 JSON、完整手工研究任务/Alpha 记录及审核证据。修改表达式、设置、指标和上游审核证据时，复用原有依赖链失效规则；后端仍负责最终 schema 校验与 ETag 冲突控制。</p>
+    <p>手工记录仅保存在本地，不会启动回测或授予 Alpha 资格。修改表达式、设置或指标后，需要重新核对相关审核证据。</p>
     <div class="actions records-actions">
       <button type="button" :disabled="busy||editorOpen" @click="openEditor('case')">新建手工任务</button>
       <button type="button" :disabled="busy||editorOpen||!casePage?.case_count" @click="openEditor('alpha')">新建手工 Alpha</button>
@@ -236,8 +236,8 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
       <label class="full">指标单位与口径<textarea v-model="alphaForm.units" rows="2" /></label>
       <div class="actions full"><button type="submit" class="primary" :disabled="!ready || busy || !selectedCase">保存手工 Alpha（审核待补）</button><button @click="closeEditor" type="button">取消</button></div>
     </form>
-    <h3 class="subheading">研究任务（{{ casePage?.total ?? '未知' }}）</h3>
-    <FilterBar v-model:query="caseSearch" :direction="caseDirection" :busy="caseLoading||busy" placeholder="任务 ID / 名称 / Dataset" sort-label="记录 ID" @search="searchCase" @order="orderCase" @refresh="refreshCases" />
+    <h3 class="subheading" v-if="casePage">研究任务（{{ casePage?.total ?? '未知' }}）</h3>
+    <FilterBar v-if="casePage?.case_count || caseSearch || caseRows.length" v-model:query="caseSearch" :direction="caseDirection" :busy="caseLoading||busy" placeholder="任务 ID / 名称 / Dataset" sort-label="记录 ID" @search="searchCase" @order="orderCase" @refresh="refreshCases" />
     <div v-if="caseRows.length" class="cards">
       <article v-for="c in caseRows" :key="c.id" class="card">
         <h3>{{ c.name }}</h3><p>{{ c.workflow }} · {{ c.region || '区域待核对' }} · {{ c.phase }}</p>
@@ -249,8 +249,8 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
     </div>
     <p v-else-if="casePage" class="notice">当前查询没有匹配手工研究记录。</p>
     <PaginationControls :result="casePage" :page-size="caseSize" :busy="caseLoading||busy" @page="goCase" @size="resizeCase" />
-    <h3 class="subheading">手工 Alpha（{{ alphaPage?.total ?? '未知' }}）</h3>
-    <FilterBar v-model:query="alphaSearch" :direction="alphaDirection" :busy="alphaLoading||busy" placeholder="Alpha ID / 名称 / 任务" sort-label="记录 ID" @search="searchAlpha" @order="orderAlpha" @refresh="refreshAlphas" />
+    <h3 v-if="alphaPage?.alpha_count || alphaSearch || alphaRows.length" class="subheading">手工 Alpha（{{ alphaPage?.total ?? '未知' }}）</h3>
+    <FilterBar v-if="alphaPage?.alpha_count || alphaSearch || alphaRows.length" v-model:query="alphaSearch" :direction="alphaDirection" :busy="alphaLoading||busy" placeholder="Alpha ID / 名称 / 任务" sort-label="记录 ID" @search="searchAlpha" @order="orderAlpha" @refresh="refreshAlphas" />
     <DataTable v-if="alphaRows.length" :columns="alphaColumns" :rows="alphaRows" row-key="id" layout-key="manual-alpha" label="手工 Alpha 记录">
       <template #cell-c0="{row: a}">{{ a.name }}</template>
       <template #cell-c1="{row: a}">{{ a.alphaId || '未绑定' }}</template>
@@ -260,5 +260,4 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
     </DataTable>
     <PaginationControls :result="alphaPage" :page-size="alphaSize" :busy="alphaLoading||busy" @page="goAlpha" @size="resizeAlpha" />
   </StatePanel>
-  <p class="notice">手工研究任务和 Alpha 的创建/编辑均为本地研究记录，不会启动 Agent 或 Simulation；所有硬约束、字段与审核信息按原记录契约保存。列表分页；打开编辑时读取完整原始快照及 ETag，冲突不自动覆盖。</p>
 </template>

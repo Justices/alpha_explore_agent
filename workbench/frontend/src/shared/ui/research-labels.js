@@ -1,0 +1,38 @@
+// Display only fields recorded by the service. No qualification or recovery decisions here.
+const workflows = {
+  regular:'Regular 研究', super:'Super 研究', optimization:'Alpha 优化',
+  data_cognition:'数据认知', research_cognition:'研究认知',
+  regular_plan:'Regular 预检', super_plan:'Super 预检', optimization_plan:'优化预检'
+}
+const states = {
+  QUEUED:'排队中', RUNNING:'运行中', RECOVERING:'恢复中', EXECUTION_UNKNOWN:'执行状态待核对',
+  EXITED:'执行已结束', CANCELLED:'已取消', CANCELED:'已取消', STOPPED:'已停止',
+  PREPARED:'准备就绪', POSTING:'提交中', SUBMITTED:'已提交回测', RESPONSE_RECEIVED:'已收到响应',
+  OUTCOME_UNKNOWN:'提交结果待核对', READ_BACK:'已读回', UNRESOLVED:'结果待核对',
+  PENDING:'待核验', FAILED:'失败', ERROR:'出错', BLOCKED:'受阻', PAUSED:'已暂停',
+  PARTIAL:'部分完成', COMPLETE:'已完成', COMPLETED:'已完成', SUCCESS:'成功',
+  FIELD_PRESTUDY_COMPLETE:'字段预研完成', BUDGET_LIMITED:'预算受限', BUDGET_EXHAUSTED:'预算已用尽',
+  CONFLICT:'存在冲突', UNREADABLE:'无法读取', OWNERSHIP_AMBIGUOUS:'归属不明确'
+}
+
+export function workflowLabel(row) {
+  if (row.task_kind === 'prestudy') return '字段预研'
+  return Object.hasOwn(workflows,row.workflow) ? workflows[row.workflow] : row.workflow || '类型未知'
+}
+export function statusLabel(value) {
+  if (typeof value !== 'string' || !value.trim()) return '未知'
+  const key=value.toUpperCase()
+  return Object.hasOwn(states,key) ? states[key] : value
+}
+export function scopeLabel(scope = {}) {
+  const delay = scope?.delay
+  return [scope?.region, delay != null && delay !== '' ? 'D'+delay : '', scope?.universe]
+    .filter(Boolean).join(' / ') || '范围未记录'
+}
+const localDate = new Intl.DateTimeFormat('zh-CN',{
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+})
+export function localTime(value) {
+  if (!value || !Number.isFinite(Date.parse(value))) return '时间未知'
+  return localDate.format(new Date(value))
+}

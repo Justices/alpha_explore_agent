@@ -73,6 +73,8 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
 test('Regular launch refreshes all allowed Universes and restores Dataset selection and catalog preparation controls',async({page})=>{
   const {reads,writes}=await installCatalogApi(page)
   await page.goto('/#/research')
+  await expect(page.getByText(/先选择地区/)).toBeVisible()
+  await expect(page.locator('.dataset-list,.pagination-controls,.bulk-selection')).toHaveCount(0)
   await page.getByLabel(/Region/).selectOption('USA')
   await expect(page.getByText('analyst10 · Analyst estimates')).toBeVisible()
   await expect(page.getByText('fundamental20 · Fundamentals')).toBeVisible()
@@ -93,6 +95,7 @@ test('Regular launch refreshes all allowed Universes and restores Dataset select
   await expect(fundamental).not.toBeChecked()
 
   await analyst.check()
+  await page.getByText('提前准备目录（可选）').click()
   page.once('dialog',dialog=>dialog.accept())
   await page.getByRole('button',{name:'预先准备所选 Dataset 字段目录'}).click()
   await expect.poll(()=>writes.filter(row=>row.payload?.kind==='fields').length).toBe(2)

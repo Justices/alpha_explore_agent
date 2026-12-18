@@ -1,51 +1,94 @@
 <script setup>
-import { computed,watch } from 'vue'
-import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import StatePanel from '../../shared/ui/StatePanel.vue'
-import { overviewCounts, summaryRows } from './overview.js'
-import {readRecordPage} from '../../shared/api/records.js'
+import {computed,watch} from 'vue'
+import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {readTaskPage} from '../../shared/api/research.js'
 import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
+import {localTime} from '../../shared/ui/research-labels.js'
+import TaskIdentity from '../research/TaskIdentity.vue'
+import TaskState from '../research/TaskState.vue'
 
 const store = useWorkbenchStore()
-const {result:manualPage,items:manualRows,error:manualError,loading:manualLoading,refresh:refreshManual}=usePagedQuery(args=>readRecordPage('cases',args))
-const {result:taskPage,items:taskRows,error:taskError,loading:taskLoading,refresh:refreshTasks}=usePagedQuery(args=>readTaskPage({...args,page:1,pageSize:10}),{interval:0})
-const counts = computed(() => overviewCounts(manualPage.value, store.agent))
-watch(()=>store.refreshVersion,()=>{if(!manualLoading.value)refreshManual();if(!taskLoading.value)refreshTasks()})
-const rows = computed(() => summaryRows(store.agent))
+const {result,items,error,loading,refresh} = usePagedQuery(args=>readTaskPage({...args,page:1,pageSize:5}))
+const slotCount = computed(()=>{
+  const {reserved,limit}=result.value?.scheduler || {}
+  return Number.isInteger(reserved) && Number.isInteger(limit) && limit>0 && limit<=8 && reserved>=0 && reserved<=limit ? limit : 0
+})
+watch(()=>store.refreshVersion,()=>{if(!loading.value)refresh()})
 </script>
 
 <template>
-  <div class="stats">
-    <div v-for="card in counts" :key="card.label" class="stat">
-      <span>{{ card.label }}</span><strong>{{ card.value }}</strong>
-    </div>
+  <nav class="quick-start" aria-label="常用操作">
+    <RouterLink class="start" to="/research">
+      <strong>新建研究</strong><span>探索或优化 Alpha</span>
+    </RouterLink>
+    <RouterLink to="/data/fields">
+      <strong>查看字段画像</strong><span>查字段定义和六维诊断</span>
+    </RouterLink>
+    <RouterLink to="/results/simulations">
+      <strong>查看回测成果</strong><span>查 Alpha 指标与回测状态</span>
+    </RouterLink>
+  </nav>
+  <p v-if="error" class="notice error" role="alert">任务和容量读取失败。{{result?'以下是上次读取的内容，可能已过期。':''}}{{error}}
+    <button :disabled="loading" @click="refresh">重新读取</button>
+  </p>
+  <div class="overview">
+    <section class="panel recent">
+      <div class="panel-head"><h2>最近创建的任务</h2>
+        <RouterLink to="/tasks">全部任务<span v-if="result">（{{ result.total }}）</span></RouterLink>
+      </div>
+      <p v-if="loading&&!result" class="notice" role="status">正在读取任务…</p>
+      <p v-else-if="result&&!items.length" class="notice">还没有任务。可以先查看字段画像，或直接新建研究。</p>
+      <RouterLink v-for="row in items" :key="row.task_id" :to="{name:'task-detail',params:{taskId:row.task_id}}" class="recent-row">
+        <TaskIdentity :row="row" />
+        <div>
+          <TaskState :row="row" />
+          <small class="muted" :title="row.updated_at || row.created_at">
+            {{row.updated_at?'更新':'创建'}} {{localTime(row.updated_at||row.created_at)}}
+          </small>
+        </div>
+      </RouterLink>
+    </section>
+    <section class="panel capacity">
+      <div class="panel-head"><h2>回测容量</h2><RouterLink to="/system">管理队列</RouterLink></div>
+      <div class="capacity-value">
+        <span>已分配槽位</span>
+        <div><strong>{{ result?.scheduler?.reserved ?? '—' }}</strong> / {{ result?.scheduler?.limit ?? '—' }}</div>
+        <div v-if="slotCount"
+          class="segments" aria-hidden="true">
+          <i v-for="n in slotCount" :key="n" :class="{used:n<=result.scheduler.reserved}"></i>
+        </div>
+      </div>
+      <dl>
+        <dt>平台在途</dt><dd>{{ result?.platform?.pending ?? '未知' }}</dd>
+        <dt>任务队列</dt><dd :class="{'warn-text':result?.queue_paused}">{{ result?.queue_paused===true?'已暂停':result?.queue_paused===false?'未暂停':'未知' }}</dd>
+      </dl>
+      <p v-if="result?.observed_at" class="muted">读取于 {{ localTime(result.observed_at) }}</p>
+    </section>
   </div>
-  <StatePanel title="近期受管任务与公共容量 · 只读" :error="taskError" :loading="taskLoading&&!taskPage" :empty="false">
-    <p>受管任务 {{taskPage?.total??'未知'}} · 已分配槽位 {{taskPage?.scheduler?.reserved??'未知'}} / {{taskPage?.scheduler?.limit??'未知'}} · 平台在途 {{taskPage?.platform?.pending??'未知'}} · {{taskPage?.queue_paused?'队列暂停':taskPage?'队列未暂停':'队列状态未知'}}</p>
-    <p class="notice">最近十条任务预览，不是全量异常统计。<RouterLink to="/tasks">查看全部受管任务</RouterLink> · <RouterLink to="/system">运行管理</RouterLink></p>
-    <div v-if="taskRows.length" class="scroll"><table><thead><tr><th>任务</th><th>状态</th><th>业务结果</th><th>更新时间</th></tr></thead><tbody><tr v-for="row in taskRows" :key="row.task_id"><td><RouterLink :to="{name:'task-detail',params:{taskId:row.task_id}}">{{row.workflow}} / {{row.task_id}}</RouterLink></td><td>{{row.status}}<span v-if="row.status==='execution_unknown'" class="tag warn">待核对</span></td><td>{{row.outcome?.result_status||row.outcome?.status||'未知'}}</td><td>{{row.updated_at||'未知'}}</td></tr></tbody></table></div>
-  </StatePanel>
-  <StatePanel title="Agent 研究状态 · 只读" :error="store.errors.agent" :loading="store.loading && !store.agent" :empty="!store.agent || !rows.length">
-    <p class="notice">有界状态预览（各来源最多 20 条） · <RouterLink to="/tasks">完整任务与执行证据</RouterLink> · <RouterLink to="/audit">完整审核历史</RouterLink>。</p>
-    <div class="scroll">
-      <table><thead><tr><th>类型</th><th>研究 ID</th><th>实际状态</th></tr></thead>
-        <tbody>
-          <tr v-for="(row, index) in rows" :key="row.kind + row.id + index">
-            <td>{{ row.kind }}</td><td class="mono">{{ row.id }}</td><td>{{ row.status }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </StatePanel>
-  <StatePanel title="手工研究记录" :error="manualError" :loading="manualLoading&&!manualPage" :empty="!manualRows.length">
-    <p class="notice">最多 20 条预览 · <RouterLink to="/records">进入手工记录中心</RouterLink></p>
-    <div class="cards">
-      <article v-for="item in manualRows" :key="item.id" class="card">
-        <h3>{{ item.name || item.id || '未命名' }}</h3>
-        <p>{{ item.workflow }} · {{ item.region || '区域待解析' }} · {{ item.phase || '阶段未记录' }}</p>
-        <p>{{ item.objective || '研究目标待补' }}</p>
-      </article>
-    </div>
-  </StatePanel>
 </template>
+<style scoped>
+.quick-start,.overview{display:grid;gap:16px;align-items:start}
+.quick-start{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:22px}
+.quick-start a,.recent-row{position:relative;display:grid;gap:4px;text-decoration:none;color:var(--text);padding:17px 40px 17px 19px}
+.quick-start a{border:1px solid var(--line);background:var(--panel);border-radius:12px;align-self:stretch}
+.quick-start a::after,.recent-row::after{content:'›';position:absolute;right:18px;top:50%;transform:translateY(-50%);font-size:23px;color:var(--muted)}
+.quick-start .start{background:#123735;border-color:#28635d}
+.quick-start .start strong,.quick-start .start::after{color:var(--teal)}
+.quick-start strong{font-size:16px}
+.quick-start span,.capacity p{color:var(--muted);font-size:13px}
+.quick-start a:hover,.recent-row:hover{background:#183038}
+.overview{grid-template-columns:minmax(0,1fr) minmax(240px,27%)}
+.recent-row{grid-template-columns:minmax(0,1fr) minmax(175px,42%);gap:10px;align-items:center;border-top:1px solid var(--line);padding-block:14px}
+.recent-row:focus-visible{outline-offset:-3px}
+.recent-row small{display:block;margin-top:3px}
+.capacity :is(dl,p,.capacity-value){margin:0 18px 18px}
+.capacity dl{display:grid;grid-template-columns:1fr auto;row-gap:12px}
+.capacity dt,.capacity-value{color:var(--muted)}
+.capacity dd{margin:0;text-align:right}
+.capacity strong{color:var(--text);font-size:32px;font-weight:600}
+.segments{display:flex;gap:4px;margin:10px 0 20px}
+.segments i{height:7px;border-radius:3px;flex:1;background:#2c3b50}
+.segments .used{background:var(--teal)}
+@media(max-width:1030px){.overview{grid-template-columns:1fr;gap:0}}
+@media(max-width:680px){.quick-start{gap:7px;margin-bottom:12px}.quick-start a{padding:10px 3px;text-align:center}.quick-start strong{font-size:13px}.quick-start span,.quick-start a::after{display:none}.recent-row{grid-template-columns:1fr}.recent-row small{margin-top:0}.recent-row>div:last-child{display:flex;gap:8px;flex-wrap:wrap;align-items:center}}
+</style>

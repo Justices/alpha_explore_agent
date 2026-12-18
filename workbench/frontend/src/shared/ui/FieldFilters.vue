@@ -19,7 +19,7 @@ function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:v
     <label v-if="allowPlatform" class="field-filter-platform"><input type="checkbox" :checked="!!modelValue.platform_filter" :disabled="disabled" @change="update('platform_filter',$event.target.checked)"/>使用平台原生筛选（联网）</label>
     <button type="button" :disabled="disabled" @click="emit('clear')">清空筛选</button>
     <p v-if="error" class="error field-filter-note" role="alert">{{error}}</p>
-    <p class="muted field-filter-note">筛选完整目录快照后分页；缺少对应元数据的字段不满足启用的条件。Themes 使用原始数组（空数组为无），Underutilized 使用布尔标记，Date Created 使用 dateCreated；美东自然日，结束日期转换为次日零点上限。平台原生筛选须显式查询，结果单独缓存；本地模式不推断缺失标记。</p>
+    <p class="muted field-filter-note">缺少相应数据的字段不会匹配已启用的条件。创建日期按美东时间计算，包含结束日。<template v-if="allowPlatform">平台筛选需要联网，点击查询后执行。</template></p>
   </div>
 </template>
 <style scoped>

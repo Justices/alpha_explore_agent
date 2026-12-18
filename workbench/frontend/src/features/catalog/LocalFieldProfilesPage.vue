@@ -3,13 +3,14 @@ import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
 import {statusText,timeText} from '../../shared/catalog/field-diagnostics.js'
 import ProfileEvidence from './ProfileEvidence.vue'
 import {datasetProfile} from '../../shared/api/data-intelligence.js'
-import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
+import {computed,ref,nextTick,onMounted,onUnmounted,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {localDataProfiles,prepareFieldCatalog} from '../../shared/api/catalog.js'
 import {exactScope} from '../../shared/catalog/scope.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
-import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
+import {scopeLabel} from '../../shared/ui/research-labels.js'
+import {appendFieldFilters,validateFieldFilters} from '../../shared/catalog/field-filters.js'
 import {fieldMetadataColumns,fieldMetadataLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -20,6 +21,8 @@ const store=useWorkbenchStore(),route=useRoute()
 const scope=ref({region:'',delay:'',universe:''}),scopeReport=ref(null),datasets=ref(null),fields=ref(null)
 const dataset=ref(''),datasetQuery=ref(''),fieldQuery=ref(''),datasetSize=ref(20),fieldSize=ref(25),fieldFilters=ref({})
 const nativeProfile=ref(null)
+const filterCount=computed(()=>appendFieldFilters(new URLSearchParams(),fieldFilters.value).size)
+const filterIssue=computed(()=>validateFieldFilters(fieldFilters.value))
 watch([dataset,queryScopeValue],()=>{nativeProfile.value=null})
 function queryScopeValue(){return JSON.stringify(scope.value)}
 const error=ref(''),message=ref(''),busy=ref(false),preparing=ref(false)
@@ -36,9 +39,9 @@ const scopes=computed(()=>{
 })
 const ready=computed(()=>exactScope(scope.value,scopes.value))
 const queryScope=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
-const datasetColumns=[{key:'id',label:'Dataset',required:true},{key:'name',label:'名称'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
+const datasetColumns=[ {key:'id',label:'Dataset',required:true},{key:'name',label:'名称',class:'wrap'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
 const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true,class:'wrap'},
-  {key:'diagnostics',label:'六维诊断'},{key:'classification_tags',label:'分类与字段族'},{key:'semantic_status',label:'个体语义'},...fieldMetadataColumns,{key:'profile_status',label:'画像证据'}]
+  {key:'diagnostics',label:'六维诊断'},{key:'classification_tags',label:'分类与字段族',class:'wrap'},{key:'semantic_status',label:'字段含义',class:'wrap'},...fieldMetadataColumns.map(column=>({...column,hiddenByDefault:true})),{key:'profile_status',label:'画像证据'}]
 const queryString=key=>typeof route.query[key]==='string'?route.query[key]:''
 async function run(reader,apply){
   if(disposed)return false
@@ -71,7 +74,17 @@ async function loadFields(page=1){
   const selected={...queryScope.value},datasetId=dataset.value
   await run(signal=>localDataProfiles({kind:'fields',scope:selected,datasetId,q:fieldQuery.value,filters:{...fieldFilters.value},page,pageSize:fieldSize.value,signal}),data=>fields.value=data)
 }
-function selectDataset(id){dataset.value=id;fields.value=null;fieldQuery.value='';fieldFilters.value={};loadFields(1)}
+const datasetSearch=ref(null), backButton=ref(null)
+function selectDataset(id){
+  dataset.value=id;fields.value=null;fieldQuery.value='';fieldFilters.value={}
+  loadFields(1)
+  nextTick(()=>backButton.value?.focus())
+}
+function returnToDatasets(){
+  generation++;controller?.abort();busy.value=false
+  dataset.value='';fields.value=null;message.value='';error.value=''
+  nextTick(()=>datasetSearch.value?.focus())
+}
 function changeFieldFilters(value){fieldFilters.value=value;fields.value=null;generation++;controller?.abort();busy.value=false}
 function clearFieldFilters(){fieldQuery.value='';changeFieldFilters({});loadFields(1)}
 function changeScope(value){
@@ -94,26 +107,47 @@ watch(()=>store.credentials?.configured,enabled=>{if(!mounted)return;if(enabled)
 onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
 </script>
 <template>
-  <StatePanel title="字段画像 · 本地证据" :empty="false">
-    <p class="notice">浏览只读取当前账号已有的目录快照与冻结诊断，不启动 Runtime、不进行平台认证或网络请求。缺少本地证据时不自动回退到平台目录；显式准备目录属于独立操作。</p>
-    <p v-if="error" class="notice error" role="alert">{{error}}；已有结果可能陈旧。</p>
-    <p v-if="message" class="notice">{{message}}</p>
+  <p v-if="error" class="notice error" role="alert">{{error}}。已有结果可能过期。</p>
+  <p v-if="message" class="notice" role="status">{{message}}</p>
+  <p v-if="scopeReport?.scope_scan_limited" class="notice warn-text">范围扫描已达服务端上限，仅显示已读取范围。</p>
+  <StatePanel v-if="!dataset" title="选择本地研究范围">
+    <p>选择地区、延迟天数和股票池，再查看数据集的字段。仅浏览本地记录，缺失时可手动准备目录。</p>
     <p v-if="!store.credentials?.configured">请在 <RouterLink to="/system">系统管理</RouterLink> 配置账号身份。</p>
     <ScopePicker :scopes="scopes" :model-value="scope" :disabled="busy||preparing" @update:model-value="changeScope"/>
     <div class="actions"><button :disabled="busy||preparing||!store.credentials?.configured" @click="readScopes">重新读取本地范围</button><RouterLink to="/catalog">准备平台范围与目录</RouterLink><RouterLink to="/prestudy">独立字段预研</RouterLink></div>
-    <p v-if="scopeReport?.scope_scan_limited" class="notice">范围扫描已达服务端上限；仅显示已读取范围。</p>
     <p v-if="scopeReport&&!scopes.length">当前账号没有可读取的本地范围证据。</p>
   </StatePanel>
-  <StatePanel v-if="ready" title="Dataset 本地快照" :empty="false">
-    <form class="actions" @submit.prevent="loadDatasets(1)"><label>搜索 Dataset<input v-model="datasetQuery" maxlength="200"/></label><button :disabled="busy||preparing">查询</button></form>
+  <StatePanel v-if="ready&&!dataset" title="选择数据集">
+    <p v-if="busy" role="status">正在读取本地数据集…</p>
+    <form class="actions" @submit.prevent="loadDatasets(1)"><label>搜索 Dataset<input ref="datasetSearch" v-model="datasetQuery" maxlength="200"/></label><button :disabled="busy||preparing">查询</button></form>
     <DataTable v-if="datasets?.items?.length" :columns="datasetColumns" :rows="datasets.items" row-key="id" layout-key="local-profile-datasets" label="本地 Dataset">
+      <template #cell-fields_status="{row}">{{row.fields_status?statusText(row.fields_status):'未读取到快照'}}</template>
       <template #cell-action="{row}"><button :disabled="busy||preparing" @click="selectDataset(row.id)">查看字段</button></template>
     </DataTable>
     <p v-if="datasets&&!datasets.items.length">无匹配本地 Dataset。</p>
     <PaginationControls :result="datasets" :page-size="datasetSize" :busy="busy||preparing" @page="loadDatasets" @size="datasetSize=$event;loadDatasets(1)"/>
   </StatePanel>
   <StatePanel v-if="ready&&dataset" :title="'字段画像 · '+dataset" :empty="false">
-    <div class="actions"><button :disabled="busy||preparing" @click="run(signal=>datasetProfile(queryScope,dataset,signal),value=>nativeProfile=value)">读取本地 Dataset 画像</button></div>
+    <template #actions><button ref="backButton" :disabled="preparing" @click="returnToDatasets">返回数据集列表</button></template>
+    <p v-if="busy" role="status">正在读取字段资料…</p>
+    <p>
+      {{scopeLabel(queryScope)}} · 仅查看本地记录
+      <template v-if="fields"> · {{statusText(fields.status)}}
+        <span v-if="fields.observed_at"> · {{timeText(fields.observed_at)}}</span>
+        <span v-if="fields.prestudy_field_count!=null"> · 可预研 {{fields.prestudy_field_count}} 个字段</span>
+      </template>
+    </p>
+    <form class="actions" @submit.prevent="loadFields(1)">
+      <label class="filter-search">搜索字段<input v-model="fieldQuery" type="search" maxlength="200" placeholder="字段名或描述"/></label>
+      <button :disabled="busy||preparing||!!filterIssue">查询</button>
+      <button type="button" :disabled="busy||preparing" @click="run(signal=>datasetProfile(queryScope,dataset,signal),value=>nativeProfile=value)">查看数据集画像</button>
+      <RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">数据集分类</RouterLink>
+    </form>
+    <details>
+      <summary>高级筛选{{filterCount?'（已设置 '+filterCount+' 项）':''}}</summary>
+      <FieldFilters :model-value="fieldFilters" :disabled="preparing" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
+    </details>
+    <p v-if="!fields&&!busy&&!error" :class="{'warn-text':filterIssue}">{{filterIssue||'筛选条件已改变，请点击查询。'}}</p>
     <template v-if="nativeProfile">
       <p v-if="nativeProfile.status==='NOT_PREPARED'">本地 Dataset 目录未准备。</p>
       <template v-else>
@@ -124,20 +158,18 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
         <ProfileEvidence :scope="queryScope" :target="{kind:'dataset_semantics',dataset_id:dataset,entity_id:dataset}"/>
       </template>
     </template>
-    <p>本地快照 {{fields?.status||'未知'}} · 观测 {{fields?.observed_at||'未知'}} · 可预研字段 {{fields?.prestudy_field_count??'未知'}}</p>
-    <form class="actions" @submit.prevent="loadFields(1)"><label>Field / 描述<input v-model="fieldQuery" maxlength="200"/></label><button :disabled="busy||preparing||!!validateFieldFilters(fieldFilters)">查询</button><button type="button" :disabled="busy||preparing" @click="loadFields(1)">重读本地画像</button><button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">显式准备字段目录</button><RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">Dataset 分类与认知</RouterLink></form>
-    <div class="notice"><FieldFilters :model-value="fieldFilters" :disabled="preparing" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/></div>
-<p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
+    <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
     <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}"><div class="fd-field-id"><strong>{{row.id}}</strong><div class="muted">{{row.description||'无描述'}}</div></div></template>
       <template #cell-classification_tags="{row}">
-        {{row.classification_status||'未知'}}
+        {{statusText(row.classification_status)}}
         <div v-for="tag in row.classification_tags" :key="tag.axis+tag.label">{{tag.axis}} · {{tag.label}}</div>
         <div v-for="f in row.family_refs" :key="f.family_id">{{f.label}} · {{f.version.slice(0,12)}}</div>
         <span class="warn-text" v-if="row.conflicting_axes?.length">冲突 {{row.conflicting_axes.join('、')}}</span>
       </template>
       <template #cell-semantic_status="{row}">
-        {{row.semantic_status||'未建设'}} {{row.semantic_reason}}
+        {{statusText(row.semantic_status)}}
+        <p v-if="row.semantic_reason">{{row.semantic_reason}}</p>
         <p v-for="c in row.semantic_claims" :key="c.axis">{{c.axis}} · {{c.statement}}（{{c.limitations}}）</p>
         <ProfileEvidence :scope="queryScope" :target="{kind:'field_semantics',dataset_id:dataset,entity_id:row.id}"/>
       </template>
@@ -145,7 +177,11 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
       <template #cell-profile_status="{row}">{{statusText(row.profile_status)}}<div v-if="row.profile_observed_at">{{timeText(row.profile_observed_at)}}</div></template>
       <template #cell-diagnostics="{row}"><FieldDiagnostics :row="row" :scope="queryScope"/></template>
     </DataTable>
-    <p v-if="fields&&!fields.items.length">无匹配字段或该分区本地证据未准备。</p>
+    <p v-if="fields&&!fields.items.length">{{fields.status==='EMPTY'?'尚未读取到本地字段目录，可手动准备。':'没有匹配的字段，请调整搜索或筛选条件。'}}</p>
     <PaginationControls :result="fields" :page-size="fieldSize" :busy="busy||preparing" @page="loadFields" @size="fieldSize=$event;loadFields(1)"/>
+    <div class="actions">
+      <button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">{{preparing?'正在准备…':'准备平台字段目录'}}</button>
+      <span class="muted">仅手动准备时读取平台元数据。</span>
+    </div>
   </StatePanel>
 </template>

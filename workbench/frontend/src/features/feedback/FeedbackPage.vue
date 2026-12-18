@@ -2,6 +2,8 @@
 import { computed, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { feedbackInbox, feedbackDecision, retryFeedbackPublication } from '../../shared/api/intelligence.js'
+import {workflowLabel} from '../../shared/ui/research-labels.js'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './feedback.css'
 
@@ -14,7 +16,7 @@ const available=computed(()=>store.credentials?.configured===true)
 const actionableStatuses=new Set(['PENDING_REVIEW','NEEDS_EVIDENCE'])
 const key=(source,item)=>source.task_id + ':' + item.sha256
 function summary(source,item){
-  return [source.workflow || '未知工作流',source.task_id,item.proposal?.kind || '反馈',
+  return [item.proposal?.alpha_id || item.proposal?.field_ids?.[0] || workflowLabel(source),item.proposal?.kind || '反馈',
     item.publication?.status || '状态未知'].join(' · ')
 }
 function preview(item) {
@@ -68,7 +70,7 @@ onUnmounted(()=>{request++})
 </script>
 <template>
   <StatePanel title="认知反馈待办与人工复核" :error="''" :empty="false">
-    <p class="notice">此队列只显示经现有后端校验为当前账号来源的研究反馈。扫描分页不是冻结快照；接受属于人工建议性知识发布，不是平台 Alpha 资格、经济因果或 OS 表现证明。</p>
+    <p>只显示当前账号的反馈。接受后将发布为研究建议，不改变 Alpha 资格。</p>
     <p v-if="!available" class="notice warn-text">需先配置本地 BRAIN 凭证才能读取核验账号来源的反馈。</p>
     <div class="feedback-actions">
       <button type="button" :disabled="!available || loading || submitting" @click="refresh()">从首页重新扫描</button>
@@ -83,12 +85,17 @@ onUnmounted(()=>{request++})
       <p class="notice">本页任务扫描 {{ data.tasks_scanned ?? '未知' }} · 来源扫描 {{ data.sources_scanned ?? '未知' }} · 无法核验来源 {{ data.unavailable_sources ?? '未知' }}。</p>
       <p v-if="!data.items.length" class="notice">本页无待复核反馈；不代表其他任务或未来数据为空。</p>
       <article v-for="source in data.items" :key="source.task_id+':'+source.batch_ref" class="feedback-source">
-        <h3>{{ source.workflow }} · {{ source.task_id }}</h3>
-        <p class="muted">来源：{{ source.batch_ref }}</p>
+        <h3>{{workflowLabel(source)}} · {{source.items?.length??0}} 项反馈</h3>
+        <details><summary>核对来源任务和批次</summary>
+          <p class="wrap">{{source.task_id}} · {{source.batch_ref}}</p>
+        </details>
         <details v-for="item in source.items||[]" :key="item.sha256" class="feedback-proposal">
-          <summary>{{ summary(source,item) }} · {{ item.sha256?.slice(0,12) || '未知摘要' }}</summary>
+          <summary>{{ summary(source,item) }}</summary>
           <p>Alpha {{ item.proposal?.alpha_id || '未绑定' }} · 字段 {{ item.proposal?.field_ids?.join('、') || '未声明' }}</p>
-          <pre class="detail">{{ preview(item) }}</pre>
+          <p v-if="item.proposal?.statement">{{item.proposal.statement}}</p>
+          <OnDemandDetails label="核对反馈内容与证据">
+            <p class="mono wrap">{{item.sha256}}</p><pre class="detail">{{ preview(item) }}</pre>
+          </OnDemandDetails>
           <label class="feedback-note">复核依据（必填）
             <textarea v-model="notes[key(source,item)]" rows="3" maxlength="1200" placeholder="注明核验依据与不确定性" />
           </label>

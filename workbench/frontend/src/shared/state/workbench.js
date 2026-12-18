@@ -1,17 +1,16 @@
 import { defineStore } from 'pinia'
-import { readAgentStatus, readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
+import { readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
 import { readSlots } from '../api/research.js'
 
 export function pageReads(name){
-  return {agentView:name==='overview'?'overview':name==='audit'?'policy':null,
-    launch:false,slots:['research','system','prestudy'].includes(name)}
+  return {slots:['research','system','prestudy'].includes(name)}
 }
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
-    pageName:null,agent:null,launchStatus:null,credentials:null,slots:null,
+    pageName:null,launchStatus:null,credentials:null,slots:null,
     errors:{},loading:false,refreshedAt:null,refreshVersion:0,requestSequence:0,
     taskDetails:{},taskDetailOrder:[],
-    launchRequestSequence:0,agentRequestSequence:0,diagnosticRequestSequence:0
+    launchRequestSequence:0,diagnosticRequestSequence:0
   }),
   actions: {
     rememberTaskDetail(row){
@@ -28,10 +27,11 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
     async enterPage(name){
       if(name===this.pageName)return
       this.pageName=name
-      this.requestSequence++;this.launchRequestSequence++;this.agentRequestSequence++;this.diagnosticRequestSequence++
-      this.agent=null;this.launchStatus=null;this.slots=null
+      this.requestSequence++;this.launchRequestSequence++;this.diagnosticRequestSequence++
+      this.launchStatus=null;this.slots=null
       this.errors={}
-      await this.refresh()
+      this.refreshedAt=null
+      await this.refresh(false)
     },
     async refreshLaunchState(){
       const sequence=++this.launchRequestSequence
@@ -57,21 +57,7 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
         if(sequence===this.diagnosticRequestSequence)this.errors={...this.errors,launchStatus:error?.message||'启动诊断读取失败；上次值可能陈旧'}
       }
     },
-    async refreshAgentState(){
-      const sequence=++this.agentRequestSequence
-      const view=pageReads(this.pageName).agentView
-      if(!view){this.agent=null;const errors={...this.errors};delete errors.agent;this.errors=errors;return}
-      try{
-        const value=await readAgentStatus({view})
-        if(sequence!==this.agentRequestSequence)return
-        this.agent=value
-        const errors={...this.errors};delete errors.agent;this.errors=errors
-      }catch(error){
-        if(sequence!==this.agentRequestSequence)return
-        this.errors={...this.errors,agent:error?.message||'Agent 状态读取失败；上次值可能陈旧'}
-      }
-    },
-    async refresh(){
+    async refresh(notifyPage=true){
       const sequence=++this.requestSequence
       this.loading=true
       const credentialRead=async()=>{
@@ -85,10 +71,10 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
           this.credentials=null;this.errors={...this.errors,credentials:error?.message||'凭证状态读取失败'}
         }
       }
-      await Promise.all([credentialRead(),this.refreshAgentState(),this.refreshLaunchState()])
+      await Promise.all([credentialRead(),this.refreshLaunchState()])
       if(sequence!==this.requestSequence)return
       this.refreshedAt=new Date().toLocaleString('zh-CN')
-      this.refreshVersion++
+      if(notifyPage)this.refreshVersion++
       this.loading=false
     }
   }

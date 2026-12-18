@@ -115,8 +115,8 @@ onMounted(()=>{if(store.credentials?.configured)loadSettings()})
 onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort()})
 </script>
 <template>
-  <StatePanel title="研究认知 · 范围与已发布资产" :error="''" :empty="false">
-    <p class="notice">此页只读取已发布的研究方向、研究方法与信号模式。它们是有来源的研究知识，并非已通过 Simulation 的 Alpha，更不代表已获得 Candidate/Preferred 资格。</p>
+  <StatePanel title="选择研究范围和数据集">
+    <p>选择范围与数据集后查询已发布的研究知识。研究假设仍需回测验证。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要本地 BRAIN 凭证和当前账号的有效目录证据；请先在“系统管理”中配置。</p>
     <p v-if="settingsError" class="notice error">{{ settingsError }}</p>
     <p v-if="readingSettings" class="notice">正在读取有效平台范围…</p>
@@ -144,10 +144,10 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readG
     </div>
     <PaginationControls v-if="directory" :result="directory" :page-size="directoryPageSize" :busy="readingCatalog" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
     <p v-if="cognitionNotice" class="notice" role="status">{{ cognitionNotice }}</p>
-    <p class="notice">目录来源 {{ directory?.cache_status || '未知' }} · 观测 {{ directory?.observed_at || '未知' }} · {{ ready?'所选 Dataset 已在当前范围目录内':'未选择合法范围与 Dataset' }}。</p>
+    <p v-if="directory">目录来源 {{directory.cache_status || '未知'}} · 观测时间 {{directory.observed_at || '未知'}}</p>
   </StatePanel>
   <CognitionLaunchPanel v-if="cognitionTarget" :key="['research',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id].join(':')" :scope="scope" :target="cognitionTarget" workflow="research_cognition" @started="cognitionStarted" @cancel="cognitionTarget=null" />
-  <StatePanel :title="modeLabel+' · 只读扫描'" :error="''" :empty="false">
+  <StatePanel v-if="results||readError||reading" :title="modeLabel+'查询结果'">
     <p v-if="readError" class="notice error" role="alert">{{ readError }}</p>
     <p v-if="reading" class="notice">正在核对当前版本与原始字段目录证据…</p>
     <template v-if="results">
@@ -175,7 +175,6 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readG
         <button :disabled="!results.next_cursor || reading" @click="next">继续扫描</button>
       </div>
     </template>
-    <p v-else-if="!reading" class="notice">选择范围与 Dataset 后手动查询，不使用假数据占位。</p>
   </StatePanel>
   <StatePanel v-if="history" title="历史与冲突 · 证据校验" :error="''" :empty="false">
     <div class="intelligence-actions">

@@ -4,9 +4,10 @@ import {recallQuery,rememberQuery} from '../state/query-memory.js'
 const props=defineProps({
   columns:{type:Array,required:true},rows:{type:Array,required:true},
   rowKey:{type:[String,Function],default:'id'},layoutKey:{type:String,default:''},
-  label:{type:String,required:true}
+  label:{type:String,required:true},stackOnMobile:Boolean
 })
-const prefs=reactive(recallQuery(props.layoutKey?'table:'+props.layoutKey:'',{hidden:[],widths:{}}))
+const defaultHidden=()=>props.columns.filter(col=>col.hiddenByDefault&&!col.required).map(col=>col.key)
+const prefs=reactive(recallQuery(props.layoutKey?'table:'+props.layoutKey:'',{hidden:defaultHidden(),widths:{}}))
 const visible=computed(()=>props.columns.filter(col=>col.required||!prefs.hidden.includes(col.key)))
 const identity=(row,index)=>typeof props.rowKey==='function'?props.rowKey(row,index):row[props.rowKey]??index
 function toggle(col){
@@ -22,11 +23,11 @@ function sizing(col){
   const size=prefs.widths[col.key]
   return Number.isInteger(size)&&size>=80&&size<=800?{minWidth:size+'px',width:size+'px'}:{}
 }
-function reset(){prefs.hidden=[];prefs.widths={}}
+function reset(){prefs.hidden=defaultHidden();prefs.widths={}}
 onUnmounted(()=>rememberQuery(props.layoutKey?'table:'+props.layoutKey:'',prefs))
 </script>
 <template>
-  <div class="data-table">
+  <div class="data-table" :class="{'stack-mobile':stackOnMobile}">
     <details class="table-settings">
       <summary>列设置 · {{visible.length}}/{{columns.length}}</summary>
       <div class="table-column-settings">
@@ -42,7 +43,7 @@ onUnmounted(()=>rememberQuery(props.layoutKey?'table:'+props.layoutKey:'',prefs)
         <thead><tr><th v-for="col in visible" :key="col.key" scope="col" :style="sizing(col)">{{col.label}}</th></tr></thead>
         <tbody>
           <template v-for="(row,index) in rows" :key="identity(row,index)">
-            <tr><td v-for="col in visible" :key="col.key" :class="col.class" :style="sizing(col)">
+            <tr><td v-for="col in visible" :key="col.key" :class="col.class" :style="sizing(col)" :data-label="col.label">
               <slot :name="'cell-'+col.key" :row="row" :index="index">{{row[col.key]??'—'}}</slot>
             </td></tr>
             <tr v-if="$slots.detail" class="data-table-detail"><td :colspan="visible.length"><slot name="detail" :row="row" :index="index" /></td></tr>
@@ -52,3 +53,15 @@ onUnmounted(()=>rememberQuery(props.layoutKey?'table:'+props.layoutKey:'',prefs)
     </div>
   </div>
 </template>
+<style scoped>
+@media(max-width:680px){
+  .stack-mobile .data-table-scroll{max-height:none;overscroll-behavior:auto}
+  .stack-mobile :is(table,tbody){display:block}
+  .stack-mobile thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .stack-mobile tr{display:grid;gap:8px;padding:14px;border-top:1px solid var(--line)}
+  .stack-mobile td{display:grid;grid-template-columns:105px minmax(0,1fr);align-items:center;gap:6px;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+  .stack-mobile td::before{content:attr(data-label);color:var(--muted);font:12px system-ui}
+  .stack-mobile td>:deep(:not(:first-child)){grid-column:2}
+  .stack-mobile td>:deep(input[type=checkbox]){justify-self:start}
+}
+</style>

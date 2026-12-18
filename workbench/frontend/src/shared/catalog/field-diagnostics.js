@@ -16,6 +16,8 @@ const statuses = {
   DUPLICATE_UNRESOLVED:'重复记录待核对', OUTCOME_UNKNOWN:'提交结果待核对',
   POSTING:'提交中', PENDING:'待核验', UNRESOLVED:'待核验', READBACK_PENDING:'待读回',
   INTENT_PENDING:'原提交待核对', INTENT_UNRESOLVED:'原提交待核对', SIMULATION_OUTCOME_UNKNOWN:'提交结果待核对',
+  EMPTY:'暂无本地记录', NOT_FOUND:'暂无画像', UNAVAILABLE:'暂不可用', NOT_PREPARED:'未准备',
+  PROPOSED:'推断待验证', CLASSIFIED:'已分类', UNCLASSIFIED:'未分类', CONFLICT:'存在冲突', AVAILABLE:'可用',
   CACHED:'已缓存', STALE:'已过期', FIELD_PRESTUDY_COMPLETE:'已封存',
   PENDING_EVIDENCE:'等待封存', UNVERIFIED:'未通过核验',
 }

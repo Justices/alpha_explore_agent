@@ -274,8 +274,8 @@ onUnmounted(()=>{settingsGen++;catalogGen++;contentGen++;graphGen++;settingsCont
 const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mono"},{"key":"c1","label":"类别"},{"key":"c2","label":"所属 Universe"},{"key":"c3","label":"字段数（平台报告）"},{"key":"c4","label":"操作","required":true}]
 </script>
 <template>
-  <StatePanel title="平台目录 · Region / Delay / Universe" :error="''" :empty="false">
-    <p class="notice">目录为 BRAIN 实际平台事实（可能使用账号绑定的有效本地快照）。D0 可用于目录浏览，但不意味着 Regular 研究允许 D0。平台目录与推断研究语义严格分列。</p>
+  <StatePanel title="选择研究范围">
+    <p>按地区、延迟天数和股票池查找平台数据。可浏览 D0 目录，Regular 研究固定使用 D1。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">请先在“系统管理”中配置 BRAIN 凭证；目录不可用时不会显示伪造示例。</p>
     <p v-if="settingsError" class="notice error" role="alert">平台范围读取失败：{{ settingsError }}</p>
     <p v-if="settingsLoading" class="notice">正在读取平台设置…</p>
@@ -284,10 +284,9 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <span class="muted">来源 {{ settings?.cache_status || '未知' }} · 观测 {{ settings?.observed_at || '未知' }}</span>
     </div>
     <ScopePicker :model-value="scope" :scopes="settings?.scopes || []" :disabled="!store.credentials?.configured || settingsLoading" @update:model-value="switchScope" />
-    <p v-if="!ready" class="notice">请选择完整有效的 Region / Delay / Universe，才能读取对应目录。</p>
   </StatePanel>
 
-  <StatePanel :title="isCognition?'认知目标范围':'Dataset / Category 目录'" :error="''" :empty="false">
+  <StatePanel v-if="ready" :title="isCognition?'认知目标范围':'Dataset / Category 目录'" :error="''" :empty="false">
     <div v-if="ready" class="catalog-actions">
       <label>Category（可选）
         <select v-model="category" :disabled="catalogLoading">
@@ -315,7 +314,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
     <PaginationControls v-if="!isCognition && catalog?.complete" :result="catalog" :page-size="datasetSize" :busy="catalogLoading" @page="goDatasetPage" @size="resizeDatasets" />
   </StatePanel>
 
-  <StatePanel :title="isCognition?'画像与分类查询':'平台字段浏览'" :error="''" :empty="false">
+  <StatePanel v-if="ready" :title="isCognition?'画像与分类查询':'平台字段浏览'" :error="''" :empty="false">
     <div v-if="isCognition" class="catalog-tabs">
       <button v-for="[id,label] in [['fields','字段目录'],['categories','Category 分布'],['dataset','Dataset 类型画像']]"
         :key="id" type="button" :class="{primary:tab===id}" @click="tab=id">{{ label }}</button>

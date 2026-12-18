@@ -2,6 +2,10 @@
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import TaskIdentity from './TaskIdentity.vue'
+import TaskState from './TaskState.vue'
+import {localTime, statusLabel} from '../../shared/ui/research-labels.js'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import TaskTelemetry from './TaskTelemetry.vue'
 import CampaignsPanel from './CampaignsPanel.vue'
 import ResearchEvidencePanel from './ResearchEvidencePanel.vue'
@@ -15,10 +19,17 @@ const evidence=ref(null),events=ref(null),tabError=ref(''),tabBusy=ref(false)
 const isCognition=computed(()=>row.value?.task_kind==='cognition')
 const isAlpha=computed(()=>row.value?.task_kind==='alpha')
 const isPrestudy=computed(()=>row.value?.task_kind==='prestudy')
+const completedStudy=computed(()=>isPrestudy.value && row.value.status==='exited' &&
+  row.value.outcome?.result_status==='FIELD_PRESTUDY_COMPLETE' && row.value.pending_simulations===0 &&
+  row.value.contract_compatible===true)
 const queueStats=computed(()=>[
   ['published_expressions',isPrestudy.value?'诊断表达式':'已发布表达式'],['published_groups','总组数'],
   ['waiting','待执行组'],['submitted','提交中或在途组'],['read_back','已读回组'],
   ...(!isPrestudy.value?[['qualification_pending','待资格组']]:[]),['unresolved','未决组'],
+])
+const detailTabs=computed(()=>[
+  ['progress','执行进度'],['results',isPrestudy.value?'字段诊断结果':isAlpha.value?'研究成果与复盘':'任务结果'],
+  ['events','日志与事件'],['config','任务配置']
 ])
 const nativeTab=ref(false)
 let timer,disposed=false,controller=null,tabController=null,tabGeneration=0
@@ -72,45 +83,60 @@ onMounted(async()=>{await refresh();lastPoll=Date.now();if(!disposed)timer=setIn
 onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabController?.abort();tabGeneration++})
 </script>
 <template>
-  <div class="actions"><RouterLink to="/tasks">返回研究任务</RouterLink><button @click="refresh" :disabled="busy||loading">刷新任务</button></div>
-  <StatePanel title="任务状态" :empty="false">
+  <StatePanel title="任务状态">
+    <template #actions><button @click="refresh" :disabled="busy||loading">刷新任务</button></template>
     <p v-if="error" class="notice error" role="alert">读取失败，已有详情可能陈旧：{{error}}</p>
     <p v-if="message" class="notice" role="status">{{message}}</p>
     <p v-if="loading&&!row">正在读取任务…</p><p v-if="row&&!fresh" class="notice">当前显示上次读取的快照；重新核验前禁止操作。</p>
     <template v-if="row">
-      <h3>{{row.workflow}} · {{row.status}}</h3><p class="mono">{{taskId}}</p>
-      <p>已记录请求范围 {{show(row.task_scope)}}（不推断平台有效范围）</p><p>研究结果 {{show(row.outcome?.result_status||row.outcome?.status)}} · 在途回测 {{show(row.pending_simulations)}} · 更新时间 {{show(row.updated_at)}}</p>
-      <p v-if="row.stop_requested" class="notice">已请求停止，远端回执仍需核对。</p><p v-if="row.action_notice" class="notice">{{row.action_notice}}</p>
+      <div class="task-summary">
+        <TaskIdentity :row="row"/>
+        <TaskState :row="row"/>
+        <span class="muted" :title="row.updated_at">更新于 {{ localTime(row.updated_at) }}</span>
+      </div>
+      <p v-if="row.task_scope?.objective" class="wrap">目标 {{row.task_scope.objective}}</p>
+      <p v-if="row.pending_simulations!==0" class="warn-text">平台在途 {{row.pending_simulations??'未知'}}，请核对远端回执。</p>
+      <p v-if="row.stop_requested" class="warn-text">停止请求不撤销已发送的回测。</p>
+      <div v-if="row.action_notice" class="task-notice">
+        <details v-if="completedStudy">
+          <summary>恢复操作说明</summary><p>{{row.action_notice}}</p>
+        </details>
+        <p v-else class="notice warn-text">{{row.action_notice}}</p>
+      </div>
+      <details><summary>任务编号与原始状态</summary>
+        <p class="mono wrap">{{taskId}}</p>
+        <p>{{row.workflow}} · {{row.status}} · {{row.outcome?.result_status||row.outcome?.status||'未知'}}</p>
+      </details>
       <div v-if="choices.length>1" class="actions"><label>选择已核验恢复证据<select v-model="recoveryToken"><option value="">请选择</option><option v-for="item in choices" :key="item.token" :value="item.token">{{item.label}} · {{item.run_id||''}} · {{item.status}}</option></select></label><button :disabled="!fresh||busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</button></div>
-      <div class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="!fresh||busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
+      <div v-if="row.available_actions.length" class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="!fresh||busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
     </template>
   </StatePanel>
   <div v-if="row">
     <nav class="domain-tabs" aria-label="任务详情">
-      <button v-for="[key,label] in [['progress','执行进度'],['results','研究成果与复盘'],['events','日志与事件'],['config','任务配置']]" :key="key" :aria-current="tab===key?'page':undefined" @click="loadTab(key)">{{label}}</button>
+      <button v-for="[key,label] in detailTabs" :key="key" :aria-current="tab===key?'page':undefined" @click="loadTab(key)">{{label}}</button>
     </nav>
     <p v-if="tabError" class="notice error" role="alert">{{tabError}}</p><p v-if="tabBusy">正在读取证据…</p>
-    <StatePanel v-if="tab==='progress'" title="执行进度" :empty="false">
-      <p>槽位 {{show(row.reserved_slots)}} / {{show(row.slots)}} · 队列位置 {{show(row.queue_position)}} · 远端待核对 {{show(row.pending_simulations)}}</p>
-      <div v-if="row.expression_queue" class="stats">
+    <StatePanel v-if="tab==='progress'" :title="isPrestudy?'诊断进度':'运行情况'">
+      <p>已分配 {{show(row.reserved_slots)}} / {{show(row.slots)}} 个槽位<span v-if="row.status==='queued'"> · 队列位置 {{show(row.queue_position)}}</span></p>
+      <div v-if="row.expression_queue" class="stats queue-stats">
         <div v-for="[key,label] in queueStats" :key="key" class="stat"><span>{{label}}</span><strong>{{show(row.expression_queue[key])}}</strong></div>
       </div>
       <div v-for="(counts,workflow) in row.native_simulations||{}" :key="workflow"><h3>{{workflow}} 原生回测</h3><p>准备 {{show(counts.prepared)}} · 已提交 {{show(counts.submitted)}} · 已读回 {{show(counts.read_back)}} · 未决 {{show(counts.unresolved)}}</p></div>
       <TaskTelemetry :row="row"/>
-      <details><summary>阶段观测及原始证据（非完整生命周期计数）</summary><pre class="detail">{{JSON.stringify({stages:row.pipeline_stages,metrics:row.pipeline_metrics,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2)}}</pre></details>
+      <OnDemandDetails label="阶段观测及原始证据（非完整生命周期计数）"><pre class="detail">{{JSON.stringify({stages:row.pipeline_stages,metrics:row.pipeline_metrics,outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2)}}</pre></OnDemandDetails>
     </StatePanel>
-    <StatePanel v-else-if="tab==='results'" title="研究成果与复盘" :empty="false">
+    <PrestudyResultsPanel v-else-if="tab==='results'&&isPrestudy" :task-id="taskId"/>
+    <StatePanel v-else-if="tab==='results'" :title="isAlpha?'本次研究':'任务结果'">
       <template v-if="isAlpha">
         <RouterLink :to="{name:'simulation-results',query:{task_id:taskId}}">查看本任务回测成果</RouterLink>
         <nav v-if="row.workflow==='regular'" class="domain-tabs" aria-label="研究证据类型"><button :aria-current="!nativeTab?'page':undefined" @click="nativeTab=false">Campaign 与复盘</button><button :aria-current="nativeTab?'page':undefined" @click="nativeTab=true">原生优化分支</button></nav>
         <CampaignsPanel v-if="row.workflow==='regular'&&!nativeTab" :task-id="taskId"/>
         <ResearchEvidencePanel v-else :task-id="taskId"/>
       </template>
-      <PrestudyResultsPanel v-else-if="isPrestudy" :task-id="taskId"/>
       <template v-else>
         <button v-if="isCognition" @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</button>
         <p v-if="isCognition&&!evidence&&!tabBusy">尚无可读取的认知证据。</p>
-        <template v-if="!isCognition"><p>预检或其他任务的业务回执：{{show(row.outcome?.result_status||row.outcome?.status)}}</p><details><summary>原始回执</summary><pre class="detail">{{JSON.stringify(row.outcome,null,2)}}</pre></details></template>
+        <template v-if="!isCognition"><p>任务结果 {{statusLabel(row.outcome?.result_status||row.outcome?.status)}}</p><details><summary>原始回执</summary><pre class="detail">{{JSON.stringify(row.outcome,null,2)}}</pre></details></template>
         <p v-if="isCognition&&evidence">认知结果：{{show(evidence.result_status)}} · 目录：{{show(evidence.catalog_status)}}</p>
         <template v-if="isCognition&&evidence?.profile_plan">
           <p>数据画像 · {{evidence.profile_plan.mode}} · 已处理 {{evidence.profile_plan.processed}} / {{evidence.profile_plan.planned}} · {{evidence.profile_plan.state}}</p>
@@ -125,20 +151,34 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
         </template>
         <RouterLink v-if="row.workflow==='data_cognition'" to="/data-intelligence">查看数据画像</RouterLink>
         <RouterLink v-else-if="row.workflow==='research_cognition'" to="/intelligence">查看研究知识</RouterLink>
-        <details v-if="evidence"><summary>原始研究证据</summary><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></details>
+        <OnDemandDetails v-if="evidence" label="原始研究证据"><pre class="detail">{{JSON.stringify(evidence,null,2)}}</pre></OnDemandDetails>
       </template>
     </StatePanel>
     <StatePanel v-else-if="tab==='events'" title="本次启动事件" :empty="false">
       <button @click="loadTab('events')" :disabled="tabBusy">刷新事件</button>
       <p class="notice">近期事件窗口，不代表完整日志历史。</p>
       <p v-if="events&&!events.length">暂无事件。</p>
-      <ol><li v-for="(event,index) in events||[]" :key="index">{{show(event.time||event.timestamp)}} · {{show(event.message||event.stage||event.event)}}</li></ol>
-      <details v-if="events"><summary>原始事件</summary><pre class="detail">{{JSON.stringify(events,null,2)}}</pre></details>
+      <ol><li v-for="(event,index) in events||[]" :key="index">{{localTime(event.time||event.timestamp)}} · {{show(event.message||event.stage||event.event)}}</li></ol>
+      <OnDemandDetails v-if="events" label="原始事件"><pre class="detail">{{JSON.stringify(events,null,2)}}</pre></OnDemandDetails>
     </StatePanel>
-    <StatePanel v-else title="原始任务配置" :empty="false">
+    <StatePanel v-else title="执行设置">
+      <p v-if="row.task_scope?.category">分类 {{row.task_scope.category}}</p>
+      <p v-if="row.task_scope?.max_batches">每个数据集最多 {{row.task_scope.max_batches}} 批</p>
       <p>Lead {{show(row.models?.lead)}} · Executor {{show(row.models?.executor)}} · 配额 {{show(row.slots)}}</p>
-      <p>Launch {{show(row.launch_id)}} · 当前执行契约 {{row.contract_compatible?'兼容':'不可恢复或未确认'}}</p>
+      <p>当前执行契约 {{row.contract_compatible?'兼容':'不可恢复或未确认'}}</p>
+      <details><summary>启动编号与完整请求范围</summary>
+        <p class="mono wrap">{{show(row.launch_id)}}</p>
+        <pre class="detail">{{JSON.stringify(row.task_scope,null,2)}}</pre>
+      </details>
       <details><summary>原始命令参数（只读）</summary><pre class="detail">{{JSON.stringify(row.args,null,2)}}</pre></details>
     </StatePanel>
   </div>
 </template>
+<style scoped>
+.task-summary{margin:0 17px 14px;display:flex;align-items:center;gap:10px 26px;flex-wrap:wrap}
+.task-summary>.muted{margin-left:auto;font-size:13px}
+.queue-stats{grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px}
+.queue-stats .stat{padding:10px 12px;border-radius:8px;background:var(--bg)}
+.queue-stats strong{font-size:21px}
+@media(max-width:600px){.task-summary>.muted{margin-left:0}}
+</style>

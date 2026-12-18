@@ -5,7 +5,8 @@ const emit=defineEmits(['update:query','search','order','refresh'])
 </script>
 <template>
   <form class="actions" @submit.prevent="emit('search')">
-    <label>搜索<input :value="query" type="search" maxlength="200" :placeholder="placeholder" @input="emit('update:query',$event.target.value)" /></label>
+    <slot />
+    <label class="filter-search">搜索<input :value="query" type="search" maxlength="200" :placeholder="placeholder" @input="emit('update:query',$event.target.value)" /></label>
     <button type="submit" :disabled="busy">查询</button>
     <label>{{sortLabel}}<select :value="direction" :disabled="busy" @change="emit('order',$event.target.value)">
       <option value="desc">降序</option><option value="asc">升序</option>
