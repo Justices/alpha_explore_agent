@@ -27,6 +27,8 @@ const reasons = {
   BUDGET_SKIPPED:'预算不足，部分条件未执行',
   UNSUPPORTED:'当前字段或设置不支持部分条件',
   CLAIM_PENDING:'同一条件已有任务在处理，等待读回',
+  PREVIOUSLY_TESTED:'已有历史执行记录，当前没有可复用的有效计数，未重复测试',
+  NOT_REQUESTED:'本次未授权重测的条件已跳过',
   DUPLICATE_UNRESOLVED:'存在重复记录，原结果待核对',
   OUTCOME_UNKNOWN:'原提交结果待核对',
 }

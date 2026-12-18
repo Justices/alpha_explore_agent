@@ -287,6 +287,8 @@ class BatchPreparationService:
                 ordered = sorted(fields, key=lambda row: row["id"])
                 if spec.prestudy_fields is not None:
                     fields, prestudy = select_explicit_fields(ordered, spec.prestudy_fields)
+                    if spec.missing_probes is not None:
+                        prestudy["missing_probes"] = list(spec.missing_probes)
                 else:
                     fields = ordered[spec.prestudy_offset:spec.prestudy_offset + spec.prestudy_count]
                     if not fields:

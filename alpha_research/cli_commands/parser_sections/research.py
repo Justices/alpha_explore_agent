@@ -14,6 +14,7 @@ def register_research_commands(sub, path_argument):
     selection = prestudy.add_mutually_exclusive_group(required=True)
     selection.add_argument("--field-count", type=int)
     selection.add_argument("--field-ref", action="append", help="exact FIELD_ID=definition_SHA256; repeat for each field")
+    prestudy.add_argument("--missing-probe", action="append", help="restrict a single-field fill to this condition digest")
     prestudy.add_argument("--max-simulations", type=int,
                           help="legacy explicit cap; omitted uses the full deterministic probe template")
     prestudy.add_argument("--simulation-slots", type=int, choices=range(1, MAX_SLOTS + 1), default=1)

@@ -99,6 +99,7 @@ class ResearchRequestResolver:
                 max_batches=1, max_simulations=limit,
                 prestudy_offset=(0 if args.field_offset is None and not getattr(args, "field_ref", None) else args.field_offset),
                 prestudy_count=args.field_count, prestudy_fields=getattr(args, "field_ref", None),
+                missing_probes=getattr(args, "missing_probe", None),
                 **regular_scope(args, self.config))
             return ResolvedResearch(request, "regular:" + uuid4().hex)
         if command == "run-campaign":
@@ -203,6 +204,7 @@ class ResearchRequestResolver:
                 prestudy_offset=prestudy.get("offset") if prestudy is not None else None,
                 prestudy_count=prestudy.get("requested_count") if prestudy is not None else None,
                 prestudy_fields=prestudy.get("fields") if prestudy is not None else None,
+                missing_probes=prestudy.get("missing_probes") if prestudy is not None else None,
                 max_simulations=(context.get("field_diagnostic_policy") or {}).get("max_probes") if prestudy is not None else (context.get("budget_snapshot") or {}).get("max_simulations"),
                 ppa_profile=context.get("research_type") == "PPA",
             )

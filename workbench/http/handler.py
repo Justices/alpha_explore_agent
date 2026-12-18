@@ -311,7 +311,13 @@ def handler_for(
                 query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
                 allowed = {"kind", "region", "delay", "universe", "dataset_id", "q", "page", "page_size", "field_type"} | FIELD_FILTER_KEYS
                 structure = url.path == "/api/data-profiles/structure"
-                if structure:
+                gaps = not structure and query.get("kind") == ["diagnostic_gaps"]
+                if gaps:
+                    allowed = {"kind", "region", "delay", "universe", "dataset_id", "field_id",
+                               "target_sha256", "requested"}
+                    if set(query) != allowed:
+                        raise ValueError("补测范围不完整")
+                elif structure:
                     allowed = {"kind", "region", "delay", "universe", "dataset_id"}
                     if query.get("kind") == ["family_members"]:
                         allowed |= {"family_id", "taxonomy_sha256", "q", "page", "page_size"}
@@ -327,7 +333,7 @@ def handler_for(
                 for key in ("delay", "page", "page_size"):
                     if key in params:
                         params[key] = int(params[key])
-                if not structure:
+                if not structure and not gaps:
                     params["filters"] = {key: params.pop(key) for key in FIELD_FILTER_KEYS if key in params}
                 elif params.get("kind") == "family_members":
                     params.setdefault("taxonomy_sha256", None)

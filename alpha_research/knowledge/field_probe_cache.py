@@ -108,6 +108,40 @@ class FieldProbeRepository:
             raise ValueError("diagnostic cache identity mismatch")
         return _safe(self.root / fingerprint_json(identity["field_id"]) / fingerprint_json(identity))
 
+    def previous_conditions(self, field, *, owner=None):
+        """Exclusion only. History never authorizes reusing stale counts as fresh evidence."""
+        folder = _safe(self.root / fingerprint_json(field["id"]))
+        if not FS.path(folder).exists():
+            return set()
+        definition = fingerprint_json(probe_field_definition(field))
+        seen = set()
+        for item in FS.path(folder).iterdir():
+            if not re.fullmatch(r"[0-9a-f]{64}", item.name):
+                continue
+            directory = _safe(folder / item.name)
+            claim = _safe(directory / "pending.json")
+            if FS.path(claim).exists() and (owner is None or read_json(claim) != owner):
+                # A pending owner does not identify the parameter. Never assume it is free.
+                raise ValueError("该字段有待核对的诊断提交，请先查看原任务")
+            latest = _safe(directory / "latest.json")
+            if not FS.path(latest).exists():
+                if FS.path(directory / "versions").exists():
+                    raise ValueError("已有诊断版本无法核验，已停止补测")
+                continue
+            index = read_json(latest)
+            digest = index.get("sha256") if isinstance(index, dict) else None
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("已有诊断索引无法核验，已停止补测")
+            record = read_json(_safe(directory / "versions" / (digest + ".json")))
+            identity = record.get("identity") if isinstance(record, dict) else None
+            if (not isinstance(identity, dict) or fingerprint_json(record) != digest
+                    or identity.get("field_id") != field["id"] or self._directory(identity) != directory
+                    or not valid_observation(record, identity)):
+                raise ValueError("已有诊断记录无法核验，已停止补测")
+            if identity["field_definition_sha256"] == definition:
+                seen.add((identity["dimension"], identity["parameter"]))
+        return seen
+
     def lookup(self, identity, *, ttl_days=7, now=None):
         return self._lookup_directory(self._directory(identity), identity, ttl_days=ttl_days, now=now)
 

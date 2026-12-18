@@ -11,7 +11,7 @@ test('show the recorded scope and distinguish field work from the regular execut
 })
 test('process, business and readback states do not imply qualification',()=>{
   assert.equal(statusLabel('exited'),'执行已结束')
-  assert.equal(statusLabel('field_prestudy_complete'),'字段预研完成')
+  assert.equal(statusLabel('field_prestudy_complete'),'字段预研任务完成')
   assert.equal(statusLabel('READ_BACK'),'已读回')
   assert.equal(statusLabel('failed'),'失败')
   assert.equal(statusLabel('execution_unknown'),'执行状态待核对')

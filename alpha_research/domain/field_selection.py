@@ -1,7 +1,7 @@
 """Explicit field identities and definition fingerprints for diagnostic tasks."""
 import re
 
-from alpha_research.domain.field_probe_policy import MAX_FIELDS_PER_PRESTUDY
+from alpha_research.domain.field_probe_policy import MAX_FIELDS_PER_PRESTUDY, MAX_PROBES_PER_FIELD
 
 
 def field_refs(values):
@@ -34,3 +34,13 @@ def validate_selection(offset, count, refs):
     if type(offset) is not int or offset < 0 or type(count) is not int or not 1 <= count <= MAX_FIELDS_PER_PRESTUDY:
         raise ValueError("field prestudy requires a bounded selection")
     return None
+
+def validate_missing_probes(keys, refs, limit):
+    if keys is None:
+        return None
+    if (not refs or len(refs) != 1 or not isinstance(keys, (list, tuple))
+            or not 1 <= len(keys) <= MAX_PROBES_PER_FIELD or len(keys) != limit
+            or any(not isinstance(k, str) or not re.fullmatch(r"[a-f0-9]{64}", k) for k in keys)
+            or len(set(keys)) != len(keys)):
+        raise ValueError("补测必须绑定一个字段及与预算一致的唯一条件")
+    return tuple(sorted(keys))

@@ -8,7 +8,7 @@ from uuid import uuid4
 from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.simulation.ports import CaseBinding
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.domain.field_selection import validate_selection, field_refs
+from alpha_research.domain.field_selection import validate_selection, validate_missing_probes, field_refs
 from alpha_research.state.fingerprint import canonical_json_text, fingerprint_json
 
 
@@ -61,6 +61,7 @@ class BatchSpec:
     dataset_scope_proof: InitVar[dict | None] = None
     prior_research: InitVar[list | None] = None
     prestudy_fields: tuple | None = None
+    missing_probes: tuple | None = None
     _scope_json: str = field(init=False, repr=False)
     _options_json: str = field(init=False, repr=False)
     _proof_json: str = field(init=False, repr=False)
@@ -103,6 +104,8 @@ class BatchSpec:
         if self.diagnostic_only:
             try:
                 object.__setattr__(self, "prestudy_fields", validate_selection(self.prestudy_offset, self.prestudy_count, self.prestudy_fields))
+                object.__setattr__(self, "missing_probes", validate_missing_probes(
+                    self.missing_probes, self.prestudy_fields, self.diagnostic_limit))
             except ValueError as exc:
                 raise ResearchError("invalid field prestudy selection") from exc
         if self.field_pool_path is not None:
@@ -112,7 +115,7 @@ class BatchSpec:
 
     @property
     def diagnostic_only(self):
-        return any(v is not None for v in (self.prestudy_offset, self.prestudy_count, self.diagnostic_limit, self.prestudy_fields))
+        return any(v is not None for v in (self.prestudy_offset, self.prestudy_count, self.diagnostic_limit, self.prestudy_fields, self.missing_probes))
 
     @property
     def scope_override(self):
@@ -228,9 +231,13 @@ class BatchContext:
                     or self.field_diagnostic_policy["production_reserve"] != 0
                     or not 1 <= self.field_diagnostic_policy["max_probes"] <= 1200):
                 raise ResearchError("invalid frozen field prestudy selection")
-            if set(selection) == {"mode", "fields", "selected_count", "available_count"}:
+            if set(selection) - {"missing_probes"} == {"mode", "fields", "selected_count", "available_count"}:
                 try:
                     refs = field_refs(selection["fields"])
+                    if "missing_probes" in selection:
+                        validated = validate_missing_probes(selection["missing_probes"], refs, self.field_diagnostic_policy["max_probes"])
+                        if not validated or list(validated) != selection["missing_probes"]:
+                            raise ValueError("invalid frozen missing conditions")
                 except ValueError as exc:
                     raise ResearchError("invalid frozen field references") from exc
                 actual = tuple(sorted((row["id"], fingerprint_json(row)) for row in self.fields))

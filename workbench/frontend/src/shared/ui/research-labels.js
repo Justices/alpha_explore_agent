@@ -11,7 +11,7 @@ const states = {
   OUTCOME_UNKNOWN:'提交结果待核对', READ_BACK:'已读回', UNRESOLVED:'结果待核对',
   PENDING:'待核验', FAILED:'失败', ERROR:'出错', BLOCKED:'受阻', PAUSED:'已暂停',
   PARTIAL:'部分完成', COMPLETE:'已完成', COMPLETED:'已完成', SUCCESS:'成功',
-  FIELD_PRESTUDY_COMPLETE:'字段预研完成', BUDGET_LIMITED:'预算受限', BUDGET_EXHAUSTED:'预算已用尽',
+  FIELD_PRESTUDY_COMPLETE:'字段预研任务完成', BUDGET_LIMITED:'预算受限', BUDGET_EXHAUSTED:'预算已用尽',
   CONFLICT:'存在冲突', UNREADABLE:'无法读取', OWNERSHIP_AMBIGUOUS:'归属不明确'
 }
 

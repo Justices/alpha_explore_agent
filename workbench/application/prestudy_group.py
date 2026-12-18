@@ -23,6 +23,23 @@ from alpha_research.domain.field_probe_policy import (
 )
 
 
+def prestudy_command(request, slots):
+    """Preserve legacy command bytes for sealed admissions and retries."""
+    command = ["prestudy-fields", "--region", request.region, "--delay", str(request.delay),
+               "--universe", request.universe, "--dataset", request.dataset_ids[0]]
+    if request.prestudy_fields is None:
+        command.extend(["--field-offset", str(request.prestudy_offset), "--field-count", str(request.prestudy_count)])
+    else:
+        for field_id, digest in request.prestudy_fields:
+            command.extend(["--field-ref", field_id + "=" + digest])
+    command.extend(["--max-simulations", str(request.max_simulations), "--allow-brain-simulation"])
+    if slots != 1:
+        command.extend(["--simulation-slots", str(slots)])
+    for key in request.missing_probes or ():
+        command.extend(["--missing-probe", key])
+    return command
+
+
 def allocate_probe_budget(capacities, cap):
     """Deterministic round-robin, bounded by each Dataset's template capacity."""
     if not capacities or any(type(value) is not int or value < 1 for value in capacities.values()):
@@ -97,14 +114,7 @@ class FieldPrestudyGroup:
             resolved = RegularRequest("Field diagnostic preparation", region, dataset_ids=(dataset_id,),
                 delay=delay, universe=universe, max_batches=1, mode="field_prestudy",
                 max_simulations=limit, prestudy_fields=refs)
-            command = ["prestudy-fields", "--region", resolved.region, "--delay", "1",
-                       "--universe", resolved.universe, "--dataset", dataset_id]
-            for field_id, digest in refs:
-                command.extend(["--field-ref", field_id + "=" + digest])
-            command.extend(["--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"])
-            # Preserve exact command bytes for previously sealed single-slot requests.
-            if slots != 1:
-                command.extend(["--simulation-slots", str(slots)])
+            command = prestudy_command(resolved, slots)
             planned.append({"dataset_id": dataset_id, "task_id": uuid5(UUID(hex=operation), dataset_id).hex,
                             "field_refs": [list(ref) for ref in refs],
                             "max_simulations": resolved.max_simulations, "command": command})

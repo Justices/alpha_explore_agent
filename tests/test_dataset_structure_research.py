@@ -368,7 +368,10 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
     def test_managed_prestudy_dispatch_and_recovery_keep_the_same_frozen_plan(self):
         self._managed_research(max_probes=17, prestudy=True, deferred=True)
 
-    def _managed_research(self, *, max_probes, prestudy=False, deferred=False):
+    def test_diagnostic_fill_reuses_only_selected_field_and_preserves_original_task(self):
+        self._managed_research(max_probes=4, prestudy=True, fill=True)
+
+    def _managed_research(self, *, max_probes, prestudy=False, deferred=False, fill=False):
         from tests import test_research_agent as agent_fixtures
         from alpha_research.application.regular_composition import build_regular_batch_runner
         from alpha_research.workflows.regular.batch_context import BatchSpec
@@ -403,6 +406,7 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         jobs, lost, posted = {}, {}, []
         if deferred:
             self.gateway.supports_deferred_simulations = True
+        if deferred or fill:
             self.gateway.single_probe_counts = True
         def platform(command, **params):
             if deferred and command == "simulation_slots":
@@ -428,7 +432,7 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
                     return {"status": "UNRESOLVED", "job_id": key, "error_code": "SIMULATION_OUTCOME_UNKNOWN"}
                 return {"status": "COMPLETE", "job_id": key, "result": jobs.pop(key)}
             response = original_call(command, **params)
-            if deferred and command == "get_operators":
+            if (deferred or fill) and command == "get_operators":
                 response += [{"name": name, "scope": ["REGULAR"], "definition": name + "(x)"}
                              for name in ("abs", "days_from_last_change", "zscore")]
             if command == "get_dataset_details":
@@ -574,6 +578,35 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             plan = build_plan(changed, cache, {"task_id": receiver.task_id}, remaining=0)
             self.assertEqual(len(plan["reused_observations"]), max_probes)
             self.assertEqual(plan["probes"], [])
+            if fill:
+                from alpha_research.state.fingerprint import fingerprint_json
+                field = context.fields[0]
+                original = next(row for row in projection["items"] if row["field_id"] == field["id"])
+                progress = original["diagnostic_progress"]
+                self.assertEqual((progress["measured"], progress["catalog"], len(progress["missing"])), (2, 1, 9))
+                self.assertEqual(projection["diagnostic_summary"]["complete"], 0)
+                keys = tuple(sorted(item["key"] for item in progress["missing"]))
+                old_digest = file_sha256(batch / "field_diagnostics_profile.json")
+                source_owner = receiver
+                agent = build_regular_batch_runner(self.gateway, None, self.config, receiver.root / "runs")
+                followup = agent.execute(BatchSpec("Field diagnostic preparation", dataset_id="risk60",
+                    field_research=True, fixed_scope=probe_cache_scope(context),
+                    prestudy_fields=[(field["id"], fingerprint_json(field))],
+                    diagnostic_limit=len(keys), missing_probes=keys))
+                new = Path(followup["batch_dir"])
+                self.assertEqual(followup["reused_probes"], 2)
+                self.assertEqual(followup["new_probes"], 9)
+                self.assertEqual(file_sha256(batch / "field_diagnostics_profile.json"), old_digest)
+                new_plan = read_json(new / "probe_plan.json")
+                self.assertEqual({p["field_id"] for p in new_plan["probes"]}, {field["id"]})
+                self.assertFalse({p["probe_key"] for p in new_plan["probes"]} &
+                                 {p["probe_key"] for p in read_json(batch / "probe_plan.json")["probes"]})
+                projection = prestudy_page(tasks, task_id=receiver.task_id)
+                self.assertEqual(projection["diagnostic_summary"]["complete"], 1)
+                self.assertEqual(projection["items"][0]["diagnostic_progress"]["status"], "COMPLETE")
+                restored = ResearchRequestResolver(receiver.root, self.config)._saved(new, expected="regular")
+                self.assertEqual(restored.request.missing_probes, keys)
+                self.assertEqual(agent.resume(new), followup)
             return
         self.model.complete = complete
         expressions = ["rank(signal_a)", "rank(signal_a)-rank(signal_b)",

@@ -3,6 +3,7 @@ import { ElButton } from 'element-plus'
 import OnDemandDetails from '../ui/OnDemandDetails.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {countText, reasonText, scopeLabels, statusText, summarizeField, timeText} from './field-diagnostics.js'
+import DiagnosticFill from './DiagnosticFill.vue'
 import './field-diagnostics.css'
 
 const props=defineProps({row:{type:Object,required:true}, scope:Object})
@@ -55,6 +56,9 @@ watch(()=>props.row,close)
           <span v-if="data.vectorAverage">探针取<b>向量均值</b></span>
           <span v-for="item in scopeInfo.settings.slice(0,2)" :key="item.name">{{item.name}} <b>{{item.value}}</b></span>
         </div>
+        <DiagnosticFill v-if="row.diagnostic_progress" :row="row" :scope="scope"/>
+        <p v-else-if="row.diagnostic_progress===null" class="fd-warning">当前字段定义无法核验，请刷新字段目录后再补测。</p>
+        <p v-else class="fd-warning">当前工作台服务未提供补测信息。若刚更新了版本，请等运行中的任务结束后重启工作台服务。</p>
         <p v-if="data.observationCount" class="fd-intro">
           <strong>如何读数</strong> 多头和空头是诊断组合的持仓计数，不能当作原始样本数或占比。条形长度仅在同一维度内按计数比较。
         </p>

@@ -96,6 +96,7 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
         <TaskState :row="row"/>
         <span class="muted" :title="row.updated_at">更新于 {{ localTime(row.updated_at) }}</span>
       </div>
+      <p v-if="completedStudy">本次预研任务已完成。请在「字段诊断结果」核对每个字段的六维条件覆盖情况。</p>
       <p v-if="row.task_scope?.objective" class="wrap">目标 {{row.task_scope.objective}}</p>
       <p v-if="row.pending_simulations!==0" class="warn-text">平台在途 {{row.pending_simulations??'未知'}}，请核对远端回执。</p>
       <p v-if="row.stop_requested" class="warn-text">停止请求不撤销已发送的回测。</p>

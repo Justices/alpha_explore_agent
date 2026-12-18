@@ -100,6 +100,7 @@ test('local profile presents readable measurements and evidence without addition
   await expect(detail.getByRole('region',{name:'非零比例'})).toContainText('1,200')
   await expect(detail.getByRole('cell',{name:'0',exact:true})).toBeVisible()
   await expect(detail).toContainText('预算不足')
+  await expect(detail).toContainText('当前工作台服务未提供补测信息')
   await expect(detail).toContainText('不支持')
   await detail.getByText('观测依据 · 3 条').click()
   await expect(detail.getByRole('region',{name:'更新节奏'})).toContainText('vec_avg')
@@ -331,5 +332,91 @@ test('profile errors stay in their pane and late data cannot cross a scope chang
   await page.getByRole('tab',{name:'关系图谱'}).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('button',{name:'查询图谱'})).toBeDisabled()
+  expect(writes).toEqual([])
+})
+
+test('diagnostic fill submits only after confirmation and keeps the source result unchanged',async({page})=>{
+  const {writes}=await install(page)
+  const missing=[['update_cadence',21],['update_cadence',66],['value_bounds',1],['value_bounds',10],
+    ['value_bounds',100],['sign_and_center','positive'],['sign_and_center','negative'],
+    ['sign_and_center','mean66_positive'],['distribution_shape','zscore_tail3']]
+    .map(([dimension,parameter],index)=>({dimension,parameter,key:String(index+1).repeat(64)}))
+  const progress={total:12,measured:2,catalog:1,blocked:0,status:'INCOMPLETE',missing,target_sha256:digest}
+  const sample={...field,profile_status:'CACHED',diagnostic_progress:progress,diagnostics:{
+    ...field.diagnostics,update_cadence:{status:'PARTIAL',observations:[probe(5,440,472)]},
+  }}
+  const receiptId='d'.repeat(32),posts=[]
+  let previews=0,conflict=false
+  await page.route('**/api/data-profiles?**',route=>{
+    const params=new URL(route.request().url()).searchParams
+    if(params.get('kind')==='diagnostic_gaps'){
+      previews++
+      expect(params.get('requested')).toBe(missing.map(item=>item.key).join(','))
+      if(conflict)return route.fulfill({status:409,json:{error:'已有在途提交，请核对原任务'}})
+      return route.fulfill({json:{missing,target_sha256:digest,plan_sha256:'d'.repeat(64),operation_id:receiptId}})
+    }
+    if(params.get('kind')!=='fields')return route.fallback()
+    return route.fulfill({json:{...mockPage([sample],params),source:'LOCAL_CACHE_ONLY',
+      kind:'fields',scope,scopes:[scope],dataset_id:'sample'}})
+  })
+  await page.route('**/api/field-prestudy',route=>{
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({status:202,json:{task_id:receiptId,status:'queued',max_simulations:9}})
+  })
+  await page.goto('/#/data/fields'+query)
+  const trigger=page.getByRole('button',{name:'查看六维诊断 example_x'})
+  await expect(trigger).toBeVisible()
+  expect(previews).toBe(0)
+  await trigger.click()
+  const modal=page.getByRole('dialog')
+  const action=modal.getByRole('button',{name:/一键补测缺失维度（9 条）/})
+  await expect(modal).toContainText('六维诊断未完成')
+  await expect(modal).toContainText('已覆盖 3 / 12 个条件')
+  await modal.getByText(/待补测 9 条/).click()
+  await expect(modal.locator('.fd-missing')).toContainText('距上次变化 < 21 日')
+  await expect(modal.locator('.fd-missing')).not.toContainText('距上次变化 < 5 日')
+  page.once('dialog',dialog=>dialog.dismiss())
+  await action.click()
+  expect(posts).toHaveLength(0)
+  page.once('dialog',async dialog=>{
+    expect(dialog.message()).toContain('真实诊断回测')
+    await dialog.accept()
+  })
+  await action.click()
+  await expect(modal.getByRole('link',{name:'查看补测任务'})).toHaveAttribute('href',new RegExp('/tasks/'+receiptId+'$'))
+  await expect(action).toHaveCount(0)
+  await expect(modal).toContainText('六维诊断未完成')
+  expect(posts).toEqual([{...scope,dataset_id:'sample',field_id:field.id,mode:'fill_missing',
+    target_sha256:digest,requested:missing.map(item=>item.key).join(','),allow_brain_simulation:true,
+    plan_sha256:'d'.repeat(64),operation_id:receiptId}])
+  await page.keyboard.press('Escape')
+  conflict=true
+  await trigger.click()
+  await expect(modal.getByRole('alert')).toContainText('已有在途提交')
+  await expect(action).toHaveCount(0)
+  expect(posts).toHaveLength(1)
+  expect(writes).toEqual([])
+})
+
+test('a sealed task reports incomplete and complete fields separately on mobile',async({page})=>{
+  const {writes}=await install(page)
+  const row={...field,id:'saved',field_id:field.id,status:'FIELD_PRESTUDY_COMPLETE',scope,
+    diagnostic_progress:{total:12,measured:11,catalog:1,blocked:0,status:'COMPLETE',missing:[]}}
+  await page.route('**/api/prestudy-results?**',route=>route.fulfill({json:{
+    task_id:task,source:'LOCAL_PRESTUDY_EVIDENCE',
+    diagnostic_summary:{complete:1,fields:2,unverified_batches:0},
+    ...mockPage([row,{...row,id:'other',field_id:'other',diagnostic_progress:{
+      total:12,measured:2,catalog:1,blocked:9,status:'INCOMPLETE',missing:[]}}],new URL(route.request().url()).searchParams)
+  }}))
+  await page.setViewportSize({width:375,height:780})
+  await page.goto('/#/tasks/'+task)
+  await page.getByRole('button',{name:'字段诊断结果'}).click()
+  await expect(page.getByText(/六维诊断条件齐全 1 个/)).toBeVisible()
+  await expect(page.getByText('未完成 3 / 12')).toBeVisible()
+  await page.getByRole('button',{name:'查看六维诊断 example_x'}).click()
+  const modal=page.getByRole('dialog')
+  await expect(modal).toContainText('六维诊断条件已齐全')
+  await expect(modal.getByRole('button',{name:/一键补测/})).toHaveCount(0)
+  expect(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
   expect(writes).toEqual([])
 })

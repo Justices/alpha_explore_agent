@@ -7,6 +7,9 @@ from pathlib import Path
 import re
 
 from alpha_research.knowledge.field_profiles import catalog_profile, CONTRACT, DIMENSIONS
+from alpha_research.knowledge.field_probe_cache import FieldProbeRepository
+from alpha_research.domain.field_diagnostics import diagnostic_progress, target_key
+from alpha_research.domain.field_selection import validate_missing_probes
 from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.application.queries.profile_members import ProfileMembers
 from alpha_research.domain.catalog import CatalogVersionChanged
@@ -240,6 +243,36 @@ class DataProfiles:
                 "status": _status(stamp.isoformat(), self.now),
                 "effective_scope": diagnostic_scope}
 
+    def diagnostic_gaps(self, *, region, delay, universe, dataset_id, field_id, target_sha256, requested):
+        """Restrict the displayed missing conditions to those still untested on this account."""
+        if type(delay) is not int or delay != 1 or not isinstance(requested, str):
+            raise ValueError("补测仅支持 D1 的单个明确字段")
+        scope = {"region": _component(region), "delay": delay, "universe": _component(universe)}
+        snapshot = self._fields(scope, _component(dataset_id))
+        if self.profile_account is None or not snapshot or snapshot["status"] != "CACHED":
+            raise CatalogVersionChanged("账号或字段目录不可用、已过期，请刷新目录后再补测")
+        field = next((row for row in snapshot["rows"] if row["id"] == field_id), None)
+        dataset = field.get("dataset") if field else None
+        if (not field or (dataset.get("id") if isinstance(dataset, dict) else dataset) != dataset_id
+                or target_key(self.profile_account, scope, dataset_id, field) != target_sha256):
+            raise CatalogVersionChanged("账号、研究范围或字段定义已变化，请重新读取字段")
+        refs = [(field_id, fingerprint_json(field))]
+        keys = requested.split(",")
+        validate_missing_probes(keys, refs, len(keys))
+        stored = self._profile(scope, dataset_id, field)
+        profile = stored["profile"] if stored else catalog_profile(field)
+        progress = diagnostic_progress(self.profile_account, scope, dataset_id, field, profile["diagnostics"])
+        cache = FieldProbeRepository(self.profile_root, self.profile_account, dataset_id, scope)
+        try:
+            previous = cache.previous_conditions(field)
+        except ValueError as exc:
+            raise CatalogVersionChanged("该字段有在途提交或历史记录无法核验，请先核对原任务") from exc
+        missing = [item for item in progress["missing"] if progress["target_sha256"]
+                   and item["key"] in keys and (item["dimension"], item["parameter"]) not in previous]
+        digest = fingerprint_json({"mode": "fill_missing", "target": target_sha256, "missing": missing})
+        return {"target_sha256": target_sha256, "definition_sha256": refs[0][1],
+                "missing": missing, "plan_sha256": digest, "operation_id": digest[:32]}
+
     def merge_catalog_fields(self, result):
         """Enrich verified directory rows without making knowledge a gate.
 
@@ -258,13 +291,15 @@ class DataProfiles:
                     and raw.get("type") in ("MATRIX", "VECTOR", "GROUP")):
                 stored = self._profile(scope, dataset, raw)
                 profile = stored["profile"] if stored else catalog_profile(raw)
+                progress = diagnostic_progress(self.profile_account, scope, dataset, raw, profile["diagnostics"])
             else:
                 stored = None
+                progress = None
                 profile = catalog_profile({"id": item["id"], "type": item["type"],
                                            "coverage": item.get("coverage"),
                                            "dateCoverage": item.get("date_coverage"),
                                            "units": item.get("units")})
-            items.append({**item,
+            items.append({**item, "diagnostic_progress": progress,
                           **_diagnostic_projection(profile, stored)})
         return {**result, "items": items}
 
@@ -353,6 +388,8 @@ class DataProfiles:
                 stored = self._profile(scope, dataset_id, row)
                 profile = stored["profile"] if stored else catalog_profile(row)
                 items.append({"id": row["id"], "type": row["type"], "description": _scalar(row, "description"),
+                    "diagnostic_progress": diagnostic_progress(
+                        self.profile_account, scope, dataset_id, row, profile["diagnostics"]),
                     "prestudy_eligible": row["id"] in prestudy_index,
                     "prestudy_index": prestudy_index.get(row["id"]),
                     "dataset_id": dataset_id, **field_catalog_metadata(row),

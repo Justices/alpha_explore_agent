@@ -4,10 +4,12 @@ from alpha_research.application.task_configuration import checked_selection
 from alpha_research.application.profile_commands import ProfileCommands
 from alpha_research.application.profile_build_state import ProfilePlanStore
 from alpha_research.domain.profile_build import ProfileBuildRequest, ProfilePlanConflict, validate_plan_start
+from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
 from alpha_research.domain.simulation_limits import simulation_slots
 from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
+from workbench.application.prestudy_group import FieldPrestudyGroup, prestudy_command
 from alpha_research.application.queries.task_actions import resolve_task_action
 
 
@@ -211,8 +213,9 @@ class WorkbenchCommands:
         import re
         from alpha_research.domain.requests import RegularRequest
 
+        if request.get("mode") == "fill_missing":
+            return self.start_diagnostic_fill(request, credentials)
         if isinstance(request, dict) and "groups" in request:
-            from workbench.application.prestudy_group import FieldPrestudyGroup
             application = self.workspace.open(credentials)
             return 202, FieldPrestudyGroup(self.workspace.root, self.workspace.catalog, application).start(request)
         common = {"region", "delay", "universe", "dataset_id",
@@ -239,18 +242,32 @@ class WorkbenchCommands:
             max_batches=1, mode="field_prestudy", max_simulations=limit,
             prestudy_offset=request.get("field_offset"), prestudy_count=request.get("field_count"),
             prestudy_fields=request.get("field_refs"))
-        arguments = ["prestudy-fields", "--region", resolved.region, "--delay", str(resolved.delay),
-            "--universe", resolved.universe, "--dataset", resolved.dataset_ids[0]]
-        if resolved.prestudy_fields is None:
-            arguments.extend(["--field-offset", str(resolved.prestudy_offset), "--field-count", str(resolved.prestudy_count)])
-        else:
-            for field_id, digest in resolved.prestudy_fields:
-                arguments.extend(["--field-ref", field_id + "=" + digest])
-        arguments.extend(["--max-simulations", str(resolved.max_simulations), "--allow-brain-simulation"])
-        if slots != 1:
-            arguments.extend(["--simulation-slots", str(slots)])
+        arguments = prestudy_command(resolved, slots)
         application = self.workspace.open(credentials)
         return 202, application.start("regular", arguments, None, slots, operation_id=operation)
+
+    def start_diagnostic_fill(self, request, credentials):
+        from alpha_research.domain.requests import RegularRequest
+
+        target = {"region", "delay", "universe", "dataset_id", "field_id", "target_sha256", "requested"}
+        required = target | {"mode", "plan_sha256", "operation_id", "allow_brain_simulation"}
+        if (set(request) != required or request["allow_brain_simulation"] is not True
+                or type(request["delay"]) is not int or request["delay"] != 1):
+            raise ValueError("单字段补测需要明确的 D1 范围、缺失条件和真实回测授权")
+        application = self.workspace.open(credentials)
+        with self.workspace.read_queries() as queries:
+            plan = queries.data_profiles(kind="diagnostic_gaps", **{k: request[k] for k in target})
+        if (not plan["missing"] or request["plan_sha256"] != plan["plan_sha256"]
+                or request["operation_id"] != plan["operation_id"]):
+            raise CatalogVersionChanged("补测条件已变化或已无缺口，请重新核对诊断")
+        keys = [item["key"] for item in plan["missing"]]
+        resolved = RegularRequest("Field diagnostic preparation", request["region"],
+            dataset_ids=(request["dataset_id"],), delay=1, universe=request["universe"],
+            max_batches=1, mode="field_prestudy", max_simulations=len(keys),
+            prestudy_fields=[(request["field_id"], plan["definition_sha256"])], missing_probes=keys)
+        command = prestudy_command(resolved, 1)
+        task = application.start("regular", command, None, 1, operation_id=plan["operation_id"])
+        return 202, {"task_id": task["task_id"], "status": task["status"], "max_simulations": len(keys)}
 
     def pull_catalog(self, request):
         kind = request.get("kind")

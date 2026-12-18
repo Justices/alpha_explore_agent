@@ -1111,6 +1111,87 @@ class WorkbenchDataProfilesEndpointTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=3)
 
+    def test_local_diagnostic_fill_authorization_preview_and_command(self):
+        from urllib.parse import urlencode
+        from unittest.mock import Mock
+        from tests.portable_temp import TemporaryDirectory as PortableDirectory
+        from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
+        from alpha_research.application.queries.data_profiles import DataProfiles
+        from alpha_research.knowledge.field_profiles import FieldProfileRepository, catalog_profile
+        from alpha_research.state.project_layout import ProjectLayout
+
+        scope = {"region": "GBR", "delay": 1, "universe": "TOP700"}
+        field = {"id": "field_x", "type": "VECTOR", "description": "Synthetic measurement",
+                 "coverage": 0.0, "dateCoverage": 1.0, "dataset": {"id": "d1"}}
+        with (
+            PortableDirectory() as root,
+            patch.object(ProjectLayout, "catalog_root", return_value=Path(root) / "knowledge"),
+            workbench_runtime(),
+            self.profile_server(root) as (handler, call),
+            patch("requests.sessions.Session.request", side_effect=AssertionError("offline only")) as network,
+        ):
+            status, headers, _ = call("POST", "/api/credentials", self.credentials)
+            self.assertEqual(status, 200)
+            cookie = headers.split(";", 1)[0]
+            workspace = handler.workspace_resources
+            runtime = workspace.account
+            query = CatalogQuery.create("get_datafields", {**scope, "dataset_id": "d1"}, runtime.client.base_url)
+            with runtime.snapshots.lease():
+                runtime.snapshots.save(query, [field])
+            runtime.identity.namespace()  # A previous probe has already provisioned this account.
+            reader = DataProfiles(runtime)
+            repo = FieldProfileRepository(reader.profile_root, account_namespace=reader.profile_account,
+                                          dataset_id="d1", scope=scope)
+            profile = catalog_profile(field)
+            def add(name, parameter):
+                profile["diagnostics"][name].setdefault("observations", []).append({
+                    "parameter": parameter, "status": "PARTIAL", "adapter": "vec_avg",
+                    "counts": {"long_count": 10, "short_count": 0}})
+            add("nonzero_ratio", "nonzero")
+            add("update_cadence", 5)
+            repo.get_or_create(field, profile=profile)
+            base = "/api/data-profiles?"
+            status, _, report = call("GET", base + urlencode(dict(scope, kind="fields", dataset_id="d1")), cookie=cookie)
+            self.assertEqual(status, 200, report)
+            progress = report["items"][0]["diagnostic_progress"]
+            target = {**scope, "dataset_id": "d1", "field_id": "field_x",
+                      "target_sha256": progress["target_sha256"],
+                      "requested": ",".join(item["key"] for item in progress["missing"])}
+            preview = base + urlencode(dict(target, kind="diagnostic_gaps"))
+            status, _, plan = call("GET", preview, cookie=cookie)
+            self.assertEqual(status, 200, plan)
+            self.assertEqual(len(plan["missing"]), 9)
+            request = dict(target, mode="fill_missing", allow_brain_simulation=True,
+                           operation_id=plan["operation_id"], plan_sha256=plan["plan_sha256"])
+            start = Mock(return_value={"task_id": plan["operation_id"], "status": "queued"})
+            with patch.object(workspace.application, "start", start):
+                def post(**changes):
+                    return call("POST", "/api/field-prestudy", {**request, **changes}, cookie)
+                self.assertEqual(post(allow_brain_simulation=False)[0], 400)
+                self.assertEqual(post(delay=0)[0], 400)
+                self.assertEqual(post(max_simulations=12)[0], 400)
+                self.assertEqual(post(target_sha256="b"*64)[0], 409)
+                self.assertEqual(post(plan_sha256="c"*64)[0], 409)
+                start.assert_not_called()
+                status, _, result = post()
+                self.assertEqual(status, 202, result)
+                self.assertEqual(result["max_simulations"], 9)
+                original = start.call_args
+                args = original.args[1]
+                self.assertEqual((original.args[0], original.args[2:]), ("regular", (None, 1)))
+                resolved = ResearchRequestResolver(root, {"scope": {}}).resolve(build_parser().parse_args(args))
+                self.assertFalse(resolved.needs_model)
+                self.assertEqual(resolved.request.max_simulations, 9)
+                self.assertEqual(set(resolved.request.missing_probes), set(target["requested"].split(",")))
+                self.assertEqual(post()[0], 202)
+                self.assertEqual(start.call_args, original)
+                add("update_cadence", 21)
+                repo.get_or_create(field, profile=profile)
+                self.assertEqual(post()[0], 409)
+                self.assertEqual(start.call_count, 2)
+                self.assertEqual(len(call("GET", preview, cookie=cookie)[2]["missing"]), 8)
+            network.assert_not_called()
+
     def test_profile_plan_shared_cli_http_and_local_family_evidence(self):
         from contextlib import redirect_stdout
         from io import StringIO

@@ -342,6 +342,9 @@ class QueryService:
         if self.runtime is None:
             raise ValueError("平台工作区尚未绑定账号")
         from alpha_research.application.queries.data_profiles import DataProfiles
+        if params.get("kind") == "diagnostic_gaps":
+            params.pop("kind")
+            return DataProfiles(self.runtime).diagnostic_gaps(**params)
         if params.get("kind") == "family_members":
             params.pop("kind")
             return DataProfiles(self.runtime).family_members(**params)

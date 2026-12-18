@@ -1,5 +1,6 @@
 """Read sealed, task-owned field diagnostics without opening the platform."""
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
+from alpha_research.domain.field_diagnostics import diagnostic_progress
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.trusted_evidence import read_trusted_json
@@ -92,6 +93,9 @@ def prestudy_page(tasks, *, task_id, page=1, page_size=20, q="", direction="desc
                                   "type": profile.get("storage_type"),
                                   "description": definitions[field_id].get("description"),
                                   "publication_lag": profile.get("publication_lag"),
+                                  "diagnostic_progress": diagnostic_progress(
+                                      context.memory_account_namespace, context.scope, context.dataset_id,
+                                      definitions[field_id], profile["diagnostics"]),
                                   "profile_scope": probe_scope,
                                   "diagnostics": profile["diagnostics"],
                                   "profile_sha256": result["profile_sha256"],
@@ -104,9 +108,14 @@ def prestudy_page(tasks, *, task_id, page=1, page_size=20, q="", direction="desc
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
             unreadable += 1
             rows.append({**base, "status": "UNVERIFIED"})
+    # Count the entire frozen task before applying the user's search and pagination.
+    progress = [row["diagnostic_progress"] for row in rows if "diagnostic_progress" in row]
+    summary = {"complete": sum(p["status"] == "COMPLETE" for p in progress),
+               "fields": len(progress), "unverified_batches": len(rows) - len(progress)}
     rows = [row for row in rows if matches_query(row, needle,
                                                 ("field_id", "dataset_id", "batch_id", "status", "scope"))]
     rows.sort(key=lambda row: (row["batch_id"], row["field_id"] or "", row["id"]),
               reverse=direction == "desc")
     return {**page_rows(rows, page=page, page_size=page_size), "task_id": task_id,
-            "source": "LOCAL_PRESTUDY_EVIDENCE", "unreadable_count": unreadable}
+            "source": "LOCAL_PRESTUDY_EVIDENCE", "unreadable_count": unreadable,
+            "diagnostic_summary": summary}

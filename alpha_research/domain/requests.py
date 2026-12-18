@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, asdict
 from typing import ClassVar
-from alpha_research.domain.field_selection import validate_selection
+from alpha_research.domain.field_selection import validate_missing_probes, validate_selection
 
 
 def _text(value, label):
@@ -34,6 +34,7 @@ class RegularRequest:
     prestudy_offset: int | None = None
     prestudy_count: int | None = None
     prestudy_fields: tuple | None = None
+    missing_probes: tuple | None = None
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
@@ -77,7 +78,10 @@ class RegularRequest:
                 raise ValueError("field prestudy requires one exact scope and a bounded field selection")
             object.__setattr__(self, "prestudy_fields", validate_selection(self.prestudy_offset, self.prestudy_count, self.prestudy_fields))
             _budget(self.max_simulations, "diagnostic expression limit", 1200)
-        elif any(value is not None for value in (self.prestudy_offset, self.prestudy_count, self.prestudy_fields)):
+            object.__setattr__(self, "missing_probes", validate_missing_probes(
+                self.missing_probes, self.prestudy_fields, self.max_simulations))
+        elif any(value is not None for value in (self.prestudy_offset, self.prestudy_count,
+                                                   self.prestudy_fields, self.missing_probes)):
             raise ValueError("field selection belongs to diagnostic-only research")
         if self.continuous and self.mode != "campaign":
             raise ValueError("continuous research requires a Campaign")
@@ -147,6 +151,11 @@ def request_record(request: ResearchRequest):
         values.pop("prestudy_fields")
     elif isinstance(request, RegularRequest):
         values["prestudy_fields"] = [list(ref) for ref in request.prestudy_fields]
+    if isinstance(request, RegularRequest):
+        if request.missing_probes is None:
+            values.pop("missing_probes")
+        else:
+            values["missing_probes"] = list(request.missing_probes)
     if isinstance(request, RegularRequest) and request.mode != "field_prestudy":
         values.pop("prestudy_offset")
         values.pop("prestudy_count")
