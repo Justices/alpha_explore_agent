@@ -13,7 +13,7 @@ from alpha_research.state.trusted_evidence import open_trusted_evidence
 def _observed_request(path, marker, account):
     """Read the original bytes once. Never expose the request or the recovery URL."""
     unknown = dict(state="unconfirmed", expressions=None, dataset_id=None, kind=None)
-    if marker.get("account_namespace") != account:
+    if not account or marker.get("account_namespace") != account:
         return unknown
     try:
         request_path = path.with_suffix("").with_suffix(".request.json")

@@ -193,6 +193,14 @@ class SlotActivityTests(unittest.TestCase):
         self.assertEqual(self.runtime.capacity_snapshot()["pending"], 3)
         self.assertNotIn("occupied_slots", self.runtime.capacity_snapshot())
 
+    def test_missing_account_cannot_confirm_an_accountless_receipt(self):
+        self.runtime.identity.namespace = lambda: None
+        self.marker(1, 4)[1].pop("account_namespace")
+        slot = self.view()["slot_activity"][0]
+        self.assertEqual(slot["state"], "unconfirmed")
+        self.assertIsNone(slot["expressions"])
+        self.assertIsNone(slot["dataset_id"])
+
     def test_unallocated_and_missing_detail_do_not_manufacture_running_counts(self):
         self.runtime.allocator.release("task")
         self.assertEqual([s["state"] for s in self.view()["slot_activity"]], ["unallocated"] * 3)
