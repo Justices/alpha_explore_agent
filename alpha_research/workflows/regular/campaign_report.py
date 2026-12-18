@@ -51,6 +51,8 @@ def write_campaign_summary(state, path):
             row["generation_outcome"] = generation_outcome(result, funnel)
         if receipt.get("reason"):
             row["reason"] = receipt["reason"]
+        if item["dataset_id"] in state.get("dataset_blocks", {}):
+            row.update(status="unresolved", reason=state["dataset_blocks"][item["dataset_id"]])
         rows.append(row)
     report = {"campaign_id": state["campaign_id"], "objective": state["request"]["objective"],
               "status": state["status"], "updated_at": state["updated_at"],

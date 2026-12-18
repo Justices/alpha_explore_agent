@@ -196,9 +196,12 @@ class DatasetReviewService:
             verified.extend(ids)
         if verified != receipt["alpha_ids"] or len(set(verified)) != len(verified):
             raise DatasetReviewError("Campaign child Alpha identities changed")
-        _, _, pending = self._batch_evidence(dataset, receipt)
+        # Publish success to the Campaign only after the batch transition also succeeded.
+        checked = dict(receipt)
+        _, _, pending = self._batch_evidence(dataset, checked)
         if "child_batches" in result:
             BatchRepository(parent).record_results()
+        receipt["attribution_status"] = checked["attribution_status"]
         return pending is None
 
     def _batch_evidence(self, dataset_id, receipt):

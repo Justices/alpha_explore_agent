@@ -35,7 +35,7 @@ class CampaignRecoveryService:
         except (ValueError, TypeError, OSError, KeyError):
             return False
 
-    def reconcile(self, state, recovery_batch=None):
+    def reconcile(self, state, recovery_batch=None, *, preserve_model_call=False):
         bound = state.get("active_batch_ref")
         if bound is not None:
             original = Path(bound).resolve()
@@ -81,6 +81,11 @@ class CampaignRecoveryService:
             )
         if matches and matches[0][1].get("research_id") == research_id:
             saved_batch = matches[0][0]
+            if preserve_model_call:
+                # Never retire the source of an unsettled request as an empty draft.
+                if not self.owns_active_batch(state, saved_batch):
+                    raise ValueError("unsettled model batch ownership is ambiguous")
+                return saved_batch
             if (saved_batch / "field_research_plan.json").exists():
                 return saved_batch
             if (

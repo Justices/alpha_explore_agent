@@ -6,6 +6,22 @@ from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
 
 
+def pending_attributions(campaign):
+    return [row for row in campaign.get("completed", [])
+            if isinstance(row, dict) and row.get("attribution_status") in {"pending", "unresolved"}
+            and row.get("alpha_ids")]
+
+
+def receipt_dataset(campaign, receipt):
+    index = receipt.get("item_index")
+    items = campaign.get("items", [])
+    if type(index) is int and 0 <= index < len(items) and isinstance(items[index], dict):
+        dataset = items[index].get("dataset_id")
+        if dataset == receipt.get("dataset_id") and isinstance(dataset, str):
+            return dataset
+    return None
+
+
 def preflight(workspace, campaign):
     datasets = {item["dataset_id"] for item in campaign.get("items", [])
                 if isinstance(item, dict) and isinstance(item.get("dataset_id"), str)}
@@ -30,9 +46,8 @@ def preflight(workspace, campaign):
     paused = set(blocked)
     if paused and not datasets - paused:
         reason = "所有 Dataset 均有未结算模型调用 · " + next(iter(blocked.values()))
-    receipts = [row for row in campaign.get("completed", [])
-                if isinstance(row, dict) and row.get("attribution_status") in {"pending", "unresolved"} and row.get("alpha_ids")]
-    ready = [row for row in receipts if row.get("dataset_id") in datasets - paused]
+    receipts = pending_attributions(campaign)
+    ready = [row for row in receipts if receipt_dataset(campaign, row) in datasets - paused]
     return {"pending": pending, "blocked": blocked, "global_error": reason,
             "attribution_pending": len(receipts),
             "attribution_ready": len(ready) if reason is None else 0}
@@ -54,5 +69,5 @@ def require_batch_recovery(workspace, target, *, context=None):
     if not research_id:
         return  # Compatibility is validated separately by the original batch reader.
     for call in ModelCallLedger.inspect_pending(Path(workspace) / "state", research_id):
-        if not call["dataset_id"] or call["dataset_id"] == context.get("dataset_id"):
+        if not context.get("dataset_id") or not call["dataset_id"] or call["dataset_id"] == context["dataset_id"]:
             raise ModelBudgetError("原批次有未结算或结果未知的模型调用，禁止重发 · " + call["call_id"])

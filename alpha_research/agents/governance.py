@@ -20,7 +20,10 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _sha
 from alpha_research.state.sealed import write_sealed_json, is_sealed_state
 from alpha_research.agents.usage_accounting import ModelUsageAccounting
-from alpha_research.agents.campaign_calls import pending_calls
+from alpha_research.agents.campaign_calls import has_prior_campaign_calls, pending_calls
+
+
+UNSETTLED_CALL_REASON = "unresolved model call intent; explicit reconciliation required"
 
 
 class ModelBudgetError(ValueError):
@@ -219,9 +222,11 @@ class ModelCallLedger:
         path, _ = cls.ledger_paths(root, research_id)
         if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
             raise ModelBudgetError("untrusted model ledger")
-        if not path.exists():
-            return []
         try:
+            if not path.exists():
+                if has_prior_campaign_calls(root, research_id):
+                    raise ModelBudgetError("model ledger missing for a recorded Campaign")
+                return []
             saved = json.loads(path.read_text(encoding="utf-8"))
             ledger = cls(root, saved["policy"])
             state = ledger._load(path, research_id)
@@ -258,8 +263,7 @@ class ModelCallLedger:
                 blocking = next((row for row in pending_calls(self.state_root, state)
                                  if dataset_id is None or row["dataset_id"] in (None, dataset_id)), None)
                 if blocking:
-                    raise ModelBudgetError("unresolved model call intent; explicit reconciliation required "
-                                           + blocking["call_id"])
+                    raise ModelBudgetError(f"{UNSETTLED_CALL_REASON} {blocking['call_id']}")
             if usage["unknown"]:
                 raise ModelBudgetError(
                     "unknown model outcome blocks this research; start a new research ID")

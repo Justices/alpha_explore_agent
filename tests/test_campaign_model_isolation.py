@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
 from alpha_research.application.queries.task_actions import action_projection, resolve_task_action
 from alpha_research.application.research_requests import ResearchRequestResolver
@@ -163,6 +164,82 @@ class CampaignModelIsolationTests(unittest.TestCase):
             TaskRecoveryPlanner().command(self.binding, self.task, cid, "regular", continuous=True,
                                           attribution_only=True)
 
+    def test_prior_round_blocked_before_planning_can_resume_once_without_forgiving_failures(self):
+        from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
+        from alpha_research.workflows.regular.campaign.continuation import advance_round
+        self.stop_after = 3
+        first = self.run_campaign(continuous=True)
+        cid = first["campaign_id"]
+        path, state = self.repository.load(cid)
+        self.ledger.reserve("regular:campaign:" + cid, self.call_id, task="attribute_results", dataset_id="charlie")
+        state["completed"][-1]["attribution_status"] = "unresolved"
+        campaign = RegularCampaign(state)
+        self.assertTrue(advance_round(campaign))
+        for index in (0, 1):
+            campaign.reserve(index, resuming=False)
+            campaign.fail("unresolved model call intent; explicit reconciliation required")
+        campaign.record.update(status="unresolved")
+        self.repository.save(campaign.record, path)
+        self.execution.stop_flag.unlink()
+        self.stop_after = 5
+        second = self.run_campaign(resume_campaign_id=cid)
+        self.assertEqual(self.batches.calls, ["alpha", "bravo", "charlie", "alpha", "bravo"])
+        self.assertEqual(second["budget"]["used"]["batches"], 7)
+        self.assertEqual([row["attempt"] for row in second["completed"]], [1, 2, 3, 7, 8])
+        restored = read_json(path)
+        self.assertEqual(restored["held_attempts"], [6])
+        self.assertEqual(restored["continuation"]["rounds"][-1]["blocked_before_planning"], [4, 5])
+        for update in ({"reason": "another error"}, {"batch_ref": "existing experiment"}):
+            invalid = RegularCampaign(campaign.record)
+            invalid.hold_next()
+            invalid.record["failures"][0].update(update)
+            self.assertFalse(advance_round(invalid, isolated_on_resume={"charlie"}))
+            self.assertEqual(invalid.record["continuation"]["stop_reason"], "no_verified_progress")
+
+    def test_restart_preserves_unsettled_active_plan_and_origin_even_before_submission(self):
+        def crash(spec, batch):
+            self.ledger.reserve(spec.research_id, self.call_id, task="plan_dataset_structures",
+                                dataset_id=spec.dataset_id)
+            (batch / "field_research_plan.json").unlink()
+            raise KeyboardInterrupt
+        self.fault = crash
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(max_batches=1)
+        original = self.batches.active_batch_path
+        state_dir = self.root / "state/research_v1_1/campaign_runs"
+        cid = next(state_dir.glob("?" * 32 + ".json")).stem
+        self.fault = None
+        second = self.run_campaign(max_batches=1, resume_campaign_id=cid)
+        self.assertEqual(self.batches.calls, self.datasets)
+        self.assertEqual(self.batches.resumes, [])
+        self.assertFalse((original / "void.json").exists())
+        self.assertEqual(second["pending_batches"][0]["batch_dir"], str(original))
+        self.assertEqual(second["budget"]["reserved"]["batches"], 1)
+        self.assertEqual(second["budget"]["used"]["batches"], 2)
+
+    def test_unknown_post_inside_a_field_queue_does_not_release_its_account_slot(self):
+        def uncertain(spec, batch):
+            self.gateway.unknown.add("alpha")
+            atomic_write_json(batch / "simulation_intent.json", {"status": "OUTCOME_UNKNOWN"})
+            raise fixtures.GatewayError("lost", code="SIMULATION_OUTCOME_UNKNOWN")
+        self.gateway.slots = 1
+        self.fault = uncertain
+        result = self.run_campaign(max_batches=1)
+        self.assertEqual(self.batches.calls, ["alpha"])
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["budget"]["reserved"]["batches"], 1)
+        self.assertEqual(result["pending_batches"][0]["recovery_code"], "SIMULATION_OUTCOME_UNKNOWN")
+        self.assertEqual(self.gateway.unknown, {"alpha"})
+
+    def test_global_policy_failure_still_stops_before_siblings(self):
+        def incompatible(spec, batch):
+            raise ModelBudgetError("model backend changed within research")
+        self.fault = incompatible
+        result = self.run_campaign(continuous=True)
+        self.assertEqual(self.batches.calls, ["alpha"])
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["budget"]["reserved"]["batches"], 1)
+
     def test_unverified_owner_and_unknown_remain_global_barriers(self):
         first = self.run_campaign()
         cid = first["campaign_id"]
@@ -175,9 +252,14 @@ class CampaignModelIsolationTests(unittest.TestCase):
         batch = Path(first["completed"][0]["batch_dir"])
         directory = self.root / "state/logs/model_calls"
         context = {"dataset_id": "alpha"}
+        session = DecisionIdentity.for_research(identity).session_id
         audit = {"call_id": self.call_id, "task": "attribute_results", "research_id": identity,
                  "ts": _now(), "batch_ref": str(batch), "context_sha256": fingerprint_json(context),
-                 "route_sha256": "c" * 64, "session_id": "b" * 32}
+                 "route_sha256": "c" * 64, "session_id": session}
+        index = self.root / "state/logs/model_sessions" / (session + ".json")
+        atomic_write_json(index, {"schema_version": 2, "session_id": session, "research_id": identity,
+                          "call_ids": [self.call_id], "batches": [
+                              {"batch_ref": str(batch), "call_ids": [self.call_id]}]})
         atomic_write_json(directory / (self.call_id + ".context.json"), context)
         atomic_write_json(directory / (self.call_id + ".record.json"), audit)
         atomic_write_json(batch / "model_call_manifest.json", {"calls": [audit]})
@@ -192,3 +274,7 @@ class CampaignModelIsolationTests(unittest.TestCase):
             self.ledger.reserve(identity, "sibling", task="generate", dataset_id="bravo")
         self.assertTrue(preflight(self.root, state)["global_error"])
         self.assertEqual(len(self.batches.calls), 3)
+        ledger_path, _ = ModelCallLedger.ledger_paths(self.root / "state", identity)
+        ledger_path.unlink()
+        self.assertTrue(preflight(self.root, state)["global_error"])
+        self.assertFalse(ledger_path.exists())

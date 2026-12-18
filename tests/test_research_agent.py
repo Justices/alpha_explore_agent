@@ -1883,6 +1883,9 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.model.fail_task_once = "attribute_results"
         agent = build_regular_batch_runner(self.gateway, self.model, self.config, Path(self.tmp.name))
         identity = "regular:campaign:" + "b" * 32
+        from alpha_research.agents.governance import ModelCallLedger
+        ledger = ModelCallLedger(Path(self.tmp_parent.name) / "state", self.config["model_governance"])
+        ledger.reserve(identity, "9" * 32, task="attribute_results", dataset_id="other_dataset")
         result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60", research_id=identity))
         self.assertEqual(result["attribution_status"], "pending")
         receipt = {k: result[k] for k in ("batch_dir", "dataset_id", "alpha_ids", "attribution_status")}
@@ -1908,6 +1911,10 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
         self.assertEqual(self.model.tasks[model_before:], ["attribute_results"])
         self.assertEqual(before, len(self.gateway.calls))
         self.assertEqual(original, path.read_bytes())
+        calls = ledger.read(identity)["calls"]
+        self.assertEqual(calls[0]["status"], "IN_FLIGHT")
+        self.assertGreater(len(calls), 1)
+        self.assertEqual({call["dataset_id"] for call in calls[1:]}, {"risk60"})
 
     def test_attribution_retries_only_the_unfinished_group(self):
         batch = Path(self.tmp.name)

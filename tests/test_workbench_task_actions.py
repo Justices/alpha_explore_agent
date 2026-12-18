@@ -103,6 +103,40 @@ class WorkbenchTaskActionTests(unittest.TestCase):
             self.assertEqual(projected["recovery_choices"], [])
             self.assertNotIn("recover", projected["available_actions"])
 
+    def test_attribution_command_rechecks_ledger_under_task_lock(self):
+        from contextlib import nullcontext
+        workspace, query = Mock(), Mock()
+        workspace.read_queries.side_effect = lambda: nullcontext(query)
+        workspace.queue.return_value = {"active": []}
+        application = workspace.open.return_value
+        supervisor = application.supervisor
+        supervisor.lock = nullcontext()
+        supervisor.queue_snapshot.return_value = {"active": []}
+        row = self.row()
+        campaign = {"path": "campaign", "campaign_id": "a" * 32, "campaign_revision": "r1",
+                    "contract_compatible": True, "status": "partial",
+                    "model_preflight": {"attribution_ready": 1, "pending": []}}
+        for read in (query, application.queries):
+            read.observed_task.return_value = row
+        for tasks in (query.tasks, supervisor.tasks):
+            tasks.load.return_value = row
+            tasks.binding.return_value.owns.return_value = True
+        with patch("alpha_research.application.queries.task_actions.ResearchProgressQuery") as progress:
+            campaigns = progress.return_value.campaigns
+            campaigns.return_value = [campaign]
+            token = action_projection(row, query.tasks.binding())["action_tokens"]["attribute"]
+            request = {k: row[k] for k in ("task_id", "launch_id", "revision")}
+            request.update(action="attribute", action_token=token)
+            code, _ = WorkbenchCommands(workspace).execute("/api/tasks", request, None)
+            self.assertEqual(code, 202)
+            application.resume.assert_called_once_with(row["task_id"], campaign["campaign_id"], "regular",
+                                                        continuous=False, attribution_only=True)
+            campaigns.side_effect = [[campaign], [{**campaign, "model_preflight": {
+                "global_error": "unsettled", "attribution_ready": 0}}]]
+            with self.assertRaises(ValueError):
+                WorkbenchCommands(workspace).execute("/api/tasks", request, None)
+            self.assertEqual(application.resume.call_count, 1)
+
     def test_stale_task_revision_is_rejected_before_any_execution(self):
         workspace = Mock()
         query = Mock()

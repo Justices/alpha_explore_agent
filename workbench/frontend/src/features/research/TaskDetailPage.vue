@@ -143,7 +143,8 @@ onUnmounted(() => {
         </p>
         <p v-if="row.model_preflight.attribution_pending">
           已读回待归因 {{row.model_preflight.attribution_pending}} 批 · 可单独恢复 {{row.model_preflight.attribution_ready}} 批。
-          仅恢复归因将复用原回执，不重复回测。
+          <span v-if="row.model_preflight.attribution_ready">仅恢复归因将复用原回执，不重复回测。</span>
+          <span v-else>需先核对原模型调用和回执，无需重复回测。</span>
         </p>
         <template v-for="(reason,dataset) in row.model_preflight.dataset_blocks" :key="dataset">
           <p v-if="!row.model_preflight.blocked?.[dataset]" class="warn-text">{{dataset}} · {{reason}}</p>

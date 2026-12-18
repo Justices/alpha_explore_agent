@@ -194,7 +194,10 @@ class CampaignExecution:
                         }
                     ]
                 try:
-                    resume_batch = self.recovery.reconcile(state, recovery_batch)
+                    preserve = state["items"][active_before]["dataset_id"] in check["blocked"]
+                    resume_batch = self.recovery.reconcile(
+                        state, recovery_batch, **({"preserve_model_call": True} if preserve else {})
+                    )
                 except ValueError as exc:
                     state["status"] = "unresolved"
                     state["error"] = str(exc)

@@ -88,6 +88,8 @@ class CampaignRunner:
     def check_calls(self):
         state = self.campaign.record
         report = preflight(self.state_root, state)
+        if report["blocked"]:
+            state["pending_model_datasets"] = sorted(report["blocked"])
         for dataset, reason in report["blocked"].items():
             if self.blocked.get(dataset) != reason:
                 self.block_dataset(dataset, reason)
@@ -181,6 +183,9 @@ class CampaignRunner:
                 )
                 if reviews[dataset_id]["status"] == "attribution_pending":
                     write_progress(f"{dataset_id} · 数据集归因待补")
+                    if not self.check_calls():
+                        self.repository.save(state, path)
+                        return False
             except KeyboardInterrupt:
                 saved = read_json(directory / "review.json", default={})
                 reviews[dataset_id] = {
@@ -254,6 +259,7 @@ class CampaignRunner:
         # Transient faults are retried only on an explicit new launch. Durable
         # model reservations are checked again before any batch is selected.
         state.pop("dataset_blocks", None)
+        state.pop("pending_model_datasets", None)
         if not self.check_calls():
             return
         if resume_batch is not None and items[state["active_item"]]["dataset_id"] in self.blocked:
@@ -300,8 +306,10 @@ class CampaignRunner:
                     state["error"] = ("部分 Dataset 待核对，未启动位置不扣批次预算" if self.blocked else
                                       f"尚有 {len(state.get('pending_batches', []))} 批回测待恢复，预算预留已保留")
                     break
-                elif (state.get("pending_batches")
-                      and getattr(gateway, "supports_deferred_simulations", False) is True):
+                elif state.get("pending_batches") and (
+                        getattr(gateway, "supports_deferred_simulations", False) is True or any(
+                            row["recovery_code"] != "DATASET_RECOVERY_REQUIRED"
+                            for row in state["pending_batches"])):
                     capacity = available_slots(gateway)
                     if capacity["available"] == 0:
                         state["status"] = "unresolved"
@@ -309,7 +317,9 @@ class CampaignRunner:
                         write_progress(state["error"])
                         break
                 if resume_batch is None and held is None and self.campaign.started_count >= attempt_limit:
-                    if not advance_round(self.campaign):
+                    isolated = (state.get("pending_model_datasets", [])
+                                if resume_campaign_id and not attempted else [])
+                    if not advance_round(self.campaign, isolated_on_resume=isolated):
                         self.repository.save(state, path)
                         write_progress(state["error"])
                         break
@@ -319,7 +329,10 @@ class CampaignRunner:
                         "campaign_id": campaign_id,
                         **state["continuation"]["rounds"][-1],
                     })
-                    write_progress("持续研究 · 根据已有结果安排下一轮，未决回测继续独立保留")
+                    if state["continuation"]["rounds"][-1].get("blocked_before_planning"):
+                        write_progress("已隔离未结算模型调用，上一轮其他 Dataset 在建批前被拦截，按原范围进入下一轮")
+                    else:
+                        write_progress("持续研究 · 根据已有结果安排下一轮，未决回测继续独立保留")
             if resume_batch is not None:
                 held = None
                 used = self.campaign.active_attempt - 1

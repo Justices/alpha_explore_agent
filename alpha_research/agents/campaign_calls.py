@@ -2,6 +2,8 @@
 from pathlib import Path
 import re
 
+from alpha_research.agents.decisions import DecisionIdentity
+from alpha_research.integrations.model.sessions import index_path
 from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.trusted_evidence import read_trusted_json
@@ -14,6 +16,21 @@ def _object(path):
     return value
 
 
+def _session(root, research_id):
+    identity = DecisionIdentity.for_research(research_id)
+    return index_path(root / "logs", identity.session_id), identity.session_id
+
+
+def has_prior_campaign_calls(root, research_id):
+    """A lost ledger must not make an existing recorded Campaign look brand new."""
+    if not re.fullmatch(r"regular:campaign:[0-9a-f]{32}", research_id):
+        return False
+    path, _ = _session(root, research_id)
+    if not FS.is_symlink_free(path):
+        return True
+    return FS.path(path).exists() and _object(path).get("call_ids") != []
+
+
 def _previous_dataset(root, research_id, call, audit):
     """Older reservations have no Dataset. Require mutually consistent local evidence."""
     call_id = call["call_id"]
@@ -23,6 +40,16 @@ def _previous_dataset(root, research_id, call, audit):
     if (audit.get("research_id") != research_id or audit.get("call_id") != call_id
             or audit.get("task") != call["task"] or audit.get("agent_role") != call.get("role")
             or audit.get("agent_backend") != call.get("backend")):
+        return None
+    session_path, session_id = _session(root, research_id)
+    if (audit.get("session_id") != session_id
+            or not re.fullmatch(r"[0-9a-f]{64}", audit.get("route_sha256", ""))):
+        return None
+    session = _object(session_path)
+    if (session.get("research_id") != research_id or session.get("session_id") != session_id
+            or session.get("call_ids", []).count(call_id) != 1
+            or [row["batch_ref"] for row in session["batches"] if call_id in row["call_ids"]]
+            != [audit["batch_ref"]]):
         return None
     batch = Path(audit["batch_ref"])
     if (not batch.is_absolute() or not FS.is_symlink_free(batch)

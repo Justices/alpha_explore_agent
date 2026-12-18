@@ -91,7 +91,10 @@ class ResearchProgressQuery:
                             "campaign_id": saved.get("campaign_id"),
                             "campaign_revision": fingerprint_json(saved),
                             "model_preflight": preflight(self.root, saved) if compatible else None,
-                            "dataset_blocks": saved.get("dataset_blocks", {}),
+                            "dataset_blocks": {
+                                name: reason for name, reason in saved.get("dataset_blocks", {}).items()
+                                if name not in saved.get("pending_model_datasets", [])
+                            },
                             "status": saved.get("status"),
                             "continuous": saved.get("continuous", False),
                             "batches_completed": len(saved.get("completed", [])),
