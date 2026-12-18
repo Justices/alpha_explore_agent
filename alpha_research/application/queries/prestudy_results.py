@@ -4,6 +4,7 @@ from alpha_research.state.filesystem import LocalFileSystem as FS
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.workflows.regular.batch_repository import BatchRepository
+from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.field_prestudy import inspect_result, published_plan
 from alpha_research.workflows.regular.probe_groups import probe_groups, probe_intent_states
 from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
@@ -77,6 +78,10 @@ def prestudy_page(tasks, *, task_id, page=1, page_size=20, q="", direction="desc
             profiles = project_field_diagnostics(context).get("field_diagnostics", [])
             if not isinstance(profiles, list) or not profiles:
                 raise ValueError("field diagnostic profiles unavailable")
+            # The task scope may contain production settings. Show the verified
+            # probe settings independently, just as the profile reader does.
+            probe_scope = platform_settings(context.scope, probe=True)
+            definitions = {field["id"]: field for field in context.fields}
             projected = []
             for profile in profiles:
                 field_id = profile["field_id"]
@@ -84,6 +89,10 @@ def prestudy_page(tasks, *, task_id, page=1, page_size=20, q="", direction="desc
                     raise ValueError("invalid field profile")
                 projected.append({**base, "id": fingerprint_json({"batch": identity, "field": field_id}),
                                   "field_id": field_id, "status": result["status"],
+                                  "type": profile.get("storage_type"),
+                                  "description": definitions[field_id].get("description"),
+                                  "publication_lag": profile.get("publication_lag"),
+                                  "profile_scope": probe_scope,
                                   "diagnostics": profile["diagnostics"],
                                   "profile_sha256": result["profile_sha256"],
                                   "batch_new_probes": result["new_probes"],

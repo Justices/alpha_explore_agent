@@ -1,4 +1,5 @@
 <script setup>
+import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
 import ProfileEvidence from './ProfileEvidence.vue'
 import FamilyExplorer from './FamilyExplorer.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
@@ -243,9 +244,6 @@ function setGraphAxis(value){
   loadGraph(0,null,0)
 }
 function graphLabel(id){return graphNodeLabels.value[id]||id}
-function fieldProfileDetail(row){
-  return JSON.stringify({profile_status:row.profile_status,profile_scope:row.profile_scope,profile_observed_at:row.profile_observed_at,semantic_status:row.semantic_status,semantic_claims:row.semantic_claims,semantic_observations_status:row.semantic_observations_status,semantic_sha256:row.semantic_sha256,diagnostics:row.diagnostics},null,2)
-}
 function classificationDetail(row){
   return JSON.stringify({taxonomy_status:row.taxonomy_status,taxonomy_sha256:row.taxonomy_sha256,research_classification:row.research_classification,semantic_status:row.semantic_status,semantic_profile:row.semantic_profile},null,2)
 }
@@ -342,12 +340,18 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p class="notice">当前分区 {{ fields.partition_dataset_id || '未知' }} · 已完成 {{ fields.completed_partitions }}/{{ fields.partition_count }} · {{ fields.complete?'已到扫描末尾':'尚有未扫描范围' }} · 分区观测 {{ fields.observed_at || '未知' }} · 来源 {{ fields.cache_status || '未知' }}。跨 Dataset 总数不保证可得，也不保证全局快照同一时点。</p>
       <p v-if="fields.pyramid_multiplier_missing_count>0" class="notice warn-text">当前匹配结果中 {{fields.pyramid_multiplier_missing_count}} 个字段缺少有效的 pyramidMultiplier，可刷新当前分区核对。</p>
-      <div class="scroll"><table><thead><tr><th>Field ID / 描述</th><th v-for="column in fieldMetadataColumns" :key="column.key" scope="col">{{column.label}}</th><th>字段定义指纹</th><th v-if="isCognition">语义状态（非平台事实）</th></tr></thead>
+      <div class="scroll"><table><thead><tr><th>Field ID / 描述</th><th v-if="isCognition" scope="col">六维诊断</th><th v-for="column in fieldMetadataColumns" :key="column.key" scope="col">{{column.label}}</th><th>字段定义指纹</th><th v-if="isCognition">语义状态（非平台事实）</th></tr></thead>
         <tbody><tr v-for="item in fields.items" :key="item.dataset_id+':'+item.id">
           <td class="wrap"><span class="mono">{{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
+          <td v-if="isCognition"><FieldDiagnostics :row="item" :scope="scopeParams"/></td>
           <td v-for="column in fieldMetadataColumns" :key="column.key" :class="column.class">{{fieldMetadataLabel(item,column.key)}}</td><td class="mono">{{ item.definition_sha256?.slice(0,12) || '未提供' }}</td>
-          <td v-if="isCognition">{{ item.semantic_status || item.profile_status || '未核验' }}
-            <details><summary>字段画像 / 六维诊断</summary><pre class="detail">{{ fieldProfileDetail(item) }}</pre></details>
+          <td v-if="isCognition" class="wrap">{{ item.semantic_status || '未核验' }}
+            <details v-if="item.semantic_claims?.length || item.semantic_sha256 || item.semantic_observations_status">
+              <summary>字段语义依据</summary>
+              <p v-for="claim in item.semantic_claims" :key="claim.axis">{{claim.axis}} · {{claim.statement}} <span class="muted">{{claim.limitations}}</span></p>
+              <div v-if="item.semantic_observations_status">观测依据 {{item.semantic_observations_status}}</div>
+              <div class="mono" v-if="item.semantic_sha256">语义版本 {{item.semantic_sha256}}</div>
+            </details>
           </td>
         </tr></tbody></table></div>
       <p v-if="!fields.items.length" class="notice">该分区无匹配字段；后续分区可能仍有结果。</p>

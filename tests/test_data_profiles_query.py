@@ -29,7 +29,8 @@ class DataProfilesQueryTests(unittest.TestCase):
             runtime = SimpleNamespace(snapshot_root=knowledge, state_root=state,
                 client=SimpleNamespace(catalog_account="reader", base_url="https://api.worldquantbrain.com"))
             field = {"id": "x", "type": "MATRIX", "dataset": {"id": "analyst10"}, "description": "x description", "coverage": 0.8,
-                     "dateCreated": "2026-07-01", "themes": [], "userCount": 81, "pyramidMultiplier": 1.5}
+                     "dateCreated": "2026-07-01", "themes": [], "userCount": 81, "pyramidMultiplier": 1.5,
+                     "publicationLag": 0}
             fields = knowledge / "data_fields/USA/1/TOP3000/analyst10.json"
             group_field = {"id": "group", "type": "GROUP", "dataset": {"id": "analyst10"}, "description": "Group classification"}
             foreign_field = {"id": "z", "type": "MATRIX", "dataset": {"id": "fundamental6"}}
@@ -62,6 +63,14 @@ class DataProfilesQueryTests(unittest.TestCase):
             self.assertEqual(row["date_created"], "2026-07-01")
             self.assertEqual(row["user_count"], 81)
             self.assertEqual(row["pyramid_multiplier"], 1.5)
+            self.assertEqual(row["publication_lag"], 0)
+            from alpha_research.state.fingerprint import fingerprint_json
+            projected = query.merge_catalog_fields({
+                "scope": scope, "partition_dataset_id": "analyst10",
+                "items": [{"id": "x", "type": "MATRIX", "definition_sha256": fingerprint_json(field)}],
+            })["items"][0]
+            for key in ("diagnostics", "profile_scope", "publication_lag", "profile_sha256"):
+                self.assertEqual(projected[key], row[key])
             self.assertEqual(row["themes"], [])
             self.assertEqual(row["prestudy_index"], 0)
             self.assertFalse(group_row["prestudy_eligible"])

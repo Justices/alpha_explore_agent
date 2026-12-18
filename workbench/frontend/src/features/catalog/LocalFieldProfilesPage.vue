@@ -1,4 +1,6 @@
 <script setup>
+import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
+import {statusText,timeText} from '../../shared/catalog/field-diagnostics.js'
 import ProfileEvidence from './ProfileEvidence.vue'
 import {datasetProfile} from '../../shared/api/data-intelligence.js'
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
@@ -35,7 +37,8 @@ const scopes=computed(()=>{
 const ready=computed(()=>exactScope(scope.value,scopes.value))
 const queryScope=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const datasetColumns=[{key:'id',label:'Dataset',required:true},{key:'name',label:'名称'},{key:'category',label:'Category'},{key:'cached_field_count',label:'本地字段数'},{key:'fields_status',label:'字段快照'},{key:'action',label:'查看',required:true}]
-const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true},{key:'classification_tags',label:'分类与字段族'},{key:'semantic_status',label:'个体语义'},...fieldMetadataColumns,{key:'profile_status',label:'画像证据'},{key:'diagnostics',label:'六维诊断'}]
+const fieldColumns=[{key:'id',label:'Field ID / 描述',required:true,class:'wrap'},
+  {key:'diagnostics',label:'六维诊断'},{key:'classification_tags',label:'分类与字段族'},{key:'semantic_status',label:'个体语义'},...fieldMetadataColumns,{key:'profile_status',label:'画像证据'}]
 const queryString=key=>typeof route.query[key]==='string'?route.query[key]:''
 async function run(reader,apply){
   if(disposed)return false
@@ -126,7 +129,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <div class="notice"><FieldFilters :model-value="fieldFilters" :disabled="preparing" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/></div>
 <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
     <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
-      <template #cell-id="{row}">{{row.id}}<div class="muted">{{row.description||'无描述'}}</div></template>
+      <template #cell-id="{row}"><div class="fd-field-id"><strong>{{row.id}}</strong><div class="muted">{{row.description||'无描述'}}</div></div></template>
       <template #cell-classification_tags="{row}">
         {{row.classification_status||'未知'}}
         <div v-for="tag in row.classification_tags" :key="tag.axis+tag.label">{{tag.axis}} · {{tag.label}}</div>
@@ -139,8 +142,8 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
         <ProfileEvidence :scope="queryScope" :target="{kind:'field_semantics',dataset_id:dataset,entity_id:row.id}"/>
       </template>
       <template v-for="column in fieldMetadataColumns" :key="column.key" #[`cell-${column.key}`]="{row}">{{fieldMetadataLabel(row,column.key)}}</template>
-      <template #cell-profile_status="{row}">{{row.profile_status||'未知'}}<div>{{row.profile_observed_at||'未观测'}}</div></template>
-      <template #cell-diagnostics="{row}"><details><summary>查看诊断</summary><p v-for="(value,key) in row.diagnostics" :key="key">{{key}} · {{value.status||'未知'}}</p><pre class="detail">{{JSON.stringify({diagnostics:row.diagnostics,scope:row.profile_scope,sha256:row.profile_sha256},null,2)}}</pre></details></template>
+      <template #cell-profile_status="{row}">{{statusText(row.profile_status)}}<div v-if="row.profile_observed_at">{{timeText(row.profile_observed_at)}}</div></template>
+      <template #cell-diagnostics="{row}"><FieldDiagnostics :row="row" :scope="queryScope"/></template>
     </DataTable>
     <p v-if="fields&&!fields.items.length">无匹配字段或该分区本地证据未准备。</p>
     <PaginationControls :result="fields" :page-size="fieldSize" :busy="busy||preparing" @page="loadFields" @size="fieldSize=$event;loadFields(1)"/>

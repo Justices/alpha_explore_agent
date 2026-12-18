@@ -1,4 +1,6 @@
 <script setup>
+import {dimensions,countText} from '../../shared/catalog/field-diagnostics.js'
+import '../../shared/catalog/field-diagnostics.css'
 import {ref,watch,onUnmounted} from 'vue'
 import {familyMembers} from '../../shared/api/data-intelligence.js'
 import ProfileEvidence from './ProfileEvidence.vue'
@@ -43,9 +45,21 @@ async function load(number=1){
       <p v-for="c in page.semantics.claims" :key="c.axis">{{c.axis}} · {{c.statement}}（{{c.limitations}}）</p>
       <ProfileEvidence :scope="scope" :target="{kind:'field_family_semantics',dataset_id:dataset,entity_id:page.family_id}"/>
       <details><summary>核对族版本、纳入规则和成员变体</summary><pre class="detail">{{JSON.stringify(page.family,null,2)}}</pre></details>
-      <details><summary>六维观测可比性（全族）</summary>
-        <p v-for="(d,name) in page.diagnostics.dimensions" :key="name">{{name}} · 已观测 {{d.observed}} / {{d.members}} · 未测 {{d.unmeasured}} · 可比 {{d.comparable}} · 不可比 {{d.incomparable}}</p>
-        <p>按成员计数，缺测量口径时仅列状态。原始分布和相关性未知。</p>
+      <details class="fd-family">
+        <summary>六维观测可比性（全族）</summary>
+        <p>按全族唯一字段计数，搜索与翻页不改变分母。可比字段是已观测字段的子集，须具有一致的样本、窗口、单位和方法。</p>
+        <div v-if="page.diagnostics?.dimensions" class="scroll" role="region" aria-label="字段族六维观测" tabindex="0">
+          <table aria-label="全族六维观测可比性">
+            <thead><tr><th scope="col">诊断维度</th><th scope="col">已观测 / 全族</th><th scope="col">未测</th><th scope="col">可比</th><th scope="col">已测但不可比</th></tr></thead>
+            <tbody><tr v-for="dim in dimensions" :key="dim.key">
+              <th scope="row">{{dim.name}}</th>
+              <td>{{countText(page.diagnostics.dimensions[dim.key]?.observed)}} / {{countText(page.diagnostics.dimensions[dim.key]?.members)}}</td>
+              <td v-for="measure in ['unmeasured','comparable','incomparable']" :key="measure">{{countText(page.diagnostics.dimensions[dim.key]?.[measure])}}</td>
+            </tr></tbody>
+          </table>
+        </div>
+        <p v-else>暂无全族观测统计。</p>
+        <p class="muted">未合并不同字段的持仓计数。原始分布和相关性未知。</p>
       </details>
       <p>匹配 {{page.total}} 个字段 · 第 {{page.page}} / {{page.total_pages}} 页</p>
       <div v-for="row in page.items" :key="row.id" class="notice">

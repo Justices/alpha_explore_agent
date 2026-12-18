@@ -1,0 +1,142 @@
+import { test, expect } from '@playwright/test'
+import { mockPage, mockDatasetPage } from './mock-pages.js'
+
+const scope={region:'USA',delay:1,universe:'TOP3000'}
+const query='?region=USA&delay=1&universe=TOP3000&dataset=sample'
+const task='a'.repeat(32), digest='b'.repeat(64)
+const probe=(parameter,long,short)=>({
+  parameter,status:'PARTIAL',adapter:'vec_avg',counts:{long_count:long,short_count:short},
+  observed_at:'2026-12-17T08:00:00+00:00',source_sha256:digest,
+})
+const field={
+  id:'example_x',dataset_id:'sample',description:'Offline example',type:'VECTOR',
+  profile_status:'STALE',profile_sha256:digest,profile_scope:{...scope,decay:0,neutralization:'NONE'},
+  diagnostics:{
+    nominal_coverage:{status:'CATALOG_ONLY',coverage:0.825,date_coverage:0},
+    nonzero_ratio:{status:'PARTIAL',zero_fraction:0.3,observations:[probe('nonzero',1200,12)]},
+    update_cadence:{status:'PARTIAL',observations:[probe(5,15,80),probe(21,25,70),probe(66,30,60)]},
+    value_bounds:{status:'UNKNOWN',unmeasured_reasons:['BUDGET_SKIPPED']},
+    sign_and_center:{status:'PARTIAL',observations:[probe('negative',0,124)]},
+    distribution_shape:{status:'UNKNOWN',unmeasured_reasons:['UNSUPPORTED']},
+  },
+}
+const family={family_id:'f1',label:'Sample family',member_count:10}
+async function install(page){
+  const reads=[],writes=[]
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),{pathname,searchParams:p}=new URL(request.url())
+    if(request.method()!=='GET'){
+      writes.push(pathname)
+      return route.fulfill({status:403,json:{}})
+    }
+    reads.push(pathname)
+    let body={}
+    if(pathname==='/api/credentials')body={configured:true}
+    if(pathname==='/api/data-profiles'){
+      const kind=p.get('kind')
+      const rows=kind==='fields'?[field,{id:'empty',dataset_id:'sample',diagnostics:{}}]:
+        kind==='datasets'?[{id:'sample'}]:[]
+      body={...mockPage(rows,p),source:'LOCAL_CACHE_ONLY',kind,scope,scopes:[scope],dataset_id:'sample'}
+    }
+    if(pathname==='/api/catalog/settings')body={source:'BRAIN',scopes:[{...scope,universes:['TOP3000']}]}
+    if(pathname==='/api/catalog/datasets')body=mockDatasetPage({
+      ...scope,datasets:[{id:'sample',name:'sample',categories:[]}],complete:true,categories:[],missing_universes:[],
+    },p)
+    if(pathname==='/api/catalog/fields')body={
+      items:[field],datasets:[{id:'sample'}],scan_mode:'sequential_dataset_partitions',complete:true,
+      partition_dataset_id:'sample',partition_count:1,completed_partitions:1,next_cursor:null,
+    }
+    if(pathname==='/api/data-profiles/structure'){
+      body=p.get('kind')==='family_members'?{
+        dataset_id:'sample',family_id:'f1',taxonomy_sha256:digest,family,semantics:{status:'UNKNOWN'},
+        complete:true,...mockPage([],p),diagnostics:{dimensions:{
+          update_cadence:{members:10,observed:7,unmeasured:3,comparable:4,incomparable:3},
+        }},
+      }:{dataset:{id:'sample'},storage_type_groups:[],taxonomy_sha256:digest,
+        classified_profiles:{field_families:[family]}}
+    }
+    if(pathname==='/api/tasks/'+task+'/detail')body={
+      task_id:task,task_kind:'prestudy',workflow:'regular',status:'exited',available_actions:[],recovery_choices:[],
+    }
+    if(pathname==='/api/prestudy-results')body={
+      task_id:task,source:'LOCAL_PRESTUDY_EVIDENCE',...mockPage([
+        {...field,id:'saved',field_id:field.id,status:'FIELD_PRESTUDY_COMPLETE',profile_status:undefined,
+          batch_id:'batch01',batch_new_probes:9,batch_reused_probes:2,batch_skipped:{UNSUPPORTED:4},
+          scope:{...scope,decay:9,neutralization:'INDUSTRY'}},
+        {id:'pending',status:'PENDING_EVIDENCE',field_id:null},
+        {id:'error',status:'UNVERIFIED',field_id:null},
+      ],p),
+    }
+    return route.fulfill({json:body})
+  })
+  return {reads,writes}
+}
+
+test('local profile presents readable measurements and evidence without additional reads or writes',async({page})=>{
+  const {reads,writes}=await install(page)
+  await page.goto('/#/data/fields'+query)
+  const trigger=page.getByRole('button',{name:'查看六维诊断 example_x'})
+  await expect(trigger).toContainText('3 / 6 维有计数')
+  const before=[...reads]
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const detail=page.getByRole('dialog',{name:'example_x 六维诊断'})
+  await expect(detail.getByRole('heading',{level:3})).toHaveText(['名义覆盖率','非零比例','更新节奏','取值边界','符号与中心','分布形态'])
+  await expect(detail.locator('pre')).toHaveCount(0)
+  await expect(detail).toContainText('82.50%')
+  await expect(detail).toContainText('画像已过期')
+  await expect(detail.getByRole('region',{name:'名义覆盖率'})).toContainText('0.00%')
+  await expect(detail.getByRole('region',{name:'非零比例'})).toContainText('30.00%')
+  await expect(detail.getByRole('region',{name:'非零比例'})).toContainText('1,200')
+  await expect(detail.getByRole('cell',{name:'0',exact:true})).toBeVisible()
+  await expect(detail).toContainText('预算不足')
+  await expect(detail).toContainText('不支持')
+  await detail.getByText('观测依据 · 3 条').click()
+  await expect(detail.getByRole('region',{name:'更新节奏'})).toContainText('vec_avg')
+  await expect(detail.getByRole('region',{name:'更新节奏'})).toContainText(digest)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await page.getByRole('button',{name:'查看六维诊断 empty'}).click()
+  await expect(page.getByRole('dialog')).toContainText('当前没有可核对的探针计数')
+  await expect(page.getByRole('dialog')).not.toContainText('82.50%')
+  expect(reads).toEqual(before)
+  expect(writes).toEqual([])
+})
+
+test('prestudy on a narrow screen separates frozen scope, diagnostic settings and unverified results',async({page})=>{
+  await page.setViewportSize({width:375,height:780})
+  const {writes}=await install(page)
+  await page.goto('/#/tasks/'+task)
+  await page.getByRole('button',{name:'研究成果与复盘'}).click()
+  await expect(page.getByText('等待批次封存')).toBeVisible()
+  await expect(page.getByText('证据未核验',{exact:true})).toBeVisible()
+  const buttons=page.getByRole('button',{name:/查看六维诊断/})
+  await expect(buttons).toHaveCount(1)
+  await buttons.click()
+  const detail=page.getByRole('dialog')
+  await expect(detail).toContainText('USA · D1 · TOP3000')
+  await detail.getByText('核对诊断设置与批次证据').click()
+  await expect(detail).toContainText('全批次新增 9 条探针')
+  await expect(detail).toContainText('NONE')
+  await expect(detail).not.toContainText('INDUSTRY')
+  expect(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+  await detail.getByRole('button',{name:'关闭六维诊断'}).click()
+  await expect(detail).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('family comparison preserves the full member denominator and catalog uses the same detail view',async({page})=>{
+  const {writes}=await install(page)
+  await page.goto('/#/data-intelligence'+query)
+  await page.getByRole('combobox',{name:'字段族',exact:true}).selectOption('f1')
+  await page.getByRole('button',{name:'读取字段族'}).click()
+  await page.getByText('六维观测可比性（全族）').click()
+  const panel=page.getByRole('table',{name:'全族六维观测可比性'})
+  await expect(panel.getByRole('row',{name:/更新节奏/}).getByRole('cell')).toHaveText(['7 / 10','3','4','3'])
+  await expect(panel.getByRole('row',{name:/分布形态/})).toContainText('未知')
+  await page.getByRole('button',{name:'字段目录',exact:true}).click()
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  await page.getByRole('button',{name:'查看六维诊断 example_x'}).click()
+  await expect(page.getByRole('dialog')).toContainText('距上次变化 < 21 日')
+  expect(writes).toEqual([])
+})

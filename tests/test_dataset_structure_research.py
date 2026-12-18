@@ -540,6 +540,21 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             batch = Path(result["batch_dir"])
             self.assertEqual(result["status"], "FIELD_PRESTUDY_COMPLETE")
             self.assertEqual(result["new_probes"], max_probes)
+            from alpha_research.application.queries.prestudy_results import prestudy_page
+            from types import SimpleNamespace
+            tasks = SimpleNamespace(
+                load=lambda _: {"workflow": "regular", "args": ["prestudy-fields"]},
+                binding=lambda _: source_owner,
+            )
+            projection = prestudy_page(tasks, task_id=source_owner.task_id)
+            self.assertEqual(projection["total"], 2)
+            for row in projection["items"]:
+                self.assertEqual(row["type"], "MATRIX")
+                self.assertTrue(row["description"])
+                self.assertEqual(row["profile_scope"]["decay"], 0)
+                self.assertEqual(row["profile_scope"]["neutralization"], "NONE")
+                self.assertEqual(row["diagnostics"]["nominal_coverage"]["status"], "CATALOG_ONLY")
+                self.assertEqual(len(row["diagnostics"]), 6)
             self.assertEqual(result["alpha_ids"], [])
             self.assertFalse((batch / "field_research_plan.json").exists())
             self.assertTrue(BatchEvidenceInspector(batch).is_closed())

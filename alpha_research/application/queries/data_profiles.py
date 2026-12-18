@@ -65,6 +65,19 @@ def _scalar(row, key):
     return value if type(value) in (str, int, float, bool) else None
 
 
+def _diagnostic_projection(profile, stored):
+    """Use the same saved evidence in local and catalog field views."""
+    return {
+        "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"})
+                        for key in DIMENSIONS},
+        "publication_lag": _scalar(profile, "publication_lag"),
+        "profile_status": stored["status"] if stored else "CATALOG_ONLY",
+        "profile_observed_at": stored["observed_at"] if stored else None,
+        "profile_sha256": stored["sha256"] if stored else None,
+        "profile_scope": stored["effective_scope"] if stored else None,
+    }
+
+
 class DataProfiles:
     def __init__(self, runtime, *, profile_root=None, now=None):
         self.root = Path(runtime.snapshot_root)
@@ -252,12 +265,7 @@ class DataProfiles:
                                            "dateCoverage": item.get("date_coverage"),
                                            "units": item.get("units")})
             items.append({**item,
-                          "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"})
-                                          for key in DIMENSIONS},
-                          "profile_status": stored["status"] if stored else "CATALOG_ONLY",
-                          "profile_observed_at": stored["observed_at"] if stored else None,
-                          "profile_sha256": stored["sha256"] if stored else None,
-                          "profile_scope": stored["effective_scope"] if stored else None})
+                          **_diagnostic_projection(profile, stored)})
         return {**result, "items": items}
 
     def query(self, *, kind="scopes", region=None, delay=None, universe=None,
@@ -348,11 +356,7 @@ class DataProfiles:
                     "prestudy_eligible": row["id"] in prestudy_index,
                     "prestudy_index": prestudy_index.get(row["id"]),
                     "dataset_id": dataset_id, **field_catalog_metadata(row),
-                    "diagnostics": {key: profile["diagnostics"].get(key, {"status": "UNKNOWN"}) for key in DIMENSIONS},
-                    "profile_status": stored["status"] if stored else "CATALOG_ONLY",
-                    "profile_observed_at": stored["observed_at"] if stored else None,
-                    "profile_sha256": stored["sha256"] if stored else None,
-                    "profile_scope": stored["effective_scope"] if stored else None})
+                    **_diagnostic_projection(profile, stored)})
             base["catalog_sha256"] = snap["sha256"]
             if len(dataset_fields) == len(snap["rows"]):
                 members = self._members(snap, scope, dataset_id)
