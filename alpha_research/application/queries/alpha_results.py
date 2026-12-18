@@ -39,8 +39,9 @@ def workspace_pool(root, tasks, *, bindings=None):
     current_policy = policy_hash(DEFAULT_CONFIG)
     pool = {"status": "available", "entries": [], "schema_version": 1}
     bindings = workspace_bindings(tasks) if bindings is None else bindings
-    sources = [(root, None)] + [(binding.root, binding.task_id) for binding in bindings
-                                if binding.layout != "shared"]
+    sources = [(root, None)] + [
+        (binding.root, task["task_id"]) for task, binding in bindings if binding.layout != "shared"
+    ]
     for folder, task_id in sources:
         try:
             local = CandidatePool(ResearchRecordStore(folder)).build_index(current_policy_sha256=current_policy)

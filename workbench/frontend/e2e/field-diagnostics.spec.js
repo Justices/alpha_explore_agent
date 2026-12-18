@@ -1,4 +1,4 @@
-import {choose} from './controls.js'
+import {choose,chooseScope,dropdown} from './controls.js'
 import { test, expect } from '@playwright/test'
 import { mockPage, mockDatasetPage } from './mock-pages.js'
 
@@ -44,7 +44,9 @@ async function install(page){
       ...scope,datasets:[{id:'sample',name:'sample',categories:[]}],complete:true,categories:[],missing_universes:[],
     },p)
     if(pathname==='/api/catalog/fields')body={
-      items:[field],datasets:[{id:'sample'}],scan_mode:'sequential_dataset_partitions',complete:true,
+      items:[{...field,...scope,dataset:'sample',category:'Analyst',subcategory:'Estimates',
+        date_created:'2026-07-01',definition_sha256:digest,semantic_status:'NOT_FOUND'}],
+      datasets:[{id:'sample'}],scan_mode:'sequential_dataset_partitions',complete:true,
       partition_dataset_id:'sample',partition_count:1,completed_partitions:1,next_cursor:null,
     }
     if(pathname==='/api/data-profiles/structure'){
@@ -138,6 +140,37 @@ test('prestudy on a narrow screen separates frozen scope, diagnostic settings an
   expect(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
   await detail.getByRole('button',{name:'关闭六维诊断'}).click()
   await expect(detail).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('profile field rows omit repeated scope and fingerprint only in the profile view',async({page})=>{
+  const {writes}=await install(page)
+  await page.setViewportSize({width:1710,height:980})
+  const attributes=['类型','Alpha 数量','User 数量','Data Coverage','Date Coverage',
+    'Pyramid Multiplier','Themes','Underutilized','Date Created']
+  const table=page.getByRole('table',{name:'字段目录',exact:true})
+  await page.goto('/#/data-intelligence'+query)
+  await expect(dropdown(page,'Dataset')).toContainText('sample')
+  await page.getByRole('button',{name:'字段目录',exact:true}).click()
+  await page.getByLabel('字段 ID / 描述').fill(field.id)
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  await expect(table.getByRole('columnheader')).toHaveText([
+    'Field ID / 描述','六维诊断',...attributes,'语义状态（非平台事实）'
+  ])
+  await expect(table.getByRole('cell')).toHaveCount(12)
+  await expect(table.getByRole('cell').last()).toHaveText('NOT_FOUND')
+  await expect(table).not.toContainText(digest.slice(0,12))
+  expect(await table.evaluate(el=>el.offsetWidth<=el.parentElement.clientWidth)).toBe(true)
+  await expect(table.getByRole('button',{name:'查看六维诊断 example_x'})).toBeVisible()
+
+  await page.goto('/#/catalog')
+  await chooseScope(page,'USA','D1','TOP3000')
+  await choose(page,'Dataset','sample')
+  await page.locator('.form-row').getByRole('button',{name:'查询',exact:true}).click()
+  await expect(table.getByRole('columnheader')).toHaveText([
+    'Field ID / 描述',...attributes,'Dataset','Category','Subcategory','Region','Delay','Universe','字段定义指纹'
+  ])
+  await expect(table.getByRole('cell').last()).toHaveText(digest.slice(0,12))
   expect(writes).toEqual([])
 })
 

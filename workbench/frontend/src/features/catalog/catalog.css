@@ -1,3 +1,6 @@
 .catalog-tabs{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 17px}
 .catalog-type{padding:12px 17px;display:flex;justify-content:space-between;border-top:1px solid var(--line)}
 .catalog-types+.form-row{padding-top:8px}
+.profile-field-table :is(th,td){padding-inline:9px}
+.profile-field-table th{white-space:normal}
+.profile-field-table td.wrap:not(:first-child){min-width:100px}

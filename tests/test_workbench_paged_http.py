@@ -10,6 +10,11 @@ import unittest
 from urllib.parse import urlencode
 from unittest.mock import patch
 
+from alpha_research.config import DEFAULT_CONFIG
+from alpha_research.orchestration.tasks.repository import TaskRepository
+from alpha_research.qualification.pool import policy_hash
+from alpha_research.state.records import ResearchRecordStore
+from alpha_research.state.workspaces import WorkspaceBinding, WorkspaceRegistry
 from workbench.http.handler import handler_for
 from workbench.persistence.records import save_workbench_records, workbench_revision
 
@@ -55,6 +60,65 @@ class WorkbenchPagedHttpTests(unittest.TestCase):
             response = conn.getresponse()
             payload = json.loads(response.read())
             return response.status, payload
+
+    def test_agent_results_and_overview_share_mixed_workspace_ownership(self):
+        shared = WorkspaceBinding(self.root, "a" * 32, layout="shared",
+                                  research_id="shared", references=("state/research_v1_1/candidate",))
+        isolated = WorkspaceBinding(self.root, "b" * 32)
+        tasks = TaskRepository(self.root)
+        registry = WorkspaceRegistry(self.root)
+        for binding, alpha_id in ((shared, "A"), (isolated, "B")):
+            registry.bind(binding)
+            tasks.save({"task_id": binding.task_id, "workflow": "regular", "status": "exited"})
+            store = ResearchRecordStore(binding.root)
+            record = {
+                "schema_version": 1, "candidate_id": alpha_id.lower() * 16, "alpha_id": alpha_id,
+                "workflow": "regular", "candidate_ref": "candidate/" + alpha_id,
+                "source_ref": "source/" + alpha_id, "policy_sha256": policy_hash(DEFAULT_CONFIG),
+                "evidence_sha256": "e" * 64, "status": "CANDIDATE", "metrics": {"sharpe": 2},
+                "evidence_refs": {}, "failures": [], "pending": [],
+                "created_at": "2026-12-18T00:00:00Z", "updated_at": "2026-12-18T00:00:00Z",
+            }
+            store.put("candidate", record)
+            if binding == isolated:
+                store.put("preferred", {**record, "status": "PREFERRED"})
+
+        endpoint = "/api/alpha-results?source=agent&"
+        status, page = self.get(endpoint + "qualification=candidate")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in page["items"]], ["A", "B"])
+        first, second = page["items"]
+        self.assertNotIn("task_id", first["entry"])
+        self.assertEqual(first["candidate_evidence"]["task_id"], shared.task_id)
+        self.assertEqual(second["entry"]["task_id"], isolated.task_id)
+        self.assertEqual(second["candidate_evidence"]["task_id"], isolated.task_id)
+
+        status, preferred = self.get(endpoint + "qualification=preferred")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in preferred["items"]], ["B"])
+        self.assertEqual(preferred["items"][0]["preferred_evidence"]["task_id"], isolated.task_id)
+        status, selected = self.get(endpoint + urlencode({"ids": json.dumps(["B"])}))
+        self.assertEqual(status, 200)
+        self.assertEqual(selected["items"], preferred["items"])
+        status, overview = self.get("/api/status?view=overview")
+        self.assertEqual(status, 200)
+        self.assertEqual(overview["global_alpha_pool"], page["pool"])
+        self.assertEqual(page["pool"], {"status": "available", "alpha_count": 2,
+                                       "candidate_count": 2, "preferred_count": 1})
+
+    def test_unreadable_isolated_pool_keeps_counts_unknown(self):
+        tasks = TaskRepository(self.root)
+        task_id = "a" * 32
+        tasks.save({"task_id": task_id, "workflow": "regular", "status": "exited"})
+        broken = ResearchRecordStore(tasks.workspace(task_id)).path_for("candidate", "c" * 16)
+        broken.parent.mkdir(parents=True)
+        broken.write_text("{", encoding="utf-8")
+
+        status, page = self.get("/api/alpha-results?source=agent&qualification=candidate")
+        self.assertEqual(status, 200)
+        self.assertEqual(page["items"], [])
+        self.assertEqual(page["pool"], {"status": "unavailable", "alpha_count": None,
+                                       "candidate_count": None, "preferred_count": None})
 
     def test_paged_manual_alpha_and_record_views_use_one_validated_revision(self):
         handler = self.server.RequestHandlerClass

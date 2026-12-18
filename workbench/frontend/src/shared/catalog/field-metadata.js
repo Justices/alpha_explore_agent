@@ -22,7 +22,7 @@ export function multiplierLabel(value){
   return typeof value==='number'&&Number.isFinite(value)&&value>=0?String(value)+'×':'未知'
 }
 export function flagLabel(value){return value===true?'是':value===false?'否':'未知'}
-export const fieldMetadataColumns=[
+export const fieldAttributeColumns=[
   {key:'type',label:'类型'},
   {key:'alpha_count',label:'Alpha 数量',class:'field-numeric'},
   {key:'user_count',label:'User 数量',class:'field-numeric'},
@@ -31,7 +31,10 @@ export const fieldMetadataColumns=[
   {key:'pyramid_multiplier',label:'Pyramid Multiplier',class:'field-numeric'},
   {key:'themes',label:'Themes',class:'wrap'},
   {key:'underutilized',label:'Underutilized'},
-  {key:'date_created',label:'Date Created'},
+  {key:'date_created',label:'Date Created'}
+]
+export const fieldMetadataColumns=[
+  ...fieldAttributeColumns,
   {key:'dataset',label:'Dataset',class:'wrap'},
   {key:'category',label:'Category',class:'wrap'},
   {key:'subcategory',label:'Subcategory',class:'wrap'},
@@ -39,7 +42,12 @@ export const fieldMetadataColumns=[
   {key:'delay',label:'Delay'},
   {key:'universe',label:'Universe'}
 ]
+export const platformCatalogColumns=[
+  ...fieldMetadataColumns,
+  {key:'definition_sha256',label:'字段定义指纹',class:'mono'}
+]
 export function fieldMetadataLabel(row,key){
+  if(key==='definition_sha256')return row.definition_sha256?.slice(0,12)||'未提供'
   if(key==='alpha_count'||key==='user_count')return alphaCountLabel(row[key])
   if(key==='coverage'||key==='date_coverage')return coverageLabel(row[key])
   if(key==='pyramid_multiplier')return multiplierLabel(row[key])
