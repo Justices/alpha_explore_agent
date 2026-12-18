@@ -1,4 +1,6 @@
 <script setup>
+import { ElAlert, ElButton, ElOption } from 'element-plus'
+import SelectField from '../../shared/ui/SelectField.vue'
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -84,8 +86,8 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
 </script>
 <template>
   <StatePanel title="任务状态">
-    <template #actions><button @click="refresh" :disabled="busy||loading">刷新任务</button></template>
-    <p v-if="error" class="notice error" role="alert">读取失败，已有详情可能陈旧：{{error}}</p>
+    <template #actions><ElButton @click="refresh" :disabled="busy||loading">刷新任务</ElButton></template>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="'读取失败，已有详情可能陈旧：' + error" />
     <p v-if="message" class="notice" role="status">{{message}}</p>
     <p v-if="loading&&!row">正在读取任务…</p><p v-if="row&&!fresh" class="notice">当前显示上次读取的快照；重新核验前禁止操作。</p>
     <template v-if="row">
@@ -98,24 +100,29 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
       <p v-if="row.pending_simulations!==0" class="warn-text">平台在途 {{row.pending_simulations??'未知'}}，请核对远端回执。</p>
       <p v-if="row.stop_requested" class="warn-text">停止请求不撤销已发送的回测。</p>
       <div v-if="row.action_notice" class="task-notice">
-        <details v-if="completedStudy">
-          <summary>恢复操作说明</summary><p>{{row.action_notice}}</p>
-        </details>
+        <OnDemandDetails v-if="completedStudy" label="恢复操作说明"><p>{{row.action_notice}}</p>
+        </OnDemandDetails>
         <p v-else class="notice warn-text">{{row.action_notice}}</p>
       </div>
-      <details><summary>任务编号与原始状态</summary>
+      <OnDemandDetails label="任务编号与原始状态">
         <p class="mono wrap">{{taskId}}</p>
         <p>{{row.workflow}} · {{row.status}} · {{row.outcome?.result_status||row.outcome?.status||'未知'}}</p>
-      </details>
-      <div v-if="choices.length>1" class="actions"><label>选择已核验恢复证据<select v-model="recoveryToken"><option value="">请选择</option><option v-for="item in choices" :key="item.token" :value="item.token">{{item.label}} · {{item.run_id||''}} · {{item.status}}</option></select></label><button :disabled="!fresh||busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</button></div>
-      <div v-if="row.available_actions.length" class="actions"><button v-for="kind in row.available_actions" :key="kind" :disabled="!fresh||busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</button></div>
+      </OnDemandDetails>
+      <div v-if="choices.length>1" class="actions">
+        <SelectField label="选择已核验恢复证据" v-model="recoveryToken" clearable value-on-clear="" placeholder="请选择" filterable>
+          <ElOption v-for="item in choices" :key="item.token" :value="item.token"
+            :label="[item.label,item.run_id,item.status].filter(Boolean).join(' · ')" />
+        </SelectField>
+        <ElButton :disabled="!fresh||busy||loading||!!error||!store.credentials?.configured||!choices.some(item=>item.token===recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</ElButton>
+      </div>
+      <div v-if="row.available_actions.length" class="actions"><ElButton v-for="kind in row.available_actions" :type="kind==='delete'?'danger':kind==='stop'?'warning':'default'" plain :key="kind" :disabled="!fresh||busy||loading||!!error||(!['stop','delete'].includes(kind)&&!store.credentials?.configured)" @click="act(kind)">{{labels[kind]||kind}}</ElButton></div>
     </template>
   </StatePanel>
   <div v-if="row">
     <nav class="domain-tabs" aria-label="任务详情">
-      <button v-for="[key,label] in detailTabs" :key="key" :aria-current="tab===key?'page':undefined" @click="loadTab(key)">{{label}}</button>
+      <ElButton text v-for="[key,label] in detailTabs" :key="key" :aria-current="tab===key?'page':undefined" @click="loadTab(key)">{{label}}</ElButton>
     </nav>
-    <p v-if="tabError" class="notice error" role="alert">{{tabError}}</p><p v-if="tabBusy">正在读取证据…</p>
+    <ElAlert v-if="tabError" type="error" :closable="false" show-icon :title="tabError" /><p v-if="tabBusy">正在读取证据…</p>
     <StatePanel v-if="tab==='progress'" :title="isPrestudy?'诊断进度':'运行情况'">
       <p>已分配 {{show(row.reserved_slots)}} / {{show(row.slots)}} 个槽位<span v-if="row.status==='queued'"> · 队列位置 {{show(row.queue_position)}}</span></p>
       <div v-if="row.expression_queue" class="stats queue-stats">
@@ -129,14 +136,14 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
     <StatePanel v-else-if="tab==='results'" :title="isAlpha?'本次研究':'任务结果'">
       <template v-if="isAlpha">
         <RouterLink :to="{name:'simulation-results',query:{task_id:taskId}}">查看本任务回测成果</RouterLink>
-        <nav v-if="row.workflow==='regular'" class="domain-tabs" aria-label="研究证据类型"><button :aria-current="!nativeTab?'page':undefined" @click="nativeTab=false">Campaign 与复盘</button><button :aria-current="nativeTab?'page':undefined" @click="nativeTab=true">原生优化分支</button></nav>
+        <nav v-if="row.workflow==='regular'" class="domain-tabs" aria-label="研究证据类型"><ElButton text :aria-current="!nativeTab?'page':undefined" @click="nativeTab=false">Campaign 与复盘</ElButton><ElButton text :aria-current="nativeTab?'page':undefined" @click="nativeTab=true">原生优化分支</ElButton></nav>
         <CampaignsPanel v-if="row.workflow==='regular'&&!nativeTab" :task-id="taskId"/>
         <ResearchEvidencePanel v-else :task-id="taskId"/>
       </template>
       <template v-else>
-        <button v-if="isCognition" @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</button>
+        <ElButton v-if="isCognition" @click="loadTab('results')" :disabled="tabBusy">刷新研究证据</ElButton>
         <p v-if="isCognition&&!evidence&&!tabBusy">尚无可读取的认知证据。</p>
-        <template v-if="!isCognition"><p>任务结果 {{statusLabel(row.outcome?.result_status||row.outcome?.status)}}</p><details><summary>原始回执</summary><pre class="detail">{{JSON.stringify(row.outcome,null,2)}}</pre></details></template>
+        <template v-if="!isCognition"><p>任务结果 {{statusLabel(row.outcome?.result_status||row.outcome?.status)}}</p><OnDemandDetails label="原始回执"><pre class="detail">{{JSON.stringify(row.outcome,null,2)}}</pre></OnDemandDetails></template>
         <p v-if="isCognition&&evidence">认知结果：{{show(evidence.result_status)}} · 目录：{{show(evidence.catalog_status)}}</p>
         <template v-if="isCognition&&evidence?.profile_plan">
           <p>数据画像 · {{evidence.profile_plan.mode}} · 已处理 {{evidence.profile_plan.processed}} / {{evidence.profile_plan.planned}} · {{evidence.profile_plan.state}}</p>
@@ -155,7 +162,7 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
       </template>
     </StatePanel>
     <StatePanel v-else-if="tab==='events'" title="本次启动事件" :empty="false">
-      <button @click="loadTab('events')" :disabled="tabBusy">刷新事件</button>
+      <ElButton @click="loadTab('events')" :disabled="tabBusy">刷新事件</ElButton>
       <p class="notice">近期事件窗口，不代表完整日志历史。</p>
       <p v-if="events&&!events.length">暂无事件。</p>
       <ol><li v-for="(event,index) in events||[]" :key="index">{{localTime(event.time||event.timestamp)}} · {{show(event.message||event.stage||event.event)}}</li></ol>
@@ -166,11 +173,11 @@ onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort();tabContr
       <p v-if="row.task_scope?.max_batches">每个数据集最多 {{row.task_scope.max_batches}} 批</p>
       <p>Lead {{show(row.models?.lead)}} · Executor {{show(row.models?.executor)}} · 配额 {{show(row.slots)}}</p>
       <p>当前执行契约 {{row.contract_compatible?'兼容':'不可恢复或未确认'}}</p>
-      <details><summary>启动编号与完整请求范围</summary>
+      <OnDemandDetails label="启动编号与完整请求范围">
         <p class="mono wrap">{{show(row.launch_id)}}</p>
         <pre class="detail">{{JSON.stringify(row.task_scope,null,2)}}</pre>
-      </details>
-      <details><summary>原始命令参数（只读）</summary><pre class="detail">{{JSON.stringify(row.args,null,2)}}</pre></details>
+      </OnDemandDetails>
+      <OnDemandDetails label="原始命令参数（只读）"><pre class="detail">{{JSON.stringify(row.args,null,2)}}</pre></OnDemandDetails>
     </StatePanel>
   </div>
 </template>

@@ -1,5 +1,5 @@
 .fd-field-id {width:clamp(160px,18vw,275px);max-width:100%;white-space:normal;overflow-wrap:anywhere}
-.fd-trigger {
+.el-button.fd-trigger {
   display:grid;
   gap:1px;
   text-align:left;
@@ -9,7 +9,8 @@
   background:#132935;
   line-height:1.5;
 }
-.fd-trigger>span {display:flex;justify-content:space-between;gap:12px;color:var(--teal);font-weight:650}
+.fd-trigger>span {display:grid;gap:1px;text-align:left;font-weight:400;line-height:1.5}
+.fd-trigger>span>span {display:flex;justify-content:space-between;gap:12px;color:var(--teal);font-weight:650}
 .fd-trigger small {color:#c0d0e1;font-size:12px}
 .fd-trigger .fd-stale,.fd-dialog .fd-warning {color:#ffd188}
 body:has(.fd-dialog[open]) {overflow:hidden}
@@ -47,7 +48,8 @@ body:has(.fd-dialog[open]) {overflow:hidden}
 .fd-kicker strong {color:var(--teal);letter-spacing:.06em}
 .fd-head h2 {margin-top:3px;font:650 clamp(17px,2vw,22px)/1.4 ui-monospace,Consolas,monospace}
 .fd-close {flex:none;display:flex;align-items:center;gap:10px;padding:6px 12px;font-size:13px}
-.fd-close span {font-size:22px;line-height:1}
+.fd-close>span {display:flex;gap:8px;align-items:center}
+.fd-close span[aria-hidden] {font-size:22px;line-height:1}
 .fd-content {padding:16px var(--fd-pad) var(--fd-pad);display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .fd-description {color:#c0cde0;max-height:6em;overflow:auto}
 .fd-summary {gap:6px 22px;flex-wrap:wrap;color:#a7bad0;font-size:13px}

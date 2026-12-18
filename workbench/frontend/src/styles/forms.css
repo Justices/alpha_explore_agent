@@ -1,0 +1,36 @@
+/* Loaded at the entry point so deep links do not depend on route order. */
+.form-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:start;
+  gap:14px 18px;
+  padding:12px 17px 18px;
+}
+.form-grid .full{grid-column:1/-1;min-width:0}
+.form-grid h3{margin:6px 0 0;padding-top:14px;border-top:1px solid var(--line)}
+.form-field,label:has(> :is(.el-input,.el-textarea)){
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:5px;
+  min-width:0;
+  color:#c5d1df;
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.form-row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:10px 17px 14px}
+:is(.actions,.form-row):has(> :is(.form-field,label:not(.el-checkbox))){align-items:flex-end}
+:is(.actions,.form-row)>:is(.form-field,label:has(> .el-input)){width:min(230px,100%)}
+.form-row>.muted{align-self:center}
+.panel>:is(.el-button,a:not(.el-button)){margin:0 17px 14px}
+.panel>.el-button{max-width:calc(100% - 34px)}
+.panel>a:not(.el-button){display:inline-block}
+.panel>.el-alert{width:auto;margin:0 17px 14px}
+.panel>h3{overflow-wrap:anywhere}
+fieldset{min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+fieldset legend{padding:0 6px;color:#c5d1df}
+@media(max-width:800px){
+  .form-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:560px){
+  :is(.actions,.form-row)>:is(.form-field,label:has(> .el-input)){width:100%}
+}

@@ -1,4 +1,10 @@
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElSwitch } from 'element-plus'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import 'element-plus/es/components/checkbox/style/css'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/select/style/css'
+import 'element-plus/es/components/switch/style/css'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -234,54 +240,59 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
 <template>
   <StatePanel title="选择研究范围">
     <template #actions>
-      <button type="button" :disabled="busy || optionsLoading || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</button>
+      <ElButton :disabled="busy || optionsLoading || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</ElButton>
     </template>
-    <p v-if="store.errors.credentials" class="notice error">{{ store.errors.credentials }}</p>
+    <ElAlert v-if="store.errors.credentials" type="error" :closable="false" show-icon :title="store.errors.credentials" />
     <div v-if="!store.credentials?.configured" class="notice warn-text">
       BRAIN 凭证未配置；不可发起平台研究。
       <RouterLink to="/system">前往系统管理配置凭证</RouterLink>
     </div>
     <div class="form-grid">
-      <label>研究类型
-        <select v-model="form.workflow" @change="changeWorkflow">
-          <option value="regular">Regular / PPA</option>
-          <option value="super">Super Alpha</option>
-          <option value="optimization">指定 Alpha 优化</option>
-        </select>
-      </label>
-      <label>地区 Region{{ form.workflow === 'optimization' ? '（可留空，以来源为准）' : '（必选）' }}
-        <select v-model="form.region" :disabled="optionsLoading || !store.credentials?.configured" @change="changeRegion">
-          <option value="">{{ form.workflow === 'optimization' ? '从来源 Alpha 自动确定' : '请选择实际平台 Region' }}</option>
-          <option v-for="region in regions" :key="region" :value="region">{{ region }}</option>
-        </select>
-      </label>
+      <div class="form-field">
+        <span>研究类型</span>
+        <ElSelect v-model="form.workflow" aria-label="研究类型" @change="changeWorkflow">
+          <ElOption value="regular" label="Regular / PPA"/>
+          <ElOption value="super" label="Super Alpha"/>
+          <ElOption value="optimization" label="指定 Alpha 优化"/>
+        </ElSelect>
+      </div>
+      <div class="form-field">
+        <span>地区 Region{{form.workflow==='optimization'?'（以来源为准）':'（必选）'}}</span>
+        <ElSelect v-model="form.region" aria-label="Region" filterable clearable value-on-clear=""
+          :disabled="optionsLoading || !store.credentials?.configured" @change="changeRegion"
+          :placeholder="form.workflow==='optimization'?'从来源 Alpha 自动确定':'选择地区'">
+          <ElOption v-for="region in regions" :key="region" :label="region" :value="region"/>
+        </ElSelect>
+      </div>
       <template v-if="form.workflow==='regular'">
-        <label>延迟天数 Delay<input value="1" readonly /></label>
-        <label>股票池 Universe（可选）
-          <select v-model="form.universe" :disabled="!form.region" @change="changeUniverse">
-            <option value="">探索全部有效 Universe</option>
-            <option v-for="u in universes" :key="u" :value="u">{{ u }}</option>
-          </select>
-        </label>
-        <label>分类 Category（可选）
-          <select aria-label="Category" v-model="form.category" :disabled="!categoryOptions.length||catalogLoading">
-            <option value="">探索所有 Category</option>
-            <option v-for="c in categoryOptions" :key="c.id" :value="c.id">{{ c.name || c.id }}</option>
-          </select>
-        </label>
+        <div class="form-field"><span>延迟天数 Delay</span><ElInput aria-label="Delay" model-value="1" readonly/></div>
+        <div class="form-field">
+          <span>股票池 Universe（可选）</span>
+          <ElSelect v-model="form.universe" aria-label="Universe" filterable clearable value-on-clear=""
+            placeholder="探索全部有效 Universe" :disabled="!form.region" @change="changeUniverse">
+            <ElOption v-for="u in universes" :key="u" :value="u" :label="u"/>
+          </ElSelect>
+        </div>
+        <div class="form-field">
+          <span>分类 Category（可选）</span>
+          <ElSelect v-model="form.category" aria-label="Category" filterable clearable value-on-clear=""
+            placeholder="探索所有 Category" :disabled="!categoryOptions.length||catalogLoading">
+            <ElOption v-for="c in categoryOptions" :key="c.id" :value="c.id" :label="c.name||c.id"/>
+          </ElSelect>
+        </div>
         <div class="full">
           <p v-if="!form.region" class="muted">先选择地区，再按需限定股票池、分类和数据集。留空的可选项将探索全部有效范围。</p>
           <template v-else>
             <strong>Dataset（可多选，不选则按有效范围自动探索）</strong>
             <p class="notice">{{ catalogLoading ? '目录读取中…' : catalogStatus }}</p>
-            <p v-if="catalogError" class="notice error">{{ catalogError }}</p>
+            <ElAlert v-if="catalogError" type="error" :closable="false" show-icon :title="catalogError" />
             <template v-if="catalog">
-              <input v-model="search" type="search" placeholder="搜索 Dataset ID 或名称" :disabled="!catalog" />
+              <ElInput v-model="search" type="search" aria-label="搜索 Dataset ID 或名称" placeholder="搜索 Dataset ID 或名称" clearable/>
               <div class="dataset-list">
-                <label v-for="row in shownDatasets" :key="row.id" class="check">
-                  <input type="checkbox" :checked="selected.includes(row.id)" :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)" />
+                <ElCheckbox v-for="row in shownDatasets" :key="row.id" :model-value="selected.includes(row.id)"
+                  :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)">
                   {{ row.id }} · {{ row.name || '名称未提供' }}
-                </label>
+                </ElCheckbox>
                 <p v-if="!catalogLoading && catalog.complete && !shownDatasets.length" class="notice">没有匹配的数据集，请调整搜索或分类。</p>
               </div>
               <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading||bulkBusy" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
@@ -290,70 +301,70 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
             </template>
             <p v-if="bulkBusy" class="notice" role="status">正在读取全部匹配 Dataset…</p>
             <div class="actions">
-              <button type="button" :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</button>
+              <ElButton :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</ElButton>
             </div>
           </template>
-          <details class="catalog-tools">
-            <summary>提前准备目录（可选）</summary>
+          <OnDemandDetails class="catalog-tools" label="提前准备目录（可选）">
             <p>研究时会按需读取字段与算子。提前准备只读取平台元数据。</p>
             <div class="actions">
-            <button type="button" :disabled="!selected.length || bulkBusy || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</button>
-            <button type="button" :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</button>
+            <ElButton :disabled="!selected.length || bulkBusy || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</ElButton>
+            <ElButton :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</ElButton>
             </div>
-          </details>
+          </OnDemandDetails>
           <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>
-          <p v-if="directoryError" class="notice error" role="alert">{{ directoryError }}</p>
+          <ElAlert v-if="directoryError" type="error" :closable="false" show-icon :title="directoryError" />
         </div>
       </template>
       <template v-if="form.workflow==='super'">
-        <label>Super Delay（可选）
-          <select v-model="form.delay" :disabled="!form.region">
-            <option value="">使用配置范围</option>
-            <option v-for="d in delays" :key="d" :value="String(d)">{{ d }}</option>
-          </select>
-        </label>
-      </template>
-      <label v-if="form.workflow==='optimization'">来源 Alpha ID<input v-model="form.alpha_id" placeholder="YPaepL9o" /></label>
-      <h3 class="full">研究目标与预算</h3>
-      <template v-if="form.workflow==='regular'">
-        <label>回测槽位（1–8）<input v-model="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>
-        <label>每 Dataset 批次预算（可选）<input v-model="form.max_batches" type="number" min="1" step="1" placeholder="沿用配置" /></label>
-        <label>回测总预算（可选）<input v-model="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
-        <div class="actions">
-          <label class="check"><input v-model="form.continuous" type="checkbox" /> 自动持续研究</label>
-          <label class="check"><input v-model="form.ppa" type="checkbox" /> PPA Profile</label>
+        <div class="form-field">
+          <span>Super Delay（可选）</span>
+          <ElSelect v-model="form.delay" aria-label="Super Delay" placeholder="使用配置范围" clearable value-on-clear="" :disabled="!form.region">
+            <ElOption v-for="d in delays" :key="d" :value="String(d)" :label="'D'+d"/>
+          </ElSelect>
         </div>
       </template>
-      <label v-if="form.workflow!=='regular'">最大研究轮次（1–20）<input v-model="form.max_iterations" type="number" min="1" max="20" /></label>
-      <label class="full">{{ form.workflow==='optimization' ? '优化目标' : '研究目标' }}
-        <textarea v-model="form.objective" rows="3" />
-      </label>
-      <label>研究规划 Lead
-        <select v-model="form.lead" :disabled="!models.length">
-          <option value="">请选择模型 / Agent</option>
-          <option v-for="m in models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.kind }} / {{ m.provider }}</option>
-        </select>
-      </label>
-      <label>研究执行 Executor
-        <select v-model="form.executor" :disabled="!models.length">
-          <option value="">请选择模型 / Agent</option>
-          <option v-for="m in models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.kind }} / {{ m.provider }}</option>
-        </select>
-      </label>
+      <div v-if="form.workflow==='optimization'" class="form-field">
+        <span>来源 Alpha ID</span><ElInput v-model="form.alpha_id" aria-label="来源 Alpha ID" placeholder="输入原 Alpha ID" clearable/>
+      </div>
+      <h3 class="full">研究目标与预算</h3>
+      <template v-if="form.workflow==='regular'">
+        <label>回测槽位（1–8）<ElInput v-model.number="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>
+        <label>每 Dataset 批次预算（可选）<ElInput v-model.number="form.max_batches" type="number" min="1" step="1" placeholder="沿用配置" /></label>
+        <label>回测总预算（可选）<ElInput v-model.number="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
+        <div class="actions launch-options">
+          <ElSwitch v-model="form.continuous" aria-label="自动持续研究" active-text="自动持续研究"/>
+          <ElCheckbox v-model="form.ppa">PPA Profile</ElCheckbox>
+        </div>
+      </template>
+      <label v-if="form.workflow!=='regular'">最大研究轮次（1–20）<ElInput v-model.number="form.max_iterations" type="number" min="1" max="20" /></label>
+      <div class="full form-field">
+        <span>{{form.workflow==='optimization'?'优化目标':'研究目标'}}</span>
+        <ElInput v-model="form.objective" type="textarea" :rows="3" resize="vertical"
+          :aria-label="form.workflow==='optimization'?'优化目标':'研究目标'"/>
+      </div>
+      <div v-for="[key,label] in [['lead','研究规划 Lead'],['executor','研究执行 Executor']]" :key="key" class="form-field">
+        <span>{{label}}</span>
+        <ElSelect v-model="form[key]" :aria-label="label" filterable clearable value-on-clear=""
+          placeholder="请选择模型 / Agent" :disabled="!models.length">
+          <ElOption v-for="m in models" :key="m.id" :label="m.id" :value="m.id">
+            {{m.id}} <span class="muted">{{m.kind}} / {{m.provider}}</span>
+          </ElOption>
+        </ElSelect>
+      </div>
     </div>
     <div class="actions launch-actions">
       <span class="muted">可用槽位 {{ store.errors.slots?'未知':store.slots?.available??'未知' }}</span>
-      <button type="button" :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</button>
-      <button type="button" class="primary" :disabled="!researchReady" @click="submit('research')">{{ busy ? '创建中…' : '启动研究（可能真实回测）' }}</button>
+      <ElButton :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</ElButton>
+      <ElButton type="primary" :disabled="!researchReady" @click="submit('research')">{{ busy ? '创建中…' : '启动研究（可能真实回测）' }}</ElButton>
     </div>
     <p v-if="launchHint && (form.region || form.workflow==='optimization')" role="status">{{launchHint}}</p>
     <p v-if="store.errors.slots" class="warn-text">{{store.errors.slots}}</p>
     <p v-if="result?.task_id"><RouterLink :to="{name:'task-detail',params:{taskId:result.task_id}}">查看本次任务</RouterLink></p>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="requiresReview" class="notice warn-text">上次操作已发起或状态未知。先核对受管任务、启动历史和平台回执，切勿盲目重复提交。
-      <button type="button" :disabled="store.loading" @click="reconcile">刷新本地状态并核对</button>
+      <ElButton :disabled="store.loading" @click="reconcile">刷新本地状态并核对</ElButton>
     </p>
-    <details><summary>请求范围预览</summary><pre class="detail">{{ preview }}</pre></details>
-    <details v-if="result"><summary>服务端操作回执</summary><pre class="detail">{{ JSON.stringify(result,null,2) }}</pre></details>
+    <OnDemandDetails label="请求范围预览"><pre class="detail">{{ preview }}</pre></OnDemandDetails>
+    <OnDemandDetails v-if="result" label="服务端操作回执"><pre class="detail">{{ JSON.stringify(result,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>

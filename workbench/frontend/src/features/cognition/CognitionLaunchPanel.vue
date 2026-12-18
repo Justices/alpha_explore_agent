@@ -1,4 +1,10 @@
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElCheckboxGroup, ElInput, ElOption } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/checkbox/style/css'
+import 'element-plus/es/components/checkbox-group/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { buildCognitionRequest, cognitionModels, startCognitionTask } from '../../shared/api/intelligence.js'
@@ -212,52 +218,48 @@ async function submit(){
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要已配置的 BRAIN 账号与平台目录权限。</p>
     <p v-if="blockedByPending" class="notice warn-text">检测到另一个目标存在尚未核实的认知任务提交。为避免重复创建，当前启动已阻断；请先在任务监督器回读原任务。</p>
     <p v-if="modelsLoading" class="notice">正在读取可用模型注册项…</p>
-    <p v-if="modelError" class="notice error" role="alert">{{ modelError }}</p>
+    <ElAlert v-if="modelError" type="error" :closable="false" show-icon :title="modelError" />
     <form class="form-grid cognition-form" @submit.prevent="submit">
-      <label>Lead 模型
-        <select v-model="form.lead" required :disabled="busy||Boolean(attemptedSignature)||modelsLoading">
-          <option value="">请选择已注册模型</option>
-          <option v-for="model in models" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option>
-        </select>
-      </label>
-      <label>Executor 模型
-        <select v-model="form.executor" required :disabled="busy||Boolean(attemptedSignature)||modelsLoading">
-          <option value="">请选择已注册模型</option>
-          <option v-for="model in models" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option>
-        </select>
-      </label>
+      <SelectField label="Lead 模型" v-model="form.lead" aria-required="true"
+        :disabled="busy||Boolean(attemptedSignature)||modelsLoading"
+        clearable value-on-clear="" placeholder="请选择已注册模型" filterable>
+        <ElOption v-for="model in models" :key="model.id" :value="model.id" :label="model.id + ' · ' + (model.kind || '未知') + ' / ' + (model.provider || '未知')" />
+      </SelectField>
+      <SelectField label="Executor 模型" v-model="form.executor" aria-required="true"
+        :disabled="busy||Boolean(attemptedSignature)||modelsLoading"
+        clearable value-on-clear="" placeholder="请选择已注册模型" filterable>
+        <ElOption v-for="model in models" :key="model.id" :value="model.id" :label="model.id + ' · ' + (model.kind || '未知') + ' / ' + (model.provider || '未知')" />
+      </SelectField>
       <label>{{scopePlan?'每包对象及规则样本上限（1–100）':'语义样本上限（1–100）'}}
-        <input v-model.number="form.maximum" type="number" min="1" max="100" step="1" required :disabled="busy||Boolean(attemptedSignature)" />
+        <ElInput v-model.number="form.maximum" type="number" min="1" max="100" step="1" required :disabled="busy||Boolean(attemptedSignature)" />
       </label>
       <template v-if="scopePlan">
-        <label>建设模式
-          <select v-model="form.mode" :disabled="busy||!!attemptedSignature">
-            <option value="build_missing">补缺或复用当前分类</option>
-            <option v-if="stagesFor(target.kind,'reclassify').length" value="reclassify">使用原规则重新分类</option>
-            <option value="rediscover">重新发现规则</option>
-            <option value="rebuild_selected">重建所选范围</option>
-          </select>
-        </label>
+        <SelectField label="建设模式" v-model="form.mode" :disabled="busy||!!attemptedSignature">
+          <ElOption value="build_missing" label="补缺或复用当前分类" />
+          <ElOption v-if="stagesFor(target.kind,'reclassify').length" value="reclassify" label="使用原规则重新分类" />
+          <ElOption value="rediscover" label="重新发现规则" />
+          <ElOption value="rebuild_selected" label="重建所选范围" />
+        </SelectField>
         <label v-if="form.mode==='rebuild_selected'" class="full">重建原因
-          <input v-model="form.reason" required maxlength="1000" :disabled="busy||!!attemptedSignature"/>
+          <ElInput v-model="form.reason" required maxlength="1000" :disabled="busy||!!attemptedSignature" />
         </label>
         <label>模型调用预算
-          <input v-model.number="form.maxCalls" type="number" min="1" step="1" required :disabled="busy||!!attemptedSignature"/>
+          <ElInput v-model.number="form.maxCalls" type="number" min="1" step="1" required :disabled="busy||!!attemptedSignature" />
         </label>
         <label>已报告 token 预算
-          <input v-model.number="form.maxTokens" type="number" min="1" step="1" required placeholder="请填写本次预算" :disabled="busy||!!attemptedSignature"/>
+          <ElInput v-model.number="form.maxTokens" type="number" min="1" step="1" required placeholder="请填写本次预算" :disabled="busy||!!attemptedSignature" />
         </label>
         <fieldset class="full" :disabled="busy||!!attemptedSignature">
           <legend>本次建设内容</legend>
-          <label v-for="stage in permitted" :key="stage" class="check">
-            <input v-model="form.stages" type="checkbox" :value="stage"/> {{stageNames[stage]}}
-          </label>
-          <details><summary>核对所选目标</summary><pre class="detail">{{JSON.stringify(target,null,2)}}</pre></details>
+          <ElCheckboxGroup v-model="form.stages" :disabled="busy||!!attemptedSignature" aria-label="本次建设内容">
+            <ElCheckbox v-for="stage in permitted" :key="stage" :value="stage">{{stageNames[stage]}}</ElCheckbox>
+          </ElCheckboxGroup>
+          <OnDemandDetails label="核对所选目标"><pre class="detail">{{JSON.stringify(target,null,2)}}</pre></OnDemandDetails>
         </fieldset>
         <p class="notice full">每包最多 100 个对象，分包不限制总数。逐对象分析按实际缺口调用模型。token 用量在每次调用后核算。</p>
         <div class="actions full">
-          <button type="button" :disabled="busy||modelsLoading||!!attemptedSignature||blockedByPending||!form.lead||!form.executor"
-            @click="planScope">归档当前目录并预览计划</button>
+          <ElButton :disabled="busy||modelsLoading||!!attemptedSignature||blockedByPending||!form.lead||!form.executor"
+            @click="planScope">归档当前目录并预览计划</ElButton>
         </div>
         <div v-if="preview" class="notice full" role="status">
           <p>计划 {{preview.plan_id}} · {{preview.status}} · Dataset {{preview.dataset_count??'未知'}} · 目标对象 {{preview.targets_total??'未知'}}</p>
@@ -268,46 +270,34 @@ async function submit(){
             <p>{{actions[preview.action]}} · 平台未归属 {{preview.uncategorized_count}} · 本次规则样本 {{preview.sample_count}} · 预计调用 {{preview.estimated_model_calls}} 次</p>
             <p>有效预算 {{preview.effective_budget.max_model_calls}} 次调用，{{preview.effective_budget.max_reported_tokens}} 个已报告 token</p>
             <p v-if="preview.coverage">已有标签 {{preview.coverage.classified}} / {{preview.coverage.total}} · 未分类 {{preview.coverage.unclassified}} · 分类冲突 {{preview.coverage.conflicting}}</p>
-            <details><summary>查看分区和版本影响{{preview.impact_truncated?'（前 100 项）':''}}</summary>
+            <OnDemandDetails :label="'查看分区和版本影响' + (preview.impact_truncated?'（前 100 项）':'')">
               <pre class="detail">{{JSON.stringify(preview.members_by_partition,null,2)}}</pre>
               <p v-for="(row,i) in preview.impact" :key="i">第 {{row.pack}} 包 · {{stageNames[row.stage]}} · {{row.key.dataset_id||row.key.category_id||'范围'}} / {{row.key.entity_id}} · {{actions[row.action]}} · {{row.expected||'新建'}} {{row.reason}}</p>
-            </details>
-            <details><summary>核对计划与发布依据</summary>
+            </OnDemandDetails>
+            <OnDemandDetails label="核对计划与发布依据">
               <p class="mono">目录 {{preview.catalog_sha256}}</p>
               <p class="mono">原分类 {{preview.expected||'尚未发布'}}</p>
               <p class="mono">计划 {{preview.plan_sha256}}</p>
-            </details>
+            </OnDemandDetails>
           </template>
           <p v-if="preview.missing_partitions?.length" class="warn-text">未读分区 {{preview.missing_partitions.join('、')}}
-            <button v-if="!preview.missing_partitions.includes('dataset_scope_catalog')" type="button" :disabled="busy||!!attemptedSignature" @click="prepareMissing">从平台准备这些字段目录，完成后请重新预览</button>
+            <ElButton v-if="!preview.missing_partitions.includes('dataset_scope_catalog')" :disabled="busy||!!attemptedSignature" @click="prepareMissing">从平台准备这些字段目录，完成后请重新预览</ElButton>
           </p>
-          <label v-if="preview.status==='PARTIAL'" class="check"><input type="checkbox" v-model="form.acceptPartial" :disabled="busy||!!attemptedSignature"/>我接受本次部分覆盖和未处理范围</label>
+          <ElCheckbox v-if="preview.status==='PARTIAL'" v-model="form.acceptPartial" :disabled="busy||!!attemptedSignature">我接受本次部分覆盖和未处理范围</ElCheckbox>
           <p v-for="reason in preview.blockers" :key="reason" class="warn-text">{{blockers[reason]||reason}}</p>
         </div>
       </template>
-      <label v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" class="check">
-        <input v-model="form.includeFieldSemantics" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
-        对样本字段逐一分析语义（最多额外 100 次模型调用）
-      </label>
-      <label v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" class="check">
-        <input v-model="form.includeDatasetSemantics" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
-        构建独立 Dataset 语义画像
-      </label>
-      <label v-if="workflow==='research_cognition'" class="check">
-        <input v-model="form.includeSignalPatterns" type="checkbox" :disabled="busy||Boolean(attemptedSignature)" />
-        生成独立研究方法和信号模式建议（额外 1 次模型调用）
-      </label>
-      <label v-if="!scopePlan||preview?.status==='READY'||preview?.status==='PARTIAL'&&form.acceptPartial" class="full check">
-        <input v-model="form.allowModelCall" type="checkbox" required :disabled="busy||Boolean(attemptedSignature)" />
-        {{scopePlan?'我授权执行以上封存计划，仅在所示预算内调用模型':'我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作'}}
-      </label>
+      <ElCheckbox v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" v-model="form.includeFieldSemantics" :disabled="busy||Boolean(attemptedSignature)">对样本字段逐一分析语义（最多额外 100 次模型调用）</ElCheckbox>
+      <ElCheckbox v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" v-model="form.includeDatasetSemantics" :disabled="busy||Boolean(attemptedSignature)">构建独立 Dataset 语义画像</ElCheckbox>
+      <ElCheckbox v-if="workflow==='research_cognition'" v-model="form.includeSignalPatterns" :disabled="busy||Boolean(attemptedSignature)">生成独立研究方法和信号模式建议（额外 1 次模型调用）</ElCheckbox>
+      <ElCheckbox v-if="!scopePlan||preview?.status==='READY'||preview?.status==='PARTIAL'&&form.acceptPartial" class="full" v-model="form.allowModelCall" aria-required="true" :disabled="busy||Boolean(attemptedSignature)">{{scopePlan?'我授权执行以上封存计划，仅在所示预算内调用模型':'我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作'}}</ElCheckbox>
       <p v-if="attemptedSignature" class="notice warn-text full">请求内容和 operation_id 已写入当前浏览器会话并冻结。若提交结果未知，只能核对或重试完全相同的请求。</p>
-      <div v-if="blockedByPending||attemptedSignature" class="actions full"><button type="button" :disabled="busy" @click="reconcilePending">我已核对任务列表，清除待核实操作</button></div>
-      <p v-if="error" class="notice error full" role="alert">{{ error }}</p>
+      <div v-if="blockedByPending||attemptedSignature" class="actions full"><ElButton :disabled="busy" @click="reconcilePending">我已核对任务列表，清除待核实操作</ElButton></div>
+      <ElAlert v-if="error" class="full" type="error" :closable="false" show-icon :title="error" />
       <div class="actions full">
-        <button type="submit" class="primary" :disabled="!ready&&!attemptedSignature || busy">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</button>
-        <button v-if="attemptedSignature" type="button" :disabled="busy" @click="store.refresh()">重新读取任务状态</button>
-        <button type="button" :disabled="busy||Boolean(attemptedSignature)||blockedByPending" @click="emit('cancel')">关闭</button>
+        <ElButton native-type="submit" type="primary" :disabled="!ready&&!attemptedSignature || busy">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</ElButton>
+        <ElButton v-if="attemptedSignature" :disabled="busy" @click="store.refresh()">重新读取任务状态</ElButton>
+        <ElButton :disabled="busy||Boolean(attemptedSignature)||blockedByPending" @click="emit('cancel')">关闭</ElButton>
       </div>
     </form>
   </StatePanel>

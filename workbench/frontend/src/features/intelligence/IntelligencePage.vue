@@ -1,4 +1,8 @@
 <script setup>
+import { ElAlert, ElButton, ElInput, ElOption } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage } from '../../shared/api/catalog.js'
@@ -118,29 +122,26 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readG
   <StatePanel title="选择研究范围和数据集">
     <p>选择范围与数据集后查询已发布的研究知识。研究假设仍需回测验证。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要本地 BRAIN 凭证和当前账号的有效目录证据；请先在“系统管理”中配置。</p>
-    <p v-if="settingsError" class="notice error">{{ settingsError }}</p>
+    <ElAlert v-if="settingsError" type="error" :closable="false" show-icon :title="settingsError" />
     <p v-if="readingSettings" class="notice">正在读取有效平台范围…</p>
     <ScopePicker v-model="scope" :scopes="settings?.scopes || []" :disabled="!store.credentials?.configured || readingSettings" />
-    <p v-if="catalogError" class="notice error">{{ catalogError }}</p>
+    <ElAlert v-if="catalogError" type="error" :closable="false" show-icon :title="catalogError" />
     <p v-if="readingCatalog" class="notice">正在核对 Dataset 所属范围…</p>
     <p v-if="directory?.complete===false" class="notice warn-text">Dataset 目录不完整：{{ directory.missing_universes?.join('、') || '原因未知' }}；不可使用不完整目录的研究方向。</p>
-    <div class="intelligence-actions">
-      <label>搜索 Dataset<input v-model="directorySearch" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
-      <label>Dataset
-        <select v-model="dataset" :disabled="readingCatalog || !directory?.complete">
-          <option value="">请选择当前范围 Dataset</option>
-          <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
-        </select>
-      </label>
-      <label>资产类型
-        <select v-model="mode">
-          <option value="directions">研究方向</option>
-          <option value="research_method">研究方法</option>
-          <option value="signal_pattern">信号模式</option>
-        </select>
-      </label>
-      <button type="button" :disabled="!ready || reading" @click="load()">查询已发布知识</button>
-      <button type="button" :disabled="!ready || reading || Boolean(cognitionTarget)" @click="openResearchCognition()">启动独立研究认知</button>
+    <div class="form-row">
+      <label>搜索 Dataset<ElInput v-model="directorySearch" type="search" clearable maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete" /></label>
+      <SelectField label="Dataset" v-model="dataset"
+        :disabled="readingCatalog || !directory?.complete"
+        clearable value-on-clear="" placeholder="请选择当前范围 Dataset">
+        <ElOption v-for="row in datasetOptions" :key="row.id" :value="row.id" :label="[row.id,row.name].filter(Boolean).join(' · ')" />
+      </SelectField>
+      <SelectField label="资产类型" v-model="mode">
+        <ElOption value="directions" label="研究方向" />
+        <ElOption value="research_method" label="研究方法" />
+        <ElOption value="signal_pattern" label="信号模式" />
+      </SelectField>
+      <ElButton type="primary" :disabled="!ready || reading" @click="load()">查询已发布知识</ElButton>
+      <ElButton :disabled="!ready || reading || Boolean(cognitionTarget)" @click="openResearchCognition()">启动独立研究认知</ElButton>
     </div>
     <PaginationControls v-if="directory" :result="directory" :page-size="directoryPageSize" :busy="readingCatalog" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
     <p v-if="cognitionNotice" class="notice" role="status">{{ cognitionNotice }}</p>
@@ -148,14 +149,13 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readG
   </StatePanel>
   <CognitionLaunchPanel v-if="cognitionTarget" :key="['research',scope.region,scope.delay,scope.universe,cognitionTarget.dataset_id].join(':')" :scope="scope" :target="cognitionTarget" workflow="research_cognition" @started="cognitionStarted" @cancel="cognitionTarget=null" />
   <StatePanel v-if="results||readError||reading" :title="modeLabel+'查询结果'">
-    <p v-if="readError" class="notice error" role="alert">{{ readError }}</p>
+    <ElAlert v-if="readError" type="error" :closable="false" show-icon :title="readError" />
     <p v-if="reading" class="notice">正在核对当前版本与原始字段目录证据…</p>
     <template v-if="results">
       <p class="notice">本页扫描 {{ results.scanned }} 项 · 无法核验 {{ results.unavailable_records }} 项 · {{ results.consistency || '扫描一致性未知' }}。后续页可能与本页来自不同时间，不代表完整知识库快照。</p>
       <p v-if="!results.items.length" class="notice">本页没有匹配的已发布知识；继续扫描可读取后续知识。</p>
       <article v-for="row in results.items" :key="row.direction_id||row.id||row.sha256" class="intelligence-item">
-        <details>
-          <summary>{{ row.direction?.name || row.asset?.name || row.direction_id || row.id }} · {{ row.status || '状态未知' }} · {{ row.sha256?.slice(0,12) || '缺少版本' }}</summary>
+        <OnDemandDetails :label="(row.direction?.name || row.asset?.name || row.direction_id || row.id) + ' · ' + (row.status || '状态未知') + ' · ' + (row.sha256?.slice(0,12) || '缺少版本')">
           <div v-if="mode==='directions'">
             <p>经济机制：{{ label(row.direction?.mechanism) }}</p>
             <p>研究假设：{{ label(row.direction?.hypothesis) }}</p>
@@ -164,22 +164,22 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readG
               字段角色 {{ role.role }} · {{ role.information_type || '信息类型未知' }} · {{ role.candidate_fields?.join('、') || '待补' }}
             </div>
             <p class="notice">方法：{{ row.direction?.methods?.join('、') || '未声明' }} · 执行资格 {{ label(row.direction?.execution_status) }}</p>
-            <button type="button" :disabled="reading" @click="loadHistory(row.direction_id)">查看历史证据</button>
+            <ElButton :disabled="reading" @click="loadHistory(row.direction_id)">查看历史证据</ElButton>
           </div>
           <template v-else><p>执行资格：{{ label(row.asset?.execution_status) }} · 证据类型 {{ label(row.asset?.evidence_kind) }}</p><pre class="detail">{{ JSON.stringify(row.asset,null,2) }}</pre></template>
-        </details>
+        </OnDemandDetails>
       </article>
-      <div class="intelligence-actions">
-        <button :disabled="page<=0 || reading" @click="previous">上一页</button>
+      <div class="form-row">
+        <ElButton :disabled="page<=0 || reading" @click="previous">上一页</ElButton>
         <span>扫描页 {{ page+1 }}</span>
-        <button :disabled="!results.next_cursor || reading" @click="next">继续扫描</button>
+        <ElButton :disabled="!results.next_cursor || reading" @click="next">继续扫描</ElButton>
       </div>
     </template>
   </StatePanel>
   <StatePanel v-if="history" title="历史与冲突 · 证据校验" :error="''" :empty="false">
-    <div class="intelligence-actions">
-      <button :disabled="reading" @click="loadHistory(historyId,'versions',0)">版本历史</button>
-      <button :disabled="reading" @click="loadHistory(historyId,'conflicts',0)">发布冲突</button>
+    <div class="form-row">
+      <ElButton :disabled="reading" @click="loadHistory(historyId,'versions',0)">版本历史</ElButton>
+      <ElButton :disabled="reading" @click="loadHistory(historyId,'conflicts',0)">发布冲突</ElButton>
       <span>目标 {{ historyId || 'Dataset 画像' }} · {{ historyView }} · 共 {{ history.total ?? '未知' }} 条</span>
     </div>
     <div class="scroll"><table>
@@ -189,9 +189,9 @@ onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readG
         <td>{{ row.evidence_status || '未核验' }}</td><td>{{ row.current===true?'当前':row.current===false?'历史':'不适用' }}</td>
         <td>{{ row.producer || row.proposed?.slice(0,12) || '—' }}</td>
       </tr></tbody></table></div>
-    <div class="intelligence-actions">
-      <button :disabled="historyOffset===0 || reading" @click="loadHistory(historyId,historyView,Math.max(0,historyOffset-25))">上一页</button>
-      <button :disabled="history.next_offset===null || reading" @click="loadHistory(historyId,historyView,history.next_offset)">下一页</button>
+    <div class="form-row">
+      <ElButton :disabled="historyOffset===0 || reading" @click="loadHistory(historyId,historyView,Math.max(0,historyOffset-25))">上一页</ElButton>
+      <ElButton :disabled="history.next_offset===null || reading" @click="loadHistory(historyId,historyView,history.next_offset)">下一页</ElButton>
     </div>
   </StatePanel>
 </template>

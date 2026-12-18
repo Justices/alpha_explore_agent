@@ -1,4 +1,3 @@
-.intelligence-actions{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:12px 17px}
-.intelligence-actions label{display:grid;gap:4px}.intelligence-actions select{min-width:200px;font:inherit;border:1px solid var(--line);background:#0e1725;color:var(--text);padding:7px;border-radius:7px}
 .intelligence-item{border-top:1px solid var(--line);padding:10px 17px}
-.intelligence-item details{margin:0}.intelligence-item p{margin:8px 0}
+.intelligence-item details{margin:0}
+.intelligence-item p{margin:8px 0}

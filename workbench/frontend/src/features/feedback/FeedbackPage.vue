@@ -1,4 +1,6 @@
 <script setup>
+import { ElAlert, ElButton, ElInput } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
 import { computed, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { feedbackInbox, feedbackDecision, retryFeedbackPublication } from '../../shared/api/intelligence.js'
@@ -72,13 +74,13 @@ onUnmounted(()=>{request++})
   <StatePanel title="认知反馈待办与人工复核" :error="''" :empty="false">
     <p>只显示当前账号的反馈。接受后将发布为研究建议，不改变 Alpha 资格。</p>
     <p v-if="!available" class="notice warn-text">需先配置本地 BRAIN 凭证才能读取核验账号来源的反馈。</p>
-    <div class="feedback-actions">
-      <button type="button" :disabled="!available || loading || submitting" @click="refresh()">从首页重新扫描</button>
-      <button type="button" :disabled="!available || loading || submitting || !data" @click="refresh(cursor,page)">核对当前扫描页</button>
+    <div class="form-row">
+      <ElButton :disabled="!available || loading || submitting" @click="refresh()">从首页重新扫描</ElButton>
+      <ElButton :disabled="!available || loading || submitting || !data" @click="refresh(cursor,page)">核对当前扫描页</ElButton>
       <span>扫描页 {{ page+1 }} · {{ data?.consistency || '未开始' }}</span>
     </div>
     <p v-if="loading" class="notice">正在扫描原任务中的反馈与发布回执…</p>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="unknown" class="notice warn-text">上次写入已发出或结果未知。全部写操作锁定；必须重新读取当前状态后再人工判断，绝不能直接重发。</p>
     <template v-if="data">
@@ -86,32 +88,31 @@ onUnmounted(()=>{request++})
       <p v-if="!data.items.length" class="notice">本页无待复核反馈；不代表其他任务或未来数据为空。</p>
       <article v-for="source in data.items" :key="source.task_id+':'+source.batch_ref" class="feedback-source">
         <h3>{{workflowLabel(source)}} · {{source.items?.length??0}} 项反馈</h3>
-        <details><summary>核对来源任务和批次</summary>
+        <OnDemandDetails label="核对来源任务和批次">
           <p class="wrap">{{source.task_id}} · {{source.batch_ref}}</p>
-        </details>
-        <details v-for="item in source.items||[]" :key="item.sha256" class="feedback-proposal">
-          <summary>{{ summary(source,item) }}</summary>
+        </OnDemandDetails>
+        <OnDemandDetails v-for="item in source.items||[]" :key="item.sha256" class="feedback-proposal" :label="summary(source,item)">
           <p>Alpha {{ item.proposal?.alpha_id || '未绑定' }} · 字段 {{ item.proposal?.field_ids?.join('、') || '未声明' }}</p>
           <p v-if="item.proposal?.statement">{{item.proposal.statement}}</p>
           <OnDemandDetails label="核对反馈内容与证据">
             <p class="mono wrap">{{item.sha256}}</p><pre class="detail">{{ preview(item) }}</pre>
           </OnDemandDetails>
           <label class="feedback-note">复核依据（必填）
-            <textarea v-model="notes[key(source,item)]" rows="3" maxlength="1200" placeholder="注明核验依据与不确定性" />
+            <ElInput type="textarea" resize="vertical" v-model="notes[key(source,item)]" :rows="3" maxlength="1200" show-word-limit placeholder="注明核验依据与不确定性" />
           </label>
-          <div class="feedback-actions">
-            <button type="button" :disabled="submitting || unknown || !available" @click="decide(source,item,'accept')">接受为建议性知识</button>
-            <button type="button" :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'REJECTED')">拒绝</button>
-            <button type="button" :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'NEEDS_EVIDENCE')">待补证据</button>
+          <div class="form-row">
+            <ElButton :disabled="submitting || unknown || !available" @click="decide(source,item,'accept')">接受为建议性知识</ElButton>
+            <ElButton :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'REJECTED')">拒绝</ElButton>
+            <ElButton :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'NEEDS_EVIDENCE')">待补证据</ElButton>
           </div>
-        </details>
+        </OnDemandDetails>
         <div v-for="(receipt,phase) in source.retry||{}" :key="phase" class="feedback-retry">
           {{ phase }} · {{ receipt.status || 'RETRY_REQUIRED' }}
-          <button type="button" :disabled="submitting || unknown || !available" @click="retry(source,phase)">按冻结证据重试</button>
+          <ElButton :disabled="submitting || unknown || !available" @click="retry(source,phase)">按冻结证据重试</ElButton>
         </div>
       </article>
-      <div class="feedback-actions">
-        <button type="button" :disabled="!next || loading || submitting" @click="nextPage">下一扫描页</button>
+      <div class="form-row">
+        <ElButton :disabled="!next || loading || submitting" @click="nextPage">下一扫描页</ElButton>
         <span v-if="next">存在尚未扫描范围；翻页之间任务状态可能变化。</span>
       </div>
     </template>

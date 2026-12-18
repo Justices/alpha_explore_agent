@@ -1,4 +1,5 @@
 <script setup>
+import { ElAlert, ElOption, ElSelect } from 'element-plus'
 import {ref,watch} from 'vue'
 import TaskIdentity from './TaskIdentity.vue'
 import TaskState from './TaskState.vue'
@@ -29,9 +30,18 @@ const columns=[
   <StatePanel title="任务列表">
     <template #actions><RouterLink to="/tasks/history">未归属的历史研究</RouterLink></template>
     <FilterBar v-model:query="query" :direction="direction" :busy="loading" placeholder="数据集、地区、任务编号或状态" sort-label="创建时间" @search="search" @order="order" @refresh="refresh">
-      <label>任务类别<select v-model="kind"><option value="all">全部</option><option value="alpha">Alpha 研究</option><option value="cognition">认知</option><option value="prestudy">字段预研</option><option value="plan">计划预检</option></select></label>
+      <div class="filter-kind">
+        <span>任务类别</span>
+        <ElSelect v-model="kind" aria-label="任务类别">
+          <ElOption label="全部" value="all"/>
+          <ElOption label="Alpha 研究" value="alpha"/>
+          <ElOption label="认知" value="cognition"/>
+          <ElOption label="字段预研" value="prestudy"/>
+          <ElOption label="计划预检" value="plan"/>
+        </ElSelect>
+      </div>
     </FilterBar>
-    <p v-if="error" class="notice error" role="alert">读取失败，已有结果可能陈旧：{{error}}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="'读取失败，已有结果可能陈旧：' + error" />
     <p v-else-if="loading&&!result" class="notice">正在读取任务…</p>
     <p v-if="result?.enabled===false" class="notice">任务监控未启用，以下为上次保存的状态。</p>
     <p v-if="result&&!items.length" class="notice">没有匹配的任务。可以调整筛选条件或新建研究。</p>

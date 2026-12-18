@@ -1,4 +1,7 @@
 <script setup>
+import { ElAlert, ElButton, ElInput } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -38,17 +41,17 @@ onUnmounted(()=>{disposed=true;historyGeneration++;historyController?.abort();cl
     <p class="notice">旧版启动状态、执行事件和启动历史已并入研究工作区。这里仅回读本地 Agent 状态，不代表平台 Simulation 已完成。</p>
     <p v-if="status" class="notice">状态 {{ status.status }} · 工作流 {{ status.workflow||'未知' }} · Launch {{ status.launch_id||'—' }} · Task {{ status.task_id||'—' }} · PID {{ status.child_pid??'—' }} · 平台待核对 {{ status.platform_pending_count??'未知' }}</p>
     <div class="actions">
-      <button type="button" :disabled="store.loading" @click="store.refreshDiagnostics()">刷新启动状态</button>
+      <ElButton :disabled="store.loading" @click="store.refreshDiagnostics()">刷新启动状态</ElButton>
       <RouterLink v-if="status?.task_id" :to="{name:'task-detail',params:{taskId:status.task_id}}">查看对应任务</RouterLink>
     </div>
-    <details v-if="events.length" open><summary>执行事件（{{ events.length }}）</summary>
+    <OnDemandDetails v-if="events.length" initially-open :label="'执行事件（' + events.length + '）'">
       <ol><li v-for="(event,index) in events" :key="event.time||index">{{ label(event.time) }} · {{ label(event.message) }}</li></ol>
-    </details>
-    <details><summary>当前启动完整回执</summary><pre class="detail">{{ JSON.stringify(status,null,2) }}</pre></details>
+    </OnDemandDetails>
+    <OnDemandDetails label="当前启动完整回执"><pre class="detail">{{ JSON.stringify(status,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
   <StatePanel title="启动历史" :error="''" :loading="false" :empty="false">
-    <form class="actions" @submit.prevent="searchHistory"><label>启动历史搜索<input v-model="historyQuery" type="search" maxlength="200" placeholder="Launch / Task / 工作流 / 状态" /></label><button type="submit" :disabled="historyBusy">搜索</button><button type="button" :disabled="historyBusy" @click="loadHistory()">刷新历史</button></form>
-    <p v-if="historyError" class="notice error" role="alert">{{ historyError }}</p>
+    <form class="actions" @submit.prevent="searchHistory"><label>启动历史搜索<ElInput v-model="historyQuery" type="search" clearable maxlength="200" placeholder="Launch / Task / 工作流 / 状态" /></label><ElButton type="primary" native-type="submit" :disabled="historyBusy">搜索</ElButton><ElButton :disabled="historyBusy" @click="loadHistory()">刷新历史</ElButton></form>
+    <ElAlert v-if="historyError" type="error" :closable="false" show-icon :title="historyError" />
     <p v-else-if="historyBusy" class="notice">正在读取启动历史…</p>
     <p v-else-if="historyResult && !history.length" class="notice">当前查询没有匹配的历史启动记录。</p>
     <div v-if="history.length" class="scroll"><table><thead><tr><th>Launch ID</th><th>工作流</th><th>状态</th><th>时间</th></tr></thead>

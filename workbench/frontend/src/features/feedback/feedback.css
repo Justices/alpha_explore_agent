@@ -1,7 +1,6 @@
 .feedback-source{border-top:1px solid var(--line);padding:16px 18px}
 .feedback-source h3{font-size:15px;margin:0}
-.feedback-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 17px}
-.feedback-proposal{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px}
-.feedback-note{display:grid;gap:4px;margin-top:12px}
-.feedback-note textarea{font:inherit;background:#0e1725;color:var(--text);padding:8px 10px;border:1px solid var(--line);border-radius:8px}
-.feedback-retry{display:flex;gap:12px;align-items:center;padding:10px;border-top:1px solid var(--line)}
+.feedback-proposal{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.feedback-proposal .form-row{padding:12px 0 0}
+.feedback-note{margin-top:12px}
+.feedback-retry{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px;border-top:1px solid var(--line)}

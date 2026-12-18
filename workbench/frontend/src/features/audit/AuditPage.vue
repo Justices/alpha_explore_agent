@@ -1,4 +1,6 @@
 <script setup>
+import { ElAlert, ElButton } from 'element-plus'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {ref, watch} from 'vue'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {readAgentStatus} from '../../shared/api/workbench.js'
@@ -27,19 +29,18 @@ watch([policyOpen,()=>store.refreshVersion],async ([open],_,onCleanup)=>{
 </script>
 <template>
   <nav class="domain-tabs" aria-label="审核历史类型">
-    <button :aria-current="kind==='candidate'?'page':undefined" @click="kind='candidate'">Candidate 审核</button>
-    <button :aria-current="kind==='preferred'?'page':undefined" @click="kind='preferred'">Preferred 复核</button>
+    <ElButton text :aria-current="kind==='candidate'?'page':undefined" @click="kind='candidate'">Candidate 审核</ElButton>
+    <ElButton text :aria-current="kind==='preferred'?'page':undefined" @click="kind='preferred'">Preferred 复核</ElButton>
   </nav>
   <EvaluationList :kind="kind" :key="kind"/>
-  <details @toggle="policyOpen=$event.target.open">
-    <summary>查看当前审核策略</summary>
+  <OnDemandDetails @toggle="policyOpen=$event" label="查看当前审核策略">
     <p>先核对 RA 终态与失败项，再检查本地自相关、平台相关性与组内冲突，最后审核候选和优选资格。历史记录保留原审核结论。</p>
     <p v-if="loading" role="status">正在读取策略…</p>
-    <p v-else-if="error" class="error" role="alert">{{error}}</p>
+    <ElAlert v-else-if="error" type="error" :closable="false" show-icon :title="error" />
     <template v-else-if="policy">
       <p>当前版本 {{policy.version||'未标注'}}</p>
-      <details><summary>完整策略参数</summary><pre class="detail">{{JSON.stringify(policy,null,2)}}</pre></details>
+      <OnDemandDetails label="完整策略参数"><pre class="detail">{{JSON.stringify(policy,null,2)}}</pre></OnDemandDetails>
     </template>
     <p v-else>当前策略不可用。</p>
-  </details>
+  </OnDemandDetails>
 </template>

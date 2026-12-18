@@ -1,4 +1,5 @@
 <script setup>
+import { ElAlert } from 'element-plus'
 import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
 import {statusText} from '../../shared/catalog/field-diagnostics.js'
 import {readPrestudyResults} from '../../shared/api/research.js'
@@ -17,10 +18,10 @@ const columns=[{key:'field_id',label:'Field ID',required:true,class:'wrap'},
   <StatePanel title="字段诊断结果" :empty="false">
     <p class="notice">仅展示本任务的字段诊断。未核验记录单独标注，诊断不代表 Alpha 收益或资格。</p>
     <FilterBar v-model:query="query" :direction="direction" :busy="loading" placeholder="Field / Dataset / 批次 / 状态" sort-label="批次" @search="search" @order="order" @refresh="refresh"/>
-    <p v-if="error" class="notice error" role="alert">{{error}}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="result?.unreadable_count" class="notice warn-text">未核验记录 {{result.unreadable_count}} 项。</p>
     <p v-if="result&&!items.length">本任务尚无可展示诊断证据。</p>
-    <DataTable v-if="items.length" :columns="columns" :rows="items" row-key="id" layout-key="prestudy-results" label="字段诊断结果">
+    <DataTable stack-on-mobile v-if="items.length" :columns="columns" :rows="items" row-key="id" layout-key="prestudy-results" label="字段诊断结果">
       <template #cell-field_id="{row}"><div class="fd-field-id"><strong>{{row.field_id||'等待字段证据'}}</strong><div class="muted">{{row.description}}</div></div></template>
       <template #cell-status="{row}">{{statusText(row.status)}}</template>
       <template #cell-diagnostics="{row}">

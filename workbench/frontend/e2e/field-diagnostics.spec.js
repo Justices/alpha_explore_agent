@@ -1,3 +1,4 @@
+import {choose} from './controls.js'
 import { test, expect } from '@playwright/test'
 import { mockPage, mockDatasetPage } from './mock-pages.js'
 
@@ -113,6 +114,7 @@ test('local profile presents readable measurements and evidence without addition
   await expect(page.getByRole('table',{name:'本地 Dataset'})).toContainText('sample')
   await page.getByRole('button',{name:'查看字段'}).click()
   await expect(trigger).toBeVisible()
+  await expect(page.getByRole('button',{name:'返回数据集列表'})).toBeFocused()
   expect(reads.filter(path=>path==='/api/data-profiles')).toHaveLength(4)
   expect(writes).toEqual([])
 })
@@ -142,7 +144,7 @@ test('prestudy on a narrow screen separates frozen scope, diagnostic settings an
 test('family comparison preserves the full member denominator and catalog uses the same detail view',async({page})=>{
   const {writes}=await install(page)
   await page.goto('/#/data-intelligence'+query)
-  await page.getByRole('combobox',{name:'字段族',exact:true}).selectOption('f1')
+  await choose(page,'字段族','Sample family · 10')
   await page.getByRole('button',{name:'读取字段族'}).click()
   await page.getByText('六维观测可比性（全族）').click()
   const panel=page.getByRole('table',{name:'全族六维观测可比性'})

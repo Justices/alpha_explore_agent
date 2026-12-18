@@ -1,4 +1,8 @@
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/checkbox/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, reactive, ref, toRaw, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
@@ -168,73 +172,75 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
   <RecordCaseEditor v-if="editingCase" :case-record="editingCase" @save="updateCase" @cancel="closeEditor" />
   <RecordAlphaEditor v-if="editingAlpha" :alpha="editingAlpha" :case-record="cases.find(c=>c.id===editingAlpha.caseId)" @save="updateAlpha" @cancel="closeEditor" />
   <StatePanel title="手工研究记录" :error="''" :loading="false" :empty="false">
-    <p v-if="caseError||alphaError" class="notice error" role="alert">{{ caseError||alphaError }}</p>
+    <ElAlert v-if="caseError||alphaError" type="error" :closable="false" show-icon :title="caseError||alphaError" />
     <p v-if="caseLoading||alphaLoading" class="notice">正在读取项目记录页…</p>
     <p>手工记录仅保存在本地，不会启动回测或授予 Alpha 资格。修改表达式、设置或指标后，需要重新核对相关审核证据。</p>
-    <div class="actions records-actions">
-      <button type="button" :disabled="busy||editorOpen" @click="openEditor('case')">新建手工任务</button>
-      <button type="button" :disabled="busy||editorOpen||!casePage?.case_count" @click="openEditor('alpha')">新建手工 Alpha</button>
-      <button type="button" :disabled="busy||editorOpen" @click="exportRecords">JSON 导出</button>
-      <button type="button" :disabled="busy||editorOpen" @click="upload?.click()">JSON 合并导入</button>
+    <div class="actions">
+      <ElButton type="primary" :disabled="busy||editorOpen" @click="openEditor('case')">新建手工任务</ElButton>
+      <ElButton :disabled="busy||editorOpen||!casePage?.case_count" @click="openEditor('alpha')">新建手工 Alpha</ElButton>
+      <ElButton :disabled="busy||editorOpen" @click="exportRecords">JSON 导出</ElButton>
+      <ElButton :disabled="busy||editorOpen" @click="upload?.click()">JSON 合并导入</ElButton>
       <input ref="upload" type="file" accept="application/json,.json" hidden @change="importRecords" />
-      <button type="button" :disabled="busy" @click="resetSnapshot">刷新列表版本</button>
+      <ElButton :disabled="busy" @click="resetSnapshot">刷新列表版本</ElButton>
     </div>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <form v-if="mode==='case'" class="form-grid" @submit.prevent="addCase">
-      <label>任务名称<input v-model="caseForm.name" required maxlength="200" /></label>
-      <label>工作流
-        <select v-model="caseForm.workflow">
-          <option value="regular">Regular / PPA</option><option value="super">Super</option><option value="optimization">指定 Alpha 优化</option>
-        </select>
-      </label>
-      <label>Region<input v-model="caseForm.region" :required="caseForm.workflow!=='optimization'" placeholder="USA" /></label>
+      <label>任务名称<ElInput v-model="caseForm.name" required maxlength="200" /></label>
+      <SelectField label="工作流" v-model="caseForm.workflow">
+        <ElOption value="regular" label="Regular / PPA" />
+        <ElOption value="super" label="Super" />
+        <ElOption value="optimization" label="指定 Alpha 优化" />
+      </SelectField>
+      <label>Region<ElInput v-model="caseForm.region" :required="caseForm.workflow!=='optimization'" placeholder="USA" /></label>
       <template v-if="caseForm.workflow==='regular'">
-        <label>Dataset ID（可多个，逗号分隔）<input v-model="caseForm.dataset" placeholder="analyst10, ..." /></label>
-        <label>Category（可选）<input v-model="caseForm.category" /></label>
-        <label>Delay（Regular 固定为 1）<input :value="1" readonly /></label>
-        <label>Universe（可选）<input v-model="caseForm.universe" /></label>
-        <label class="check"><input v-model="caseForm.ppa" type="checkbox" />显式 PPA Profile</label>
+        <label>Dataset ID（可多个，逗号分隔）<ElInput v-model="caseForm.dataset" placeholder="analyst10, ..." /></label>
+        <label>Category（可选）<ElInput v-model="caseForm.category" /></label>
+        <label>Delay（Regular 固定为 1）<ElInput :model-value="1" readonly /></label>
+        <label>Universe（可选）<ElInput v-model="caseForm.universe" /></label>
+        <ElCheckbox v-model="caseForm.ppa">显式 PPA Profile</ElCheckbox>
       </template>
-      <label v-if="caseForm.workflow==='super'">Super Delay（可选）<input v-model="caseForm.delay" type="number" min="0" step="1" /></label>
+      <label v-if="caseForm.workflow==='super'">Super Delay（可选）<ElInput v-model.number="caseForm.delay" type="number" min="0" step="1" /></label>
       <template v-if="caseForm.workflow==='optimization'">
-        <label>来源 Alpha ID<input v-model="caseForm.sourceId" required /></label>
-        <label>来源类型<select v-model="caseForm.sourceType"><option value="">按来源快照核实</option><option value="regular">Regular</option><option value="super">Super</option></select></label>
-        <label class="full">来源快照引用<textarea v-model="caseForm.sourceSnapshot" rows="2" /></label>
+        <label>来源 Alpha ID<ElInput v-model="caseForm.sourceId" required /></label>
+        <SelectField label="来源类型" v-model="caseForm.sourceType" empty-label="按来源快照核实">
+          <ElOption value="regular" label="Regular" />
+          <ElOption value="super" label="Super" />
+        </SelectField>
+        <label class="full">来源快照引用<ElInput type="textarea" resize="vertical" v-model="caseForm.sourceSnapshot" :rows="2" /></label>
       </template>
-      <label class="full">研究目标<textarea v-model="caseForm.objective" rows="2" /></label>
-      <label class="full">额外硬约束（创建后锁定）<textarea v-model="caseForm.constraints" rows="2" /></label>
-      <label class="full">范围证据 / Dataset 选择理由<textarea v-model="caseForm.scopeEvidence" rows="2" /></label>
-      <label class="full">有效组合、已探索、未探索与未解决项<textarea v-model="caseForm.coverage" rows="2" /></label>
-      <label class="full">预算、已消耗与停止原因<textarea v-model="caseForm.budget" rows="2" /></label>
-      <div class="actions full"><button type="submit" class="primary" :disabled="!ready || busy">保存手工任务</button><button @click="closeEditor" type="button">取消</button></div>
+      <label class="full">研究目标<ElInput type="textarea" resize="vertical" v-model="caseForm.objective" :rows="2" /></label>
+      <label class="full">额外硬约束（创建后锁定）<ElInput type="textarea" resize="vertical" v-model="caseForm.constraints" :rows="2" /></label>
+      <label class="full">范围证据 / Dataset 选择理由<ElInput type="textarea" resize="vertical" v-model="caseForm.scopeEvidence" :rows="2" /></label>
+      <label class="full">有效组合、已探索、未探索与未解决项<ElInput type="textarea" resize="vertical" v-model="caseForm.coverage" :rows="2" /></label>
+      <label class="full">预算、已消耗与停止原因<ElInput type="textarea" resize="vertical" v-model="caseForm.budget" :rows="2" /></label>
+      <div class="actions full"><ElButton native-type="submit" type="primary" :disabled="!ready || busy">保存手工任务</ElButton><ElButton @click="closeEditor">取消</ElButton></div>
     </form>
     <form v-if="mode==='alpha'" class="form-grid" @submit.prevent="addAlpha">
-      <label>关联研究任务
-        <select v-model="alphaForm.caseId" required>
-          <option value="">请选择任务（当前 Case 页）</option><option v-for="c in caseOptions" :key="c.id" :value="c.id">{{ c.name }} / {{ c.workflow }}</option>
-        </select>
-      </label>
-      <label>Alpha 名称<input v-model="alphaForm.name" required maxlength="200" /></label>
-      <label>BRAIN Alpha ID（可选）<input v-model="alphaForm.alphaId" /></label>
+      <SelectField label="关联研究任务" v-model="alphaForm.caseId" aria-required="true"
+        clearable value-on-clear="" placeholder="请选择任务（当前 Case 页）" filterable>
+        <ElOption v-for="c in caseOptions" :key="c.id" :value="c.id" :label="c.name + ' / ' + c.workflow" />
+      </SelectField>
+      <label>Alpha 名称<ElInput v-model="alphaForm.name" required maxlength="200" /></label>
+      <label>BRAIN Alpha ID（可选）<ElInput v-model="alphaForm.alphaId" /></label>
       <template v-if="selectedCase?.workflow==='regular'">
-        <label>有效 Dataset（可选）<input v-model="alphaForm.dataset" :placeholder="selectedCase.dataset||'继承任务范围'" /></label>
-        <label>有效 Category（可选）<input v-model="alphaForm.category" :placeholder="selectedCase.category||'继承任务范围'" /></label>
-        <label>有效 Delay（可选）<input v-model="alphaForm.delay" type="number" min="0" step="1" /></label>
-        <label>有效 Universe（可选）<input v-model="alphaForm.universe" :placeholder="selectedCase.universe||'继承任务范围'" /></label>
+        <label>有效 Dataset（可选）<ElInput v-model="alphaForm.dataset" :placeholder="selectedCase.dataset||'继承任务范围'" /></label>
+        <label>有效 Category（可选）<ElInput v-model="alphaForm.category" :placeholder="selectedCase.category||'继承任务范围'" /></label>
+        <label>有效 Delay（可选）<ElInput v-model.number="alphaForm.delay" type="number" min="0" step="1" /></label>
+        <label>有效 Universe（可选）<ElInput v-model="alphaForm.universe" :placeholder="selectedCase.universe||'继承任务范围'" /></label>
       </template>
-      <label class="full">表达式 / Selection / Combo<textarea v-model="alphaForm.expression" rows="2" /></label>
-      <label class="full">数据字段<textarea v-model="alphaForm.fields" rows="2" /></label>
-      <label class="full">操作符及组合<textarea v-model="alphaForm.operators" rows="2" /></label>
-      <label v-if="selectedCase?.ppa">PPA 操作符调用次数<input v-model="alphaForm.operatorCount" type="number" min="0" step="1" /></label>
-      <label class="full">Idea<textarea v-model="alphaForm.idea" rows="2" /></label>
-      <label class="full">Rationale for data used<textarea v-model="alphaForm.dataReason" rows="2" /></label>
-      <label class="full">Rationale for operators used<textarea v-model="alphaForm.operatorReason" rows="2" /></label>
-      <label class="full">经济含义、失效条件与不确定性<textarea v-model="alphaForm.economics" rows="2" /></label>
-      <label class="full">固定回测设置与预回测证据<textarea v-model="alphaForm.settings" rows="2" /></label>
-      <label class="full">Simulation 回执 / 恢复 ID / 分支引用<textarea v-model="alphaForm.receipt" rows="2" /></label>
-      <label class="full">指标单位与口径<textarea v-model="alphaForm.units" rows="2" /></label>
-      <div class="actions full"><button type="submit" class="primary" :disabled="!ready || busy || !selectedCase">保存手工 Alpha（审核待补）</button><button @click="closeEditor" type="button">取消</button></div>
+      <label class="full">表达式 / Selection / Combo<ElInput type="textarea" resize="vertical" v-model="alphaForm.expression" :rows="2" /></label>
+      <label class="full">数据字段<ElInput type="textarea" resize="vertical" v-model="alphaForm.fields" :rows="2" /></label>
+      <label class="full">操作符及组合<ElInput type="textarea" resize="vertical" v-model="alphaForm.operators" :rows="2" /></label>
+      <label v-if="selectedCase?.ppa">PPA 操作符调用次数<ElInput v-model.number="alphaForm.operatorCount" type="number" min="0" step="1" /></label>
+      <label class="full">Idea<ElInput type="textarea" resize="vertical" v-model="alphaForm.idea" :rows="2" /></label>
+      <label class="full">Rationale for data used<ElInput type="textarea" resize="vertical" v-model="alphaForm.dataReason" :rows="2" /></label>
+      <label class="full">Rationale for operators used<ElInput type="textarea" resize="vertical" v-model="alphaForm.operatorReason" :rows="2" /></label>
+      <label class="full">经济含义、失效条件与不确定性<ElInput type="textarea" resize="vertical" v-model="alphaForm.economics" :rows="2" /></label>
+      <label class="full">固定回测设置与预回测证据<ElInput type="textarea" resize="vertical" v-model="alphaForm.settings" :rows="2" /></label>
+      <label class="full">Simulation 回执 / 恢复 ID / 分支引用<ElInput type="textarea" resize="vertical" v-model="alphaForm.receipt" :rows="2" /></label>
+      <label class="full">指标单位与口径<ElInput type="textarea" resize="vertical" v-model="alphaForm.units" :rows="2" /></label>
+      <div class="actions full"><ElButton native-type="submit" type="primary" :disabled="!ready || busy || !selectedCase">保存手工 Alpha（审核待补）</ElButton><ElButton @click="closeEditor">取消</ElButton></div>
     </form>
     <h3 class="subheading" v-if="casePage">研究任务（{{ casePage?.total ?? '未知' }}）</h3>
     <FilterBar v-if="casePage?.case_count || caseSearch || caseRows.length" v-model:query="caseSearch" :direction="caseDirection" :busy="caseLoading||busy" placeholder="任务 ID / 名称 / Dataset" sort-label="记录 ID" @search="searchCase" @order="orderCase" @refresh="refreshCases" />
@@ -244,19 +250,19 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
         <p>{{ [c.dataset?'Dataset '+c.dataset:'',c.category?'Category '+c.category:'',c.delay!=null?'D'+c.delay:'',c.universe?'Universe '+c.universe:'',c.ppa?'PPA':''].filter(Boolean).join(' · ') || (c.workflow==='optimization'?'来源 Alpha '+(c.sourceId||'待补'):'范围待补') }}</p>
         <p>{{ c.objective || '研究目标待补' }}</p>
         <p>关联 Alpha：{{ c.alpha_count }}</p>
-        <div class="actions"><button type="button" :disabled="busy||editorOpen||caseLoading" @click="openEditor('case',c)">查看与编辑研究任务</button></div>
+        <div class="actions"><ElButton :disabled="busy||editorOpen||caseLoading" @click="openEditor('case',c)">查看与编辑研究任务</ElButton></div>
       </article>
     </div>
     <p v-else-if="casePage" class="notice">当前查询没有匹配手工研究记录。</p>
     <PaginationControls :result="casePage" :page-size="caseSize" :busy="caseLoading||busy" @page="goCase" @size="resizeCase" />
     <h3 v-if="alphaPage?.alpha_count || alphaSearch || alphaRows.length" class="subheading">手工 Alpha（{{ alphaPage?.total ?? '未知' }}）</h3>
     <FilterBar v-if="alphaPage?.alpha_count || alphaSearch || alphaRows.length" v-model:query="alphaSearch" :direction="alphaDirection" :busy="alphaLoading||busy" placeholder="Alpha ID / 名称 / 任务" sort-label="记录 ID" @search="searchAlpha" @order="orderAlpha" @refresh="refreshAlphas" />
-    <DataTable v-if="alphaRows.length" :columns="alphaColumns" :rows="alphaRows" row-key="id" layout-key="manual-alpha" label="手工 Alpha 记录">
+    <DataTable stack-on-mobile v-if="alphaRows.length" :columns="alphaColumns" :rows="alphaRows" row-key="id" layout-key="manual-alpha" label="手工 Alpha 记录">
       <template #cell-c0="{row: a}">{{ a.name }}</template>
       <template #cell-c1="{row: a}">{{ a.alphaId || '未绑定' }}</template>
       <template #cell-c2="{row: a}">{{ a.case_name || '不存在' }}</template>
       <template #cell-c3="{row: a}">{{ a.receipt_present ? '仅有手工引用' : '待补' }}</template>
-      <template #cell-c4="{row: a}"><button type="button" :disabled="busy||editorOpen||alphaLoading" @click="openEditor('alpha',a)">编辑与审核证据</button></template>
+      <template #cell-c4="{row: a}"><ElButton :disabled="busy||editorOpen||alphaLoading" @click="openEditor('alpha',a)">编辑与审核证据</ElButton></template>
     </DataTable>
     <PaginationControls :result="alphaPage" :page-size="alphaSize" :busy="alphaLoading||busy" @page="goAlpha" @size="resizeAlpha" />
   </StatePanel>

@@ -1,4 +1,7 @@
 <script setup>
+import { ElAlert, ElButton, ElInput } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {ref,watch,onUnmounted} from 'vue'
 import {profileHistory,reviseTaxonomy} from '../../shared/api/data-intelligence.js'
 const props=defineProps({scope:{type:Object,required:true},target:{type:Object,required:true}})
@@ -43,44 +46,45 @@ async function revise(publish){
 }
 </script>
 <template>
-  <details class="profile-evidence">
-    <summary>证据历史与冲突</summary>
+  <OnDemandDetails class="profile-evidence" label="证据历史与冲突">
     <div class="actions">
-      <button type="button" :disabled="busy" @click="load('versions')">读取版本</button>
-      <button type="button" :disabled="busy" @click="load('conflicts')">查看冲突</button>
+      <ElButton :disabled="busy" @click="load('versions')">读取版本</ElButton>
+      <ElButton :disabled="busy" @click="load('conflicts')">查看冲突</ElButton>
     </div>
-    <p v-if="error" role="alert" class="warn-text">{{error}}</p>
+    <ElAlert v-if="error" :title="error" type="warning" :closable="false" show-icon />
     <p v-if="notice" role="status">{{notice}}</p>
     <template v-if="result">
       <p>{{view==='versions'?'历史版本':'发布冲突'}} {{result.total}} 条</p>
       <div v-for="row in result.items" :key="row.sha256">
-        <button type="button" :disabled="busy||row.evidence_status!=='VERIFIED_HISTORICAL'" @click="load(view,0,row.proposed||row.sha256)">
+        <ElButton :disabled="busy||row.evidence_status!=='VERIFIED_HISTORICAL'" @click="load(view,0,row.proposed||row.sha256)">
           {{row.current?'当前':''}} {{(row.proposed||row.sha256).slice(0,12)}} · {{row.producer||'冲突提案'}}
-        </button> {{row.evidence_status}}
+        </ElButton> {{row.evidence_status}}
         <p v-if="row.proposed">预期 {{row.expected||'无'}} · 冲突时 {{row.current_at_conflict}} · 当前 {{row.latest}}</p>
       </div>
-      <button v-if="result.next_offset!=null" type="button" :disabled="busy" @click="load(view,result.next_offset)">下一页历史</button>
+      <ElButton v-if="result.next_offset!=null" :disabled="busy" @click="load(view,result.next_offset)">下一页历史</ElButton>
     </template>
     <template v-if="detail">
       <pre class="detail">{{JSON.stringify(detail.record,null,2)}}</pre>
       <fieldset v-if="target.kind.endsWith('_taxonomy')&&detail.sha256===result.current" :disabled="busy">
         <legend>抽查和修订当前规则</legend>
         <p>用原目录抽查分类。修订标签时同时维护词表，保留同一概念的 label_id。</p>
-        <label>规则与词表 JSON<textarea rows="10" v-model="rules"/></label>
-        <label>抽查记录 JSON<textarea rows="3" v-model="reviews"/></label>
+        <label>规则与词表 JSON<ElInput :disabled="busy" type="textarea" resize="vertical" :rows="10" v-model="rules" /></label>
+        <label>抽查记录 JSON<ElInput :disabled="busy" type="textarea" resize="vertical" :rows="3" v-model="reviews" /></label>
         <p>每条记录填入 id、outcome 和 basis。结论可用 CORRECT、INCORRECT 或 UNKNOWN。</p>
-        <label>修订原因<input v-model="reason" maxlength="1000"/></label>
-        <button type="button" :disabled="!reason.trim()" @click="revise(false)">预览修订影响</button>
+        <label>修订原因<ElInput :disabled="busy" v-model="reason" maxlength="1000" /></label>
+        <ElButton :disabled="busy||!reason.trim()" @click="revise(false)">预览修订影响</ElButton>
         <template v-if="impact">
           <p>归类变更 {{impact.changed}} 条 · 抽查准确率 {{impact.reviewed_accuracy==null?'未知':(impact.reviewed_accuracy*100).toFixed(1)+'%'}}</p>
           <pre class="detail">{{JSON.stringify(impact,null,2)}}</pre>
-          <button type="button" :disabled="!!impact.unsupported_rule_ids.length" @click="revise(true)">按预览发布修订</button>
+          <ElButton type="primary" :disabled="busy||!!impact.unsupported_rule_ids.length" @click="revise(true)">按预览发布修订</ElButton>
         </template>
       </fieldset>
     </template>
-  </details>
+  </OnDemandDetails>
 </template>
 <style scoped>
 .profile-evidence{overflow-wrap:anywhere;margin-block:.55rem}
-fieldset{min-width:0}textarea{display:block;width:100%;font-family:monospace}
+fieldset{display:grid;gap:10px}
+fieldset .el-button{justify-self:start}
+fieldset :deep(.el-textarea__inner){font-family:ui-monospace,Consolas,monospace}
 </style>

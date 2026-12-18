@@ -1,4 +1,9 @@
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElTag } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/checkbox/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage, catalogFields } from '../../shared/api/catalog.js'
@@ -229,7 +234,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
   <StatePanel title="明确 Field ID 的字段预研" :error="''" :empty="false">
     <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每个 Dataset 独立排队，与普通研究共享账户的 8 个回测槽位。可选择当前 Dataset 的 1–100 个 Field；切换 Dataset 或 Category 会清空已选字段。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="settingsLoading || directoryLoading" class="notice">正在核验当前范围目录…</p>
     <div class="prestudy-browser">
       <section class="prestudy-step" aria-labelledby="prestudy-scope-title">
@@ -240,19 +245,17 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
       <section class="prestudy-step" aria-labelledby="prestudy-dataset-title">
         <h3 id="prestudy-dataset-title">2. 选择 Dataset</h3>
         <div class="prestudy-dataset-filters">
-          <label>Category
-            <select aria-label="Category" :value="category" :disabled="!categories.length || directoryLoading || busy" @change="changeCategory($event.target.value)">
-              <option value="">全部 Category</option>
-              <option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name || item.id }}</option>
-            </select>
-          </label>
-          <label>搜索 Dataset<input :value="directorySearch" @input="changeDirectorySearch($event.target.value)" type="search" maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete || busy" /></label>
-          <label>Dataset
-            <select aria-label="Dataset" :value="dataset" :disabled="directoryLoading || !directory?.complete || busy" @change="selectDataset($event.target.value)">
-              <option value="">选择待浏览 Dataset</option>
-              <option v-for="row in datasetOptions" :key="row.id" :value="row.id">{{ row.id }} · {{ row.name }}</option>
-            </select>
-          </label>
+          <SelectField label="Category" :model-value="category"
+            :disabled="!categories.length || directoryLoading || busy" @change="changeCategory($event)"
+            empty-label="全部 Category" filterable>
+            <ElOption v-for="item in categories" :key="item.id" :value="item.id" :label="item.name || item.id" />
+          </SelectField>
+          <label>搜索 Dataset<ElInput :model-value="directorySearch" @update:model-value="changeDirectorySearch($event)" type="search" clearable maxlength="200" placeholder="Dataset ID / 名称" :disabled="!directory?.complete || busy" /></label>
+          <SelectField label="Dataset" :model-value="dataset"
+            :disabled="directoryLoading || !directory?.complete || busy" @change="selectDataset($event)"
+            clearable value-on-clear="" placeholder="选择待浏览 Dataset">
+            <ElOption v-for="row in datasetOptions" :key="row.id" :value="row.id" :label="[row.id,row.name].filter(Boolean).join(' · ')" />
+          </SelectField>
         </div>
         <div v-if="directory" class="prestudy-directory-footer">
           <PaginationControls :result="directory" :page-size="directoryPageSize" :busy="directoryLoading || busy" :sizes="[20,50,100]" @page="changeDirectoryPage" @size="changeDirectoryPageSize" />
@@ -260,25 +263,25 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
             目录来源：{{ directory.cache_status || '未知' }}<span class="prestudy-meta-divider"> · </span>更新时间：<time v-if="directory.observed_at" :datetime="directory.observed_at">{{ directory.observed_at }}</time><span v-else>未知</span>
           </p>
         </div>
-        <button v-if="!directory && validScope && !directoryLoading && error" type="button" @click="loadDirectory({page:1})">重新读取 Dataset 目录</button>
+        <ElButton v-if="!directory && validScope && !directoryLoading && error" @click="loadDirectory({page:1})">重新读取 Dataset 目录</ElButton>
         <p v-if="directory?.complete===false" class="prestudy-hint warn-text">Dataset 目录不完整；缺少 {{ directory.missing_universes?.join('、') || '未知' }}，禁止提交预研。</p>
       </section>
       <section class="prestudy-step" aria-labelledby="prestudy-field-title">
         <h3 id="prestudy-field-title">3. 查询并选择字段</h3>
         <form class="prestudy-field-filters" @submit.prevent="queryFields()">
-          <label>搜索字段<input :value="q" @input="changeFieldSearch($event.target.value)" type="search" maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
-          <button type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">{{fieldFilters.platform_filter?'应用平台筛选':'查询字段'}}</button>
-          <button type="button" :disabled="!dataset||!validScope||!directory?.complete||directoryLoading||loadingFields||bulkBusy||busy" @click="queryFields({refresh:true})">刷新平台字段目录</button>
+          <label>搜索字段<ElInput :model-value="q" @update:model-value="changeFieldSearch($event)" type="search" clearable maxlength="200" placeholder="Field ID / 描述" :disabled="!dataset || busy" /></label>
+          <ElButton native-type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">{{fieldFilters.platform_filter?'应用平台筛选':'查询字段'}}</ElButton>
+          <ElButton :disabled="!dataset||!validScope||!directory?.complete||directoryLoading||loadingFields||bulkBusy||busy" @click="queryFields({refresh:true})">刷新平台字段目录</ElButton>
         </form>
-        <FieldFilters allow-platform :model-value="fieldFilters" :disabled="!dataset||busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
+        <FieldFilters v-if="dataset" allow-platform :model-value="fieldFilters" :disabled="busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
         <p v-if="!dataset" class="prestudy-hint muted">选择 Dataset 后自动读取字段目录；切换 Dataset 或 Category 会清空原选择。</p>
-        <p v-if="fieldError" class="prestudy-hint error" role="alert">{{ fieldError }}</p>
+        <ElAlert v-if="fieldError" type="error" :closable="false" show-icon :title="fieldError" />
         <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取 {{ dataset }} 字段目录…</p>
       </section>
     </div>
     <BulkSelection v-if="fields" :keys="eligibleKeys" :selected="currentKeys" :limit="100" :busy="busy||bulkBusy||loadingFields" all-results @select-page="applyFields(eligibleRows)" @select-all="selectAllFields" @deselect-page="deselectPage" @clear="clearSelection"/>
     <p v-if="bulkBusy" class="notice" role="status">正在核对全部匹配字段…</p>
-    <p v-if="bulkError" class="notice error" role="alert">{{bulkError}}</p>
+    <ElAlert v-if="bulkError" type="error" :closable="false" show-icon :title="bulkError" />
     <div v-if="fields" class="prestudy-field-results">
       <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
       <p v-if="!rows.length" class="notice">{{ dataset }} 没有匹配当前搜索条件的字段。</p>
@@ -295,37 +298,35 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
       <table class="prestudy-field-table"><thead><tr><th class="prestudy-select-column" scope="col">选择</th><th class="prestudy-id-column" scope="col">Field ID</th><th v-for="column in fieldMetadataColumns" :key="column.key" scope="col">{{column.label}}</th><th>描述</th><th>定义摘要</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id">
           <td class="prestudy-select-column">
-            <input type="checkbox"
-              :checked="selectedForCurrent[row.id]===row.definition_sha256"
+            <ElCheckbox
+              :model-value="selectedForCurrent[row.id]===row.definition_sha256"
               :disabled="!['MATRIX','VECTOR'].includes(row.type) || !row.prestudy_eligible || !/^[0-9a-f]{64}$/.test(row.definition_sha256 || '') || busy || bulkBusy || loadingFields || (selectedCount>=100&&!selectedForCurrent[row.id])"
               :aria-label="'选择字段 '+row.id" @change="toggleField(row)" />
           </td>
           <td class="mono prestudy-field-id prestudy-id-column">{{ row.id }}</td>
           <td v-for="column in fieldMetadataColumns" :key="column.key" :class="column.class">{{fieldMetadataLabel(row,column.key)}}</td>
           <td class="wrap prestudy-description">{{ row.description || '字段描述缺失' }}
-            <span v-if="selectedForCurrent[row.id] && selectedForCurrent[row.id]!==row.definition_sha256" class="tag warn">原选字段定义已变更，须重新确认</span>
+            <ElTag v-if="selectedForCurrent[row.id] && selectedForCurrent[row.id]!==row.definition_sha256" type="warning" round>原选字段定义已变更，须重新确认</ElTag>
           </td>
           <td class="mono">{{ row.definition_sha256?.slice(0,12) || '未知' }}</td>
         </tr></tbody></table>
       </div>
-      <div class="prestudy-actions">
-        <button :disabled="page<=0 || bulkBusy || loadingFields" @click="queryFields({cursor:cursors[page-1],number:page-1})">上一页</button>
+      <div class="form-row">
+        <ElButton :disabled="page<=0 || bulkBusy || loadingFields" @click="queryFields({cursor:cursors[page-1],number:page-1})">上一页</ElButton>
         <span>第 {{ page+1 }} 页<template v-if="Number.isInteger(fields.partition_total)"> / {{ Math.max(1,Math.ceil(fields.partition_total/25)) }} 页</template> · 当前分区 {{ fields.partition_dataset_id }}</span>
-        <button :disabled="!fields.next_cursor || bulkBusy || loadingFields" @click="queryFields({cursor:fields.next_cursor,number:page+1})">下一页</button>
+        <ElButton :disabled="!fields.next_cursor || bulkBusy || loadingFields" @click="queryFields({cursor:fields.next_cursor,number:page+1})">下一页</ElButton>
       </div>
     </div>
     <h3 class="subheading">已选择 {{ selectedCount }} 个明确字段 / {{ groups.length }} 个 Dataset</h3>
     <p v-if="selectedCount" class="notice">已选字段 {{ selectedCount }} 个；每字段有六个诊断维度、最多 12 条候选表达式。首轮每维一条最多 {{ firstPassEstimate }} 条，完整模板最多 {{ fullTemplateEstimate }} 条。目录证据、缓存命中和不支持的模板会减少实际提交量；未取得的观测仍显示未测状态。</p>
-    <div class="prestudy-actions">
-      <label>每个 Dataset 的回测槽位
-        <select v-model.number="simulationSlots" :disabled="busy||blocked">
-          <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
-        </select>
-      </label>
+    <div class="form-row">
+      <SelectField label="每个 Dataset 的回测槽位" v-model="simulationSlots" :disabled="busy||blocked">
+        <ElOption v-for="n in 8" :key="n" :value="n" :label="n" />
+      </SelectField>
       <label>诊断表达式总预算（可选）
-        <input v-model="budgetCap" type="number" :min="groups.length||1" :max="fullTemplateEstimate||1" step="1" :disabled="busy||blocked||!selectedCount" placeholder="默认完整模板上限" />
+        <ElInput v-model.number="budgetCap" type="number" :min="groups.length||1" :max="fullTemplateEstimate||1" step="1" :disabled="busy||blocked||!selectedCount" placeholder="默认完整模板上限" />
       </label>
-      <button v-if="!fields" type="button" :disabled="busy||bulkBusy||!selectedCount" @click="clearSelection">清空选择</button>
+      <ElButton v-if="!fields" :disabled="busy||bulkBusy||!selectedCount" @click="clearSelection">清空选择</ElButton>
     </div>
     <p class="prestudy-hint">
       账户当前可用 {{ store.errors.slots ? '未知' : (store.slots?.available ?? '未知') }} / 8 槽。
@@ -334,16 +335,16 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <p v-if="budgetPreview" class="notice">本次总上限 {{ budgetPreview.total }} 条。按 Dataset ID 顺序轮流分配，达到各组模板上限后跳过；预算不足的诊断维度仍为未测，未使用预算不自动跨任务转移。</p>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
       <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段 · 预算 {{ budgetPreview?.limits[datasetId] ?? "待确认" }}</strong>
-      <details><summary>查看字段 pin</summary><p v-for="(digest,id) in items" :key="id" class="mono">{{ id }} · {{ digest.slice(0,12) }}</p></details>
+      <OnDemandDetails label="查看字段 pin"><p v-for="(digest,id) in items" :key="id" class="mono">{{ id }} · {{ digest.slice(0,12) }}</p></OnDemandDetails>
     </div>
     <p v-if="payloadPreview.error" class="notice warn-text">请求暂不可提交：{{ payloadPreview.error }}</p>
-    <details v-else><summary>查看完整预研请求（未附 operation_id）</summary><pre class="detail">{{ JSON.stringify(payloadPreview,null,2) }}</pre></details>
-    <div class="prestudy-actions">
-      <button class="primary" type="button" :disabled="busy || bulkBusy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</button>
-      <button v-if="blocked" type="button" :disabled="store.loading" @click="inspectBeforeRetry">回读任务并人工核对</button>
+    <OnDemandDetails v-else label="查看完整预研请求（未附 operation_id）"><pre class="detail">{{ JSON.stringify(payloadPreview,null,2) }}</pre></OnDemandDetails>
+    <div class="form-row">
+      <ElButton type="primary" :disabled="busy || bulkBusy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</ElButton>
+      <ElButton v-if="blocked" :disabled="store.loading" @click="inspectBeforeRetry">回读任务并人工核对</ElButton>
       <RouterLink to="/tasks">查看任务监督器与 Simulation 回执</RouterLink>
     </div>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
-    <details v-if="lastReceipt"><summary>已有服务端受理回执</summary><pre class="detail">{{ JSON.stringify(lastReceipt,null,2) }}</pre></details>
+    <OnDemandDetails v-if="lastReceipt" label="已有服务端受理回执"><pre class="detail">{{ JSON.stringify(lastReceipt,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>

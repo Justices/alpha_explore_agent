@@ -1,0 +1,77 @@
+/* Keep teleported menus and drawers on the same palette as the page. */
+html.dark {
+  --el-font-family: system-ui, "Microsoft YaHei", sans-serif;
+  --el-bg-color-page: var(--bg);
+  --el-bg-color: var(--panel);
+  --el-bg-color-overlay: #172335;
+  --el-fill-color-blank: #0e1725;
+  --el-fill-color: #22334a;
+  --el-fill-color-light: #1c2b40;
+  --el-fill-color-lighter: #1a2638;
+  --el-fill-color-dark: #2a3b53;
+  --el-text-color-primary: var(--text);
+  --el-text-color-regular: #cbd8e8;
+  --el-text-color-secondary: var(--muted);
+  --el-text-color-placeholder: #899bb3;
+  --el-text-color-disabled: #8193ab;
+  --el-border-color: #34465e;
+  --el-border-color-light: var(--line);
+  --el-border-color-lighter: var(--line);
+  --el-border-color-hover: #5e8298;
+  --el-border-radius-base: 8px;
+  --el-color-primary: var(--teal);
+  --el-color-primary-light-3: #80edda;
+  --el-color-primary-light-5: #419f94;
+  --el-color-primary-light-7: #295e5c;
+  --el-color-primary-light-8: #1f4647;
+  --el-color-primary-light-9: #143638;
+  --el-color-primary-dark-2: #43c9b4;
+  --el-color-success: #68dfbb;
+  --el-color-success-light-9: #153c38;
+  --el-color-success-light-8: #24564f;
+  --el-color-warning: #f4ca79;
+  --el-color-warning-light-9: #392e20;
+  --el-color-warning-light-8: #614b2e;
+  --el-color-info: #b4c7df;
+  --el-color-info-light-9: #1b2a3f;
+  --el-color-info-light-8: #30435f;
+  --el-color-danger: var(--red);
+  --el-color-error: var(--red);
+  --el-color-error-light-9: #3a202c;
+  --el-mask-color: rgb(4 9 17 / 66%);
+}
+
+html.dark .el-button--primary:not(.is-text,.is-link,.is-plain) {
+  --el-button-text-color:#06241f;
+  --el-button-hover-text-color:#06241f;
+  --el-button-active-text-color:#06241f;
+  --el-button-disabled-text-color:#b1c9c7;
+  --el-button-disabled-bg-color:#24444b;
+  --el-button-disabled-border-color:#24444b;
+  font-weight:650;
+}
+.el-button+.el-button{margin-left:0}
+.el-button>span,.el-alert__content,.el-checkbox__label,.el-radio__label{min-width:0;overflow-wrap:anywhere}
+.el-input__wrapper,.el-select__wrapper{min-width:0}
+.el-input:not(.el-input--small) .el-input__wrapper,.el-select__wrapper:not(.is-small){min-height:34px}
+.el-textarea__inner{line-height:1.6;padding:8px 11px}
+.el-select__popper{max-width:calc(100vw - 20px)}
+.el-select-dropdown__item{max-width:calc(100vw - 24px)}
+.el-alert__title{line-height:1.6}
+.el-checkbox-group.scroll{font-size:inherit}
+.page-body :is(.el-checkbox,.el-radio){height:auto;min-height:32px;max-width:100%;white-space:normal}
+.page-body :is(.el-checkbox__label,.el-radio__label){white-space:normal;line-height:1.55}
+.el-checkbox__input,.el-radio__input{flex:none}
+.stack-mobile .el-tag{height:auto;min-height:24px;max-width:100%;white-space:normal;line-height:1.45}
+.stack-mobile .el-tag__content{overflow-wrap:anywhere;min-width:0}
+.el-checkbox__input.is-focus .el-checkbox__inner,.el-radio:focus-visible .el-radio__inner{outline:2px solid var(--teal);outline-offset:3px}
+.column-drawer .el-drawer__header{margin:0;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.column-drawer .el-drawer__footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);gap:10px}
+.column-drawer .el-checkbox.is-disabled .el-checkbox__label{color:var(--muted)}
+.el-button:not(.is-link,.is-text){max-width:100%;min-height:34px;height:auto;white-space:normal;line-height:1.35}
+.el-select-dropdown__item.is-selected{font-weight:650}
+.el-checkbox__input.is-checked .el-checkbox__inner::after{border-color:#06241f}
+.el-input__inner[type=search]::-webkit-search-cancel-button{display:none}
+@media(prefers-reduced-motion:reduce){
+  .el-overlay,.el-drawer,.el-popper,.el-button,.el-loading-spinner{transition:none!important;animation:none!important}
+}

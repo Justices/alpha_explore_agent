@@ -1,4 +1,8 @@
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/checkbox/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
 import {computed,ref,watch,onUnmounted} from 'vue'
 import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
@@ -68,35 +72,36 @@ function toggle(row){
 <template>
   <StatePanel title="Alpha 指标并排对比（最多四条）" :empty="false">
     <template #actions>
-      <button v-if="selection.length" :aria-expanded="picking" @click="picking=!picking">{{picking?'收起选择列表':'添加或更换 Alpha'}}</button>
+      <ElButton v-if="selection.length" :aria-expanded="picking" @click="picking=!picking">{{picking?'收起选择列表':'添加或更换 Alpha'}}</ElButton>
     </template>
     <p>审核指标仅来自已匹配的审核记录。回测指标与手工记录不代表资格通过。</p>
     <template v-if="picking">
     <div class="actions">
-      <label>来源<select v-model="source"><option value="agent">Agent</option><option value="simulation">已核验本地回执</option><option value="manual">手工记录</option></select></label>
-      <label>搜索 Alpha<input v-model="search" type="search" maxlength="200" placeholder="Alpha ID" /></label>
-      <button type="button" @click="browser.refresh();loadSelected()">重新读取</button>
+      <SelectField label="来源" v-model="source">
+        <ElOption value="agent" label="Agent" />
+        <ElOption value="simulation" label="已核验本地回执" />
+        <ElOption value="manual" label="手工记录" />
+      </SelectField>
+      <label>搜索 Alpha<ElInput v-model="search" type="search" clearable maxlength="200" placeholder="Alpha ID" /></label>
+      <ElButton @click="browser.refresh();loadSelected()">重新读取</ElButton>
     </div>
-    <p v-if="error" class="notice error" role="alert">{{error}}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="source==='agent'&&result?.pool?.status==='unavailable'" class="notice warn-text">Agent 候选池不可读取，不能补造候选指标。</p>
     <BulkSelection :keys="filtered.map(row=>row.key)" :selected="selection" :limit="4" :busy="loading" @select-page="selection=mergeSelection(selection,filtered.map(row=>row.key),4)||selection" @deselect-page="selection=removeSelectionKeys(selection,filtered.map(row=>row.key))" @clear="selection=[]"/>
     <div class="compare-options">
-      <label v-for="row in filtered" :key="row.key" class="check">
-        <input type="checkbox" :checked="selection.includes(row.key)" :disabled="selection.length>=4&&!selection.includes(row.key)" @change="toggle(row)" />
-        {{row.source}} · {{row.name}} · {{row.readbackAvailable?'本地回执已核验（非审核）':row.evidenceAvailable?'审核证据已关联':'评估明细未核验/手工'}}
-      </label>
+      <ElCheckbox v-for="row in filtered" :key="row.key" :model-value="selection.includes(row.key)" :disabled="selection.length>=4&&!selection.includes(row.key)" @change="toggle(row)">{{row.source}} · {{row.name}} · {{row.readbackAvailable?'本地回执已核验（非审核）':row.evidenceAvailable?'审核证据已关联':'评估明细未核验/手工'}}</ElCheckbox>
       <p v-if="loading" class="notice">读取成果页…</p>
       <p v-else-if="result&&!filtered.length" class="notice">没有匹配记录。</p>
     </div>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="go" @size="resize" />
     </template>
-    <div v-if="selection.length" class="actions"><button v-for="key in selection" :key="key" type="button" @click="selection=selection.filter(value=>value!==key)" :title="key">移除 {{selectionName(key)}}</button></div>
-    <p v-if="selectionError" class="notice error" role="alert">{{selectionError}}</p>
+    <div v-if="selection.length" class="actions"><ElButton v-for="key in selection" :key="key" @click="selection=selection.filter(value=>value!==key)" :title="key">移除 {{selectionName(key)}}</ElButton></div>
+    <ElAlert v-if="selectionError" type="error" :closable="false" show-icon :title="selectionError" />
     <p v-if="missing.length" class="notice warn-text">当前不存在的记录：{{missing.join('、')}}</p>
     <p v-if="selectionLoading" class="notice">重新核对所选证据…</p>
     <div class="actions">
       <span>已选择 {{selection.length}}/4</span>
-      <button v-if="selected.length" :aria-expanded="expanded" @click="expanded=!expanded">{{expanded?'只看核心指标':'展开全部指标和证据'}}</button>
+      <ElButton v-if="selected.length" :aria-expanded="expanded" @click="expanded=!expanded">{{expanded?'只看核心指标':'展开全部指标和证据'}}</ElButton>
     </div>
     <div v-if="selected.length" class="scroll"><table>
       <thead><tr><th>指标</th><th v-for="r in selected" :key="r.key">{{r.name}}</th></tr></thead>
@@ -108,6 +113,6 @@ function toggle(row){
 </template>
 <style scoped>
 .compare-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px;margin:12px 17px;max-height:250px;overflow:auto}
-.compare-options label{display:flex;gap:6px;align-items:center;overflow-wrap:anywhere}
-.compare-options input{flex-shrink:0}
+.compare-options .el-checkbox{margin:0;padding:6px 10px;border:1px solid var(--line);border-radius:8px}
+.compare-options .el-checkbox.is-checked{border-color:var(--el-color-primary-light-5);background:var(--el-color-primary-light-9)}
 </style>

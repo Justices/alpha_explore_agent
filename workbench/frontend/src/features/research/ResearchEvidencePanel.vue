@@ -1,4 +1,5 @@
 <script setup>
+import { ElAlert, ElButton } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, watch } from 'vue'
@@ -33,10 +34,10 @@ const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":
 </script>
 <template>
   <p v-if="actionMessage" class="notice" role="status">{{ actionMessage }}</p>
-  <p v-if="actionError" class="notice error" role="alert">{{ actionError }}</p>
+  <ElAlert v-if="actionError" type="error" :closable="false" show-icon :title="actionError" />
   <StatePanel :title="props.taskId?'原生 Super / Optimization 执行证据':'未归属原生执行证据'" :empty="false">
     <FilterBar v-model:query="query" :direction="direction" :busy="loading||busy" placeholder="研究 ID / Alpha / Task / 状态 / Region" sort-label="更新时间" @search="search" @order="order" @refresh="refresh" />
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="loading&&!result" class="notice">正在读取执行证据页…</p>
     <p class="notice">此处展示 Agent 已保存的运行、来源快照和候选分支证据。指标变化不代表审核通过；Simulation 与 Alpha 提交标记按原记录显示，未知保持未记录。</p>
     <p v-if="result&&!rows.length" class="notice">当前查询没有匹配的 Super / Optimization 执行证据。</p>
@@ -61,7 +62,7 @@ const runtimeColumns=[{"key":"c0","label":"类型 / ID","required":true},{"key":
       <template #cell-c17="{row}">{{ row.drawdown }}</template>
       <template #cell-c18="{row}">{{ row.margin }}</template>
       <template #cell-c19="{row}">{{ row.weight }}</template>
-      <template #cell-c20="{row}">{{ row.recoveryStatus }} <RouterLink v-if="row.taskId&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.taskId}}">查看任务</RouterLink><button v-else-if="!props.taskId&&row.recoverable&&!row.taskId" type="button" :disabled="busy" @click="recover(row)">接管未归属回执</button></template>
+      <template #cell-c20="{row}">{{ row.recoveryStatus }} <RouterLink v-if="row.taskId&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.taskId}}">查看任务</RouterLink><ElButton v-else-if="!props.taskId&&row.recoverable&&!row.taskId" :disabled="busy" @click="recover(row)">接管未归属回执</ElButton></template>
       <template #detail="{row}"><OnDemandDetails :label="'查看运行编号与证据（'+row.refs.length+' 项引用）'"><p class="mono wrap">{{row.id}}</p><pre class="detail">{{ detail(row) }}</pre></OnDemandDetails></template>
     </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading||busy" @page="go" @size="resize" />

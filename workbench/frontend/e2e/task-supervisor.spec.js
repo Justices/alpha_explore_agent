@@ -1,3 +1,4 @@
+import {choose} from './controls.js'
 import {mockPage} from './mock-pages.js'
 import {test,expect} from '@playwright/test'
 
@@ -72,7 +73,7 @@ test('multiple recovery choices are explicit and rejected stale evidence disable
   await openTask(page)
   const button=page.getByRole('button',{name:'恢复所选证据'})
   await expect(button).toBeDisabled()
-  await page.getByRole('combobox',{name:'选择已核验恢复证据'}).selectOption('f'.repeat(64))
+  await choose(page,'选择已核验恢复证据','另一个批次')
   await button.click()
   await expect.poll(()=>writes.length).toBe(1)
   expect(writes[0].payload.recovery_token).toBe('f'.repeat(64))
@@ -88,10 +89,21 @@ test('task list reads bounded server pages without detail polling and searches c
   await panel.getByRole('button',{name:'末页'}).click()
   await expect(panel.getByText('共 41 条 · 第 3/3 页')).toBeVisible()
   await expect(panel.getByText(rows[40].task_id)).toHaveCount(0)
-  await panel.locator('.table-settings summary').click()
-  await panel.getByRole('checkbox',{name:'任务编号'}).check()
+  const opener=panel.getByRole('button',{name:/列设置/})
+  await opener.press('Enter')
+  const drawer=page.getByRole('dialog',{name:/列设置/})
+  await expect(drawer.getByRole('checkbox',{name:'研究对象与范围'})).toBeDisabled()
+  await drawer.getByText('任务编号',{exact:true}).click()
+  const width=drawer.getByRole('spinbutton',{name:'任务编号 列宽'})
+  await width.fill('350')
+  await width.press('Tab')
+  await expect(panel.getByRole('columnheader',{name:'任务编号'})).toHaveCSS('min-width','350px')
   await expect(panel.getByText(rows[40].task_id)).toBeVisible()
-  await panel.getByRole('button',{name:'恢复默认列'}).click()
+  await drawer.getByRole('button',{name:'恢复默认列'}).click()
+  await expect(width).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(drawer).not.toBeVisible()
+  await expect(opener).toBeFocused()
   await expect(panel.getByText(rows[40].task_id)).toHaveCount(0)
   await panel.getByLabel('搜索').fill(rows[5].task_id)
   await panel.getByRole('button',{name:'查询'}).click()

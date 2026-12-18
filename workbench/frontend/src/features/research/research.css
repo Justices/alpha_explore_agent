@@ -1,15 +1,11 @@
-.form-grid{padding:12px 17px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid label{display:grid;gap:4px;color:#c5d1df}
-.form-grid .full{grid-column:1/-1}.form-grid label.check{display:flex;align-items:center;gap:8px}
-.form-grid textarea{resize:vertical}.dataset-list{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0}
-.dataset-list label{padding:4px}
+.dataset-list{display:grid;gap:2px;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0;background:var(--bg)}
+.dataset-list .el-checkbox{padding:4px;margin:0}
 .launch-actions{padding:10px 0}
-.form-grid input,.form-grid select,.form-grid textarea{font:inherit;border:1px solid var(--line);border-radius:7px;background:#0e1725;color:var(--text);padding:8px 10px;min-width:0}
-input[type="checkbox"]{width:auto}
-@media(max-width:800px){.form-grid{grid-template-columns:1fr}}
 .form-grid .catalog-tools{margin:12px 0 0}
-.form-grid h3{margin:6px 0 0;padding-top:14px;border-top:1px solid var(--line)}
 .form-grid .catalog-tools .actions{margin-top:8px}
-.form-grid .dataset-list{background:var(--bg)}
-.form-grid .full>input[type=search]{width:100%}
+.form-grid .launch-options{align-items:center;gap:18px}
+.form-grid .launch-options .el-switch{--el-switch-on-color:#227b71}
+.form-grid .launch-options .el-switch__label{color:var(--text)}
+.form-grid .launch-options .el-checkbox{margin:0}
 .form-grid .full>.notice{padding:5px 0}
 .form-grid .full>.actions{margin:10px 0}

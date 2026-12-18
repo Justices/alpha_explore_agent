@@ -1,4 +1,6 @@
 <script setup>
+import { ElButton } from 'element-plus'
+import OnDemandDetails from '../ui/OnDemandDetails.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {countText, reasonText, scopeLabels, statusText, summarizeField, timeText} from './field-diagnostics.js'
 import './field-diagnostics.css'
@@ -23,13 +25,13 @@ watch(()=>props.row,close)
 </script>
 
 <template>
-  <button type="button" class="fd-trigger" aria-haspopup="dialog"
+  <ElButton class="fd-trigger" aria-haspopup="dialog"
           :aria-label="'查看六维诊断 '+fieldId" @click="show">
     <span>查看诊断 <span aria-hidden="true">↗</span></span>
     <small>{{ data.measured }} / 6 维有计数</small>
     <small v-if="data.coverage!=='未知'">目录覆盖 {{data.coverage}}</small>
     <small v-if="row.profile_status==='STALE'" class="fd-stale">画像已过期</small>
-  </button>
+  </ElButton>
   <Teleport to="body">
     <dialog v-if="expanded" ref="dialog" class="fd-dialog" :aria-label="fieldId+' 六维诊断'"
             @close="expanded=false">
@@ -41,7 +43,7 @@ watch(()=>props.row,close)
           </div>
           <h2>{{fieldId}}</h2>
         </div>
-        <button class="fd-close" type="button" autofocus aria-label="关闭六维诊断" @click="close">关闭 <span aria-hidden="true">×</span></button>
+        <ElButton class="fd-close" autofocus aria-label="关闭六维诊断" @click="close">关闭 <span aria-hidden="true">×</span></ElButton>
       </div>
       <div class="fd-content">
         <p v-if="row.description" class="fd-description">{{row.description}}</p>
@@ -88,19 +90,17 @@ watch(()=>props.row,close)
             <p v-if="!part.facts.length&&!part.observations.length&&!part.warnings.length" class="fd-empty">暂无可用的目录值或探针观测</p>
             <p v-for="reason in part.warnings" :key="reason" class="fd-warning">{{reason}}</p>
             <p class="fd-note">{{part.note}}</p>
-            <details v-if="part.observations.length" class="fd-sources">
-              <summary>观测依据 · {{part.observations.length}} 条</summary>
+            <OnDemandDetails v-if="part.observations.length" class="fd-sources" :label="'观测依据 · '+part.observations.length+' 条'">
               <div v-for="(obs,i) in part.observations" :key="i" class="fd-source">
                 <strong>{{obs.condition}} · {{obs.status}}</strong>
                 <div>{{obs.time}} · {{obs.adapter}}</div>
                 <div v-if="obs.basis">{{obs.basis}}</div>
                 <div>观测指纹 <code>{{obs.digest||'未记录'}}</code></div>
               </div>
-            </details>
+            </OnDemandDetails>
           </section>
         </div>
-        <details class="fd-context">
-          <summary>核对诊断设置与{{row.batch_id?'批次证据':'画像版本'}}</summary>
+        <OnDemandDetails class="fd-context" :label="'核对诊断设置与'+(row.batch_id?'批次证据':'画像版本')">
           <dl class="fd-settings">
             <div v-for="item in scopeInfo.settings" :key="item.name"><dt>{{item.name}}</dt><dd>{{item.value}}</dd></div>
           </dl>
@@ -110,7 +110,7 @@ watch(()=>props.row,close)
           <p v-if="row.batch_id">全批次新增 {{countText(row.batch_new_probes)}} 条探针，复用 {{countText(row.batch_reused_probes)}} 条。以上数量覆盖批次内所有字段。</p>
           <ul v-if="skipped.length"><li v-for="[code,n] in skipped" :key="code">{{reasonText(code)}} · {{countText(n)}} 条</li></ul>
           <p>{{row.batch_id?'批次画像':'字段画像'}} SHA-256 <code>{{row.profile_sha256||'未记录'}}</code></p>
-        </details>
+        </OnDemandDetails>
       </div>
     </dialog>
   </Teleport>

@@ -1,4 +1,8 @@
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElTag } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/checkbox/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
@@ -72,56 +76,64 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
   <StatePanel :title="viewTitle+' 列表'">
     <template #actions>
       <RouterLink v-if="!selected.length" to="/compare">指标对比</RouterLink>
-      <button v-else type="button" class="primary" @click="compareSelected">对比所选（{{selected.length}}/4）</button>
+      <ElButton v-else type="primary" @click="compareSelected">对比所选（{{selected.length}}/4）</ElButton>
     </template>
-    <p v-if="agentError" class="notice error" role="alert">读取失败。{{agentError}}</p>
+    <ElAlert v-if="agentError" type="error" :closable="false" show-icon :title="'读取失败。' + agentError" />
     <p v-else-if="agentLoading" role="status">正在读取结果…</p>
     <p v-else-if="!agentAvailable" class="warn-text">资格记录不可用或尚未发布，请刷新重试。</p>
     <p v-else>仅显示已获相应资格的 Alpha。筛选不会改变资格。失败与待补项可在审核历史中查看。</p>
     <div class="candidate-filters">
-      <label>Alpha / Candidate ID<input v-model="filters.query" type="search" placeholder="搜索标识" /></label>
-      <label>Region<select v-model="filters.region"><option value="">全部 Region</option><option v-for="value in options.regions" :key="value" :value="value">{{ value }}</option></select></label>
-      <label>Workflow<select v-model="filters.workflow"><option value="">全部 Workflow</option><option v-for="value in options.workflows" :key="value" :value="value">{{ value }}</option></select></label>
-      <label>Alpha ID 排序<select :value="agentDirection" @change="orderAgent($event.target.value)"><option value="asc">升序</option><option value="desc">降序</option></select></label>
+      <label>Alpha / Candidate ID<ElInput v-model="filters.query" type="search" clearable placeholder="搜索标识" /></label>
+      <SelectField label="Region" v-model="filters.region" empty-label="全部 Region" filterable>
+        <ElOption v-for="value in options.regions" :key="value" :value="value" :label="value" />
+      </SelectField>
+      <SelectField label="Workflow" v-model="filters.workflow" empty-label="全部 Workflow">
+        <ElOption v-for="value in options.workflows" :key="value" :value="value" :label="value" />
+      </SelectField>
+      <SelectField label="Alpha ID 排序" :model-value="agentDirection" @change="orderAgent($event)">
+        <ElOption value="asc" label="升序" />
+        <ElOption value="desc" label="降序" />
+      </SelectField>
     </div>
-    <details>
-      <summary>更多指标筛选{{metricFilters?'（已设置 '+metricFilters+' 项）':''}}</summary>
+    <OnDemandDetails :label="'更多指标筛选' + (metricFilters?'（已设置 '+metricFilters+' 项）':'')">
       <p>缺失或未核验的指标不匹配数值条件。</p>
       <div class="candidate-filters">
-      <label>Sharpe ≥<input v-model="filters.minSharpe" type="number" step="any" /></label>
-      <label>Fitness ≥<input v-model="filters.minFitness" type="number" step="any" /></label>
-      <label>Turnover ≤<input v-model="filters.maxTurnover" type="number" step="any" /></label>
-      <label>Drawdown ≤<input v-model="filters.maxDrawdown" type="number" step="any" /></label>
-      <label>其他指标<select v-model="filters.metric"><option value="">不启用</option><option v-for="key in options.metrics" :key="key" :value="key">{{ key }}</option></select></label>
-      <label>所选指标 ≥<input v-model="filters.minMetric" type="number" step="any" /></label>
-      <label>所选指标 ≤<input v-model="filters.maxMetric" type="number" step="any" /></label>
+      <label>Sharpe ≥<ElInput v-model.number="filters.minSharpe" type="number" step="any" /></label>
+      <label>Fitness ≥<ElInput v-model.number="filters.minFitness" type="number" step="any" /></label>
+      <label>Turnover ≤<ElInput v-model.number="filters.maxTurnover" type="number" step="any" /></label>
+      <label>Drawdown ≤<ElInput v-model.number="filters.maxDrawdown" type="number" step="any" /></label>
+      <SelectField label="其他指标" v-model="filters.metric" empty-label="不启用" filterable>
+        <ElOption v-for="key in options.metrics" :key="key" :value="key" :label="key" />
+      </SelectField>
+      <label>所选指标 ≥<ElInput v-model.number="filters.minMetric" type="number" step="any" /></label>
+      <label>所选指标 ≤<ElInput v-model.number="filters.maxMetric" type="number" step="any" /></label>
       </div>
-    </details>
+    </OnDemandDetails>
     <div class="actions">
-      <button type="button" @click="clearFilters">清空筛选</button>
-      <button type="button" @click="refresh">刷新结果</button>
-      <button v-for="key in selected" :key="key" type="button" @click="removeSelection(key)">移除 {{key.slice(key.indexOf(':')+1)}}</button>
+      <ElButton @click="clearFilters">清空筛选</ElButton>
+      <ElButton @click="refresh">刷新结果</ElButton>
+      <ElButton v-for="key in selected" :key="key" @click="removeSelection(key)">移除 {{key.slice(key.indexOf(':')+1)}}</ElButton>
     </div>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="agentAvailable && !visibleAgents.length">没有匹配的{{viewTitle}}。</p>
     <BulkSelection :keys="visibleAgents.map(row=>row.key)" :selected="selected" :limit="4" :busy="agentLoading||!agentAvailable" @select-page="selected=mergeSelection(selected,visibleAgents.map(row=>row.key),4)||selected" @deselect-page="selected=removeSelectionKeys(selected,visibleAgents.map(row=>row.key))" @clear="selected=[]"/>
-    <DataTable v-if="agentAvailable && visibleAgents.length" :columns="agentColumns" :rows="visibleAgents" row-key="key" layout-key="candidate-agent" label="Agent Candidate 池">
+    <DataTable stack-on-mobile v-if="agentAvailable && visibleAgents.length" :columns="agentColumns" :rows="visibleAgents" row-key="key" layout-key="candidate-agent" label="Agent Candidate 池">
       <template #cell-c0="{row}">{{ row.alphaId }}</template>
       <template #cell-c1="{row}">{{ row.workflow || '—' }} / {{ row.region || '—' }}</template>
-      <template #cell-c2="{row}">{{ row.status || '未知' }}</template>
-      <template #cell-c3="{row}">{{ row.preferred || '未知' }}</template>
+      <template #cell-c2="{row}"><ElTag round type="info">{{ row.status || '未知' }}</ElTag></template>
+      <template #cell-c3="{row}"><ElTag round type="info">{{ row.preferred || '未知' }}</ElTag></template>
       <template #cell-c4="{row}">{{ getValue(row,'ra') }}</template>
       <template #cell-c5="{row}">{{ row.localSelfStatus }} / {{ getValue(row,'localSelf.value') }}</template>
       <template #cell-c6="{row}">{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</template>
       <template #cell-c7="{row}">{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</template>
       <template #cell-c8="{row}">{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</template>
       <template #cell-c9="{row}">{{ row.evidenceAvailable ? '已匹配' : '评估明细待核验' }}</template>
-      <template #cell-c10="{row}"><input type="checkbox" :checked="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></template>
+      <template #cell-c10="{row}"><ElCheckbox :model-value="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></template>
       <template #detail="{row}"><OnDemandDetails :label="row.alphaId+' · 研究与证据详情'">
         <p v-if="row.expression">表达式 {{row.expression}}</p>
         <p v-if="row.idea">研究思路 {{row.idea}}</p>
         <p>RA 失败项 {{getValue(row,'ra')}} · PC {{getValue(row,'metrics.prod')}} · SC {{getValue(row,'metrics.self')}}</p>
-        <p v-if="row.failures?.length" class="error">失败 {{getValue(row,'failures')}}</p>
+        <ElAlert v-if="row.failures?.length" type="error" :closable="false" show-icon :title="'失败 ' + getValue(row,'failures')" />
         <p v-if="row.pending?.length" class="warn-text">待补 {{getValue(row,'pending')}}</p>
         <OnDemandDetails label="核对原始证据"><pre class="detail">{{detail(row)}}</pre></OnDemandDetails>
       </OnDemandDetails></template>

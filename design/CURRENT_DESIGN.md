@@ -2527,3 +2527,22 @@ CLI 在同一状态根下先以 `cognition-profile-prepare --region REGION --del
 
 - 集成复核补充（UX-03/04/05）。选定数据集后仅保留范围摘要，按需打开高级筛选，已有筛选数、不可用和过期信息保持可见。带已选编号打开指标对比时，ComparePage 只按原来源与精确编号读取，展开选择器后再经 usePagedQuery 请求列表。OnDemandDetails 控制大段证据的渲染，不改变取证权限。
 - Vue 编译器可将共享样式辅助模块拆成以下划线开头的独立文件。vite.config.js 给动态分块统一加 chunk- 前缀，使其满足 workbench/http/vue_assets.py 的现有文件名约束。静态资源白名单、路径检查和 Python 运行时保持不变。验收须通过真实本地 HTTP 检查首页、任务和成果路由的动态资源。结果见[离线验收](OFFLINE_VALIDATION.md)。
+
+## 工作台 Element Plus 接入（2026-12-18，UI-01–04）
+
+需求见[工作台组件一致性](WORKBENCH_REFACTOR_DESIGN.md)。当前入口为 Vue 3、Pinia、Vue Router 和 Vite，静态文件经 Python 白名单提供。选择适配 Vue 3 的 Element Plus 与其图标包，锁定在前端 npm 依赖中，使用具名组件和对应样式，避免整库注册及运行时 CDN。保留已验证的原生表格语义、移动端行布局和六维诊断交互。无需新服务、数据迁移或第二套业务接口。
+
+- UI-01 由 App.vue 的 ElConfigProvider 统一简体中文，index.html 启用暗色，styles 下的主题文件以工作台颜色变量适配 Element Plus。各功能模块按需引入控件，公共状态由 StatePanel 的原有 props 和具名插槽驱动，优先级保持错误、加载、空态、内容。原生控件样式与组件库隔离。
+- UI-02 ScopePicker 继续从已有 scopes 选项派生，延迟值按字符串传递，通过 changeScope 清除下游选择，不自动选默认范围。FilterBar 保持 query、direction、busy 及原事件，输入与提交分开。PaginationControls 接收服务端 total、page、total_pages 及实际 pageSize。页码与条数受控，各手势至多发出一次 page 或 size，查询、序号丢弃、翻页、选择集合仍由既有页面与 usePagedQuery 管理。
+- UI-03 DataTable 沿用列键、required、hiddenByDefault 和 layoutKey。列设置在 ElDrawer 中按需渲染，宽度限 80–800 像素或恢复自动。偏好仍仅限会话内存。BulkSelection 重用原选择算法，不授予子组件查询或写权限。
+- UI-04 入口、任务、数据、成果和系统管理复用组件库的按钮、图标、输入或状态控件。显式区分原生按钮类型和组件视觉类型。危险操作继续在原调用方确认，保留服务端动作投影、版本、凭证、陈旧禁用和远端未决规则。
+- 评审按 SRP 分开样式、组件和数据所有者，OCP 通过原插槽及列定义扩展，LSP 保持事件类型、禁用、失败和授权语义，DIP/ISP 仅经既有窄接口协作，LoD 不访问组件私有状态和文件。集成后集中验证锁文件、构建、组件行为、键盘与窄屏、服务端读写及本地真实静态资源。
+
+### 全路由组件统一（2026-12-18，UI-05–08）
+
+评审依据为[全页面需求](WORKBENCH_REFACTOR_DESIGN.md)、navigation.js、router.js 和各页面实际挂载的子面板。现有 API 足够，保留 20 个路由、六个模块和原鉴权。当前表单网格仅由研究路由加载，记录和认知深链可能缺少布局。原生 select 与组件 change 事件、表单内默认提交、复选数组及空值的差异需要在视图边界处理。先实现公共控件与样式，再接入所有路由及子面板，最后集中验证。
+
+- UI-05、UI-08 使用具名导入和组件样式。公共表单布局随入口加载，功能样式只负责局部排列。带标题的单选下拉由 shared/ui/SelectField 使用 ElSelect 和 ElOption 提供，标题与可访问名称一致，区分有业务含义的空字符串选项和未选择。页面消费选中值，保留原来的禁用条件、原始标识和请求时机。ElButton 明确提交用途，原确认和输入编号核对仍在调用方同步执行。
+- UI-06 构建模式由 ElRadioGroup 单选，阶段及成员集合用 ElCheckboxGroup，绑定已有数组。带定义摘要、上限或跨页规则的选择仍由页面函数处理。ElInput 保留数字、文本和只读约束，数字模型维持清空与零值的区别。ElDatePicker 按 YYYY-MM-DD 传递美东日历日期，保留起止顺序校验。字段预研仅在选定 Dataset 后显示字段筛选。权限、预算、快照、冲突及操作标识仍由原用例核对。
+- UI-07、UI-08 统一使用 ElAlert 展示读取或写入错误，不能遮蔽陈旧结果或恢复说明。OnDemandDetails 复用原生 details/summary 的键盘行为，展开后才渲染证据。保留原生表格、诊断模态焦点和隐藏的 JSON 文件输入，路由链接保持可复制及新窗口打开。人工记录沿用同一 ETag/CAS 编辑事务。
+- 六原则复核。SRP 将组件呈现与页面业务分开，OCP 用选项与内容插槽扩展，LSP 以键盘、事件值、焦点、禁用及错误路径验证替换，DIP 维持页面到共享查询和操作接口的依赖方向，ISP 只传视图值、选项和事件，LoD 使用公开组件接口。测试覆盖每条路由直接打开、窄屏、关键选择与提交、失败恢复及本地 HTTP 版本冲突。无服务端、状态存储或平台操作变更。

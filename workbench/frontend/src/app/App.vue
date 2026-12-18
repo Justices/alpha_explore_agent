@@ -1,5 +1,8 @@
 <script setup>
 import { computed, watch } from 'vue'
+import { ElButton, ElConfigProvider, ElTag } from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { Refresh } from '@element-plus/icons-vue'
 import { navigation, pageByName } from './navigation.js'
 import NavigationIcon from './NavigationIcon.vue'
 import { useRoute } from 'vue-router'
@@ -12,6 +15,7 @@ const activePages = computed(() => navigation.find(group=>group.id===activeGroup
 watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
 </script>
 <template>
+  <ElConfigProvider :locale="zhCn">
   <div class="layout">
     <aside class="sidebar">
       <RouterLink class="brand" to="/overview" aria-label="返回研究总览">
@@ -32,14 +36,14 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
         <h1>{{ currentPage.title }}</h1>
         <div class="header-actions">
           <RouterLink class="connection" to="/system">
-            <span v-if="store.errors.credentials" class="tag warn">凭证状态未知</span>
-            <span v-else-if="!store.credentials" class="tag">正在读取凭证状态…</span>
-            <span v-else-if="store.credentials.configured" class="tag">BRAIN 凭证已配置 · 登录待验证</span>
-            <span v-else class="tag warn">BRAIN 凭证未配置</span>
+            <ElTag v-if="store.errors.credentials" type="warning" round>凭证状态未知</ElTag>
+            <ElTag v-else-if="!store.credentials" type="info" round>正在读取凭证状态…</ElTag>
+            <ElTag v-else-if="store.credentials.configured" type="info" round>BRAIN 凭证已配置 · 登录待验证</ElTag>
+            <ElTag v-else type="warning" round>BRAIN 凭证未配置</ElTag>
           </RouterLink>
-          <button type="button" :disabled="store.loading" @click="store.refresh()" :title="store.refreshedAt?'上次读取工作台状态 '+store.refreshedAt:''">
+          <ElButton :loading="store.loading" :icon="Refresh" @click="store.refresh()" :title="store.refreshedAt?'上次读取工作台状态 '+store.refreshedAt:''">
             {{ store.loading ? '刷新中…' : '刷新状态' }}
-          </button>
+          </ElButton>
         </div>
       </header>
       <div class="page-body">
@@ -50,4 +54,5 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
       </div>
     </main>
   </div>
+  </ElConfigProvider>
 </template>

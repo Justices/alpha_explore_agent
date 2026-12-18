@@ -1,4 +1,7 @@
 <script setup>
+import { ElAlert, ElButton, ElInput } from 'element-plus'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import 'element-plus/es/components/input/style/css'
 import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
 import {statusText,timeText} from '../../shared/catalog/field-diagnostics.js'
 import ProfileEvidence from './ProfileEvidence.vue'
@@ -78,7 +81,7 @@ const datasetSearch=ref(null), backButton=ref(null)
 function selectDataset(id){
   dataset.value=id;fields.value=null;fieldQuery.value='';fieldFilters.value={}
   loadFields(1)
-  nextTick(()=>backButton.value?.focus())
+  nextTick(()=>backButton.value?.ref?.focus())
 }
 function returnToDatasets(){
   generation++;controller?.abort();busy.value=false
@@ -107,28 +110,28 @@ watch(()=>store.credentials?.configured,enabled=>{if(!mounted)return;if(enabled)
 onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
 </script>
 <template>
-  <p v-if="error" class="notice error" role="alert">{{error}}。已有结果可能过期。</p>
+  <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error + '。已有结果可能过期。'" />
   <p v-if="message" class="notice" role="status">{{message}}</p>
   <p v-if="scopeReport?.scope_scan_limited" class="notice warn-text">范围扫描已达服务端上限，仅显示已读取范围。</p>
   <StatePanel v-if="!dataset" title="选择本地研究范围">
     <p>选择地区、延迟天数和股票池，再查看数据集的字段。仅浏览本地记录，缺失时可手动准备目录。</p>
     <p v-if="!store.credentials?.configured">请在 <RouterLink to="/system">系统管理</RouterLink> 配置账号身份。</p>
     <ScopePicker :scopes="scopes" :model-value="scope" :disabled="busy||preparing" @update:model-value="changeScope"/>
-    <div class="actions"><button :disabled="busy||preparing||!store.credentials?.configured" @click="readScopes">重新读取本地范围</button><RouterLink to="/catalog">准备平台范围与目录</RouterLink><RouterLink to="/prestudy">独立字段预研</RouterLink></div>
+    <div class="actions"><ElButton :disabled="busy||preparing||!store.credentials?.configured" @click="readScopes">重新读取本地范围</ElButton><RouterLink to="/catalog">准备平台范围与目录</RouterLink><RouterLink to="/prestudy">独立字段预研</RouterLink></div>
     <p v-if="scopeReport&&!scopes.length">当前账号没有可读取的本地范围证据。</p>
   </StatePanel>
   <StatePanel v-if="ready&&!dataset" title="选择数据集">
     <p v-if="busy" role="status">正在读取本地数据集…</p>
-    <form class="actions" @submit.prevent="loadDatasets(1)"><label>搜索 Dataset<input ref="datasetSearch" v-model="datasetQuery" maxlength="200"/></label><button :disabled="busy||preparing">查询</button></form>
-    <DataTable v-if="datasets?.items?.length" :columns="datasetColumns" :rows="datasets.items" row-key="id" layout-key="local-profile-datasets" label="本地 Dataset">
+    <form class="actions field-search" @submit.prevent="loadDatasets(1)"><div class="local-search"><span>搜索 Dataset</span><ElInput aria-label="搜索 Dataset" ref="datasetSearch" v-model="datasetQuery" maxlength="200" clearable/></div><ElButton native-type="submit" type="primary" :disabled="busy||preparing">查询</ElButton></form>
+    <DataTable stack-on-mobile v-if="datasets?.items?.length" :columns="datasetColumns" :rows="datasets.items" row-key="id" layout-key="local-profile-datasets" label="本地 Dataset">
       <template #cell-fields_status="{row}">{{row.fields_status?statusText(row.fields_status):'未读取到快照'}}</template>
-      <template #cell-action="{row}"><button :disabled="busy||preparing" @click="selectDataset(row.id)">查看字段</button></template>
+      <template #cell-action="{row}"><ElButton :disabled="busy||preparing" @click="selectDataset(row.id)">查看字段</ElButton></template>
     </DataTable>
     <p v-if="datasets&&!datasets.items.length">无匹配本地 Dataset。</p>
     <PaginationControls :result="datasets" :page-size="datasetSize" :busy="busy||preparing" @page="loadDatasets" @size="datasetSize=$event;loadDatasets(1)"/>
   </StatePanel>
   <StatePanel v-if="ready&&dataset" :title="'字段画像 · '+dataset" :empty="false">
-    <template #actions><button ref="backButton" :disabled="preparing" @click="returnToDatasets">返回数据集列表</button></template>
+    <template #actions><ElButton ref="backButton" :disabled="preparing" @click="returnToDatasets">返回数据集列表</ElButton></template>
     <p v-if="busy" role="status">正在读取字段资料…</p>
     <p>
       {{scopeLabel(queryScope)}} · 仅查看本地记录
@@ -137,16 +140,15 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
         <span v-if="fields.prestudy_field_count!=null"> · 可预研 {{fields.prestudy_field_count}} 个字段</span>
       </template>
     </p>
-    <form class="actions" @submit.prevent="loadFields(1)">
-      <label class="filter-search">搜索字段<input v-model="fieldQuery" type="search" maxlength="200" placeholder="字段名或描述"/></label>
-      <button :disabled="busy||preparing||!!filterIssue">查询</button>
-      <button type="button" :disabled="busy||preparing" @click="run(signal=>datasetProfile(queryScope,dataset,signal),value=>nativeProfile=value)">查看数据集画像</button>
+    <form class="actions field-search" @submit.prevent="loadFields(1)">
+      <div class="local-search"><span>搜索字段</span><ElInput aria-label="搜索字段" v-model="fieldQuery" type="search" maxlength="200" placeholder="字段名或描述" clearable/></div>
+      <ElButton native-type="submit" type="primary" :disabled="busy||preparing||!!filterIssue">查询</ElButton>
+      <ElButton :disabled="busy||preparing" @click="run(signal=>datasetProfile(queryScope,dataset,signal),value=>nativeProfile=value)">查看数据集画像</ElButton>
       <RouterLink :to="{name:'data-intelligence',query:{...queryScope,dataset}}">数据集分类</RouterLink>
     </form>
-    <details>
-      <summary>高级筛选{{filterCount?'（已设置 '+filterCount+' 项）':''}}</summary>
+    <OnDemandDetails :label="'高级筛选' + (filterCount?'（已设置 '+filterCount+' 项）':'')">
       <FieldFilters :model-value="fieldFilters" :disabled="preparing" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
-    </details>
+    </OnDemandDetails>
     <p v-if="!fields&&!busy&&!error" :class="{'warn-text':filterIssue}">{{filterIssue||'筛选条件已改变，请点击查询。'}}</p>
     <template v-if="nativeProfile">
       <p v-if="nativeProfile.status==='NOT_PREPARED'">本地 Dataset 目录未准备。</p>
@@ -159,7 +161,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
       </template>
     </template>
     <p v-if="fields?.filter_metadata_missing&&Object.keys(fields.filter_metadata_missing).length" class="notice warn-text" role="status">当前目录缺少已启用条件的原始元数据：<span v-for="(count,key) in fields.filter_metadata_missing" :key="key">{{key}} {{count}} 条；</span>这些字段已排除，结果不等于平台实时筛选结果。</p>
-    <DataTable v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
+    <DataTable stack-on-mobile v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}"><div class="fd-field-id"><strong>{{row.id}}</strong><div class="muted">{{row.description||'无描述'}}</div></div></template>
       <template #cell-classification_tags="{row}">
         {{statusText(row.classification_status)}}
@@ -180,8 +182,12 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <p v-if="fields&&!fields.items.length">{{fields.status==='EMPTY'?'尚未读取到本地字段目录，可手动准备。':'没有匹配的字段，请调整搜索或筛选条件。'}}</p>
     <PaginationControls :result="fields" :page-size="fieldSize" :busy="busy||preparing" @page="loadFields" @size="fieldSize=$event;loadFields(1)"/>
     <div class="actions">
-      <button type="button" :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">{{preparing?'正在准备…':'准备平台字段目录'}}</button>
+      <ElButton :disabled="busy||preparing||!store.credentials?.configured" @click="prepare">{{preparing?'正在准备…':'准备平台字段目录'}}</ElButton>
       <span class="muted">仅手动准备时读取平台元数据。</span>
     </div>
   </StatePanel>
 </template>
+<style scoped>
+.field-search{align-items:flex-end}
+.local-search{display:grid;gap:5px;width:min(290px,100%);min-width:0;color:var(--muted);font-size:13px}
+</style>

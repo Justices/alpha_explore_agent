@@ -1,4 +1,7 @@
 <script setup>
+import { ElAlert, ElButton, ElInput } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { scopeDatasetMembers } from '../../shared/api/catalog.js'
 import DataTable from '../../shared/ui/DataTable.vue'
@@ -91,7 +94,7 @@ function resize(value){
     <h3>全范围 Dataset 经济分类</h3>
     <div v-if="expired" role="alert" class="actions">
       <span>{{ error }}</span>
-      <button type="button" @click="emit('reload')">重读分类概览</button>
+      <ElButton @click="emit('reload')">重读分类概览</ElButton>
     </div>
     <p v-else-if="summary?.status!=='PROPOSED'||!coverage" role="status">
       {{ statusText[summary?.status] || '当前目录未提供可核验的分类概览。' }}
@@ -101,33 +104,32 @@ function resize(value){
         · 规则发现样本 {{ summary.sample_count ?? '未记录' }}</p>
       <p class="muted">覆盖按完整目录中的唯一 Dataset 计算。分类冲突计入已有标签。</p>
       <div class="actions">
-        <button v-for="[key,label,count] in choices" :key="key" type="button"
-          :aria-pressed="filter===key" :class="{primary:filter===key}" @click="open(key)">
+        <ElButton v-for="[key,label,count] in choices" :key="key"
+          :aria-pressed="filter===key" :type="filter===key?'primary':'default'" @click="open(key)">
           {{ label }} {{ count ?? '未知' }}
-        </button>
+        </ElButton>
       </div>
-      <details class="scope-versions">
-        <summary>查看分类依据与版本</summary>
+      <OnDemandDetails class="scope-versions" label="查看分类依据与版本">
         <p>目录 SHA <code>{{ summary.catalog_sha256 }}</code></p>
         <p>分类 SHA <code>{{ summary.sha256 }}</code></p>
         <p>规则 SHA <code>{{ summary.profile.rule_version }}</code></p>
         <p v-for="claim in summary.profile.semantic_claims" :key="claim.axis">
           {{ claim.axis }} · {{ claim.statement }}（{{ claim.limitations }}）
         </p>
-      </details>
+      </OnDemandDetails>
       <template v-if="filter">
         <form class="actions" @submit.prevent="search">
-          <label>成员搜索 <input type="search" v-model="query" maxlength="200" placeholder="ID、名称、分类轴或标签" /></label>
-          <button :disabled="busy">搜索成员</button>
-          <button type="button" @click="reset">收起成员</button>
+          <label>成员搜索 <ElInput type="search" clearable v-model="query" maxlength="200" placeholder="ID、名称、分类轴或标签" /></label>
+          <ElButton type="primary" native-type="submit" :disabled="busy">搜索成员</ElButton>
+          <ElButton @click="reset">收起成员</ElButton>
         </form>
         <p v-if="busy" role="status">正在读取成员…</p>
-        <p v-else-if="error" role="alert" class="error">{{ error }}</p>
+        <ElAlert v-else-if="error" type="error" :closable="false" show-icon :title="error" />
         <template v-else-if="members">
-          <DataTable v-if="members.items.length" :columns="columns" :rows="members.items"
+          <DataTable stack-on-mobile v-if="members.items.length" :columns="columns" :rows="members.items"
             layout-key="scope-dataset-members" label="全范围分类成员">
             <template #cell-id="{row}">
-              <button type="button" @click="emit('select',row.id)">{{ row.id }}</button>
+              <ElButton @click="emit('select',row.id)">{{ row.id }}</ElButton>
               <div class="muted">{{ row.name }}</div>
             </template>
             <template #cell-category_id="{row}">{{ row.category_id ?? '未归属' }}</template>
@@ -152,5 +154,4 @@ function resize(value){
 .scope-classification{margin:12px 17px;padding:14px;border:1px solid var(--line);border-radius:8px}
 .scope-classification h3{margin:0}
 .scope-classification p,.scope-versions{margin:10px 0;overflow-wrap:anywhere}
-.scope-classification input{font:inherit;max-width:100%;border:1px solid var(--line);border-radius:7px;background:#0e1725;color:var(--text);padding:7px 10px}
 </style>

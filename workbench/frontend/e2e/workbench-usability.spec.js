@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {mockPage} from './mock-pages.js'
+import {choose} from './controls.js'
 
 const taskId='a'.repeat(32)
 const study={
@@ -27,8 +28,10 @@ async function install(page,{tasks=[study],simulations=[],failed=false}={}){
     if(pathname==='/api/models')body={entries:[{id:'example-model'}]}
     if(pathname==='/api/simulation-results'){
       const ids=JSON.parse(params.get('ids')||'null')
+      const matches=ids?simulations.filter(row=>ids.includes(row.id))
+        :simulations.filter(row=>row.alpha_id.includes(params.get('q')||''))
       body={inventory_scope:'LOCAL_INTENT_EVIDENCE',scan_complete:true,
-        ...mockPage(ids?simulations.filter(row=>ids.includes(row.id)):simulations,params)}
+        ...mockPage(matches,params)}
     }
     return route.fulfill({json:body})
   })
@@ -97,6 +100,35 @@ test('read failures never masquerade as zero tasks or a running queue',async({pa
   await expect(page.getByText(/还没有任务|未暂停|全部任务（0）/)).toHaveCount(0)
 })
 
+test('paging, keyboard search and resizing each request one page and preserve comparison choices',async({page})=>{
+  const simulations=Array.from({length:41},(_,i)=>({
+    id:i.toString(16).padStart(64,'0'),alpha_id:'alpha'+i,status:'READ_BACK',
+    evidence_status:'VERIFIED_LOCAL_READBACK',workflow:'regular'
+  }))
+  const {reads,writes}=await install(page,{simulations})
+  const requests=()=>reads.filter(r=>r.path==='/api/simulation-results').map(r=>[r.page,r.page_size,r.q])
+  await page.goto('/#/results/simulations')
+  await expect(page.getByText('共 41 条 · 第 1/3 页')).toBeVisible()
+  await page.getByRole('checkbox',{name:'选择 alpha0 对比'}).press('Space')
+  await page.getByRole('navigation',{name:'翻页'}).getByText('2',{exact:true}).click()
+  await expect(page.getByText('共 41 条 · 第 2/3 页')).toBeVisible()
+  await page.getByRole('checkbox',{name:'选择 alpha20 对比'}).press('Space')
+  await expect(page.getByRole('link',{name:'对比所选 2/4'})).toBeVisible()
+  await choose(page,'每页','50')
+  await expect(page.getByText('共 41 条 · 第 1/1 页')).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'选择 alpha0 对比'})).toBeChecked()
+  await expect(page.getByRole('checkbox',{name:'选择 alpha20 对比'})).toBeChecked()
+  const search=page.getByRole('searchbox',{name:'搜索'})
+  await search.fill('alpha20')
+  expect(requests()).toEqual([['1','20',''],['2','20',''],['1','50','']])
+  await search.press('Enter')
+  await expect(page.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
+  await expect(page.getByRole('navigation',{name:'翻页'})).toHaveCount(0)
+  await expect(page.getByRole('link',{name:'对比所选 2/4'})).toBeVisible()
+  expect(requests()).toEqual([['1','20',''],['2','20',''],['1','50',''],['1','50','alpha20']])
+  expect(writes).toEqual([])
+})
+
 test('only verified receipts enter a comparison, without fetching an unrelated page',async({page})=>{
   const verified={id:'1'.repeat(64),alpha_id:'alpha1',batch_id:'batch123',status:'READ_BACK',
     evidence_status:'VERIFIED_LOCAL_READBACK',metrics:{sharpe:0},workflow:'regular'}
@@ -109,7 +141,8 @@ test('only verified receipts enter a comparison, without fetching an unrelated p
   await expect(table.getByText('0',{exact:true})).toBeVisible()
   await expect(table.getByText('99',{exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'末页'})).toHaveCount(0)
-  await table.getByRole('checkbox').check()
+  await table.getByRole('checkbox').press('Space')
+  await expect(table.getByRole('checkbox')).toBeChecked()
   await page.getByRole('link',{name:'对比所选 1/4'}).click()
   await expect(page.getByRole('columnheader',{name:/alpha1/})).toBeVisible()
   await expect(page.getByText('策略 SHA')).toHaveCount(0)

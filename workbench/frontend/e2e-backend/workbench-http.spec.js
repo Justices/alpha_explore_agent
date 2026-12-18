@@ -88,7 +88,7 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   const staleResponse=await staleResponsePromise
   expect(staleRequest.headers()['if-match']).toBe(initialRevision)
   expect(staleResponse.status()).toBe(412)
-  await expect(second.locator('.notice.error[role="alert"]'))
+  await expect(second.getByRole('alert'))
     .toContainText('研究记录已被其他窗口修改')
   await expect(second.getByRole('button',{name:'保存手工任务'})).toHaveCount(0)
 

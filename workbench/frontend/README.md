@@ -1,6 +1,14 @@
 # Alpha Research Workbench — Vue 3
 
-本工作台只有一套正式前端：Vue 3 + Vite。页面访问现有 Python Workbench 的 `/api/*`；后端仍是平台事实、研究任务、候选审核、凭证、锁、恢复、ETag/CAS 与非幂等 Simulation 的唯一权威方。前端不复制 Agent 业务规则，也不直接访问 BRAIN、Python 状态文件或 Agent 内部实现。
+工作台使用 Vue 3、Vite 和 Element Plus。页面访问现有 Python Workbench 的 `/api/*`；后端仍是平台事实、研究任务、候选审核、凭证、锁、恢复、ETag/CAS 与非幂等 Simulation 的唯一权威方。前端不复制 Agent 业务规则，也不直接访问 BRAIN、Python 状态文件或 Agent 内部实现。
+
+## 页面与组件
+
+前端开发专家负责页面交互、布局、主题和浏览器验证。优先使用 `src/shared/ui` 内已有的范围选择、搜索、表格、批量选择和分页。新增 Element Plus 组件使用具名导入，按需加载对应的 `style/css`。全局中文配置见 `src/app/App.vue`，公共样式与主题变量见 `src/main.js` 和 `src/styles/element.css`。组件与图标由 npm 锁定，构建后由本地工作台提供。
+
+表格仍使用原生表头和行语义，列设置在抽屉中修改。仅更新控件不能改变服务端页码、授权或操作身份。表单内的 ElButton 要显式区分提交与普通操作，使用 `native-type="submit"` 提交。视觉强调用 `type="primary"`。
+
+六个模块的所有入口和子面板共用 `styles/forms.css` 的表单布局。带标题的下拉框可用 `SelectField`，设置 `empty-label` 时空字符串是可选值，如「全部 Region」。需要清空到未选择时使用 `clearable`、`value-on-clear=""` 和占位提示。选项变更事件直接传选中值。日期筛选传递美东日历日期字符串。证据使用 `OnDemandDetails` 延迟渲染，`toggle` 传开合布尔值。窄屏普通列表使用 `DataTable` 的 `stack-on-mobile`，专业宽表在本地容器内滚动。
 
 ## 启动
 
@@ -44,7 +52,7 @@ python -m workbench.serve --port 8765
 |---|---|---|
 | 研究总览 | `/#/overview` | 近期任务、异常和容量摘要，只读 |
 | Alpha 研究 | `/#/tasks`、`/#/research`、`/#/tasks/:taskId`、`/#/tasks/history` | 创建、统一受管任务、证据绑定动作及未归属历史 |
-| 数据画像 | `/#/data/fields`、`/#/data-intelligence`、`/#/catalog`、`/#/prestudy` | 本地字段画像、数据集分类、范围目录、独立预研 |
+| 数据画像 | `/#/data/build`、`/#/data/fields`、`/#/data-intelligence`、`/#/catalog`、`/#/prestudy` | 归类与画像构建、本地字段画像、数据集分类、范围目录、独立预研 |
 | 研究知识 | `/#/intelligence`、`/#/knowledge/methods`、`/#/feedback` | 方向、方法与信号、反馈复核 |
 | 研究成果 | `/#/results/simulations`、`/#/candidates`、`/#/results/preferred`、`/#/audit`、`/#/records`、`/#/compare` | 本地回执、资格索引、历史审核、人工 CAS 和证据对比 |
 | 系统管理 | `/#/system` | 凭证、模型、容量与队列、按需诊断 |
@@ -63,7 +71,7 @@ python -m workbench.serve --port 8765
 
 ## 验收
 
-2026-12-16 专项源码收口后尚未执行以下测试与构建；旧版本验证不代表本次通过。
+验证记录见[离线验收](../../design/OFFLINE_VALIDATION.md)。设置环境变量 `WORKBENCH_SCREENSHOTS=1` 后运行浏览器回归，可在 Playwright 测试输出目录查看各入口的桌面和窄屏截图。
 
 浏览器交互回归还覆盖受管任务停止确认、原 Task ID 绑定的恢复/续跑/本地证据删除，以及 Candidate/Preferred 审核历史独立排序和分页。
 

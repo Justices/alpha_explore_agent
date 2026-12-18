@@ -1,4 +1,5 @@
 <script setup>
+import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {computed} from 'vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 const props=defineProps({summary:{type:Object,default:null},attemptsPageSize:{type:Number,default:20},attemptsBusy:{type:Boolean,default:false}})
@@ -18,10 +19,9 @@ const count=(row,key)=>row?.research_funnel?.[key]??'—'
     <div class="stats" v-if="totals.counts">
       <div v-for="[key,label] in [['target_fields','字段探索次数'],['selected_anchors','选中假设锚点'],['admitted_families','接纳家族'],['published_expressions','发布表达式'],['readback_alpha_count','已汇总 Alpha ID']]" :key="key" class="stat"><span>{{label}}</span><strong>{{totals.counts[key]??'—'}}</strong></div>
     </div>
-    <details v-if="totals.failure_counts && Object.keys(totals.failure_counts).length">
-      <summary>查看失败分类</summary>
+    <OnDemandDetails v-if="totals.failure_counts && Object.keys(totals.failure_counts).length" label="查看失败分类">
       <p v-for="(count,reason) in totals.failure_counts" :key="reason">{{labels[reason] || reason}} · {{count}}</p>
-    </details>
+    </OnDemandDetails>
     <div v-if="attempts.length" class="scroll"><table><thead><tr><th>尝试</th><th>Dataset / 范围</th><th>状态</th><th>字段 / 假设</th><th>接纳 / 拒绝家族</th><th>发布表达式</th></tr></thead>
       <tbody><tr v-for="(row,index) in attempts" :key="row.attempt+':'+row.item_index+':'+index">
         <td>{{row.attempt??'历史序号未知'}}</td><td>{{row.dataset_id}} · {{row.region}} D{{row.delay}} {{row.universe}}</td>

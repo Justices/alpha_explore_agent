@@ -1,4 +1,7 @@
 <script setup>
+import { ElButton, ElInput, ElOption } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
 import { reactive, toRaw, watch } from 'vue'
 
 const cloneRecord=value=>JSON.parse(JSON.stringify(toRaw(value)))
@@ -52,26 +55,32 @@ function submit() {
 
 <template>
   <section class="panel record-editor">
-    <div class="panel-head"><h2>编辑 Alpha 与审核证据</h2><button type="button" @click="emit('cancel')">取消</button></div>
+    <div class="panel-head"><h2>编辑 Alpha 与审核证据</h2><ElButton @click="emit('cancel')">取消</ElButton></div>
     <p class="notice">修改定义、指标或上游审核证据时，系统按原有依赖链自动失效下游证据。前端不会计算或提升 Candidate / Preferred。</p>
     <form class="form-grid" @submit.prevent="submit">
-      <label>记录名称<input v-model="form.name" required /></label>
-      <label>BRAIN Alpha ID<input v-model="form.alphaId" /></label>
+      <label>记录名称<ElInput v-model="form.name" required /></label>
+      <label>BRAIN Alpha ID<ElInput v-model="form.alphaId" /></label>
       <template v-if="caseRecord.workflow==='regular'">
-        <label>Dataset<input v-model="form.dataset" /></label><label>Category<input v-model="form.category" /></label>
-        <label>Delay<input v-model="form.delay" type="number" min="0" /></label><label>Universe<input v-model="form.universe" /></label>
+        <label>Dataset<ElInput v-model="form.dataset" /></label><label>Category<ElInput v-model="form.category" /></label>
+        <label>Delay<ElInput v-model.number="form.delay" type="number" min="0" /></label><label>Universe<ElInput v-model="form.universe" /></label>
       </template>
-      <label v-if="caseRecord.ppa">PPA 操作符调用次数<input v-model="form.operatorCount" type="number" min="0" /></label>
-      <label v-for="[key,label] in fields" :key="key" class="full">{{ label }}<textarea v-model="form[key]" rows="2" /></label>
+      <label v-if="caseRecord.ppa">PPA 操作符调用次数<ElInput v-model.number="form.operatorCount" type="number" min="0" /></label>
+      <label v-for="[key,label] in fields" :key="key" class="full">{{ label }}<ElInput type="textarea" resize="vertical" v-model="form[key]" :rows="2" /></label>
       <h3 class="full">回测指标（原始口径）</h3>
-      <label v-for="key in metricKeys" :key="key">{{ key }}<input v-model="form['metric_'+key]" type="number" step="any" /></label>
+      <label v-for="key in metricKeys" :key="key">{{ key }}<ElInput v-model.number="form['metric_'+key]" type="number" step="any" /></label>
       <h3 class="full">RA 与相关性门禁证据</h3>
-      <label>RA fail count<input v-model="form.raCount" type="number" min="0" /></label>
-      <label>RA 终态<select v-model="form.raFinal"><option value="pending">待补</option><option value="pass">通过</option><option value="fail">失败</option></select></label>
-      <label>当前相关性阈值（只读）<input :value="form.corrLimit ?? '未记录'" readonly /></label>
-      <label>策略 SHA-256（只读）<input :value="form.policyRef ?? '未记录'" readonly /></label>
-      <label v-for="key in ['localComplete','pairwise','auditStatus','preferredStatus','subUniverse']" :key="key">{{ key }}<select v-model="form[key]"><option v-for="value in choices[key]" :key="value" :value="value">{{ value }}</option></select></label>
-      <div class="actions full"><button type="submit" class="primary">保存并按依赖链失效证据</button><button type="button" @click="emit('cancel')">取消</button></div>
+      <label>RA fail count<ElInput v-model.number="form.raCount" type="number" min="0" /></label>
+      <SelectField label="RA 终态" v-model="form.raFinal">
+        <ElOption value="pending" label="待补" />
+        <ElOption value="pass" label="通过" />
+        <ElOption value="fail" label="失败" />
+      </SelectField>
+      <label>当前相关性阈值（只读）<ElInput :model-value="form.corrLimit ?? '未记录'" readonly /></label>
+      <label>策略 SHA-256（只读）<ElInput :model-value="form.policyRef ?? '未记录'" readonly /></label>
+      <SelectField v-for="key in ['localComplete','pairwise','auditStatus','preferredStatus','subUniverse']" :key="key" :label="key" v-model="form[key]">
+        <ElOption v-for="value in choices[key]" :key="value" :value="value" :label="value" />
+      </SelectField>
+      <div class="actions full"><ElButton native-type="submit" type="primary">保存并按依赖链失效证据</ElButton><ElButton @click="emit('cancel')">取消</ElButton></div>
     </form>
   </section>
 </template>

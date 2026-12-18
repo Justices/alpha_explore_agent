@@ -1,5 +1,6 @@
 <script setup>
 import {computed,reactive,onUnmounted} from 'vue'
+import TableColumnSettings from './TableColumnSettings.vue'
 import {recallQuery,rememberQuery} from '../state/query-memory.js'
 const props=defineProps({
   columns:{type:Array,required:true},rows:{type:Array,required:true},
@@ -15,36 +16,30 @@ function toggle(col){
   prefs.hidden=prefs.hidden.includes(col.key)?prefs.hidden.filter(key=>key!==col.key):[...prefs.hidden,col.key]
 }
 function width(col,value){
-  if(value===''){delete prefs.widths[col.key];return}
+  if(value==null || value===''){delete prefs.widths[col.key];return}
   const number=Number(value)
   if(Number.isInteger(number)&&number>=80&&number<=800)prefs.widths[col.key]=number
 }
 function sizing(col){
   const size=prefs.widths[col.key]
-  return Number.isInteger(size)&&size>=80&&size<=800?{minWidth:size+'px',width:size+'px'}:{}
+  return Number.isInteger(size)&&size>=80&&size<=800?{'--column-width':size+'px'}:{}
 }
 function reset(){prefs.hidden=defaultHidden();prefs.widths={}}
 onUnmounted(()=>rememberQuery(props.layoutKey?'table:'+props.layoutKey:'',prefs))
 </script>
 <template>
   <div class="data-table" :class="{'stack-mobile':stackOnMobile}">
-    <details class="table-settings">
-      <summary>列设置 · {{visible.length}}/{{columns.length}}</summary>
-      <div class="table-column-settings">
-        <div v-for="col in columns" :key="col.key" class="table-column-setting">
-          <label><input type="checkbox" :checked="col.required||!prefs.hidden.includes(col.key)" :disabled="col.required" @change="toggle(col)" />{{col.label}}</label>
-          <label>列宽(px)<input :aria-label="col.label+' 列宽'" type="number" min="80" max="800" step="10" :value="prefs.widths[col.key]??''" placeholder="自动" @change="width(col,$event.target.value)" /></label>
-        </div>
-        <button type="button" @click="reset">恢复默认列</button>
-      </div>
-    </details>
+    <TableColumnSettings :columns="columns" :label="label" :visible-count="visible.length"
+      :hidden="prefs.hidden" :widths="prefs.widths" @toggle="toggle" @width="width" @reset="reset" />
     <div class="scroll data-table-scroll" role="region" :aria-label="label" tabindex="0">
       <table :aria-label="label">
         <thead><tr><th v-for="col in visible" :key="col.key" scope="col" :style="sizing(col)">{{col.label}}</th></tr></thead>
         <tbody>
           <template v-for="(row,index) in rows" :key="identity(row,index)">
             <tr><td v-for="col in visible" :key="col.key" :class="col.class" :style="sizing(col)" :data-label="col.label">
-              <slot :name="'cell-'+col.key" :row="row" :index="index">{{row[col.key]??'—'}}</slot>
+              <div class="cell-value">
+                <slot :name="'cell-'+col.key" :row="row" :index="index">{{row[col.key]??'—'}}</slot>
+              </div>
             </td></tr>
             <tr v-if="$slots.detail" class="data-table-detail"><td :colspan="visible.length"><slot name="detail" :row="row" :index="index" /></td></tr>
           </template>
@@ -54,14 +49,21 @@ onUnmounted(()=>rememberQuery(props.layoutKey?'table:'+props.layoutKey:'',prefs)
   </div>
 </template>
 <style scoped>
+th[style],td[style]{min-width:var(--column-width);width:var(--column-width)}
+.cell-value{display:contents}
+.data-table-detail>td{padding-block:4px}
+.data-table-detail>td>:deep(details){margin:0}
 @media(max-width:680px){
   .stack-mobile .data-table-scroll{max-height:none;overscroll-behavior:auto}
   .stack-mobile :is(table,tbody){display:block}
   .stack-mobile thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .stack-mobile tr{display:grid;gap:8px;padding:14px;border-top:1px solid var(--line)}
-  .stack-mobile td{display:grid;grid-template-columns:105px minmax(0,1fr);align-items:center;gap:6px;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
-  .stack-mobile td::before{content:attr(data-label);color:var(--muted);font:12px system-ui}
-  .stack-mobile td>:deep(:not(:first-child)){grid-column:2}
-  .stack-mobile td>:deep(input[type=checkbox]){justify-self:start}
+  .stack-mobile td{min-width:0;width:auto;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+  .stack-mobile td[data-label]{display:grid;grid-template-columns:minmax(80px,32%) minmax(0,1fr);align-items:center;gap:8px}
+  .stack-mobile td[data-label]::before{content:attr(data-label);color:var(--muted);font:12px system-ui}
+  .stack-mobile .cell-value{display:block;min-width:0}
+  .stack-mobile .cell-value>:deep(details){margin:0}
+  .stack-mobile .data-table-detail{display:block;padding-top:0;border-top:0}
+  .stack-mobile .data-table-detail td{display:block}
 }
 </style>

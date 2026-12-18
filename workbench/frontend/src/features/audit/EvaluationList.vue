@@ -1,4 +1,6 @@
 <script setup>
+import { ElAlert, ElButton, ElOption, ElTag } from 'element-plus'
+import SelectField from '../../shared/ui/SelectField.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {workflowLabel} from '../../shared/ui/research-labels.js'
 import DataTable from '../../shared/ui/DataTable.vue'
@@ -55,25 +57,23 @@ const evaluationColumns=[{"key":"c0","label":"Alpha","required":true,"class":"mo
 </script>
 <template>
   <StatePanel :title="title" :error="''" :loading="false" :empty="false">
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="busy" class="notice">正在读取审核历史…</p>
     <p v-else-if="rows && !result.length" class="notice">当前筛选下没有审核历史；可以修改排序或刷新。</p>
-    <div class="audit-controls">
-      <label>排序
-        <select v-model="sort" @change="changeSort">
-          <option v-for="(label,key) in options" :key="key" :value="key">{{ label }}</option>
-        </select>
-      </label>
-      <button type="button" @click="flip">{{ direction==='desc'?'降序 ↓':'升序 ↑' }}</button>
-      <button type="button" :disabled="busy" @click="load">刷新</button>
+    <div class="form-row audit-controls">
+      <SelectField label="排序" v-model="sort" @change="changeSort">
+        <ElOption v-for="(label,key) in options" :key="key" :value="key" :label="label" />
+      </SelectField>
+      <ElButton @click="flip">{{ direction==='desc'?'降序 ↓':'升序 ↑' }}</ElButton>
+      <ElButton :disabled="busy" @click="load">刷新</ElButton>
       <span class="muted">缺失指标不推断、不补零</span>
     </div>
-    <DataTable v-if="rows && result.length" :columns="evaluationColumns" :rows="result" :row-key="(row,index)=>(row.task_id||'')+':'+(row.path||row.id||row.alpha_id||index)" :layout-key="'evaluation-'+props.kind" label="审核历史">
+    <DataTable stack-on-mobile v-if="rows && result.length" :columns="evaluationColumns" :rows="result" :row-key="(row,index)=>(row.task_id||'')+':'+(row.path||row.id||row.alpha_id||index)" :layout-key="'evaluation-'+props.kind" label="审核历史">
       <template #cell-c0="{row,index}">{{ text(row.alpha_id) }}</template>
       <template #cell-c1="{row,index}">{{ time(row) }}</template>
       <template #cell-c2="{row,index}">{{ workflowLabel(row) }}</template>
       <template #cell-c3="{row,index}">{{ evidenceOrigin(row) }}</template>
-      <template #cell-c4="{row,index}">{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</template>
+      <template #cell-c4="{row,index}"><ElTag round type="info">{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</ElTag></template>
       <template #cell-c5="{row,index}">{{ text(row.ra_fail_count) }}</template>
       <template #cell-c6="{row,index}">{{ text(row.metrics?.sharpe) }} / {{ text(row.metrics?.fitness) }} / {{ text(row.metrics?.turnover) }}</template>
       <template #cell-c7="{row,index}">{{ text(row.metrics?.drawdown) }} / {{ text(row.metrics?.coverage) }} / {{ text(row.metrics?.robustness) }} / {{ text(row.metrics?.costs) }}</template>

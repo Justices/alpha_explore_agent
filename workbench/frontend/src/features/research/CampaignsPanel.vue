@@ -1,4 +1,7 @@
 <script setup>
+import { ElAlert, ElButton, ElInput, ElOption, ElTag } from 'element-plus'
+import 'element-plus/es/components/input/style/css'
+import SelectField from '../../shared/ui/SelectField.vue'
 import {scopeLabel,statusLabel} from '../../shared/ui/research-labels.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
@@ -94,38 +97,37 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
 <template>
   <StatePanel :title="props.taskId?'Regular Campaign · 范围与预算':'未归属 Regular 历史证据'" :empty="false">
     <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="Campaign ID" @search="search" @order="order" @refresh="refresh" />
-    <p v-if="queryError" class="notice error" role="alert">{{ queryError }}</p>
+    <ElAlert v-if="queryError" type="error" :closable="false" show-icon :title="queryError" />
     <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
     <p v-if="!props.taskId">以下为未关联任务的历史研究。接续时需核对原始范围，删除本地记录不会撤销平台请求。</p>
     <p v-if="campaignPage && !campaigns.length" class="notice">当前查询没有匹配的 Regular Campaign 记录。</p>
-    <DataTable v-if="campaigns.length" :columns="campaignColumns" :rows="campaigns" :row-key="row=>campaignId(row)+':'+(row.task_id||'')+':'+(row.path||'')" layout-key="campaigns" label="Campaign 管理">
+    <DataTable stack-on-mobile v-if="campaigns.length" :columns="campaignColumns" :rows="campaigns" :row-key="row=>campaignId(row)+':'+(row.task_id||'')+':'+(row.path||'')" layout-key="campaigns" label="Campaign 管理">
       <template #cell-c0="{row}">{{ scopeLabel(row.request||row.active_scope||row) }}<div class="mono muted" :title="campaignId(row)">{{props.taskId?campaignId(row).slice(0,8):campaignId(row)}}</div></template>
-      <template #cell-c1="{row}">{{ statusLabel(row.status) }} <span v-if="row.contract_compatible===false" class="tag warn">旧契约不可续跑</span></template>
+      <template #cell-c1="{row}">{{ statusLabel(row.status) }} <ElTag v-if="row.contract_compatible===false" type="warning" round>旧契约不可续跑</ElTag></template>
       <template #cell-c2="{row}">{{ row.batches_completed??'未知' }} / {{ row.batches_attempted??'未知' }}</template>
       <template #cell-c3="{row}">{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</template>
       <template #cell-c4="{row}">{{ row.budget?.used?.batches??'未知' }} / {{ row.budget?.limits?.batches??'未设上限' }}</template>
       <template #cell-c5="{row}"><div class="actions">
-          <button v-if="row.has_summary&&row.task_id" type="button" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</button>
+          <ElButton v-if="row.has_summary&&row.task_id" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</ElButton>
           <RouterLink v-if="row.task_id&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink>
-          <button v-if="canAdopt(row)" type="button" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</button>
-          <button v-if="!props.taskId&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" type="button" :disabled="busy" @click="act('delete',row)">删除研究</button>
+          <ElButton v-if="canAdopt(row)" :disabled="busy||adoptLoading||!store.credentials?.configured" @click="openAdopt(row)">接续历史研究</ElButton>
+          <ElButton type="danger" plain v-if="!props.taskId&&!row.task_id&&!active.has(row.status)&&!['unreadable','ownership_ambiguous'].includes(row.status)" :disabled="busy" @click="act('delete',row)">删除研究</ElButton>
         </div></template>
       <template #detail="{row}">
-        <details>
-          <summary>范围详情 · 数据集任务 {{row.subtasks_count??'未知'}} · 未解决 {{row.unresolved_count??'未知'}}</summary>
+        <OnDemandDetails :label="'范围详情 · 数据集任务 ' + (row.subtasks_count??'未知') + ' · 未解决 ' + (row.unresolved_count??'未知')">
           <div class="actions">
-            <button v-for="(label,view) in viewLabels" :key="view" type="button"
+            <ElButton v-for="(label,view) in viewLabels" :key="view"
               :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)"
-              @click="loadDetail(row,view,1)">{{label}}</button>
+              @click="loadDetail(row,view,1)">{{label}}</ElButton>
           </div>
-          <details><summary>原始范围与预算 · {{campaignId(row)}}</summary><pre class="detail">{{ detail(row) }}</pre></details>
-        </details>
+          <OnDemandDetails :label="'原始范围与预算 · ' + campaignId(row)"><pre class="detail">{{ detail(row) }}</pre></OnDemandDetails>
+        </OnDemandDetails>
       </template>
     </DataTable>
     <PaginationControls :result="campaignPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <section v-if="detailTarget" class="panel" aria-label="Campaign 分页详情">
-      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · {{ campaignId(detailTarget).slice(0,8) }}</h3><button type="button" :disabled="detailLoading" @click="detailTarget=null;detailResult=null">关闭</button></div>
-      <p v-if="detailError" class="notice error" role="alert">{{ detailError }}</p>
+      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · {{ campaignId(detailTarget).slice(0,8) }}</h3><ElButton :disabled="detailLoading" @click="detailTarget=null;detailResult=null">关闭</ElButton></div>
+      <ElAlert v-if="detailError" type="error" :closable="false" show-icon :title="detailError" />
       <p v-if="detailLoading" class="notice">正在读取 Campaign 详情页…</p>
       <div v-if="detailResult?.items?.length" class="cards">
         <article v-for="(item,index) in detailResult.items" :key="index" class="card">
@@ -133,7 +135,7 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
           <template v-if="detailView==='subtasks'||detailView==='unresolved'">
             <p>{{statusLabel(item.status)}} · {{scopeLabel(item.scope||item)}}</p>
             <p v-if="item.reason||item.message">{{item.reason||item.message}}</p>
-            <details><summary>查看原始记录</summary><pre class="detail">{{JSON.stringify(item,null,2)}}</pre></details>
+            <OnDemandDetails label="查看原始记录"><pre class="detail">{{JSON.stringify(item,null,2)}}</pre></OnDemandDetails>
           </template>
         </article>
       </div>
@@ -145,18 +147,22 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
       <p class="notice">该记录没有原 Task ID。必须明确选择当前注册的 Lead / Executor 与槽位；后端仍会核验历史证据和恢复所有权。</p>
       <p v-if="adoptLoading" class="notice">正在读取模型注册中心…</p>
       <div class="form-grid">
-        <label>接续 Lead
-          <select v-model="adoptLead" :disabled="adoptLoading||busy"><option value="">请选择 Lead</option><option v-for="model in adoptModels" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option></select>
-        </label>
-        <label>接续 Executor
-          <select v-model="adoptExecutor" :disabled="adoptLoading||busy"><option value="">请选择 Executor</option><option v-for="model in adoptModels" :key="model.id" :value="model.id">{{ model.id }} · {{ model.kind }} / {{ model.provider }}</option></select>
-        </label>
-        <label>回测槽位（1–8）<input v-model="adoptSlots" type="number" min="1" max="8" step="1" :disabled="busy" /></label>
+        <SelectField label="接续 Lead" v-model="adoptLead"
+          :disabled="adoptLoading||busy"
+          clearable value-on-clear="" placeholder="请选择 Lead" filterable>
+          <ElOption v-for="model in adoptModels" :key="model.id" :value="model.id" :label="model.id + ' · ' + (model.kind || '未知') + ' / ' + (model.provider || '未知')" />
+        </SelectField>
+        <SelectField label="接续 Executor" v-model="adoptExecutor"
+          :disabled="adoptLoading||busy"
+          clearable value-on-clear="" placeholder="请选择 Executor" filterable>
+          <ElOption v-for="model in adoptModels" :key="model.id" :value="model.id" :label="model.id + ' · ' + (model.kind || '未知') + ' / ' + (model.provider || '未知')" />
+        </SelectField>
+        <label>回测槽位（1–8）<ElInput v-model.number="adoptSlots" type="number" min="1" max="8" step="1" :disabled="busy" /></label>
       </div>
-      <div class="actions"><button type="button" class="primary" :disabled="busy||adoptLoading||!adoptLead||!adoptExecutor" @click="submitAdopt">确认接续历史研究</button><button type="button" :disabled="busy" @click="adoptTarget=null">取消</button></div>
+      <div class="actions"><ElButton type="primary" :disabled="busy||adoptLoading||!adoptLead||!adoptExecutor" @click="submitAdopt">确认接续历史研究</ElButton><ElButton :disabled="busy" @click="adoptTarget=null">取消</ElButton></div>
     </section>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="summaryLoading" class="notice">正在读取研究漏斗分页…</p>
     <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :attempts-busy="summaryLoading" @page="changeSummaryPage" @size="changeSummaryPageSize" />
     <OnDemandDetails v-if="summary" :label="'原始复盘记录 · '+summaryId.slice(0,8)"><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></OnDemandDetails>
