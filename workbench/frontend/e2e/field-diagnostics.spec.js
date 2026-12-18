@@ -144,14 +144,15 @@ test('prestudy on a narrow screen separates frozen scope, diagnostic settings an
 })
 
 test('profile field rows omit repeated scope and fingerprint only in the profile view',async({page})=>{
-  const {writes}=await install(page)
+  const {reads,writes}=await install(page)
   await page.setViewportSize({width:1710,height:980})
   const attributes=['类型','Alpha 数量','User 数量','Data Coverage','Date Coverage',
     'Pyramid Multiplier','Themes','Underutilized','Date Created']
   const table=page.getByRole('table',{name:'字段目录',exact:true})
   await page.goto('/#/data-intelligence'+query)
+  await expect(page.getByRole('tab',{name:'数据集画像'})).toHaveAttribute('aria-selected','true')
   await expect(dropdown(page,'Dataset')).toContainText('sample')
-  await page.getByRole('button',{name:'字段目录',exact:true}).click()
+  await page.getByRole('tab',{name:'字段目录',exact:true}).click()
   await page.getByLabel('字段 ID / 描述').fill(field.id)
   await page.getByRole('button',{name:'查询',exact:true}).click()
   await expect(table.getByRole('columnheader')).toHaveText([
@@ -163,7 +164,18 @@ test('profile field rows omit repeated scope and fingerprint only in the profile
   expect(await table.evaluate(el=>el.offsetWidth<=el.parentElement.clientWidth)).toBe(true)
   await expect(table.getByRole('button',{name:'查看六维诊断 example_x'})).toBeVisible()
 
+  const beforeSwitch=reads.slice()
+  await page.getByRole('tab',{name:'数据集画像'}).click()
+  await expect(table).not.toBeVisible()
+  await expect(page.getByRole('heading',{name:'字段族与代表证据'})).toBeVisible()
+  await page.getByRole('tab',{name:'字段目录'}).click()
+  await expect(page.getByLabel('字段 ID / 描述')).toHaveValue(field.id)
+  await expect(table).toBeVisible()
+  expect(reads).toEqual(beforeSwitch)
+
   await page.goto('/#/catalog')
+  await expect(page.getByRole('heading',{name:'选择研究范围'})).toBeVisible()
+  await expect(page.getByRole('tablist')).toHaveCount(0)
   await chooseScope(page,'USA','D1','TOP3000')
   await choose(page,'Dataset','sample')
   await page.locator('.form-row').getByRole('button',{name:'查询',exact:true}).click()
@@ -183,9 +195,141 @@ test('family comparison preserves the full member denominator and catalog uses t
   const panel=page.getByRole('table',{name:'全族六维观测可比性'})
   await expect(panel.getByRole('row',{name:/更新节奏/}).getByRole('cell')).toHaveText(['7 / 10','3','4','3'])
   await expect(panel.getByRole('row',{name:/分布形态/})).toContainText('未知')
-  await page.getByRole('button',{name:'字段目录',exact:true}).click()
+  await page.getByRole('tab',{name:'字段目录',exact:true}).click()
   await page.getByRole('button',{name:'查询',exact:true}).click()
   await page.getByRole('button',{name:'查看六维诊断 example_x'}).click()
   await expect(page.getByRole('dialog')).toContainText('距上次变化 < 21 日')
+  expect(writes).toEqual([])
+})
+
+test('profile tabs share scope, isolate graph navigation and keep the original category query',async({page})=>{
+  const {reads,writes}=await install(page)
+  const categories=[{id:'analyst',name:'Analyst'}]
+  const graphs=[],fields=[]
+  await page.route('**/api/catalog/datasets?**',route=>route.fulfill({json:mockDatasetPage({
+    ...scope,datasets:[{id:'sample',name:'Sample',categories:['analyst']}],complete:true,categories,missing_universes:[],
+  },new URL(route.request().url()).searchParams)}))
+  await page.route('**/api/data-profiles/structure?**',route=>{
+    const params=new URL(route.request().url()).searchParams
+    if(params.get('kind')!=='categories')return route.fallback()
+    return route.fulfill({json:{view:'categories',scope,complete:true,category_count:1,
+      unique_dataset_count:1,uncategorized_count:0,...mockPage(categories,params)}})
+  })
+  await page.route('**/api/data-profiles/graph?**',route=>{
+    const p=new URL(route.request().url()).searchParams
+    graphs.push(Object.fromEntries(p))
+    const id=p.get('category_id')||p.get('dataset_id'),member=id==='analyst'?'sample':field.id
+    return route.fulfill({json:{root:digest,version:digest,member_count:1,offset:0,next_offset:null,
+      complete:true,omitted_classification_edges:0,nodes:[{id:'from',label:id},{id:'to',label:member}],
+      edges:[{source:'from',target:'to',type:'PLATFORM_CONTAINS'}]}})
+  })
+  await page.route('**/api/catalog/fields?**',route=>{
+    fields.push(Object.fromEntries(new URL(route.request().url()).searchParams))
+    return route.fallback()
+  })
+  await page.setViewportSize({width:375,height:850})
+  await page.goto('/#/data-intelligence')
+  const tab=name=>page.getByRole('tab',{name,exact:true})
+  const visible=page.getByRole('tabpanel')
+  await expect(page.getByRole('tab')).toHaveText(['分类概览','数据集画像','字段目录','关系图谱'])
+  await expect(tab('分类概览')).toHaveAttribute('aria-selected','true')
+  await expect(page.getByText('请先在上方选择地区、延迟和股票池。')).toBeVisible()
+  await tab('分类概览').press('ArrowRight')
+  await expect(tab('数据集画像')).toBeFocused()
+  await tab('数据集画像').press('Enter')
+  await expect(tab('数据集画像')).toHaveAttribute('aria-selected','true')
+  await chooseScope(page,'USA','D1','TOP3000')
+  await expect(page.getByRole('button',{name:'查询',exact:true})).toBeDisabled()
+  await tab('分类概览').click()
+  const search=page.getByLabel('Category / Dataset 搜索')
+  await search.fill('analyst')
+  await search.press('Enter')
+  await visible.getByRole('button',{name:'分类关系图'}).click()
+  await expect(tab('关系图谱')).toHaveAttribute('aria-selected','true')
+  await expect(dropdown(page,'图谱对象')).toContainText('Analyst')
+  await visible.getByRole('button',{name:'下钻 Dataset'}).click()
+  await expect(tab('数据集画像')).toHaveAttribute('aria-selected','true')
+  await expect(dropdown(page,'Dataset')).toContainText('sample')
+  await tab('字段目录').click()
+  await page.getByText('高级筛选',{exact:true}).click()
+  await choose(page,'Type','GROUP')
+  await page.getByRole('checkbox',{name:/使用平台原生筛选/}).press('Space')
+  await page.locator('summary').filter({hasText:'高级筛选'}).click()
+  await expect(page.locator('summary').filter({hasText:'高级筛选'})).toContainText('已设置 1 项） · 平台原生筛选（联网）')
+  await tab('数据集画像').click()
+  await visible.getByRole('button',{name:'分类关系图'}).click()
+  await expect(dropdown(page,'图谱对象')).toContainText('Dataset · sample')
+  await visible.getByRole('button',{name:'查看字段'}).click()
+  await expect(tab('字段目录')).toHaveAttribute('aria-selected','true')
+  await expect(page.getByLabel('字段 ID / 描述')).toHaveValue(field.id)
+  await expect(visible.getByRole('table',{name:'字段目录'})).toContainText(field.id)
+  expect(fields).toHaveLength(1)
+  expect(fields[0]).toMatchObject({dataset_id:'sample',q:field.id})
+  expect(fields[0]).not.toHaveProperty('filter_source')
+  expect(fields[0]).not.toHaveProperty('field_type')
+  await tab('分类概览').click()
+  await expect(search).toHaveValue('analyst')
+  await expect(visible.getByRole('heading',{name:'Analyst'})).toBeVisible()
+  await page.setViewportSize({width:375,height:450})
+  await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight))
+  await tab('关系图谱').click()
+  await expect(dropdown(page,'图谱对象')).toBeInViewport()
+  await expect(visible.getByRole('table',{name:'分类关系图谱'})).toContainText(field.id)
+  expect(graphs.map(p=>p.category_id||p.dataset_id)).toEqual(['analyst','sample'])
+  await choose(page,'图谱对象','Category · Analyst')
+  await expect(visible.getByRole('table')).toHaveCount(0)
+  await visible.getByRole('button',{name:'查询图谱'}).click()
+  await expect(visible.getByRole('button',{name:'下钻 Dataset'})).toBeVisible()
+  expect(graphs[2].category_id).toBe('analyst')
+  await choose(page,'Category（可选）','Analyst')
+  await expect(visible.getByRole('button',{name:'查询图谱'})).toBeDisabled()
+  await tab('字段目录').click()
+  await expect(page.getByLabel('字段 ID / 描述')).toHaveValue('')
+  await expect(visible.getByRole('table')).toHaveCount(0)
+  await expect(visible).toHaveCount(1)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  expect(reads.filter(path=>path==='/api/data-profiles/structure')).toHaveLength(1)
+  expect(writes).toEqual([])
+})
+
+test('profile errors stay in their pane and late data cannot cross a scope change',async({page})=>{
+  const {writes}=await install(page)
+  await page.route('**/api/catalog/settings',route=>route.fulfill({json:{
+    source:'BRAIN',scopes:[{...scope,universes:['TOP3000','TOP1000']}]
+  }}))
+  await page.route('**/api/catalog/datasets?**',route=>{
+    const p=new URL(route.request().url()).searchParams
+    if(p.get('universe')!=='TOP1000')return route.fallback()
+    return route.fulfill({json:mockDatasetPage({...scope,universe:'TOP1000',
+      complete:false,missing_universes:['TOP1000'],categories:[],datasets:[]},p)})
+  })
+  let release
+  const gate=new Promise(resolve=>{release=resolve})
+  await page.route('**/api/catalog/fields?**',async route=>{
+    await gate
+    return route.fallback()
+  })
+  await page.route('**/api/data-profiles/graph?**',route=>route.fulfill({status:409,json:{error:'图谱版本已过期'}}))
+  await page.goto('/#/data-intelligence'+query)
+  await page.getByRole('button',{name:'分类关系图'}).click()
+  await expect(page.getByRole('alert')).toContainText('图谱版本已过期')
+  await page.getByRole('tab',{name:'字段目录'}).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  const request=page.waitForRequest('**/api/catalog/fields?**')
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  await request
+  await page.getByRole('tab',{name:'关系图谱'}).click()
+  await expect(page.getByRole('alert')).toContainText('图谱版本已过期')
+  await choose(page,'Universe','TOP1000')
+  await expect(page.getByText(/目录尚未完整读取/)).toBeVisible()
+  release()
+  await page.getByRole('tab',{name:'字段目录'}).click()
+  await expect(page.getByRole('button',{name:'查询',exact:true})).toHaveCount(0)
+  await choose(page,'Universe','TOP3000')
+  await expect(page.getByRole('button',{name:'查询',exact:true})).toBeEnabled()
+  await expect(page.getByRole('table',{name:'字段目录'})).toHaveCount(0)
+  await page.getByRole('tab',{name:'关系图谱'}).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'查询图谱'})).toBeDisabled()
   expect(writes).toEqual([])
 })
