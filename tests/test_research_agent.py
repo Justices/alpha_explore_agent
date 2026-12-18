@@ -1878,6 +1878,37 @@ class Testbuild_regular_batch_runner(unittest.TestCase):
             sum(name == "simulate_batch" for name, _ in self.gateway.calls), 1
         )
 
+    def test_campaign_attribution_repair_verifies_receipts_and_never_touches_platform(self):
+        from alpha_research.workflows.regular.dataset_review import DatasetReviewService, DatasetReviewError
+        self.model.fail_task_once = "attribute_results"
+        agent = build_regular_batch_runner(self.gateway, self.model, self.config, Path(self.tmp.name))
+        identity = "regular:campaign:" + "b" * 32
+        result = agent.execute(BatchSpec("slow lending signal", dataset_id="risk60", research_id=identity))
+        self.assertEqual(result["attribution_status"], "pending")
+        receipt = {k: result[k] for k in ("batch_dir", "dataset_id", "alpha_ids", "attribution_status")}
+        path = Path(receipt["batch_dir"]) / "simulation_intent.json"
+        original = path.read_bytes()
+        reviews = DatasetReviewService(runs_root=Path(self.tmp.name), state_root=Path(self.tmp_parent.name),
+            decisions=None, attribution=agent.attribution, distiller=None,
+            execute_optimization=None, recover_optimization=None)
+        before = len(self.gateway.calls)
+        model_before = len(self.model.tasks)
+        with self.assertRaises(DatasetReviewError):
+            reviews.restore_attribution("regular:campaign:" + "d" * 32, receipt)
+        with self.assertRaises(DatasetReviewError):
+            reviews.restore_attribution(identity, {**receipt, "alpha_ids": ["invented"]})
+        self.assertEqual(model_before, len(self.model.tasks))
+        self.assertFalse(reviews.restore_attribution(identity, receipt))
+        self.assertEqual(receipt["attribution_status"], "unresolved")
+        self.assertEqual(self.model.tasks[model_before:], ["attribute_results"])
+        model_before = len(self.model.tasks)
+        self.assertTrue(reviews.restore_attribution(identity, receipt))
+        self.assertEqual(receipt["attribution_status"], "complete")
+        self.assertTrue(reviews.restore_attribution(identity, receipt))
+        self.assertEqual(self.model.tasks[model_before:], ["attribute_results"])
+        self.assertEqual(before, len(self.gateway.calls))
+        self.assertEqual(original, path.read_bytes())
+
     def test_attribution_retries_only_the_unfinished_group(self):
         batch = Path(self.tmp.name)
         agent = build_regular_batch_runner(self.gateway, self.model, self.config, batch)

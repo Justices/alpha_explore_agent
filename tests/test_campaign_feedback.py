@@ -48,6 +48,29 @@ class CampaignFeedbackTests(unittest.TestCase):
             self.assertEqual(rows[0]["common_failures"], {"LOW_SHARPE": 1})
 
 
+    def test_confirmed_anchors_are_scope_bound_and_summary_counts_each_observation(self):
+        from alpha_research.workflows.regular.campaign.funnel_report import dataset_funnels
+        with tempfile.TemporaryDirectory() as directory:
+            batch = Path(directory)
+            item = {"dataset_id": "ds", "region": "USA", "delay": 1, "universe": "U"}
+            funnel = {**dict.fromkeys(COUNTS, 0), "schema_version": 1, "advisory_only": True,
+                      "economic_effectiveness_proven": False, "generation_complete": True,
+                      "target_fields": 2, "selected_anchors": 1, "unselected_anchors": 1,
+                      "admitted_families": 1, "admitted_expressions": 1, "published_expressions": 1,
+                      "failure_counts": {}, "fields": [{"field_id": "f1", "hypothesis_id": "h1"},
+                                                       {"field_id": "f2", "hypothesis_id": None}]}
+            result = {"dataset_id": "ds", "scope": item, "research_funnel": funnel}
+            (batch / "results.json").write_text(json.dumps(result), encoding="utf-8")
+            state = {"items": [item], "completed": [{"item_index": 0, "batch_dir": str(batch)}]}
+            findings = current_campaign_findings(state, item)
+            self.assertEqual(findings[0]["previous_anchor_fields"], ["f1"])
+            self.assertEqual(current_campaign_findings(state, dict(item, universe="U2")), [])
+            totals = dataset_funnels([*findings, *findings, {"dataset_id": "ds"}])
+            self.assertEqual(len(totals), 1)
+            self.assertEqual(totals[0]["target_fields"], 4)
+            self.assertEqual(totals[0]["published_expressions"], 2)
+            self.assertEqual(totals[0]["unselected_anchors"], 2)
+
     def test_repeated_attempts_and_failed_generation_are_visible_without_causal_claim(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

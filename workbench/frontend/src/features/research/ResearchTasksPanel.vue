@@ -29,7 +29,7 @@ const columns=[
 <template>
   <StatePanel title="任务列表">
     <template #actions><RouterLink to="/tasks/history">未归属的历史研究</RouterLink></template>
-    <FilterBar v-model:query="query" :direction="direction" :busy="loading" placeholder="数据集、地区、任务编号或状态" sort-label="创建时间" @search="search" @order="order" @refresh="refresh">
+    <FilterBar v-model:query="query" :direction="direction" :busy="loading && !result" placeholder="数据集、地区、任务编号或状态" sort-label="创建时间" @search="search" @order="order" @refresh="refresh">
       <div class="filter-kind">
         <span>任务类别</span>
         <ElSelect v-model="kind" aria-label="任务类别">

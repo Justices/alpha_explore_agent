@@ -218,6 +218,32 @@ test('multiple recovery choices are explicit and rejected stale evidence disable
   await expect(page.getByText(/任务状态版本已变化/)).toBeVisible()
   await expect(button).toBeDisabled()
 })
+test('a pending task list poll cannot swallow the next task search',async({page})=>{
+  const other={...task,task_id:'2'.repeat(32)}
+  const {writes}=await installTaskApi(page,[task,other])
+  await page.clock.install()
+  await page.goto('/#/tasks')
+  await expect(page.getByText('共 2 条 · 第 1/1 页')).toBeVisible()
+  await page.getByRole('searchbox',{name:'搜索'}).fill(other.task_id)
+  let release
+  const delayed=new Promise(resolve=>{release=resolve})
+  const pending=page.waitForRequest('**/api/tasks?**')
+  await page.route('**/api/tasks?**',async route=>{
+    await delayed
+    await route.fallback()
+  },{times:1})
+  await page.clock.fastForward(2500)
+  await pending
+  try{
+    const cancelled=page.waitForEvent('requestfailed',r=>new URL(r.url()).pathname==='/api/tasks')
+    await page.getByRole('button',{name:'查询',exact:true}).click()
+    await cancelled
+    await expect(page.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
+  }finally{release()}
+  await expect(page.getByRole('link',{name:'查看任务'})).toHaveAttribute('href','#/tasks/'+other.task_id)
+  expect(writes).toEqual([])
+})
+
 test('task list reads bounded server pages without detail polling and searches complete inventory',async({page})=>{
   const rows=Array.from({length:41},(_,i)=>({...task,task_id:i.toString(16).padStart(32,'0')}))
   const {reads,writes}=await installTaskApi(page,rows)

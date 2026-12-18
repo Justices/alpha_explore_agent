@@ -131,7 +131,9 @@ onUnmounted(() => {
     <template v-if="row">
       <p v-if="row.pending_simulations!==0" class="warn-text">平台在途 {{row.pending_simulations??'未知'}}，请核对远端回执。</p>
       <p v-if="row.stop_requested" class="warn-text">停止请求不撤销已发送的回测。</p>
-      <div v-if="row.model_preflight" class="task-preflight" aria-label="恢复前检查" role="region">
+      <div v-if="row.model_preflight && (row.model_preflight.pending?.length ||
+          row.model_preflight.attribution_pending || Object.keys(row.model_preflight.dataset_blocks || {}).length)"
+          class="task-preflight" aria-label="恢复前检查" role="region">
         <p v-for="entry in row.model_preflight.pending" :key="entry.call_id" class="warn-text">
           <time v-if="entry.started_at" :datetime="entry.started_at">{{localTime(entry.started_at)}} · </time>
           {{ entry.dataset_id || '未确认 Dataset' }} · {{ entry.task==='attribute_results'?'回测归因':entry.task }}
@@ -183,4 +185,10 @@ onUnmounted(() => {
   .task-summary{gap:8px 14px}
   .task-summary>.muted{margin-left:0}
 }
+</style>
+
+<style scoped>
+.task-preflight { margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--teal); overflow-wrap: anywhere; }
+.task-preflight p { margin: 4px 0; line-height: 1.65; }
+.task-preflight code { white-space: normal; font-size: .9em; }
 </style>

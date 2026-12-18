@@ -655,9 +655,7 @@ class CampaignRunner:
                         self.repository.save(state, path)
                         write_progress("研究目录未就绪，Campaign 已暂停；请核对获取失败或原证据失效的原因后恢复")
                         break
-                    # Model failures are not evidence that the next Dataset is bad.
-                    # Pause rather than consuming the entire remaining Campaign;
-                    # the attempted batch remains charged and its evidence intact.
+                    # Single-Dataset, controlled and global model failures pause this launch.
                     if isinstance(exc, (ModelError, ModelBudgetError)):
                         state["status"] = "unresolved"
                         state["error"] = str(exc)

@@ -2577,6 +2577,7 @@ CatalogPage 同时服务数据集画像与研究范围。由共享 field-metadat
 评审[任务详情子菜单需求](WORKBENCH_REFACTOR_DESIGN.md)。原 App 按完整 URL 重建详情，TaskDetailPage 用局部标签控制所有读取，直接拆为四个平级页面会丢失任务回执、重复加载详情。现有 detail、events、status 和各类结果查询足以支持分栏，无需增加服务端契约。
 
 - UX-02 由 navigation.js 定义任务子页和按 task_kind 展示的结果名称。Alpha 研究复用侧栏二级导航，在任务下显示带当前 taskId 的 RouterLink。router.js 将 /tasks/:taskId 作为同一父视图，默认子路由保留 task-detail，另设 results、events、config。保留 /tasks/history 和任务列表的原入口。窄屏沿用顶部导航布局。
+- UX-02 回归发现列表的自动刷新会在用户按下和释放查询按钮之间禁用表单。ResearchTasksPanel 只在读取中且无结果页时锁定筛选栏。保留旧页刷新的过程中，用户主动查询仍由 usePagedQuery 撤销前次读取，按现有序号丢弃旧响应。分页、查询缓存、轮询间隔和其他列表不变。
 - UI-05 App 以任务编号隔离父视图，切换同一任务子页不重新进入工作台或重启轮询。TaskDetailPage 负责详情核验、紧凑摘要、在途与失败提示及原动作契约。进度页可操作，其他页面只读。换任务时撤销读取，重新验证快照。子视图接收已核对的任务数据，无权改变动作集合。原预研提示保留，动作仍绑定同一 Task、Launch、Revision 和证据 token。
 - UI-08 先接入路由与菜单，再拆分进度、结果、事件、配置。成果页按任务类型挂载已有分页组件或认知证据，Regular 内部保留两类证据选择。将目录视图已有的可撤销读取提到 shared/state，供事件、认知和目录共用，切页卸载后忽略旧响应。无新增缓存、写入口或平台读取。
 - SRP 分离导航、任务控制与各页展示。OCP 由子路由组合已有面板。LSP 用旧链接、授权、失败及延迟响应回归验证替换。DIP、ISP、LoD 由页面使用既有接口和共享读取契约，菜单只消费当前任务类型与编号，不穿透组件或读取存储。集成后集中核对路由解析、按需请求、身份切换、浏览器历史、键盘、窄屏和操作保护，结果记录在[离线验收](OFFLINE_VALIDATION.md)。

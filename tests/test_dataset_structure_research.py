@@ -371,7 +371,10 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
     def test_diagnostic_fill_reuses_only_selected_field_and_preserves_original_task(self):
         self._managed_research(max_probes=4, prestudy=True, fill=True)
 
-    def _managed_research(self, *, max_probes, prestudy=False, deferred=False, fill=False):
+    def test_campaign_only_repair_reuses_the_original_field_pipeline_and_child_receipts(self):
+        self._managed_research(max_probes=0, repair=True)
+
+    def _managed_research(self, *, max_probes, prestudy=False, deferred=False, fill=False, repair=False):
         from tests import test_research_agent as agent_fixtures
         from alpha_research.application.regular_composition import build_regular_batch_runner
         from alpha_research.workflows.regular.batch_context import BatchSpec
@@ -615,6 +618,38 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             {"field_id": "signal_a", "variants": [proposal(e) for e in expressions]},
             {"field_id": "signal_b", "variants": [proposal("rank(signal_b)")]}]}
         agent = build_regular_batch_runner(self.gateway, self.model, self.config, source_owner.root / "runs")
+        if repair:
+            from alpha_research.workflows.regular.dataset_review import DatasetReviewService
+            self.model.fail_task_once = "attribute_results"
+            identity = "regular:campaign:" + "d" * 32
+            prior = [{"dataset_id": "risk60", "previous_anchor_fields": ["signal_a", "other_field"]},
+                     {"dataset_id": "other", "previous_anchor_fields": ["signal_b"]}]
+            result = agent.execute(BatchSpec("compare relative signals", dataset_id="risk60", field_research=True,
+                                             research_id=identity, prior_research=prior))
+            self.assertEqual(self.model.contexts["plan_dataset_structures"]["anchor_exploration"]["recently_selected"],
+                             ["signal_a"])
+            self.assertEqual(result["attribution_status"], "pending")
+            parent = Path(result["batch_dir"])
+            original = read_json(parent / "results.json")
+            children = [Path(row["batch_dir"]) for row in original["child_batches"]]
+            digests = [file_sha256(path / "simulation_intent.json") for path in children]
+            receipt = {key: result[key] for key in ("batch_dir", "dataset_id", "alpha_ids", "attribution_status")}
+            reviews = DatasetReviewService(runs_root=source_owner.root / "runs", state_root=source_owner.root,
+                decisions=None, attribution=agent.attribution, distiller=None,
+                execute_optimization=None, recover_optimization=None)
+            before = len(self.gateway.calls)
+            self.assertFalse(reviews.restore_attribution(identity, receipt))
+            self.assertEqual(receipt["attribution_status"], "unresolved")
+            prior_calls = len(self.model.tasks)
+            self.assertTrue(reviews.restore_attribution(identity, receipt))
+            self.assertEqual(self.model.tasks[prior_calls:], ["attribute_results"])
+            self.assertEqual(len(self.gateway.calls), before)
+            self.assertEqual([file_sha256(path / "simulation_intent.json") for path in children], digests)
+            updated = read_json(parent / "results.json")
+            self.assertEqual(updated["alpha_ids"], original["alpha_ids"])
+            self.assertEqual(updated["attribution_status"], "complete")
+            self.assertTrue(all(row["attribution_status"] == "complete" for row in updated["child_batches"]))
+            return
         result = agent.execute(BatchSpec("compare relative signals", dataset_id="risk60", field_research=True))
         self.assertEqual(len(result["alpha_ids"]), 4)
         comparisons = result["structure_comparisons"]["comparisons"]

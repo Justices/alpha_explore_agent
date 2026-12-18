@@ -83,7 +83,8 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
                             "campaign": target, "campaign_revision": campaign["campaign_revision"],
                             **({"model_preflight": check} if action != "delete" and check.get("pending") else {}),
                         })
-            if notes is not None and not any(key in actions for key in ("resume", "continue")):
+            if (notes is not None and not check.get("global_error")
+                    and not any(key in actions for key in ("resume", "continue", "attribute"))):
                 notes.append("原模型快照缺失，无法继续研究" if not (models.get("lead") and models.get("executor"))
                              else "Campaign 当前无可继续的研究范围或不符合原契约")
             return actions
