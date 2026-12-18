@@ -6,6 +6,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.trusted_evidence import read_trusted_json
 
 from alpha_research.workflows.regular.campaign import campaign_can_resume
+from alpha_research.workflows.regular.campaign.preflight import preflight
 from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.workflows.regular.campaign.contracts import completed_item_indexes
 from alpha_research.workflows.regular.batch_catalog import BatchCatalog
@@ -89,6 +90,8 @@ class ResearchProgressQuery:
                             "contract_compatible": compatible,
                             "campaign_id": saved.get("campaign_id"),
                             "campaign_revision": fingerprint_json(saved),
+                            "model_preflight": preflight(self.root, saved) if compatible else None,
+                            "dataset_blocks": saved.get("dataset_blocks", {}),
                             "status": saved.get("status"),
                             "continuous": saved.get("continuous", False),
                             "batches_completed": len(saved.get("completed", [])),

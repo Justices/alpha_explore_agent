@@ -24,6 +24,10 @@ export function statusLabel(value) {
   const key=value.toUpperCase()
   return Object.hasOwn(states,key) ? states[key] : value
 }
+export function taskValue(value) {
+  if (value == null || value === '') return '未知'
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
 export function scopeLabel(scope = {}) {
   const delay = scope?.delay
   return [scope?.region, delay != null && delay !== '' ? 'D'+delay : '', scope?.universe]

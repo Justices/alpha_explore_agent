@@ -121,3 +121,35 @@ def campaign_attempts(state):
                       "counts": dict(totals) if observed else None,
                       "failure_counts": dict(failure_totals) if observed else None,
                       "economic_effectiveness_proven": False}
+
+
+def recent_anchors(result, funnel):
+    """Only previously selected anchor IDs, never an inference about untested fields."""
+    if not funnel or not funnel["generation_complete"]:
+        return {}
+    fields = result["research_funnel"].get("fields")
+    if not isinstance(fields, list) or len(fields) != funnel["target_fields"]:
+        return {}
+    selected = [row.get("field_id") for row in fields
+                if isinstance(row, dict) and row.get("hypothesis_id")]
+    if (len(selected) != funnel["selected_anchors"]
+            or any(not isinstance(name, str) or not name for name in selected)
+            or len(set(selected)) != len(selected)):
+        return {}
+    return {"previous_anchor_fields": selected}
+
+
+def dataset_funnels(attempts):
+    """Aggregate all recorded attempts before filtering or paging the individual rows."""
+    groups = {}
+    for row in attempts:
+        if not isinstance(row, dict) or not isinstance(row.get("dataset_id"), str):
+            continue
+        funnel = compact_funnel(row.get("research_funnel"))
+        if not funnel:
+            continue
+        counts = groups.setdefault(row["dataset_id"], Counter())
+        counts.update({key: funnel[key] for key in (
+            "target_fields", "selected_anchors", "unselected_anchors", "admitted_families",
+            "rejected_families", "published_expressions", "readback_alpha_count")})
+    return [{"dataset_id": name, **counts} for name, counts in sorted(groups.items())]

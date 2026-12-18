@@ -24,9 +24,14 @@ class RegularCampaign:
         if type(used) is not int or not 0 <= used <= self.attempt_limit:
             raise ValueError("Campaign consumed budget is invalid")
         pending = self.record.get("pending_batches", [])
+        held = self.record.get("held_attempts", [])
+        if (not isinstance(held, list) or any(type(n) is not int for n in held)
+                or len(held) != len(set(held))):
+            raise ValueError("invalid deferred Campaign schedule")
         if (not isinstance(pending, list) or type(reserved) is not int or reserved < 0
                 or reserved != len(pending) + int(self.record.get("active_item") is not None)
-                or used + reserved > self.attempt_limit):
+                or used + reserved + len(held) > self.attempt_limit
+                or any(not 1 <= n <= used + reserved + len(held) for n in held)):
             raise ValueError("Campaign reservation is invalid")
         by_dataset = {}
         for index, item in enumerate(self.items):
@@ -52,19 +57,22 @@ class RegularCampaign:
             raise ValueError("Campaign schedule does not cover its budget")
         self.last_attempt = {self.items[index]["dataset_id"]: attempt
                              for attempt, index in enumerate(self.schedule, start=1)}
-        attempts = set()
+        attempts = set(held)
+        if attempts.intersection(row.get("attempt") for row in
+                                 self.record.get("completed", []) + self.record.get("failures", [])):
+            raise ValueError("a completed Campaign attempt cannot be held")
         for entry in pending:
             attempt = entry.get("attempt") if isinstance(entry, dict) else None
-            if (type(attempt) is not int or not 1 <= attempt <= used + reserved
+            if (type(attempt) is not int or not 1 <= attempt <= self.started_count
                     or attempt in attempts or entry.get("item_index") != self.schedule[attempt - 1]
                     or not isinstance(entry.get("batch_dir"), str) or not entry["batch_dir"]
                     or not isinstance(entry.get("started_at"), str)
-                    or entry.get("recovery_code") not in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}):
+                    or entry.get("recovery_code") not in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING", "DATASET_RECOVERY_REQUIRED"}):
                 raise ValueError("Campaign pending batch identity is invalid")
             attempts.add(attempt)
         if self.record.get("active_item") is not None:
             attempt = self.active_attempt
-            if (type(attempt) is not int or not 1 <= attempt <= used + reserved
+            if (type(attempt) is not int or not 1 <= attempt <= self.started_count
                     or attempt in attempts or self.record["active_item"] != self.schedule[attempt - 1]):
                 raise ValueError("Campaign active attempt is invalid")
 
@@ -85,7 +93,19 @@ class RegularCampaign:
     @property
     def started_count(self):
         budget = self.record["budget"]
-        return budget["used"]["batches"] + budget["reserved"]["batches"]
+        # Cursor in the fixed schedule. Held positions are neither charged nor reserved.
+        return budget["used"]["batches"] + budget["reserved"]["batches"] + len(self.record.get("held_attempts", []))
+
+    def hold_next(self):
+        if self.record.get("active_item") is not None or self.started_count >= self.attempt_limit:
+            raise ValueError("no unstarted Campaign position to defer")
+        self.record.setdefault("held_attempts", []).append(self.started_count + 1)
+
+    def next_held(self, blocked):
+        for attempt in self.record.get("held_attempts", []):
+            if self.items[self.schedule[attempt - 1]]["dataset_id"] not in blocked:
+                return attempt
+        return None
 
     @property
     def active_attempt(self):
@@ -93,6 +113,7 @@ class RegularCampaign:
 
     def settled_attempts(self):
         pending = {row["attempt"] for row in self.record.get("pending_batches", [])}
+        pending.update(self.record.get("held_attempts", []))
         if self.record.get("active_item") is not None:
             pending.add(self.active_attempt)
         return set(range(1, self.started_count + 1)) - pending
@@ -128,7 +149,7 @@ class RegularCampaign:
                      active_started_at=entry["started_at"], active_batch_ref=entry["batch_dir"], status="running")
         return entry
 
-    def reserve(self, index, *, resuming):
+    def reserve(self, index, *, resuming, held_attempt=None):
         state = self.record
         if not 0 <= index < len(self.items):
             raise ValueError("Campaign item is outside the schedule")
@@ -137,11 +158,14 @@ class RegularCampaign:
         if state.get("active_item") is not None and state["active_item"] != index:
             raise ValueError("another Campaign item still owns the reservation")
         if not resuming:
-            if state.get("active_item") is not None or self.started_count >= self.attempt_limit:
+            attempt = self.started_count + 1 if held_attempt is None else held_attempt
+            if state.get("active_item") is not None or not 1 <= attempt <= self.attempt_limit:
                 raise ValueError("Campaign has no unreserved attempt")
-            if self.schedule[self.started_count] != index:
+            if self.schedule[attempt - 1] != index:
                 raise ValueError("Campaign scheduling order changed")
-            state["active_attempt"] = self.started_count + 1
+            if held_attempt is not None:
+                state["held_attempts"].remove(attempt)
+            state["active_attempt"] = attempt
             state["budget"]["reserved"]["batches"] += 1
         state["active_item"] = index
         if not resuming:

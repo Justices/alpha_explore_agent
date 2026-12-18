@@ -14,6 +14,8 @@ from alpha_research.simulation.budget import SimulationBudgetExceeded
 from uuid import uuid4
 
 from alpha_research.state.store import atomic_write_json
+from alpha_research.state.filesystem import LocalFileSystem as FS
+from alpha_research.workflows.regular.batch_repository import BatchRepository
 
 
 from alpha_research.domain.events import emit_execution_event
@@ -28,7 +30,9 @@ FINAL_STATUSES = frozenset({"complete", "no_selection"})
 
 def _read_required(path):
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not FS.is_symlink_free(path):
+            raise ValueError("untrusted Dataset receipt path")
+        data = json.loads(FS.path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise DatasetReviewError(
             f"Dataset review evidence missing or unreadable: {Path(path).name}"
@@ -156,6 +160,46 @@ class DatasetReviewService:
             measured,
             None,
         )
+
+    def restore_attribution(self, research_id, receipt):
+        """Inspect every group before invoking only the saved-result attribution path."""
+        parent = Path(receipt["batch_dir"])
+        dataset = receipt["dataset_id"]
+        if (not FS.is_symlink_free(parent) or not parent.resolve().is_relative_to(self.runs_root)
+                or not receipt.get("alpha_ids")):
+            raise DatasetReviewError("invalid Campaign receipt path")
+        result = _read_required(parent / "results.json")
+        if (result.get("dataset_id") != dataset or result.get("alpha_ids") != receipt["alpha_ids"]
+                or result.get("pending_groups")):
+            raise DatasetReviewError("original Campaign readback is incomplete")
+        groups = result.get("child_batches", [receipt])
+        if not isinstance(groups, list) or not groups:
+            raise DatasetReviewError("Campaign group evidence missing")
+        verified = []
+        for group in groups:
+            child = Path(group["batch_dir"])
+            if not FS.is_symlink_free(child) or (child != parent and child.resolve().parent != parent / "execution"):
+                raise DatasetReviewError("unexpected child readback owner")
+            repository = BatchRepository(child)
+            context = repository.load_context()
+            if context.research_id != research_id or context.dataset_id != dataset:
+                raise DatasetReviewError("attribution belongs to another Campaign or Dataset")
+            rows = repository.production_receipt().rows
+            ids = [row["alpha_id"] for row in rows]
+            saved = _read_required(child / "results.json")
+            if (not ids or ids != group["alpha_ids"] or ids != saved.get("alpha_ids")
+                    or saved.get("scope") != context.scope or saved.get("dataset_id") != dataset
+                    or set(saved.get("gate") or {}) != set(ids)
+                    or set(saved.get("readback") or {}) != set(ids)
+                    or _read_required(child / "simulation_intent.json").get("status") != "READ_BACK"):
+                raise DatasetReviewError("attribution evidence differs from verified readback")
+            verified.extend(ids)
+        if verified != receipt["alpha_ids"] or len(set(verified)) != len(verified):
+            raise DatasetReviewError("Campaign child Alpha identities changed")
+        _, _, pending = self._batch_evidence(dataset, receipt)
+        if "child_batches" in result:
+            BatchRepository(parent).record_results()
+        return pending is None
 
     def _batch_evidence(self, dataset_id, receipt):
         """Verify either a simple production batch or a multi-child field-plan batch.
@@ -380,7 +424,7 @@ class DatasetReviewService:
         _save(path, review)
 
         identity = DecisionIdentity.for_research(
-            f"regular:campaign:{campaign_id}", batch_dir=directory
+            f"regular:campaign:{campaign_id}", batch_dir=directory, dataset_id=dataset_id
         )
         context = {
             "objective": request["objective"],

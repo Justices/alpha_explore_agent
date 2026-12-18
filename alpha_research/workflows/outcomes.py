@@ -26,6 +26,7 @@ def campaign_outcome(result):
     status = result.get("status")
     disposition = {
         "scope_complete": Disposition.COMPLETED,
+        "attribution_complete": Disposition.COMPLETED,
         "budget_complete": Disposition.COMPLETED,
         "partial": Disposition.PARTIAL,
         "simulation_budget_exhausted": Disposition.PARTIAL,

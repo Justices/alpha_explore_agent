@@ -293,7 +293,7 @@ class BatchContext:
 
     @property
     def decision_identity(self):
-        return DecisionIdentity.for_research(self.research_id, batch_dir=self.batch_dir)
+        return DecisionIdentity.for_research(self.research_id, batch_dir=self.batch_dir, dataset_id=self.dataset_id)
 
     @property
     def optional_cognition(self):

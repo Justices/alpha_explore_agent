@@ -6,6 +6,8 @@ from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION, r
 from alpha_research.simulation.ports import CaseBinding, PlatformCasePort
 
 from alpha_research.workflows.regular.campaign.runner import CampaignRunner
+from alpha_research.workflows.regular.campaign.preflight import require_recovery
+from alpha_research.workflows.regular.campaign.attribution import recover_attribution
 from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
 from alpha_research.workflows.regular.campaign.continuation import enable_continuation
 from pathlib import Path
@@ -71,6 +73,7 @@ class CampaignExecution:
         execution_context=None,
         recovery_batch=None,
         resume_campaign_id=None,
+        attribution_only=False,
         saved_pilot=False,
     ):
         """Execute every eligible scope item by default.
@@ -112,6 +115,9 @@ class CampaignExecution:
             )
         research_id = f"regular:campaign:{campaign_id}"
         execution_context = execution_context or ExecutionContext()
+        if attribution_only and (not resume_campaign_id or recovery_batch is not None or saved_pilot
+                                 or execution_context.controlled):
+            raise ValueError("独立归因只能使用原 Campaign 已读回的批次")
         if type(continuous) is not bool:
             raise ValueError("continuous must be boolean")
         if continuous and (saved_pilot or execution_context.controlled):
@@ -146,6 +152,12 @@ class CampaignExecution:
                 raise ValueError("saved Campaign scope evidence reference is missing")
             if state.get("request") != request:
                 raise ValueError("saved Campaign request does not match")
+            check = require_recovery(state_root, state, attribution_only=attribution_only)
+            if attribution_only:
+                return recover_attribution(state, path, reviews=self.reviews, repository=self.repository,
+                                           stop_flag=self.stop_flag, workspace=state_root)
+            if check["blocked"] and (execution_context.controlled or saved_pilot):
+                raise ValueError("受控任务仍有未结算模型调用")
             if continuous:
                 enable_continuation(state)
                 self.repository.save(state, path)
@@ -507,7 +519,9 @@ class CampaignExecution:
             "subtasks": state["subtasks"],
             "dataset_reviews": state.get("dataset_reviews", {}),
             "unselected_dataset_ids": state["plan"].get("unselected_dataset_ids", []),
-            "unresolved": state["plan"]["unresolved"],
+            "unresolved": [*state["plan"]["unresolved"], *(
+                {"dataset_id": dataset, "reason": reason}
+                for dataset, reason in state.get("dataset_blocks", {}).items())],
             "state_path": str(path),
             "summary_path": str(summary_path),
             "iteration_session_id": campaign_id,

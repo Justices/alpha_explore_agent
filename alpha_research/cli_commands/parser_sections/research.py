@@ -47,6 +47,8 @@ def register_research_commands(sub, path_argument):
     campaign_target = campaign.add_mutually_exclusive_group(required=True)
     campaign_target.add_argument("--objective")
     campaign_target.add_argument("--resume-campaign", metavar="ID", help="resume a saved Campaign")
+    campaign.add_argument("--attribution-only", action="store_true",
+                          help="recover only saved Campaign attributions, without simulations")
     campaign.add_argument("--region")
     campaign.add_argument("--dataset", action="append")
     campaign.add_argument("--category")

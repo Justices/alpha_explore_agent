@@ -67,11 +67,12 @@ class RegularWorkflow:
         )
 
     def resume(self, session, recovery):
-        if recovery.kind == "campaign":
+        if recovery.kind in {"campaign", "attribution"}:
             return campaign_outcome(
                 self.campaigns.execute(
                     **session.request.campaign_arguments(),
                     resume_campaign_id=recovery.target,
+                    **({"attribution_only": True} if recovery.kind == "attribution" else {}),
                     execution_context=self.execution_context,
                 )
             )

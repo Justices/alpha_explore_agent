@@ -7,11 +7,17 @@ a{color:var(--teal)}a:focus-visible,button:focus-visible,summary:focus-visible{o
 .logo{display:grid;place-items:center;background:#183f42;color:var(--teal);border:1px solid #2a6a67;border-radius:11px;width:39px;height:39px;font-size:27px;line-height:1}
 .sidebar nav{overflow-y:auto;display:flex;flex-direction:column;gap:6px;flex:1;padding:3px}
 .domain-link,.domain-submenu a{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:8px;color:#b7c5d7;text-decoration:none;font-weight:600}
-.sidebar nav .domain-active,.domain-submenu a.router-link-active{background:#173a3b;color:#75efda}
+.sidebar nav .domain-active,.domain-submenu a[aria-current=page]{background:#173a3b;color:#75efda}
 .domain-link:last-child{margin-top:auto}
 .domain-link:hover,.domain-submenu a:hover{background:#1a293b;color:var(--text)}
 .domain-submenu{display:grid;gap:3px;padding-left:10px;border-left:1px solid var(--line);margin-left:22px}
 .domain-submenu a{padding:7px 10px;font-size:13px;font-weight:500}
+.task-submenu{display:grid;gap:3px;margin-top:6px;padding-top:10px;border-top:1px solid var(--line)}
+.task-submenu>span{padding:0 10px 3px;color:var(--muted);font-size:12px}
+.task-submenu a[aria-current=page]{box-shadow:inset 3px 0 var(--teal);font-weight:650}
+.page-title{display:flex;align-items:center;gap:10px;color:var(--muted)}
+.page-title h1{color:var(--text)}
+.page-title>span{color:#c5d1df;font-size:15px}
 .main{margin-left:210px}
 .page-heading,.page-body{max-width:1500px;margin:auto;padding:20px 28px}
 .page-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:0}
@@ -47,6 +53,10 @@ summary:hover{color:var(--teal)}
   .domain-link .el-icon{width:15px}
   .domain-submenu{grid-column:1/-1;grid-row:3;margin:0;display:flex;flex-wrap:wrap;padding:5px 0 0;border:0}
   .domain-submenu a{padding:5px 8px;font-size:12px}
+  .task-submenu{flex:1 0 100%;grid-template-columns:repeat(4,auto);margin:0;padding-top:4px}
+  .task-submenu>span{display:none}
+  .task-submenu a{justify-content:center;text-align:center;padding:7px 2px}
+  .task-submenu a[aria-current=page]{box-shadow:inset 0 -2px var(--teal)}
   .main{margin:0}
   .page-heading,.page-body{padding:14px 12px 0}
   .header-actions{gap:5px}

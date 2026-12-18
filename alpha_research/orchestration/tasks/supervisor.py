@@ -376,12 +376,14 @@ class TaskSupervisor:
             self.admission.retire(task_id)
             return row
 
-    def resume(self, task_id, target, workflow, *, continuous=False):
+    def resume(self, task_id, target, workflow, *, continuous=False, attribution_only=False):
+        if attribution_only and continuous:
+            raise ValueError("归因恢复不能启用持续研究")
         return self._resume(
             task_id,
             lambda workspace, row: self.recovery.command(
                 self.tasks.binding(task_id), row, target, workflow,
-                **({"continuous": True} if continuous else {}),
+                **({"attribution_only": True} if attribution_only else {"continuous": True} if continuous else {}),
             ),
         )
 

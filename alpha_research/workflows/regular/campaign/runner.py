@@ -33,6 +33,7 @@ from alpha_research.workflows.regular.campaign.iteration_projection import (
     sync_campaign_iterations,
 )
 from alpha_research.workflows.regular.campaign.continuation import advance_round
+from alpha_research.workflows.regular.campaign.preflight import preflight
 
 
 logger = get_logger(__name__)
@@ -75,6 +76,41 @@ class CampaignRunner:
             self.execution_context.policy.allow_dataset_optimization
         )
         self.reviewed_this_run = set()
+        self.blocked = {}
+        self.datasets = {item["dataset_id"] for item in campaign.items}
+        self.isolated = len(self.datasets) > 1 and not self.execution_context.controlled
+
+    def block_dataset(self, dataset, reason):
+        self.blocked[dataset] = reason
+        self.campaign.record["dataset_blocks"] = dict(self.blocked)
+        write_progress(f"{dataset} · 暂停此 Dataset，保留原证据 · {reason}")
+
+    def check_calls(self):
+        state = self.campaign.record
+        report = preflight(self.state_root, state)
+        for dataset, reason in report["blocked"].items():
+            if self.blocked.get(dataset) != reason:
+                self.block_dataset(dataset, reason)
+        if report["global_error"] or (self.blocked and not self.isolated):
+            state["status"] = "unresolved"
+            state["error"] = report["global_error"] or "受控执行存在待核对模型调用"
+            write_progress(state["error"])
+            return False
+        return True
+
+    def can_isolate_failure(self, exc, dataset):
+        if not self.isolated:
+            return False
+        if isinstance(exc, ModelBudgetError):
+            # Policy changes, duplicate call IDs and locks are not Dataset failures.
+            return dataset in preflight(self.state_root, self.campaign.record)["blocked"]
+        if isinstance(exc, GatewayError):
+            return (exc.code in CATALOG_FAILURE_CODES | SIMULATION_FAILURE_MESSAGES.keys() |
+                    {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
+                    and exc.code not in {"CATALOG_CREDENTIALS_UNAVAILABLE", "CATALOG_AUTHORIZATION_REJECTED",
+                                         "CATALOG_RATE_LIMITED", "CATALOG_NETWORK_ERROR", "CATALOG_LOCAL_IO_ERROR"})
+        return (isinstance(exc, (ModelError, ResearchError, ManualCatalogRequired, ValueError))
+                and network_recovery_code(exc) not in {"CONNECTION_UNAVAILABLE", "NETWORK_READ_UNAVAILABLE"})
 
     def sync_iteration_ledger(self):
         sync_campaign_iterations(self.campaign.record, self.iteration_ledger)
@@ -97,7 +133,8 @@ class CampaignRunner:
         reviews = state.setdefault("dataset_reviews", {})
         for dataset_id, last in last_attempt.items():
             if (
-                not self.campaign.dataset_ready(dataset_id)
+                dataset_id in self.blocked
+                or not self.campaign.dataset_ready(dataset_id)
                 or dataset_id in reviewed_this_run
             ):
                 continue
@@ -183,6 +220,11 @@ class CampaignRunner:
                 "ModelError",
                 "ModelBudgetError",
             }:
+                if self.isolated and reviews[dataset_id].get("error_type") == "ModelError":
+                    self.block_dataset(dataset_id, "Dataset 复盘的模型调用待核对")
+                    if not self.check_calls():
+                        return False
+                    continue
                 state["status"] = "unresolved"
                 state["error"] = "Dataset review requires recovery before new research"
                 self.repository.save(state, path)
@@ -209,35 +251,64 @@ class CampaignRunner:
         history = self.history
         gateway = self.gateway
         attempted = set()
+        # Transient faults are retried only on an explicit new launch. Durable
+        # model reservations are checked again before any batch is selected.
+        state.pop("dataset_blocks", None)
+        if not self.check_calls():
+            return
+        if resume_batch is not None and items[state["active_item"]]["dataset_id"] in self.blocked:
+            self.campaign.defer(batch_dir=resume_batch, reason="原批次模型调用未结算",
+                                recovery_code="DATASET_RECOVERY_REQUIRED")
+            self.repository.save(state, path)
+            resume_batch = None
         while self.campaign.continuous or state["budget"]["used"]["batches"] < attempt_limit:
             if resume_batch is None and self.finish_ready_datasets() is False:
                 break
             if self.stop_flag and self.stop_flag.exists() and resume_batch is None:
                 state["status"] = "user_stopped"
                 break
+            if self.blocked and self.datasets <= self.blocked.keys():
+                state.update(status="unresolved", error="所有 Dataset 均待核对，已停止调度")
+                break
+            held = self.campaign.next_held(self.blocked) if resume_batch is None else None
             if resume_batch is None:
                 pending = next((row for row in state.get("pending_batches", [])
-                                if row["attempt"] not in attempted), None)
+                                if row["attempt"] not in attempted
+                                and items[row["item_index"]]["dataset_id"] not in self.blocked), None)
                 if pending is not None:
                     entry = self.campaign.activate_pending(pending["attempt"])
                     self.repository.save(state, path)
                     if self.recovery is None:
                         raise ValueError("Campaign pending recovery capability is unavailable")
-                    resume_batch = self.recovery.reconcile(state, Path(entry["batch_dir"]).resolve())
+                    try:
+                        resume_batch = self.recovery.reconcile(state, Path(entry["batch_dir"]).resolve())
+                    except ValueError:
+                        if not self.isolated or not self.recovery.owns_active_batch(state, entry["batch_dir"]):
+                            raise
+                        self.campaign.defer(batch_dir=entry["batch_dir"], reason=entry["reason"],
+                                            recovery_code=entry["recovery_code"])
+                        self.block_dataset(items[entry["item_index"]]["dataset_id"], "原批次执行证据待核对")
+                        self.repository.save(state, path)
+                        continue
                     if resume_batch is None:
-                        raise ValueError("pending Campaign batch lost its execution identity")
-                elif self.campaign.started_count >= attempt_limit and not self.campaign.continuous:
+                        if state.get("active_item") is not None:
+                            raise ValueError("pending Campaign batch lost its execution identity")
+                        self.repository.save(state, path)
+                        continue
+                elif held is None and self.campaign.started_count >= attempt_limit and not self.campaign.continuous:
                     state["status"] = "unresolved"
-                    state["error"] = f"尚有 {len(state.get('pending_batches', []))} 批回测待恢复，预算预留已保留"
+                    state["error"] = ("部分 Dataset 待核对，未启动位置不扣批次预算" if self.blocked else
+                                      f"尚有 {len(state.get('pending_batches', []))} 批回测待恢复，预算预留已保留")
                     break
-                elif state.get("pending_batches"):
+                elif (state.get("pending_batches")
+                      and getattr(gateway, "supports_deferred_simulations", False) is True):
                     capacity = available_slots(gateway)
                     if capacity["available"] == 0:
                         state["status"] = "unresolved"
                         state["error"] = "未决回测已占满可用槽位；保留原计划，恢复后继续"
                         write_progress(state["error"])
                         break
-                if resume_batch is None and self.campaign.started_count >= attempt_limit:
+                if resume_batch is None and held is None and self.campaign.started_count >= attempt_limit:
                     if not advance_round(self.campaign):
                         self.repository.save(state, path)
                         write_progress(state["error"])
@@ -249,16 +320,23 @@ class CampaignRunner:
                         **state["continuation"]["rounds"][-1],
                     })
                     write_progress("持续研究 · 根据已有结果安排下一轮，未决回测继续独立保留")
-            used = (self.campaign.active_attempt - 1 if resume_batch is not None
-                    else self.campaign.started_count)
+            if resume_batch is not None:
+                held = None
+                used = self.campaign.active_attempt - 1
+            else:
+                used = held - 1 if held is not None else self.campaign.started_count
             if resume_batch is not None:
                 index = state["active_item"]
             else:
                 index = schedule[used]
             item = items[index]
+            if item["dataset_id"] in self.blocked:
+                self.campaign.hold_next()
+                self.repository.save(state, path)
+                continue
             batch_label = str(used + 1) if self.campaign.continuous else f"{used + 1}/{attempt_limit}"
             write_progress(f"开始执行第 {batch_label} 批 · {item['dataset_id']}" + (" · 持续研究" if self.campaign.continuous else ""))
-            self.campaign.reserve(index, resuming=resume_batch is not None)
+            self.campaign.reserve(index, resuming=resume_batch is not None, held_attempt=held)
             attempted.add(self.campaign.active_attempt)
             self.repository.save(state, path)
             emit_event(
@@ -365,7 +443,6 @@ class CampaignRunner:
                         execution_context=execution_context,
                         **resume_kwargs,
                     )
-                    resume_batch = None
                 batch_dir = (
                     result.get("batch_dir") if isinstance(result, dict) else None
                 )
@@ -494,6 +571,21 @@ class CampaignRunner:
                             reason += "；存在回测执行证据，须按原意图核验"
                     elif generation_pending and not evidence_present and not isinstance(exc, BatchRecoveryRequired) and code is None:
                         reason = "表达式生成未完成；已保存原批次，请核对生成记录后恢复"
+                    pending_simulation = code in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
+                    can_reserve_slot = getattr(gateway, "supports_deferred_simulations", False) is True
+                    if (self.can_isolate_failure(exc, item["dataset_id"]) and batch_ref
+                            and (not evidence_present or can_reserve_slot)
+                            and (not pending_simulation or (evidence_present and can_reserve_slot))
+                            and self.recovery and self.recovery.owns_active_batch(state, batch_ref)):
+                        self.campaign.defer(batch_dir=batch_ref, reason=reason,
+                                            recovery_code=code if pending_simulation else "DATASET_RECOVERY_REQUIRED")
+                        self.block_dataset(item["dataset_id"], reason)
+                        resume_batch = None
+                        can_continue = self.check_calls()
+                        self.repository.save(state, path)
+                        if can_continue:
+                            continue
+                        break
                     if (code in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
                             and not dataset_queue
                             and evidence_present and not execution_context.controlled
@@ -549,6 +641,14 @@ class CampaignRunner:
                     write_progress(
                         f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}{detail}"
                     )
+                    if self.can_isolate_failure(exc, item["dataset_id"]):
+                        reason = failure_reason if catalog_missing else f"{type(exc).__name__} · 本批研究证据待核验"
+                        self.block_dataset(item["dataset_id"], reason)
+                        can_continue = self.check_calls()
+                        self.repository.save(state, path)
+                        if can_continue:
+                            continue
+                        break
                     if catalog_missing:
                         state["status"] = "unresolved"
                         state["error"] = failure_reason
@@ -589,6 +689,11 @@ class CampaignRunner:
                 )
                 raise
             self.campaign.complete(receipt)
+            resume_batch = None
+            can_continue = True
+            if receipt.get("attribution_status") in {"pending", "unresolved"}:
+                write_progress(f"{item['dataset_id']} · 回测已读回，归因待单独恢复")
+                can_continue = self.check_calls()
             completed_label = str(len(state['completed'])) if self.campaign.continuous else f"{len(state['completed'])}/{attempt_limit}"
             write_progress(f"已完成 {completed_label} 批")
             self.repository.save(state, path)
@@ -606,13 +711,15 @@ class CampaignRunner:
                     "budget_used": state["budget"]["used"]["batches"],
                 },
             )
+            if not can_continue:
+                break
             if result.get("budget_exhausted"):
                 state["status"] = "simulation_budget_exhausted"
                 self.repository.save(state, path)
                 break
         else:
             review_ready = self.finish_ready_datasets()
-            if review_ready is False:
+            if review_ready is False or self.blocked:
                 state["status"] = "unresolved"
             elif self.stop_flag and self.stop_flag.exists():
                 state["status"] = "user_stopped"

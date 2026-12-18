@@ -9,7 +9,7 @@ import { fieldAttributeColumns,platformCatalogColumns,fieldMetadataLabel } from 
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import SelectField from '../../shared/ui/SelectField.vue'
-import { useCatalogRead } from './useCatalogRead.js'
+import { useLatestRead } from '../../shared/state/useLatestRead.js'
 
 const props=defineProps({scope:Object,category:String,datasets:Array,disabled:Boolean,profile:Boolean})
 const dataset=defineModel('dataset',{type:String,required:true})
@@ -17,7 +17,7 @@ const q=ref(''),filters=ref({}),filterOpen=ref(false)
 const filterCount=computed(()=>appendFieldFilters(new URLSearchParams(),filters.value).size)
 const invalid=computed(()=>validateFieldFilters(filters.value))
 const fieldColumns=computed(()=>props.profile?fieldAttributeColumns:platformCatalogColumns)
-const {result:fields,error,loading,read,reset}=useCatalogRead()
+const {result:fields,error,loading,read,reset}=useLatestRead()
 const cursors=ref([null]),fieldPage=ref(0)
 watch([dataset,q,filters,()=>props.scope,()=>props.category],reset,{flush:'sync'})
 

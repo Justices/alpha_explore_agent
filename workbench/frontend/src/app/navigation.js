@@ -1,15 +1,32 @@
-// Product domains own their destinations; data construction has a separate submenu.
+const taskPath = '/tasks/:taskId'
+export const taskSections = [
+  {name:'task-detail', path:'', label:'执行进度'},
+  {name:'task-results', path:'results', label:'任务结果'},
+  {name:'task-events', path:'events', label:'日志与事件'},
+  {name:'task-config', path:'config', label:'任务配置'}
+]
+
+export function taskSectionLabel(section, kind) {
+  if (section.name === 'task-results') {
+    if (kind === 'alpha') return '研究成果与复盘'
+    if (kind === 'prestudy') return '字段诊断结果'
+  }
+  return section.label
+}
+
 export const navigation = [
   {id:'workspace',label:'研究总览',entry:'overview',pages:[
     ['overview','/overview','研究总览','Alpha 研究工作台','查看研究活动与成果。']
   ]},
-  {id:'execution',label:'Alpha 研究',entry:'tasks',pages:[
+  {id:'execution',label:'Alpha 研究',entry:'tasks',sidebar:true,pages:[
     ['tasks','/tasks','研究任务','研究任务','统一追踪 Alpha、认知、预研及计划任务。'],
     ['research','/research','新建研究','创建 Alpha 研究','Regular（含 PPA）、Super 与指定 Alpha 优化。'],
     ['history','/tasks/history','历史证据','历史研究证据','核对未归属研究和原始回执。',true],
-    ['task-detail','/tasks/:taskId','任务详情','任务详情','执行进度、成果、事件与配置。',true]
+    ...taskSections.map(({name,path,label})=>[
+      name, path ? taskPath+'/'+path : taskPath, label, '任务详情', label, true
+    ])
   ]},
-  {id:'data',label:'数据画像',entry:'fields',pages:[
+  {id:'data',label:'数据画像',entry:'fields',sidebar:true,pages:[
     ['data-profile-build','/data/build','归类与画像构建','数据认知构建','独立构建 Dataset 分类、字段分类及有来源的语义画像。'],
     ['fields','/data/fields','字段画像','字段画像','本地六维诊断及原生定义。'],
     ['data-intelligence','/data-intelligence','数据集画像','数据集画像与分类','Dataset、Category、分类与关系图谱。'],

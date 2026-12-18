@@ -1,7 +1,7 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 
 // Each pane keeps its own response. Only the latest read may update it.
-export function useCatalogRead(){
+export function useLatestRead(){
   const result=shallowRef(null),error=ref(''),loading=ref(false)
   let controller
   function reset(){

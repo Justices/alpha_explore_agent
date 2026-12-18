@@ -1,6 +1,15 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-export default createRouter({
-  history:createWebHashHistory('/'),
+import { pageByName, taskSections } from './navigation.js'
+
+const taskViews = {
+  'task-detail': () => import('../features/research/TaskProgress.vue'),
+  'task-results': () => import('../features/research/TaskResults.vue'),
+  'task-events': () => import('../features/research/TaskEvents.vue'),
+  'task-config': () => import('../features/research/TaskConfig.vue')
+}
+
+export const createWorkbenchRouter = (history = createWebHashHistory('/')) => createRouter({
+  history,
   scrollBehavior(to,from,saved){ return saved || {top:0} },
   routes:[
     {path:'/',redirect:'/overview'},
@@ -8,7 +17,11 @@ export default createRouter({
     {path:'/research',name:'research',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'launch'}},
     {path:'/tasks',name:'tasks',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'tasks'}},
     {path:'/tasks/history',name:'history',component:()=>import('../features/research/ResearchPage.vue'),props:{mode:'history'}},
-    {path:'/tasks/:taskId',name:'task-detail',component:()=>import('../features/research/TaskDetailPage.vue'),props:true},
+    {
+      path:pageByName['task-detail'].path, component:()=>import('../features/research/TaskDetailPage.vue'),
+      props:true, meta:{taskDetail:true},
+      children:taskSections.map(({name,path})=>({name,path,component:taskViews[name]}))
+    },
     {path:'/data/build',name:'data-profile-build',component:()=>import('../features/cognition/DataProfileBuildPage.vue')},
     {path:'/data/fields',name:'fields',component:()=>import('../features/catalog/LocalFieldProfilesPage.vue')},
     {path:'/system',name:'system',component:()=>import('../features/system/SystemPage.vue')},

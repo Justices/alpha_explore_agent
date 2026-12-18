@@ -56,7 +56,7 @@ class CampaignCoverageProjection:
                 "dataset_id": item["dataset_id"], "combinations": [],
                 "completed_batches": 0, "status": "eligible",
             })
-            if index in pending:
+            if item["dataset_id"] in state.get("dataset_blocks", {}) or index in pending:
                 status = "unresolved"
                 group["status"] = "unresolved"
             elif index == state.get("active_item"):

@@ -19,7 +19,7 @@ ACTIVE = {"queued", "running", "recovering", "execution_unknown"}
 RECOVERY_STATES = {"exited", "execution_unknown", "cancelled"}
 
 
-def task_actions(row, binding, *, recovery_choices=None, action_versions=None, notes=None):
+def task_actions(row, binding, *, recovery_choices=None, action_versions=None, notes=None, diagnostics=None):
     """Return action-to-target mapping; never accept a browser-supplied path."""
     actions = {}
     task_id = row["task_id"]
@@ -54,7 +54,18 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
             campaign = campaigns[0]
             target = campaign["campaign_id"]
             models = row.get("models") or {}
-            if compatible and status != "cancelled" and campaign.get("contract_compatible") and models.get("lead") and models.get("executor"):
+            check = campaign.get("model_preflight") or {}
+            if diagnostics is not None:
+                diagnostics.update(check, dataset_blocks=campaign.get("dataset_blocks", {}))
+            if notes is not None:
+                if check.get("global_error"):
+                    notes.append(check["global_error"])
+                elif check.get("blocked"):
+                    notes.append("未结算的模型调用已隔离，恢复时仅推进其他 Dataset")
+            if (compatible and status != "cancelled" and campaign.get("contract_compatible")
+                    and models.get("lead") and models.get("executor") and not check.get("global_error")):
+                if check.get("attribution_ready") and status == "exited":
+                    actions["attribute"] = target
                 if campaign.get("resumable"):
                     actions["resume"] = target
                 if campaign.get("can_enable_continuation"):
@@ -64,12 +75,13 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
             if campaign.get("has_summary"):
                 actions["summary"] = target
             if action_versions is not None:
-                for action in ("resume", "continue", "delete"):
+                for action in ("resume", "continue", "attribute", "delete"):
                     if action in actions:
                         action_versions[action] = fingerprint_json({
                             "task": task_id, "launch": row.get("launch_id"),
                             "revision": row.get("revision"), "action": action,
                             "campaign": target, "campaign_revision": campaign["campaign_revision"],
+                            **({"model_preflight": check} if action != "delete" and check.get("pending") else {}),
                         })
             if notes is not None and not any(key in actions for key in ("resume", "continue")):
                 notes.append("原模型快照缺失，无法继续研究" if not (models.get("lead") and models.get("executor"))
@@ -142,9 +154,11 @@ def resolve_task_action(row, binding, action, token=None, *, action_token=None):
 
 
 def action_projection(row, binding):
-    choices, versions, notes = {}, {}, []
-    actions = task_actions(row, binding, recovery_choices=choices, action_versions=versions, notes=notes)
+    choices, versions, notes, diagnostics = {}, {}, [], {}
+    actions = task_actions(row, binding, recovery_choices=choices, action_versions=versions,
+                           notes=notes, diagnostics=diagnostics)
     return {
+        **({"model_preflight": diagnostics} if diagnostics else {}),
         "available_actions": [name for name in actions if name != "summary"],
         "recovery_choices": [{"token": token, **{k: v for k, v in item.items() if k != "target"}}
                              for token, item in sorted(choices.items())],

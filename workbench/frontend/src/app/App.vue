@@ -1,18 +1,25 @@
 <script setup>
 import { computed, watch } from 'vue'
-import { ElButton, ElConfigProvider, ElTag } from 'element-plus'
+import { ElButton, ElConfigProvider, ElIcon, ElTag } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { Refresh } from '@element-plus/icons-vue'
-import { navigation, pageByName } from './navigation.js'
+import { ArrowRight, Refresh } from '@element-plus/icons-vue'
+import { navigation, pageByName, taskSections, taskSectionLabel } from './navigation.js'
 import NavigationIcon from './NavigationIcon.vue'
 import { useRoute } from 'vue-router'
 import { useWorkbenchStore } from '../shared/state/workbench.js'
 const route = useRoute()
 const store = useWorkbenchStore()
 const currentPage = computed(() => pageByName[route.name] || pageByName.overview)
-const activeGroup = computed(() => currentPage.value.groupId)
-const activePages = computed(() => navigation.find(group=>group.id===activeGroup.value)?.pages.filter(page=>!page[5])||[])
-watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
+const activeGroup = computed(() => navigation.find(group=>group.id===currentPage.value.groupId))
+const activePages = computed(() => activeGroup.value.pages.filter(page=>!page[5]))
+const taskId = computed(() => route.meta.taskDetail ? route.params.taskId : null)
+const taskKind = computed(() => store.taskDetails[taskId.value]?.task_kind)
+const viewKey = computed(() => {
+  if (taskId.value) return 'task:'+taskId.value
+  return ['simulation-results','compare','fields','data-intelligence','data-profile-build'].includes(route.name)
+    ? route.fullPath : route.name
+})
+watch(()=>taskId.value?'task-detail':route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
 </script>
 <template>
   <ElConfigProvider :locale="zhCn">
@@ -23,17 +30,29 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
       </RouterLink>
       <nav aria-label="工作台导航">
         <template v-for="group in navigation" :key="group.id">
-          <RouterLink :to="{name:group.entry}" class="domain-link" :class="{'domain-active':activeGroup===group.id}"
-            :aria-current="activeGroup===group.id?'true':undefined"><NavigationIcon :name="group.id" />{{ group.label }}</RouterLink>
-          <div v-if="group.id==='data'&&activeGroup==='data'" class="domain-submenu" aria-label="数据画像子菜单">
+          <RouterLink :to="{name:group.entry}" class="domain-link" :class="{'domain-active':activeGroup===group}"
+            :aria-current="activeGroup===group?'true':undefined"><NavigationIcon :name="group.id" />{{ group.label }}</RouterLink>
+          <div v-if="group.sidebar && activeGroup===group" class="domain-submenu" role="group" :aria-label="group.label+'子菜单'">
             <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
+            <div v-if="taskId" class="task-submenu" role="group" aria-label="当前任务">
+              <span>当前任务</span>
+              <RouterLink v-for="section in taskSections" :key="section.name" :to="{name:section.name,params:{taskId}}">
+                {{ taskSectionLabel(section,taskKind) }}
+              </RouterLink>
+            </div>
           </div>
         </template>
       </nav>
     </aside>
     <main class="main">
       <header class="page-heading">
-        <h1>{{ currentPage.title }}</h1>
+        <div class="page-title">
+          <h1>{{ currentPage.title }}</h1>
+          <template v-if="taskId">
+            <ElIcon aria-hidden="true"><ArrowRight /></ElIcon>
+            <span>{{ taskSectionLabel(currentPage,taskKind) }}</span>
+          </template>
+        </div>
         <div class="header-actions">
           <RouterLink class="connection" to="/system">
             <ElTag v-if="store.errors.credentials" type="warning" round>凭证状态未知</ElTag>
@@ -47,10 +66,10 @@ watch(()=>route.name,name=>{if(name)store.enterPage(name)},{immediate:true})
         </div>
       </header>
       <div class="page-body">
-        <nav v-if="activePages.length>1&&activeGroup!=='data'" class="domain-tabs" aria-label="当前业务模块">
+        <nav v-if="activePages.length>1 && !activeGroup.sidebar" class="domain-tabs" aria-label="当前业务模块">
           <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
         </nav>
-        <RouterView :key="['task-detail','simulation-results','compare','fields','data-intelligence','data-profile-build'].includes(route.name)?route.fullPath:route.name" />
+        <RouterView :key="viewKey" />
       </div>
     </main>
   </div>

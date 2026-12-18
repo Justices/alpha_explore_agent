@@ -153,7 +153,23 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     history, history_sha = prepare_history_fn(context)
     if stopped():
         raise ResearchError("stopped before hypothesis planning")
+    # Only new Campaign inputs carry this evidence. Never change a frozen request on replay.
+    recent = {field for item in context.prior_research if isinstance(item, dict)
+              and item.get("dataset_id") == context.dataset_id
+              for field in item.get("previous_anchor_fields", [])}
+    coverage = {}
+    if recent:
+        coverage["anchor_exploration"] = {
+            "recently_selected": sorted(recent.intersection(field["id"] for field in context.fields)),
+            "instruction": (
+                "Review the full fixed pool. Prioritize distinct, economically supported hypotheses "
+                "on fields outside the recently selected anchors, including justified single-field "
+                "signals. Revisit an anchor only for a materially different mechanism or new evidence. "
+                "Do not fill a quota, invent mechanisms, or treat unselected fields as negative evidence."
+            ),
+        }
     decision = decisions.decide("plan_dataset_structures", {
+        **coverage,
         "objective": context.objective, "dataset_id": context.dataset_id,
         "dataset_description": context.dataset_selection.get("description"),
         "scope": context.scope, "fields": _field_summaries(context.fields),

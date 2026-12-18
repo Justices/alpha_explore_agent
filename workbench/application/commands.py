@@ -81,7 +81,7 @@ class WorkbenchCommands:
             raise ValueError("任务状态版本无效")
         if "recovery_token" in request and (action != "recover" or not isinstance(request["recovery_token"], str) or not request["recovery_token"]):
             raise ValueError("恢复证据标识无效")
-        if action not in {"stop", "recover", "resume", "continue", "delete", "acknowledge"}:
+        if action not in {"stop", "recover", "resume", "continue", "attribute", "delete", "acknowledge"}:
             raise ValueError("任务操作无效")
         with self.workspace.read_queries() as queries:
             row = queries.tasks.load(task_id)
@@ -107,7 +107,8 @@ class WorkbenchCommands:
             if action == "acknowledge":
                 return 200, application.supervisor.acknowledge_exit(task_id)
             return 202, application.resume(
-                task_id, target, current["workflow"], continuous=action == "continue"
+                task_id, target, current["workflow"], continuous=action == "continue",
+                **({"attribution_only": True} if action == "attribute" else {})
             )
 
     def start(self, path, request, credentials):

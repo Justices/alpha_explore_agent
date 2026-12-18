@@ -5,7 +5,7 @@ from pathlib import Path
 
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.campaign.funnel_report import (
-    attempt_result, campaign_attempts, compact_funnel, generation_outcome, scope_funnel,
+    attempt_result, campaign_attempts, compact_funnel, generation_outcome, scope_funnel, recent_anchors,
 )
 
 
@@ -150,6 +150,7 @@ def current_campaign_findings(state, item, limit=3):
             **({"structure_comparisons": comparison_feedback(result["structure_comparisons"]),
                 "structure_unresolved": result.get("structure_unresolved", [])}
                if "structure_comparisons" in result else {}),
+            **recent_anchors(result, funnel),
             "attribution_status": result.get("attribution_status"),
             "attribution": summary[:350] if isinstance(summary, str) else None,
             "evidence_ref": batch_ref,

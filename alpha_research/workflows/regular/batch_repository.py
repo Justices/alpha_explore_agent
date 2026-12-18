@@ -314,7 +314,7 @@ class BatchRepository:
     def decision_identity(self):
         context = self._context_record()
         return DecisionIdentity.for_research(
-            saved_research_id(context), batch_dir=self.batch_dir
+            saved_research_id(context), batch_dir=self.batch_dir, dataset_id=context.get("dataset_id")
         )
 
     def record_retirement(self, reason):

@@ -8,6 +8,7 @@ from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 from alpha_research.orchestration.recovery.intent_path import recovery_intent_path
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.workflows.regular.campaign import campaign_can_resume
+from alpha_research.workflows.regular.campaign.preflight import require_batch_recovery, require_recovery
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 from alpha_research.orchestration.control.service import ControlTaskService
 from alpha_research.orchestration.recovery.control_target import ControlRecoveryTarget
@@ -23,7 +24,8 @@ class TaskRecoveryPlanner:
         control_target = None
         if args.command == "run-campaign" and getattr(args, "resume_campaign", None):
             _, workflow = self.command(binding, row, args.resume_campaign, "regular",
-                                       continuous=getattr(args, "continuous", False))
+                                       continuous=getattr(args, "continuous", False),
+                                       attribution_only=getattr(args, "attribution_only", False))
             return list(args.command_arguments), workflow
         if args.command == "recover-task":
             control = ControlTaskService(binding.shared_root)
@@ -59,11 +61,16 @@ class TaskRecoveryPlanner:
         )
         if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
             raise ValueError("saved evidence cannot be recovered")
+        if expected == "regular":
+            require_batch_recovery(workspace, target)
         return list(
             args.command_arguments
         ), expected if expected == "regular" else expected + "_recovery"
 
-    def command(self, binding, row, target, workflow, *, continuous=False):
+    def command(self, binding, row, target, workflow, *, continuous=False, attribution_only=False):
+        if type(attribution_only) is not bool or (attribution_only and
+                (workflow != "regular" or continuous or Path(target).is_absolute())):
+            raise ValueError("独立归因只能用于原 Regular Campaign")
         workspace = binding.root
         if type(continuous) is not bool or (continuous and (workflow != "regular" or Path(target).is_absolute())):
             raise ValueError("continuous recovery requires a Regular Campaign")
@@ -83,6 +90,7 @@ class TaskRecoveryPlanner:
                 )
                 if report["status"] not in {"RECOVERABLE", "COMPLETED"}:
                     raise ValueError("saved Regular batch cannot be recovered")
+                require_batch_recovery(workspace, target)
                 return ["recover-workflow", "--workflow=regular", target], workflow
             path, campaign = CampaignRepository(
                 workspace, ResearchRecordStore(workspace)
@@ -90,6 +98,9 @@ class TaskRecoveryPlanner:
             if not binding.owns(path):
                 raise ValueError("Campaign belongs to another research")
             require_current_research_contract(campaign)
+            require_recovery(workspace, campaign, attribution_only=attribution_only)
+            if attribution_only:
+                return ["run-campaign", "--resume-campaign=" + target, "--attribution-only"], workflow
             if not campaign_can_resume(campaign) and not continuous:
                 raise ValueError("campaign has no recoverable batches")
             return ["run-campaign", "--resume-campaign=" + target] + (["--continuous"] if continuous else []), workflow

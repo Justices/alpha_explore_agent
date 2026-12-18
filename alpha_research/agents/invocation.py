@@ -376,6 +376,9 @@ class ModelInvocationService:
         if replay_only:
             raise ModelError("verified response required for this previously attempted decision")
         if self.budget is not None:
+            dataset_id = identity.campaign_dataset_id
+            if dataset_id and context.get("dataset_id") not in (None, dataset_id):
+                raise ModelError("model decision Dataset differs from the current Campaign item")
             self.budget.reserve(
                 identity.research_id,
                 call_id,
@@ -383,6 +386,7 @@ class ModelInvocationService:
                 role=selected_role,
                 backend=selected_backend,
                 backend_sha256=backend_digest,
+                **({"dataset_id": dataset_id} if dataset_id else {}),
             )
         global_context, global_response, global_record = self.journal.call_paths(
             call_id

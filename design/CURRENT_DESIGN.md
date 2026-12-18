@@ -2571,3 +2571,22 @@ CatalogPage 同时服务数据集画像与研究范围。由共享 field-metadat
 - GET /api/data-profiles 的 diagnostic_gaps 使用当前账号的本地目录和共享观测，核对 Region、D1、Universe、Dataset、Field、定义摘要及原页面缺口。只减不增，排除历史执行（含超过复用期限和缺计数）及未决占用。返回缺口、计划摘要和操作标识。POST /api/field-prestudy 的 fill_missing 仅在显式授权后重算，过期冲突拒绝。相同目标和条件使用同一操作标识，单槽启动已有 prestudy-fields，预算固定为确认条件数。
 - 通过可选 missing_probes 从 CLI、RegularRequest、BatchSpec 传入冻结字段选择。键绑定账号、范围、完整字段定义和模板，冻结前再校验。build_plan 优先精确有效缓存，只有确认范围内、受支持且仍缺失的条件可以申请 claim。过期记录只阻止重测，不延长有效期。继续使用原任务监督、SimulationQueue、预算、回执及恢复验证。原命令和无补测限制的旧计划保持原序列化。
 - SRP、OCP 由领域规则、只读投影、提交、计划和弹窗各自负责，通过可选约束扩展既有预研。LSP 保留旧任务身份和故障语义，复用原缓存与回执验证。DIP、ISP、LoD 通过已有查询、仓库和命令契约协作，前端不推导执行许可，不直接操作平台。验证 2+1+9、全覆盖、缺计数、过期、在途、重复点击、冲突、权限和历史回放，并覆盖真实页面入口的离线交互。
+
+### UX-02、UI-05、UI-08 任务详情的上下文导航（2026-12-18）
+
+评审[任务详情子菜单需求](WORKBENCH_REFACTOR_DESIGN.md)。原 App 按完整 URL 重建详情，TaskDetailPage 用局部标签控制所有读取，直接拆为四个平级页面会丢失任务回执、重复加载详情。现有 detail、events、status 和各类结果查询足以支持分栏，无需增加服务端契约。
+
+- UX-02 由 navigation.js 定义任务子页和按 task_kind 展示的结果名称。Alpha 研究复用侧栏二级导航，在任务下显示带当前 taskId 的 RouterLink。router.js 将 /tasks/:taskId 作为同一父视图，默认子路由保留 task-detail，另设 results、events、config。保留 /tasks/history 和任务列表的原入口。窄屏沿用顶部导航布局。
+- UI-05 App 以任务编号隔离父视图，切换同一任务子页不重新进入工作台或重启轮询。TaskDetailPage 负责详情核验、紧凑摘要、在途与失败提示及原动作契约。进度页可操作，其他页面只读。换任务时撤销读取，重新验证快照。子视图接收已核对的任务数据，无权改变动作集合。原预研提示保留，动作仍绑定同一 Task、Launch、Revision 和证据 token。
+- UI-08 先接入路由与菜单，再拆分进度、结果、事件、配置。成果页按任务类型挂载已有分页组件或认知证据，Regular 内部保留两类证据选择。将目录视图已有的可撤销读取提到 shared/state，供事件、认知和目录共用，切页卸载后忽略旧响应。无新增缓存、写入口或平台读取。
+- SRP 分离导航、任务控制与各页展示。OCP 由子路由组合已有面板。LSP 用旧链接、授权、失败及延迟响应回归验证替换。DIP、ISP、LoD 由页面使用既有接口和共享读取契约，菜单只消费当前任务类型与编号，不穿透组件或读取存储。集成后集中核对路由解析、按需请求、身份切换、浏览器历史、键盘、窄屏和操作保护，结果记录在[离线验收](OFFLINE_VALIDATION.md)。
+
+### UX-02、UX-04 Regular Campaign 恢复、归因和 Dataset 隔离
+
+评审发现调用账本按 Campaign 汇总。原先一个归因请求未结算即可挡住下一个 Dataset 的选范围请求。第 6 批可在归因未决时封存回测，普通恢复也没有独立归因入口。6 个批次中 430 个字段次只选了 22 个假设起点，19 个接纳家族的 27 条表达式已全部读回。采取以下方案。
+
+- ModelCallLedger 仍是调用账本的唯一写入者。按原 research_id、账号工作区和封存策略只读预检，保留 UNKNOWN、用量修正及归属不明的全局拦截。Regular Campaign 在已验证的 Dataset 边界内登记调用归属，历史 IN_FLIGHT 仅在原审计、上下文摘要、批次和清单一致时定位。允许同一 Campaign 的其他 Dataset 独立调用，原调用、原路由、预算汇总及原 Dataset 的拦截保持不变。非 Campaign 不改变行为。
+- 工作台投影、TaskRecoveryPlanner、CLI 恢复与 Campaign 执行复用预检。任务动作绑定 launch、revision、Campaign 及模型待核对状态。已知账号全局错误或无法安全隔离时不准入。可独立运行时明确列出暂停范围。调度器将异常 Dataset 的未完成批次保留为原尝试，未启动位置不消耗批次预算，恢复时再次核验。受控执行、账户容量、停止和未决 POST 继续受原约束。不能推进时退出并标注未决。
+- 增加独立归因动作，复用 run-campaign --resume-campaign、原配置、任务锁和当前执行契约。--attribution-only 仅核对原 Campaign 已完成回测的结果及子批次，调用已有 DatasetReviewService 和 AttributionService 的已存回执处理能力，更新归因状态与复盘，不进入调度、优化或 Simulation。原始响应缺失不算成功，不自动重发。
+- 同范围已完成轮次的假设选择随 prior_research 冻结，优先检查尚未探索的起点并保留经济机制和静态校验要求。历史计划不变，工作台以已有研究漏斗解释数量。
+- SRP 由账本、调度、回执归因及只读视图各自负责。OCP 通过现有恢复入口和可选证据扩展，LSP 保留旧身份、重放、预算及停止语义。DIP、ISP、LoD 复用现有查询、批次和归因能力，浏览器无权决定账本结算或指定本地路径。用故障、恢复、重复调用、跨 Dataset、窄屏和漏斗回归验证。

@@ -16,6 +16,7 @@ from alpha_research.state.json_contract import read_strict_object
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.runs import RunRepository
 from alpha_research.workflows.regular.campaign.contracts import _key
+from alpha_research.workflows.regular.campaign.preflight import require_batch_recovery, require_recovery
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
 
 
@@ -104,15 +105,19 @@ class ResearchRequestResolver:
             return ResolvedResearch(request, "regular:" + uuid4().hex)
         if command == "run-campaign":
             resume_id = getattr(args, "resume_campaign", None)
+            attribution_only = getattr(args, "attribution_only", False)
+            if attribution_only and (not resume_id or getattr(args, "continuous", False)):
+                raise ValueError("单独归因需要指定原 Campaign 且不能同时启用持续研究")
             if resume_id:
                 _, saved = CampaignRepository(self.root, self.records).load(resume_id)
                 require_current_research_contract(saved)
+                require_recovery(self.root, saved, attribution_only=attribution_only)
                 request = RegularRequest(**saved["request"], continuous=(
                     getattr(args, "continuous", False) or saved.get("continuous", False)))
                 return ResolvedResearch(
                     request,
                     "regular:campaign:" + resume_id,
-                    RecoveryRequest("regular", "campaign", resume_id),
+                    RecoveryRequest("regular", "attribution" if attribution_only else "campaign", resume_id),
                 )
             request = RegularRequest(
                 objective=args.objective,
@@ -191,6 +196,7 @@ class ResearchRequestResolver:
         if path.is_dir():
             context = read_strict_object(path / "batch_context.json", "batch context")
             require_current_research_contract(context)
+            require_batch_recovery(self.root, path, context=context)
             scope = context["scope"]
             prestudy = context.get("field_prestudy")
             request = RegularRequest(

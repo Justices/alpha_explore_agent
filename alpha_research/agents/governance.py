@@ -20,6 +20,7 @@ from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
 from alpha_research.state.fingerprint import fingerprint_json as _sha
 from alpha_research.state.sealed import write_sealed_json, is_sealed_state
 from alpha_research.agents.usage_accounting import ModelUsageAccounting
+from alpha_research.agents.campaign_calls import pending_calls
 
 
 class ModelBudgetError(ValueError):
@@ -89,10 +90,14 @@ class ModelCallLedger:
         self.policy_sha256 = _sha(self.policy)
 
     def _paths(self, research_id):
+        return self.ledger_paths(self.state_root, research_id)
+
+    @staticmethod
+    def ledger_paths(state_root, research_id):
         if not isinstance(research_id, str) or not research_id.strip():
             raise ModelBudgetError("research_id required for model call budget")
         stem = hashlib.sha256(research_id.encode("utf-8")).hexdigest()
-        root = self.state_root / "logs" / "model_budget"
+        root = state_root / "logs" / "model_budget"
         return root / (stem + ".json"), root / (stem + ".lock")
 
     @staticmethod
@@ -207,8 +212,27 @@ class ModelCallLedger:
             ),
         }
 
+    @classmethod
+    def inspect_pending(cls, state_root, research_id):
+        """Snapshot a sealed ledger without provisioning a lock, key or new reservation."""
+        root = Path(state_root).resolve()
+        path, _ = cls.ledger_paths(root, research_id)
+        if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
+            raise ModelBudgetError("untrusted model ledger")
+        if not path.exists():
+            return []
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            ledger = cls(root, saved["policy"])
+            state = ledger._load(path, research_id)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise ModelBudgetError("model ledger cannot be verified") from exc
+        if state.get("pending_usage_correction") is not None:
+            raise ModelBudgetError("model usage correction pending")
+        return pending_calls(root, state)
+
     def reserve(self, research_id, call_id, *, task, role=None, backend=None,
-                backend_sha256=None):
+                backend_sha256=None, dataset_id=None):
         if not isinstance(call_id, str) or not call_id.strip():
             raise ModelBudgetError("model call_id required")
         if not isinstance(task, str) or not task.strip():
@@ -221,6 +245,9 @@ class ModelCallLedger:
                 not isinstance(backend_sha256, str)
                 or re.fullmatch(r"[0-9a-f]{64}", backend_sha256) is None):
             raise ModelBudgetError("invalid model backend profile digest")
+        if dataset_id is not None and (not re.fullmatch(r"regular:campaign:[0-9a-f]{32}", research_id)
+                or not isinstance(dataset_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", dataset_id)):
+            raise ModelBudgetError("invalid Campaign model Dataset")
         path, lock = self._paths(research_id)
         with self._ledger_guard(lock):
             state = self._load(path, research_id)
@@ -228,8 +255,11 @@ class ModelCallLedger:
             if state.get("pending_usage_correction") is not None:
                 raise ModelBudgetError("model usage correction pending; reconcile saved evidence")
             if usage["unresolved"]:
-                raise ModelBudgetError(
-                    "unresolved model call intent; explicit reconciliation required")
+                blocking = next((row for row in pending_calls(self.state_root, state)
+                                 if dataset_id is None or row["dataset_id"] in (None, dataset_id)), None)
+                if blocking:
+                    raise ModelBudgetError("unresolved model call intent; explicit reconciliation required "
+                                           + blocking["call_id"])
             if usage["unknown"]:
                 raise ModelBudgetError(
                     "unknown model outcome blocks this research; start a new research ID")
@@ -245,6 +275,7 @@ class ModelCallLedger:
                 "call_id": call_id, "task": task, "role": role,
                 "backend": backend, "backend_sha256": backend_sha256,
                 "status": "IN_FLIGHT",
+                **({"dataset_id": dataset_id} if dataset_id else {}),
                 "token_in": None, "token_out": None,
             })
             self._write(path, state)

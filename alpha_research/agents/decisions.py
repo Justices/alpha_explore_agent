@@ -32,6 +32,7 @@ class DecisionIdentity:
     research_id: str
     session_id: str
     batch_dir: Path | None = None
+    campaign_dataset_id: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.research_id, str) or not self.research_id.strip():
@@ -56,13 +57,16 @@ class DecisionIdentity:
         return replace(self, batch_dir=Path(batch_dir).resolve())
 
     @classmethod
-    def for_research(cls, research_id, *, batch_dir=None):
+    def for_research(cls, research_id, *, batch_dir=None, dataset_id=None):
         if not isinstance(research_id, str) or not research_id.strip():
             raise ValueError("a decision requires a research identity")
         session_id = hashlib.sha256(
             ("research-model:" + research_id).encode("utf-8")
         ).hexdigest()[:32]
-        return cls.create(session_id, research_id=research_id, batch_dir=batch_dir)
+        identity = cls.create(session_id, research_id=research_id, batch_dir=batch_dir)
+        if dataset_id and re.fullmatch(r"regular:campaign:[0-9a-f]{32}", research_id):
+            return replace(identity, campaign_dataset_id=dataset_id)
+        return identity
 
 
 @dataclass(frozen=True)

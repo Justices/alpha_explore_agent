@@ -8,12 +8,12 @@ import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import ClassificationEvidence from './ClassificationEvidence.vue'
 import ProfileEvidence from './ProfileEvidence.vue'
 import ScopeDatasetTaxonomy from './ScopeDatasetTaxonomy.vue'
-import { useCatalogRead } from './useCatalogRead.js'
+import { useLatestRead } from '../../shared/state/useLatestRead.js'
 
 const props=defineProps({scope:Object,category:String})
 const emit=defineEmits(['select','graph','published'])
 const query=ref(''),pageSize=ref(20)
-const {result:structure,error,loading,read,reset}=useCatalogRead()
+const {result:structure,error,loading,read,reset}=useLatestRead()
 watch(query,reset)
 function load(page=1,refresh=false){
   return read(signal=>categoryStructure(props.scope,{

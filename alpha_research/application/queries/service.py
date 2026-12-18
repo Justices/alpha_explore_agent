@@ -298,6 +298,8 @@ class QueryService:
         if direction == "desc":
             rows.reverse()
         selected = page_rows(rows, page=page, page_size=page_size)
+        from alpha_research.workflows.regular.campaign.funnel_report import dataset_funnels
+        summary["dataset_funnels"] = dataset_funnels(attempts)
         summary["research_attempts"] = selected["items"]
         summary["research_attempts_total"] = selected["total"]
         summary["research_attempts_page"] = {

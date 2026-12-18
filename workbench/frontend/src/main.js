@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './app/App.vue'
-import router from './app/router.js'
+import { createWorkbenchRouter } from './app/router.js'
 import 'element-plus/es/components/base/style/css'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/alert/style/css'
@@ -12,4 +12,4 @@ import './styles/base.css'
 import './styles/forms.css'
 import './styles/element.css'
 
-createApp(App).use(createPinia()).use(router).mount('#app')
+createApp(App).use(createPinia()).use(createWorkbenchRouter()).mount('#app')

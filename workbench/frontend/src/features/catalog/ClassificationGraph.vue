@@ -4,11 +4,11 @@ import { ElAlert, ElButton, ElOption, ElOptionGroup } from 'element-plus'
 import { classificationGraph } from '../../shared/api/data-intelligence.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import SelectField from '../../shared/ui/SelectField.vue'
-import { useCatalogRead } from './useCatalogRead.js'
+import { useLatestRead } from '../../shared/state/useLatestRead.js'
 
 const props=defineProps({scope:Object,categories:Array,datasets:Array})
 const emit=defineEmits(['dataset','field'])
-const {result:graph,error,loading,read,reset}=useCatalogRead()
+const {result:graph,error,loading,read,reset}=useLatestRead()
 const target=ref(null),axis=ref(''),axes=ref([]),edgeFilter=ref('all')
 const offsets=ref([0]),page=ref(0)
 const labels=computed(()=>Object.fromEntries((graph.value?.nodes||[]).map(node=>[node.id,node.label])))

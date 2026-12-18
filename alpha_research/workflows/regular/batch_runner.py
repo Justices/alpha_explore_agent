@@ -162,7 +162,7 @@ class RegularBatchRunner:
         resume_batch_dir = recovered.context.batch_dir if recovered else None
         recovered_probe_results = recovered.results if recovered else None
         cached_context = recovered.context if recovered else None
-        identity = DecisionIdentity.for_research(research_id)
+        identity = DecisionIdentity.for_research(research_id, dataset_id=dataset_id)
         self._active_batch_path = (
             Path(resume_batch_dir).resolve() if resume_batch_dir else None
         )

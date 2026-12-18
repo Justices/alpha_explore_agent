@@ -303,7 +303,9 @@ class ResearchApplication:
             expected["expected_revision"] = expected_revision
         return self.supervisor.request_stop(task_id, **expected)
 
-    def resume(self, task_id, target, workflow, *, continuous=False):
+    def resume(self, task_id, target, workflow, *, continuous=False, attribution_only=False):
+        if attribution_only and continuous:
+            raise ValueError("归因恢复不能启用持续研究")
         with self.supervisor.lock:
             require_current_research_contract(self.supervisor.tasks.load(task_id))
             binding = self.supervisor.tasks.binding(task_id)
@@ -311,7 +313,7 @@ class ResearchApplication:
                 ownership = self.ownership.inspect(target, workflow, task_id)
                 self.ownership_migration.refresh_binding(binding, ownership)
             return self.supervisor.resume(task_id, target, workflow, **(
-                {"continuous": True} if continuous else {}))
+                {"attribution_only": True} if attribution_only else {"continuous": True} if continuous else {}))
 
     def snapshot(self, **query):
         return self.queries.task_list(self.supervisor.queue_snapshot(), **query)

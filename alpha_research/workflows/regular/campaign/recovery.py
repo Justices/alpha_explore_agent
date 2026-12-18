@@ -8,6 +8,7 @@ from alpha_research.state.store import (
     read_json,
 )
 from alpha_research.progress import write_progress
+from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.workflows.regular.campaign.contracts import _now
 
 
@@ -15,6 +16,24 @@ class CampaignRecoveryService:
     def __init__(self, *, runs_root, batches):
         self.runs_root = Path(runs_root).resolve()
         self.batches = batches
+
+    def owns_active_batch(self, state, batch):
+        """Prove the failing batch belongs to this reservation before allowing siblings."""
+        try:
+            item = state["items"][state["active_item"]]
+            directory = (self.runs_root / item["region"] / f"D{item['delay']}"
+                         / item["universe"] / item["dataset_id"])
+            path = Path(batch)
+            if path.parent != directory or path.resolve().parent != directory:
+                return False
+            context = read_trusted_json(path / "batch_context.json", label="Campaign batch context")
+            return (context["research_id"] == "regular:campaign:" + state["campaign_id"]
+                    and context["objective"] == state["request"]["objective"]
+                    and context["dataset_id"] == item["dataset_id"]
+                    and all(context["scope"][k] == item[k] for k in ("region", "delay", "universe"))
+                    and datetime.fromisoformat(context["started_at"]) >= datetime.fromisoformat(state["active_started_at"]))
+        except (ValueError, TypeError, OSError, KeyError):
+            return False
 
     def reconcile(self, state, recovery_batch=None):
         bound = state.get("active_batch_ref")
@@ -106,6 +125,11 @@ class CampaignRecoveryService:
                     "bound recovery batch does not match the active Campaign item"
                 )
             # No batch was started, or the matched draft never reached submission.
+            attempt = state.get("active_attempt")
+            budget = state["budget"]
+            cursor = budget["used"]["batches"] + budget["reserved"]["batches"] + len(state.get("held_attempts", []))
+            if attempt and attempt < cursor:
+                state.setdefault("held_attempts", []).append(attempt)
             state["active_item"] = None
             state.pop("active_started_at", None)
             state.pop("active_attempt", None)
@@ -133,6 +157,7 @@ class CampaignRecoveryService:
                 "candidate_status": result.get("candidate_status") or "pending_reaudit",
                 "completed_at": _now(),
                 "reconciled": True,
+                "attribution_status": result.get("attribution_status", "unresolved"),
                 "attempt": state.get("active_attempt", state["budget"]["used"]["batches"] + state["budget"]["reserved"]["batches"]),
             }
         )

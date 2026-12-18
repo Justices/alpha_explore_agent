@@ -6,12 +6,12 @@ import SelectField from '../../shared/ui/SelectField.vue'
 import ClassificationEvidence from './ClassificationEvidence.vue'
 import FamilyExplorer from './FamilyExplorer.vue'
 import ProfileEvidence from './ProfileEvidence.vue'
-import { useCatalogRead } from './useCatalogRead.js'
+import { useLatestRead } from '../../shared/state/useLatestRead.js'
 
 const props=defineProps({scope:Object,datasets:Array})
 const dataset=defineModel('dataset',{type:String,required:true})
 const emit=defineEmits(['graph','published'])
-const {result:structure,error,loading,read,reset}=useCatalogRead()
+const {result:structure,error,loading,read,reset}=useLatestRead()
 watch(dataset,reset)
 function load(refresh=false){
   if(!dataset.value)return

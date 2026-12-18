@@ -57,6 +57,8 @@ python -m workbench.serve --port 8765
 | 研究成果 | `/#/results/simulations`、`/#/candidates`、`/#/results/preferred`、`/#/audit`、`/#/records`、`/#/compare` | 本地回执、资格索引、历史审核、人工 CAS 和证据对比 |
 | 系统管理 | `/#/system` | 凭证、模型、容量与队列、按需诊断 |
 
+打开任务后，「Alpha 研究」侧栏显示「当前任务」子菜单。原地址 `/#/tasks/:taskId` 打开执行进度，可在这里停止或恢复任务。在地址后加 `/results`、`/events` 或 `/config` 可分别直达该任务的结果、日志与事件或任务配置。结果页按任务类型展示研究复盘、字段诊断或其他任务结果。
+
 任务动作需要 Task/Launch 身份及 Revision；恢复及 Campaign 操作附加对应证据 token。旧快照仅供阅读，不允许写操作。回测成果是本地 Intent/Receipt 投影，不等同完整平台账号历史或资格；字段诊断、离线 mock 不计入生产成果。最多四条对比区分本地读回、Agent 审核和人工指标。
 
 ## 架构边界

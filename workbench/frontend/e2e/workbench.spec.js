@@ -84,7 +84,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
         matches.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
         body={...mockPage(matches,params),kind,revision:etag,case_count:records.cases.length,alpha_count:records.alphas.length}
       }
-      else if(path==='/api/campaigns')body={items:[]}
+      else if(path==='/api/campaigns')body=mockPage([],url.searchParams)
       else if(path==='/api/workbench-records')return route.fulfill({
         status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
       })
@@ -94,6 +94,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       else if(path==='/api/credentials')body={configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
       else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'1'.repeat(32),workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
       else if(path==='/api/tasks/'+'1'.repeat(32)+'/detail')body={task_id:'1'.repeat(32),workflow:'regular',task_kind:'alpha',status:'running',action_launch_id:'2'.repeat(32),action_revision:'3'.repeat(64),available_actions:taskStopRequested?[]:['stop'],stop_requested:taskStopRequested,recovery_choices:[]}
+      else if(path==='/api/tasks/'+'1'.repeat(32)+'/events')body={events:[]}
       else if(path==='/api/simulation-results')body={...mockPage([],url.searchParams),inventory_scope:'LOCAL_INTENT_EVIDENCE',scan_complete:true}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
         {region:'USA',delay:1,universes:['TOP3000']}

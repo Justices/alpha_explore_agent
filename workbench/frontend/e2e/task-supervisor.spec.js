@@ -23,6 +23,7 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
         if(!body||removed.has(id)||readError)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'证据暂不可读取'})})
       }
       else if(path==='/api/campaigns'||path==='/api/runtime-history')body=mockPage([],url.searchParams)
+      else if(path.endsWith('/events'))body={events:[]}
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     }
     const payload=request.postDataJSON()
@@ -40,6 +41,143 @@ async function openTask(page,id=taskId){
   await link.click()
   await expect(page.getByRole('heading',{name:'任务详情',exact:true})).toBeVisible()
 }
+
+test('the current task submenu shares one detail read and loads only the selected evidence',async({page})=>{
+  const {reads,writes}=await installTaskApi(page,[{...task,pending_simulations:2,
+    task_scope:{dataset:'analyst48',region:'USA',delay:1,universe:'TOP3000'}}])
+  const menu=page.getByRole('group',{name:'当前任务'})
+  const link=name=>menu.getByRole('link',{name,exact:true})
+  const taskUrl='#/tasks/'+taskId
+  await page.goto('/'+taskUrl)
+  await expect(page.getByRole('heading',{name:'运行情况'})).toBeVisible()
+  await expect(page.locator('main .domain-tabs')).toHaveCount(0)
+  await expect(menu.getByRole('link')).toHaveText(['执行进度','研究成果与复盘','日志与事件','任务配置'])
+  await expect(link('执行进度')).toHaveAttribute('aria-current','page')
+  await expect(link('研究成果与复盘')).toHaveAttribute('href',taskUrl+'/results')
+  await expect(link('任务配置')).toHaveAttribute('href',taskUrl+'/config')
+  await link('任务配置').press('Enter')
+  await expect(page.getByRole('heading',{name:'执行设置'})).toBeVisible()
+  await expect(page.getByText('deepseek-flash')).toBeVisible()
+  await expect(link('任务配置')).toBeFocused()
+  await expect(page.getByText(/平台在途 2/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'删除本地证据'})).toHaveCount(0)
+  expect(reads.sort()).toEqual(['/api/credentials','/api/tasks/'+taskId+'/detail'])
+  await link('日志与事件').click()
+  await expect(page.getByText('暂无事件。')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'运行情况'})).toHaveCount(0)
+  await page.goBack()
+  await expect(link('任务配置')).toHaveAttribute('aria-current','page')
+  await page.goForward()
+  await expect(page.getByText('暂无事件。')).toBeVisible()
+  await expect(menu.locator('[aria-current=page]')).toHaveText('日志与事件')
+  await page.mouse.move(0,0)
+  expect(await menu.getByRole('link').evaluateAll(links=>links
+    .filter(link=>getComputedStyle(link).backgroundColor!=='rgba(0, 0, 0, 0)')
+    .map(link=>link.textContent.trim()))).toEqual(['日志与事件'])
+  const campaign=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/campaigns')
+  await link('研究成果与复盘').click()
+  expect(new URL((await campaign).url()).searchParams.get('task_id')).toBe(taskId)
+  await expect(page.getByText(/没有匹配的 Regular Campaign/)).toBeVisible()
+  await expect(page.getByRole('link',{name:'查看本任务回测成果'})).toHaveAttribute('href','#/results/simulations?task_id='+taskId)
+  expect(reads).not.toContain('/api/runtime-history')
+  await page.getByRole('radio',{name:'Campaign 与复盘'}).press('ArrowRight')
+  await expect(page.getByText(/没有匹配的 Super/)).toBeVisible()
+  expect(reads.filter(path=>path.endsWith('/detail'))).toHaveLength(1)
+  expect(reads.filter(path=>path==='/api/credentials')).toHaveLength(1)
+  await page.getByRole('link',{name:'研究任务',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'任务列表'})).toBeVisible()
+  await expect(menu).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('a narrow event deep link survives reload, distinguishes errors and wraps long messages',async({page})=>{
+  await page.setViewportSize({width:375,height:780})
+  const {writes}=await installTaskApi(page)
+  let fail=true
+  await page.route('**/api/tasks/*/events',route=>fail
+    ? route.fulfill({status:503,json:{error:'日志暂不可读'}})
+    : route.fulfill({json:{events:[{time:'2026-12-18T05:00:00Z',message:'回执-'+revision.repeat(5)}]}}))
+  await page.goto('/#/tasks/'+taskId+'/events')
+  await expect(page.getByRole('alert')).toContainText('日志暂不可读')
+  await expect(page.getByText('暂无事件。')).toHaveCount(0)
+  fail=false
+  await page.getByRole('button',{name:'刷新事件'}).click()
+  await expect(page.getByText(/^回执-/)).toBeVisible()
+  await page.reload()
+  await expect(page.getByText(/^回执-/)).toBeVisible()
+  const menu=page.getByRole('group',{name:'当前任务'})
+  await expect(menu.getByRole('link',{name:'日志与事件'})).toHaveAttribute('aria-current','page')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+    [...document.querySelectorAll('.panel,.task-submenu')].every(node=>node.scrollWidth<=node.clientWidth))).toBe(true)
+  await menu.getByRole('link',{name:'执行进度'}).click()
+  await expect(page.getByRole('button',{name:'恢复执行'})).toBeEnabled()
+  expect(writes).toEqual([])
+})
+
+test('changing tasks cancels an unfinished read and binds a direct result URL to the new task kind',async({page})=>{
+  const other='2'.repeat(32)
+  const {reads,writes}=await installTaskApi(page,[task,{
+    task_id:other,workflow:'data_cognition',task_kind:'cognition',status:'exited',
+    available_actions:[],task_scope:{dataset:'other-dataset'},pending_simulations:0
+  }])
+  let release
+  const delayed=new Promise(resolve=>{release=resolve})
+  await page.route('**/api/tasks/*/events',async route=>{
+    await delayed
+    await route.fulfill({json:{events:[{message:'上个任务的事件'}]}})
+  })
+  await page.route('**/api/tasks/'+other+'/status',route=>route.fulfill({json:{result_status:'PARTIAL',catalog_status:'LOCAL'}}))
+  const pending=page.waitForRequest('**/api/tasks/*/events')
+  await page.goto('/#/tasks/'+taskId+'/events')
+  await pending
+  const aborted=page.waitForEvent('requestfailed',request=>request.url().endsWith('/events'))
+  await page.goto('/#/tasks/'+other+'/results')
+  await aborted
+  release()
+  await expect(page.getByText('other-dataset')).toBeVisible()
+  await expect(page.getByText(/认知结果：PARTIAL/)).toBeVisible()
+  await expect(page.getByRole('link',{name:'任务结果'})).toHaveAttribute('aria-current','page')
+  await expect(page.getByRole('link',{name:'执行进度'})).toHaveAttribute('href','#/tasks/'+other)
+  await expect(page.getByText('上个任务的事件')).toHaveCount(0)
+  expect(reads).not.toContain('/api/campaigns')
+  expect(writes).toEqual([])
+})
+
+test('native and plan result links stay scoped and skip unrelated evidence',async({page})=>{
+  const planId='3'.repeat(32)
+  const {reads,writes}=await installTaskApi(page,[
+    {...task,workflow:'optimization',task_scope:{alpha_id:'source-alpha'}},
+    {task_id:planId,task_kind:'plan',workflow:'regular_plan',status:'exited',
+      available_actions:[],outcome:{result_status:'FAILED'},pending_simulations:0}
+  ])
+  const native=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/runtime-history')
+  await page.goto('/#/tasks/'+taskId+'/results')
+  expect(new URL((await native).url()).searchParams.get('task_id')).toBe(taskId)
+  await expect(page.getByText('source-alpha')).toBeVisible()
+  await expect(page.getByRole('radiogroup',{name:'研究证据类型'})).toHaveCount(0)
+  await page.goto('/#/tasks/'+planId+'/results')
+  await expect(page.getByText('任务结果 失败')).toBeVisible()
+  await expect(page.getByRole('link',{name:'查看本任务回测成果'})).toHaveCount(0)
+  expect(reads.filter(path=>path==='/api/runtime-history')).toHaveLength(1)
+  expect(reads.some(path=>path==='/api/campaigns'||path.endsWith('/status'))).toBe(false)
+  expect(writes).toEqual([])
+})
+
+test('cached identity cannot authorize an action or a new evidence read until rechecked',async({page})=>{
+  const {reads,writes}=await installTaskApi(page)
+  await openTask(page)
+  await expect(page.getByRole('button',{name:'继续研究'})).toBeEnabled()
+  await page.getByRole('link',{name:'研究任务',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'任务列表'})).toBeVisible()
+  await page.route('**/api/tasks/*/detail',route=>route.fulfill({json:{...task,task_id:'f'.repeat(32)}}))
+  await page.goto('/#/tasks/'+taskId+'/results')
+  await expect(page.getByRole('alert')).toContainText('任务详情身份契约不匹配')
+  await expect(page.getByText(/上次读取的快照/)).toBeVisible()
+  await page.getByRole('link',{name:'执行进度'}).click()
+  await expect(page.getByRole('button',{name:'继续研究'})).toBeDisabled()
+  expect(reads).not.toContain('/api/campaigns')
+  expect(writes).toEqual([])
+})
 test('recovery submits only generation and server evidence token, not a filesystem path',async({page})=>{
   const {writes}=await installTaskApi(page)
   page.on('dialog',d=>d.accept())

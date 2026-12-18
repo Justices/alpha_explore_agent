@@ -15,7 +15,8 @@ export async function openOptions(page,name,area=page){
 
 export async function choose(page,name,label,area=page){
   const input=await openOptions(page,name,area)
-  await page.getByRole('option',{name:label,exact:true}).click()
+  const list=page.getByRole('listbox',{name,exact:true})
+  await list.getByRole('option',{name:label,exact:true}).click()
   await expect(input).toHaveAttribute('aria-expanded','false')
 }
 

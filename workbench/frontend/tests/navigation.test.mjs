@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import {navigation,pageByName} from '../src/app/navigation.js'
+import { createMemoryHistory } from 'vue-router'
+import { createWorkbenchRouter } from '../src/app/router.js'
+import {navigation,pageByName,taskSections,taskSectionLabel} from '../src/app/navigation.js'
 
 test('six product domains own all routes and distinguish contextual destinations',()=>{
   assert.deepEqual(navigation.map(group=>group.id),['workspace','execution','data','knowledge','results','system'])
@@ -18,9 +19,27 @@ test('six product domains own all routes and distinguish contextual destinations
   for(const name of ['history','task-detail','compare'])assert.equal(pageByName[name].hidden,true)
 })
 
-test('every navigation entry resolves to its matching Vue route',()=>{
-  const router=readFileSync(new URL('../src/app/router.js',import.meta.url),'utf8')
-  for(const [name,path] of navigation.flatMap(group=>group.pages.map(([name,path])=>[name,path]))){
-    assert.ok(router.includes(`path:'${path}',name:'${name}'`),`missing route ${name} -> ${path}`)
+test('all navigation entries resolve by URL and by name, including task history and nested views',()=>{
+  const router=createWorkbenchRouter(createMemoryHistory())
+  assert.deepEqual(router.getRoutes().map(r=>r.name).filter(Boolean).sort(),Object.keys(pageByName).sort())
+  for(const {name,path} of Object.values(pageByName)){
+    const taskId='a'.repeat(32)
+    const url=path.replace(':taskId',taskId)
+    const route=router.resolve(url)
+    assert.equal(route.name,name)
+    assert.equal(router.resolve({name,params:route.params}).path,url)
+    assert.equal(typeof route.matched.at(-1).components.default,'function')
+    if(path.includes(':taskId')){
+      assert.equal(route.params.taskId,taskId)
+      assert.equal(route.meta.taskDetail,true)
+      assert.equal(pageByName[name].hidden,true)
+    }
   }
+})
+
+test('only task results depend on the task kind',()=>{
+  const labels=kind=>taskSections.map(section=>taskSectionLabel(section,kind))
+  assert.deepEqual(labels('alpha'),['执行进度','研究成果与复盘','日志与事件','任务配置'])
+  assert.equal(labels('prestudy')[1],'字段诊断结果')
+  for(const kind of ['cognition','plan','other',undefined])assert.equal(labels(kind)[1],'任务结果')
 })
