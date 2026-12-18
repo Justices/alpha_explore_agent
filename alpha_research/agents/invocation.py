@@ -13,6 +13,8 @@ from alpha_research.agents.model_contracts import (
 )
 import hashlib
 from contextlib import ExitStack
+from dataclasses import replace
+from alpha_research.agents.parallel_calls import CampaignCalls, decision_lane
 import re
 from threading import RLock
 import time
@@ -44,11 +46,17 @@ class ModelInvocationService:
         # Serialize this service's append/settlement operations. Identity is
         # an immutable request value, never shared mutable session state.
         self._call_lock = RLock()
+        self.parallel = CampaignCalls()
         self.state_root = journal.logs_root.parent
         self.journal = journal
         self.lifecycle = lifecycle
         self.budget = budget
         self.in_flight = in_flight
+
+    def calls_for(self, identity):
+        """Snapshot membership without racing an audit or session-index replace."""
+        with self._call_lock:
+            return self.journal.calls_for(identity)
 
     def attach_batch(self, identity, batch_dir):
         """Explicitly attach this session's unbound evidence to one batch."""
@@ -96,16 +104,14 @@ class ModelInvocationService:
         identity = request.identity
         waiting_since = time.monotonic()
         try:
-            with self._call_lock, ExitStack() as locks:
-                locks.enter_context(
-                    SingleWriterLock(
-                        self._research_call_lock_path(identity.research_id)
-                    )
-                )
+            lane = decision_lane(request)
+            with self.parallel.admit(identity.research_id, lane), self._call_lock, ExitStack() as locks:
+                owner = identity.research_id if lane else None
+                locks.enter_context(self.parallel.lease(
+                    self._research_call_lock_path(identity.research_id), owner))
                 if identity.batch_dir is not None:
-                    locks.enter_context(
-                        SingleWriterLock(self._batch_call_lock_path(identity.batch_dir))
-                    )
+                    locks.enter_context(self.parallel.lease(
+                        self._batch_call_lock_path(identity.batch_dir), identity if lane else None))
                 logger.debug("model_queue wait_ms=%.3f",
                              (time.monotonic() - waiting_since) * 1000)
                 return self._execute_model_call(request, replay_only=replay_only)
@@ -379,15 +385,16 @@ class ModelInvocationService:
             dataset_id = identity.campaign_dataset_id
             if dataset_id and context.get("dataset_id") not in (None, dataset_id):
                 raise ModelError("model decision Dataset differs from the current Campaign item")
-            self.budget.reserve(
-                identity.research_id,
-                call_id,
-                task=task,
-                role=selected_role,
-                backend=selected_backend,
-                backend_sha256=backend_digest,
-                **({"dataset_id": dataset_id} if dataset_id else {}),
-            )
+            with self.parallel.reserving(request):
+                self.budget.reserve(
+                    identity.research_id,
+                    call_id,
+                    task=task,
+                    role=selected_role,
+                    backend=selected_backend,
+                    backend_sha256=backend_digest,
+                    **({"dataset_id": dataset_id} if dataset_id else {}),
+                )
         global_context, global_response, global_record = self.journal.call_paths(
             call_id
         )
@@ -417,6 +424,9 @@ class ModelInvocationService:
             "route_sha256": route_sha,
             "status": "in_flight",
         }
+        lane = decision_lane(request)
+        if lane:
+            record.update(campaign_dataset_id=identity.campaign_dataset_id, provider_lane=lane)
         paths = self.journal.persist_intent(
             record,
             context,
@@ -436,7 +446,10 @@ class ModelInvocationService:
                 config, task, context, research_id=identity.research_id,
                 role=selected_role, call_id=call_id,
             )
-            provider_response = self.model.complete(provider_request)
+            if lane:
+                provider_request = replace(provider_request, independent=True)
+            with self.parallel.provider_wait(self._call_lock, request, call_id):
+                provider_response = self.model.complete(provider_request)
             if not isinstance(provider_response, ProviderResponse):
                 raise ModelError("provider returned no invocation response")
             receipt = provider_response.receipt

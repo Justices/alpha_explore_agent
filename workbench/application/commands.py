@@ -27,7 +27,7 @@ class WorkbenchCommands:
             return 200, self.workspace.rename_task(
                 request["task_id"], request["task_name"],
                 launch_id=request["launch_id"], revision=request["revision"])
-        if path == "/api/tasks" and "launch_id" in request:
+        if path == "/api/tasks" and ("launch_id" in request or request.get("action") == "delete"):
             if not {"action", "task_id", "launch_id", "revision"} <= set(request) or set(request) - {"action", "task_id", "launch_id", "revision", "recovery_token", "action_token"}:
                 raise ValueError("任务操作参数或版本无效，请刷新")
             return self.task_action(request, credentials)
@@ -90,6 +90,10 @@ class WorkbenchCommands:
             raise ValueError("恢复证据标识无效")
         if action not in {"stop", "recover", "resume", "continue", "attribute", "delete", "acknowledge"}:
             raise ValueError("任务操作无效")
+        if action == "delete":
+            return 200, self.workspace.delete_task(
+                task_id, launch_id=request["launch_id"], revision=request["revision"],
+                action_token=request.get("action_token"))
         with self.workspace.read_queries() as queries:
             row = queries.tasks.load(task_id)
             if row.get("launch_id") != request["launch_id"] or row.get("revision") != request["revision"]:
@@ -100,8 +104,6 @@ class WorkbenchCommands:
             raise ValueError("当前任务没有明确可执行的操作或恢复目标")
         if action == "stop":
             return 202, self.workspace.request_stop(task_id, expected_launch_id=request["launch_id"], expected_revision=request["revision"])
-        if action == "delete":
-            return 200, self.workspace.delete_research(target, task_id, expected_launch_id=request["launch_id"], expected_revision=request["revision"], action_token=request.get("action_token"))
         application = self.workspace.open(credentials)
         with application.supervisor.lock:
             current = application.supervisor.tasks.load(task_id)

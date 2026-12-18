@@ -18,12 +18,15 @@ class ProbeDispatcher(SimulationQueue):
     """Use probe labels as group identities, never production child directories."""
 
     def __init__(self, *, context, execution_context, gateway, simulation, cache,
-                 slots, stop_flag, restore_probe):
+                 slots, stop_flag, restore_probe, submission_lock=None):
         self.context = context
         self.prestudy = context.field_prestudy is not None
+        campaign = (getattr(context, "field_research", False) is True
+                    and str(getattr(context, "research_id", "")).startswith("regular:campaign:"))
+        self.submission_lock = submission_lock if campaign else None
         super().__init__(
             gateway=gateway, slots=slots, stop_flag=stop_flag, workflow="diagnostic",
-            deferred=self.prestudy and supports_deferred(gateway, execution_context),
+            deferred=(self.prestudy or campaign) and supports_deferred(gateway, execution_context),
         )
         self.execution_context = execution_context
         self.simulation = simulation
@@ -90,7 +93,10 @@ class ProbeDispatcher(SimulationQueue):
         # Deferred consumers stop at the queue boundary. On the synchronous
         # path the coordinator first records the intent, then checks the stop
         # signal before budget reservation or POST, preserving recovery proof.
-        self.wait_slot(ready_head=True)
+        with self.admission(ready_head=True):
+            return self._submit_group(group)
+
+    def _submit_group(self, group):
         ctx = self.context
         binding = ctx.platform_binding
         if not binding.case_key or not binding.run_id:

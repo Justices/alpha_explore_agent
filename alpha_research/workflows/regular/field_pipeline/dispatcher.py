@@ -38,6 +38,7 @@ class SimulationDispatcher(SimulationQueue):
         drain_timeout=1200,
         prefill_groups=1,
         qualification_reader=None,
+        submission_lock=None,
     ):
         super().__init__(
             gateway=gateway, stop_flag=stop_flag, slots=slots, deferred=deferred,
@@ -45,6 +46,7 @@ class SimulationDispatcher(SimulationQueue):
             drain_timeout=drain_timeout, prefill_groups=prefill_groups,
         )
         self.execution_context = execution_context
+        self.submission_lock = submission_lock
         self.groups = groups
         self.simulation = simulation
         self.simulation_cache = simulation_cache
@@ -164,12 +166,21 @@ class SimulationDispatcher(SimulationQueue):
     def enqueue(self, entry):
         path, group = self.groups.load_group(entry)
         child = self.groups.child(entry["group"])
-        ctx = self.groups.context
         child_context = self.groups.child_context(entry)
         if not self.groups.can_prepare(entry):
             raise BatchRecoveryRequired(
                 "field child has execution evidence; explicit recovery required"
             )
+        if self._skip_budget_group(group, child, child_context, entry):
+            return False
+        slot_started = time.monotonic()
+        with self.admission(ready_head=True) as slot_snapshot:
+            # A sibling may have consumed the remaining budget during the wait.
+            if self.submission_lock is not None and self._skip_budget_group(group, child, child_context, entry):
+                return False
+            return self._enqueue_admitted(entry, path, group, child, child_context, slot_snapshot, slot_started)
+
+    def _skip_budget_group(self, group, child, child_context, entry):
         remaining = self.remaining_budget()
         if (group.get("group_policy") == "complete_family_v1"
                 and remaining is not None and len(group["variants"]) > remaining):
@@ -187,9 +198,11 @@ class SimulationDispatcher(SimulationQueue):
             self.attempted.add(child)
             self.remember_budget_skip(child)
             write_progress(f"第 {entry['group']} 组完整信号家族超出剩余表达式预算，未提交")
-            return False
-        slot_started = time.monotonic()
-        slot_snapshot = self.wait_slot(ready_head=True)
+            return True
+        return False
+
+    def _enqueue_admitted(self, entry, path, group, child, child_context, slot_snapshot, slot_started):
+        ctx = self.groups.context
         write_pipeline_progress("回测槽位已就绪", phase="slot_ready", workflow=self.workflow,
                                 metrics={"wait_ms": round((time.monotonic() - slot_started) * 1000, 3),
                                          "queued": self.queued_count, "in_flight": len(self.jobs),

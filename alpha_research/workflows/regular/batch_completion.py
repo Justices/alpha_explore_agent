@@ -1,6 +1,7 @@
 """Persist verified results before model attribution."""
 
 from datetime import datetime
+from threading import RLock
 from alpha_research.progress import write_pipeline_progress, elapsed_since_intent_state
 from alpha_research.workflows.regular.qualification_io import YearlyEvidence
 from alpha_research.state.store import (
@@ -22,6 +23,7 @@ class BatchCompletionService:
         self.diagnosis = diagnosis
         self.attribution = attribution
         self.cases = cases
+        self._case_commit = RLock()
 
     def complete(
         self,
@@ -34,6 +36,14 @@ class BatchCompletionService:
         execution_context=None,
         prefetched_yearly=None,
     ):
+        # Candidate comparison and the read-modify-write of the shared Case
+        # and Alpha state form one unit. Production and readback remain free.
+        with self._case_commit:
+            return self._complete(batch_dir, prereg, alpha_ids, digest, simulation_settings,
+                                  execution_context, prefetched_yearly)
+
+    def _complete(self, batch_dir, prereg, alpha_ids, digest, simulation_settings,
+                  execution_context, prefetched_yearly):
         intent = self.intents.load(batch_dir / "simulation_intent.json").snapshot
         receipt = BatchRepository(batch_dir).production_receipt()
         if (

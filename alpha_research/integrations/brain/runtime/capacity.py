@@ -1,7 +1,7 @@
 """Enforce a task's fixed quota against account-wide unresolved occupancy."""
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.state.filesystem import LocalFileSystem
-from alpha_research.state.store import read_json
+from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.observability import get_logger
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
@@ -15,7 +15,10 @@ def recorded_submission_location(path, marker):
     A matched local receipt does not establish that the remote job is still
     running. Missing/mismatched/unreadable receipts remain unconfirmed.
     """
-    progress = read_json(path.with_suffix("").with_suffix(".progress.json"))
+    try:
+        progress = read_trusted_json(path.with_suffix("").with_suffix(".progress.json"), label="slot receipt")
+    except (ValueError, OSError, RuntimeError):
+        return False
     if not isinstance(progress, dict) or progress.get("status") != "SUBMITTED":
         return False
     for key in ("submission_attempt_id", "request_sha256", "receipt_sha256"):

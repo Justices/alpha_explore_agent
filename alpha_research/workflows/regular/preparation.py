@@ -385,7 +385,8 @@ class BatchPreparationService:
                 operator_count=len(operators),
                 field_count=len(fields),
             )
-            self.cases.activate_batch(case_id, batch_dir)
+            self.cases.activate_batch(case_id, batch_dir, dataset_id=dataset_id,
+                                      selection_mode=dataset_selection["mode"])
             probe_context = {
                 "objective": objective,
                 "scope": scope,
@@ -468,7 +469,8 @@ class BatchPreparationService:
                 auth_mode=(self.config.get("auth") or {}).get("mode", "auto"),
             )
             self.cases.select_dataset(case_id, dataset_id, dataset_selection["mode"])
-            self.cases.activate_batch(case_id, batch_dir)
+            self.cases.activate_batch(case_id, batch_dir, dataset_id=dataset_id,
+                                      selection_mode=dataset_selection["mode"])
         return PreparedBatch(
             context,
             json.dumps(prior_case, ensure_ascii=False, allow_nan=False),

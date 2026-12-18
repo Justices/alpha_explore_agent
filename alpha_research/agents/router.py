@@ -35,9 +35,22 @@ class RoleRouter:
     def complete(self, invocation):
         if not isinstance(invocation, ProviderRequest):
             raise ModelError("role routing requires an immutable provider invocation")
-        _, backend, call_lock = self._backend(invocation.task)
-        with call_lock:
-            response = backend.complete(invocation)
+        binding, backend, call_lock = self._backend(invocation.task)
+        if call_lock.acquire(blocking=not invocation.independent):
+            try:
+                response = backend.complete(invocation)
+            finally:
+                call_lock.release()
+        else:
+            # The selected provider can carry mutable client state. Give a
+            # concurrent request its own client with the exact same binding.
+            with self._factory_lock:
+                isolated = self.backend_factory(binding.backend)
+            if isolated is backend:
+                with call_lock:
+                    response = backend.complete(invocation)
+            else:
+                response = isolated.complete(invocation)
         if not isinstance(response, ProviderResponse):
             raise ModelError("provider returned no invocation response")
         return response

@@ -163,6 +163,11 @@ class CampaignExecution:
                 self.repository.save(state, path)
             if state.get("continuous") and (saved_pilot or execution_context.controlled):
                 raise ValueError("controlled execution cannot resume continuous research")
+            if state.get("running_batches"):
+                restored = RegularCampaign(state)
+                self.recovery.reconcile_running(restored, check["blocked"])
+                state = restored.record
+                self.repository.save(state, path)
             # A bound pending batch keeps its original attempt and reservation.
             # Unbound continuation lets the runner reconcile every queued batch
             # once before starting more work.

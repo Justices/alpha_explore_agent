@@ -1,15 +1,16 @@
 """Read research and task evidence without launching or advancing anything."""
 
 from datetime import datetime, timezone
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
 from alpha_research.application.queries.research.service import build_status_report, policy_projection
 from alpha_research.application.queries.runtime_history import runtime_history
 from alpha_research.application.queries.simulation_results import simulation_page
-from alpha_research.application.queries.prestudy_results import prestudy_page, count_prestudy_groups
-from alpha_research.application.queries.task_actions import action_projection, can_request_delete, deletion_candidate
+from alpha_research.application.queries.prestudy_results import prestudy_page
+from alpha_research.application.queries.expression_queue import expression_queue
+from alpha_research.application.queries.dataset_progress import task_slots
+from alpha_research.application.queries.task_actions import action_projection, can_request_delete
 from alpha_research.state.launch_lifecycle import exit_acknowledged
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
@@ -32,7 +33,6 @@ from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.state.trusted_evidence import read_trusted_json
-from alpha_research.state.filesystem import LocalFileSystem as FS
 
 
 def _attach_campaign_owner(row, task):
@@ -214,12 +214,13 @@ class QueryService:
             "execution_unknown",
         }:
             binding = self.tasks.binding(row["task_id"]) if binding is None else binding
+            # A previously busy lease is not evidence that the child still runs.
             return {
-                **row,
+                **{key: value for key, value in row.items() if key not in {"old_process_may_be_running", "receipt_error"}},
                 **ProcessObserver().inspect(
                     binding.root,
                     row["launch_id"],
-                    workflow=row["active_workflow"],
+                    workflow=row.get("active_workflow") or row.get("workflow"),
                     execution_lock=binding.execution_lock,
                 ),
             }
@@ -487,7 +488,7 @@ class QueryService:
         row = self.tasks.load(task_id) if row is None else row
         return recent_progress(self.tasks.logs(task_id) / (row["launch_id"] + ".jsonl"))
 
-    def capacity(self):
+    def capacity(self, *, detail_task=None):
         if self.runtime is None:
             return {
                 "scheduler": {
@@ -500,7 +501,8 @@ class QueryService:
                 "platform": {"pending": None, "by_task": {}, "status": "unavailable"},
             }
         allocation = self.runtime.allocator.snapshot()
-        platform = self.runtime.capacity_snapshot()
+        reader = getattr(self.runtime, "task_capacity_snapshot", None) if detail_task else None
+        platform = reader(detail_task) if callable(reader) else self.runtime.capacity_snapshot()
         return {
             "scheduler": {
                 **allocation,
@@ -596,7 +598,7 @@ class QueryService:
         for row in rows:
             task_id = row["task_id"]
             binding = bindings.get(task_id)
-            if binding is None and (view == "full" or (deletion_candidate(row) and _task_kind(row) == "alpha")):
+            if binding is None and view == "full":
                 binding = self.tasks.binding(task_id)
             self._task_projection(row, binding, queue, allocation, pending, detailed=view == "full")
         return {
@@ -608,7 +610,7 @@ class QueryService:
             "items": rows,
         }
 
-    def _task_projection(self, row, binding, queue, allocation, pending, *, detailed=True):
+    def _task_projection(self, row, binding, queue, allocation, pending, *, detailed=True, task_detail=False):
         task_id = row["task_id"]
         row["task_kind"] = _task_kind(row)
         row["task_scope"] = _task_scope(row)
@@ -635,11 +637,15 @@ class QueryService:
         if row["status"] == "execution_unknown" and binding is not None:
             row["exit_confirmed"] = exit_acknowledged(row, binding.root)
         if not detailed:
-            row["can_request_delete"] = (binding is not None and row["task_kind"] == "alpha"
-                                         and can_request_delete(row, binding))
+            row["can_request_delete"] = can_request_delete(row)
             return row
         row.update(action_projection(row, binding))
-        row["expression_queue"] = self.expression_queue(task_id, binding=binding)
+        if task_detail and row["task_kind"] in {"alpha", "prestudy"}:
+            row["slot_activity"] = task_slots(row, pending)
+        if task_detail and row["task_kind"] == "alpha" and row.get("workflow") == "regular":
+            row["expression_queue"] = self.expression_queue(task_id, binding=binding, detail=row)
+        else:
+            row["expression_queue"] = self.expression_queue(task_id, binding=binding)
         row["native_simulations"] = self.native_simulations(task_id, binding=binding)
         events = self.events(task_id, row=row) if row.get("launch_id") else []
         row["pipeline_stages"] = latest_pipeline_stages(events)
@@ -659,8 +665,9 @@ class QueryService:
         """Read one task using the list's authoritative lifecycle projection."""
         binding = self.tasks.binding(task_id)
         row = self.observed_task(self.tasks.load(task_id), queue.get("active", ()), binding=binding)
-        capacity = self.capacity()
-        return self._task_projection(row, binding, queue, capacity["scheduler"], capacity["platform"])
+        capacity = self.capacity(detail_task=task_id)
+        return self._task_projection(row, binding, queue, capacity["scheduler"], capacity["platform"],
+                                     task_detail=True)
 
     def native_simulations(self, task_id, *, binding=None):
         """Read current native intent states, not fabricated Regular groups."""
@@ -698,91 +705,6 @@ class QueryService:
                 results[workflow] = counts
         return results
 
-    def expression_queue(self, task_id, *, binding=None):
+    def expression_queue(self, task_id, *, binding=None, detail=None):
         binding = self.tasks.binding(task_id) if binding is None else binding
-        runs = binding.root / "runs"
-        counts = {
-            "published_groups": 0,
-            "published_expressions": 0,
-            "waiting": 0,
-            "submitted": 0,
-            "read_back": 0,
-            # Subset of read_back, not an additional simulation state/slot.
-            "qualification_pending": 0,
-            "unresolved": 0,
-            "budget_skipped": 0,
-        }
-        if not FS.is_symlink_free(runs):
-            counts["unresolved"] += 1
-            return counts
-        probe_plans = []
-        for path in FS.rglob(runs, "*plan.json"):
-            if path.name == "probe_plan.json":
-                probe_plans.append(path)
-                continue
-            if path.name != "field_research_plan.json":
-                continue
-            if path.is_symlink():
-                counts["unresolved"] += 1
-                continue
-            try:
-                if binding.layout == "shared":
-                    context = read_trusted_json(path.parent / "batch_context.json", label="field batch context")
-                    if not isinstance(context, dict):
-                        raise ValueError("unreadable field batch context")
-                    if context.get("research_id") != binding.research_id:
-                        continue
-                plan = read_trusted_json(path, label="field research plan")
-                if not isinstance(plan, dict) or plan.get("schema_version") != 2:
-                    raise ValueError("unreadable field plan")
-                groups = plan.get("groups")
-                if not isinstance(groups, list) or any(
-                    not isinstance(entry, dict)
-                    or type(entry.get("size")) is not int or entry["size"] <= 0
-                    or type(entry.get("group")) not in (int, str)
-                    for entry in groups
-                ):
-                    raise ValueError("unreadable field plan groups")
-                for entry in groups:
-                    counts["published_groups"] += 1
-                    counts["published_expressions"] += entry["size"]
-                    batch = path.parent
-                    suffix = hashlib.sha256(
-                        f"{batch.name}:{entry['group']}".encode()
-                    ).hexdigest()[:8]
-                    child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
-                    intent = child / "simulation_intent.json"
-                    failure_path = child / "execution_failure.json"
-                    if any(path.is_symlink() for path in (batch, child.parent, child, failure_path, intent)):
-                        counts["unresolved"] += 1
-                        continue
-                    if failure_path.is_file():
-                        failure = read_trusted_json(failure_path, label="field execution failure")
-                        if (isinstance(failure, dict) and not intent.exists() and failure.get("status") == "UNSUBMITTED"
-                                and failure.get("reason") == "simulation_budget_insufficient_family"
-                                and failure.get("group_sha256") == entry.get("sha256")):
-                            counts["budget_skipped"] += 1
-                        else:
-                            counts["unresolved"] += 1
-                    elif intent.is_file():
-                        status = read_trusted_json(intent, label="field simulation intent")["status"]
-                        bucket = {
-                            "READ_BACK": "read_back",
-                            "PREPARED": "waiting",
-                            "POSTING": "submitted",
-                            "RESPONSE_RECEIVED": "submitted",
-                        }.get(status, "unresolved")
-                        counts[bucket] += 1
-                        if status == "READ_BACK":
-                            result_path = child / "results.json"
-                            if result_path.is_symlink() or not result_path.is_file():
-                                counts["qualification_pending"] += 1
-                    else:
-                        counts["waiting"] += 1
-            except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-                counts["unresolved"] += 1
-        # Independent prestudy cannot also publish production groups. Avoid
-        # reading every diagnostic context in ordinary production campaigns.
-        if probe_plans and not counts["published_groups"]:
-            count_prestudy_groups(binding, counts, probe_plans)
-        return counts
+        return expression_queue(binding, read=read_trusted_json, detail=detail)

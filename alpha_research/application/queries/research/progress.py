@@ -76,6 +76,12 @@ class ResearchProgressQuery:
                     and 0 <= active_index < len(items)
                     else None
                 )
+                active_scopes = [active_scope] if active_scope is not None else []
+                for entry in saved.get("running_batches", []):
+                    index = entry.get("item_index")
+                    if type(index) is not int or not isinstance(items, list) or not 0 <= index < len(items):
+                        raise ValueError("invalid running Campaign scope")
+                    active_scopes.append(items[index])
                 coverage = (
                     {
                         "eligible_combinations": len(items),
@@ -119,6 +125,7 @@ class ResearchProgressQuery:
                         if isinstance(saved.get("subtasks", []), list) else None,
                         "active_item": active_index,
                         "active_scope": active_scope,
+                        "active_scopes": active_scopes,
                         "resumable": compatible and self.campaign_can_resume(saved),
                         "can_enable_continuation": (
                             compatible and isinstance(request, dict) and request.get("max_batches") is None

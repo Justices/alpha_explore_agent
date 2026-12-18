@@ -2,6 +2,7 @@
 
 import json
 import re
+from threading import RLock
 from pathlib import Path
 
 from alpha_research.domain.time import advanced_time
@@ -16,6 +17,7 @@ class CaseRepository:
         # This is the current on-disk Case summary location. Its old name is a
         # storage mapping, not a second Campaign API or scheduling authority.
         self.root = Path(state_root).resolve() / "campaigns"
+        self._writes = RLock()
 
     def path_for(self, case_id):
         if (
@@ -75,7 +77,7 @@ class CaseRepository:
         auth_mode,
     ):
         path = self.path_for(case_id)
-        with SingleWriterLock(path.with_suffix(".lock")):
+        with self._writes, SingleWriterLock(path.with_suffix(".lock")):
             model = self.get(case_id)
             fixed_scope = {key: scope[key] for key in ("region", "universe", "delay")}
             if model is None:
@@ -107,8 +109,14 @@ class CaseRepository:
             case_id, lambda case: case.select_dataset(dataset_id, selection_mode)
         )
 
-    def activate_batch(self, case_id, batch_ref):
-        return self._transition(case_id, lambda case: case.activate_batch(batch_ref))
+    def activate_batch(self, case_id, batch_ref, *, dataset_id=None, selection_mode=None):
+        def activate(case):
+            # The Case summary has one current pointer. Bind both halves in
+            # one write even if another Dataset selected this scope meanwhile.
+            if dataset_id is not None:
+                case = case.select_dataset(dataset_id, selection_mode)
+            return case.activate_batch(batch_ref)
+        return self._transition(case_id, activate)
 
     def complete_batch(self, case_id, batch_ref):
         return self._transition(case_id, lambda case: case.complete_batch(batch_ref))
@@ -118,7 +126,7 @@ class CaseRepository:
     ):
         """Rebuild a missing read model from an already verified batch if needed."""
         path = self.path_for(case_id)
-        with SingleWriterLock(path.with_suffix(".lock")):
+        with self._writes, SingleWriterLock(path.with_suffix(".lock")):
             model = self.get(case_id)
             scope = {
                 key: prereg["scope"][key] for key in ("region", "universe", "delay")
@@ -163,7 +171,7 @@ class CaseRepository:
 
     def _transition(self, case_id, transition):
         path = self.path_for(case_id)
-        with SingleWriterLock(path.with_suffix(".lock")):
+        with self._writes, SingleWriterLock(path.with_suffix(".lock")):
             original = self.get(case_id)
             if original is None:
                 raise ValueError("case must be selected before recording its outcome")

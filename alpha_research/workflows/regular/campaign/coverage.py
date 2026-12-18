@@ -48,6 +48,7 @@ class CampaignCoverageProjection:
         failures = {}
         for failure in state.get("failures", []):
             failures.setdefault(failure["item_index"], []).append(failure)
+        running = {row["item_index"] for row in state.get("running_batches", [])}
         pending = {row["item_index"] for row in state.get("pending_batches", [])}
         for entry in state.get("pending_batches", []):
             failures.setdefault(entry["item_index"], []).append(entry)
@@ -59,7 +60,7 @@ class CampaignCoverageProjection:
             if item["dataset_id"] in state.get("dataset_blocks", {}) or index in pending:
                 status = "unresolved"
                 group["status"] = "unresolved"
-            elif index == state.get("active_item"):
+            elif index == state.get("active_item") or index in running:
                 status = state["status"]
                 group["status"] = status
             elif index in completed:

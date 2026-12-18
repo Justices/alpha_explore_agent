@@ -101,6 +101,7 @@ class ModelCallJournal:
             row
             for row in self.calls_for(replace(identity, batch_dir=None))
             if row[0]["batch_ref"] in {standalone, str(batch_dir)}
+            and row[0].get("campaign_dataset_id") in (None, identity.campaign_dataset_id)
             and row[0]["call_id"] not in owned
             and row[0]["status"] != "in_flight"
         ]

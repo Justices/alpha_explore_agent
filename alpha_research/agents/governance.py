@@ -21,6 +21,7 @@ from alpha_research.state.fingerprint import fingerprint_json as _sha
 from alpha_research.state.sealed import write_sealed_json, is_sealed_state
 from alpha_research.agents.usage_accounting import ModelUsageAccounting
 from alpha_research.agents.campaign_calls import has_prior_campaign_calls, pending_calls
+from alpha_research.agents.parallel_calls import concurrent_fields
 
 
 UNSETTLED_CALL_REASON = "unresolved model call intent; explicit reconciliation required"
@@ -260,8 +261,16 @@ class ModelCallLedger:
             if state.get("pending_usage_correction") is not None:
                 raise ModelBudgetError("model usage correction pending; reconcile saved evidence")
             if usage["unresolved"]:
-                blocking = next((row for row in pending_calls(self.state_root, state)
-                                 if dataset_id is None or row["dataset_id"] in (None, dataset_id)), None)
+                live_field_calls = concurrent_fields(research_id, dataset_id)
+
+                def blocks(row):
+                    if dataset_id is not None and row["dataset_id"] not in (None, dataset_id):
+                        return False
+                    return not (dataset_id and row["dataset_id"] == dataset_id
+                                and task == row["task"] == "analyze_field_semantics"
+                                and row["status"] == "IN_FLIGHT" and row["call_id"] in live_field_calls)
+
+                blocking = next((row for row in pending_calls(self.state_root, state) if blocks(row)), None)
                 if blocking:
                     raise ModelBudgetError(f"{UNSETTLED_CALL_REASON} {blocking['call_id']}")
             if usage["unknown"]:

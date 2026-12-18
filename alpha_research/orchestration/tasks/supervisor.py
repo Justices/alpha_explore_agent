@@ -295,13 +295,22 @@ class TaskSupervisor:
                         self.admission.retire(task_id)
 
     @contextmanager
-    def maintenance(self, task_id):
-        """Keep a terminal task out of scheduling throughout local maintenance."""
+    def maintenance(self, task_id, *, deleting_task=False):
+        """Serialize removal with dispatch without cancelling a failed deletion."""
         with self.lock:
-            if task_id in self.threads or task_id in self.pending:
-                raise ValueError("研究仍在运行或排队，请先停止并等待退出")
+            if task_id in self.threads:
+                raise ValueError("任务正在运行，请等待退出后删除")
+            if not deleting_task and task_id in self.pending:
+                raise ValueError("研究仍在排队，请先停止并等待退出")
             with self.admission.runtime.task_maintenance(task_id):
-                yield
+                try:
+                    yield
+                finally:
+                    # Purging staged files can fail after task.json has gone.
+                    # A rollback, in contrast, must preserve the original FIFO position.
+                    if deleting_task and task_id in self.pending and not self.tasks.exists(task_id):
+                        self.pending.remove(task_id)
+                        self.explicit_pending.discard(task_id)
 
     def reconcile_exit(self, row, *, lease_held=False):
         task_id = row["task_id"]

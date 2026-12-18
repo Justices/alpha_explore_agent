@@ -83,6 +83,21 @@ class WorkspaceBinding:
         return task_directory(self.shared_root, self.task_id)
 
     @property
+    def retained_evidence(self):
+        """A deleted task can still own outstanding platform receipts."""
+        path = self.directory / "task.deleted.json"
+        if not LocalFileSystem.path(path).exists():
+            return False
+        saved = read_strict_object(path, "deleted task identity")
+        if saved.get("task_id") != self.task_id or saved.get("schema_version") != 1:
+            raise ValueError("retained task identity differs from its workspace")
+        return True
+
+    @property
+    def has_task_identity(self):
+        return LocalFileSystem.path(self.directory / "task.json").is_file() or self.retained_evidence
+
+    @property
     def root(self):
         return (
             self.shared_root
@@ -380,7 +395,7 @@ class WorkspaceRegistry:
         matches = [
             binding
             for binding in self.list()
-            if binding.owns(target) and LocalFileSystem.path(binding.directory / "task.json").is_file()
+            if binding.owns(target) and binding.has_task_identity
         ]
         if len(matches) > 1:
             raise ValueError("research evidence has multiple task owners")
@@ -390,7 +405,7 @@ class WorkspaceRegistry:
         candidate = LocalFileSystem.resolve(marker)
         matches = []
         for binding in self.list():
-            if not LocalFileSystem.path(binding.directory / "task.json").is_file():
+            if not binding.has_task_identity:
                 continue
             if binding.layout == "isolated" and candidate.is_relative_to(binding.root):
                 matches.append(binding.task_id)
@@ -404,9 +419,7 @@ class WorkspaceRegistry:
         explicit = saved.get("task_id")
         if explicit is not None:
             binding = self.load(explicit)
-            if not LocalFileSystem.path(
-                binding.directory / "task.json"
-            ).is_file() or not candidate.is_relative_to(
+            if not binding.has_task_identity or not candidate.is_relative_to(
                 binding.root / "state" / "platform"
             ):
                 raise ValueError(

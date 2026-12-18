@@ -3,6 +3,10 @@
 Only decisions explicitly requested under this contract may populate the cache.
 The cached result is a source-bound inference, not verified predictive power.
 """
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextvars import copy_context
+
+from alpha_research.agents.parallel_calls import FIELD_WORKERS
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
@@ -130,7 +134,7 @@ def _publish(context, account, request, row, call):
         return
 
 
-def _entries(inputs, dataset, hits, environment):
+def _entries(inputs, dataset, hits, environment, *, parallel=False):
     """Freeze cache hits first; pack only misses in source order.
 
     A single oversized field is retained intact, never truncated. The byte
@@ -139,12 +143,17 @@ def _entries(inputs, dataset, hits, environment):
     ids = [row["id"] for row in inputs["fields"]]
     entries = [{"kind": "cached", "field_ids": [field], "evidence": hits[field]}
                for field in ids if field in hits]
+    # Small pools can otherwise fit one request even with many independent
+    # decisions. Large pools still benefit from bounded packet aggregation.
+    limit = MAX_FIELDS
+    if parallel:
+        limit = min(limit, max(1, (len(ids) - len(hits) + FIELD_WORKERS - 1) // FIELD_WORKERS))
     pending = []
     for field in ids:
         if field in hits:
             continue
         trial = pending + [field]
-        if pending and (len(trial) > MAX_FIELDS or
+        if pending and (len(trial) > limit or
                         len(canonical_json_bytes(_request(inputs, dataset, trial, len(entries), environment))) > TARGET_BYTES):
             entries.append({"kind": "model", "field_ids": pending})
             pending = []
@@ -210,7 +219,9 @@ def validate_field_record(record, inputs, *, complete=False):
                 _request(stable, dataset, ids, index, environment), ids[0])
         elif entry.get("kind") != "model":
             raise ResearchError("independent semantic field plan kind invalid")
-    if seen != set(sources) or entries != _entries(stable, dataset, hits, environment):
+    packing = plan.get("packing")
+    if (packing not in (None, "parallel_v1") or seen != set(sources)
+            or entries != _entries(stable, dataset, hits, environment, parallel=packing is not None)):
         raise ResearchError("independent semantic field plan differs from frozen packet rules")
     count = len(calls) - 1
     if count > len(entries):
@@ -235,7 +246,7 @@ def validate_field_record(record, inputs, *, complete=False):
 
 
 def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, workflow,
-                  validate_record):
+                  validate_record, parallel=False):
     stable = stable_semantic_inputs(inputs)
     dataset = record["profile"]["dataset"]
     account = inputs["semantic_account_namespace"]
@@ -253,7 +264,10 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
                 if cached is not None:
                     hits[fid] = cached
         plan = {"contract": POLICY, "account_namespace": account,
-                "dataset_sha256": fingerprint_json(dataset), "entries": _entries(stable, dataset, hits, environment)}
+                "dataset_sha256": fingerprint_json(dataset),
+                "entries": _entries(stable, dataset, hits, environment, parallel=parallel)}
+        if parallel:
+            plan["packing"] = "parallel_v1"
         record["field_plan"] = plan
         record["field_plan_sha256"] = fingerprint_json(plan)
         validate_record(record, inputs)
@@ -287,7 +301,7 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
     if cached_calls:
         checkpoint(cached_rows, cached_calls, cursor)
 
-    for index in range(cursor, len(entries)):
+    def analyze(index):
         if stopped():
             raise ResearchError("stopped before semantic analysis")
         ids = entries[index]["field_ids"]
@@ -295,6 +309,48 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
         rows, call = decide("analyze_field_semantics", request, ids,
                             lambda answer: _ordered_fields(answer, request["fields"]))
         call["field_request_sha256"] = fingerprint_json(request)
+        return request, rows, call
+
+    def commit(index, result):
+        request, rows, call = result
         checkpoint(rows, [call], index + 1)
         for row in rows:
             _publish(context, account, request, row, call)
+
+    run_field_packets(analyze, commit, cursor, len(entries), parallel=parallel,
+                      dataset=stable["dataset_id"], workflow=workflow, stopped=stopped)
+
+
+def run_field_packets(analyze, commit, cursor, end, *, parallel, dataset, workflow, stopped):
+    """Run frozen independent requests concurrently and commit only a verified prefix."""
+    if not parallel or end - cursor < 2:
+        for index in range(cursor, end):
+            commit(index, analyze(index))
+        return
+
+    count = min(FIELD_WORKERS, end - cursor)
+    write_pipeline_progress(f"{dataset} · 并行分析字段 · {end - cursor} 包，最多 {count} 路",
+                            phase="semantic_parallel", workflow=workflow,
+                            metrics={"packets": end - cursor, "workers": count})
+    # Call responses are already journaled. Only this owner may advance the
+    # ordered checkpoint. Out-of-order successes replay after an interruption.
+    ready = {}
+    inflight = {}
+    next_index = cursor
+    failed = False
+    with ThreadPoolExecutor(max_workers=count, thread_name_prefix="regular-field") as pool:
+        while cursor < end:
+            while not failed and next_index < end and len(inflight) < count:
+                if stopped():
+                    raise ResearchError("stopped before semantic analysis")
+                future = pool.submit(copy_context().run, analyze, next_index)
+                inflight[future] = next_index
+                next_index += 1
+            done, _ = wait(inflight, return_when=FIRST_COMPLETED)
+            for future in done:
+                ready[inflight.pop(future)] = future
+                if future.exception() is not None:
+                    failed = True
+            while cursor in ready:
+                commit(cursor, ready.pop(cursor).result())
+                cursor += 1

@@ -16,7 +16,7 @@ def campaign_can_resume(state):
     budget = state.get("budget", {})
     reviews = state.get("dataset_reviews", {})
     return ((state.get("continuous") is True and state.get("request", {}).get("max_batches") is None)
-            or bool(state.get("pending_batches") or state.get("held_attempts"))
+            or bool(state.get("running_batches") or state.get("pending_batches") or state.get("held_attempts"))
             or state.get("active_item") is not None
             or budget.get("used", {}).get("batches", 0) < budget.get("limits", {}).get("batches", 0)
             or any(_needs_dataset_review(receipt, reviews) for receipt in state.get("completed", [])))
@@ -28,7 +28,7 @@ def completed_item_indexes(state):
     if not isinstance(items, list):
         return set()
     unsettled = {
-        entry["item_index"] for entry in state.get("pending_batches", [])
+        entry["item_index"] for key in ("pending_batches", "running_batches") for entry in state.get(key, [])
         if isinstance(entry, dict) and type(entry.get("item_index")) is int
     }
     blocked = state.get("dataset_blocks", {})

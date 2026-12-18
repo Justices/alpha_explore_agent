@@ -70,6 +70,13 @@ class RegularBatchRunner:
         self.simulation_slots = simulation_slots
         self._active_batch_path = None
 
+    def for_dataset(self):
+        """Share task services and capacity, never another worker's active path."""
+        from copy import copy
+        worker = copy(self)
+        worker._active_batch_path = None
+        return worker
+
     @property
     def active_batch_path(self):
         return self._active_batch_path

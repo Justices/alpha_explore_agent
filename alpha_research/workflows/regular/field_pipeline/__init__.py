@@ -1,6 +1,7 @@
 """Composition of a field group's durable producer, dispatcher and recovery."""
 
 from dataclasses import dataclass
+from threading import Lock
 from alpha_research.workflows.regular.field_pipeline.common import research_slots
 from alpha_research.simulation.queue import supports_deferred
 from alpha_research.workflows.regular.field_pipeline.groups import (
@@ -33,6 +34,7 @@ class FieldPipelineFactory:
         stop_flag,
         slots,
         qualification_reader=None,
+        submission_lock=None,
     ):
         self.gateway = gateway
         self.simulation = simulation
@@ -42,12 +44,15 @@ class FieldPipelineFactory:
         self.case_evidence = case_evidence
         self.stop_flag = stop_flag
         self.slots = research_slots(slots)
+        # Task-wide admission, independent of the number of Dataset pipelines.
+        self._submission_lock = submission_lock if submission_lock is not None else Lock()
         self.qualification_reader = qualification_reader
 
     def create(self, batch_dir, context, *, execution_context=None):
         groups = ExpressionGroupRepository(batch_dir, context)
         dispatcher = SimulationDispatcher(
             groups=groups,
+            submission_lock=self._submission_lock,
             gateway=self.gateway,
             simulation=self.simulation,
             simulation_cache=self.simulation_cache,

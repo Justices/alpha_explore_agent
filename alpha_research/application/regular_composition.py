@@ -1,6 +1,7 @@
 from alpha_research.application.research_knowledge_composition import compose_research_knowledge
 """Assemble the Regular workflow from explicit domain service owners."""
 
+from threading import Lock
 from alpha_research.simulation.coordinator import SimulationCoordinator
 from alpha_research.simulation.repository import IntentRepository
 
@@ -174,7 +175,9 @@ def build_regular_batch_runner(
         attribution=attribution,
     )
     slots = research_slots(simulation_slots)
+    submission_lock = Lock()
     pipelines = FieldPipelineFactory(
+        submission_lock=submission_lock,
         gateway=gateway,
         simulation=simulation,
         simulation_cache=simulation_cache,
@@ -201,6 +204,7 @@ def build_regular_batch_runner(
         origin=origin,
     )
     diagnostics = DiagnosticService(
+        submission_lock=submission_lock,
         gateway=gateway, simulation=simulation, simulation_cache=simulation_cache,
         slots=slots, stop_flag=stop_flag, restore_probe=recovery.restore_probe,
     )

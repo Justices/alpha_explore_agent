@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from contextlib import nullcontext
 import subprocess
 import sys
 from pathlib import Path
@@ -110,8 +111,9 @@ class ResearchDeletionTests(unittest.TestCase):
 
     def test_confirmed_interruption_can_be_deleted_in_list_and_commands_without_a_fake_exit(self):
         original = self.interrupted_campaign()
-        self.assertFalse(self.list_hint()["can_request_delete"])
-        self.assertNotIn("delete", action_projection(original, self.binding)["available_actions"])
+        self.assertTrue(self.list_hint()["can_request_delete"])
+        self.assertIn("delete", action_projection(original, self.binding)["available_actions"])
+        # The compatibility endpoint removes Campaign evidence, not just the task.
         with self.assertRaisesRegex(ValueError, "退出"):
             TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
         confirmed = self.supervisor.acknowledge_exit(self.task_id)
@@ -137,13 +139,15 @@ class ResearchDeletionTests(unittest.TestCase):
             code, response = WorkbenchCommands(workspace).execute("/api/tasks", request, None)
         self.assertEqual(code, 200)
         self.assertEqual(response, {"deleted": self.campaign_id, "task_id": self.task_id})
-        self.assertFalse(self.tasks.directory(self.task_id).exists())
+        self.assertFalse(self.tasks.exists(self.task_id))
+        self.assertTrue(self.marker.is_file())
 
     def test_existing_confirmation_needs_same_superseded_launch_and_clear_leases(self):
         row = self.interrupted_campaign()
         row["exit_acknowledged_at"] = "2026-12-18T01:00:00+00:00"
         self.tasks.save(row)
-        self.assertFalse(self.list_hint()["can_request_delete"])
+        self.assertTrue(self.list_hint()["can_request_delete"])
+        self.assertFalse(self.list_hint()["exit_confirmed"])
         self.assertIn("acknowledge", action_projection(row, self.binding)["available_actions"])
         saved = json.loads(self.manifest.read_text(encoding="utf-8"))
         for changes in ({"task_id": "f" * 32}, {"launch_id": "e" * 32},
@@ -162,7 +166,7 @@ class ResearchDeletionTests(unittest.TestCase):
         TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
         self.assertFalse(self.campaign.exists())
 
-    def test_new_launch_never_inherits_permission_from_a_previous_confirmation(self):
+    def test_new_launch_never_inherits_exit_confirmation_but_may_be_removed_from_queue(self):
         self.interrupted_campaign()
         self.supervisor.open(background=False)
         previous = self.supervisor.acknowledge_exit(self.task_id)
@@ -171,15 +175,184 @@ class ResearchDeletionTests(unittest.TestCase):
         self.assertNotEqual(old_launch, new["launch_id"])
         self.assertNotIn("exit_acknowledged_at", new)
         self.assertNotIn("exit_acknowledged_launch_id", new)
-        self.assertFalse(self.list_hint()["can_request_delete"])
+        self.assertTrue(self.list_hint()["can_request_delete"])
+        self.assertIn("stop", action_projection(new, self.binding)["available_actions"])
         new.update(status="execution_unknown", exit_acknowledged_at="2026-12-18T01:00:00+00:00",
                    exit_acknowledged_launch_id=old_launch)
         self.tasks.save(new)
-        self.assertNotIn("delete", action_projection(new, self.binding)["available_actions"])
+        self.assertIn("delete", action_projection(new, self.binding)["available_actions"])
         self.assertIn("acknowledge", action_projection(new, self.binding)["available_actions"])
         with self.assertRaises(ValueError):
             TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
         self.assertTrue(self.campaign.exists())
+
+    @staticmethod
+    def task_request(row):
+        return {"action": "delete", **{key: row[key] for key in ("task_id", "launch_id", "revision")}}
+
+    def test_missing_deletion_version_is_rejected_before_starting_a_runtime(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        commands = WorkbenchCommands(workspace)
+        request = self.task_request(self.tasks.load(self.task_id))
+        with patch.object(workspace, "open", side_effect=AssertionError("unexpected platform startup")):
+            for field in ("launch_id", "revision", "task_id"):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "版本"):
+                    commands.execute("/api/tasks", {k: v for k, v in request.items() if k != field}, None)
+        self.assertTrue(self.tasks.exists(self.task_id))
+
+    def test_interrupted_task_deletion_preserves_unknown_occupancy_without_acknowledgement(self):
+        row = self.interrupted_campaign()
+        row.update(old_process_may_be_running=True, stop_requested=False)
+        self.tasks.save(row)
+        before = self.marker.read_bytes()
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        view = workspace.queries().task_view(self.task_id, workspace.queue())
+        self.assertFalse(view["exit_confirmed"])
+        self.assertTrue({"stop", "delete", "acknowledge"}.issubset(view["available_actions"]))
+        self.assertTrue(self.list_hint()["can_request_delete"])
+        with patch.object(workspace, "open", side_effect=AssertionError("local task deletion only")):
+            code, _ = WorkbenchCommands(workspace).execute("/api/tasks", self.task_request(row), None)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.tasks.list(), [])
+        self.assertFalse(self.tasks.exists(self.task_id))
+        self.assertEqual(json.loads(self.manifest.read_text(encoding="utf-8"))["status"], "superseded")
+        self.assertEqual(self.marker.read_bytes(), before)
+        ledger = SubmissionLedger(self.root / "state")
+        marker, = ledger.pending("fixture")
+        self.assertEqual(ledger.owner(*marker), self.task_id)
+        with self.assertRaisesRegex(ValueError, "已删除"):
+            self.tasks.operation(self.task_id)
+        with self.assertRaisesRegex(ValueError, "已删除"):
+            self.tasks.save({"task_id": self.task_id, "status": "queued"})
+
+    def test_all_idle_task_kinds_delete_without_campaign_models_or_credentials(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        commands = WorkbenchCommands(workspace)
+        self.interrupted_campaign()
+        cases = [
+            ("regular", "run-campaign", "failed"), ("regular", "prestudy-fields", "exited"),
+            ("super", "run-super", "cancelled"), ("optimization", "run-optimization", "exited"),
+            ("data_cognition", "cognition-data", "queued"), ("research_cognition", "cognition-research", "exited"),
+            ("regular_plan", "plan-regular", "exited"), ("super_plan", "plan-super", "queued"),
+            ("optimization_plan", "plan-optimization", "execution_unknown"),
+        ]
+        for i, (workflow, command, status) in enumerate(cases, 1):
+            with self.subTest(workflow=workflow, command=command):
+                task_id = f"{i:032x}"
+                row = {"task_id": task_id, "launch_id": "f" * 32, "status": status,
+                       "workflow": workflow, "active_workflow": workflow, "args": [command],
+                       "created_at": "2026-12-18T02:00:00+00:00", "outcome": {"exit_code": 1}}
+                self.tasks.save(row)
+                summary, = workspace.snapshot(view="summary", page=1, q=task_id)["items"]
+                self.assertTrue(summary["can_request_delete"])
+                detail = workspace.queries().task_view(task_id, workspace.queue())
+                self.assertIn("delete", detail["available_actions"])
+                self.assertNotIn("delete", detail["action_tokens"])
+                with patch.object(workspace, "open", side_effect=AssertionError("unexpected platform startup")):
+                    code, receipt = commands.execute("/api/tasks", self.task_request(row), None)
+                self.assertEqual((code, receipt), (200, {"deleted": task_id, "task_id": task_id}))
+                self.assertFalse(self.tasks.directory(task_id).exists())
+                self.assertTrue(self.campaign.is_file())
+
+    def test_queued_removal_is_serialized_with_dispatch_and_keeps_queue_on_conflict(self):
+        self.interrupted_campaign()
+        self.supervisor.open(background=False)
+        queued = self.supervisor.enqueue(self.tasks.load(self.task_id), ["run-campaign"], "regular")
+        self.supervisor.admission.runtime.task_maintenance.side_effect = lambda _: nullcontext()
+        self.supervisor.admission.runtime.closing.is_set.return_value = False
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        workspace.application = SimpleNamespace(supervisor=self.supervisor)
+        commands = WorkbenchCommands(workspace)
+        request = self.task_request(queued)
+        with self.assertRaisesRegex(ValueError, "状态版本"):
+            commands.execute("/api/tasks", {**request, "revision": "0"*64}, None)
+        with SingleWriterLock(self.tasks.execution_lock(self.task_id)), self.assertRaises(WriterLockError):
+            commands.execute("/api/tasks", request, None)
+        self.assertEqual(self.supervisor.queue_snapshot()["waiting"], (self.task_id,))
+        self.assertIn(self.task_id, self.supervisor.explicit_pending)
+        self.assertEqual(commands.execute("/api/tasks", request, None)[0], 200)
+        self.assertEqual(self.supervisor.queue_snapshot()["waiting"], ())
+        self.assertNotIn(self.task_id, self.supervisor.explicit_pending)
+        self.supervisor.dispatch_ready(background=False)
+        self.supervisor.launcher.run.assert_not_called()
+        self.assertFalse(self.tasks.exists(self.task_id))
+
+    def test_lease_or_start_during_confirmation_blocks_deletion(self):
+        row = self.interrupted_campaign()
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        commands = WorkbenchCommands(workspace)
+        request = self.task_request(row)
+        for lock in (self.lease, self.tasks.execution_lock(self.task_id)):
+            with SingleWriterLock(lock):
+                self.assertFalse(self.list_hint()["can_request_delete"])
+                with self.assertRaisesRegex(ValueError, "运行"):
+                    commands.execute("/api/tasks", request, None)
+        for status in ("running", "recovering"):
+            row["status"] = status
+            self.tasks.save(row)
+            with patch.object(workspace, "queue", return_value={"active": (self.task_id,), "waiting": (), "paused": False}):
+                self.assertFalse(workspace.snapshot(view="summary", page=1)["items"][0]["can_request_delete"])
+                self.assertNotIn("delete", action_projection(row, self.binding)["available_actions"])
+                with self.assertRaisesRegex(ValueError, "状态版本"):
+                    commands.execute("/api/tasks", request, None)
+                with self.assertRaisesRegex(ValueError, "运行"):
+                    commands.execute("/api/tasks", self.task_request(row), None)
+            self.assertTrue(self.campaign.exists())
+
+    def test_shared_task_deletion_does_not_follow_research_or_comparison_references(self):
+        root = self.root / "adopted"
+        source = root / "runs" / "shared.json"
+        atomic_write_json(source, {"keep": True})
+        binding = WorkspaceBinding(root, self.task_id, "shared", "super:historic", ("runs/shared.json",))
+        WorkspaceRegistry(root).bind(binding)
+        tasks = TaskRepository(root)
+        row = {"task_id": self.task_id, "launch_id": "f" * 32, "workflow": "super", "status": "exited"}
+        tasks.save(row)
+        workspace = WorkbenchWorkspace(root=root, arguments=[], project=root)
+        WorkbenchCommands(workspace).execute("/api/tasks", self.task_request(row), None)
+        self.assertFalse(tasks.directory(self.task_id).exists())
+        self.assertTrue(source.exists())
+
+    def test_shared_unknown_marker_keeps_its_owner_without_a_runnable_task(self):
+        root = self.root / "bound"
+        source = root / "runs" / "original.json"
+        atomic_write_json(source, {"keep": True})
+        binding = WorkspaceBinding(root, self.task_id, "shared", "super:historic", ("runs/original.json",),
+                                   (("case1", "run1"),))
+        WorkspaceRegistry(root).bind(binding)
+        marker = root / self.marker.relative_to(self.workspace)
+        atomic_write_json(marker, json.loads(self.marker.read_text(encoding="utf-8")))
+        tasks = TaskRepository(root)
+        row = {"task_id": self.task_id, "launch_id": "d" * 32, "workflow": "super", "status": "exited"}
+        tasks.save(row)
+        workspace = WorkbenchWorkspace(root=root, arguments=[], project=root)
+        WorkbenchCommands(workspace).execute("/api/tasks", self.task_request(row), None)
+        ledger = SubmissionLedger(root / "state")
+        pending, = ledger.pending("fixture")
+        self.assertEqual(ledger.owner(*pending), self.task_id)
+        self.assertEqual(tasks.list(), [])
+        self.assertTrue(source.exists())
+
+    def test_completed_receipt_does_not_leave_an_isolated_workspace_behind(self):
+        row = self.interrupted_campaign()
+        atomic_write_json(self.marker.with_name("one.progress.json"),
+                          {"status": "COMPLETE", "request_sha256": "1" * 64})
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        WorkbenchCommands(workspace).execute("/api/tasks", self.task_request(row), None)
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+
+    def test_task_physical_purge_retry_is_bound_to_deleted_version(self):
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        commands = WorkbenchCommands(workspace)
+        request = self.task_request(self.interrupted_campaign())
+        with patch("alpha_research.state.deletion.shutil.rmtree", side_effect=PermissionError("busy file")):
+            with self.assertRaises(PermissionError):
+                commands.execute("/api/tasks", request, None)
+        self.assertFalse(self.tasks.exists(self.task_id))
+        with self.assertRaisesRegex(ValueError, "已删除"):
+            commands.execute("/api/tasks", {**request, "revision": "0" * 64}, None)
+        self.assertEqual(commands.execute("/api/tasks", request, None)[0], 200)
+        self.assertFalse(list(self.root.glob(".delete-*")))
 
     def test_running_task_is_not_deleted(self):
         row = self.tasks.load(self.task_id)

@@ -47,6 +47,22 @@ def pack_signal_families(variants, *, capacity=GROUP_SIZE, single_family=False):
     return groups
 
 
+ANCHOR_PACKING = "selected_anchors_v1"
+
+
+def generation_ranges(fields, anchors, generation):
+    """Keep the raw cursor and skip evidence, but count only selected anchors."""
+    start = 0
+    count = 0
+    compact = generation.get("packing") == ANCHOR_PACKING
+    for index, field in enumerate(fields):
+        if not compact or field in anchors:
+            count += 1
+        if count == generation["packet_size"] or index + 1 == len(fields):
+            yield start, index + 1
+            start, count = index + 1, 0
+
+
 def field_generation_progress(saved, field_count):
     """Resume only a cursor created under the current model packet contract."""
     if saved is None:
@@ -57,7 +73,8 @@ def field_generation_progress(saved, field_count):
     if (type(cursor) is not int or not 0 <= cursor <= field_count
             or type(packet) is not int
             or packet != MODEL_FIELD_PACKET_SIZE
-            or (cursor != field_count and cursor % packet)):
+            or saved.get("packing") not in (None, ANCHOR_PACKING)
+            or (not saved.get("packing") and cursor != field_count and cursor % packet)):
         raise BatchRecoveryRequired("saved field generation cursor is invalid")
     return dict(saved)
 

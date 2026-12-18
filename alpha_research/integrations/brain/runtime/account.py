@@ -17,6 +17,7 @@ from alpha_research.integrations.brain.runtime.bindings import (
 )
 from alpha_research.integrations.brain.runtime.capacity import TaskSimulationCapacity
 from alpha_research.integrations.brain.runtime.capacity_timing import retained_occupancy_timing
+from alpha_research.integrations.brain.runtime.slot_activity import TaskSlotDisplay
 from alpha_research.integrations.brain.runtime.catalog import CatalogReader
 from alpha_research.integrations.brain.runtime.catalog_snapshots import CatalogSnapshotRepository
 from alpha_research.integrations.brain.runtime.catalog_maintenance import CatalogMaintenanceService
@@ -49,6 +50,7 @@ class BrainAccountRuntime:
         self.transport = BrainTransport(client)
         self.identity = AccountIdentity(client, self.state_root)
         self.ledger = SubmissionLedger(self.state_root)
+        self._slot_display = TaskSlotDisplay()
         self.history = SimulationHistory(
             transport=self.transport,
             identity=self.identity,
@@ -266,18 +268,31 @@ class BrainAccountRuntime:
             return None
 
     def capacity_snapshot(self):
-        by_task = {}
-        markers = list(self.ledger.pending(self.identity.namespace()))
+        return self._capacity_snapshot()
+
+    def task_capacity_snapshot(self, task_id):
+        """Include only the selected task's request counts in its detail view."""
+        return self._capacity_snapshot(detail_task=task_id)
+
+    def _capacity_snapshot(self, *, detail_task=None):
+        by_task, own = {}, []
+        account = self.identity.namespace()
+        markers = list(self.ledger.pending(account))
         for path, marker in markers:
             task_id = self.ledger.owner(path, marker)
             if task_id is not None:
                 by_task[task_id] = by_task.get(task_id, 0) + 1
-        return {
+                if detail_task == task_id:
+                    own.append((path, marker))
+        result = {
             "limit": MAX_SLOTS,
             "pending": len(markers),
             "available": max(0, MAX_SLOTS - len(markers)),
             "by_task": by_task,
         }
+        if detail_task is not None:
+            result["occupied_slots"] = self._slot_display.rows(detail_task, account, own, by_task)
+        return result
 
     def begin_shutdown(self):
         with SubmissionGate(self.state_root):

@@ -14,7 +14,9 @@ from alpha_research.domain.events import emit_execution_event
 
 
 class DiagnosticService:
-    def __init__(self, *, gateway, simulation, simulation_cache, slots, stop_flag, restore_probe):
+    def __init__(self, *, gateway, simulation, simulation_cache, slots, stop_flag, restore_probe,
+                 submission_lock=None):
+        self.submission_lock = submission_lock
         self.slots = slots
         self.stop_flag = stop_flag
         self.restore_probe = restore_probe
@@ -39,6 +41,7 @@ class DiagnosticService:
         if len(probe_results) < len(probes):
             dispatcher = ProbeDispatcher(
                 context=context, execution_context=execution_context, gateway=self.gateway,
+                submission_lock=self.submission_lock,
                 simulation=self.simulation, cache=self.simulation_cache,
                 slots=self.slots, stop_flag=self.stop_flag, restore_probe=self.restore_probe,
             )

@@ -17,7 +17,9 @@ from alpha_research.workflows.regular.semantic_evidence import select_semantic_e
 from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
 from alpha_research.workflows.regular.mechanism_memory import prepare_history
 from alpha_research.knowledge.research_hint_projection import project_research_hints
-from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
+from alpha_research.workflows.regular.field_pipeline.common import (
+    ANCHOR_PACKING, field_generation_progress, generation_ranges,
+)
 
 
 from alpha_research.domain.events import emit_execution_event
@@ -87,7 +89,8 @@ class FieldPlanService:
             generation = field_generation_progress(
                 saved.get("generation_progress"), len(core_fields)
             )
-            packet_size = generation["packet_size"]
+            if not saved:
+                generation["packing"] = ANCHOR_PACKING
             pipeline.producer.generation_progress = generation
             if not saved:
                 # Save the pool and cursor before the first model call. Resume
@@ -108,9 +111,11 @@ class FieldPlanService:
                                       validation=validation, failures=failures)
             # Model packets and platform groups have different purposes. Build
             # inventory ahead of the readers; only the dispatcher groups by 8.
-            for start in range(generation["next_field_offset"], len(core_fields), packet_size):
-                targets = core_fields[start : start + packet_size]
-                selected = {row["anchor_field"]: row for row in structure_plan["relationships"]}
+            selected = {row["anchor_field"]: row for row in structure_plan["relationships"]}
+            for start, end in generation_ranges(core_fields, selected, generation):
+                if end <= generation["next_field_offset"]:
+                    continue
+                targets = core_fields[start:end]
                 skipped = [field for field in targets if field not in selected]
                 active = [field for field in targets if field in selected]
                 if active:
@@ -186,7 +191,7 @@ class FieldPlanService:
                         operators, seen, execution_context=execution_context,
                         stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
                     )
-                    write_pipeline_progress("表达式生成包审核完成", phase="packet_reviewed", workflow=workflow,
+                    write_pipeline_progress(f"{dataset_id} · 表达式审核完成 · 通过 {len(accepted)} 条", phase="packet_reviewed", workflow=workflow,
                                             metrics={"elapsed_ms": round((time.monotonic() - packet_started) * 1000, 3),
                                                      "fields": len(active), "accepted": len(accepted),
                                                      "rejected": len(rejected),
@@ -200,7 +205,7 @@ class FieldPlanService:
                     failures.extend(rejected)
                 pipeline.producer.field_skips.extend(skipped_field(field) for field in skipped)
                 generation.pop("feedback_snapshot", None)
-                generation["next_field_offset"] = min(start + packet_size, len(core_fields))
+                generation["next_field_offset"] = end
                 pipeline.producer.publish(target_fields=core_fields, variants=variants,
                                           validation=validation, failures=failures)
             pipeline.producer.publish(

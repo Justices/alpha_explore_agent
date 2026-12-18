@@ -1,4 +1,5 @@
 """Enrich an immutable model decision and associate its retained evidence."""
+from threading import RLock
 from alpha_research.agents.decisions import DecisionRequest
 from alpha_research.integrations.model.errors import ModelError
 
@@ -8,10 +9,12 @@ class ResearchReasoner:
         self.knowledge = knowledge
         self.invocations = invocations
         self.packs = packs
+        self._pack_lock = RLock()
 
     def attach_evidence(self, identity, batch_dir):
         bound = self.invocations.attach_batch(identity, batch_dir)
-        self.packs.attach_batch(bound, self.invocations.journal.calls_for(bound))
+        with self._pack_lock:
+            self.packs.attach_batch(bound, self.invocations.calls_for(bound))
         return bound
 
     def capture_semantic_environment(self, task, context):
@@ -35,7 +38,8 @@ class ResearchReasoner:
         return self._invoke(task, context, identity, pack)
 
     def _invoke(self, task, context, identity, pack):
-        ref = self.packs.retain(pack, identity=identity)
+        with self._pack_lock:
+            ref = self.packs.retain(pack, identity=identity)
         request = DecisionRequest.create(
             task,
             {**context, "knowledge_pack": pack},
@@ -46,4 +50,5 @@ class ResearchReasoner:
             return self.invocations.invoke(request)
         finally:
             # Intent and knowledge evidence are retained even if a provider fails.
-            self.packs.attach_batch(identity, self.invocations.journal.calls_for(identity))
+            with self._pack_lock:
+                self.packs.attach_batch(identity, self.invocations.calls_for(identity))

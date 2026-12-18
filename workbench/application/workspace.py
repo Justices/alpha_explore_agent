@@ -9,6 +9,7 @@ from alpha_research.application.queries.service import QueryService
 from alpha_research.application.queries.task_actions import resolve_task_action
 from alpha_research.application.task_maintenance import TaskMaintenance
 from alpha_research.application.runtime_host import ResearchServiceHost
+from alpha_research.integrations.brain.runtime.ledger import SubmissionLedger
 from alpha_research.orchestration.tasks.repository import TaskRepository
 from alpha_research.state.paths import expand_path
 from alpha_research.state.store import update_stop_flag
@@ -136,14 +137,14 @@ class WorkbenchWorkspace:
                 return TaskRepository(self.root).rename(
                     task_id, task_name, launch_id=launch_id, revision=revision)
 
-    def delete_research(self, campaign_id, task_id=None, *, expected_launch_id=None,
-                        expected_revision=None, action_token=None):
-        """Delete local evidence without authenticating or starting a Runtime."""
+    @contextmanager
+    def _maintenance(self, task_id, *, deleting_task=False):
+        """Exclude dispatch and live connections without starting a Runtime."""
         with self._lock, ExitStack() as stack:
             if self._closed:
                 raise RuntimeError("workbench workspace is closed")
             if self.application is not None:
-                stack.enter_context(self.application.supervisor.maintenance(task_id))
+                stack.enter_context(self.application.supervisor.maintenance(task_id, deleting_task=deleting_task))
             else:
                 stack.enter_context(SingleWriterLock(self.root / "state/task-supervisor.lock"))
                 if self.account is not None:
@@ -152,15 +153,34 @@ class WorkbenchWorkspace:
                     # An independently running Runtime may still be draining
                     # collectors after its research process has exited.
                     stack.enter_context(SingleWriterLock(self.root / "state/brain-runtime.lock"))
-            if expected_launch_id is not None or expected_revision is not None:
-                tasks = TaskRepository(self.root)
-                row = tasks.load(task_id)
-                if ((expected_launch_id is not None and row.get("launch_id") != expected_launch_id)
-                        or (expected_revision is not None and row.get("revision") != expected_revision)):
-                    raise ValueError("任务执行代次或状态版本已变化，请刷新")
-                if expected_revision is not None and resolve_task_action(
-                        row, tasks.binding(task_id), "delete", action_token=action_token) != campaign_id:
-                    raise ValueError("删除证据已变化，请重新核对")
+            yield
+
+    def delete_task(self, task_id, *, launch_id, revision, action_token=None):
+        with self._maintenance(task_id, deleting_task=True):
+            queries = self.queries()
+            tasks = queries.tasks
+            maintenance = TaskMaintenance(tasks)
+            if not tasks.exists(task_id):
+                with SubmissionGate(self.root / "state"):
+                    if LocalDeletionTransaction.finish_pending(
+                            self.root, maintenance.task_deletion_key(task_id, launch_id, revision)):
+                        return {"deleted": task_id, "task_id": task_id}
+                raise ValueError("任务不存在或已删除，请刷新")
+            current = tasks.load(task_id)
+            if current.get("launch_id") != launch_id or current["revision"] != revision:
+                raise ValueError("任务执行代次或状态版本已变化，请刷新")
+            binding = tasks.binding(task_id)
+            observed = queries.observed_task(current, self.queue()["active"], binding=binding)
+            target = resolve_task_action(observed, binding, "delete", action_token=action_token)
+            if target is None:
+                raise ValueError("任务正在运行，请等待退出后删除")
+            ledger = SubmissionLedger(self.root / "state")
+            maintenance.delete_task(observed, requires_retention=ledger.requires_retention)
+            return {"deleted": target, "task_id": task_id}
+
+    def delete_research(self, campaign_id, task_id=None):
+        """Compatibility endpoint for deleting a specific local Campaign."""
+        with self._maintenance(task_id):
             maintenance = TaskMaintenance(TaskRepository(self.root))
             with (SharedWorkspaceLease(self.root), SubmissionGate(self.root / "state"),
                   SingleWriterLock(self.root / "state/logs/model_log.lock")):

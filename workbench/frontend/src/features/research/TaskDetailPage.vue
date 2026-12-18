@@ -69,7 +69,6 @@ async function refresh() {
 function canAct(kind, token = null) {
   if (!progress.value || stale.value || busy.value || loading.value || deletion.value || renameTarget.value) return false
   if (!row.value?.action_launch_id || !row.value.action_revision) return false
-  if (kind === 'delete' && !row.value.action_tokens?.delete) return false
   if (!['stop','delete'].includes(kind) && !store.credentials?.configured) return false
   if (kind === 'recover' && choices.value.length > 1) return choices.value.some(item=>item.token===token)
   return row.value.available_actions.includes(kind)
@@ -195,7 +194,7 @@ onUnmounted(() => {
       :title="(row ? '读取失败，显示上次读取的快照，操作已禁用。' : '读取失败。') + error"/>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <template v-if="row">
-      <p v-if="row.pending_simulations>0" class="warn-text">平台在途 {{row.pending_simulations}} · 请核对回执</p>
+      <p v-if="row.pending_simulations>0 && (!progress || !row.slot_activity?.length || row.slot_activity.some(slot=>slot.state==='unavailable'))" class="warn-text">平台在途 {{row.pending_simulations}} · 请核对回执</p>
       <TaskPreflight v-if="recoveryCheck" :check="recoveryCheck" :notice="row.action_notice"/>
       <p v-else-if="row.action_notice && !completedStudy" class="warn-text">{{row.action_notice}}</p>
       <template v-if="progress">

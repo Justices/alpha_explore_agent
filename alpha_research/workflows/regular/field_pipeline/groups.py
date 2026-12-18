@@ -15,6 +15,12 @@ from alpha_research.workflows.regular.field_pipeline.common import (
 )
 
 
+def group_child_path(batch, index):
+    """One deterministic child identity for execution, recovery and read-only views."""
+    suffix = hashlib.sha256(f"{batch.name}:{index}".encode()).hexdigest()[:8]
+    return batch / "execution" / f"{batch.name[:-8]}{suffix}"
+
+
 class ExpressionGroupRepository:
     def __init__(self, batch_dir, context):
         self.batch = Path(batch_dir).resolve()
@@ -111,8 +117,7 @@ class ExpressionGroupRepository:
         return {**plan, "variants": variants, "validation": validation}
 
     def child(self, index):
-        suffix = hashlib.sha256(f"{self.batch.name}:{index}".encode()).hexdigest()[:8]
-        return self.batch / "execution" / f"{self.batch.name[:-8]}{suffix}"
+        return group_child_path(self.batch, index)
 
     def load_group(self, entry):
         index = entry.get("group")

@@ -258,7 +258,7 @@ def _dataset_cache_publish(context, request, row, call):
 
 
 def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
-    from alpha_research.workflows.regular.semantic_field_plan import POLICY, finish_fields, _request
+    from alpha_research.workflows.regular.semantic_field_plan import POLICY, finish_fields, run_field_packets, _request
     from alpha_research.workflows.regular.semantic_knowledge import (
         DATASET, capture_environment, check_adapter, enrich_request, dispatch,
     )
@@ -401,12 +401,19 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         atomic_write_json(path, record)
         if stable and cached is None:
             _dataset_cache_publish(context, request, row, call)
+    parallel = bool(getattr(identity, "campaign_dataset_id", None))
     if record.get("request_policy") == POLICY:
         finish_fields(context, inputs, record, decide, path, resumed=resumed, stopped=stopped,
-                       workflow=workflow, validate_record=validate_record)
+                       workflow=workflow, validate_record=validate_record,
+                       parallel=parallel)
         _publish_cache(cache, record, inputs)
         return copy.deepcopy(record["profile"]), fingerprint_json(record)
-    for offset in range(len(record["profile"]["fields"]), len(inputs["fields"]), PACKET_SIZE):
+
+    # Existing stable plans retain their original packet membership and keys.
+    stable = record.get("request_policy") == STABLE_REQUEST_POLICY
+
+    def analyze(index):
+        offset = index * PACKET_SIZE
         packet = request_inputs["fields"][offset:offset + PACKET_SIZE]
         ids = [item["id"] for item in packet]
         request = {
@@ -417,7 +424,6 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         }
         if stopped():
             raise ResearchError("stopped before semantic analysis")
-        stable = record.get("request_policy") == STABLE_REQUEST_POLICY
         # Never replace a possibly started model call in a resumed batch.
         cached = _packet_read(context, request) if stable and not resumed else None
         if stable and not resumed:
@@ -429,13 +435,21 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
         else:
             rows, call = decide("analyze_field_semantics", request, ids,
                                 lambda answer: _ordered_fields(answer, packet))
+        return request, rows, call, cached is not None
+
+    def commit(index, result):
+        request, rows, call, cached = result
         record["profile"]["fields"].extend(rows)
         record["analysis_calls"].append(call)
         record["complete"] = len(record["profile"]["fields"]) == len(inputs["fields"])
         validate_record(record, inputs)
         atomic_write_json(path, record)
-        if stable and cached is None:
+        if stable and not cached:
             _packet_publish(context, request, rows, call)
+
+    run_field_packets(analyze, commit, len(record["analysis_calls"]) - 1,
+                      (len(inputs["fields"]) + PACKET_SIZE - 1) // PACKET_SIZE,
+                      parallel=parallel, dataset=inputs["dataset_id"], workflow=workflow, stopped=stopped)
     cache = _cache_path(context, inputs, stable=record.get("request_policy") == STABLE_REQUEST_POLICY)
     _publish_cache(cache, record, inputs)
     return copy.deepcopy(record["profile"]), fingerprint_json(record)

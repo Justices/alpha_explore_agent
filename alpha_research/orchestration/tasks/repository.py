@@ -33,6 +33,9 @@ class TaskRepository:
     def execution_lock(self, task_id):
         return self.binding(task_id).execution_lock
 
+    def exists(self, task_id):
+        return (self.directory(task_id) / "task.json").is_file()
+
     def load(self, task_id):
         path = self.directory(task_id) / "task.json"
         if path.is_symlink():
@@ -57,6 +60,8 @@ class TaskRepository:
                     raise ValueError("task was changed by another writer")
             elif expected is not None:
                 raise ValueError("task disappeared before save")
+            elif self.binding(task_id).retained_evidence:
+                raise ValueError("任务已删除，不能覆盖原回测证据")
             updated = {
                 **row,
                 "schema_version": 2,
@@ -126,7 +131,8 @@ class TaskRepository:
         ]
 
     def operation(self, operation_id):
-        self.workspace(operation_id)
+        if self.binding(operation_id).retained_evidence:
+            raise ValueError("任务已删除，原回测证据仍保留，不能重新使用该操作编号")
         path = self.root / "state" / "research_operations" / (operation_id + ".json")
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("operation receipt symlink forbidden")

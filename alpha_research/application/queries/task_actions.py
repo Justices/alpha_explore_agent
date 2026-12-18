@@ -5,6 +5,7 @@ A projected action is advisory; it is recomputed before dispatch.
 """
 from pathlib import Path
 from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.state.launch_lifecycle import exit_acknowledged
 from alpha_research.state.trusted_evidence import read_trusted_json
 from alpha_research.simulation.intent import SimulationIntent
 from alpha_research.orchestration.recovery.inspection import RecoveryInspector
@@ -28,19 +29,9 @@ def _pinned_campaign(row):
     return (row.get("outcome") or {}).get("campaign_id") or row.get("campaign_id")
 
 
-def deletion_candidate(row):
-    return row.get("workflow") == "regular" and row.get("status") in RECOVERY_STATES and _versioned(row)
-
-
-def can_request_delete(row, binding):
-    """Lightweight list hint only. A fresh detail read supplies the actual deletion token."""
-    if not deletion_candidate(row) or not local_deletion_allowed(row, binding.root):
-        return False
-    pinned = _pinned_campaign(row)
-    paths = ResearchProgressQuery(binding.root).campaign_paths()
-    matches = [path for path in paths if (not pinned or pinned == path.stem)
-               and not path.is_symlink() and path.is_file() and binding.owns(path)]
-    return len(matches) == 1
+def can_request_delete(row):
+    """Deleting the task does not require a recoverable research target."""
+    return _versioned(row) and local_deletion_allowed(row)
 
 
 def task_actions(row, binding, *, recovery_choices=None, action_versions=None, notes=None, diagnostics=None):
@@ -54,11 +45,13 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
         if notes is not None:
             notes.append("缺少任务执行代次或状态版本，仅允许读取")
         return actions
-    deletable = local_deletion_allowed(row, binding.root)
-    if status in ACTIVE and not row.get("stop_requested") and not deletable:
+    confirmed = status == "execution_unknown" and exit_acknowledged(row, binding.root)
+    if status in ACTIVE and not row.get("stop_requested") and not confirmed:
         actions["stop"] = task_id
-    if status == "execution_unknown" and not deletable:
+    if status == "execution_unknown" and not confirmed:
         actions["acknowledge"] = task_id
+    if can_request_delete(row):
+        actions["delete"] = task_id
     if status not in RECOVERY_STATES:
         return actions
     compatible = current_research_contract(row)
@@ -95,7 +88,7 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
                     actions["resume"] = target
                 if campaign.get("can_enable_continuation"):
                     actions["continue"] = target
-            if deletable:
+            if "delete" in actions:
                 actions["delete"] = target
             if campaign.get("has_summary"):
                 actions["summary"] = target
@@ -165,6 +158,10 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
 
 
 def resolve_task_action(row, binding, action, token=None, *, action_token=None):
+    if action == "delete" and token is None and action_token is None:
+        # Task identity and revision are sufficient. A supplied Campaign
+        # fingerprint is still checked below, like other versioned actions.
+        return row["task_id"] if can_request_delete(row) else None
     choices, versions = {}, {}
     actions = task_actions(row, binding, recovery_choices=choices, action_versions=versions)
     if action in versions or action_token is not None:
@@ -185,7 +182,8 @@ def action_projection(row, binding):
                            notes=notes, diagnostics=diagnostics)
     return {
         **({"model_preflight": diagnostics} if diagnostics else {}),
-        "available_actions": [name for name in actions if name != "summary"],
+        "available_actions": [name for name in actions if name not in {"summary", "delete"}]
+                             + (["delete"] if "delete" in actions else []),
         "recovery_choices": [{"token": token, **{k: v for k, v in item.items() if k != "target"}}
                              for token, item in sorted(choices.items())],
         "summary_campaign_id": actions.get("summary"),

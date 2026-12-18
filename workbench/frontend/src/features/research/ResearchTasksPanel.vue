@@ -33,11 +33,11 @@ async function requestDeletion(row) {
   try {
     const detail=await readTaskDetail(row.task_id,{signal:lifecycle.signal})
     if (lifecycle.signal.aborted) return
-    if (!detail.available_actions.includes('delete') || !detail.action_tokens?.delete ||
+    if (!detail.available_actions.includes('delete') ||
         !row.launch_id || !row.revision || detail.action_launch_id !== row.launch_id ||
         detail.action_revision !== row.revision || error.value ||
         !items.value.some(item=>item.task_id===row.task_id && item.revision===row.revision && item.can_request_delete)) {
-      throw new Error('任务状态或删除权限已变化，请核对刷新后的列表。')
+      throw new Error('任务状态已变化，请核对刷新后的列表。')
     }
     deletion.value=detail
   } catch (e) {
@@ -54,7 +54,7 @@ function deletionFailed(reason) {
 }
 function deleted() {
   deletion.value=null
-  notice.value='已删除本地研究记录。'
+  notice.value='任务已删除。'
   invalidate()
   refresh()
 }

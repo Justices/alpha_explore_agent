@@ -41,6 +41,12 @@ def seed_confirmed_task(root):
         "request": {"dataset_ids": ["disposable_fixture"]}, "items": [], "completed": [],
         "budget": {"used": {"batches": 0}, "limits": {"batches": 1}}})
 
+def seed_queued_plan(root):
+    TaskRepository(root).save({
+        "task_id": "d" * 32, "launch_id": "e" * 32, "workflow": "super_plan",
+        "task_name": "待执行预检", "args": ["plan-super"], "status": "queued",
+        "created_at": "2026-12-18T02:00:00+00:00", "slots": 1})
+
 
 def main():
     stopped=Event()
@@ -56,6 +62,7 @@ def main():
         with SingleWriterLock(service_lock):
             initialize_research_config(arguments,root)
             seed_confirmed_task(root)
+            seed_queued_plan(root)
             server=WorkbenchServer(('127.0.0.1',PORT),handler_for(arguments,PORT))
             thread=Thread(target=server.serve_forever,kwargs={'poll_interval':0.2},daemon=True)
             thread.start()

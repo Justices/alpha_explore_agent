@@ -35,6 +35,24 @@ class CampaignRecoveryService:
         except (ValueError, TypeError, OSError, KeyError):
             return False
 
+    def reconcile_running(self, campaign, blocked):
+        """Recover interrupted workers before admitting any new Campaign work."""
+        state = campaign.record
+        # An interrupted foreground transition keeps its own reservation.
+        active = {key: state.pop(key) for key in
+                  ("active_item", "active_attempt", "active_batch_ref", "active_started_at")
+                  if key in state}
+        state["active_item"] = None
+        # Preserve the cursor of other attempts even when no worker started.
+        for running in list(state.get("running_batches", [])):
+            entry = campaign.take_running(running["attempt"])
+            dataset = campaign.items[entry["item_index"]]["dataset_id"]
+            batch = self.reconcile(state, preserve_model_call=dataset in blocked)
+            if batch is not None:
+                campaign.defer(batch_dir=batch, reason="并行批次待按原回执恢复",
+                               recovery_code="DATASET_RECOVERY_REQUIRED")
+        state.update(active)
+
     def reconcile(self, state, recovery_batch=None, *, preserve_model_call=False):
         bound = state.get("active_batch_ref")
         if bound is not None:

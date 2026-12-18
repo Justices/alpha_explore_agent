@@ -81,7 +81,7 @@ def campaign_attempts(state):
     """Retain every attempt, including repeated visits to the same scope."""
     items = state.get("items", [])
     records = [(kind, row) for kind, key in (("completed", "completed"), ("failed", "failures"),
-                                               ("pending", "pending_batches"))
+                                               ("pending", "pending_batches"), ("active", "running_batches"))
                for row in state.get(key, [])]
     if type(state.get("active_item")) is int:
         records.append(("active", {"item_index": state["active_item"],

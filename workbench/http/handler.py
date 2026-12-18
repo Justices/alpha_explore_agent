@@ -296,7 +296,7 @@ def handler_for(
                 logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
                 self.respond_json(
                     503, {"error": ("本地文件尚未清理完成，请关闭占用文件后重试删除"
-                                   if self.path == "/api/research" and isinstance(request, dict)
+                                   if self.path in {"/api/research", "/api/tasks"} and isinstance(request, dict)
                                    and request.get("action") == "delete"
                                    else "无法完成研究操作，请核对任务记录和平台连接")}
                 )

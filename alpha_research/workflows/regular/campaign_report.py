@@ -12,7 +12,8 @@ from alpha_research.workflows.regular.campaign.funnel_report import (
 def write_campaign_summary(state, path):
     completed = {row["item_index"]: row for row in state["completed"]}
     failures = {row["item_index"]: row for row in state.get("failures", [])}
-    pending = {entry["item_index"]: entry for entry in state.get("pending_batches", [])}
+    pending = {entry["item_index"]: entry for key in ("running_batches", "pending_batches")
+               for entry in state.get(key, [])}
     rows = []
     for index, item in enumerate(state["items"]):
         receipt = pending.get(index) or completed.get(index) or failures.get(index)

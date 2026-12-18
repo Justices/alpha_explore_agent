@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from contextvars import copy_context
+from contextlib import contextmanager
 from queue import Queue, Empty, Full
 from threading import Condition, Event, Thread
 import time
@@ -197,12 +198,36 @@ class SimulationQueue(ABC):
         if self.is_isolated(exc):
             write_progress("回测组待恢复，保留原占用；其他组按剩余槽位继续")
 
+    submission_lock = None
+
+    @contextmanager
+    def admission(self, *, ready_head=False):
+        """Keep the final capacity check and POST in one task transaction."""
+        while True:
+            snapshot = self.wait_slot(ready_head=ready_head)
+            if self.submission_lock is None:
+                yield snapshot
+                return
+            with self.submission_lock:
+                if self.deferred:
+                    snapshot = available_slots(self.gateway, diagnostics=True)
+                    if not snapshot["available"]:
+                        continue
+                if self._abort.is_set() or self.stopped():
+                    raise ResearchError("stopped before simulation admission")
+                yield snapshot
+                return
+
     def restore_original(self, child, restore, *, allow_submit=False):
         """Restore an original reader or an explicitly proven unsubmitted group."""
         if allow_submit:
-            self.wait_slot()
-        elif self.deferred:
+            with self.admission():
+                return self._restore_admitted(child, restore, allow_submit=True)
+        if self.deferred:
             self.wait_reader()
+        return self._restore_admitted(child, restore, allow_submit=False)
+
+    def _restore_admitted(self, child, restore, *, allow_submit):
         self.attempted.add(child)
         try:
             result = restore(child, deferred=self.deferred, allow_submit=allow_submit)

@@ -26,7 +26,7 @@ def skipped_field(field):
 
 def validate_signal_progress(context, saved, plan):
     """An accepted, failed or explicitly unselected field owns each cursor entry."""
-    from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress
+    from alpha_research.workflows.regular.field_pipeline.common import field_generation_progress, generation_ranges
 
     targets = saved.get("target_field_ids")
     if targets != [row["id"] for row in context.fields]:
@@ -50,6 +50,8 @@ def validate_signal_progress(context, saved, plan):
     if saved.get("generation_complete") is True and (cursor != len(targets) or snapshot is not None):
         raise BatchRecoveryRequired("complete signal generation has an unfinished cursor")
     anchors = {row["anchor_field"] for row in plan["relationships"]}
+    if cursor and cursor not in {end for _, end in generation_ranges(targets, anchors, progress)}:
+        raise BatchRecoveryRequired("signal cursor differs from its frozen anchor packet")
     prefix = set(targets[:cursor])
     expected_skips = [skipped_field(field) for field in targets[:cursor] if field not in anchors]
     if saved.get("field_skips") != expected_skips:

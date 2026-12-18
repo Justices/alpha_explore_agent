@@ -19,6 +19,7 @@ class ProviderRequest:
     context_json: str
     thread_path: Path | None = None
     call_id: str | None = None
+    independent: bool = False
 
     def __post_init__(self):
         if not isinstance(self.task, str) or not self.task or not isinstance(self.context, dict):

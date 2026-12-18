@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import struct
+from threading import Lock
 
 from alpha_research.state.store import verify_prereg
 
@@ -89,6 +90,7 @@ class BacktestCache:
 
     def __init__(self, path: Path):
         self.path = Path(path)
+        self._write_lock = Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.needs_rebuild = False
         self._layers = self._load()
@@ -203,6 +205,10 @@ class BacktestCache:
         }])[0])
 
     def record_many(self, items):
+        with self._write_lock:
+            return self._record_many(items)
+
+    def _record_many(self, items):
         fingerprints = [self.fingerprint(
             item.get("expression"), item.get("dataset_id"),
             item.get("scope"), item.get("settings")) for item in items]
