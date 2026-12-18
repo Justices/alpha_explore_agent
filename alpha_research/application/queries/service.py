@@ -9,7 +9,8 @@ from alpha_research.application.queries.research.service import build_status_rep
 from alpha_research.application.queries.runtime_history import runtime_history
 from alpha_research.application.queries.simulation_results import simulation_page
 from alpha_research.application.queries.prestudy_results import prestudy_page, count_prestudy_groups
-from alpha_research.application.queries.task_actions import action_projection
+from alpha_research.application.queries.task_actions import action_projection, can_request_delete, deletion_candidate
+from alpha_research.state.launch_lifecycle import exit_acknowledged
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.application.queries.evaluations import evaluation_history
 from alpha_research.application.queries.alpha_results import agent_page, merge_pool_entries, workspace_pool
@@ -66,6 +67,7 @@ def _task_scope(row):
              "profile-plan"}
     args = row.get("args") or []
     scope = {}
+    datasets = []
     for index, arg in enumerate(args):
         if not isinstance(arg, str) or not arg.startswith("--"):
             continue
@@ -75,7 +77,11 @@ def _task_scope(row):
         if not sep:
             value = args[index + 1] if index + 1 < len(args) else None
         if isinstance(value, str) and value and not value.startswith("--"):
+            if name == "dataset":
+                datasets.append(value)
             scope[name.replace("-", "_")] = value
+    if len(datasets) > 1:
+        scope.update(dataset=datasets[0], dataset_ids=datasets)
     return scope
 
 
@@ -579,7 +585,7 @@ class QueryService:
             # ProcessObserver-derived execution_unknown/exited status.
             rows = [observe(row) for row in source_rows]
             rows = [row for row in rows if matches_query(
-                row, needle, ("task_id", "workflow", "status", "launch_id", "args"))]
+                row, needle, ("task_id", "task_name", "workflow", "status", "launch_id", "args"))]
             rows.sort(key=lambda row: (row["created_at"], row["task_id"]),
                       reverse=direction == "desc")
             pagination = page_rows(rows, page=page, page_size=page_size) if page is not None else {}
@@ -590,7 +596,7 @@ class QueryService:
         for row in rows:
             task_id = row["task_id"]
             binding = bindings.get(task_id)
-            if view == "full" and binding is None:
+            if binding is None and (view == "full" or (deletion_candidate(row) and _task_kind(row) == "alpha")):
                 binding = self.tasks.binding(task_id)
             self._task_projection(row, binding, queue, allocation, pending, detailed=view == "full")
         return {
@@ -626,7 +632,11 @@ class QueryService:
         row["pending_simulations"] = (
             pending["by_task"].get(task_id, 0) if self.runtime is not None else None
         )
+        if row["status"] == "execution_unknown" and binding is not None:
+            row["exit_confirmed"] = exit_acknowledged(row, binding.root)
         if not detailed:
+            row["can_request_delete"] = (binding is not None and row["task_kind"] == "alpha"
+                                         and can_request_delete(row, binding))
             return row
         row.update(action_projection(row, binding))
         row["expression_queue"] = self.expression_queue(task_id, binding=binding)

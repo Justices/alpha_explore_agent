@@ -12,11 +12,35 @@ from alpha_research.orchestration.recovery.inspection import RecoveryInspector
 from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS
 from alpha_research.domain.research_contract import current_research_contract
 from alpha_research.application.queries.research.progress import ResearchProgressQuery
+from alpha_research.application.task_maintenance import local_deletion_allowed
 from alpha_research.orchestration.recovery.task_resume import TaskRecoveryPlanner
 from alpha_research.workflows.regular.batch_catalog import BatchCatalog
 
 ACTIVE = {"queued", "running", "recovering", "execution_unknown"}
 RECOVERY_STATES = {"exited", "execution_unknown", "cancelled"}
+
+
+def _versioned(row):
+    return all(isinstance(row.get(key), str) and row[key] for key in ("launch_id", "revision"))
+
+
+def _pinned_campaign(row):
+    return (row.get("outcome") or {}).get("campaign_id") or row.get("campaign_id")
+
+
+def deletion_candidate(row):
+    return row.get("workflow") == "regular" and row.get("status") in RECOVERY_STATES and _versioned(row)
+
+
+def can_request_delete(row, binding):
+    """Lightweight list hint only. A fresh detail read supplies the actual deletion token."""
+    if not deletion_candidate(row) or not local_deletion_allowed(row, binding.root):
+        return False
+    pinned = _pinned_campaign(row)
+    paths = ResearchProgressQuery(binding.root).campaign_paths()
+    matches = [path for path in paths if (not pinned or pinned == path.stem)
+               and not path.is_symlink() and path.is_file() and binding.owns(path)]
+    return len(matches) == 1
 
 
 def task_actions(row, binding, *, recovery_choices=None, action_versions=None, notes=None, diagnostics=None):
@@ -26,13 +50,14 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
     status = row.get("status")
     workflow = row.get("workflow")
     # Unversioned historical rows can be read, but cannot authorize mutations.
-    if not all(isinstance(row.get(key), str) and row[key] for key in ("launch_id", "revision")):
+    if not _versioned(row):
         if notes is not None:
             notes.append("缺少任务执行代次或状态版本，仅允许读取")
         return actions
-    if status in ACTIVE and not row.get("stop_requested"):
+    deletable = local_deletion_allowed(row, binding.root)
+    if status in ACTIVE and not row.get("stop_requested") and not deletable:
         actions["stop"] = task_id
-    if status == "execution_unknown" and not row.get("exit_acknowledged_at"):
+    if status == "execution_unknown" and not deletable:
         actions["acknowledge"] = task_id
     if status not in RECOVERY_STATES:
         return actions
@@ -47,7 +72,7 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
             item for item in ResearchProgressQuery(binding.root).campaigns()
             if binding.owns(item["path"]) and item.get("status") != "unreadable"
         ]
-        pinned = outcome.get("campaign_id") or row.get("campaign_id")
+        pinned = _pinned_campaign(row)
         if pinned:
             campaigns = [item for item in campaigns if item.get("campaign_id") == pinned]
         if len(campaigns) == 1:
@@ -70,7 +95,7 @@ def task_actions(row, binding, *, recovery_choices=None, action_versions=None, n
                     actions["resume"] = target
                 if campaign.get("can_enable_continuation"):
                     actions["continue"] = target
-            if status in {"exited", "cancelled"}:
+            if deletable:
                 actions["delete"] = target
             if campaign.get("has_summary"):
                 actions["summary"] = target
@@ -164,6 +189,7 @@ def action_projection(row, binding):
         "recovery_choices": [{"token": token, **{k: v for k, v in item.items() if k != "target"}}
                              for token, item in sorted(choices.items())],
         "summary_campaign_id": actions.get("summary"),
+        "can_rename": _versioned(row),
         "action_launch_id": row.get("launch_id"),
         "action_revision": row.get("revision"),
         "action_tokens": versions,

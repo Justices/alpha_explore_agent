@@ -12,6 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from alpha_research.application.task_maintenance import TaskMaintenance
+from alpha_research.application.queries.task_actions import action_projection
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+from alpha_research.orchestration.tasks.supervisor import TaskSupervisor
+from workbench.application.commands import WorkbenchCommands
 from alpha_research.application.queries.service import QueryService
 from alpha_research.integrations.brain.runtime.ledger import SubmissionLedger
 from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
@@ -77,6 +81,105 @@ class ResearchDeletionTests(unittest.TestCase):
         self.assertEqual([row["task_id"] for row in self.tasks.list()], [other])
         self.assertEqual(hashlib.sha256(keep.read_bytes()).hexdigest(), before)
         self.assertFalse(list(self.root.glob(".delete-*")))
+
+    def interrupted_campaign(self):
+        row = self.tasks.load(self.task_id)
+        row.update(status="execution_unknown", active_workflow="regular", workflow="regular",
+                   research_contract_version=RESEARCH_CONTRACT_VERSION, args=["run-campaign"],
+                   created_at="2026-12-18T00:00:00+00:00", campaign_id=self.campaign_id,
+                   stop_requested=True, local_exit_verified=False)
+        self.tasks.save(row)
+        self.manifest, _, self.lease = self.tasks.launch_paths(self.task_id, row["launch_id"])
+        atomic_write_json(self.manifest, {"schema_version": 1, "task_id": self.task_id,
+                                         "launch_id": row["launch_id"], "status": "running"})
+        self.binding = self.tasks.binding(self.task_id)
+        self.supervisor = TaskSupervisor(tasks=self.tasks, admission=Mock(), launcher=Mock(),
+                                         configuration=Mock(), recovery=Mock(), migrations=Mock())
+        self.addCleanup(self.supervisor.close)
+        return row
+
+    def list_hint(self):
+        with patch("alpha_research.application.queries.service.action_projection",
+                   side_effect=AssertionError("summary loaded action evidence")), patch(
+                   "alpha_research.application.queries.research.progress.preflight",
+                   side_effect=AssertionError("summary read a model ledger")):
+            page = QueryService(root=self.root, tasks=self.tasks).task_list(
+                {"active": (), "waiting": (), "paused": False}, view="summary", page=1)
+        self.assertNotIn("action_tokens", page["items"][0])
+        return page["items"][0]
+
+    def test_confirmed_interruption_can_be_deleted_in_list_and_commands_without_a_fake_exit(self):
+        original = self.interrupted_campaign()
+        self.assertFalse(self.list_hint()["can_request_delete"])
+        self.assertNotIn("delete", action_projection(original, self.binding)["available_actions"])
+        with self.assertRaisesRegex(ValueError, "退出"):
+            TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        confirmed = self.supervisor.acknowledge_exit(self.task_id)
+        self.assertEqual(confirmed["status"], "execution_unknown")
+        self.assertEqual(confirmed["exit_acknowledged_launch_id"], original["launch_id"])
+        self.assertFalse(confirmed["local_exit_verified"])
+        summary = self.list_hint()
+        self.assertTrue(summary["can_request_delete"])
+        self.assertTrue(summary["exit_confirmed"])
+        workspace = WorkbenchWorkspace(root=self.root, arguments=[], project=self.root)
+        self.addCleanup(workspace.close)
+        view = workspace.queries().task_view(self.task_id, workspace.queue())
+        self.assertIn("delete", view["available_actions"])
+        self.assertNotIn("acknowledge", view["available_actions"])
+        self.assertNotIn("stop", view["available_actions"])
+        request = {"task_id": self.task_id, "action": "delete",
+                   "launch_id": summary["launch_id"], "revision": summary["revision"],
+                   "action_token": view["action_tokens"]["delete"]}
+        with patch.object(workspace, "open", side_effect=AssertionError("deletion must stay local")):
+            with self.assertRaises(ValueError):
+                WorkbenchCommands(workspace).execute("/api/tasks", dict(request, action_token="bad"), None)
+            self.assertTrue(self.campaign.exists())
+            code, response = WorkbenchCommands(workspace).execute("/api/tasks", request, None)
+        self.assertEqual(code, 200)
+        self.assertEqual(response, {"deleted": self.campaign_id, "task_id": self.task_id})
+        self.assertFalse(self.tasks.directory(self.task_id).exists())
+
+    def test_existing_confirmation_needs_same_superseded_launch_and_clear_leases(self):
+        row = self.interrupted_campaign()
+        row["exit_acknowledged_at"] = "2026-12-18T01:00:00+00:00"
+        self.tasks.save(row)
+        self.assertFalse(self.list_hint()["can_request_delete"])
+        self.assertIn("acknowledge", action_projection(row, self.binding)["available_actions"])
+        saved = json.loads(self.manifest.read_text(encoding="utf-8"))
+        for changes in ({"task_id": "f" * 32}, {"launch_id": "e" * 32},
+                        {"started_at": "2026-12-18T02:00:00+00:00"}):
+            atomic_write_json(self.manifest, {**saved, "status": "superseded", **changes})
+            with self.assertRaises(ValueError):
+                TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        atomic_write_json(self.manifest, {**saved, "status": "superseded"})
+        self.assertTrue(self.list_hint()["can_request_delete"])
+        for busy in (self.lease, self.tasks.execution_lock(self.task_id)):
+            with SingleWriterLock(busy):
+                self.assertFalse(self.list_hint()["can_request_delete"])
+                with self.assertRaises(WriterLockError):
+                    TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+            self.assertTrue(self.campaign.exists())
+        TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertFalse(self.campaign.exists())
+
+    def test_new_launch_never_inherits_permission_from_a_previous_confirmation(self):
+        self.interrupted_campaign()
+        self.supervisor.open(background=False)
+        previous = self.supervisor.acknowledge_exit(self.task_id)
+        old_launch = previous["launch_id"]
+        new = self.supervisor.enqueue(previous, ["run-campaign"], "regular")
+        self.assertNotEqual(old_launch, new["launch_id"])
+        self.assertNotIn("exit_acknowledged_at", new)
+        self.assertNotIn("exit_acknowledged_launch_id", new)
+        self.assertFalse(self.list_hint()["can_request_delete"])
+        new.update(status="execution_unknown", exit_acknowledged_at="2026-12-18T01:00:00+00:00",
+                   exit_acknowledged_launch_id=old_launch)
+        self.tasks.save(new)
+        self.assertNotIn("delete", action_projection(new, self.binding)["available_actions"])
+        self.assertIn("acknowledge", action_projection(new, self.binding)["available_actions"])
+        with self.assertRaises(ValueError):
+            TaskMaintenance(self.tasks).delete_campaign(self.task_id, self.campaign_id)
+        self.assertTrue(self.campaign.exists())
 
     def test_running_task_is_not_deleted(self):
         row = self.tasks.load(self.task_id)

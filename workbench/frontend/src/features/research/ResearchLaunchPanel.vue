@@ -19,7 +19,7 @@ import { makeResearchRequest, isResearchRequestReady } from './requests.js'
 const store = useWorkbenchStore()
 const form = reactive({
   workflow:'regular', region:'', universe:'', category:'', delay:'',
-  alpha_id:'', objective:'', lead:'', executor:'',
+  task_name:'', alpha_id:'', objective:'', lead:'', executor:'',
   ppa:false, continuous:true, max_batches:'', max_simulations:'',
   simulation_slots:'1', max_iterations:'1'
 })
@@ -196,7 +196,8 @@ async function prepareOperatorDirectory() {
   finally { operatorPreparationBusy.value = false }
 }
 function newOperation(kind,payload) {
-  const fingerprint = kind + JSON.stringify(payload)
+  // Editing a display label must not turn a retry into another launch.
+  const fingerprint = kind + JSON.stringify({...payload,task_name:undefined})
   if (operation.fingerprint !== fingerprint) {
     operation.fingerprint = fingerprint
     operation.id = crypto.randomUUID().replaceAll('-','')
@@ -248,6 +249,11 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
       <RouterLink to="/system">前往系统管理配置凭证</RouterLink>
     </div>
     <div class="form-grid">
+      <label class="form-field">
+        <span>任务名称</span>
+        <ElInput v-model="form.task_name" aria-label="任务名称" maxlength="80" clearable
+          placeholder="选填，默认显示研究对象" :disabled="busy"/>
+      </label>
       <div class="form-field">
         <span>研究类型</span>
         <ElSelect v-model="form.workflow" aria-label="研究类型" @change="changeWorkflow">

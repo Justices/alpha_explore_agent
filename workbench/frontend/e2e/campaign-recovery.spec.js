@@ -46,7 +46,10 @@ test('inspect unresolved calls before an explicit, versioned attribution-only ac
   const panel = page.getByRole('region', {name:'恢复前检查'})
   await expect(panel).toContainText(pending.dataset_id)
   await expect(panel).toContainText('缺少原响应，禁止重发')
+  await expect(panel).not.toContainText(pending.call_id)
+  await panel.locator('summary').click()
   await expect(panel).toContainText(pending.call_id)
+  await panel.locator('summary').click()
   await expect(panel).toContainText('可单独恢复 1 批')
   const button = page.getByRole('button',{name:'仅恢复归因'})
   page.once('dialog', dialog => dialog.dismiss())
@@ -57,8 +60,10 @@ test('inspect unresolved calls before an explicit, versioned attribution-only ac
     await dialog.accept()
   })
   await button.press('Enter')
-  await expect(panel).toContainText('可单独恢复 0 批')
   await expect(button).toHaveCount(0)
+  await expect(panel).not.toContainText('可单独恢复 0 批')
+  await panel.locator('summary').click()
+  await expect(panel).toContainText('可单独恢复 0 批')
   expect(writes).toEqual([{path:'/api/tasks',payload:{action:'attribute', task_id:taskId,
     launch_id:launch, revision, action_token:token}}])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -75,4 +80,33 @@ test('review expression counts per Dataset and rejection reasons', async ({page}
   await panel.getByText('查看失败分类').click()
   await expect(panel).toContainText('静态校验未通过 · 3')
   expect(writes).toHaveLength(0)
+})
+
+test('progress prioritizes readback and exceptions and hides empty telemetry',async({page})=>{
+  await install(page)
+  const record = {...task,task_name:'印度新闻研究', task_scope:{objective:'hidden objective',region:'IND',
+    universe:'TOP500',delay:1,dataset:'a',dataset_ids:['a','b','c']},
+    expression_queue:{published_groups:18,published_expressions:27,read_back:18,submitted:0,
+      waiting:0,unresolved:0,qualification_pending:0},
+    pipeline_metrics:{scope:'recent_launch_log_window',observations:0}}
+  await page.route('**/api/tasks/*/detail',r=>r.fulfill({json:record}))
+  await page.goto('/#/tasks/'+taskId)
+  await expect(page.getByText('印度新闻研究')).toBeVisible()
+  await expect(page.getByText(/a 等 3 个数据集/)).toBeVisible()
+  await expect(page.getByText('18 / 18')).toBeVisible()
+  await expect(page.getByText('27',{exact:true})).toBeVisible()
+  await expect(page.locator('main')).not.toContainText('hidden objective')
+  await expect(page.locator('main')).not.toContainText('运行效率')
+  await expect(page.locator('main')).not.toContainText('待执行组')
+  await expect(page.locator('main')).not.toContainText(pending.call_id)
+  record.expression_queue={...record.expression_queue,read_back:13,unresolved:2,submitted:3,qualification_pending:1}
+  record.pipeline_metrics={scope:'recent_launch_log_window',observations:12,model:{returned:11,failed:1,token_in:150}}
+  await page.getByRole('button',{name:'刷新任务'}).click()
+  await expect(page.getByText('13 / 18')).toBeVisible()
+  await expect(page.getByText('未决 2 组')).toBeVisible()
+  await expect(page.getByText('待资格核验 1 组')).toBeVisible()
+  await page.getByText('运行效率',{exact:true}).click()
+  await expect(page.getByText('模型失败')).toBeVisible()
+  await expect(page.locator('main')).not.toContainText('HTTP 未知')
+  await expect(page.getByRole('table',{name:'目录查询与网络请求'})).toHaveCount(0)
 })

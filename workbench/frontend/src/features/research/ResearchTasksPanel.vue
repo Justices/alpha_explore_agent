@@ -1,8 +1,9 @@
 <script setup>
-import { ElAlert, ElOption, ElSelect } from 'element-plus'
-import {ref,watch} from 'vue'
+import { ElAlert, ElButton, ElOption, ElSelect } from 'element-plus'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import TaskIdentity from './TaskIdentity.vue'
 import TaskState from './TaskState.vue'
+import TaskDeleteDialog from './TaskDeleteDialog.vue'
 import {localTime} from '../../shared/ui/research-labels.js'
 import {recallQuery,rememberQuery} from '../../shared/state/query-memory.js'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
@@ -11,14 +12,55 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
-import {readTaskPage} from '../../shared/api/research.js'
+import {readTaskPage,readTaskDetail} from '../../shared/api/research.js'
 const store=useWorkbenchStore()
 const kind=ref(recallQuery('task-kind','all'))
-const {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(args=>readTaskPage({...args,kind:kind.value}),{key:'tasks',interval:2500})
+const deletion=ref(null), checking=ref(''), deleteError=ref(''), notice=ref('')
+const deleting=computed(()=>!!checking.value || !!deletion.value)
+const {result,items,error,loading,query,pageSize,direction,go,search,resize,order,refresh,invalidate}=
+  usePagedQuery(args=>readTaskPage({...args,kind:kind.value}),{
+    key:'tasks',interval:2500,canRefresh:()=>!deleting.value
+  })
 watch(kind,value=>{rememberQuery('task-kind',value);go(1)})
-watch(()=>store.refreshVersion,()=>{if(!loading.value)refresh()})
+watch(()=>store.refreshVersion,()=>{if(!loading.value && !deleting.value)refresh()})
+const lifecycle=new AbortController()
+onBeforeUnmount(()=>lifecycle.abort())
+
+async function requestDeletion(row) {
+  if (!row.can_request_delete || deleting.value || error.value) return
+  checking.value=row.task_id
+  deleteError.value=notice.value=''
+  try {
+    const detail=await readTaskDetail(row.task_id,{signal:lifecycle.signal})
+    if (lifecycle.signal.aborted) return
+    if (!detail.available_actions.includes('delete') || !detail.action_tokens?.delete ||
+        !row.launch_id || !row.revision || detail.action_launch_id !== row.launch_id ||
+        detail.action_revision !== row.revision || error.value ||
+        !items.value.some(item=>item.task_id===row.task_id && item.revision===row.revision && item.can_request_delete)) {
+      throw new Error('任务状态或删除权限已变化，请核对刷新后的列表。')
+    }
+    deletion.value=detail
+  } catch (e) {
+    if (!lifecycle.signal.aborted) deletionFailed(e.message)
+  } finally {
+    checking.value=''
+  }
+}
+
+function deletionFailed(reason) {
+  deletion.value=null
+  deleteError.value=reason
+  refresh()
+}
+function deleted() {
+  deletion.value=null
+  notice.value='已删除本地研究记录。'
+  invalidate()
+  refresh()
+}
+
 const columns=[
-  {key:'identity',label:'研究对象与范围',required:true,class:'wrap'},
+  {key:'identity',label:'任务名称与范围',required:true,class:'wrap'},
   {key:'status',label:'执行状态与结果',required:true},
   {key:'capacity',label:'已分配 / 申请'},
   {key:'time',label:'更新时间（本地）'},
@@ -27,9 +69,10 @@ const columns=[
 ]
 </script>
 <template>
+  <TaskDeleteDialog v-if="deletion" :row="deletion" @cancel="deletion=null" @failed="deletionFailed" @deleted="deleted" />
   <StatePanel title="任务列表">
     <template #actions><RouterLink to="/tasks/history">未归属的历史研究</RouterLink></template>
-    <FilterBar v-model:query="query" :direction="direction" :busy="loading && !result" placeholder="数据集、地区、任务编号或状态" sort-label="创建时间" @search="search" @order="order" @refresh="refresh">
+    <FilterBar v-model:query="query" :direction="direction" :busy="loading && !result" placeholder="任务名称、数据集、地区、编号或状态" sort-label="创建时间" @search="search" @order="order" @refresh="refresh">
       <div class="filter-kind">
         <span>任务类别</span>
         <ElSelect v-model="kind" aria-label="任务类别">
@@ -41,6 +84,8 @@ const columns=[
         </ElSelect>
       </div>
     </FilterBar>
+    <ElAlert v-if="deleteError" type="error" :title="deleteError" show-icon @close="deleteError=''" />
+    <p v-if="notice" role="status" class="notice">{{notice}}</p>
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="'读取失败，已有结果可能陈旧：' + error" />
     <p v-else-if="loading&&!result" class="notice">正在读取任务…</p>
     <p v-if="result?.enabled===false" class="notice">任务监控未启用，以下为上次保存的状态。</p>
@@ -56,8 +101,19 @@ const columns=[
         <span :title="row.updated_at||row.created_at">{{ localTime(row.updated_at||row.created_at) }}</span>
         <div v-if="!row.updated_at && row.created_at" class="muted">创建时间</div>
       </template>
-      <template #cell-next="{row}"><RouterLink :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink><div v-if="row.contract_compatible===false" class="muted">旧执行契约</div></template>
+      <template #cell-next="{row}">
+        <div class="task-actions">
+          <RouterLink :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink>
+          <ElButton v-if="row.can_request_delete" type="danger" link :loading="checking===row.task_id"
+            :disabled="deleting || !!error" @click="requestDeletion(row)">删除任务</ElButton>
+        </div>
+        <div v-if="row.contract_compatible===false" class="muted">旧执行契约</div>
+      </template>
     </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="go" @size="resize" />
   </StatePanel>
 </template>
+
+<style scoped>
+.task-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+</style>

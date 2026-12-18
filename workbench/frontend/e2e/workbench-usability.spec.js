@@ -60,6 +60,7 @@ test('overview uses one bounded task read, click through preserves task identity
   await expect(page.locator('main pre:visible')).toHaveCount(0)
   expect(reads.filter(r=>r.path.endsWith('/detail'))).toHaveLength(1)
   expect(reads.some(r=>r.path==='/api/prestudy-results')).toBe(false)
+  await page.getByRole('link',{name:'任务配置',exact:true}).click()
   await page.getByText('任务编号与原始状态').click()
   await expect(page.getByText(taskId)).toBeVisible()
   expect(writes).toEqual([])

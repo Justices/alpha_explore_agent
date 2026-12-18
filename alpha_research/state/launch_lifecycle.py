@@ -9,12 +9,14 @@ import os
 import re
 import sys
 from contextlib import redirect_stdout
+from datetime import datetime
 from alpha_research.clock import utc_now_iso as now
 from pathlib import Path
 
 from alpha_research.state.sealed import is_sealed_state, write_sealed_json
 from alpha_research.state.paths import expand_path
 from alpha_research.state.writer_lock import SingleWriterLock
+from alpha_research.state.trusted_evidence import read_trusted_json
 
 LAUNCH_ID_ENV = "ALPHA_WORKBENCH_LAUNCH_ID"
 LAUNCH_ROOT_ENV = "ALPHA_WORKBENCH_STATE_ROOT"
@@ -31,6 +33,29 @@ def lifecycle_paths(log_dir, launch_id):
                                          directory.parent.parent, *paths)):
         raise ValueError("workbench lifecycle symlink forbidden")
     return paths
+
+
+def exit_acknowledged(row, workspace):
+    """Local operator confirmation applies to exactly one superseded launch."""
+    launch_id = row.get("launch_id")
+    if (row.get("status") != "execution_unknown" or not row.get("exit_acknowledged_at")
+            or row.get("exit_acknowledged_launch_id", launch_id) != launch_id
+            or row.get("old_process_may_be_running")):
+        return False
+    try:
+        manifest, _, _ = lifecycle_paths(Path(workspace) / "state/logs/workbench", launch_id)
+        saved = read_trusted_json(manifest, label="acknowledged launch")
+        if not isinstance(saved, dict):
+            return False
+        confirmed_at = datetime.fromisoformat(row["exit_acknowledged_at"])
+        if saved.get("started_at") and confirmed_at < datetime.fromisoformat(saved["started_at"]):
+            return False
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return False
+    # Older confirmations have only a timestamp on the task. The supervisor
+    # also retired the matching manifest under both locks in that version.
+    return (saved.get("status") == "superseded"
+            and saved.get("launch_id") == launch_id and saved.get("task_id") == row["task_id"])
 
 
 def read_receipt(path, launch_id):

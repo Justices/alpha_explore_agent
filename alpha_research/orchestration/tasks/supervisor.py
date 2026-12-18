@@ -145,6 +145,8 @@ class TaskSupervisor:
                 local_exit_verified=False,
             )
             row.pop("old_process_may_be_running", None)
+            row.pop("exit_acknowledged_at", None)
+            row.pop("exit_acknowledged_launch_id", None)
             row.pop("runtime_id", None)
             self.tasks.save(row)
             self.pending.append(row["task_id"])
@@ -367,8 +369,12 @@ class TaskSupervisor:
                 SingleWriterLock(self.tasks.execution_lock(task_id)),
             ):
                 saved = json.loads(manifest.read_text(encoding="utf-8"))
+                if (not isinstance(saved, dict) or saved.get("launch_id") != row["launch_id"]
+                        or saved.get("task_id") != task_id):
+                    raise ValueError("旧进程的启动记录与当前任务不匹配")
                 atomic_write_json(manifest, {**saved, "status": "superseded"})
                 row["exit_acknowledged_at"] = now()
+                row["exit_acknowledged_launch_id"] = row["launch_id"]
                 row.pop("old_process_may_be_running", None)
                 self.tasks.save(row)
             # Acknowledgement prevents a delayed launch; it never changes an

@@ -261,7 +261,7 @@ def handler_for(
                 )
                 local_control = isinstance(request, dict) and (
                     (self.path == "/api/research" and request.get("action") in ("stop", "delete"))
-                    or (self.path == "/api/tasks" and request.get("action") in ("stop", "delete"))
+                    or (self.path == "/api/tasks" and request.get("action") in ("stop", "delete", "rename"))
                 )
                 if (
                     not local_control

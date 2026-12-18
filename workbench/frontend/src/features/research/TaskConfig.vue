@@ -17,6 +17,14 @@ defineProps({row:{type:Object,required:true}})
       <div><dt>槽位配额</dt><dd>{{show(row.slots)}}</dd></div>
       <div><dt>当前执行契约</dt><dd>{{row.contract_compatible?'兼容':'不可恢复或未确认'}}</dd></div>
     </dl>
+    <OnDemandDetails label="任务编号与原始状态">
+      <p class="mono wrap">{{row.task_id}}</p>
+      <p>{{row.workflow}} · {{row.status}} · {{row.outcome?.result_status||row.outcome?.status||'未知'}}</p>
+    </OnDemandDetails>
+    <OnDemandDetails label="阶段观测与原始证据">
+      <pre class="detail">{{JSON.stringify({stages:row.pipeline_stages,metrics:row.pipeline_metrics,
+        outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2)}}</pre>
+    </OnDemandDetails>
     <OnDemandDetails label="启动编号与完整请求范围">
       <p class="mono wrap">{{show(row.launch_id)}}</p>
       <pre class="detail">{{JSON.stringify(row.task_scope,null,2)}}</pre>

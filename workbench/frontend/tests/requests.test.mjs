@@ -64,3 +64,11 @@ test('historical Campaign adoption requires server recoverability and explicit m
   assert.throws(()=>makeAdoptResearchAction(row,{lead:'',executor:'model-b'}),/Lead 模型/)
   assert.throws(()=>makeAdoptResearchAction(row,{lead:'model-a',executor:'model-b',simulationSlots:'9'}),/不超过 8/)
 })
+
+test('a task label is optional and independent of the research objective',()=>{
+  for (const kind of ['plan','research']){
+    const base=makeResearchRequest(f,[],kind)
+    assert.deepEqual(makeResearchRequest({...f,task_name:'   '},[],kind),base)
+    assert.deepEqual(makeResearchRequest({...f,task_name:'  盈利质量  '},[],kind),{...base,task_name:'盈利质量'})
+  }
+})

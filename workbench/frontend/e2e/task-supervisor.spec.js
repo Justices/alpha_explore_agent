@@ -10,6 +10,11 @@ const task={task_id:taskId,workflow:'regular',task_kind:'alpha',status:'exited',
 
 async function installTaskApi(page,tasks=[task],{reject=false}={}){
   const writes=[],reads=[]
+  function listRow(row) {
+    const { available_actions, action_tokens, action_revision, action_launch_id, ...summary } = row
+    return {...summary, launch_id:action_launch_id, revision:action_revision,
+      can_request_delete:available_actions.includes('delete')}
+  }
   let removed=new Set(),readError=false
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname
@@ -17,7 +22,7 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
       reads.push(path)
       let body={}
       if(path==='/api/credentials')body={configured:true,authenticated:true}
-      else if(path==='/api/tasks')body={...mockPage(tasks.filter(row=>!removed.has(row.task_id)&&(!url.searchParams.get('q')||row.task_id.includes(url.searchParams.get('q')))),url.searchParams),scheduler:{reserved:0,limit:8},platform:{pending:0}}
+      else if(path==='/api/tasks')body={...mockPage(tasks.filter(row=>!removed.has(row.task_id)&&(!url.searchParams.get('q')||row.task_id.includes(url.searchParams.get('q')))).map(listRow),url.searchParams),scheduler:{reserved:0,limit:8},platform:{pending:0}}
       else if(/^\/api\/tasks\/[0-9a-f]{32}\/detail$/.test(path)){
         const id=path.split('/')[3];body=tasks.find(row=>row.task_id===id)
         if(!body||removed.has(id)||readError)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'证据暂不可读取'})})
@@ -29,7 +34,10 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
     const payload=request.postDataJSON()
     writes.push({path,payload})
     if(reject){readError=true;return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'任务状态版本已变化'})})}
-    if(payload.action==='delete')removed.add(payload.task_id)
+    if(payload.action==='delete'){
+      removed.add(payload.task_id)
+      return route.fulfill({json:{task_id:payload.task_id,deleted:'9'.repeat(32)}})
+    }
     return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:payload.action.toUpperCase()+'_ACCEPTED'})})
   })
   return {writes,reads}
@@ -60,7 +68,7 @@ test('the current task submenu shares one detail read and loads only the selecte
   await expect(page.getByText('deepseek-flash')).toBeVisible()
   await expect(link('任务配置')).toBeFocused()
   await expect(page.getByText(/平台在途 2/)).toBeVisible()
-  await expect(page.getByRole('button',{name:'删除本地证据'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'删除任务'})).toHaveCount(0)
   expect(reads.sort()).toEqual(['/api/credentials','/api/tasks/'+taskId+'/detail'])
   await link('日志与事件').click()
   await expect(page.getByText('暂无事件。')).toBeVisible()
@@ -197,11 +205,16 @@ test('campaign continuation preserves original task and campaign revision',async
 test('delete needs exact Task ID and versioned evidence',async({page})=>{
   const {writes}=await installTaskApi(page)
   await openTask(page)
-  page.once('dialog',d=>d.accept('wrong'))
-  await page.getByRole('button',{name:'删除本地证据'}).click()
+  await page.getByRole('button',{name:'删除任务',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'删除任务'})
+  await dialog.getByRole('textbox').fill('wrong')
+  await expect(dialog.getByRole('button',{name:'确认删除'})).toBeDisabled()
+  await expect(dialog.getByText('任务编号不匹配')).toBeVisible()
   expect(writes).toHaveLength(0)
-  page.once('dialog',d=>d.accept(taskId))
-  await page.getByRole('button',{name:'删除本地证据'}).click()
+  await dialog.getByRole('textbox').fill(taskId)
+  await dialog.getByRole('button',{name:'确认删除'}).click()
+  await expect(page).toHaveURL(/#\/tasks$/)
+  await expect(page.getByText('没有匹配的任务。',{exact:false})).toBeVisible()
   await expect.poll(()=>writes.length).toBe(1)
   expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,action_token:token}})
 })
@@ -256,7 +269,7 @@ test('task list reads bounded server pages without detail polling and searches c
   const opener=panel.getByRole('button',{name:/列设置/})
   await opener.press('Enter')
   const drawer=page.getByRole('dialog',{name:/列设置/})
-  await expect(drawer.getByRole('checkbox',{name:'研究对象与范围'})).toBeDisabled()
+  await expect(drawer.getByRole('checkbox',{name:'任务名称与范围'})).toBeDisabled()
   await drawer.getByText('任务编号',{exact:true}).click()
   const width=drawer.getByRole('spinbutton',{name:'任务编号 列宽'})
   await width.fill('350')
@@ -274,4 +287,59 @@ test('task list reads bounded server pages without detail polling and searches c
   await expect(panel.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
   expect(reads.some(p=>p.endsWith('/detail'))).toBe(false)
   expect(writes).toEqual([])
+})
+
+test('confirmed interruption can be deleted from the narrow task list after an on-demand version check',async({page})=>{
+  const confirmed={...task,status:'execution_unknown',exit_confirmed:true,stop_requested:true,
+    task_scope:{dataset:'paused_dataset'},available_actions:['resume','delete'],
+    model_preflight:{pending:[{status:'IN_FLIGHT'}]}}
+  const other={...task,task_id:'f'.repeat(32),status:'running',available_actions:['stop'],
+    task_scope:{dataset:'other_dataset'}}
+  const {reads,writes}=await installTaskApi(page,[confirmed,other])
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/#/tasks')
+  await expect(page.getByText('已确认旧进程结束')).toBeVisible()
+  const remove=page.getByRole('button',{name:'删除任务',exact:true})
+  await expect(remove).toHaveCount(1)
+  expect(reads.filter(path=>path.endsWith('/detail'))).toHaveLength(0)
+  await remove.press('Enter')
+  const dialog=page.getByRole('dialog',{name:'删除任务'})
+  await expect(dialog.getByText(taskId,{exact:true})).toBeVisible()
+  await expect(dialog).toContainText('未结算的模型调用')
+  await expect(dialog).toContainText('已发送的平台操作不会撤销')
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth && e.getBoundingClientRect().right<=innerWidth)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([])
+  await remove.click()
+  await dialog.getByRole('textbox').fill(taskId)
+  await dialog.getByRole('textbox').press('Enter')
+  await expect(page.getByText('已删除本地研究记录。')).toBeVisible()
+  await expect(page.getByText('paused_dataset')).toHaveCount(0)
+  await expect(page.getByText('other_dataset')).toBeVisible()
+  expect(reads.filter(path=>path.endsWith('/detail'))).toEqual(Array(2).fill('/api/tasks/'+taskId+'/detail'))
+  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,action_token:token}}])
+})
+
+test('task list rejects a changed revision and never sends a delete from stale permissions',async({page})=>{
+  const {writes}=await installTaskApi(page)
+  await page.route('**/api/tasks/*/detail',r=>r.fulfill({json:{...task,action_revision:'9'.repeat(64)}}))
+  await page.goto('/#/tasks')
+  await page.getByRole('button',{name:'删除任务',exact:true}).click()
+  await expect(page.getByText(/任务状态或删除权限已变化/)).toBeVisible()
+  await expect(page.getByRole('dialog',{name:'删除任务'})).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('task list keeps rejected deletions visible and does not resubmit',async({page})=>{
+  const {writes}=await installTaskApi(page,[task],{reject:true})
+  await page.goto('/#/tasks')
+  await page.getByRole('button',{name:'删除任务',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'删除任务'})
+  await dialog.getByRole('textbox').fill(taskId)
+  await dialog.getByRole('button',{name:'确认删除'}).click()
+  await expect(page.getByText(/任务状态版本已变化/)).toBeVisible()
+  await expect(page.getByRole('link',{name:'查看任务',exact:true})).toBeVisible()
+  expect(writes).toHaveLength(1)
 })

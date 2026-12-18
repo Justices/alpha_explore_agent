@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 
+from alpha_research.domain.tasks import task_display_name
 from alpha_research.state.launch_lifecycle import lifecycle_paths
 from alpha_research.state.store import atomic_write_json
 from alpha_research.state.task_workspace import TASKS_DIR
@@ -64,6 +65,17 @@ class TaskRepository:
             updated["revision"] = self.revision(updated)
             atomic_write_json(path, updated)
             row.update(updated)
+
+    def rename(self, task_id, name, *, launch_id, revision):
+        name = task_display_name(name)
+        row = self.load(task_id)
+        if (not launch_id or not revision or row.get("launch_id") != launch_id
+                or row["revision"] != revision):
+            raise ValueError("任务执行代次或状态版本已变化，请刷新")
+        if row.get("task_name") != name:
+            row["task_name"] = name
+            self.save(row)
+        return {"task_id": task_id, "task_name": name, "revision": row["revision"]}
 
     @staticmethod
     def revision(row):

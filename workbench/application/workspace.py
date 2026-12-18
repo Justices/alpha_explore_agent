@@ -125,6 +125,17 @@ class WorkbenchWorkspace:
             update_stop_flag(tasks.stop_path(task_id), True)
             return {"task_id": task_id, "stop_requested": True, "status": row["status"]}
 
+    def rename_task(self, task_id, task_name, *, launch_id, revision):
+        """Serialize local metadata edits with task scheduling, without opening the Runtime."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("workbench workspace is closed")
+            guard = (self.application.supervisor.lock if self.application is not None
+                     else SingleWriterLock(self.root / "state/task-supervisor.lock"))
+            with guard:
+                return TaskRepository(self.root).rename(
+                    task_id, task_name, launch_id=launch_id, revision=revision)
+
     def delete_research(self, campaign_id, task_id=None, *, expected_launch_id=None,
                         expected_revision=None, action_token=None):
         """Delete local evidence without authenticating or starting a Runtime."""

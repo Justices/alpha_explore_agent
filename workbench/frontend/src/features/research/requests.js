@@ -15,6 +15,7 @@ export function makeResearchRequest(f, datasets = [], kind = 'plan') {
   const workflow = f.workflow
   if (!['regular', 'super', 'optimization'].includes(workflow)) throw new Error('工作流无效')
   const p = { workflow }
+  if (optional(f.task_name)) p.task_name = optional(f.task_name)
   if (workflow === 'regular') {
     p.region = text(f.region, 'Region'); p.delay = 1
     const ids = [...new Set(datasets)]

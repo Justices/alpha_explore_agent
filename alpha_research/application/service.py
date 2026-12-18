@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 from alpha_research.domain.simulation_limits import simulation_slots
+from alpha_research.domain.tasks import task_display_name
 from alpha_research.domain.cognition_tasks import COGNITION_WORKFLOWS, validate_cognition_admission
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION, require_current_research_contract
 from dataclasses import replace
@@ -145,7 +146,10 @@ class ResearchApplication:
         attached=False,
         configuration_snapshot=None,
         workspace_binding=None,
+        task_name=None,
     ):
+        if task_name is not None:
+            task_name = task_display_name(task_name)
         cognition = None
         if workflow in COGNITION_WORKFLOWS:
             cognition = validate_cognition_admission(workflow, command, selection, slots)
@@ -290,6 +294,7 @@ class ResearchApplication:
                 "attached": attached,
                 "args": list(command),
                 "created_at": operation["accepted_at"],
+                **({"task_name": task_name} if task_name else {}),
                 "recovery_requested": binding.layout == "shared",
                 **pinned,
             }

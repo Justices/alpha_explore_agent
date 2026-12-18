@@ -415,3 +415,20 @@ test('research type and optional settings reset without submitting a real reques
   await expect(page.locator('.dataset-list')).toHaveCount(0)
   expect(writes).toEqual([])
 })
+
+test('new research can name a plan without changing the request scope',async({page})=>{
+  await installCatalogApi(page)
+  const requests=[]
+  await page.route('**/api/plan',r=>{
+    requests.push(r.request().postDataJSON())
+    return r.fulfill({json:{task_id:'d'.repeat(32)}})
+  })
+  await page.goto('/#/research')
+  await page.getByRole('textbox',{name:'任务名称'}).fill('  美股预检  ')
+  await choose(page,'Region','USA')
+  await expect(page.getByText('analyst10 · Analyst estimates')).toBeVisible()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:/范围预检/}).click()
+  await expect.poll(()=>requests.length).toBe(1)
+  expect(requests[0]).toMatchObject({task_name:'美股预检',workflow:'regular',region:'USA',delay:1})
+})

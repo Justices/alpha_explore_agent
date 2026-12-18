@@ -1,12 +1,18 @@
 """Explicit domain deletion guarded by the task's process and workspace leases."""
 
 from alpha_research.state.records import ResearchRecordStore
+from alpha_research.state.launch_lifecycle import exit_acknowledged
 from alpha_research.state.deletion import LocalDeletionTransaction
 import hashlib
 from alpha_research.state.operation_lock import SubmissionGate
 from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state.workspaces import SharedWorkspaceLease, WorkspaceRegistry
 from alpha_research.workflows.regular.campaign.repository import CampaignRepository
+
+
+def local_deletion_allowed(row, workspace):
+    """Manual confirmation permits local cleanup without asserting a successful exit."""
+    return row.get("status") in {"exited", "cancelled"} or exit_acknowledged(row, workspace)
 
 
 class TaskMaintenance:
@@ -19,10 +25,10 @@ class TaskMaintenance:
 
     def delete_campaign(self, task_id, campaign_id):
         row = self.tasks.load(task_id)
-        if row["status"] not in {"exited", "cancelled"}:
-            raise ValueError("研究尚未确认退出")
-        workspace = self.tasks.workspace(task_id)
         binding = self.tasks.binding(task_id)
+        workspace = binding.root
+        if not local_deletion_allowed(row, workspace):
+            raise ValueError("研究尚未确认退出")
         if not binding.owns(
             workspace / "state/research_v1_1/campaign_runs" / (campaign_id + ".json")
         ):
@@ -34,7 +40,8 @@ class TaskMaintenance:
             SingleWriterLock(lease),
             SingleWriterLock(self.tasks.execution_lock(task_id)),
         ):
-            if self.tasks.load(task_id)["revision"] != row["revision"]:
+            current = self.tasks.load(task_id)
+            if current["revision"] != row["revision"] or not local_deletion_allowed(current, workspace):
                 raise ValueError("研究状态已变化，请刷新后重试")
             whole_task = binding.layout == "isolated" and repository.deletion_plan(campaign_id).exclusive_workspace()
             if not whole_task and binding.layout == "isolated":

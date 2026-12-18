@@ -11,6 +11,7 @@ from workbench.api.requests import plan_arguments, research_arguments
 from workbench.application.actions import research_action
 from workbench.application.prestudy_group import FieldPrestudyGroup, prestudy_command
 from alpha_research.application.queries.task_actions import resolve_task_action
+from alpha_research.domain.tasks import task_display_name
 
 
 class WorkbenchCommands:
@@ -20,6 +21,12 @@ class WorkbenchCommands:
     def execute(self, path, request, credentials):
         if not isinstance(request, dict):
             raise ValueError("请求必须是 JSON 对象")
+        if path == "/api/tasks" and request.get("action") == "rename":
+            if set(request) != {"action", "task_id", "task_name", "launch_id", "revision"}:
+                raise ValueError("修改任务名称需要原任务和当前版本")
+            return 200, self.workspace.rename_task(
+                request["task_id"], request["task_name"],
+                launch_id=request["launch_id"], revision=request["revision"])
         if path == "/api/tasks" and "launch_id" in request:
             if not {"action", "task_id", "launch_id", "revision"} <= set(request) or set(request) - {"action", "task_id", "launch_id", "revision", "recovery_token", "action_token"}:
                 raise ValueError("任务操作参数或版本无效，请刷新")
@@ -114,6 +121,7 @@ class WorkbenchCommands:
     def start(self, path, request, credentials):
         request = dict(request)
         operation_id = request.pop("operation_id", None)
+        name = task_display_name(request.pop("task_name")) if "task_name" in request else None
         planning = path == "/api/plan"
         selection = (
             None
@@ -145,6 +153,7 @@ class WorkbenchCommands:
             selection,
             slots,
             operation_id=operation_id,
+            **({"task_name": name} if name else {}),
         )
         return 202, row
 
