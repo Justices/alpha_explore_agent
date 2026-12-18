@@ -113,15 +113,19 @@ class BrainTransport:
             remaining = self._catalog_blocked_until - time.monotonic()
             if remaining > 0:
                 raise CatalogRateLimitError(math.ceil(remaining))
-            response = observe_request("transport_attempt", method, path,
-                                       self.client.request, method, path, **kwargs)
-            if getattr(response, "status_code", None) == 429:
-                delay = _catalog_retry_after(response)
-                self._catalog_blocked_until = time.monotonic() + delay
-                logger.warning("BRAIN 目录限流 endpoint=%s cooldown_s=%s",
-                               _endpoint_kind(path), delay)
-                raise CatalogRateLimitError(delay)
-            return response
+        response = observe_request("transport_attempt", method, path,
+                                   self.client.request, method, path, **kwargs)
+        if getattr(response, "status_code", None) == 429:
+            delay = _catalog_retry_after(response)
+            with self._catalog_lock:
+                now = time.monotonic()
+                # Concurrent 429s may extend but never shorten the cooldown.
+                self._catalog_blocked_until = max(self._catalog_blocked_until, now + delay)
+                remaining = math.ceil(self._catalog_blocked_until - now)
+            logger.warning("BRAIN 目录限流 endpoint=%s cooldown_s=%s",
+                           _endpoint_kind(path), remaining)
+            raise CatalogRateLimitError(remaining)
+        return response
 
     def _request(self, method, path, *, retry_stop=None, **kwargs):
         read_only = method in {"GET", "OPTIONS"}

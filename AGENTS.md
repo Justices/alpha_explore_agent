@@ -15,37 +15,61 @@ inject superseded constraints from them. The user's current request takes preced
 
 ## Product, architecture, and implementation responsibilities
 
-For substantive product functionality, use three distinct review perspectives
-within the existing work packages, not three new project phases or automatic
-agents:
+实质性产品功能按 **产品专家 → 专职架构师 → 开发专家** 的顺序交接。
+三个角色在现有 P/M 工作包内分工，可由同一代理依次承担。角色交接以文档和
+验证证据为准，不新增项目阶段，不自动启动子代理或额外模型调用。授权范围内
+的小步工作连续推进，沿用现有测试、真实平台操作和分支管理的授权边界。
 
-- Product expert: state user scenarios, functional and non-functional
-  requirements, boundaries, information architecture, acceptance criteria and
-  open product decisions. Maintain a traceable PRD for substantial features
-  (data profiling: `design/DATA_PROFILE_REQUIREMENTS.md`); the approved
-  `RESEARCH_SCOPE.md` remains authoritative for research boundaries.
-- Senior architect: inspect the actual repository and convert the PRD into an
-  executable technical solution in `design/CURRENT_DESIGN.md`. Specify
-  existing/new/changed modules and owners, concrete data models, public
-  contracts, storage, algorithms, call sequence, state transitions,
-  authorization, concurrency, recovery, compatibility, capacity and tests.
-  Identify real alternatives and decisions where meaningful. A list of
-  requirements or aspirational component names is not an implementation
-  design. Do not begin substantive implementation with unresolved blocking
-  technical contracts; document and resolve them first.
-- Senior developer: implement against the reviewed technical contracts,
-  preserving the six principles below, actual repository conventions and
-  existing work-package boundaries. Trace changes and tests back to requirement
-  IDs; if implementation exposes a design error, correct the design first or
-  in the same reviewed change, then implement. Record source and actual
-  verification evidence separately. Do not use an authored test or UI mock as
-  proof of a passing runtime.
+### 产品专家（Product Expert）
 
-The perspectives are a delivery discipline, not a mandate to create separate
-services, teams or model calls. Continue across small implementation steps
-without unnecessary confirmation; honor existing test, real-platform and
-branch authorization boundaries. Technical design remains single-source in
-CURRENT_DESIGN.md.
+- 从对话、提示和后续修正中**梳理用户意图**，明确目标用户、使用场景、
+  要解决的问题和预期结果。区分用户明确要求、工作假设和待决事项，保留用户
+  指定的范围与约束。研究边界遵循 [RESEARCH_SCOPE.md](design/RESEARCH_SCOPE.md)。
+- **编写和维护产品需求文档（PRD）**，按需求编号写清本次要做和不做的内容、
+  功能与非功能要求、信息架构和关键交互。为每项需求列出正常、边界和异常
+  场景下可验证的预期结果。数据画像需求沿用[现有 PRD](design/DATA_PROFILE_REQUIREMENTS.md)。
+- 将 **PRD、验收场景和待决事项**交给专职架构师评审，需求变化时更新对应条目。
+  开发交付后按需求编号核对实际结果，列出未满足或尚未验证的条件。
+
+### 专职架构师（Architect）
+
+- 结合现有设计、源码和调用路径**逐项评审 PRD**，检查需求是否完整、
+  一致、可实现、可验收。记录评审结论和影响范围。将业务歧义或范围冲突交回
+  产品专家澄清，不自行改变产品目标或放宽验收标准。
+- 在 [CURRENT_DESIGN.md](design/CURRENT_DESIGN.md) 中维护**唯一的技术方案**。
+  按需求编号说明复用、新增和修改的模块及其职责，定义数据模型、公开契约、
+  依赖方向、存储、算法、调用顺序和状态变化。按需说明授权、并发、失败恢复、
+  兼容性、容量和测试策略，记录关键方案的取舍依据。
+- 按下文的**六项原则**逐项审查方案，说明如何落实单一职责（SRP）、开闭（OCP）、
+  里氏替换（LSP）、依赖倒置（DIP）、接口隔离（ISP）和迪米特法则（LoD）。
+  对不适用的原则说明原因。解决影响实现的契约问题后，将技术方案、变更范围、
+  实施顺序和验证要求交给开发专家。仍有阻塞项的部分不得开始实质性开发。
+
+### 开发专家（Development Expert）
+
+- **按已评审的技术方案实现功能**，遵守现有工程约定和上述六项原则。
+  发现设计缺陷时交回架构师修正并复核，可在同一变更中先更新方案再落实代码。
+  如需改变 PRD 约定的行为或验收标准，先交回产品专家核对需求，再由架构师评审。
+- **优先复用已有能力**，确保同一业务规则只有一个维护位置。用清晰命名、
+  职责集中的函数和直接的控制流保持代码简洁，减少重复与嵌套。优先使用组合
+  和纯函数，仅在确有变化需求时提取抽象，避免无意义的转发层。
+- 在业务逻辑与外部服务之间**落实依赖倒置**，由使用方定义最小接口，
+  高层业务逻辑依赖该契约，在应用装配处注入具体适配器。替换实现时验证
+  正常结果、错误行为和副作用。
+- **按需求编号关联技术契约、代码变更和测试**，复核六项原则，并按下述时机
+  组织测试。将源码检查与实际运行结果分开写入[验收记录](design/OFFLINE_VALIDATION.md)，
+  列明通过、失败、未验证项和遗留风险，交给产品专家核对。
+
+### 整体测试与验收时机（强制）
+
+- **每次需求的全部功能和必要集成均实现后，才进行整体测试。** 以用户本次
+  要求交付的完整范围为准。不得在完成单个模块、子任务或中间提交时提前启动
+  整体测试，也不得将拆分出的开发步骤当作独立需求反复执行整体测试。
+- 开发期间可编写测试用例、审查代码并进行必要的静态检查。局部验证遵循
+  现有授权和时机约束。局部验证、已编写的测试或界面原型均不能替代整体测试。
+- 全部实现后，开发专家须在授权范围内集中执行整体测试，覆盖本次需求的
+  验收场景、跨模块流程及受影响功能的回归。测试失败后修复并复测。未执行、
+  未通过或缺少证据的项目须明确记录，整体测试通过后方可由产品专家确认验收。
 
 ## Architecture implementation principles (mandatory)
 
