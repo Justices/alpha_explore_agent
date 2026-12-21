@@ -1686,7 +1686,216 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 - 覆盖 2 个在途槽位分别承载 3、6 条、另 1 个空闲，未确认回执、自动刷新、手动刷新失败后旧快照、长名称、键盘过滤及旧接口。Chromium 检查 1380、900、390 像素视口无整页横向溢出，375 像素键盘用例通过。git diff --check 通过。
 - 本次只做相关回归，未跑全仓测试。未发起真实模型调用或 BRAIN 回测。回测中表示本地有提交回执尚未收集终态，不证明远端当前物理执行状态。原工作台及运行中研究未重启，工作台服务加载新版后才提供新增明细。
 
-## 2026-12-18　DB-01–10 PostgreSQL 业务对象版验证
+## 2026-12-21　DB-01–10 PostgreSQL 研究全流程改造与验证
+
+**交付结论**　产品、架构和开发沿[计划到审核](CURRENT_DESIGN.md#L315)核对改造前的三项 P0 和十三项 P1。下表列出新库在合成输入下的实际行为。原生迭代、预算、提交键和用量更正明细四张表分别并入已有对象或按源事实计算。画像增加一张发布记录表。业务表由 44 张收至 41 张。受理进度、批次用量和最新结论由查询推导。当前验收覆盖新库设计、SQL 及字典，应用接管条件仍待[按模块接入](CURRENT_DESIGN.md#L403)后验证。
+
+### 复审问题逐项复测
+
+| 复审项 | 当前约束和查询结果 | 合成验例 |
+| --- | --- | --- |
+| P0　DB-04 完成后防重 | 提交键固定到有序成员，历史按域和 8 字节指纹保存，完整清单与适用历史在同一事务核齐才释放。缺一项、错用途、删除历史均拒绝。失败释放容量但保留防重 | [完成及回滚](postgresql/contract_examples.sql#L1188) |
+| P0　DB-04 已证实未发送 | 未知保留占用。只有 PROVEN_UNSENT、前次尝试、原请求和本次恢复授权相符才生成下一次尝试，扣记时间不变。缺授权、停止、换请求和重用许可均拒绝 | [原请求恢复](postgresql/contract_examples.sql#L1155) |
+| P0　DB-02 调度额度和归属 | 派发后不能改组合、范围、池或提升额度。分别核对 Dataset 与 Campaign，暂缓沿用原位置。重复退回、第五次超额申请及未决提前结算均拒绝 | [调度与位置](postgresql/contract_examples.sql#L826) |
+| P1　DB-09 平台发布 | 账号、来源头、分区、成员和时间须一致。错误设置、重复成员、筛选页及过期发布不会替换当前完整值 | [目录反例](postgresql/contract_examples.sql#L255) |
+| P1　DB-09、08 父子时效 | 分列范围、Dataset、字段及父级来源一致性。父级过期或依据相冲突时不能取证。选项缓存不含第 168 小时整，执行快照包含该时点 | [来源和时效](postgresql/contract_examples.sql#L212) |
+| P1　DB-08 证据冻结 | 同一事务先设立即检查后仍能完整冻结。缺成员、重绑用途和修改原件被拒，重复相同用途复用原证据 | [冻结](postgresql/contract_examples.sql#L298) |
+| P1　DB-01 代次和会话 | 排队撤销、退出回执、隔离凭据分别核对。运行中禁止改请求、契约或代次，受管会话不能脱离启动。独立 CLI 可以没有任务 | [会话校验](postgresql/contract_examples.sql#L637) |
+| P1　DB-01、10 计划与工作项 | 预览目标可共享一个任务。仅操作号相同且尚未受理时建研究失败，受理后成功。拒绝预研错绑、依赖环、执行流缺号、前序摘要错误及同次启动下借用其他研究的会话 | [受理和前序](postgresql/contract_examples.sql#L680) |
+| P1　DB-02 优化来源 | 批次固定源类型、范围、原件和属性，分支与复核检查来源。拒绝换源、借用字段凭据和用普通表达式替代 Super 选择与组合 | [来源冻结](postgresql/contract_examples.sql#L753) |
+| P1　DB-03 模型身份 | Dataset、后端、调用位置固定。确认 UNKNOWN 后阻止新预约或改判成功，已发出的独立调用可收尾 | [并行收尾](postgresql/contract_examples.sql#L946) |
+| P1　DB-03 用量更正 | 原审计、线程、截止位置与全部调用逐项核对，漏首、中、尾和角色错误被拒。累计 30/4、48/9 经求差合计 48/9 | [线程覆盖](postgresql/contract_examples.sql#L872) |
+| P1　DB-05 读回和审核 | 拒绝错类型、缺成员、改原始指标、误用审核凭据、缺对照和封存后追加。先选最新已审再检验可见性、当前策略与证据，失败、过期或缺核验不得回退旧优选 | [审核与资格](postgresql/contract_examples.sql#L1233) |
+| P1　DB-06、10 画像与诊断 | 诊断绑定实际成员、表达式、设置、条件与读回。拒绝错配、脱离成员、用主题冒充字段族及诊断进入成果池。画像仍为可选输入 | [诊断](postgresql/contract_examples.sql#L1355) |
+| P1　DB-06、10 画像发布 | 内容与采用顺序分开，旧指针冲突不取代当前值。A → B → A 保留两份内容和三次有效发布，封存关系不得改写 | [发布记录](postgresql/contract_examples.sql#L326) |
+| P1　DB-01、07 删除和可见性 | 单项研究和任务分别隐藏。墓碑不能撤销，原占用和防重仍可核实。汇总区分意图、最后尝试和证据状态 | [删除核对](postgresql/contract_examples.sql#L1441) |
+| P1　DB-07 手工集合与来源 | 强 ETag、原序和整组引用同时核对。拒绝悬空 Case、无效 Universe、旧版覆盖及账号改标。区分缺省、零和显式 null | [集合往返](postgresql/contract_examples.sql#L177) |
+
+### 实际执行和边界
+
+- **空库执行通过。** Windows 本机独立 PostgreSQL 15.20，仅监听回环地址。按顺序运行[建表脚本](postgresql/research_schema.sql)和[完整验例](postgresql/contract_examples.sql)，开启 plpgsql.check_asserts，事务结束后 41 张表合计 0 行。文件内静态计数为 178 处 ASSERT，循环和异常分支不按条数折算为独立用例。
+- **查询验证通过。** [六条参数化查询](CURRENT_DESIGN.md#L422)全部 PREPARE。在删除前回放合成数据，执行第六条共 10 行，其中 2 行有关联审核。目标 B 保留未受理原因。任务 t 下的批次 b 展开 6 行，均只列 session-r，共用同一启动的 session-s 未混入。行数按组成员展开，不能直接当成任务数。
+- **并发复测通过。** 用临时测试驱动在独立库中开启两个 READ COMMITTED 写事务，另用观察连接通过 pg_blocking_pids 确认等待。先让一个写入者持有事务，再启动竞争者，最后提交首个写入或断开连接。以下为实测结果，单连接验例本身不启动并发客户端。
+
+| 竞争场景 | 释放首个事务后的数据库结果 |
+| --- | --- |
+| 同一未发证明申请两次恢复 | 只生成一次第 2 号尝试，另一个收到 23514。保留首次扣记，1 组未决，2 个键受保护 |
+| 完成结算在提交前断开，另一请求申请相同成员 | 未提交的历史回滚。竞争者收到 23505，仍有 1 组未决、2 个受保护键、0 条完成历史 |
+| 完成结算提交，竞争者申请相同成员 | 竞争者收到 23514。未决组和在途键归零，2 条已完成历史接管防重 |
+| 已占 7 槽，两个启动争最后一槽 | 一个成功，另一个收到 23514。占用上限保持 8 |
+| 同一手工集合的同版本并发保存 | 一个成功，旧 ETag 收到 40001。限权测试角色另有四项越权尝试收到 42501，覆盖删除历史、直改手工数据、解除防重和调用结算 |
+
+- **结构与字典检查通过。** 从系统目录核对[数据字典](postgresql/data_dictionary.html)的 41 张表、706 列、17 个视图和 303 个输出列。逐项比对类型、注释、非空、默认值、主键、唯一、检查、149 个外键及脚本中 54 个显式索引。共 16 列 JSONB，平台六表的 85 列不含 JSONB。库中有 178 个索引、84 个非内部触发器和 48 个函数。表数下降，数据库侧行为增加，锁等待和维护成本仍需实测。
+- **浏览器和文档验证通过。** 本机 Chromium 在 1366 和 390 像素宽度分别遍历 58 个对象、238 次页签切换。核对旧表名搜索、键盘访问、返回、JSONB 清单和关联跳转。两种宽度均无脚本错误及页面横向溢出。test_documentation_links.py 的 3 项测试和 git diff --check 均通过。
+- **职责与六项原则复核。** SRP 将平台判断、资格和签名留给原服务，库维护关系与事务。OCP 遵循现有工作流差异，维持单一回测归属。LSP 已复测拒绝、回滚、停止和恢复样例，仍须用真实适配器复验。DIP 要求消费方定义事务接口，在装配处替换文件实现。ISP 分离查询、发布、结算和维护授权。LoD 按业务标识和视图访问，现有目录扫描与路径依赖按改造清单消除。
+- **未验证。** 本次不迁移历史，不切换应用或部署角色，不调用真实模型和 BRAIN。平台原件解析与签名、有效授权、资格服务、真实 POST 后中断、账号全入口隔离、跨平台、性能和时间点恢复仍需集成验证。未将数据库合成测试计为项目全量回归，也未将离线审核结果计为真实候选或提交。
+
+## 2026-12-21　DB-01–10 PostgreSQL 全量复审（改造前，44 表版）
+
+**版本说明**　以下保留整改前的复现条件和判断。文中的旧表名、原行号、数量及待办均对应复审时的版本。链接指向当前脚本中对应的职责，最新结果见上方逐项复测。
+
+**评审结论**　保留本轮拆开的有效范围与回测设置，保留一份回测成果及逐轮审核。现有设计可以继续做离线验证，暂不具备接管正式研究写入和回测恢复的条件。最先处理已有请求的防重与恢复、已派发批次的归属与额度，再处理平台取证、模型计量与审核查询。本次只记录评审结论，不改建表脚本、数据字典、应用或历史数据。
+
+**范围与证据等级**　按[已批准研究范围](RESEARCH_SCOPE.md)、[画像需求](DATA_PROFILE_REQUIREMENTS.md)、[主设计 §6.1](CURRENT_DESIGN.md#L167)核对全部 44 张表、15 个视图及 16 列 JSONB，覆盖本轮拆表和上轮未改项。以下分开记录现有约束的正向结果、隔离库中的反例，以及必须由应用、授权或真实并发验证的条件。反例在合成数据上运行，部分直接修改表以检查最后一道约束。数据库能写入某种状态，不能据此推断当前文件版已发生错误、部署账号有同等权限或平台实际接收过请求。
+
+### 先处理会影响回测安全的三项问题
+
+| 优先级与位置 | 本轮复现 | 建议与关闭条件 |
+| --- | --- | --- |
+| P0　DB-04 完成后防重空档，前次未解决 | 在[整组读回后](postgresql/contract_examples.sql#L1441)，按 COMPLETE 的结算 ID 可释放 4 个键，其中 Regular 为 2 个，此时 backtest_fingerprint 共 0 行。[解锁条件](postgresql/research_schema.sql#L3574)不核对适用的历史记录。另从未决尝试转 COMPLETE，传入字段证据作为结算 ID，意图仍为 OUTCOME_UNKNOWN，已无未结尝试、受保护键和历史行。后者还依赖调用方错误地接受无效证明 | 由受控结算入口核验同账号、原请求、尝试、终态及证据种类。按[当前收集顺序](../alpha_research/integrations/brain/runtime/collector.py#L166)区分适用历史去重的请求和 Super。前者在同一事务逐成员核齐历史后才能解除提交防重。失败释放容量仍要防重，未核实继续占用。验漏一成员、结算时断库、并发申请同一请求 |
+| P0　DB-04 已证实未发送的重试受阻，前次未解决 | [原意图](postgresql/contract_examples.sql#L1073)为 OUTCOME_UNKNOWN，原尝试结为 PROVEN_UNSENT，持有键和未结尝试均为 0。登记第 2 次尝试报 23514 Posting intent required。[意图转换](postgresql/research_schema.sql#L3310)与[新尝试检查](postgresql/research_schema.sql#L3492)没有相容路径 | 沿用[未发送证明](../alpha_research/integrations/brain/runtime/submission.py#L469)和[恢复授权](../alpha_research/simulation/coordinator.py#L305)。只在原请求及尝试匹配、证明有效、明确允许、停止和容量复核通过时允许继续。沿用原预算扣记并分配新尝试号。缺证明、真实未知和重复恢复均不得产生第二次 POST |
+| P0　DB-02 派发后可改变归属和额度，本次新增 | 在第 1 组结果未知时，将 batch 的 case_id 清空并把组合与位置同时改到第二项，提交前的约束检查通过。组合变为 T2，冻结池和已派发意图仍为 TEST。[池校验](postgresql/research_schema.sql#L2922)只在插入或更新 pool_id 时触发。另保持原 attempt_limit=4，实测可有 5 条 charged 批次。直接把已计费批次改 released 也会改变汇总 | 先按[调度次序、预留和暂缓规则](../alpha_research/workflows/regular/campaign/aggregate.py#L23)定义受控的批次申请、结算和恢复。派发后固定 Dataset、Case、组合、位置、池与尝试号，校验同一组合的有效范围。按 Dataset 锁定额度，另核对 Campaign 级边界，拒绝超额和重复退回。表达式预算与每账号八槽均独立保留 |
+
+**防重键的编码还需定稿**　[已完成历史](../alpha_research/simulation/cache.py#L122)使用 8 字节无符号指纹，[提交防重键](../alpha_research/simulation/platform_cache.py#L31)为 64 字符十六进制。历史值用 16 字符原样写入[当前字段](postgresql/research_schema.sql#L1677)报 23514。明确按原协议一一对应的存储编码、适用域与校验，保留原查重语义。不能据此另算一个提交键充当历史指纹。现表也允许拥有直接删除权限的身份删除历史行，部署前需收紧写权限。
+
+### 其余接入风险与验收条件
+
+下列 P1 按所属模块接入前解决。除特别标明为静态核查的条目，均用当前脚本在隔离库重放。
+
+| 领域 | 观察与影响 | 建议及反向验收 |
+| --- | --- | --- |
+| DB-09 平台发布，新发现 | 经 [publish_catalog](postgresql/research_schema.sql#L2254) 传入来源不符、另一合成账号的命名空间、12 天前的原件时间，外层给新观察时间并对调两个成员摘要。发布及冻结成功，F 记录了 G 的摘要。设置参数为缺少定义的空对象时，也可发布并使一个旧范围消失 | [现有 Runtime](../alpha_research/integrations/brain/runtime/catalog_snapshots.py#L87)承担来源、账号、完整性和时间核验。适配器必须在发布前以同一份受信内容解析业务键与摘要，校验原始顺序、条件树及完整分页。数据库核对可比较的原件头和成员键，普通读者不能直接发布。任何一项不符时保留上次完整值，尤其不能以无效设置级联清空子目录 |
+| DB-09、08 父子数据时效，新发现 | 更新同 ID 的 Dataset 名称和分类后，[字段视图](postgresql/research_schema.sql#L3981)显示新分类，原字段响应仍写 Demo，catalog_fresh 为真且画像为 PROPOSED。另用 9 天前的设置和 Dataset 列表配新字段，字段可单独冻结。字段新鲜只说明该字段响应的时间 | 当前页分别返回范围、Dataset、字段的时效和来源一致性。名称、分类等参与选择的依据冲突时提示待核实，保留原件，使用前核验所有必需来源。允许浏览，不据单一新鲜标志放行研究。按[选项缓存](../alpha_research/integrations/brain/catalog_choice_cache.py#L37)与[执行快照](../alpha_research/integrations/brain/runtime/catalog_snapshots.py#L121)分别验恰好七天的边界，SQL 目前统一按小于 168 小时处理 |
+| DB-08 证据冻结的调用顺序，新发现 | 在[已冻结字段](postgresql/contract_examples.sql#L298)后把约束改为立即检查，再以新用途冻结一个合法字段，报 23514 Incomplete evidence members。[冻结函数](postgresql/research_schema.sql#L2502)先写头后写成员，[数量检查](postgresql/research_schema.sql#L2616)依赖延迟约束 | 在事务接口明确成员写入前的延迟约束和最后的完整性检查，避免前一个操作留下立即检查状态。验同一事务先校验再冻结、缺一个成员回滚和重复用途幂等 |
+| DB-01 启动、退出和执行会话，旧问题并有新发现 | 队列取消仍要求进程退出回执，报 23514。保留未关闭行再排队报 23505。受管运行可写入不带 task_id 和 launch_id 的会话。另将任务槽位由 2 改为 8、契约号改为 42，旧启动仍预约 2，原运行契约仍为 3 | 对齐[监督器](../alpha_research/orchestration/tasks/supervisor.py#L341)和[会话身份校验](../alpha_research/state/sessions.py#L41)。区分尚未启动的撤销、已退出、隔离确认。运行中的请求、启动配置、契约和会话归属不可任意改写。独立 CLI 可无任务，受管会话要核对代次。关闭进程不解除远端未决占用 |
+| DB-01、10 计划和工作项，新发现 | 预研目标没有 task_id 仍能与计划一起写成 completed。两工作项互为依赖可写入，事件流首条序号可为 8。当前只证明数据库接受这些输入，不代表所有事件流都要求连续 | 预研目标按[分组受理](../workbench/application/prestudy_group.py#L140)核实相同操作号和任务。画像预览仍可早于任务。工作项由原服务校验无环。需要连续证据的流按[原日志规则](../alpha_research/orchestration/evidence/journal.py#L66)校验序号、前序摘要、重复与缺口 |
+| DB-02 优化来源，前次未解决 | 第 6 组 PREPARED 后修改 native_run.source_alpha_id 成功，原分支的 source_verified 仍为真。[建组检查](postgresql/research_schema.sql#L3310)不能约束此后的来源变化 | 固定源 ID、类型、范围、原始快照及属性摘要，按[优化完成检查](../alpha_research/workflows/optimization/completion.py#L56)重新核对。源改变时不能沿用已核实标志。单独验证源 Alpha 为 Super 的优化分支及原生选择、组合输入 |
+| DB-03 模型身份与未知结果，旧问题并有新发现 | UNKNOWN 后仍能在相同研究新增调用，并可把已确认 UNKNOWN 改为 OK。还可在调用未结时将 Dataset 改为 D2、backend 改为 other，批次仍属 D1 | 由[治理入口](../alpha_research/agents/governance.py#L264)校验原并行例外、预算和精确指纹。固定实际后端与归属。按[人工确认未知的语义](../alpha_research/agents/governance.py#L352)阻止新增和改判成功，允许既有独立调用收尾 |
+| DB-03 用量更正，前次未解决 | 两次累计用量为 30/4 和 48/9，仅更正第二行并申报一行，model_usage 合计得到 78/13。完整更正应为 48/9 | [更正校验](postgresql/research_schema.sql#L3121)须结合[原模型审计](../alpha_research/application/model_usage_correction.py#L98)确定线程、截止位置和应覆盖的全部调用，漏首行、中间行或末行都不能生效。不得只比较提交方自报行数 |
+| DB-05 成果与审核，旧问题并有新发现 | 改用不同策略摘要后，[第三条查询](CURRENT_DESIGN.md#L444)仍取到 1 个优选，当前策略匹配 0 个。另在合成用例中将 Super 读回标为 REGULAR、相关性改为 0.95/0.96、审核凭据沿用字段证据，仍能写成 PREFERRED。平台状态不变时，证明也可从读回证据替换为主题证据 | 核对意图的有效 Alpha 类型和凭据用途，固定状态与对应观察。资格判断继续由[现有资格服务](../alpha_research/qualification/service.py)执行，禁止把阈值硬编码到表。先按 Alpha 选最新审核，再按[当前策略与证据](../alpha_research/qualification/pool.py#L112)降级，最后筛选、计数和分页。校验缺失、过期、歧义均不能成为优选 |
+| DB-06、10 画像和诊断，旧问题并有新发现 | [原验例](postgresql/contract_examples.sql#L1355)中探针表达式 fixture 与成员 fixture-4-1 不同，仍为 OBSERVED。主题 PBVkxVD 作为字段族成员可写入。字段定义摘要不变，仅改含 fetched_at 的原件封装，画像从 PROPOSED 变为 STALE | 按[探针原规则](../alpha_research/knowledge/field_probe_cache.py#L70)逐项核对表达式、字段、设置、条件和回执。关系按类型核对成员来源、Dataset 和范围。分开显示目录时效、字段匹配、语义需复核及诊断有效期。复用需核验实际模型输入，缺可选画像不阻断普通研究 |
+| DB-06、10 画像发布，新增 | [现有仓库](../alpha_research/knowledge/intelligence_repository.py#L217)会保留冲突提案，当前指针独立于提案。合成 A→B→A 在第 3 次以相同摘要新增修订时触发 23505。当前视图直接取最大修订。相同修订还可追加关系，不改变画像摘要 | 先确认再发布旧内容、并发冲突、手工修订和修复指针的契约。内容去重可保留，发布事件与当前有效引用要能独立表达。冲突提案不能直接成为当前画像。区分随修订封存的成员和后来新增的消费引用 |
+| DB-01、07 删除与可见性，前次未解决 | 写入任务墓碑后，task_summary 为 0 行，simulation_summary 为 5 行、alpha_latest 为 1 行、assessment_history 为 3 行。直接清空墓碑列可恢复 queued。未决意图的尝试终态失败时，汇总仍仅显示 OUTCOME_UNKNOWN | 按[维护入口](../alpha_research/application/task_maintenance.py#L45)分开定义任务删除、研究删除、保留证据及普通业务查询。禁止原操作号复活。汇总分别给出意图、尝试终态和证据健康度，不能依据单个状态重发 |
+| DB-07 手工记录及来源隔离，新增与复测 | 手工 Case 的 Universe 改为 U1、Alpha 改为 U2，约束仍允许，项目集合修订仍为 1。另把测试账号来源由 LIVE 改 SYNTHETIC 再改回，alpha_latest 行数随之 1→0→1 | 沿用[工作台集合校验](../workbench/persistence/records.py#L121)及强 ETag，整组保存，核对缺失与显式空值往返。人工记录独立于正式成果。账号来源和命名空间建成后固定，不允许按普通资料修改。真实授权仍由独立服务核实 |
+
+### 全部对象的保留与合并判断
+
+| 业务对象及数量 | 物理表 | 取数、关联及简化判断 |
+| --- | --- | --- |
+| 账号与手工资料 4 | project、platform_account、manual_case、manual_alpha | 账号与工作项目边界不同。手工 Case 有多条 Alpha、独立顺序和校验。保留集合修订与成员明细。账号行兼作提交锁与三份最新响应的保存位置，需实测目录刷新对回测的锁等待 |
+| 平台基础 6 | platform_scope、platform_simulation_setting、platform_dataset、platform_field、platform_operator、platform_theme | 分表已解决普通设置被误引为范围的问题。数据集按范围、字段按数据集关联，名称及分类不在字段表重复。中性化按品种和地区共享。主题推荐、实际标记、资格分开。保留结构化列与有序数组，当前无依据增加平台版本表或拆出推荐明细表 |
+| 研究取证 3 | evidence_blob、research_evidence、evidence_member | 原件、一次用途、实际成员有不同基数。相同原件可有多种用途，字段反查需要成员键及顺序。保留三表，确认平台当前响应仅一份。研究按实际选择冻结，依赖全集才留全集。下架不能破坏历史 |
+| 计划、任务与执行 6 | research_plan、plan_target、research_task、task_execution、research_run、execution_session | 计划可先于任务，多目标可部分成功，任务可多次启动，同次启动可承载不同研究。独立 CLI 与受管执行都要复核身份。缩减重复的状态来源，以任务、代次、会话各自的状态和投影为准 |
+| Regular、Super 与优化 8 | dataset_subtask、research_combination、research_case、research_batch、native_run、optimization_branch、research_item、item_dependency | 组合有未访问项，批次有原尝试与恢复位置，Case 有实际输入。保留这些关系。Super 与优化共享原生迭代，优化分支独立绑定来源。工作项已按类型合并，多前置依赖仍用边表。范围重复列需说明冻结或复合外键用途 |
+| 模型用量 3 | model_call、usage_correction、usage_correction_line | 一次更正覆盖多次调用，原值和生效值都要能查。保留更正头与逐调用差额，减少重复校验，不把更正列表塞入调用回执 |
+| 回测 7 | simulation_budget、simulation_intent、research_expression、expression_field、submission_attempt、submission_key、backtest_fingerprint | 预算按表达式、槽位按组、防重按成员计算。发布与意图已合并。尝试、提交键、已完成历史各有独立生效及解除规则。拒绝或未提交的表达式仍需追溯，不合并进成果 |
+| 成果、复核与事件 4 | alpha_result、alpha_review、review_peer、research_event | 一个读回成员只有一份成果。审核与优选共用一次判断，最新状态由触发器投影。每轮可能有多个对照，保留成员表。事件流只保存其自身事实或引用，不再复制成果与整份审核 |
+| 画像与诊断 3 | data_profile、profile_relation、probe_observation | 语义主张、成员及依赖、条件实测分别查询。保留三表，补齐冲突提案、当前发布指向、诊断来源和复用规则。平台只保留最新值的约束只适用于平台目录 |
+
+**15 个视图的使用边界**
+
+- platform_catalog、catalog_member 用于观察状态和取证定位。current_scope_options、current_dataset、theme_recommendations、current_field_profile 提供范围、目录及画像读取。查询时应区分未取、已取空、未匹配和不可核验。
+- task_summary、combination_progress、model_usage 负责进度和计量投影。pending_capacity、account_capacity 负责未结和预约汇总。快照读数不授予新槽位，仍需账号锁及实际预约。
+- simulation_summary、assessment_history、alpha_latest、field_results 区分回测、逐轮审核、最新已审、字段实际用途。field_results 中未回测的表达式仍可见，计绩效前要明确过滤。诊断实测、人工和模拟数据不进入正式成果。
+
+**16 列 JSONB 的评审**
+
+| 列 | 判断 |
+| --- | --- |
+| manual_case.notes、manual_alpha.notes | 保留手工附注、扩展及原始空值差异。常用状态、指标和引用以类型列为准，验证集合往返摘要 |
+| research_evidence.provenance、research_run.config、research_batch.outcome | 保留取证说明、可选配置和归因。禁止存唯一的范围、可执行配置、预算、调度位置或结算状态 |
+| research_item.details、research_event.details、research_expression.declaration | 适合异构的主张、步骤说明、经济依据。分 kind 校验必填项和上限。不将依赖边、信号身份及重试位置藏在正文中 |
+| model_call.session_info、model_call.receipt、submission_attempt.receipt | 限供应商与平台附加反馈。决定恢复的原请求、Location、未发送证明、成员身份与计量必须能独立核实。凭据不入库 |
+| alpha_result.metrics、alpha_review.audit | 可保留低频原生指标及异构检查详情。审核时指标与原始读回各有观测时点。用业务校验器拒绝重复状态与同义键冲突 |
+| data_profile.content、profile_relation.metadata、probe_observation.parameters | 保留主张、关系说明和模板扩展。分类轴、族成员、诊断参数身份和复用条件需能关联。核对正文与引用原件的派生关系，避免形成两套可编辑事实 |
+
+**文件职责还需交代的部分**
+
+- [知识包](../alpha_research/knowledge/packs.py#L37)、[规则应用结果](../alpha_research/knowledge/remedies.py#L58)、[管理日志](../alpha_research/knowledge/journal.py#L47)及[研究反馈](../alpha_research/knowledge/research_feedback.py#L116)分别存在按内容查原件、按失败特征查有效规则、更新使用次数与连续失败、管理审计和复用反馈的行为。主设计还需明确各自的事实归属和原子更新。优先考虑已有证据、研究工作项、知识关系与事件。跨研究共享规则的当前状态若无法由现有键唯一定位，再评估独立关系。
+- [PnL 和本地自相关](../alpha_research/integrations/brain/runtime/audit.py#L36)、OS 对照集合、原始报告、属性及标签回执按实际消费冻结。对照组、窗口、缺失原因和结果能按用途回查。无常用逐点查询证据前不增时间序列明细表。导出、页面索引、缓存均可重建。
+- [工作区绑定](../alpha_research/state/workspaces.py#L120)、[任务清理](../alpha_research/application/task_maintenance.py#L45)与[授权服务](../alpha_research/orchestration/authority/application.py#L104)需分别核验。只将恢复所需业务身份与回执引用纳入研究库。保留独立授权消费、进程锁、紧急停止、密钥和项目约定的单向文件投影。不得让两个存储同时接受同一研究的写入。
+
+### 复审方法、通过项及未验证边界
+
+- **静态范围**　以本次工作区内的[空库脚本](postgresql/research_schema.sql)、[验例](postgresql/contract_examples.sql)和[数据字典](postgresql/data_dictionary.html)为准。检索 alpha_research 和 workbench 中显式写入、进度和封存等调用，命中 153 个 Python 文件，沿代表入口核对业务身份、存储与恢复。该数字包含导出和日志，不能当作待迁移仓库数。未逐个运行 153 个文件。
+- **可复核位置**　在隔离内存库中先完整运行原验例，再在相同初始条件下截取或修改合成数据，逐案回滚。[原第 197 行](postgresql/contract_examples.sql#L298)后检查画像、来源、时效和冻结，[原第 375 行](postgresql/contract_examples.sql#L567)后检查计划与族关系。研究段第 400、454、457、471 行分别用于启动、会话、模型预约和更正。第 574 行用于未决恢复和批次改挂，第 616 行用于策略与审核，第 703 行用于检查历史键、删除可见性、探针及优化绑定。所有网络操作均未执行。
+- **结构检查通过**　PGlite 0.6.3 的 PostgreSQL 19.0 WASM 内存空库中，原脚本 95 处 ASSERT、53 处预期拒绝的失败哨兵随完整验例执行通过，回滚后 44 表合计 0 行。5 条文档查询可 PREPARE。字典与系统目录对照 727 个表字段、246 个视图输出列和 156 条外键，无差异。Chromium 1366 与 390 宽度各检查 59 个对象、236 个页签，无空页、断链、整页溢出或脚本异常。均为离线附件验证。
+- **本轮确认保留**　范围主键拒绝普通设置 ID，参数变化保留原组合及子目录，错误更新整批回滚。主题推荐与实际标记分离，研究冻结内容不随下架消失。跨项目写入批次上下文被 23514 拒绝。未结提交的进程退出后仍占 1 槽，终态失败释放物理槽但保留 2 个提交键。表达式超预算、缺成员读回、直接覆盖审核投影及诊断进入正式审核均被拒绝。
+- **复杂度判断**　系统目录有 181 个索引，包含 44 个主键、88 个唯一约束和 49 个显式索引，其中 12 个显式索引为唯一索引。88 个唯一约束中有 39 个包含主键全部列且被外键直接引用，不能仅凭列名重复就删除。另有 63 个非内部触发器、22 个函数。优先实测账号行与目录刷新锁、父表清理、画像逐字段匹配、逐成员复核、最新审核排序和深分页。按每条外键的全部列能否匹配非部分索引的前导列粗筛，有 127 条未完全匹配，其中 53 条指向证据相关表。仅作为查询计划检查清单，不能直接推导需创建 127 个索引。
+- **六项原则**　SRP 保持平台事实、取证、资格与回测副作用各自负责。OCP 用原规则及工作流扩展，避免把阈值复制到 SQL。LSP 尚未通过未发送恢复、未知模型调用、冲突发布等替换验收。DIP 由消费方定义查询和写入契约。ISP 区分浏览、发布、提交及恢复权限。LoD 由所属服务统一解释状态、锁和证据，避免页面根据多张表猜资格。函数目前按调用者权限运行，撤销 PUBLIC 权限不能代替部署角色的最小权限验证。
+- **下一步验收顺序**　沿用既有 M 工作包。先把 P0 反例转成阻断回归，覆盖相同请求并发、原位恢复和最后一份额度竞争。再验证 P1 的错误归属、部分失败、重入和历史可见性。最后用目标版本的正式 PostgreSQL 进行多连接、断电恢复、角色权限、备份还原和真实规模执行计划验证。未实施适配器、未做历史迁移、未切换文件版、未运行全项目端到端或真实模型及平台操作。
+
+## 2026-12-21　DB-09 有效范围与回测设置分表
+
+**交付边界**　[主设计 §6.1](CURRENT_DESIGN.md#L242)、[建表脚本](postgresql/research_schema.sql#L278)、[合成验例](postgresql/contract_examples.sql)和[交互式数据字典](postgresql/data_dictionary.html#platform_scope)同步。平台现有六张基础表。原混合字典由 platform_scope 与 platform_simulation_setting 替代，原平台设置视图由 current_scope_options 替代。保留账号、品种隔离和原 settings 响应取证方式。全库 44 张表、15 个普通视图。
+
+**源码与静态检查**　[设置解析器](../alpha_research/integrations/brain/runtime/catalog.py#L91)按品种及地区提供中性化选项。[范围解析器](../alpha_research/workflows/regular/scope_resolver.py#L139)还按 Delay、Universe 和中性化方式核实有效组合。对应设计按账号、品种、Region、Delay、Universe 唯一标识范围，回测规则按适用条件独立保存。Dataset 的唯一外键直接指向范围主键。六张基础表共 84 列，无 JSONB。59 个对象定义、49 个显式索引与脚本相符。
+
+**离线执行结果**
+
+- PGlite 0.6.3 的 PostgreSQL 19.0 WASM 内存空库执行完整 SQL 验例通过。脚本含 95 处 ASSERT 和 53 处预期拒绝的失败哨兵，回滚后所有表合计 0 行。字典与系统目录逐项对照，727 个表字段、246 个视图输出列、156 条外键均无差异。全库 16 列 JSONB。
+- 直接将 setting_id 写入 Dataset 的 scope_id 触发外键拒绝。重复范围、重复全局参数、将 region 当参数、同地区中性化列表冲突以及上下限颠倒均被拒绝。验证参数校验失败时范围删除及其级联写入一起回滚。仅改变参数时，范围和 Dataset 的主键、原观察时间与已取字段保持不变。
+- 两个合成账号验证增删组合、同地区多 Delay、跨地区选项隔离、旧设置取证不变。下架组合仅清理对应的当前 Dataset 和字段。主设计五条参数化查询均可 PREPARE。另执行第五条查询，逐一核对 5 个有效组合的适用规则，换成其他账号或缺失范围均返回空集。重复组合的整个发布请求被拒绝。
+- 重新核对 ASI 样本的 158 个 Dataset、15 个字段与 103 个算子，以及 GLB 样本的 14 项主题推荐与实际标记。Chromium 在 1366 和 390 两种宽度下各检查 59 个对象、236 个页签，覆盖旧字典名查找、范围和设置分开检索、Dataset 外键跳转、当前范围选项的输出列，无空页、断链、页面横向溢出或脚本错误。
+
+**原则与未验证项**　SRP 将组合与规则分别维护。OCP 保留参数键和类型的扩展方式。LSP 已核对离线返回值、旧证据和错误行为。DIP、ISP 保持原读取、发布和取证职责分离。LoD 通过范围视图与参数查询封装关联。此次仅更新设计附件，未迁移数据、切换正式运行路径或访问平台。正式 PostgreSQL 多连接竞争、权限及应用集成待验证。此前开发评审指出的其他模块问题未纳入此次分表。
+
+## 2026-12-21　DB-09 平台五表与 DB-08 研究取证（分表前记录）
+
+**本次范围**　[主设计 §6.1](CURRENT_DESIGN.md#L242)、[空库 SQL](postgresql/research_schema.sql)、[验证脚本](postgresql/contract_examples.sql)和[离线字典](postgresql/data_dictionary.html#platform_theme)。仅验证独立空库设计。DB-09 从六张表调整为回测字典、Dataset、字段、算子、Theme 五张。原目录只剩状态视图，取消单独的 Dataset 范围表，DB-08 去掉与观察时间重复的目录修订号。下方以往版本的计数仅供回查。
+
+**静态核对**
+
+- 对照现有设置解析、范围补证、字段筛选、画像及目录缓存入口，检查调用方对缺省、空集合、来源和原始顺序的依赖。仅抽查 knowledge 当前层的 24 份 Dataset 列表与 94 份字段列表。4,701 个 Dataset 观测和 17,053 个字段观测中，分别有 404 和 3,945 行带主题。未读取历史研究作为新库输入。
+- 43 张表与 15 个视图的定义、50 个显式索引均能在 SQL 和字典中对应。基础五表共 80 列，无 JSONB。全库 16 列 JSONB。按原表名检索可到达保留对象。文档链接测试 3 项通过。
+
+**隔离执行**
+
+- PGlite 0.6.3，PostgreSQL 19.0 WASM 内存库。按顺序从空库执行两个 SQL 文件，开启断言。脚本含 73 处 ASSERT、47 处预期拒绝的失败哨兵。执行通过，回滚后 43 张表合计 0 行。四个参数化查询均可 PREPARE。系统目录与数据字典逐项比较，723 个表字段的名称、类型、必填性和注释，155 条外键两端的列及顺序、246 个视图输出列的名称和类型均无差异。
+- 验证同名跨股票池隔离、相同范围更新保留字段、同名算子、空列表和未获取分离、错误账号与范围、缺少设置定义、详情和筛选页误写、过期并发写入、重复字段、无效主题日期和推荐 ID 缺失。验证标记缺失、空数组、只有名称或布尔值的读法。只读刷新未新增研究证据。冻结的主题在当前表清空后仍能还原公告、条款、倍率说明、推荐顺序和文章。
+- 两个独立内存库使用合成身份和占位摘要，仅在内存中对照选定的当前公开结构样本。ASI / D1 / MINVOL1M 核对 158 个 Dataset、acquisition_model 的 15 个字段和 103 个算子的选定属性及列表次序。industry_percentile_acquisition_likelihood 返回 VECTOR、coverage 0.9177、dateCoverage 0.9507、倍率 1.3。add 的三个 scope 与原文相符。
+- GLB / D1 / TOP3000 核对给定 PBVkxVD 样例，基础倍率 2、条件 3 倍、powerPool 为 false、排除条款和两篇文章均保留。138 个 Dataset 中 69 个带标记，推荐 14 个全部能关联，其中 6 个带标记。analyst10 不在推荐名单，174 个字段中 4 个带标记。执行主设计第四条查询，范围数据清空后仍有 14 条有序推荐，关联键和标记均为 NULL。样本无法证明任何 Alpha 的资格或实际奖励。
+- Playwright / Chromium 离线检查 1366 和 390 两种宽度，逐宽度遍历 58 个对象、232 个页签。测试旧名检索、主题字段检索、关系跳转、推荐视图、JSONB 清单与后退。未发现空页、断链、整体横向溢出或脚本异常。
+
+**工程复核及限制**　SRP 由 Runtime 验来源、写入函数保证原子替换。OCP 在现有目录契约增加主题读取。LSP 已验证上述离线取值、失效与错误路径，真实适配器仍待验证。DIP 与 ISP 保留调用方的读、刷新和取证权限边界。LoD 由视图与专用接口封装范围及主题关联。当前未切换文件存储，未迁移历史数据，未接入完整 Theme API，未调用 BRAIN 或研究模型。正式 PostgreSQL 15、多连接竞争、权限、吞吐、备份恢复、端到端替换尚未验证。下方开发评审的回测防重、未提交恢复及其他业务契约问题仍需在对应模块接入前解决。
+
+## 2026-12-21　DB-01–10 PostgreSQL 开发评审
+
+**结论**　保留[主设计 §6.1](CURRENT_DESIGN.md#L167)的对象划分。平台当前目录、按需冻结、字段与表达式关联、读回与逐轮审核的设计适合现有取数需求。可以先做目录与证据的隔离原型。当前脚本尚不足以替换正式回测、任务恢复、模型计量和成果查询。表数和 JSONB 占比均不作为验收条件。
+
+**证据范围**　本节记录五表调整前的开发评审。链接与行号随当前脚本更新，评审时的计数和复现观察保留原值。开发专家独立静态评审，主代理复核源码并以 PGlite 0.6.3 的 PostgreSQL 19.0 内存库复现。先运行原[空库脚本](postgresql/research_schema.sql)与[合成验例](postgresql/contract_examples.sql)，原例通过。再用相同初始数据，在指定状态中断或加测，逐案回滚。下文的“允许”仅描述 DDL 在隔离库中的行为。凭据为合成占位，未验证正式角色权限和真实凭据。没有访问平台、发送回测、调用研究模型、改动历史数据或切换存储。
+
+### 正式回测接入前必须解决
+
+1. **DB-04　已证明未发送的请求无法恢复。** [协调器](../alpha_research/simulation/coordinator.py#L128)可能把意图置为 OUTCOME_UNKNOWN。[Runtime](../alpha_research/integrations/brain/runtime/submission.py#L469)核实未发送证明后，允许[恢复流程](../alpha_research/workflows/regular/field_pipeline/recovery.py#L222)在授权范围内继续。沿验例第 574 行的未决意图，将原尝试结为 PROVEN_UNSENT 并释放键，确认占用和持有键均为 0。[新尝试](postgresql/research_schema.sql#L3492)仍报 23514 Posting intent required，[状态转换](postgresql/research_schema.sql#L3310)也不允许回到 POSTING。验收应同时覆盖真实未知继续禁发、核实原请求和未发送证明后授权恢复、重复恢复只登记一次、停止信号优先及原预算只扣一次。
+2. **DB-04　提交防重与历史防重之间存在空档。** [收集器](../alpha_research/integrations/brain/runtime/collector.py#L166)对非 Super 请求先登记历史再完成。[释放条件](postgresql/research_schema.sql#L3574)只核验尝试结算。原例回滚前，凭 COMPLETE 的结算 ID 可释放两个 Regular 成员的键，此时历史表为 0 行。若两个动作分开提交，中断后新意图可能漏检重复请求。[历史指纹](../alpha_research/simulation/cache.py#L104)为 8 字节无符号值，[提交键](../alpha_research/simulation/platform_cache.py#L31)为 64 字符十六进制。历史值按 16 字符直接写入[当前列](postgresql/research_schema.sql#L1677)报 23514。应明确无损编码和各请求类型的适用范围，在同一账号锁和事务中核对全部适用成员的历史登记、结算和解锁。补测漏一成员、断库和另一连接争抢相同请求。
+
+### 各模块接入前应修正的契约
+
+| 需求 | 观察结果 | 开发验收要求 |
+| --- | --- | --- |
+| DB-01 任务关闭 | [监督器](../alpha_research/orchestration/tasks/supervisor.py#L341)支持排队取消及无进程回执的受控确认。未启动代次关闭时[触发器](postgresql/research_schema.sql#L3197)报 23514 Exit receipt required。保留未关闭状态再排队则[唯一索引](postgresql/research_schema.sql#L833)报 23505 | 区分正常退出、未启动撤销和原代次隔离确认，各自核实对应依据。不得伪造进程回执或释放远程未决占用 |
+| DB-03 未知调用 | [现行治理](../alpha_research/agents/governance.py#L276)禁止同一研究在人工确认未知后继续调用，[已确认未知不能转成功](../alpha_research/agents/governance.py#L352)。将原例第 457 行的调用改成 UNKNOWN 后，[数据库](postgresql/research_schema.sql#L3077)允许在另一个位置登记新调用，也允许原调用转 OK | 单一预约入口锁定研究并禁止新增调用，UNKNOWN 作为终态保留确认理由。保留原本允许的并行调用及已有其他调用的收尾 |
+| DB-03 用量更正 | 两次累计报告为 30/4 和 48/9。只提交第二行且自报 line_count 为 1、前值为 0，[校验](postgresql/research_schema.sql#L3121)通过，用量合计变成 78/13。完整更正后应为 48/9 | 对照[原调用及原生事件](../alpha_research/application/model_usage_correction.py#L98)核对截止位置、应覆盖集合和增量。漏掉首行、中间行、末行均不得生效 |
+| DB-06 探针关联 | 原例的[实际表达式](postgresql/contract_examples.sql#L1000)为 fixture-4-1，[探针](postgresql/contract_examples.sql#L1355)却为 fixture。实查状态为 OBSERVED。[现有校验](../alpha_research/knowledge/field_probe_cache.py#L70)会拒绝。原例证明了零计数有效，未证明绑定正确 | 首次绑定后固定组和成员，核对表达式、所用字段定义与生效设置。错绑必须拒绝且不得复用，另用正确绑定保留零计数正例 |
+| DB-02 优化来源 | 在原例第 6 组进入 PREPARED 后，修改 [native_run](postgresql/research_schema.sql#L1061) 的 source_alpha_id 成功，已有分支仍为 source_verified。[核实](postgresql/research_schema.sql#L3310)只在建组时执行 | 锁定已核实的来源、快照与属性摘要，限制普通更新列。换源应另开研究。用同一契约验证账号来源类别不可改写 |
+| DB-05、07 优选查询 | 原例第 616 行已有一条优选，换用另一策略摘要后，[查询示例](CURRENT_DESIGN.md#L444)仍命中一条，符合当前策略的为 0。主设计文字已要求降级，示例没有体现其时机 | 按[成果池规则](../alpha_research/qualification/pool.py#L112)先选每个 Alpha 的最新审核，按策略及有效证据降级，再[筛选、计数、分页](../alpha_research/application/queries/alpha_results.py#L169)。过期高分项不能占用有效项的页内位置，也不能回退旧通过 |
+| DB-01、07 删除 | 关闭代次并写入墓碑后，任务视图为 0 行，回测视图仍为 5 行，最近审核 1 行，审核历史 3 行。直接清空墓碑列还可恢复 queued。[现有维护入口](../alpha_research/application/task_maintenance.py#L45)区分保留和移除 | 明确任务删除、[指定研究删除](../alpha_research/workflows/regular/campaign/deletion.py#L111)、合规保留各自可见范围与清理权限。业务列表和保留证据分开验证。禁止原操作复活，不丢失未决占用 |
+
+### 字段取数与工程成本
+
+- DB-06、09、10　同一字段定义与类型列不变，重新发布带获取时间元数据的原件，current_field_profile 从 PROPOSED 变为 STALE。这符合[当时的严格来源规则，现已修订](CURRENT_DESIGN.md#L392)。[目录诊断画像](../alpha_research/application/queries/data_profiles.py#L218)按原字段行匹配，[语义画像](../alpha_research/knowledge/profile_semantics.py#L91)另有完整输入核验和换绑契约。工作台应分开显示目录时效、字段匹配、语义待核验和诊断有效期，避免因刷新时间变化重复调用模型。
+- 系统目录实际有 188 个索引（含主键和唯一约束）、63 个非内部触发器及 21 个函数。[审核对照校验](postgresql/research_schema.sql#L3768)按每个对照成员重复聚合同轮全部成员，存在随对照规模增长的写入成本。应按真实规模测量锁等待、查询计划及批量写入，评估每轮集中校验并保护已封存成员，不凭数量删减约束。
+- 原则复核　SRP、OCP 由既有业务服务持有判断与授权，数据库集中实施持久化不变量，状态转换应有一致的验例。LSP 仍被恢复和计量差异阻断。DIP、ISP、LoD 需要通过按用例装配、最小写权限及统一读写接口验证，不能依靠调用方绕过触发器或自行拼接跨域更新。
+- 尚未验证正式 PostgreSQL 多连接竞争、断电恢复、权限配置、端到端应用契约与性能。以上反例反映当前设计的接入风险，不代表现有文件版已产生重复提交或计费事故。
+
+## 2026-12-18　DB-01–10 PostgreSQL 业务关系版验证
+
+**范围与评审**　产品专家梳理实际功能、取数与业务身份，架构师核对源码、外键、写入时序和恢复边界，双方复核后形成[主设计 §6.1](CURRENT_DESIGN.md)、[建表 SQL](postgresql/research_schema.sql)、[合成验例](postgresql/contract_examples.sql)与[交互字典](postgresql/data_dictionary.html)。审查覆盖目录与知识、任务编排、Regular、Super、优化、模型计量、回测、审核、工作台及手工记录。只交付新数据设计与可执行结构。没有导入、改写历史数据或切换运行入口。
+
+**静态核对**　只读复算 knowledge/data_fields 直接按 Region、Delay、Universe 分区的 94 份当前文件，计 17,053 行、8,535 个不同 ID。日期覆盖率缺失 447 行，underutilized 缺失 12,622 行，覆盖率为零 139 行，SYMBOL 4 行。当前目录仅筛选分区保留条件 JSONB，字段、算子、设置、Dataset 与范围明细均无 JSONB。所有表和视图在主设计中有对应说明，字典的表与视图定义、54 条显式索引与 SQL 一致。沿用已有 131 个旧名入口。六项设计原则、接入顺序和待替换的文件耦合见主设计末尾。
+
+**隔离环境实测**
+
+- 独立 PGlite 0.6.3 内存库，PostgreSQL 19.0 WASM。先执行 research_schema.sql 再运行 contract_examples.sql。首次执行定位 guard_unit 局部预算变量和批次别名同名，改名后从空库重跑。扩展预研、优化、同名字段与归属约束后，最终脚本重复从空库执行通过。验例包含 54 处 ASSERT 和 41 处反例失败哨兵，结束后回滚，44 张表合计 0 行。主设计三条参数化查询均可 PREPARE。
+- 系统目录核对 44 张表、12 个普通视图、44 个主键、90 个唯一约束、157 条外键。750 个表字段的名称、类型、必填性和注释、各外键两端的列及顺序、204 个视图输出列的名称与类型与离线字典差异为 0。表中 17 列 JSONB，字典逐项说明。
+- DB-08–10 验证设置、同名算子、Dataset 及其多个范围、筛选分区隔离、完整与选定取证。错误令牌、部分或重复数据、错账号、错范围、过期修订均不能覆盖或冒充完整证据。同一字段和相同原件出现在另一股票池时不串画像。完整空集清空当前字段后仍能回查冻结证据。
+- DB-01–04 验证手工记录引用、过期修订、预研目标锁定和模板上限、跨项目错绑、启动代次、第九槽、未访问组合、重复批次、原生优化来源、同一位置重复模型调用、未知调用、用量更正与差额。验证超预算跳过、提交前扣记与重入、缺提交键、未知请求不重发、失败保留防重及不完整读回。
+- DB-05–07 验证成组读回不可改写、回测与审核指标分开、未决对照、复核顺序、同一 Alpha 最新失败覆盖旧优选、诊断零值和成果池隔离、按使用字段反查成果。Playwright Chromium 在 1366 和 390 像素宽度分别检查 56 个对象的 228 个页签，旧名搜索、业务域筛选、关系跳转、返回、全库 JSONB 清单、视图输出及定义 SQL 可用，未见脚本异常、断链或页面横向溢出。
+
+**验收边界**　合成数据只验证所列数据库契约，部分凭据复用占位原件，未验证真实证据内容、签名与授权。实际适配器、正式 PostgreSQL 多连接抢占和断库恢复、权限部署、性能、备份演练、工作台与 CLI 端到端及全仓回归仍待接入后验证。未调用真实平台或研究模型。下方旧结构的验证只作历史记录，不代表当前结构。
+
+### 上一版 25 表 PostgreSQL 业务对象版验证（已替换）
 
 **交付范围**　[设计 §6.1](CURRENT_DESIGN.md)、[建表 SQL](postgresql/research_schema.sql)、[合成验例](postgresql/contract_examples.sql)和[交互式数据字典](postgresql/data_dictionary.html)。产品专家与架构师先对照目录、画像、任务、回测、复核和手工记录的使用场景与实际调用链，再交叉复核合并边界。将原生流程提前预留、已发布但无提交意图的组、未审结果和审核历史的不同查询要求纳入设计。仅交付新数据结构与改造方案，没有迁移文件、切换运行路径或调整服务。
 
@@ -1774,3 +1983,255 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 - 离线端到端以一个三段对照和一个双实现假设进入一次独立审核，逐条取得结论，5 条模拟读回只产生原对照的 2 项增量比较。同一假设的 2 条实现分别生成实验记录。另用乱序观测验证支持、证伪和尚未实测可同时保留。覆盖 1、2、3、6 条与超过上限，改窗口、改系数、反向和重复排名不算新结构。
 - 只读复核 HKG D1 risk88 的 TOP500 和 TOP800。分别对 92 和 59 个成功请求重新渲染，151 个请求的提示摘要、布局和字节数与原回执一致。TOP500 原 4 条表达式通过冻结计划及审核复核，按旧进度重用原计划无需模型调用。未改写历史证据、重启进程、恢复任务或发起真实模型和 BRAIN 请求。
 - UX-02、UX-04 本次离线验收通过。新规则由加载新代码的进程在新计划中启用。未运行全仓测试或跨平台 CI，实际生成量、独立审核通过率、耗时和回测表现仍待实测。
+
+## 2026-12-21　DB-01–10 对照现有代码复审 41 表方案（整改前）
+
+**版本说明**　本节为 41 表快照，行号和复现实验对应当时的脚本摘要。后续修改见[38 表整改验证](#L2066)。当时建议继续修改[当前方案 §6.1](CURRENT_DESIGN.md#L167)，暂缓作为真实写入口。产品专家核对用户路径，架构师核对基数和恢复边界，开发专家核对写入、计量和并发。对照范围为当前工作区、[研究范围](RESEARCH_SCOPE.md)、[画像需求](DATA_PROFILE_REQUIREMENTS.md)、[建表脚本](postgresql/research_schema.sql)、[查询和改造清单](CURRENT_DESIGN.md#L403)、[数据字典](postgresql/data_dictionary.html)。本节是评审意见，未改动已批准方案、业务代码、SQL 或字典，不涉及历史迁移。
+
+**最值得简化的地方**　正式研究以任务为用户入口。计划按需出现，研究记录沿用原身份，批次在实际推进时产生。启动代次挂在任务下，承载进程与本次执行。用户无需在四个独立列表间逐级创建或搜索。建议先消除无任务的正式执行分支、同一轮的重复身份和重复状态，再评估物理减表。
+
+**证据口径**　下文“实测”是合成输入在 PostgreSQL 15.20 上的行为。直接写表用于验证约束边界，不能据此认定真实应用会签发相同证据或允许相同操作。“静态”是代码或契约核对。复现数据见[26 项检查、原脚本摘要和并发步骤](validation/postgresql_41_table_review_20261221.json)。本轮复核补充[上次通过项](OFFLINE_VALIDATION.md#L1689)，特别更正当时对独立 CLI 和同次启动多主会话的推断。
+
+### 一、按实际路径判断层次
+
+| 场景和源码 | 真正独立的记录 | 取舍 |
+| --- | --- | --- |
+| [画像规划](../alpha_research/application/profile_build_state.py#L29)和[确认建设](../workbench/application/commands.py#L162) | 可先预览，多个目标共用一个零模拟槽的建设任务。工作项可命中缓存、冲突、失败或继续扩展 | 保留计划与内容清单。按计划一次受理，区分预览完整性、用户接受部分输入、任务是否建立和建设进度。无需为每个字段复制任务或创建回测批次 |
+| [分组预研](../workbench/application/prestudy_group.py#L111)和[单项补缺](../workbench/application/commands.py#L224) | 多 Dataset 先冻结目标，再按子操作号逐一受理，允许部分成功。单项可直接建任务 | 保留 plan_target 的有序输入、分配上限和失败原因。仅分组路径逐目标受理。已受理目标与任务同事务绑定，重试只处理剩余部分 |
+| [命令行入口](../alpha_research/application/cli.py#L46)、[独立执行](../alpha_research/application/standalone.py#L195)、[连接管理器](../alpha_research/application/attached_execution.py#L31) | 连接管理器或进程内启动管理器，两者都用任务、准入、工作区和代次。普通研究没有强制前置计划 | 删除单独的“CLI 可直接扣费”假设。预览、只读资料、独立账号操作和离线合成不凭此获得真实写权限 |
+| [任务恢复](../alpha_research/orchestration/tasks/supervisor.py#L414)、[主会话](../alpha_research/application/agent_composition.py#L41)、[受控执行](../alpha_research/application/controlled_execution.py#L96) | 一个任务可反复启动。取消、启动失败或维护可以没有研究会话。常规命令执行一次 run 或 resume，受控执行明确拒绝二次执行 | 优先尝试把主会话并入 task_execution。保留 launch_id 和 execution_id 两种外部标识，分别记录进程状态、会话状态、修订和结果。合并前用所有可执行入口验证每代至多一个主会话 |
+| [Regular Case](../alpha_research/workflows/regular/case_runner.py#L48)、[Campaign](../alpha_research/workflows/regular/campaign/aggregate.py#L23) | 一项研究可跨代次、多个 Dataset 和多批。组合可以未访问，Case 可跨批复用，批次可在生成任何组之前失败 | 保留研究、Dataset、组合、Case 与批次。单 Case 路径跳过 Dataset 调度层。批次状态独立于任务是否退出 |
+| [Dataset 复盘](../alpha_research/workflows/regular/dataset_review.py#L496)和[子研究上下文](../alpha_research/domain/execution.py#L78) | 内嵌优化沿用父执行上下文，单独冻结来源和恢复意图。一次启动可以推进子研究，代码未为其再创建主会话 | 保留父子研究关系。事件区分执行所属研究与本次操作涉及的子研究，校验父链和相同任务。当前 [guard_event](postgresql/research_schema.sql#L2786) 要求二者相同，直接写父会话和子批次会被拒 |
+| [原生迭代](../alpha_research/workflows/iteration.py#L440)、[Super](../alpha_research/workflows/super_alpha/run.py#L50)、[优化](../alpha_research/workflows/optimization/run.py#L65) | 一项研究固定迭代会话、范围和目标。每轮先有 run_id，预登记前失败可能没有实际业务 batch_id | 继续共用研究批次表。内部行键、真实原生 run_id、稍后产生的业务批次号要能分别定位，不能为早停轮次虚构回测批次 |
+| [回测协调](../alpha_research/simulation/coordinator.py#L37)和[审核读取](../alpha_research/qualification/pool.py#L35) | 一批零至多组，一组有序成员，一次预登记可对应多次有凭据的发送尝试。每个读回成员一份成果，每份成果可复核多轮 | 保留组、成员、尝试、成果、审核和对照。查看批次时先聚合各组及尝试，再取成员当次审核，避免展开交叉乘积 |
+
+**推荐关系**　任务下分别查询启动历史和研究。按研究查批次、组、成员、读回和审核。用已核实的派发事件关联本次启动和实际批次。按计划查看时先取任务集合，单个任务只计一次。零批次启动从代次直接查，不能等有批次事件才展示。当前[追溯查询](CURRENT_DESIGN.md#L463)适合明细核对，直接按结果行计数会重复计算共享任务，且查不到没有任何目标的预览。
+
+### 二、真实写入前必须处理的三项风险
+
+P0 表示一旦接入不完整，可能造成重复发送许可或停止后新增外部工作。以下实测都局限于本地模拟凭据，没有真实 POST 或模型调用。
+
+1. **DB-04　非约定隔离级别下，重复成员再次获得准入并提交。** [方案](CURRENT_DESIGN.md#L383)规定短写事务用 READ COMMITTED。[准入](postgresql/research_schema.sql#L3607)和[结算](postgresql/research_schema.sql#L3632)锁同一账号，[历史查询](postgresql/research_schema.sql#L3540)依赖可见快照。实测让首事务完成两成员结算但暂不提交，另两条连接竞争其中一个相同成员，观察到真实锁等待。首事务提交后，READ COMMITTED 收到 23514 Known backtest member，REPEATABLE READ 的第二个组成功 COMMIT。新快照查到 SUBMITTING 且已命中 1 个完成指纹。尝试总数期望 2，实测 3，并发断言失败。建议在写事务入口和高风险函数明确拒绝错误隔离级别，连接归还时清理会话设置。另验额度、最后一槽和历史交接，确保等待者按最新事实重新判定。
+2. **DB-04　未发送证明缺少发生阶段约束。** [Runtime](../alpha_research/integrations/brain/runtime/submission.py#L302) 在写 POST 标记之前才能出具 submission_gate_v1。连接超时还要[核对原标记和双摘要](../alpha_research/integrations/brain/runtime/submission.py#L393)。[SQL 证明检查](postgresql/research_schema.sql#L3546)只看凭据类型、关联及本地确认字段。实测 UNKNOWN 无确认地址时，提供同尝试的合成门禁证明，转为 PROVEN_UNSENT，持有键归零。另可写入空地址和早于开始一小时的确认时间。数据库未记录实际网络标记，不能从 UNKNOWN 单独判断是否已发。建议分开发送前取消和写标记后证实未发，绑定原标记、请求、回执与证明。只有经 Runtime 核实的证据才能解除保护。确认、未知和结算共用锁顺序。真正未知保留占用且禁重发。
+3. **DB-01、03　模型预约未落实当前代次、停止和批次约束。** [模型触发器](postgresql/research_schema.sql#L3092)检查研究与任务的部分状态，未要求有效启动。实测启动已退出、任务 exited、批次 completed、账号占用为 0，仍可新增 IN_FLIGHT。账号停止时也能新增，已有 IN_FLIGHT 时可把批次标为 completed。预约后请求停止仍可记录启动 running。[现有工厂](../alpha_research/application/agent_composition.py#L41)要求完整准入。建议在模型预约事务核对代次、Runtime 代号、任务和研究、实际权限、适用槽位及工作位置。允许晚到的启动回执与在途结算，阻止新工作。画像按零模拟槽的独立授权核验，不能统一要求正槽。
+
+### 三、正常业务、恢复与一致性缺口
+
+下列 P1 应在对应模块接入之前处理。每行最后一列也是需要增加的验收场景。合成反例只使用当版脚本中的表、函数和凭据类型。
+
+| 问题及依据 | 复核结果 | 建议及验收条件 |
+| --- | --- | --- |
+| 01　DB-01 工作区身份。[请求构造](../alpha_research/application/research_requests.py#L106)、[工作区](../alpha_research/state/workspaces.py#L32)、[研究主键](postgresql/research_schema.sql#L865) | 实测同账号不同隔离任务使用相同研究号触发 23505。只改研究号再用同一 campaign_id 也触发 23505。现有 Campaign 号由请求内容推导，去掉 continuous，同参独立执行可能重名 | 区分内部研究实例键与工作区内的原业务号。验证跨工作区同参可并存，同一工作区同一操作仍幂等，墓碑不能复活。平台历史防重仍按账号 |
+| 02　DB-01、10 画像预览和建设。[预览校验](../alpha_research/domain/profile_build.py#L172)、[冻结清单](../alpha_research/application/profile_build_state.py#L77)、[受理](postgresql/research_schema.sql#L3040) | 实测 2 个画像目标分给 2 个正槽普通任务，模型调用及 Token 限制都为 0，仍显示 ADMITTED。原接口要求同一操作、计划、任务，建设前核对摘要和 accept_partial | 分开预览的 PARTIAL 和任务的部分受理。绑定原计划、模型、正上限及接受部分输入的凭据，整份画像只允许一个零槽任务。缺确认拒绝，重复确认返回原任务 |
+| 03　DB-01、02 预研与生产范围。[预研请求](../alpha_research/application/research_requests.py#L92)、[研究归属](postgresql/research_schema.sql#L2733)、[发布组](postgresql/research_schema.sql#L3326) | 实测已受理 D1、ZZZ 地区的预研子任务可挂 YYY 地区 Super 研究，也可挂普通研究并发布含有效字段绑定的 regular 组。实际仅测发布，未尝试发送 | 保存并核对工作流、mode、目标字段集合、范围和本代权限。预研与补测只允许获准诊断。仅归因不能新建回测。画像建设不得借用预研权限 |
+| 04　DB-01、02 续作模式。[恢复命令](../alpha_research/orchestration/recovery/task_resume.py#L95)、[持续授权](../alpha_research/workflows/regular/campaign/continuation.py#L8)、[研究冻结](postgresql/research_schema.sql#L2721) | 实测直接把 continuous 从假改为真收到 23514。冻结原请求是合理保护，但当前方案没有说明如何表示获准接续。[调度函数](postgresql/research_schema.sql#L2903)只读取原值。已有代码还支持仅归因、单批、单意图和预研恢复 | 保留原请求，在本代记录生效命令、目标、授权、原上限来源和变更证据。区分推算覆盖数和显式上限。整轮无进展按[原判据](../alpha_research/workflows/regular/campaign/continuation.py#L46)停止。全局停止时区分核对、收尾与新增实验 |
+| 05　DB-02 单 Case 预算与轮次。[Case 循环](../alpha_research/workflows/regular/case_runner.py#L53)、[批次约束](postgresql/research_schema.sql#L1104)、[批次准入](postgresql/research_schema.sql#L2944) | 静态。独立 Case 可有多次尝试，run-once 和字段预研限制一次。当前无 subtask 的批次不能设置 Campaign 上限，缺少独立 Case 计次与恢复约束 | 明确研究级尝试序号和上限的适用类型。区分独立 Case、多 Dataset 每项上限、总表达式额和原生迭代数。失败有记录，恢复不重复消耗 |
+| 06　DB-02、04 预登记后预算不足。[优化调用次序](../alpha_research/workflows/optimization/run.py#L226)、[原验例第 6 组](postgresql/contract_examples.sql#L1028)、[转换](postgresql/research_schema.sql#L3346) | 实测原验例留下 1 个无扣费的 PREPARED。标失败结批、改为 BUDGET_SKIPPED、先改 STOPPED_BEFORE_SUBMISSION 再停止结批，三条路径均收到 23514。没有网络尝试也无法收尾 | 明确预登记与扣记的事务边界。允许已核实无发送、无在途的意图以预算耗尽终止，保留原意图、请求及真实扣记。可恢复暂停与最终放弃分开。已发或未知禁止沿用此路径 |
+| 07　DB-02、04 批次结算与发布队列。[结算](postgresql/research_schema.sql#L2974)、[扣记](postgresql/research_schema.sql#L3369)、[发送](postgresql/research_schema.sql#L3503) | 实测组处于 PUBLISHED 时先结批，再转 PREPARED 并成功扣 2 个表达式。最终发送准入正确拒绝，已扣组却无正常去向 | 结批要核清已发布队列、生成游标和未决调用。预登记及首次扣记重新锁定原批并核活动状态。并发执行结批和预留，只允许一个生效。停止后仍可归因与收集回执 |
+| 08　DB-02 原生来源与迭代。[同源分支](../alpha_research/domain/optimization.py#L161)、[迭代合同](../alpha_research/workflows/iteration.py#L443)、[当前检查](postgresql/research_schema.sql#L2936) | 实测同一优化研究第 1 轮为 SRC/REGULAR，第 2 轮接受 SRC-SUPER/SUPER 的另一份合法快照。Super 研究更换 iteration_id 后又可开第 1 轮，前一轮仍运行 | 在研究级固定来源、目标、原生会话、范围和轮数上限。在研究锁下验证顺序、前轮未决与剩余额度。逐轮快照变化须与锁定的源属性相符，换源另建研究 |
+| 09　DB-02、05 内嵌优化与后核验。[复盘](../alpha_research/workflows/regular/dataset_review.py#L537)、[分支检查](postgresql/research_schema.sql#L3013)、[审核](postgresql/research_schema.sql#L3785) | 静态。父 Dataset 不能唯一确定当时选中的成果。分支核验可依赖该分支任一已读回组，具体候选与本次读回绑定不足 | 复盘冻结来源 result_id、当次依据和子研究操作号。重启先核原意图，同一次复盘只启一个分支。拒绝回读源自身。若分支允许多组，后验证据必须关联具体读回。直接优化保留外部源快照入口 |
+| 10　DB-01、10 会话与派发。[会话状态机](../alpha_research/agents/session.py#L93)、[会话更新](postgresql/research_schema.sql#L2760)、[事件](postgresql/research_schema.sql#L2783) | 实测 exited 代次可把会话从 completed 改回 running。示例派发事件[未填原操作和凭据](postgresql/contract_examples.sql#L799)。事件唯一键又不允许同一执行流重复用原操作号 | 保留进入排空、结果引用、停止状态、原修订与乐观并发检查。派发号区别于原任务操作号。验证同任务多批、同批多次恢复、先结束会话再退出进程、无批退出和旧代次晚到回执 |
+| 11　DB-03、10 计量与工作项。[画像恢复](../alpha_research/application/profile_build_state.py#L116)、[工作项守卫](postgresql/research_schema.sql#L2807)、[模型结算](postgresql/research_schema.sql#L3080) | 实测画像工作项可改目标、动作和计划摘要，修订仍为 1，输出为空却写成 PUBLISHED。[合成模型调用](postgresql/contract_examples.sql#L954)以字段证据充当 OK 响应 | 绑定计划目标、阶段、输入、动作与原修订，核实发布、冲突、UNKNOWN 的对应回执。应用核验模型响应与审计归属。用量核正后按[代码基线](../alpha_research/application/model_usage_correction.py#L178)处理新增量，不对新记录再求一次差 |
+| 12　DB-05 审核重试。[发布函数](postgresql/research_schema.sql#L3821)、[成对审核](postgresql/contract_examples.sql#L1288) | 实测对 peers 去掉显式空值后，以相同操作号和完全相同的参数调用两次。首写成功，第二次返回 23514 Review identity conflict。首写补齐空值，重试直接比较原输入 | 首写和重放共用规范化、排序与重复成员检查，或同样拒绝非规范输入。相同内容重试不得增加轮次，真正不同内容必须拒绝 |
+| 13　DB-07 手工集合往返。[原校验与摘要](../workbench/persistence/records.py#L90)、[SQL 往返](postgresql/research_schema.sql#L201) | 实测现有 Python 校验接受 status 为布尔假、sharpe 为 1.0。SQL 回读前者为字符串 false、后者为 1。只改数值表示也会使原 workbench_revision 不同。原写入 ETag 仍对应输入字节 | 保留原接口规范字节或无损类型。核对读取后原样保存、并发覆盖、导出重导、显式空值、换行和中文分隔符。不能仅比较 JSONB 数值相等 |
+| 14　DB-01、07 任务删除与清理。[维护事务](../alpha_research/application/task_maintenance.py#L65)、[断点清理](../alpha_research/state/deletion.py#L65)、[不可变保护](postgresql/research_schema.sql#L4136) | 实测墓碑落库后更新 cleanup_status 收到 23514。所有 evidence_blob 均禁止删除，与[独占本地证据清理](CURRENT_DESIGN.md#L155)缺少交接契约 | 墓碑与不可变回执继续留存。单独记录待清理、失败重试、完成及保留原因。按引用、归属、共享和未决状态清除可清理内容。不能借清理释放未知占用或允许原操作复活 |
+
+### 四、41 张表的合并与字段归属
+
+下表覆盖[原分组](CURRENT_DESIGN.md#L209)全部 41 表。**优先评估 41 → 40**，即只合并启动与主会话。若人工集合仅整组读写且查询性能允许，再把两张手工明细表改为可重建视图，才可能为 38。表数均以无其他结构调整为条件，不能作为验收指标。
+
+| 当前组 | 建议合并、下移或推导 | 仍须保留的内容 |
+| --- | --- | --- |
+| 项目、账号与手工记录 4 | 可在 project 保存原接口规范字节和强 ETag，以 manual_case、manual_alpha 视图或重建索引服务检索。若保留行表，先修无损往返 | 仅在整集合校验、5 MB 上限、顺序、引用完整性、冲突处理和导出回归通过后采用。账号和本地项目独立 |
+| 平台基础 6 | 保持范围、参数、Dataset、字段、算子、Theme 各自的发布粒度。目录时效、推荐匹配、画像可见性由视图计算 | 范围和设置不能合并成同一类可引用主键。真实标记与推荐各自留存。共享快照与库中当前目录须明确唯一发布者，避免双写 |
+| 研究证据 3 | 内容按保留边界去重。可推导的传输展示值留给视图，不重复保存相同大正文 | 原件、消费用途、成员是不同粒度。摘要、成员数和原序用于完整性检查，不能仅因可以重新计算而删除 |
+| 计划、任务与执行 6 | 主会话并入 task_execution 的可空字段，沿用 execution_id、research_id、会话状态、会话修订、当次请求、策略与结果证据。相同 runtime_id 随启动读取。受管预算统一用 research_task.expression_limit，移除 research_run 的 CLI 预算分支。画像计划号和原操作号统一来源，按计划绑定一次 | 保留 research_plan、plan_target、research_task、research_run 各自身份。若多主会话成为正式用例，保留独立表。任务总状态与最新启动同义的排队、进程状态只写一处。任务停止与研究停止、进程退出与业务结论不能共用同一列 |
+| 研究范围与批次 7 | 原生 iteration_id 可从原研究号派生或只存于研究。source_alpha_id、source_type、锁定目标归研究。分支同源字段可由外键确定，实际变化和候选内容归分支。Campaign Case 的范围从组合读取，独立 Case 仍有范围 | 保留原生 run_id 及单次快照、属性摘要。保留批次实际 pool_id 和支持单 Dataset 占用约束的 subtask_id。work item 的多个前置关系仍需 item_dependency |
+| 模型调用与用量 2 | model_call 只有在调用必有批次、Dataset 可唯一确定时才可裁相应字段。目前保留无批次调用、线程和审核原值。按封存账本推导增量 | usage_correction 与调用明细粒度不同。后端身份、调用指纹、报告用量和生效用量须可区分 |
+| 回测与提交 5 | [response_id](postgresql/research_schema.sql#L3364)若仅指完成凭据，可从唯一已完成尝试取得。若承载[后续补读](../alpha_research/simulation/coordinator.py#L219)，另留带原响应引用的追加证据。submission_attempt 第 1648 行的单向空值检查已被第 1653 行双向检查覆盖 | 保留按任务计入未决的 task_id、有序成员、表达式到字段的多对多关系、每次尝试及独立历史指纹。不能把“完成历史”和“在途占用”压成一个布尔值 |
+| 成果、审核与事件 4 | alpha_result.intent_id 和归一后的 alpha_type 可从 unit_id 取，前提是先替换复合外键、成员唯一键及读路径，并保留原始读回类型校验。审核当时的指标与平台原始指标含义不同 | 保留 attempt_id、readback_id、result_id、逐轮审核、对照明细和事件。任何含账号、项目、归属隔离语义的复合键须先证明替代约束等价 |
+| 画像与诊断 4 | 当前画像从最后一次成功 publication 推导，内容、采用顺序、成员关系和条件观测不重复保存当前指针 | 冲突提案与 A → B → A 重用需要发布记录。诊断条件、实测、复用、缺失和过期分别追溯。保留独立发布、关系和观测 |
+
+### 五、改造顺序与待验收边界
+
+1. **M1、M2/M3 先对齐身份和公共写入。** 定义工作区内业务键、任务准入、进程代次、可选会话、父子研究、恢复目标和原生运行号。把目录只读、取证与账号写入权限分开。[现有清单](CURRENT_DESIGN.md#L507)中 M4 的预览和只读可先做，真实建设、计量和诊断派发依赖任务、模型及回测的公共写入口。
+2. **M2/M3 完成同一套派发、扣记和收尾。** 先解决本节 P0，再验证预登记后预算耗尽、停止、连接丢失、原地恢复和并发结批。模型或回测已有外部副作用时不得靠重跑修复。将 [Campaign 原调度](../alpha_research/workflows/regular/campaign/aggregate.py#L39)与 [SQL 顺序检查](postgresql/research_schema.sql#L2876)共用一套输入输出验例。业务决策仅一处，库在事务内验证位置、授权及额度。
+3. **M4、M5 验证业务投影。** [字段池](../alpha_research/workflows/regular/field_catalog.py#L69)在旧成员仍合格时复用。实测同范围组合可从 1 个成员指到 2 个，旧批仍为 1 个。保留这种快照隔离，换池须记录重筛依据。按[原 Dataset 进度](../alpha_research/application/queries/dataset_progress.py#L134)记录实际开始时间，跨批累计表达式，字段进度取最近开始批，旧批晚读回不得覆盖。缺检查点显示未知。按[信号族](../alpha_research/workflows/regular/signal_research.py#L74)验证跨组成员完整，不能据一个组已齐就判整族完整。可选画像允许缺失，实际采用的提示及发布版本随当时输入封存，[宿主查询](../alpha_research/knowledge/field_semantic_query.py#L19)需验证当时定义和来源。[消费引用](postgresql/research_schema.sql#L3929)仅查曾发布不足以证明当时真实使用。
+4. **M6 再集中验证。** 覆盖工作区隔离、真实权限边界、同号重入、执行失联、进程关闭后核对、收据调序、补读、跨代次和任务清理。覆盖无计划任务、空预览、零批次、零组批次、无审核成果、同 Alpha 多轮及最新失败。测目录与列表大页、角色授权、锁等待和恢复耗时。当前不涉及历史数据迁移。
+
+**六项原则复核**　SRP 按任务授权、业务研究、当次进程和实验事实分责，合表不合并状态语义。OCP 沿用现有研究与恢复模式，避免每增加一种入口就复制预算。LSP 当前持续恢复、预算收尾和手工往返存在替代差异。DIP 由现有用例定义写入和查询接口，数据库适配器在装配处接入。ISP 将核对、恢复、新增外部操作与清理权限分离。LoD 用业务引用替换路径猜测，先覆盖原生运行号和真实派发关联。
+
+**验证范围**　原建表与合成验例在隔离库通过并回滚至 0 行。另在原样例的 9 处插入 11 个片段，共进行 26 项检查，包含接受、拒绝和对照。部分在两个未知分支分别执行。额外多连接验证中，同一未发授权位置竞争及提交前断连保护有效，错误隔离级别下的重复准入断言失败。错误类别键被画像约束拒绝，未证实该路径会造成字段重复。原工作台校验与摘要函数实测确认手工差异。未运行完整应用回归、线上平台、真实模型、生产角色、备份恢复或压力测试。未变更应用存储或执行任何数据迁移。
+
+## 2026-12-21　DB-01–10 复审整改验证（首轮）
+
+**首轮结论**　当时按[41 表复审](#L1987)的原有验例判断 3 项 P0 和 14 项 P1 已在新库设计与 SQL 契约层处理。后续复查发现遗漏路径，见[38 表联合复审](#L2105)和[本轮整改回归](#L2201)。产品专家核对受理、状态、恢复和手工数据，架构师核对身份、基数与事务边界，开发专家核对现有调用路径、建库及反例。应用端接入与整体验收仍待实施。未导入历史数据。
+
+[现行方案](CURRENT_DESIGN.md#L167)将主会话并入启动代次，手工 Case 和 Alpha 改为原件的检索视图。计划可选，任务管理授权和额度，研究跨代次保留范围与来源，批次记录一次实际推进。保留逐成员回测与多轮审核。具体读写交接见[模块改造清单](CURRENT_DESIGN.md#L425)。[验证原始输出](validation/postgresql_38_table_validation_20261221.json)保留三份附件的 LF 摘要、检查位置、多连接操作顺序及实测结果。
+
+### 逐项回归
+
+下表链接分别指向一个主要约束入口和代表性验例。并发检查独立执行，不能由单连接脚本代替。
+
+| 原编号 | SQL 与验例 | 隔离库实测 |
+| --- | --- | --- |
+| P0-1 | [require_read_committed](postgresql/research_schema.sql#L19) · [验例](postgresql/contract_examples.sql#L4) | 错误快照不能准入。两种错误隔离级别均返回 25001。正确级别下，等待完成事务提交后，相同成员返回 23514，尝试数维持 2。 |
+| P0-2 | [guard_attempt](postgresql/research_schema.sql#L4225) · [验例](postgresql/contract_examples.sql#L1694) | 发送标记只写一次。空地址、过早确认、覆盖确认、拿 UNKNOWN 补门禁证明和错配超时证明都被拒绝。只有确认未发并持新授权才可再试。 |
+| P0-3 | [require_active_execution](postgresql/research_schema.sql#L3127) · [验例](postgresql/contract_examples.sql#L1321) | 账号或任务停止、错代次、已结批及退出后拒绝新模型预约。在途调用阻止结批，获准的零槽画像可调用模型，越限被拒绝。 |
+| P1-01 | [guard_run](postgresql/research_schema.sql#L3005) · [验例](postgresql/contract_examples.sql#L729) | 不同工作区允许相同业务研究号与 Campaign 号。一个任务换业务键重开主研究被拒绝。原任务恢复沿用已有研究。 |
+| P1-02 | [admit_profile_plan](postgresql/research_schema.sql#L3677) · [验例](postgresql/contract_examples.sql#L887) | 两目标共享一次受理。缺少部分输入确认、摘要不匹配、子任务分拆和空额度均被拒绝。重复受理返回原任务，空预览仍可查。 |
+| P1-03 | [require_plan_admission](postgresql/research_schema.sql#L2889) · [验例](postgresql/contract_examples.sql#L933) | 匹配的预研可启动，改地区、换字段池或发布普通生产组被拒绝。独立画像授权不能发送回测。 |
+| P1-04 | [effective_continuation](postgresql/research_schema.sql#L3038) · [验例](postgresql/contract_examples.sql#L854) | 新代次继续授权生效，原请求不变。显式 Dataset 上限仍有效。单 Dataset 首轮正常预留，无新增依据不能续轮。指定目标和仅归因的权限不能扩大。 |
+| P1-05 | [guard_batch](postgresql/research_schema.sql#L3460) · [验例](postgresql/contract_examples.sql#L1348) | 无计划独立 Case 可以运行。失败保留第一个位置，上限为 1 时第二次尝试被拒绝。Campaign 按研究位置和 Dataset 轮次分别核验。 |
+| P1-06 | [close_unsubmitted](postgresql/research_schema.sql#L4116) · [验例](postgresql/contract_examples.sql#L1548) | 预登记后额度不够，保留请求、零扣记和零尝试，允许关闭并结批。已扣未发的明确取消保留扣记，未知发送不可取消。 |
+| P1-07 | [task_has_unsettled](postgresql/research_schema.sql#L2915) · [验例](postgresql/contract_examples.sql#L1538) | PUBLISHED 组阻止任务及批次完成。已结批或最终关闭的意图不能追加扣记。并发结批后另一连接的模型预约被拒绝。 |
+| P1-08 | [guard_batch](postgresql/research_schema.sql#L3460) · [验例](postgresql/contract_examples.sql#L1143) | Super 和优化沿研究内顺序开轮。前轮未完、换源、超限或重复开轮均被拒绝。失败仍保留原生运行号。 |
+| P1-09 | [check_child_source](postgresql/research_schema.sql#L2834) · [验例](postgresql/contract_examples.sql#L1933) | 父 Dataset 已结算成果与复盘凭据创建唯一子研究，父会话可派发该子批。错源、重复子项、分支第二组及读回源本身被拒绝。 |
+| P1-10 | [guard_event](postgresql/research_schema.sql#L3185) · [验例](postgresql/contract_examples.sql#L2203) | 同一操作可有多个派发号。会话可先排空并终结，进程随后退出。已关闭代次不能重开。跨代恢复保留原操作和各次执行身份。 |
+| P1-11 | [guard_model_call](postgresql/research_schema.sql#L3699) · [验例](postgresql/contract_examples.sql#L1048) | 画像目标、动作、修订及发布回执均受核验。模型响应与审计须归属该调用。累计 30/4、48/9 核正后合计 48/9，再报 6/2 合计 54/11。 |
+| P1-12 | [publish_assessment](postgresql/research_schema.sql#L4645) · [验例](postgresql/contract_examples.sql#L2000) | 省略空值的对照连续重放及按规范格式重放均返回原审核 ID，只保留一轮。重复成员和冲突内容被拒绝。 |
+| P1-13 | [replace_manual_records](postgresql/research_schema.sql#L283) · [验例](postgresql/contract_examples.sql#L202) | 验证规范字节、布尔假、小数表示、换行、中文分隔符、显式空值、引用与大小。旧 ETag 写入失败，并发原版本只保存一次。 |
+| P1-14 | [purge_task_artifact](postgresql/research_schema.sql#L5008) · [验例](postgresql/contract_examples.sql#L2300) | 墓碑不能复活。清理失败和保留后均可再试，五条状态回执可重放。独占附件持批准凭据可清除，缺批准或共享正文被拒绝。 |
+
+### 验证范围和复现条件
+
+- **结构比对**　按数据库目录逐项核对[数据字典](postgresql/data_dictionary.html)的 38 张表、678 列、14 列 JSONB、22 个视图的 397 个输出列、152 条外键及 63 个显式索引。逐列比对名称、类型、顺序，表列另核注释、可空性与默认值。主键、检查、唯一性、视图依赖和对应 SQL 片段匹配。
+- **空库实测**　在独立 PostgreSQL 15.20 先执行[建表脚本](postgresql/research_schema.sql)，再执行[合成验例](postgresql/contract_examples.sql)。开启断言，脚本完成并回滚，38 表合计 0 行。六条查询均已 PREPARE。第六条实查空计划 1 行、画像共享任务 2 行、混合受理计划 7 行，其中 6 行关联同一批，保留未受理目标 B 和审核。前五条仅验证编译。
+- **并发与权限**　使用独立连接和 pg_blocking_pids 观测等待。两份恢复许可只有一份获准。完成事务断连后仍有一个未决组和两个保护键，竞争写入收到 23505。完成提交后有两条平台历史，未决和在途键归零。原扣记不变。竞争最后一个表达式和第八槽均只成功一次。手工编辑角色直接删除历史、覆盖原件、改变保护键、执行结算均收到 42501。
+- **交互实测**　本地浏览器在 1366 和 390 像素宽各遍历 60 个对象和 242 个标签页。新旧名称与接口搜索、键盘展开、关系跳转、返回、JSONB 清单均通过。无页面异常、失效对象链接或全页横向溢出。
+- **六项原则**　SRP 分开授权、研究和实测事实。OCP 各入口复用同一额度与发送准入。LSP 用重放、失败、停止、恢复、原字节等反例验证 SQL 的可替代条件。DIP 仍由应用用例定义契约。ISP 按查阅、编辑、发布、发送及清理分权。LoD 以公开业务键和视图追溯。文件路径依赖尚未替换，完整适配器可替代性及故障隔离留待联调。
+- **未验证**　未实施应用存储切换，未用实际任务或平台回执测试。部署权限、凭据签发与验真、全量调度及恢复判据、跨服务停止、备份恢复、负载和整套应用回归仍待按[接入顺序](CURRENT_DESIGN.md#L531)验证。没有访问 BRAIN 或实际模型。测试实例已停止。
+
+## 2026-12-21　DB-01–10 复审 38 表数据设计与改造方案（整改前快照）
+
+**版本说明**　此节及上节的 SQL 行号指向 678 列的评审快照。当前脚本与验证结果见[686 列整改回归](#L2201)。**评审结论　保留主体结构，暂缓接入真实写入。** 对照[上次 17 项问题](#L1987)，原 P0 有 1 项在原 SQL 场景内闭合、2 项部分闭合。原 P1 有 4 项在原 SQL 场景内闭合、10 项部分闭合。本次追加的反例覆盖了[上次验证](#L2066)未串联的业务步骤。原脚本能正常回滚，仍有路径会错误放行、丢失恢复依据或无法收尾。
+
+产品专家按用户操作和研究范围核对预览、生产、诊断、复盘和清理。架构师核对跨任务、跨代次和父子研究的身份与恢复。开发专家追查回测准入、证据、终态和审核。三方均以当前工作区的 [§6.1](CURRENT_DESIGN.md#L167)、[建表脚本](postgresql/research_schema.sql)、[验例](postgresql/contract_examples.sql)、[字典](postgresql/data_dictionary.html)与实际代码为依据。SQL、字典和方案均保持原样，便于复核。评审不涉及历史迁移。
+
+**证据口径**　“闭合”限于上次问题所述的 SQL 条件和本次复测范围。“部分”表示一条相关的正常、异常或恢复路径仍与现有代码或约定不符。V01–V25 对应[复现数据中的片段、原始行号与观测](validation/postgresql_38_table_review_20261221.json)。测试使用隔离库和合成凭据，部分故意构造不一致的授权或证明。写入发送标记只表明数据库许可到达该步骤。原应用保有自己的校验，本次未观察到任何真实外部副作用。
+
+### 一、接入前需要优先解决的四类风险
+
+以下按可能影响授权、范围、账号占用和真实外部调用的后果列为接入阻断项。一项风险可能涉及多个旧编号，不重复计入上面的 17 项。
+
+| 风险及复现 | 与现有代码的差异 | 建议及通过条件 |
+| --- | --- | --- |
+| **未决回测提前释放容量**。V14–16 的双成员请求无确认地址，一项仍在运行。即使清单摘要正确，合成 terminal_failure 也可通过。进程退出并留下墓碑后，账号占用从 4 降至 3，两把防重键仍在 | [终态验证](../alpha_research/integrations/brain/runtime/terminal_capacity.py#L45)要求原双摘要、父地址、每个子项及完整终态。[结算守卫](postgresql/research_schema.sql#L4293)对失败证明主要检查类别、归属、父引用与时间。[容量](postgresql/research_schema.sql#L3828)直接排除已结算尝试。保留防重键无法补回被释放的一槽 | 只让核验服务签发结构明确的终态凭据。在同一事务内核对原尝试、请求与回执摘要、清单和成员覆盖。无地址、缺子项、一个仍在运行、观察读取失败均保持占用，完整终态只释放一次 |
+| **恢复权限扩大和回执身份漂移**。V10 中仅获单意图恢复授权的代次，对 PREPARED 首次扣记额度、准入并登记发送标记。V17 合法重试中请求摘要相同，回执摘要变化，携原双摘要的标记收到 23514 | [恢复检查](../alpha_research/orchestration/recovery/inspection.py#L84)禁止用恢复执行首次发送。[原回执](../alpha_research/integrations/brain/runtime/submission.py#L125)保存准入字段、设置和成员，[重试核对](../alpha_research/integrations/brain/runtime/submission.py#L393)仍用原字节。[post_binding](postgresql/research_schema.sql#L4217)却取当次 admission_id 的字节，第二次取到恢复授权 | 把不变的预登记回执与逐次授权分开引用。按来源流程及状态核对[单意图权限](postgresql/research_schema.sql#L3173)。PREPARED 拒绝恢复首次发送，已证未发且另获许可的重试沿用原双摘要，未知保持占用 |
+| **模型调用越过业务范围**。V03、04、08、22 分别在预研、零槽画像、结批后省略批次号、仅获归因授权四种情况下成功登记了超出范围的 IN_FLIGHT | [模型守卫](postgresql/research_schema.sql#L3699)主要核代次、额度和非空批次。[预研](../alpha_research/application/research_requests.py#L75)无需模型。[画像](../alpha_research/application/profile_build.py#L92)按 BUILD 工作项调用。[字段语义](../alpha_research/workflows/regular/semantic_analysis.py#L419)属于具体批次。[仅归因](../alpha_research/workflows/regular/campaign/attribution.py#L7)修复原回执 | 明确任务模式、命令、调用类型和必需工作位置的对应关系。建批前的合法[范围选择](../alpha_research/workflows/regular/preparation.py#L90)仍可无批次。拒绝预研调模型、画像生产生成、批内语义调用省略批次、无原回执的归因。晚到结算沿用原身份 |
+| **内嵌优化提前启动并改变范围**。V18 中父 Dataset 上限为 4 批，完成首批后仍在运行，子研究把 Delay 从 1 改成 0，Universe 从 TEST 改成 OTHER，扣费并写入发送标记。原[正例](postgresql/contract_examples.sql#L1922)本身就提前创建了子研究 | [研究范围](RESEARCH_SCOPE.md#L129)、[调度器](../alpha_research/workflows/regular/campaign/runner.py#L150)和[完成判定](../alpha_research/workflows/regular/campaign/aggregate.py#L143)要求本 Dataset 排程已结清，持续模式跳过最终复盘。[来源](../alpha_research/workflows/optimization/source.py#L144)和[分支](../alpha_research/workflows/optimization/branch.py#L15)核原 Dataset 和锁定设置。[子研究守卫](postgresql/research_schema.sql#L2834)只核所选父批和成果，[发布守卫](postgresql/research_schema.sql#L4040)未落实完整范围 | 复盘绑定全部应访位置及结算凭据。未访、暂缓、未决、持续模式均不得提前启动。按父成果、原设置和允许变更清单验证子研究，发前再核。独立外部源优化保留原入口 |
+
+### 二、上次 17 项逐项判定
+
+| 原编号 | 判定 | 已有保护与仍需验收的条件 |
+| --- | --- | --- |
+| P0-1 并发重复准入 | 闭合 | [隔离保护](postgresql/research_schema.sql#L19)和[历史复核](postgresql/research_schema.sql#L4320)生效。多连接复测，REPEATABLE READ 与 SERIALIZABLE 均在取锁前返回 25001。READ COMMITTED 等待后命中历史返回 23514。最终 2 次尝试、2 条历史，未出现第 3 次准入 |
+| P0-2 未发送证明 | 部分 | 原 UNKNOWN 冒用门禁证明、空地址和过早确认均被拒绝。V17 原回执摘要漂移，V14–16 错误终态能释放未决容量。分别核验发送前门禁、超时、失败和完成四种证据 |
+| P0-3 模型预约 | 部分 | [原停止、错代次和结批反例](postgresql/contract_examples.sql#L1307)、退出后新预约及在途结批均被拦截。仍缺调用种类与必需工作位置的绑定，见 V03、04、08、22 |
+| P1-01 工作区身份 | 闭合 | [复合唯一键](postgresql/research_schema.sql#L975)支持同账号不同工作区同参。单任务换号重开主研究被拒绝。另需在适配器中复核业务 ID 到内部 ID 的稳定映射，重放不能用新键绕过墓碑 |
+| P1-02 画像计划 | 部分 | 整份受理、部分输入确认、正额度、零槽及同号重放均有约束。V04 在无对应工作项时给陌生 Dataset 预约生产表达式调用。确认任务不等于批准任意模型动作 |
+| P1-03 预研范围 | 部分 | [原预研验例](postgresql/contract_examples.sql#L928)已拒绝错地区、错字段及普通生产组。V03 实测同一合法预研批仍可预约模型。独立预研、分组预研及补缺恢复均需同一限制 |
+| P1-04 续作命令 | 部分 | 原输入不改，显式上限不解除。V02 从普通启动到 continue 再到 resume，生效值由假变真再变假。[现有恢复](../alpha_research/workflows/regular/campaign/execution.py#L161)会保存启用结果，[调度](../alpha_research/workflows/regular/campaign/aggregate.py#L14)读取已存状态。[SQL](postgresql/research_schema.sql#L3038)只看原值和本代命令。应保留可核实的已生效续作状态，同时每代重验权限。V10、22 另见第一节 |
+| P1-05 Case 计次与收尾 | 部分 | [独立 Case](postgresql/contract_examples.sql#L1311)失败计次和上限正确。V05 零组批仍为 pending 时任务能 completed。V06 已结失败的原因和游标仍可改写。[未决判断](postgresql/research_schema.sql#L2915)需覆盖无组未结位置，按[Case 原逻辑](../alpha_research/workflows/regular/case_runner.py#L70)保存未决引用 |
+| P1-06 预登记后预算不足 | 闭合 | [无尝试超额](postgresql/contract_examples.sql#L1537)可终止并结批。已扣未发且授权取消不退扣记，争最后一份额只成功一次。已产生尝试后再被证实未发属于下一项的不同路径 |
+| P1-07 队列与结批 | 部分 | PUBLISHED 直接完成会被拒绝。V08、09 仍可在生成中结批、改终态游标，或带已发布组退回 held。V13 与双连接实测还发现已证未发却无法正常关闭的路径，详见第三节 |
+| P1-08 原生来源与轮次 | 闭合 | [研究锁与顺序](postgresql/research_schema.sql#L3473)约束换源、前轮未结、重号及上限。V08 同一源不同轮可重新取属性快照，符合现有[逐轮读取](../alpha_research/workflows/optimization/source.py#L127)和[当轮前后核验](../alpha_research/workflows/optimization/completion.py#L53)的分工。没有将跨轮属性相同追加为要求 |
+| P1-09 内嵌优化及后核验 | 部分 | 已绑定父成果和具体读回，拒绝源自身及分支第二组。V18 仍可提前越界。V11 未核源先写 FAILED，随后接受早于读回一天的后核验观察。[现有流程](../alpha_research/workflows/optimization/completion.py#L53)先记 source_unresolved。应核观察先后，证据未齐不得记为策略失败 |
+| P1-10 会话与派发 | 部分 | 合并后终态会话不能复活，同一操作可多次派发。V09 显式传旧启动号会被拒绝，但新代次没有派发记录时，[预登记和扣记](postgresql/research_schema.sql#L4104)仍可借当前代次生效。应带预期启动和派发身份，事务结束前核实际参与关系。未证实旧进程可发送 |
+| P1-11 工作项与计量 | 部分 | 目标篡改、缺失发布凭据、错响应已被拒绝，用量核正后新增增量正确。V07 已隔离且无活动代次、无模型调用，仍能新建第 999 包并推进到 DECISION_RECORDED。按[画像步骤](../alpha_research/application/profile_build.py#L105)核对计划及派生包、动作和对应凭据，区分新操作与已发调用补记 |
+| P1-12 审核重放 | 闭合 | [入口规范化](postgresql/research_schema.sql#L4645)已解决相同参数第二次失败。[原例](postgresql/contract_examples.sql#L1977)先封存补空值的原件。V19 原件与调用同时省略可空键时，首次即因[原件直接比较](postgresql/research_schema.sql#L4612)失败。须在签发前共用规范化规则，并保留原文以供追证 |
+| P1-13 手工记录 | 部分 | V01 直接调用[现有服务](../workbench/persistence/records.py#L16)的校验和摘要函数，6 份输入均通过。新库正确保留基本样本的布尔假、1.0 和字节摘要。另 5 份因 Dataset 两端全角或不换行空格、ISO 周日期、逗号小数时间、扩展字段转义 NUL 被拒。需统一可接收格式并验证[页面导出](../workbench/frontend/src/features/records/RecordsPage.vue#L140)的再次序列化 |
+| P1-14 删除与清理 | 部分 | 墓碑、状态重试、共享正文保护和专项批准生效。V24 仍有一份已获准清除的独占附件时可提前 completed，随后清除被拒。V25 合法非 JSON 附件令记录清理状态报 22P02。完成前逐项核清除或保留清单，失败回执不能依赖附件可解析 |
+
+### 三、合并后的交叉场景与补充反例
+
+**已证未发后无法收尾，优先修复（V13）**　原[验例](postgresql/contract_examples.sql#L1668)在同一个异常块里插入回测历史再尝试写发送标记。拦截成功时该条历史也随异常回滚，随后流程看不到已提交的历史。本次用两个独立连接重做，具体语句、SQLSTATE 和读回见复现数据的 committed_history。
+
+1. A 已扣记并获得一次尝试，尚未写入发送标记。B 独立提交其中一个成员的已完成指纹。
+2. A 的发送标记被历史拦截，原门禁证明可结为 PROVEN_UNSENT。带新授权重试仍命中历史，符合防重要求。
+3. A 再调 [close_unsubmitted](postgresql/research_schema.sql#L4116) 取消，返回 23514 Illegal unit transition。停止该批也返回 23514。B 读回组仍为 OUTCOME_UNKNOWN，未结尝试与持有键均为 0，任务仍有未决。
+4. 建议增加受控终止路径。同事务锁定组和所有尝试，逐项核原发送阶段、未发证明及取消授权。只有全部已证明未发、无确认且无在途时才可终止，保留原扣记、历史和尝试。重试与终止互斥，终止可幂等重放。真实未知或已确认请求继续保护，绝不能以保护键数量代替证据。
+
+**证据正文可使无关操作报错，优先修复（V12、25）**　[正文库](postgresql/research_schema.sql#L535)存放任意字节。同账号加入一份合法的非 JSON 任务附件，目标凭据仍是有效 JSON，[发送标记](postgresql/research_schema.sql#L4284)和[清理回执](postgresql/research_schema.sql#L2943)均出现 22P02。不能依赖联表条件先筛选再转换正文。先按归属、类型、主键和摘要精确取出唯一目标，下一条语句只解码目标。补测非 UTF-8、损坏的目标、同账号其他附件及不同执行计划。无关附件不得阻塞业务，目标损坏必须拒绝并留下可诊断的错误。
+
+**批次、派发和工作项（V05–09）**　[生产者](../alpha_research/workflows/regular/field_pipeline/producer.py#L105)保存生成游标，[恢复](../alpha_research/workflows/regular/field_pipeline/recovery.py#L342)按未决组继续。[批次更新](postgresql/research_schema.sql#L3507)和[工作项更新](postgresql/research_schema.sql#L3229)还需统一下列判据。
+
+- 即使没有组，也要区分尚未生成、无可用候选、停止和失败。生成未结束、已发布组未处置、等待核对时阻止正常完成。若允许暂缓时保留队列，必须能按原组恢复，界面仍显示未决。
+- 结批锁定游标、结论和原因。停止后仅允许补记已经发生的工作，独立追加晚到回执，不回写既有结论。跨代接手须有本代派发和原位置。同一个操作号可重放，不能凭当前活跃代次替其他执行扣记。
+- 画像工作项须能从计划或合法扩展推导。缓存命中、无模型动作、已发请求的补记各用对应证据判定。隔离后拒绝新建并推进任意包，保留原结果的结算能力。
+
+**诊断缓存与知识消费（V20、21）**　实测[观察记录](postgresql/research_schema.sql#L2310)允许观察早于认领两天且有效期为 732 天。静态对照发现[复用检查](postgresql/research_schema.sql#L4463)依赖原 expires_at，[当前策略](../alpha_research/workflows/regular/field_probe_plan.py#L16)为 1 至 365 天，默认 7 天，[缓存查询](../alpha_research/knowledge/field_probe_cache.py#L145)按本次调用的期限判断且包含上界。补测旧策略 7 天、新策略 1 天、观察已过 2 天应拒用，以及正好到期、未来观察、合法复用旧观察。区分本次采集与引用历史的时间约束。
+
+已删除且对查询不可见的研究，仍可在无批次时引用已发布而状态为 UNKNOWN 的字段语义。[关系守卫](postgresql/research_schema.sql#L4752)在有批次时才检查大部分适用性。[字段语义读取](../alpha_research/knowledge/field_semantic_query.py#L19)要求适用的定义和来源。区分仅查阅、批前咨询与正式消费。拒绝墓碑后新增消费，正式引用按适用范围、版本和字段定义确认。可选知识不适用时跳过，不把它升级为研究门槛。
+
+**删除可见性与清理（V23–25）**　删除后同一目标在 [task_summary](postgresql/research_schema.sql#L4852) 和 [dataset_work](postgresql/research_schema.sql#L4873) 均为 0 行，直接查 [case_scope](postgresql/research_schema.sql#L1169) 仍有 1 行。[admitted_target](postgresql/research_schema.sql#L2868) 保留已受理身份可防重复建任务。建议明确内部核账与用户查询的权限边界，对外按可见研究过滤，并保留计划“曾受理，已删除”的显示语义。此处验证的是视图行集，未证明线上用户有直查权限。清理应核实批准清单每项均已清除或明确保留，写完成回执后不得遗留待清的独占正文。
+
+### 四、38 张表的取舍与改造顺序
+
+**保留主干，简化操作和可推导字段。** 依[表清单](CURRENT_DESIGN.md#L212)分组核对。普通研究可直接建任务。计划可预览，分组预研逐目标受理，画像多目标共用一项任务。任务下分别查启动代次和研究，代次经派发事件参与批次。一个研究能跨代次，同一任务可有主研究和内嵌子研究。一个批次可有零到多组，每组有多个成员和多次有凭据的发送尝试，每个完成成员对应一份成果和零到多轮审核。按此关系聚合，不能用明细展开后的行数累计任务、额度或成果。
+
+| 范围 | 保留的独立事实 | 可精简项与限制 |
+| --- | --- | --- |
+| 项目与账号 2 表 | 手工集合一次提交和冲突检测，账号独立维护 | 保留手工 Case、Alpha 的只读投影。规范字节与校验只维护一套，先解决 V01。手工集合和自动研究不可互相覆盖 |
+| 平台基础 6 表 | 可用范围和参数可独立变更，Dataset、字段、算子、主题有不同归属 | 查询合并展示，保持原刷新粒度，不能用参数刷新覆盖目录。部分失败和完整空集分别验收 |
+| 证据 3 表 | 正文、带归属和用途的引用、有序成员不同 | 相同保留策略内复用正文，集中按类型解码。不要把任意附件当 JSON，保留原字节与规范摘要 |
+| 计划、任务、代次、研究 5 表 | 计划与目标可先于任务，进程可能没有主会话，退出可晚于会话结束 | 同意主会话并入代次。保留 launch_id、execution_id 和两类状态。任务页汇总派发，计划受理进度由目标推导，不新增共享任务计数列 |
+| 范围、批次与原生流程 7 表 | 未访组合、可复用 Case、独立分支、依赖工作项和失败位置 | 继续共用批次表。研究内 attempt_no 与 Dataset 的 round_no 含义不同。最近批次与计数由视图取。原生运行号可先于平台批次号产生 |
+| 模型与用量 2 表 | 调用原始用量和后续更正分别可审计 | 总额按已核正账本计算，限制预约类型与位置，不复制计费结论到任务和批次 |
+| 回测 5 表 | 有序组、成员与字段、发送尝试、账号历史的唯一性不同 | 继续合并发布组与意图，明确从未尝试、已证未发、真未知三条路径。按成员保留防重键。原回执和恢复许可须分开 |
+| 成果、审核及事件 4 表 | 成员读回、每轮审核、同轮对照及跨代操作事件 | 当前审核从轮次得出，不另存可写通过标志。原始平台指标与复核指标分属不同证据。对照原件签发与调用采用相同的空值规则 |
+| 画像、发布与诊断 4 表 | 内容、发布决策、关系和观察各自有时间与范围 | 对外统一检索，引用固定版本。复用期限由本次策略和原观察共同决定，诊断不并入生产成果 |
+
+**字典与实施清单**　结构比对通过仍有两处语义要补。[任务输入注释](postgresql/research_schema.sql#L727)及[字典](postgresql/data_dictionary.html#research_task)只写预研字段集合，[画像受理](postgresql/research_schema.sql#L3651)也用 input_id 引用整份清单。应按模式列出类型和必填条件。[Case 导航](postgresql/data_dictionary.html#L62)把最近批次指向 dataset_work，独立 Case 没有 Dataset 子任务，需按 Case 直接查询批次，覆盖零批和失败首批。
+
+**建议沿用[原模块清单](CURRENT_DESIGN.md#L425)和[实施顺序](CURRENT_DESIGN.md#L531)。** M1 先确定签发者、按类型取证、最小权限、事务隔离和锁顺序。M2/M3 在接入外部写操作前先完成第一节四类风险和 V12、13，随后验证跨代派发、停止、收尾与审核。M4 核实画像工作项、引用范围和诊断期限。M5 对照原手工接口、计划与 Case 查询、墓碑可见性及清理。M6 集成后集中回归，包括真实角色隔离、故障恢复、性能与备份恢复。反例应加入对应验例，分开断言“非法动作被拒绝”和“合法恢复仍可完成”，双连接场景保留独立提交边界。
+
+**六项原则评审**　SRP 由原业务服务判定证明含义，数据库维护归属、时序和互斥。OCP 在现有命令、调用类型和证明校验入口扩展适用范围，避免散落的空值例外。LSP 以 V01、02、10、13、17、19 和终态场景检验替代性，当前仍有差异。DIP 由用例声明所需的查询、登记、结算及恢复能力，装配处替换文件适配器。ISP 隔离普通读者、审批签发、写入、结算和删除，补真实角色拒绝测试。LoD 通过所属服务与可见视图取证，限制跨域解析正文和直接读内部视图。上述为审查结论与整改建议，适配器和权限部署未验收。
+
+**并发锁顺序还有一项待验证。** [约定](CURRENT_DESIGN.md#L405)先锁账号，再锁任务、代次、研究和批次。直接更新时，[批次行触发器](postgresql/research_schema.sql#L3460)和[代次容量触发器](postgresql/research_schema.sql#L3843)可能在目标行已锁后才请求上层锁。建议收口到按顺序预锁的写入口，限制直接更新，补测退出与预约、结批与预登记的交错提交和中断。遇到 40P01 先查原操作，仅重试确认可重做的本地事务。此项来自源码检查，本次没有观察到死锁。
+
+### 五、验证证据与边界
+
+- 在独立 PostgreSQL 15.20 空库重跑原 DDL 与断言脚本，回滚后 38 表共 0 行。六条查询可预编译，第六条实际得到空预览 1 行、共享任务 2 行、混合追溯 7 行，其中同批 6 行，保留未受理目标 B 和 1 条审核。前五条仅预编译。
+- 原多连接争抢复测通过。争同一恢复许可、最后一个表达式、第八槽、结批后预约均有拦截。完成事务断连时另一连接被防重键拒绝，原未决和两把键仍在。旧手工版本写入返回 40001，编辑者四项越权操作均返回 42501。
+- 三份附件 LF 摘要与[上轮基线](validation/postgresql_38_table_validation_20261221.json)相同。结构比对覆盖 38 表、678 列、14 列 JSONB、22 视图及 397 个输出列、152 条外键、63 个显式索引。比对结果不代表业务守卫已经完备。
+- [本次证据](validation/postgresql_38_table_review_20261221.json)包含原脚本复跑记录、25 个补充片段、46 条观察、手工样本及独立提交实验。按保存的片段重新装配执行，46 条观察一致，回滚后无残留行。观察中包含允许的正常路径、正确拒绝和反例，不能按条数计为缺陷或测试通过数。
+- 当前正式路径仍使用文件。本次没有切换存储、导入历史、访问实际平台或模型。未验证生产签发者是否会产生合成反例、上线角色可达性、浏览器往返、全应用回归、备份恢复及负载。隔离实例已停止。
+
+## 2026-12-21　DB-01–10 38 表联合复审整改回归（686 列）
+
+**验收结论**　针对[整改前复审](#L2105)剩余的 2 项 P0、10 项 P1 及 V01–V25，本轮已在新库 DDL、数据库验例和[改造契约](CURRENT_DESIGN.md#L542)逐项处理。下表所列合成场景通过。原已通过的 P0-1、P1-01、06、08、12 覆盖的并发准入、工作区隔离、预算不足、原生轮次和审核重放也保留并重跑。当前正式应用仍走文件路径，数据库切换与全系统验收需按 M1–M6 实施。
+
+产品专家核对用户操作、手工数据、诊断和知识的可用性。架构师核对同一任务内的代次、批次、模型预约和父子研究。开发专家核对回执、尝试、结算及审核。按统一契约集成，以下链接指向本次实际文件。[复现数据](validation/postgresql_38_table_remediation_20261221.json)保存新旧文件摘要、全部检查位置、两连接语句及结果。V15 和 V16 共用一组终态变体，V24 和 V25 共用清理验例。
+
+### 问题、约束与实测
+
+| 问题 | 约束入口 | 合成验例 | 隔离库实测 |
+| --- | --- | --- | --- |
+| P0-2 | [verified_unsent](postgresql/research_schema.sql#L4648)、[post_binding](postgresql/research_schema.sql#L4638)、[require_terminal_proof](postgresql/research_schema.sql#L4692) | [V10](postgresql/contract_examples.sql#L1881)、[V12](postgresql/contract_examples.sql#L2083)、[V13](postgresql/contract_examples.sql#L2033)、[补测](postgresql/contract_examples.sql#L2357)、[V14](postgresql/contract_examples.sql#L2131)、[补测](postgresql/contract_examples.sql#L2165)、[补测](postgresql/contract_examples.sql#L2193)、[V15](postgresql/contract_examples.sql#L2222)、[V16](postgresql/contract_examples.sql#L2222)、[V17](postgresql/contract_examples.sql#L2383) | 原请求与原回执固定，每次发送独立授权。无确认、部分完成、错位置、错摘要及读取失败均保留占用。完整终态按事实释放。退出且删除后无确认的失败凭据仍被拒绝，占用维持 4。 |
+| P0-3 | [guard_model_call](postgresql/research_schema.sql#L4012)、[require_active_execution](postgresql/research_schema.sql#L3313) | [V03](postgresql/contract_examples.sql#L1056)、[V04](postgresql/contract_examples.sql#L958)、[补测](postgresql/contract_examples.sql#L1098)、[V08](postgresql/contract_examples.sql#L87)、[补测](postgresql/contract_examples.sql#L1511)、[V22](postgresql/contract_examples.sql#L2902)、[补测](postgresql/contract_examples.sql#L2926)、[补测](postgresql/contract_examples.sql#L2948) | 预约核命令、作用域、动作、实际批次或对应工作项。预研、无工作项的画像生成及省略批号的语义调用被拒。合法画像、补归因和在途结算保留。 |
+| P1-02 | [admit_profile_plan](postgresql/research_schema.sql#L3990)、[guard_profile_item](postgresql/research_schema.sql#L3440) | [V04](postgresql/contract_examples.sql#L958)、[补测](postgresql/contract_examples.sql#L1098)、[V07](postgresql/contract_examples.sql#L958)、[补测](postgresql/contract_examples.sql#L1229) | 整份授权只建立一项零槽任务。原目标、冻结位置、阶段、动作、包号与调用上下文一致才允许 BUILD。 |
+| P1-03 | [guard_model_call](postgresql/research_schema.sql#L4012)、[guard_unit](postgresql/research_schema.sql#L4440) | [V03](postgresql/contract_examples.sql#L1056) | 字段预研不能发起模型调用或生产回测。入口沿用原字段集合、诊断及补缺限制。 |
+| P1-04 | [effective_continuation](postgresql/research_schema.sql#L3216)、[verify_execution_binding](postgresql/research_schema.sql#L3236)、[guard_event](postgresql/research_schema.sql#L3373) | [V02](postgresql/contract_examples.sql#L921)、[V10](postgresql/contract_examples.sql#L1881)、[V22](postgresql/contract_examples.sql#L2902)、[补测](postgresql/contract_examples.sql#L2926)、[补测](postgresql/contract_examples.sql#L2948) | continue 实际生效后普通 resume 保留该模式，显式上限和停止仍有效。单意图不能授权首发，仅归因不得发起整份复盘。采纳事件阻止同一读回再次预约。 |
+| P1-05 | [task_has_unsettled](postgresql/research_schema.sql#L3093)、[guard_batch](postgresql/research_schema.sql#L3718) | [V05](postgresql/contract_examples.sql#L1586)、[V06](postgresql/contract_examples.sql#L1601) | 无组 pending 仍阻止正常完成。失败保留位置和原因，终态后不能改游标、结论或修订。 |
+| P1-07 | [guard_batch](postgresql/research_schema.sql#L3718)、[require_unsent_closure](postgresql/research_schema.sql#L4669) | [V08](postgresql/contract_examples.sql#L87)、[补测](postgresql/contract_examples.sql#L1511)、[V09](postgresql/contract_examples.sql#L1735)、[补测](postgresql/contract_examples.sql#L1799)、[补测](postgresql/contract_examples.sql#L1824)、[V13](postgresql/contract_examples.sql#L2033)、[补测](postgresql/contract_examples.sql#L2357) | 生成未完成不能正常结批。队列已发布不能退回 held。全未发与真实未知分流，前者获新授权能终止，后者不能取消或重发。 |
+| P1-09 | [verify_dataset_completion](postgresql/research_schema.sql#L2951)、[check_child_source](postgresql/research_schema.sql#L2959)、[verify_embedded_settings](postgresql/research_schema.sql#L4340)、[guard_branch](postgresql/research_schema.sql#L3869)、[guard_review](postgresql/research_schema.sql#L5099) | [V11](postgresql/contract_examples.sql#L1932)、[V18](postgresql/contract_examples.sql#L2489) | 父 Dataset 未结时连提前写完成也被拒。四个位置结清后可用原范围创建唯一子研究，绑定原快照、设置和字段。无后核或后核早于读回不能记资格失败。 |
+| P1-10 | [require_dispatch](postgresql/research_schema.sql#L4371)、[prepare_unit](postgresql/research_schema.sql#L4525)、[reserve_unit](postgresql/research_schema.sql#L4550) | [V09](postgresql/contract_examples.sql#L1735)、[补测](postgresql/contract_examples.sql#L1799)、[补测](postgresql/contract_examples.sql#L1824) | 旧派发号预登记或扣记会被拒绝。当前代次重新派发后可合法接手，发送还要核准当前尝试所属代次。 |
+| P1-11 | [guard_item](postgresql/research_schema.sql#L3510)、[guard_profile_item](postgresql/research_schema.sql#L3440)、[guard_correction](postgresql/research_schema.sql#L4127) | [V04](postgresql/contract_examples.sql#L958)、[补测](postgresql/contract_examples.sql#L1098)、[V07](postgresql/contract_examples.sql#L958)、[补测](postgresql/contract_examples.sql#L1229) | 阻断隔离后新增包和无模型的决策。已发调用按原上下文补记。画像回执、用量核正及后续增量回归通过。 |
+| P1-13 | [manual_projection](postgresql/research_schema.sql#L48)、[guard_manual_collection](postgresql/research_schema.sql#L238)、[read_manual_records](postgresql/research_schema.sql#L330) | [V01](postgresql/contract_examples.sql#L248) | 六份原 Python 接口接受的规范字节均可读回，强 ETag 一致。覆盖 Unicode 空白、周日期、逗号小数、扩展转义字符与布尔值。旧版本拒绝。 |
+| P1-14 | [case_scope](postgresql/research_schema.sql#L3000)、[admitted_target](postgresql/research_schema.sql#L3011)、[guard_task](postgresql/research_schema.sql#L3103)、[purge_task_artifact](postgresql/research_schema.sql#L5587) | [V23](postgresql/contract_examples.sql#L3035)、[V24](postgresql/contract_examples.sql#L3053)、[V25](postgresql/contract_examples.sql#L3053) | Case 随任务隐藏，保留曾受理标志。非 JSON 附件存在时可写失败回执，独占正文未清时不能完成。共享、错授权及完成后新加附件均被拒。 |
+| DB-08 取证 | [evidence_json](postgresql/research_schema.sql#L2830) | [V12](postgresql/contract_examples.sql#L2083)、[V25](postgresql/contract_examples.sql#L3053) | 按账号和证据号取出唯一字节后解析。同账号无关非 UTF-8 正文不影响发送，错误目标被拒。 |
+| DB-05 审核 | [canonical_review_peers](postgresql/research_schema.sql#L5155)、[publish_assessment](postgresql/research_schema.sql#L5179) | [V19](postgresql/contract_examples.sql#L2598) | 资格原件和参数都省略可空键时首次成功。按补空格式重放仍只有一轮。 |
+| DB-06 诊断 | [probe_fresh_at](postgresql/research_schema.sql#L4936)、[guard_probe](postgresql/research_schema.sql#L4942) | [V20](postgresql/contract_examples.sql#L2727)、[补测](postgresql/contract_examples.sql#L2752) | 拒绝早于认领的观察和不符期限的失效时间。相同历史观察按本次 1 天或 7 天策略分别判定，包含截止点。 |
+| DB-06/10 知识 | [guard_relation](postgresql/research_schema.sql#L5283) | [V21](postgresql/contract_examples.sql#L1378)、[补测](postgresql/contract_examples.sql#L3022) | 批前按明确依据咨询，批中不能换池。删除后、未知字段结论、错误来源和定义不得记为正式消费。合法原生反馈仍可引用。 |
+
+### 实际验证与接入边界
+
+- **结构和字典**　对照 PostgreSQL 15.20 系统目录与[数据字典](postgresql/data_dictionary.html)核对 38 表、686 列、14 列 JSONB、22 视图及 398 个输出列、158 条外键与 63 个显式索引。逐列检查名称、类型、顺序和表列注释、默认值与可空性。另比对主键、检查、唯一约束、视图依赖、SQL 片段和接口签名。
+- **独立空库**　最终版两次从建表开始，开启断言执行原验例及补充验例，均通过，回滚后 38 表共 0 行。六条参数化查询均已预编译并执行。正例查出 1 个零值字段、5 次字段使用、1 条优选、14 条推荐和 3 项设置。缺少资格检查时优选为 0。第六条空预览 1 行，共享任务 2 行，混合受理 7 行，同批 6 行、未受理目标 B 及审核均在。删除后保留 1 条已删除目标提示，任务与研究明细为空。
+- **并发和中断**　观察到真实锁等待。争最后一份表达式、最后一槽和同一恢复许可均只有一方成功。两个错误隔离级别在取锁前返回 25001。完成提交前断连，原未决组仍占用，2 把防重键仍在。完成提交后重复成员返回 23514，总尝试 2、已完成历史 2。旧 ETag 返回 40001，手工编辑角色四项越权均返回 42501。
+- **V13 与锁序**　A 已获准未写标记，B 独立提交一条历史。A 登记发送与再次准入均被已知历史阻止，旧取消凭据无效。核原门禁未发证明并换新许可，A 授权终止，B 的并发重试等待 A 提交后返回 23514。幂等取消及停止结批成功。B 查到未发证明、原扣记与一条历史仍在，未决和持有键为 0。另用同账号不同批次验证反向取锁，直接更新返回 55P03。
+- **字典交互**　本地浏览器在 1366 和 390 像素宽分别遍历 60 个对象与 245 个标签页。新字段、接口、旧名搜索、键盘操作、关联跳转、返回和 14 行 JSONB 清单均通过，未观察到失效链接、页面异常或整页横向溢出。
+- **验证期间修正**　修复触发器别名歧义。把内嵌优化与独立原生研究的字段池约束分开，解决合法子分支无法登记字段的问题。多次装载不同样本后，原验例的两处联表转换也出现错误，改为按证据号先取目标再解析。并发脚本初次用同一批次直接更新，先等目标行锁，无法观察账号反向等待，改用同账号另一批次。以上修正后均已重测。
+- **六项原则**　SRP 由原业务服务签发判定，数据库只核身份、时序与互斥。OCP 复用同一取证、排程与尝试校验入口。LSP 按相同字节、重放、副作用及恢复反例检查新契约。DIP 在用例装配边界切换适配器。ISP 分离受理、签发、发送、查询及清理。LoD 通过公开业务键和可见视图追溯。已有文件路径依赖尚待由对应适配器替换，当前无双写。
+- **未验证**　没有历史迁移、业务代码切换、真实平台或模型操作。生产角色与签发者、跨进程控制、工作台原件下载及回存、完整应用回归、容量压测和灾备恢复仍待接入后验证。合成凭据不证明真实外部证据的真实性。隔离测试实例已停止。

@@ -1,0 +1,599 @@
+{
+  "subject": "DB-01–10，41 表版本复审。仅供独立空库复核，未切换应用。",
+  "database": "PostgreSQL 15.20 Windows x64",
+  "file_sha256_lf": {
+    "research_schema.sql": "eea5479a9e06220bd7a7b1161894fa7c9006498c7fc2c45faee69c7a221afb15",
+    "contract_examples.sql": "3d1b2183c306ad547ca64b35df8eaf21f207fcf2b738d40d16d1392d77d68147"
+  },
+  "baseline": "先执行 research_schema.sql。原版 contract_examples.sql 在断言开启时通过并回滚，41 张表余 0 行。",
+  "probe_replay": [
+    "用 LF 规范化后的 contract_examples.sql，按 fragments 数组原顺序逐项处理。以 1 为首行，始终在原始行号上操作，不随插入重排行号。",
+    "将 sql_lines 以换行拼接，再加换行，前置到当前第 before_line 行的内容。同一行多次前置时，后来加入的片段排在前面。整合完再执行一次文件。",
+    "片段利用子事务回滚每个反例，并在回滚前强制检查延迟约束。26 个独立位置测试名称按 cases 索引。两项在两个未知分支各出现一次。accepted 仅指数据库接受，是否符合业务见评审。"
+  ],
+  "cases": {
+    "manual-json": {
+      "observed": "accepted",
+      "finding": "输入 status=false 和 sharpe=1.0，回读 status 为字符串 false，sharpe 为 1。"
+    },
+    "profile-duplicates": {
+      "observed": "23514",
+      "finding": "data_profile_check2 拒绝给字段画像再加类别键。此对照未发现重行。"
+    },
+    "mutable-item": {
+      "observed": "accepted",
+      "finding": "更换目标并标 PUBLISHED 后 revision 仍为 1，output_id 为空。"
+    },
+    "stop-late-launch": {
+      "observed": "accepted",
+      "finding": "预约后记录停止，启动记录仍可转 running。未验证外部进程启动。"
+    },
+    "usage-after-exit": {
+      "observed": "accepted",
+      "finding": "退出代次、结算批次后 occupied=0，仍新增 IN_FLIGHT。"
+    },
+    "account-stopped-model": {
+      "observed": "accepted",
+      "finding": "账号 stop_requested 为真仍可新增预约。"
+    },
+    "inflight-complete": {
+      "observed": "accepted",
+      "finding": "含 IN_FLIGHT 调用仍可将批次结算为 completed。"
+    },
+    "session-reopen": {
+      "observed": "accepted",
+      "finding": "exited 启动下会话由 completed 改为 running。"
+    },
+    "opt-source-change": {
+      "observed": "accepted",
+      "finding": "同一 o 研究先后使用 SRC 和 SRC-SUPER。"
+    },
+    "reopen-iteration": {
+      "observed": "accepted",
+      "finding": "相同研究的不同 iteration_id 都有第 1 轮。"
+    },
+    "profile-plan-two-tasks": {
+      "observed": "accepted",
+      "finding": "双任务、正槽、零画像上限仍为 ADMITTED。"
+    },
+    "prestudy-super": {
+      "observed": "accepted",
+      "finding": "已受理 D1/ZZZ 预研任务关联 YYY 的 Super 研究。"
+    },
+    "prestudy-production": {
+      "observed": "accepted",
+      "finding": "在预研子任务下建立一般研究并发布 regular 组，未预登记和发送。"
+    },
+    "campaign-id-collision": {
+      "observed": "23505",
+      "finding": "修改内部研究号仍被 research_run_account_id_campaign_id_key 拒绝。"
+    },
+    "campaign-collision": {
+      "observed": "23505",
+      "finding": "不同任务及隔离工作区复用研究号被 research_run_pkey 拒绝。"
+    },
+    "continuous": {
+      "observed": "23514",
+      "finding": "无法在原研究上直接把 continuous 改为真。现有续作需要独立生效授权。"
+    },
+    "pool-swap": {
+      "observed": "accepted",
+      "finding": "同范围组合当前池为 2 个成员，已发批次固定池仍为 1 个。原池未被改写。"
+    },
+    "closed-charge": {
+      "observed": "accepted",
+      "finding": "批次 completed 后仍预登记并扣 2 个表达式。"
+    },
+    "closed-admit": {
+      "observed": "23514",
+      "finding": "Active, charged intent required。已结算批次的最终发送准入确实被拒。"
+    },
+    "invalid-ack": {
+      "observed": "accepted",
+      "finding": "空地址且 ack_at 比 started_at 早 1 小时，两个未知分支均接受。"
+    },
+    "gate-post-marker": {
+      "observed": "accepted",
+      "finding": "数据库 UNKNOWN 且无确认地址，提供合成 submission_gate_v1 后改为 PROVEN_UNSENT，防重键归零。未构造真实 POST 标记。"
+    },
+    "null-peer-replay": {
+      "observed": "23514",
+      "finding": "省略空值的对照首写成功，以完全相同的参数重试触发 Review identity conflict。"
+    },
+    "failed-unfunded-batch": {
+      "observed": "23514",
+      "finding": "预算不足后 PREPARED 且未扣费有 1 组。结算 failed 返回 Pending simulation still reserves this batch。"
+    },
+    "skip-unfunded-group": {
+      "observed": "23514",
+      "finding": "PREPARED 改为 BUDGET_SKIPPED 返回 Illegal unit transition。"
+    },
+    "halt-unfunded-and-close": {
+      "observed": "23514",
+      "finding": "改成 STOPPED_BEFORE_SUBMISSION 后结批仍被拒。"
+    },
+    "cleanup-after-delete": {
+      "observed": "23514",
+      "finding": "删除后更新 cleanup_status 被墓碑保护拒绝。"
+    }
+  },
+  "fragments": [
+    {
+      "before_line": 186,
+      "sql_lines": [
+        "BEGIN",
+        "",
+        " PERFORM replace_manual_records(project_ref,tag,convert_to(jsonb_set(jsonb_set(collection,'{alphas,0,status}','false'),'{alphas,0,metrics,sharpe}','1.0')::text,'UTF8'));",
+        " RAISE NOTICE 'OBS manual output: %',(SELECT records#>'{alphas,0}' FROM read_manual_records(project_ref));",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK manual-json ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK manual-json REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "manual-json"
+      ]
+    },
+    {
+      "before_line": 718,
+      "sql_lines": [
+        "BEGIN",
+        "",
+        " INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots)",
+        " VALUES(a,'late','preview',3,'starting',raw_id,now(),'runtime',1,1);",
+        " UPDATE research_task SET stop_requested_at=clock_timestamp() WHERE task_id='preview';",
+        " UPDATE task_execution SET status='running',started_at=clock_timestamp() WHERE launch_id='late';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK stop-late-launch ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK stop-late-launch REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "stop-late-launch"
+      ]
+    },
+    {
+      "before_line": 718,
+      "sql_lines": [
+        "BEGIN",
+        "",
+        " INSERT INTO research_item(account_id,item_id,research_id,kind,position_key,status,revision,details,updated_at,target_id,action,plan_sha,stage,packet_no,input_sha)",
+        " VALUES(a,gen_random_uuid(),'profile-run','profile','P','READY',1,'{}',now(),'F','BUILD',x,'field_semantics',1,y);",
+        " UPDATE research_item SET target_id='missing',action='REUSE',plan_sha=y,status='PUBLISHED' WHERE research_id='profile-run';",
+        " RAISE NOTICE 'OBS item: receipt=%, rev=%, target=%',(SELECT output_id FROM research_item WHERE research_id='profile-run'),(SELECT revision FROM research_item WHERE research_id='profile-run'),(SELECT target_id FROM research_item WHERE research_id='profile-run');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK mutable-item ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK mutable-item REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "mutable-item"
+      ]
+    },
+    {
+      "before_line": 340,
+      "sql_lines": [
+        "BEGIN",
+        "",
+        "INSERT INTO data_profile(account_id,profile_id,key_sha,profile_sha,kind,scope_sha,dataset_id,entity_id,definition_sha,input_sha,contract,source_id,body_id,status,content,created_at,region,delay,universe,category_id)",
+        " VALUES(a,gen_random_uuid(),repeat('e',64),y,'field_semantics',y,'D1','F',first_sha,y,'test',f,f,'UNKNOWN','{}',now(),'ZZZ',1,'TEST','other');",
+        "PERFORM publish_profile(a,(SELECT profile_id FROM data_profile WHERE key_sha=repeat('e',64)),NULL);",
+        "RAISE NOTICE 'OBS duplicate profiles: rows=%',(SELECT count(*) FROM current_field_profile WHERE field_id='F' AND dataset_key=c);",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK profile-duplicates ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK profile-duplicates REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "profile-duplicates"
+      ]
+    },
+    {
+      "before_line": 872,
+      "sql_lines": [
+        "BEGIN",
+        "        UPDATE task_execution SET status='exited',closed_at=now(),exited_at=now(),",
+        "        exit_receipt_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='exit-launch') WHERE launch_id='launch';",
+        "    UPDATE research_task SET status='exited' WHERE task_id='t';",
+        "UPDATE research_batch SET status='completed',settled_at=now(),revision=revision+1 WHERE batch_id='b';",
+        "            INSERT INTO model_call(account_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,",
+        "                invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "            VALUES(a,'call-A','r','b','D1','lead','p-A',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'lead','local',1);",
+        "RAISE NOTICE 'OBS exit: slots=%, model=%',(SELECT occupied FROM account_capacity WHERE account_id=a),(SELECT status FROM model_call WHERE call_id='call-A');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK usage-after-exit ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK usage-after-exit REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "    UPDATE platform_account SET stop_requested=true WHERE account_id=a;",
+        "            INSERT INTO model_call(account_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,",
+        "                invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "            VALUES(a,'call-A','r','b','D1','lead','p-A',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'lead','local',1);",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK account-stopped-model ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK account-stopped-model REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "                INSERT INTO model_call(account_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,",
+        "                invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "            VALUES(a,'call-A','r','b','D1','lead','p-A',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'lead','local',1);",
+        "UPDATE research_batch SET status='completed',settled_at=now(),revision=revision+1 WHERE batch_id='b';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK inflight-complete ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK inflight-complete REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "        UPDATE task_execution SET status='exited',closed_at=now(),exited_at=now(),",
+        "        exit_receipt_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='exit-launch') WHERE launch_id='launch';",
+        "    UPDATE research_task SET status='exited' WHERE task_id='t';",
+        "UPDATE execution_session SET status='completed' WHERE execution_id='session-r';",
+        "UPDATE execution_session SET status='running' WHERE execution_id='session-r';",
+        "RAISE NOTICE 'OBS session: launch=%, state=%',(SELECT status FROM task_execution WHERE launch_id='launch'),(SELECT status FROM execution_session WHERE execution_id='session-r');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK session-reopen ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK session-reopen REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "",
+        "INSERT INTO research_batch(account_id,research_id,batch_id,iteration_id,iteration_no,region,inputs_id,status,revision,created_at,updated_at,source_id,source_alpha_id,source_type,source_snapshot_id,source_sha,properties_sha)",
+        " SELECT account_id,'o','new-opt','optimizations',2,region,inputs_id,'running',1,now(),now(),source_id,source_alpha_id,source_type,source_snapshot_id,source_sha,properties_sha FROM research_batch WHERE batch_id='opt-super';",
+        "RAISE NOTICE 'OBS sources=%',(SELECT array_agg(source_alpha_id ORDER BY iteration_no) FROM research_batch WHERE research_id='o');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK opt-source-change ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK opt-source-change REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "            INSERT INTO research_batch(account_id,research_id,batch_id,iteration_id,iteration_no,region,inputs_id,status,revision,created_at,updated_at)",
+        "            VALUES(a,'s','sup2','another-iteration',1,'ZZZ',raw_id,'running',1,now(),now());",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK reopen-iteration ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK reopen-iteration REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "",
+        "SET CONSTRAINTS ALL DEFERRED;",
+        "INSERT INTO research_plan(account_id,project_id,plan_id,operation_id,kind,request_id,manifest_id,plan_sha,target_count,profile_call_limit,profile_token_limit)",
+        " VALUES(a,proj,'p-A','another-op','profile',raw_id,raw_id,x,2,0,0);",
+        "INSERT INTO research_task(account_id,task_id,project_id,workspace_id,layout,operation_id,request_sha,configuration_sha,",
+        " request_id,configuration_id,kind,workflow,status,contract_version,slots,expression_limit,revision,created_at,updated_at)",
+        " VALUES(a,'p1',proj,gen_random_uuid(),'isolated','other-op1',x,y,raw_id,raw_id,'alpha','regular','running',3,1,6,x,now(),now()),",
+        " (a,'p2',proj,gen_random_uuid(),'isolated','other-op2',x,y,raw_id,raw_id,'alpha','regular','running',3,1,6,x,now(),now());",
+        "INSERT INTO plan_target(account_id,project_id,plan_id,position,target_id,input_id,task_id,operation_id)",
+        " VALUES(a,proj,'p-A',0,'F',raw_id,'p1','other-op1'),(a,proj,'p-A',1,'G',raw_id,'p2','other-op2');",
+        "SET CONSTRAINTS ALL IMMEDIATE;",
+        "RAISE NOTICE 'OBS profile two tasks=%',(SELECT admission_status FROM plan_progress WHERE plan_id='p-A');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK profile-plan-two-tasks ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK profile-plan-two-tasks REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "        INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,",
+        "        contract_version,status,revision,created_at,updated_at,request_region,plan_id)",
+        "VALUES(a,'misrun',proj,ws,'child','super',raw_id,raw_id,3,'running',1,now(),now(),'YYY','pre');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK prestudy-super ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK prestudy-super REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "        INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,",
+        "        contract_version,status,revision,created_at,updated_at,request_region,plan_id)",
+        "VALUES(a,'misrun',proj,ws,'child','regular',raw_id,raw_id,3,'running',1,now(),now(),'ZZZ','pre');",
+        "INSERT INTO research_case(account_id,case_id,research_id,case_key,platform_run_id,dataset_id,inputs_id,status,revision,instrument_type,region,delay,universe)",
+        " VALUES(a,'pc','misrun','pre-key','pre-run','D1',raw_id,'running',1,'EQUITY','ZZZ',1,'TEST');",
+        "INSERT INTO research_batch(account_id,batch_id,research_id,case_id,pool_id,status,revision,created_at,updated_at)",
+        " VALUES(a,'pb','misrun','pc',raw_id,'running',1,now(),now());",
+        "unit:=gen_random_uuid();",
+        "    INSERT INTO simulation_intent(account_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,",
+        "        branch_id,inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,",
+        "        neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha,",
+        "        selection,combo,selection_handling,selection_limit,component_activation)",
+        "    VALUES(a,unit,'misrun','pb','regular','pre-group',1,x,",
+        "        CASE WHEN false THEN 'branch' END,raw_id,now(),'PUBLISHED',1,now(),",
+        "        'EQUITY','ZZZ',1,'TEST',0,'NONE',0,'ON','VERIFY','OFF','FASTEXPR',false,'OFF',x,",
+        "        CASE WHEN false THEN 'select-test' END,CASE WHEN false THEN 'combine-test' END,",
+        "        CASE WHEN false THEN 'fixture' END,CASE WHEN false THEN 3 END,CASE WHEN false THEN 'fixture' END);",
+        "INSERT INTO research_expression(account_id,expression_id,research_id,batch_id,unit_id,member_count,member_no,expression,payload_sha,validation_status,declaration,field_count,key_sha,history_fingerprint,local_fingerprint)",
+        " VALUES(a,gen_random_uuid(),'misrun','pb',unit,1,1,'regular-test',x,'VALID','{}',1,x,'1111111111111111','2222222222222222') RETURNING expression_id INTO expid;",
+        "INSERT INTO expression_field VALUES(a,expid,'pb',raw_id,'F',(SELECT definition_sha FROM evidence_member WHERE evidence_id=raw_id AND member_key='F'),1,1,'signal');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK prestudy-production ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK prestudy-production REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "",
+        "INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,campaign_id)",
+        " VALUES(a,'regular:campaign:c-A',proj,ws,'t','regular',raw_id,raw_id,3,'running',1,now(),now(),'ZZZ','c-A');",
+        "INSERT INTO research_task(account_id,task_id,project_id,workspace_id,layout,operation_id,request_sha,configuration_sha,",
+        " request_id,configuration_id,kind,workflow,status,contract_version,slots,expression_limit,revision,created_at,updated_at)",
+        " VALUES(a,'t-2',proj,alt,'isolated','op-A',x,y,raw_id,raw_id,'alpha','regular','running',3,2,6,x,now(),now());",
+        "INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,campaign_id)",
+        " VALUES(a,'regular:campaign:newid',proj,alt,'t-2','regular',raw_id,raw_id,3,'running',1,now(),now(),'ZZZ','c-A');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK campaign-id-collision ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK campaign-id-collision REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "",
+        "INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,campaign_id)",
+        " VALUES(a,'regular:campaign:c-A',proj,ws,'t','regular',raw_id,raw_id,3,'running',1,now(),now(),'ZZZ','c-A');",
+        "INSERT INTO research_task(account_id,task_id,project_id,workspace_id,layout,operation_id,request_sha,configuration_sha,",
+        " request_id,configuration_id,kind,workflow,status,contract_version,slots,expression_limit,revision,created_at,updated_at)",
+        " VALUES(a,'t-2',proj,alt,'isolated','op-A',x,y,raw_id,raw_id,'alpha','regular','running',3,2,6,x,now(),now());",
+        "INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,campaign_id)",
+        " VALUES(a,'regular:campaign:c-A',proj,alt,'t-2','regular',raw_id,raw_id,3,'running',1,now(),now(),'ZZZ','c-A');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK campaign-collision ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK campaign-collision REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "    INSERT INTO research_run(account_id,research_id,project_id,workspace_id,task_id,workflow,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,campaign_id,continuous)",
+        " VALUES(a,'regular:campaign:c-A',proj,ws,'t','regular',raw_id,raw_id,3,'running',1,now(),now(),'ZZZ','c-A',false);",
+        "UPDATE research_run SET continuous=true,revision=revision+1 WHERE campaign_id='c-A';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK continuous ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK continuous REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "    UPDATE research_combination SET pool_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='denominator' LIMIT 1) WHERE combination_id='first';",
+        "RAISE NOTICE 'OBS selected pool current=%, frozen=%',(SELECT e.member_count FROM research_combination c JOIN research_evidence e ON e.evidence_id=c.pool_id WHERE combination_id='first'),(SELECT e.member_count FROM research_batch b JOIN research_evidence e ON e.evidence_id=b.pool_id WHERE batch_id='b');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK pool-swap ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK pool-swap REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "usage-after-exit",
+        "account-stopped-model",
+        "inflight-complete",
+        "session-reopen",
+        "opt-source-change",
+        "reopen-iteration",
+        "profile-plan-two-tasks",
+        "prestudy-super",
+        "prestudy-production",
+        "campaign-id-collision",
+        "campaign-collision",
+        "continuous",
+        "pool-swap"
+      ]
+    },
+    {
+      "before_line": 1022,
+      "sql_lines": [
+        "IF n=1 THEN",
+        "BEGIN",
+        "    UPDATE research_batch SET status='completed',settled_at=now(),revision=revision+1 WHERE batch_id='b';        request_ref:=pg_temp.sim_proof(a,proj,intent,'simulation_request',raw_id,x,x);",
+        "        UPDATE simulation_intent SET status='PREPARED',intent_id=intent,request_id=request_ref,request_sha=x,revision=2 WHERE unit_id=unit;",
+        " charged:=reserve_unit(a,intent,x);",
+        "        SET CONSTRAINTS ALL IMMEDIATE;",
+        "        manifest:=submission_manifest(a,unit);",
+        "        platform_ref:=pg_temp.sim_proof(a,proj,intent,'platform_request',request_ref,x,manifest);",
+        "        admission_ref:=pg_temp.sim_proof(a,proj,att,'submission_admission',platform_ref,x);RAISE NOTICE 'OBS precharge batch=%,charged=%',(SELECT status FROM research_batch WHERE batch_id='b'),(SELECT member_count FROM simulation_intent WHERE unit_id=unit AND charged_at IS NOT NULL);",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK closed-charge ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK closed-charge REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "    UPDATE research_batch SET status='completed',settled_at=now(),revision=revision+1 WHERE batch_id='b';        request_ref:=pg_temp.sim_proof(a,proj,intent,'simulation_request',raw_id,x,x);",
+        "        UPDATE simulation_intent SET status='PREPARED',intent_id=intent,request_id=request_ref,request_sha=x,revision=2 WHERE unit_id=unit;",
+        " charged:=reserve_unit(a,intent,x);",
+        "        SET CONSTRAINTS ALL IMMEDIATE;",
+        "        manifest:=submission_manifest(a,unit);",
+        "        platform_ref:=pg_temp.sim_proof(a,proj,intent,'platform_request',request_ref,x,manifest);",
+        "        admission_ref:=pg_temp.sim_proof(a,proj,att,'submission_admission',platform_ref,x);PERFORM admit_attempt(a,intent,x,att,'launch',platform_ref,admission_ref);",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK closed-admit ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK closed-admit REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "END IF;"
+      ],
+      "cases": [
+        "closed-charge",
+        "closed-admit"
+      ]
+    },
+    {
+      "before_line": 1288,
+      "sql_lines": [
+        "IF n=3 THEN BEGIN",
+        "    PERFORM publish_assessment(verdict,jsonb_strip_nulls(peers));",
+        "RAISE NOTICE 'OBS peer: first publication succeeded'; PERFORM publish_assessment(verdict,jsonb_strip_nulls(peers));",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK null-peer-replay ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK null-peer-replay REJECTED % %',SQLSTATE,SQLERRM; END; END IF;"
+      ],
+      "cases": [
+        "null-peer-replay"
+      ]
+    },
+    {
+      "before_line": 1076,
+      "sql_lines": [
+        "BEGIN",
+        "",
+        " proof_ref:=pg_temp.sim_proof(a,proj,att,'proven_unsent',platform_ref,x,NULL,'submission_gate_v1');",
+        " PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',proof_ref);",
+        " RAISE NOTICE 'OBS after gate: status=%, occupied keys=%',(SELECT status FROM submission_attempt WHERE attempt_id=att),(SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held);",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK gate-post-marker ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK gate-post-marker REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "gate-post-marker"
+      ]
+    },
+    {
+      "before_line": 1076,
+      "sql_lines": [
+        "BEGIN",
+        "    UPDATE submission_attempt SET status='SUBMITTED',location_path='',ack_at=started_at-interval '1 hour' WHERE attempt_id=att;",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK invalid-ack ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK invalid-ack REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "invalid-ack"
+      ]
+    },
+    {
+      "before_line": 1472,
+      "sql_lines": [
+        "BEGIN",
+        "    UPDATE research_task SET cleanup_status='completed' WHERE task_id='t';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK cleanup-after-delete ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK cleanup-after-delete REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "cleanup-after-delete"
+      ]
+    },
+    {
+      "before_line": 1438,
+      "sql_lines": [
+        "RAISE NOTICE 'OBS budget end: uncharged pending=%',(SELECT count(*) FROM simulation_intent WHERE status='PREPARED' AND charged_at IS NULL AND batch_id='opt');",
+        "BEGIN",
+        "    UPDATE research_batch SET status='failed',reason_code='simulation_budget_exhausted',settled_at=now(),revision=revision+1 WHERE batch_id='opt';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK failed-unfunded-batch ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK failed-unfunded-batch REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "    UPDATE simulation_intent SET status='BUDGET_SKIPPED',revision=revision+1 WHERE group_key='unit-6';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK skip-unfunded-group ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK skip-unfunded-group REJECTED % %',SQLSTATE,SQLERRM; END;",
+        "BEGIN",
+        "    UPDATE simulation_intent SET status='STOPPED_BEFORE_SUBMISSION',revision=revision+1 WHERE group_key='unit-6'; UPDATE research_batch SET status='stopped',settled_at=now(),revision=revision+1 WHERE batch_id='opt';",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'CHECK halt-unfunded-and-close ACCEPTED';",
+        "    RAISE SQLSTATE 'ZT001';",
+        " EXCEPTION WHEN SQLSTATE 'ZT001' THEN NULL;",
+        " WHEN OTHERS THEN RAISE NOTICE 'CHECK halt-unfunded-and-close REJECTED % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "cases": [
+        "failed-unfunded-batch",
+        "skip-unfunded-group",
+        "halt-unfunded-and-close"
+      ]
+    }
+  ],
+  "competition": {
+    "replay": [
+      "另在初始化后的独立空库执行。此组会提交合成记录。使用未插入反例的原版 contract_examples.sql，从首次出现 replace_from 字符串的第一个字符开始到文件末尾，以 setup_tail 拼接的文本替换。保留该连接，读取 SELECT * FROM race_inputs ORDER BY k，分别取三行作绑定值。",
+      "准入用 admit_sql。第 1 和第 2 行是同一原位置不同许可，第 3 行的另一个组包含与原组相同的一个成员。先在两个 READ COMMITTED 事务依次准入 1、2，观察阻塞后先提交 1。第 2 行收到 23514 并回滚。",
+      "用第 1 行调用 settle_sql 后先不提交，另一 READ COMMITTED 连接准入第 3 行。确认阻塞后断开结算连接，竞争者收到 23505 并回滚。此时 1 组未决、2 键受保护、0 条完成历史。",
+      "重开 READ COMMITTED 结算连接并重复第 1 行结算。保持未提交，两个竞争连接分别在 READ COMMITTED 和 REPEATABLE READ 下尝试准入第 3 行。另用观察连接查询 pg_blocking_pids 确认等待链。最后提交结算，回滚被拒的竞争事务，提交被接受的事务。使用第 3 行的 next_id 在新快照核查 verify_sql。"
+    ],
+    "original_contract": "写入约定 READ COMMITTED，REPEATABLE READ 是特意测试的错误连接配置。",
+    "replace_from": "IF n=1 OR n=3 THEN",
+    "admit_sql": "SELECT ar.admit_attempt($1,$2,$3,$4,'launch',$5,$6,$7)",
+    "admit_args": [
+      "acct",
+      "owner_id",
+      "digest",
+      "next_id",
+      "raw_req",
+      "permit",
+      "prev"
+    ],
+    "settle_sql": "SELECT ar.settle_attempt($1,$2,$3,$4,'COMPLETE',$5)",
+    "settle_args": [
+      "acct",
+      "owner_id",
+      "digest",
+      "next_id",
+      "proof"
+    ],
+    "verify_sql": "SELECT t.status, count(*) AS same_history FROM ar.submission_attempt t JOIN ar.research_expression m USING (account_id,unit_id) JOIN ar.backtest_fingerprint h ON h.account_id=m.account_id AND h.domain_key='PLATFORM_REGULAR' AND h.fingerprint=m.history_fingerprint WHERE t.attempt_id=$1 AND m.key_held GROUP BY t.status",
+    "results": {
+      "READ COMMITTED": "23514 Known backtest member",
+      "REPEATABLE READ": "COMMIT",
+      "verify_sql": [
+        {
+          "status": "SUBMITTING",
+          "same_history": 1
+        }
+      ],
+      "invariant": "失败。全部尝试实测 3 条，预期 2 条。并发驱动因此以失败退出，临时实例正常停止。没有外部发送。"
+    },
+    "setup_tail": [
+      "-- Freeze a verified unsent attempt, two valid retry permits for the same previous",
+      "        -- attempt, and a separate group containing one duplicate member.",
+      "        UPDATE submission_attempt SET status='UNKNOWN' WHERE attempt_id=att;",
+      "        proof_ref:=pg_temp.sim_proof(a,proj,att,'proven_unsent',platform_ref,x,NULL,'connect_timeout_v1');",
+      "        PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',proof_ref);",
+      "        CREATE TEMP TABLE race_inputs (",
+      "            k integer PRIMARY KEY, acct uuid, owner_id uuid, digest text, next_id uuid,",
+      "            raw_req uuid, permit uuid, prev uuid, proof uuid, original_charge timestamptz",
+      "        ) ON COMMIT PRESERVE ROWS;",
+      "        FOR j IN 1..2 LOOP",
+      "            retry_ref:=gen_random_uuid();",
+      "            admission_ref:=pg_temp.sim_proof(a,proj,retry_ref,'recovery_authorization',proof_ref,x);",
+      "            settlement_ref:=pg_temp.sim_proof(a,proj,retry_ref,'simulation_complete',platform_ref,x,manifest);",
+      "            INSERT INTO race_inputs VALUES (j,a,intent,x,retry_ref,platform_ref,admission_ref,att,settlement_ref,charged);",
+      "        END LOOP;",
+      "        DECLARE dup_unit uuid:=gen_random_uuid(); dup_intent uuid:=gen_random_uuid(); dup_att uuid:=gen_random_uuid();",
+      "                    dup_expr uuid:=gen_random_uuid(); dup_req uuid; dup_platform uuid; dup_admission uuid; dup_name text;",
+      "            BEGIN",
+      "                SET CONSTRAINTS ALL DEFERRED;",
+      "                INSERT INTO simulation_intent(account_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,",
+      "                    inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,",
+      "                    neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha)",
+      "                VALUES(a,dup_unit,'r','b','regular','duplicate',1,x,raw_id,now(),'PUBLISHED',1,now(),",
+      "                    'EQUITY','ZZZ',1,'TEST',0,'NONE',0,'ON','VERIFY','OFF','FASTEXPR',false,'OFF',x);",
+      "                INSERT INTO research_expression(account_id,expression_id,research_id,batch_id,unit_id,member_count,member_no,",
+      "                    expression,payload_sha,validation_status,declaration,field_count,key_sha,history_fingerprint,local_fingerprint)",
+      "                    SELECT account_id,dup_expr,research_id,batch_id,dup_unit,1,1,expression,payload_sha,validation_status,",
+      "                           declaration,field_count,key_sha,history_fingerprint,local_fingerprint",
+      "                    FROM research_expression WHERE unit_id=unit AND member_no=1;",
+      "                INSERT INTO expression_field SELECT account_id,dup_expr,batch_id,pool_id,field_id,definition_sha,",
+      "                    field_count,member_pos,field_role FROM expression_field WHERE expression_id=(",
+      "                        SELECT expression_id FROM research_expression WHERE unit_id=unit AND member_no=1);",
+      "                SET CONSTRAINTS ALL IMMEDIATE;",
+      "                dup_req:=pg_temp.sim_proof(a,proj,dup_intent,'simulation_request',raw_id,x,x);",
+      "                UPDATE simulation_intent SET status='PREPARED',intent_id=dup_intent,request_id=dup_req,request_sha=x,revision=2 WHERE unit_id=dup_unit;",
+      "                PERFORM reserve_unit(a,dup_intent,x);",
+      "                dup_platform:=pg_temp.sim_proof(a,proj,dup_intent,'platform_request',dup_req,x,submission_manifest(a,dup_unit));",
+      "                dup_admission:=pg_temp.sim_proof(a,proj,dup_att,'submission_admission',dup_platform,x);",
+      "",
+      "            INSERT INTO race_inputs VALUES (3,a,dup_intent,x,dup_att,dup_platform,dup_admission,NULL,NULL,NULL);",
+      "        END;",
+      "        EXIT;",
+      "    END LOOP;",
+      "    SET CONSTRAINTS ALL IMMEDIATE;",
+      "END $research$;",
+      "COMMIT;"
+    ]
+  }
+}

@@ -1,0 +1,1075 @@
+{
+  "subject": "2026-12-21 PostgreSQL 38 表联合复审，DB-01–10",
+  "file_sha256_lf": {
+    "research_schema.sql": "72682abd6b8a9a7e58a54f4ada9be7e85e8960936ea44b898c2fd0a2587e63a0",
+    "contract_examples.sql": "a6d793fb94f7f42c1d710da83da8a70bb63e63beb75c35a76902a0a90995f87d",
+    "data_dictionary.html": "33a17a6b6b7821ec03e7f15fac3a3b738403c9df64c84c8c7825ab4f2daf71bc"
+  },
+  "scope": "复核现行 SQL 与文件实现间的差异。独立 PostgreSQL 15.20，合成数据和合成凭据，未使用实际平台、模型或用户数据。接受合成授权不代表实际应用会签发该授权。",
+  "baseline": [
+    "PostgreSQL 15.20, compiled by Visual C++ build 1944, 64-bit",
+    "created [",
+    "  { relkind: 'c', count: '3' },",
+    "  { relkind: 'i', count: '184' },",
+    "  { relkind: 'r', count: '38' },",
+    "  { relkind: 'v', count: '22' }",
+    "] [ { functions: '73' } ] [ { triggers: '86' } ]",
+    "contracts [",
+    "  [",
+    "    {",
+    "      outcome: 'Catalog, membership, usage, capacity, simulations and review checks passed'",
+    "    }",
+    "  ],",
+    "  []",
+    "] remaining [ { row_count: 0 } ]",
+    "prepared 6",
+    "trace empty 1 rows",
+    "trace preview 2 rows",
+    "trace 7 linked batch 6 pending targets [ 'B' ] audit rows 1",
+    "DB04 two recovery permits blocked=true 23514 Original request or recovery position changed",
+    "DB04 after recovery {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "DB04 disconnect before completion commit blocked=true 23505 submission_guard",
+    "DB04 after connection loss {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "REPEATABLE READ blocked before locks 25001",
+    "SERIALIZABLE blocked before locks 25001",
+    "DB04 commit before competing admission blocked=true 23514 Known backtest member",
+    "DB04 after completed handoff {",
+    "  status: 'RESPONSE_RECEIVED',",
+    "  same_charge: true,",
+    "  pending: 0,",
+    "  held: 0,",
+    "  history: 2,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "last expression { blocked: true, code: '23514', message: 'Expression budget exceeded' }",
+    "batch close versus model reservation {",
+    "  blocked: true,",
+    "  code: '23514',",
+    "  message: 'Model work outside active batch or Dataset'",
+    "}",
+    "last slot { blocked: true, code: '23514', message: 'Invalid launch reservation' }",
+    "manual etag { blocked: true, code: '40001', message: 'Stale manual ETag' }",
+    "editor privileges: 4 forbidden commands denied",
+    "passed"
+  ],
+  "previous_issue_status": {
+    "closed_within_original_sql_scenario": [
+      "P0-1",
+      "P1-01",
+      "P1-06",
+      "P1-08",
+      "P1-12"
+    ],
+    "partially_closed": [
+      "P0-2",
+      "P0-3",
+      "P1-02",
+      "P1-03",
+      "P1-04",
+      "P1-05",
+      "P1-07",
+      "P1-09",
+      "P1-10",
+      "P1-11",
+      "P1-13",
+      "P1-14"
+    ]
+  },
+  "replay": [
+    "仅在专用空库运行。按 LF 规范化并比对三份文件摘要。先执行 research_schema.sql。原版 contract_examples.sql 可单独执行，结束后数据回滚。baseline 的多连接检查另用专用库，步骤见同日 postgresql_38_table_validation_20261221.json。",
+    "取原 contract_examples.sql 的逐行数组 lines。按 fragments 数组逆序处理每项 f，令 i = f[\"before_line\"] - 1，将 lines[i] 替换为换行拼接 f[\"sql_lines\"] 与原 lines[i]。不得先增删数组元素或按行号重排同位置片段。",
+    "用换行拼接 lines，在同一个新连接运行，收集 NOTICE 和结尾的 ROLLBACK。按各片段的 notices 对比，不按片段编号猜测发出顺序。异常文字可能因版本或执行计划不同而变化。通过表示原脚本完成，反例是否被接受需逐条核对。",
+    "V01 的 6 个 hex 输入分别以 Python json.loads 解码，直接调用 workbench.persistence.records._validate_workbench_records 与 workbench_revision。对应 SHA-256 摘要全部吻合。实际浏览器另有序列化步骤。",
+    "committed_history 专用另一套仅装载 DDL 的空库。A、B 使用两个独立连接，按数组顺序执行，除样例中显式事务外各语句自动提交。第一条的 [fixture 1..1680] 表示原 contract_examples.sql 前 1680 行，不插入 fragments，紧接下列文本。仅此组保留合成行供另一连接确认，随后停止隔离实例。"
+  ],
+  "original_outcome": "Catalog, membership, usage, capacity, simulations and review checks passed",
+  "rolled_back_rows_remaining": 0,
+  "notice_count": 46,
+  "manual_accepted_by_python": [
+    {
+      "label": "basic",
+      "case": {
+        "dataset": "D1，D2",
+        "delay": 0,
+        "history": [
+          {
+            "at": "2026-12-21T09:00:01.001+08:00",
+            "phase": "review"
+          }
+        ],
+        "id": "a",
+        "name": "测试资产",
+        "phase": "review",
+        "region": "ZZZ",
+        "workflow": "regular"
+      },
+      "hash": "e41e92de929f7992c020381a5622b28b3b700560620f30b6824d3939af93836e"
+    },
+    {
+      "label": "nul",
+      "case": {
+        "dataset": "D1，D2",
+        "delay": 0,
+        "extra": "\u0000",
+        "history": [
+          {
+            "at": "2026-12-21T09:00:01.001+08:00",
+            "phase": "review"
+          }
+        ],
+        "id": "a",
+        "name": "测试资产",
+        "phase": "review",
+        "region": "ZZZ",
+        "workflow": "regular"
+      },
+      "hash": "717120b44e862b1992c26b872ab99f28bd6b7e5014bbaeb8f6e91e10f76129ca"
+    },
+    {
+      "label": "nbsp",
+      "case": {
+        "dataset": "D1， D2 ",
+        "delay": 0,
+        "history": [
+          {
+            "at": "2026-12-21T09:00:01.001+08:00",
+            "phase": "review"
+          }
+        ],
+        "id": "a",
+        "name": "测试资产",
+        "phase": "review",
+        "region": "ZZZ",
+        "workflow": "regular"
+      },
+      "hash": "0550943e3ce2c225cdcd9a46610e883d7ceb16e32a3e042bb0f2a149dd4a7ef7"
+    },
+    {
+      "label": "wide",
+      "case": {
+        "dataset": "D1，　D2　",
+        "delay": 0,
+        "history": [
+          {
+            "at": "2026-12-21T09:00:01.001+08:00",
+            "phase": "review"
+          }
+        ],
+        "id": "a",
+        "name": "测试资产",
+        "phase": "review",
+        "region": "ZZZ",
+        "workflow": "regular"
+      },
+      "hash": "a99b1bdc3500f46086eeea3f4bf8f2748bf4a6c7f42b83d011fd9bd1ed7beb24"
+    },
+    {
+      "label": "week",
+      "case": {
+        "dataset": "D1，D2",
+        "delay": 0,
+        "history": [
+          {
+            "at": "2026-W01-1T09:00:01.001+08:00",
+            "phase": "review"
+          }
+        ],
+        "id": "a",
+        "name": "测试资产",
+        "phase": "review",
+        "region": "ZZZ",
+        "workflow": "regular"
+      },
+      "hash": "e98b99c0b332fd9b2c633e42e715c1a4708053e41073a953804f33311e2967bb"
+    },
+    {
+      "label": "iso_comma",
+      "case": {
+        "dataset": "D1，D2",
+        "delay": 0,
+        "history": [
+          {
+            "at": "2026-12-21T09:00:01,001+08:00",
+            "phase": "review"
+          }
+        ],
+        "id": "a",
+        "name": "测试资产",
+        "phase": "review",
+        "region": "ZZZ",
+        "workflow": "regular"
+      },
+      "hash": "659649fa7a69c095322990a4c1137ab98cf3dbf4a1fc308d0683cc7a0833bf7e"
+    }
+  ],
+  "committed_history": [
+    {
+      "connection": "A",
+      "sql": "[fixture 1..1680]\n        EXIT;\n    END LOOP;\n    SET CONSTRAINTS ALL IMMEDIATE;\nEND $research$;\nCOMMIT;",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SET search_path=ar,pg_catalog",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,i.account_id,'history_sync',s.platform_request_id,i.request_sha) IS NOT NULL AS prepared FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "prepared": true
+        }
+      ]
+    },
+    {
+      "connection": "B",
+      "sql": "INSERT INTO backtest_fingerprint(account_id,domain_key,contract,fingerprint,source_id,observed_at) SELECT i.account_id,'PLATFORM_REGULAR','backtest_v2',m.history_fingerprint,e.evidence_id,clock_timestamp() FROM simulation_intent i JOIN research_expression m USING(account_id,unit_id) JOIN research_evidence e ON e.account_id=i.account_id AND e.kind='history_sync' WHERE i.group_key='unit-1' AND m.member_no=1 LIMIT 1",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT mark_post_started(i.account_id,i.intent_id,i.request_sha,s.attempt_id,pg_temp.sim_proof(i.account_id,r.project_id,s.attempt_id,'post_started',s.platform_request_id,i.request_sha,submission_manifest(i.account_id,i.unit_id))) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Known backtest member"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT settle_attempt(i.account_id,i.intent_id,i.request_sha,s.attempt_id,'PROVEN_UNSENT',pg_temp.sim_proof(i.account_id,r.project_id,s.attempt_id,'proven_unsent',s.platform_request_id,i.request_sha,NULL,'submission_gate_v1')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "settle_attempt": ""
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT admit_attempt(i.account_id,i.intent_id,i.request_sha,'12340000-0000-4000-8000-000000000000','launch',s.platform_request_id,pg_temp.sim_proof(i.account_id,r.project_id,'12340000-0000-4000-8000-000000000000','recovery_authorization',s.settlement_id,i.request_sha),s.attempt_id) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Known backtest member"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',pg_temp.sim_proof(i.account_id,r.project_id,i.intent_id,'cancel_unsubmitted',i.request_id,i.request_sha)) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Illegal unit transition"
+    },
+    {
+      "connection": "A",
+      "sql": "UPDATE research_batch SET status='stopped',reason_code='known_history',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Pending model or simulation still reserves this batch"
+    },
+    {
+      "connection": "B",
+      "sql": "SELECT i.status AS unit_status, s.status AS attempt_status,task_has_unsettled(i.account_id,r.task_id) AS unsettled, (SELECT count(*)::int FROM research_expression WHERE key_held) AS held, (SELECT count(*)::int FROM submission_attempt WHERE settled_at IS NULL) AS pending FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "unit_status": "OUTCOME_UNKNOWN",
+          "attempt_status": "PROVEN_UNSENT",
+          "unsettled": true,
+          "held": 0,
+          "pending": 0
+        }
+      ]
+    }
+  ],
+  "fragments": [
+    {
+      "id": "V01",
+      "test": "手工规范字节与原 Python 校验的兼容性",
+      "before_line": 235,
+      "sql_lines": [
+        "BEGIN",
+        "            ASSERT replace_manual_records(project_ref,tag,decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex'))='e41e92de929f7992c020381a5622b28b3b700560620f30b6824d3939af93836e';",
+        "            ASSERT (SELECT manual_bytes=decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex') FROM read_manual_records(project_ref));",
+        "            RAISE NOTICE 'R4-P13 basic accepted bytes and ETag';",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P13 basic rejected % %',SQLSTATE,SQLERRM; END;",
+        "",
+        "        BEGIN",
+        "            ASSERT replace_manual_records(project_ref,tag,decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c226578747261223a225c7530303030222c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex'))='717120b44e862b1992c26b872ab99f28bd6b7e5014bbaeb8f6e91e10f76129ca';",
+        "            ASSERT (SELECT manual_bytes=decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c226578747261223a225c7530303030222c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex') FROM read_manual_records(project_ref));",
+        "            RAISE NOTICE 'R4-P13 nul accepted bytes and ETag';",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P13 nul rejected % %',SQLSTATE,SQLERRM; END;",
+        "",
+        "        BEGIN",
+        "            ASSERT replace_manual_records(project_ref,tag,decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8cc2a04432c2a0222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex'))='0550943e3ce2c225cdcd9a46610e883d7ceb16e32a3e042bb0f2a149dd4a7ef7';",
+        "            ASSERT (SELECT manual_bytes=decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8cc2a04432c2a0222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex') FROM read_manual_records(project_ref));",
+        "            RAISE NOTICE 'R4-P13 nbsp accepted bytes and ETag';",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P13 nbsp rejected % %',SQLSTATE,SQLERRM; END;",
+        "",
+        "        BEGIN",
+        "            ASSERT replace_manual_records(project_ref,tag,decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8ce380804432e38080222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex'))='a99b1bdc3500f46086eeea3f4bf8f2748bf4a6c7f42b83d011fd9bd1ed7beb24';",
+        "            ASSERT (SELECT manual_bytes=decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8ce380804432e38080222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex') FROM read_manual_records(project_ref));",
+        "            RAISE NOTICE 'R4-P13 wide accepted bytes and ETag';",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P13 wide rejected % %',SQLSTATE,SQLERRM; END;",
+        "",
+        "        BEGIN",
+        "            ASSERT replace_manual_records(project_ref,tag,decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d5730312d315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex'))='e98b99c0b332fd9b2c633e42e715c1a4708053e41073a953804f33311e2967bb';",
+        "            ASSERT (SELECT manual_bytes=decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d5730312d315430393a30303a30312e3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex') FROM read_manual_records(project_ref));",
+        "            RAISE NOTICE 'R4-P13 week accepted bytes and ETag';",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P13 week rejected % %',SQLSTATE,SQLERRM; END;",
+        "",
+        "        BEGIN",
+        "            ASSERT replace_manual_records(project_ref,tag,decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312c3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex'))='659649fa7a69c095322990a4c1137ab98cf3dbf4a1fc308d0683cc7a0833bf7e';",
+        "            ASSERT (SELECT manual_bytes=decode('7b22616c70686173223a5b7b22636173654964223a2261222c2264617461736574223a224432222c226964223a226f6e65222c226d657472696373223a7b226c6f63616c223a302c22736861727065223a312e307d2c226e616d65223a22416c706861222c22737461747573223a66616c73657d5d2c226361736573223a5b7b2264617461736574223a224431efbc8c4432222c2264656c6179223a302c22686973746f7279223a5b7b226174223a22323032362d31322d32315430393a30303a30312c3030312b30383a3030222c227068617365223a22726576696577227d5d2c226964223a2261222c226e616d65223a22e6b58be8af95e8b584e4baa7222c227068617365223a22726576696577222c22726567696f6e223a225a5a5a222c22776f726b666c6f77223a22726567756c6172227d5d2c2276657273696f6e223a317d','hex') FROM read_manual_records(project_ref));",
+        "            RAISE NOTICE 'R4-P13 iso_comma accepted bytes and ETag';",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P13 iso_comma rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-P13 basic accepted bytes and ETag",
+        "R4-P13 nul rejected 23514 Invalid JSON, number or phase date in manual collection",
+        "R4-P13 nbsp rejected 23514 Manual Alpha violates Case scope",
+        "R4-P13 wide rejected 23514 Manual Alpha violates Case scope",
+        "R4-P13 week rejected 23514 Invalid JSON, number or phase date in manual collection",
+        "R4-P13 iso_comma rejected 23514 Invalid JSON, number or phase date in manual collection"
+      ]
+    },
+    {
+      "id": "V02",
+      "test": "继续授权后再普通恢复的有效模式",
+      "before_line": 843,
+      "sql_lines": [
+        "BEGIN",
+        "    UPDATE task_execution SET status='exited',exited_at=now(),closed_at=now(),",
+        "        exit_receipt_id=pg_temp.fixture_evidence(a,proj,'launch_exit','launch','continuing',raw_id,'{}'::jsonb)",
+        "    WHERE launch_id='continuing';",
+        "    INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)",
+        "        VALUES(a,'resuming','other-task',3,'running',raw_id,now(),'runtime',1,1,now());",
+        "    PERFORM pg_temp.start_fixture_session(a,proj,'resuming','other-run','resuming-session',raw_id,x,'resume');",
+        "    PERFORM require_active_execution(a,'other-run','resuming','batch');",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'ROOT-continue original=false second=true third(resume)=%',effective_continuation(a,'other-run');",
+        "    RAISE SQLSTATE 'ZD002';",
+        "EXCEPTION WHEN SQLSTATE 'ZD002' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'ROOT-continue % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "ROOT-continue original=false second=true third(resume)=f"
+      ]
+    },
+    {
+      "id": "V03",
+      "test": "字段预研登记模型调用",
+      "before_line": 952,
+      "sql_lines": [
+        "BEGIN",
+        "                INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,",
+        "                    attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "                VALUES(a,'pre-launch','forbidden-model','matched-pre','pre-batch','D1','lead','field',1,x,x,y,raw_id,",
+        "                    'IN_FLIGHT','{}',now(),'analyze_field_semantics','local',1);",
+        "                RAISE NOTICE 'R4-P03 accepted model reservation for diagnostic-only prestudy %',(SELECT call_id FROM model_call WHERE call_id='forbidden-model');",
+        "                RAISE SQLSTATE 'ZX403';",
+        "            EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "                 WHEN OTHERS THEN RAISE NOTICE 'R4-P03 rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-P03 accepted model reservation for diagnostic-only prestudy forbidden-model"
+      ]
+    },
+    {
+      "id": "V04",
+      "test": "零槽画像计划的非画像生成调用",
+      "before_line": 986,
+      "sql_lines": [
+        "BEGIN",
+        "            INSERT INTO model_call(account_id,launch_id,call_id,research_id,dataset_id,role_name,position_key,",
+        "                attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "            VALUES(a,'again','off-plan-model','profile-run','other-dataset','lead','not-in-plan',1,x,x,y,raw_id,",
+        "                'IN_FLIGHT','{}',now(),'production_expression_generation','local',1);",
+        "            RAISE NOTICE 'R4-P02 unexpected profile model % no corresponding item=%',",
+        "                (SELECT call_task FROM model_call WHERE call_id='off-plan-model'),",
+        "                NOT EXISTS (SELECT FROM research_item WHERE research_id='profile-run');",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P02 rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-P02 unexpected profile model production_expression_generation no corresponding item=t"
+      ]
+    },
+    {
+      "id": "V05",
+      "test": "待核对批次与任务完成",
+      "before_line": 1343,
+      "sql_lines": [
+        "BEGIN",
+        "            UPDATE research_batch SET status='pending',reason_code='WAITING_ATTRIBUTION',revision=2 WHERE batch_id='once';",
+        "            UPDATE research_task SET status='completed',revision=y WHERE task_id='single';",
+        "            RAISE NOTICE 'R4-P05 task=% batch=% task_has_unsettled=%',",
+        "                (SELECT status FROM task_summary WHERE task_id='single'),",
+        "                (SELECT status FROM research_batch WHERE batch_id='once'),task_has_unsettled(a,'single');",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P05 rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-P05 task=completed batch=pending task_has_unsettled=f"
+      ]
+    },
+    {
+      "id": "V06",
+      "test": "失败结算后覆盖游标和原因",
+      "before_line": 1345,
+      "sql_lines": [
+        "BEGIN",
+        "            UPDATE research_batch SET reason_code='CHANGED',outcome='{\"unexpected\":true}',generation_cursor=123,revision=revision+1",
+        "                WHERE batch_id='once';",
+        "            RAISE NOTICE 'R4-P05B settled failure cursor=% reason=%',",
+        "                (SELECT generation_cursor FROM research_batch WHERE batch_id='once'),",
+        "                (SELECT reason_code FROM research_batch WHERE batch_id='once');",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P05B rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-P05B settled failure cursor=123 reason=CHANGED"
+      ]
+    },
+    {
+      "id": "V07",
+      "test": "无活动代次的画像工作项推进",
+      "before_line": 1016,
+      "sql_lines": [
+        "BEGIN",
+        "            INSERT INTO research_item(account_id,item_id,research_id,kind,position_key,status,revision,details,updated_at,",
+        "                    stage,target_id,packet_no,action,input_id,input_sha,plan_sha,item_sha,profile_key_sha)",
+        "                VALUES(a,gen_random_uuid(),'profile-run','profile',repeat('e',64),'PENDING',1,'{}',now(),",
+        "                    'family_semantics','F',999,'BUILD',raw_id,x,x,x,y);",
+        "            UPDATE research_item SET status='INPUT_FROZEN',revision=2",
+        "                WHERE research_id='profile-run' AND position_key=repeat('e',64);",
+        "            UPDATE research_item SET status='DECISION_RECORDED',revision=3",
+        "                WHERE research_id='profile-run' AND position_key=repeat('e',64);",
+        "            RAISE NOTICE 'R4-P11A after isolated generation, item status=% model_calls=% open launches=%',",
+        "                (SELECT status FROM research_item WHERE position_key=repeat('e',64) AND research_id='profile-run'),",
+        "                (SELECT count(*) FROM model_call WHERE research_id='profile-run'),",
+        "                (SELECT count(*) FROM task_execution WHERE task_id='preview' AND closed_at IS NULL);",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN RAISE NOTICE 'R4-P11A rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-P11A after isolated generation, item status=DECISION_RECORDED model_calls=0 open launches=0"
+      ]
+    },
+    {
+      "id": "V08",
+      "test": "生成游标、调用位置、终态与同源跨轮快照",
+      "before_line": 1307,
+      "sql_lines": [
+        "-- 各子事务强制回滚。用 NOTICE 保留实际到达的状态。",
+        "    BEGIN",
+        "        UPDATE research_batch SET generation_cursor=1,generation_outcome='generating',",
+        "            status='completed',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';",
+        "        RAISE NOTICE 'arch.generation: closed while generating %',(SELECT status FROM research_batch WHERE batch_id='b');",
+        "        UPDATE research_batch SET generation_cursor=9876,generation_outcome='rewritten',outcome='{\"result\":\"replaced\"}',",
+        "            revision=revision+1 WHERE batch_id='b';",
+        "        RAISE NOTICE 'arch.generation: settled cursor %',(SELECT generation_cursor FROM research_batch WHERE batch_id='b');",
+        "        RAISE SQLSTATE 'PZ001';",
+        "    EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.generation rejected % %',SQLSTATE,SQLERRM; END;",
+        "    BEGIN",
+        "        UPDATE research_batch SET status='completed',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';",
+        "        INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,",
+        "          invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "        VALUES(a,'launch','unbound-after-close','r',NULL,'D1','lead','unbound',1,",
+        "               x,x,y,raw_id,'IN_FLIGHT','{}',now(),'analyze_field_semantics','local',1);",
+        "        RAISE NOTICE 'arch.model: closed-batch semantic call without batch %',(SELECT status FROM model_call WHERE call_id='unbound-after-close');",
+        "        RAISE SQLSTATE 'PZ001';",
+        "    EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.model rejected % %',SQLSTATE,SQLERRM; END;",
+        "    BEGIN",
+        "        UPDATE research_task SET stop_requested_at=now() WHERE task_id='t';",
+        "        UPDATE research_batch SET generation_cursor=1987,revision=revision+1 WHERE batch_id='b';",
+        "        RAISE NOTICE 'arch.cursor: advanced after stop %',(SELECT generation_cursor FROM research_batch WHERE batch_id='b');",
+        "        RAISE SQLSTATE 'PZ001';",
+        "    EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.cursor rejected % %',SQLSTATE,SQLERRM; END;",
+        "    BEGIN",
+        "        UPDATE research_batch SET status='failed',settled_at=clock_timestamp(),reason_code='NO_INPUTS',revision=revision+1 WHERE batch_id='opt';",
+        "        INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,",
+        "            retention_key,bytes_sha,canonical_sha,definition_sha,region,observed_at,provenance)",
+        "        SELECT a,gen_random_uuid(),proj,'optimization_source','r4-new-snap','SRC','source_regular','fixture',",
+        "            retention_key,bytes_sha,y,x,'ZZZ',now(),'{}' FROM research_evidence WHERE evidence_id=raw_id;",
+        "        INSERT INTO research_batch(account_id,research_id,batch_id,native_run_id,attempt_no,region,inputs_id,status,revision,created_at,updated_at,",
+        "           source_id,source_snapshot_id,source_sha,properties_sha)",
+        "        SELECT a,'o','opt-r4-next','native-r4',2,'ZZZ',raw_id,'running',1,now(),now(),'r4-new-snap',",
+        "           evidence_id,canonical_sha,definition_sha FROM research_evidence WHERE owner_id='r4-new-snap';",
+        "        RAISE NOTICE 'arch.native: same source id but changed properties across rounds %',(SELECT count(DISTINCT properties_sha) FROM research_batch WHERE research_id='o');",
+        "        RAISE SQLSTATE 'PZ001';",
+        "    EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.native rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "arch.generation: closed while generating completed",
+        "arch.generation: settled cursor 9876",
+        "arch.model: closed-batch semantic call without batch IN_FLIGHT",
+        "arch.cursor: advanced after stop 1987",
+        "arch.native: same source id but changed properties across rounds 2"
+      ]
+    },
+    {
+      "id": "V09",
+      "test": "已发布组退回暂缓，跨代次无派发扣记",
+      "before_line": 1531,
+      "sql_lines": [
+        "BEGIN",
+        "                UPDATE research_batch SET status='held',reason_code='NO_SUBMISSION',revision=revision+1 WHERE batch_id='b';",
+        "                RAISE NOTICE 'arch.held: uncharged held with unprepared published group %, unresolved slots %',",
+        "                    (SELECT status FROM simulation_intent WHERE unit_id=unit),",
+        "                    (SELECT unresolved_batches FROM combination_progress WHERE combination_id='first' AND research_id='r');",
+        "                RAISE SQLSTATE 'PZ001';",
+        "            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.held rejected % %',SQLSTATE,SQLERRM; END;",
+        "            BEGIN",
+        "                UPDATE task_execution SET status='exited',closed_at=now(),exited_at=now(),",
+        "                    exit_receipt_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='exit-launch') WHERE launch_id='launch';",
+        "                INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)",
+        "                    VALUES(a,'r4-launch','t',2,'running',raw_id,now(),'runtime',1,2,now());",
+        "                PERFORM pg_temp.start_fixture_session(a,proj,'r4-launch','r','r4-exec',raw_id,x,'resume');",
+        "                BEGIN",
+        "                    PERFORM require_active_execution(a,'r','launch','charge','b',intent);",
+        "                    RAISE NOTICE 'arch.stale: old launch accepted unexpectedly';",
+        "                EXCEPTION WHEN check_violation THEN RAISE NOTICE 'arch.stale: old launch denied %',SQLERRM; END;",
+        "                PERFORM prepare_unit(a,unit,intent,pg_temp.sim_proof(a,proj,intent,'simulation_request',raw_id,x,x),x);",
+        "                PERFORM reserve_unit(a,intent,x);",
+        "                RAISE NOTICE 'arch.stale: no launch arg accepted, charged %, new dispatch count %',",
+        "                    (SELECT charged_at IS NOT NULL FROM simulation_intent WHERE unit_id=unit),",
+        "                    (SELECT count(*) FROM research_event WHERE launch_id='r4-launch' AND dispatch_id IS NOT NULL);",
+        "                RAISE SQLSTATE 'PZ001';",
+        "            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.stale rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "arch.held: uncharged held with unprepared published group PUBLISHED, unresolved slots 0",
+        "arch.stale: old launch denied Active admitted launch required",
+        "arch.stale: no launch arg accepted, charged t, new dispatch count 0"
+      ]
+    },
+    {
+      "id": "V10",
+      "test": "单意图恢复路径接受首次发送标记",
+      "before_line": 1582,
+      "sql_lines": [
+        "-- Insert before contract_examples.sql L1582. Use a new authorized single-intent generation on an unsent PREPARED Super intent.",
+        "-- No actual network operation. The application RecoveryInspector rejects PREPARED.",
+        "IF n=2 THEN",
+        "    DECLARE pl uuid; admission uuid; man text;",
+        "    BEGIN",
+        "        SET CONSTRAINTS ALL IMMEDIATE;",
+        "        UPDATE task_execution l SET status='exited',closed_at=now(),exited_at=now(),",
+        "            exit_receipt_id=(SELECT evidence_id FROM research_evidence e WHERE e.account_id=l.account_id",
+        "                AND e.owner_id=l.launch_id AND e.kind='launch_exit')",
+        "            WHERE l.launch_id='launch-s';",
+        "        UPDATE research_task SET status='exited' WHERE task_id='t-s';",
+        "        UPDATE research_task SET status='queued' WHERE task_id='t-s';",
+        "        INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)",
+        "            VALUES(a,'r4-next','t-s',2,'running',raw_id,now(),'runtime',1,1,now());",
+        "        UPDATE research_task SET status='recovering' WHERE task_id='t-s';",
+        "        PERFORM pg_temp.start_fixture_session(a,proj,'r4-next','s','r4-next-session',raw_id,x,'intent',intent::text);",
+        "        RAISE NOTICE 'R4_RECOVERY admitted PREPARED intent';",
+        "        PERFORM reserve_unit(a,intent,x);",
+        "        man:=submission_manifest(a,unit);",
+        "        pl:=pg_temp.sim_proof(a,proj,intent,'platform_request',request_ref,x,man);",
+        "        admission:=pg_temp.sim_proof(a,proj,att,'submission_admission',pl,x,NULL,'fixture_v1','r4-next');",
+        "        PERFORM admit_attempt(a,intent,x,att,'r4-next',pl,admission);",
+        "        PERFORM mark_post_started(a,intent,x,att,pg_temp.sim_proof(a,proj,att,'post_started',pl,x,man));",
+        "        RAISE NOTICE 'R4_RECOVERY permit_first_post=%',EXISTS(SELECT FROM submission_attempt WHERE attempt_id=att AND marker_id IS NOT NULL);",
+        "        RAISE SQLSTATE 'ZA403';",
+        "    EXCEPTION WHEN SQLSTATE 'ZA403' THEN NULL;",
+        "        WHEN OTHERS THEN RAISE NOTICE 'R4_RECOVERY % %',SQLSTATE,SQLERRM; END;",
+        "END IF;"
+      ],
+      "notices": [
+        "R4_RECOVERY admitted PREPARED intent",
+        "R4_RECOVERY permit_first_post=t"
+      ]
+    },
+    {
+      "id": "V11",
+      "test": "优化后核验时序与未核实即判失败",
+      "before_line": 1613,
+      "sql_lines": [
+        "-- Insert before contract_examples.sql L1613 inside n=6, after rejection of source as its own result.",
+        "-- A valid distinct readback followed by an unverified failure or pre-dated source check.",
+        "DECLARE rd uuid; rid uuid:=gen_random_uuid(); old_check uuid:=gen_random_uuid(); assessment alpha_review;",
+        "BEGIN",
+        "    rd:=pg_temp.sim_readback(a,proj,unit,settlement_ref,'REGULAR','r4-alpha');",
+        "    INSERT INTO alpha_result(account_id,result_id,project_id,research_id,unit_id,attempt_id,member_no,",
+        "        alpha_id,readback_id,verified_at,long_count,short_count,sharpe)",
+        "    VALUES(a,rid,proj,run_ref,unit,att,1,'r4-alpha',rd,clock_timestamp(),0,1,1.2);",
+        "    UPDATE simulation_intent SET status='READ_BACK',revision=revision+1,readback_id=rd WHERE unit_id=unit;",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    assessment.account_id:=a; assessment.project_id:=proj; assessment.result_id:=rid;",
+        "    assessment.review_no:=1; assessment.review_id:=gen_random_uuid(); assessment.candidate_id:='r4-assessment';",
+        "    assessment.source_ref:='r4-source'; assessment.candidate_ref:='branch'; assessment.candidate_status:='FAILED';",
+        "    assessment.preferred_status:='NOT_CANDIDATE'; assessment.policy_sha:=x; assessment.evidence_sha:=y;",
+        "    assessment.peer_count:=0; assessment.ra_fail_count:=1; assessment.audit:=review;",
+        "    assessment.reviewed_at:=clock_timestamp();",
+        "    assessment.audit_id:=pg_temp.fixture_evidence(a,proj,'qualification','review',assessment.review_id::text,",
+        "        rd,jsonb_build_object('alpha_id','r4-alpha','reviewed_at',assessment.reviewed_at,",
+        "            'assessment',to_jsonb(assessment)-ARRAY['audit_id','reviewed_at'],'peers','[]'::jsonb),x,y);",
+        "    BEGIN",
+        "        PERFORM publish_assessment(assessment,'[]');",
+        "        RAISE NOTICE 'R4_WITHOUT_AFTERCHECK latest=%',(SELECT recorded_candidate FROM alpha_latest WHERE result_id=rid);",
+        "    EXCEPTION WHEN check_violation THEN RAISE NOTICE 'R4_WITHOUT_AFTERCHECK % %',SQLSTATE,SQLERRM; END;",
+        "    INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,",
+        "        retention_key,bytes_sha,parent_id,source_sha,definition_sha,observed_at,provenance)",
+        "        SELECT a,old_check,proj,'branch','branch','r4-stale-source','source_after','fixture',e.retention_key,",
+        "            e.bytes_sha,rd,e.source_sha,e.definition_sha,now()-interval '1 day','{}'",
+        "        FROM research_evidence e WHERE e.account_id=a AND e.usage_key='verify-opt';",
+        "    UPDATE optimization_branch SET aftercheck_id=old_check WHERE account_id=a AND branch_id='branch';",
+        "    RAISE NOTICE 'R4_STALE_CHECK accepted=%',FOUND;",
+        "    RAISE SQLSTATE 'ZA404';",
+        "EXCEPTION WHEN SQLSTATE 'ZA404' THEN NULL;",
+        "    WHEN OTHERS THEN RAISE NOTICE 'R4_AFTERCHECK % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4_WITHOUT_AFTERCHECK latest=FAILED",
+        "R4_STALE_CHECK accepted=t"
+      ]
+    },
+    {
+      "id": "V12",
+      "test": "无关非 JSON 附件和发送标记",
+      "before_line": 1681,
+      "sql_lines": [
+        "IF n=1 THEN",
+        "    DECLARE bad_bytes bytea:=convert_to('private attachment','UTF8'); bh text:=encode(sha256(bad_bytes),'hex');",
+        "        diag text;",
+        "    BEGIN",
+        "        INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count) VALUES(a,'task:t',bh,bad_bytes,octet_length(bad_bytes));",
+        "        INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,retention_key,bytes_sha,observed_at,provenance)",
+        "        VALUES(a,gen_random_uuid(),proj,'task','t','attachment','task_artifact','fixture','task:t',bh,now(),'{}');",
+        "        PERFORM mark_post_started(a,intent,x,att,pg_temp.sim_proof(a,proj,att,'post_started',platform_ref,x,manifest));",
+        "        RAISE NOTICE 'ROOT-marker nonJSON accepted';",
+        "        RAISE SQLSTATE 'ZD001';",
+        "    EXCEPTION WHEN SQLSTATE 'ZD001' THEN NULL;",
+        "    WHEN OTHERS THEN GET STACKED DIAGNOSTICS diag=PG_EXCEPTION_CONTEXT;",
+        "        RAISE NOTICE 'ROOT-marker nonJSON % % %',SQLSTATE,SQLERRM,left(diag,125); END;",
+        "END IF;"
+      ],
+      "notices": [
+        "ROOT-marker nonJSON 22P02 invalid input syntax for type json JSON data, line 1: private...\nSQL expression \"OLD.status<>'SUBMITTING' OR NEW.status<>'SUBMITTING' OR NOT EXISTS ("
+      ]
+    },
+    {
+      "id": "V13",
+      "test": "预登记后命中历史，已证实未发仍无法终止",
+      "before_line": 1681,
+      "sql_lines": [
+        "-- Insert before contract_examples.sql L1681 (before the first normal marker).",
+        "-- A history sync is visible after admission. Rolling back only mark_post_started leaves this sync intact.",
+        "IF n=3 THEN",
+        "    DECLARE sync_id uuid; gate_id uuid; retry_id uuid:=gen_random_uuid(); retry_proof uuid; cancel_id uuid;",
+        "    BEGIN",
+        "        sync_id:=pg_temp.sim_proof(a,proj,a,'history_sync',platform_ref,x);",
+        "        INSERT INTO backtest_fingerprint(account_id,domain_key,contract,fingerprint,source_id,observed_at)",
+        "            SELECT a,'PLATFORM_REGULAR','backtest_v2',history_fingerprint,sync_id,now()",
+        "            FROM research_expression WHERE unit_id=unit AND member_no=1;",
+        "        BEGIN",
+        "            PERFORM mark_post_started(a,intent,x,att,pg_temp.sim_proof(a,proj,att,'post_started',platform_ref,x,manifest));",
+        "            RAISE EXCEPTION 'Marker allowed over history';",
+        "        EXCEPTION WHEN check_violation THEN RAISE NOTICE 'R4_MARK % %',SQLSTATE,SQLERRM; END;",
+        "        gate_id:=pg_temp.sim_proof(a,proj,att,'proven_unsent',platform_ref,x,NULL,'submission_gate_v1');",
+        "        PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',gate_id);",
+        "        retry_proof:=pg_temp.sim_proof(a,proj,retry_id,'recovery_authorization',gate_id,x);",
+        "        BEGIN",
+        "            PERFORM admit_attempt(a,intent,x,retry_id,'launch',platform_ref,retry_proof,att);",
+        "            RAISE EXCEPTION 'Readmitted over history';",
+        "        EXCEPTION WHEN check_violation THEN RAISE NOTICE 'R4_RETRY % %',SQLSTATE,SQLERRM; END;",
+        "        cancel_id:=pg_temp.sim_proof(a,proj,intent,'cancel_unsubmitted',request_ref,x);",
+        "        BEGIN",
+        "            PERFORM close_unsubmitted(a,intent,x,'CANCELLED_UNSENT',cancel_id);",
+        "            RAISE NOTICE 'R4_CANCEL accepted';",
+        "        EXCEPTION WHEN check_violation THEN RAISE NOTICE 'R4_CANCEL % %',SQLSTATE,SQLERRM; END;",
+        "        RAISE NOTICE 'R4_UNSENT state=% attempts_pending=% keys=% task_unsettled=%',",
+        "            (SELECT status FROM simulation_intent WHERE unit_id=unit),",
+        "            (SELECT count(*) FROM submission_attempt WHERE intent_id=intent AND settled_at IS NULL),",
+        "            (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held),",
+        "            task_has_unsettled(a,'t');",
+        "        BEGIN",
+        "            UPDATE research_batch SET status='stopped',reason_code='known_history',settled_at=clock_timestamp(),revision=revision+1",
+        "                WHERE account_id=a AND batch_id='b';",
+        "            RAISE NOTICE 'R4_BATCH closed';",
+        "        EXCEPTION WHEN check_violation THEN RAISE NOTICE 'R4_BATCH % %',SQLSTATE,SQLERRM; END;",
+        "        RAISE SQLSTATE 'ZA401';",
+        "    EXCEPTION WHEN SQLSTATE 'ZA401' THEN NULL; END;",
+        "END IF;"
+      ],
+      "notices": [
+        "R4_MARK 23514 Known backtest member",
+        "R4_RETRY 23514 Known backtest member",
+        "R4_CANCEL 23514 Illegal unit transition",
+        "R4_UNSENT state=OUTCOME_UNKNOWN attempts_pending=0 keys=0 task_unsettled=t",
+        "R4_BATCH 23514 Pending model or simulation still reserves this batch"
+      ]
+    },
+    {
+      "id": "V14",
+      "test": "关闭代次及删除后错误终态的账号占用",
+      "before_line": 1755,
+      "sql_lines": [
+        "DECLARE inconsistent uuid;",
+        "BEGIN",
+        "    inconsistent:=pg_temp.fixture_evidence(a,proj,'terminal_failure','submission_attempt',att::text,",
+        "        platform_ref,jsonb_build_object('status','RUNNING','resume_url',NULL,'children',jsonb_build_array(",
+        "          jsonb_build_object('status','FAILED'),jsonb_build_object('status','RUNNING'))),x,y);",
+        "    PERFORM settle_attempt(a,intent,x,att,'TERMINAL_FAILURE',inconsistent);",
+        "    SET CONSTRAINTS ALL IMMEDIATE;",
+        "    RAISE NOTICE 'R4_AFTER_EXIT_FAILURE occupied_before=4 after=% ack=% pending=% keys=%',",
+        "        (SELECT occupied FROM account_capacity WHERE account_id=a),",
+        "        (SELECT ack_at FROM submission_attempt WHERE attempt_id=att),",
+        "        (SELECT count(*) FROM submission_attempt WHERE attempt_id=att AND settled_at IS NULL),",
+        "        (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held);",
+        "    RAISE SQLSTATE 'ZA405';",
+        "EXCEPTION WHEN SQLSTATE 'ZA405' THEN NULL;",
+        "    WHEN OTHERS THEN RAISE NOTICE 'R4_INCOMPLETE_FAILURE % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4_AFTER_EXIT_FAILURE occupied_before=4 after=3 ack=<NULL> pending=0 keys=2"
+      ]
+    },
+    {
+      "id": "V15",
+      "test": "子项未决时的终态失败凭据",
+      "before_line": 1757,
+      "sql_lines": [
+        "-- Insert before contract_examples.sql L1757 for n=1 unknown multi-member request.",
+        "-- Contradictory terminal metadata under synthetic evidence. This is a trusted-issuer boundary probe.",
+        "DECLARE inconsistent uuid;",
+        "BEGIN",
+        "    inconsistent:=pg_temp.fixture_evidence(a,proj,'terminal_failure','submission_attempt',att::text,",
+        "        platform_ref,jsonb_build_object('status','RUNNING','resume_url',NULL,'children',jsonb_build_array(",
+        "          jsonb_build_object('status','FAILED'),jsonb_build_object('status','RUNNING'))),x,y);",
+        "    PERFORM settle_attempt(a,intent,x,att,'TERMINAL_FAILURE',inconsistent);",
+        "    RAISE NOTICE 'R4_INCOMPLETE_FAILURE ack=% pending=% keys=%',",
+        "        (SELECT ack_at FROM submission_attempt WHERE attempt_id=att),",
+        "        (SELECT count(*) FROM submission_attempt WHERE attempt_id=att AND settled_at IS NULL),",
+        "        (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held);",
+        "    RAISE SQLSTATE 'ZA405';",
+        "EXCEPTION WHEN SQLSTATE 'ZA405' THEN NULL;",
+        "    WHEN OTHERS THEN RAISE NOTICE 'R4_INCOMPLETE_FAILURE % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4_INCOMPLETE_FAILURE ack=<NULL> pending=0 keys=2"
+      ]
+    },
+    {
+      "id": "V16",
+      "test": "清单摘要匹配但子项未决的终态失败凭据",
+      "before_line": 1757,
+      "sql_lines": [
+        "DECLARE inconsistent uuid;",
+        "BEGIN",
+        "    inconsistent:=pg_temp.fixture_evidence(a,proj,'terminal_failure','submission_attempt',att::text,",
+        "        platform_ref,jsonb_build_object('status','RUNNING','resume_url',NULL,'children',jsonb_build_array(",
+        "          jsonb_build_object('status','FAILED'),jsonb_build_object('status','RUNNING'))),x,manifest);",
+        "    PERFORM settle_attempt(a,intent,x,att,'TERMINAL_FAILURE',inconsistent);",
+        "    RAISE NOTICE 'R4_WRONG_CHILD_MATCHING_DIGEST ack=% pending=% keys=%',",
+        "        (SELECT ack_at FROM submission_attempt WHERE attempt_id=att),",
+        "        (SELECT count(*) FROM submission_attempt WHERE attempt_id=att AND settled_at IS NULL),",
+        "        (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held);",
+        "    RAISE SQLSTATE 'ZA405';",
+        "EXCEPTION WHEN SQLSTATE 'ZA405' THEN NULL;",
+        "    WHEN OTHERS THEN RAISE NOTICE 'R4_WRONG_CHILD_MATCHING_DIGEST % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4_WRONG_CHILD_MATCHING_DIGEST ack=<NULL> pending=0 keys=2"
+      ]
+    },
+    {
+      "id": "V17",
+      "test": "重试时原始回执摘要和授权摘要的差异",
+      "before_line": 1844,
+      "sql_lines": [
+        "-- Insert before contract_examples.sql L1844, immediately before marking attempt #2.",
+        "-- Preserve the first immutable request and first preflight receipt digests across the recovery authorization.",
+        "DECLARE original jsonb; actual jsonb; marker uuid;",
+        "BEGIN",
+        "    SELECT post_binding(a,s.platform_request_id,s.admission_id) INTO STRICT original",
+        "        FROM submission_attempt s WHERE s.account_id=a AND s.intent_id=intent AND s.attempt_no=1;",
+        "    SELECT post_binding(a,s.platform_request_id,s.admission_id) INTO STRICT actual",
+        "        FROM submission_attempt s WHERE s.account_id=a AND s.intent_id=intent AND s.attempt_no=2;",
+        "    RAISE NOTICE 'R4_BIND same_request=% same_receipt=%',",
+        "        original->>'request_sha256'=actual->>'request_sha256',original->>'receipt_sha256'=actual->>'receipt_sha256';",
+        "    marker:=pg_temp.fixture_evidence(a,proj,'post_started','submission_attempt',att::text,platform_ref,",
+        "        original,x,manifest,'post:launch','fixture_v1');",
+        "    BEGIN",
+        "        PERFORM mark_post_started(a,intent,x,att,marker);",
+        "        RAISE NOTICE 'R4_ORIGINAL_RECEIPT accepted';",
+        "    EXCEPTION WHEN check_violation THEN RAISE NOTICE 'R4_ORIGINAL_RECEIPT % %',SQLSTATE,SQLERRM; END;",
+        "    RAISE SQLSTATE 'ZA402';",
+        "EXCEPTION WHEN SQLSTATE 'ZA402' THEN NULL; END;"
+      ],
+      "notices": [
+        "R4_BIND same_request=t same_receipt=f",
+        "R4_ORIGINAL_RECEIPT 23514 Missing POST marker or original receipts"
+      ]
+    },
+    {
+      "id": "V18",
+      "test": "父 Dataset 未结束与子优化设置越界",
+      "before_line": 1947,
+      "sql_lines": [
+        "-- 合法父复盘和源 Alpha，候选把父 Delay 1 / TEST 换成 0 / OTHER，摘要也不同。",
+        "                DECLARE r4_unit uuid:=gen_random_uuid(); r4_intent uuid:=gen_random_uuid(); r4_pre uuid:=gen_random_uuid();",
+        "                BEGIN",
+        "                    UPDATE research_batch SET platform_batch_id='child-platform',revision=revision+1 WHERE batch_id='child-batch';",
+        "                    INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,",
+        "                        retention_key,bytes_sha,parent_id,source_sha,definition_sha,observed_at,provenance)",
+        "                    SELECT a,r4_pre,proj,'branch','r4-child-branch','pre','source_before','fixture',",
+        "                        retention_key,bytes_sha,src,x,y,now(),'{}' FROM research_evidence WHERE evidence_id=raw_id;",
+        "                    INSERT INTO optimization_branch(account_id,research_id,batch_id,branch_id,candidate_sha,proposal_id,status,revision,precheck_id)",
+        "                    VALUES(a,'child2','child-batch','r4-child-branch',x,raw_id,'planned',1,r4_pre);",
+        "                    SET CONSTRAINTS ALL DEFERRED;",
+        "                    INSERT INTO simulation_intent(account_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,",
+        "                        branch_id,inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,",
+        "                        neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha)",
+        "                    VALUES(a,r4_unit,'child2','child-batch','optimization','r4-child',1,x,'r4-child-branch',raw_id,now(),'PUBLISHED',1,now(),",
+        "                        'EQUITY','ZZZ',0,'OTHER',0,'NONE',0,'ON','VERIFY','OFF','FASTEXPR',false,'OFF',y);",
+        "                    INSERT INTO research_expression(account_id,expression_id,research_id,batch_id,unit_id,member_count,member_no,",
+        "                        expression,payload_sha,validation_status,declaration,field_count,key_sha,history_fingerprint)",
+        "                    VALUES(a,gen_random_uuid(),'child2','child-batch',r4_unit,1,1,'r4_child',x,'VALID','{}',0,repeat('c',64),'00000000000000af');",
+        "                    SET CONSTRAINTS ALL IMMEDIATE;",
+        "                    RAISE NOTICE 'arch.child: source % vs candidate %',",
+        "                        (SELECT concat(i.delay,'/',i.universe) FROM alpha_result q JOIN simulation_intent i USING(account_id,unit_id) WHERE q.result_id=res),",
+        "                        (SELECT concat(delay,'/',universe) FROM simulation_intent WHERE unit_id=r4_unit);",
+        "                    PERFORM prepare_unit(a,r4_unit,r4_intent,pg_temp.sim_proof(a,proj,r4_intent,'simulation_request',raw_id,x,x),x);",
+        "                    PERFORM reserve_unit(a,r4_intent,x);",
+        "                    RAISE NOTICE 'arch.child: changed child scope charged %',(SELECT charged_at IS NOT NULL FROM simulation_intent WHERE unit_id=r4_unit);",
+        "                    DECLARE rp uuid; ap uuid; aid uuid:=gen_random_uuid(); m text;",
+        "                    BEGIN",
+        "                        m:=submission_manifest(a,r4_unit);",
+        "                        rp:=pg_temp.sim_proof(a,proj,r4_intent,'platform_request',",
+        "                            (SELECT request_id FROM simulation_intent WHERE unit_id=r4_unit),x,m);",
+        "                        ap:=pg_temp.sim_proof(a,proj,aid,'submission_admission',rp,x);",
+        "                        PERFORM admit_attempt(a,r4_intent,x,aid,'launch',rp,ap);",
+        "                        PERFORM mark_post_started(a,r4_intent,x,aid,pg_temp.sim_proof(a,proj,aid,'post_started',rp,x,m));",
+        "                        SET CONSTRAINTS ALL IMMEDIATE;",
+        "                        RAISE NOTICE 'ROOT-child marker=% dataset_status=% limit=% parent_positions=%',",
+        "                           (SELECT marker_id IS NOT NULL FROM submission_attempt WHERE attempt_id=aid),",
+        "                           (SELECT status FROM dataset_subtask WHERE subtask_id='sub'),",
+        "                           (SELECT attempt_limit FROM dataset_subtask WHERE subtask_id='sub'),",
+        "                           (SELECT count(*) FROM research_batch WHERE subtask_id='sub');",
+        "                    END;",
+        "                    RAISE SQLSTATE 'PZ002';",
+        "                EXCEPTION WHEN SQLSTATE 'PZ002' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.child rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "arch.child: source 1/TEST vs candidate 0/OTHER",
+        "arch.child: changed child scope charged t",
+        "ROOT-child marker=t dataset_status=running limit=4 parent_positions=1"
+      ]
+    },
+    {
+      "id": "V19",
+      "test": "资格原件与调用同时省略空值",
+      "before_line": 1977,
+      "sql_lines": [
+        "-- Insert before contract_examples.sql L1977. Both issuer and caller omit optional null keys.",
+        "IF n=3 THEN",
+        "    DECLARE p alpha_review:=verdict; slim jsonb:=jsonb_strip_nulls(peers);",
+        "    BEGIN",
+        "        p.audit_id:=pg_temp.fixture_evidence(a,proj,'qualification','review',p.review_id::text,",
+        "            read_ref,jsonb_build_object('alpha_id',alpha,'reviewed_at',p.reviewed_at,",
+        "            'assessment',to_jsonb(p)-ARRAY['audit_id','reviewed_at'],'peers',slim),x,y);",
+        "        PERFORM publish_assessment(p,slim);",
+        "        PERFORM publish_assessment(p,slim);",
+        "        RAISE NOTICE 'R4_SPARSE_PROOF accepted';",
+        "        RAISE SQLSTATE 'ZA406';",
+        "    EXCEPTION WHEN SQLSTATE 'ZA406' THEN NULL;",
+        "        WHEN OTHERS THEN RAISE NOTICE 'R4_SPARSE_PROOF % %',SQLSTATE,SQLERRM; END;",
+        "END IF;"
+      ],
+      "notices": [
+        "R4_SPARSE_PROOF 23514 Missing or mismatched peers"
+      ]
+    },
+    {
+      "id": "V20",
+      "test": "观测早于认领且有效期超长",
+      "before_line": 2105,
+      "sql_lines": [
+        "BEGIN",
+        "                UPDATE probe_observation SET status='OBSERVED',result_id=res,closed_at=now(),",
+        "                    observed_at=now()-interval '2 days',expires_at=now()+interval '730 days',",
+        "                    proof_id=(SELECT readback_id FROM alpha_result WHERE result_id=res) WHERE observation_id=obs;",
+        "                RAISE NOTICE 'R4-probe accepted pre-claim observation and TTL %',",
+        "                     (SELECT expires_at-observed_at FROM probe_observation WHERE observation_id=obs);",
+        "                RAISE SQLSTATE 'ZX403';",
+        "            EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "                 WHEN OTHERS THEN RAISE NOTICE 'R4-probe rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-probe accepted pre-claim observation and TTL 732 days"
+      ]
+    },
+    {
+      "id": "V21",
+      "test": "已删除研究追加无批次知识引用",
+      "before_line": 2289,
+      "sql_lines": [
+        "BEGIN",
+        "        INSERT INTO profile_relation(account_id,relation_id,profile_id,relation,research_id)",
+        "          SELECT a,gen_random_uuid(),d.profile_id,'consumed_by','r' FROM data_profile d",
+        "          WHERE d.account_id=a AND d.kind='field_semantics' AND d.status='UNKNOWN' AND d.entity_id='F' LIMIT 1;",
+        "        RAISE NOTICE 'R4-cite tombstoned unscoped unknown profile accepted=% research-visible=%',",
+        "            FOUND,EXISTS(SELECT FROM visible_run WHERE research_id='r' AND account_id=a);",
+        "        RAISE SQLSTATE 'ZX403';",
+        "    EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "         WHEN OTHERS THEN RAISE NOTICE 'R4-cite rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "R4-cite tombstoned unscoped unknown profile accepted=t research-visible=f"
+      ]
+    },
+    {
+      "id": "V22",
+      "test": "仅归因授权扩大为 Dataset 复盘",
+      "before_line": 2237,
+      "sql_lines": [
+        "BEGIN",
+        "                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,",
+        "                        invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+        "                    SELECT a,'next','r4-unbound-attribution','r',NULL,'no-such-dataset','lead','r4-free',1,",
+        "                        x,x,y,raw_id,'IN_FLIGHT','{}',now(),'review_dataset_results','local',1+coalesce(max(reservation_no),0)",
+        "                    FROM model_call WHERE account_id=a AND research_id='r';",
+        "                    RAISE NOTICE 'arch.attribution: no matching Dataset or readback yet accepted %',(SELECT status FROM model_call WHERE call_id='r4-unbound-attribution');",
+        "                    RAISE SQLSTATE 'PZ001';",
+        "                EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; WHEN OTHERS THEN RAISE NOTICE 'arch.attribution rejected % %',SQLSTATE,SQLERRM; END;"
+      ],
+      "notices": [
+        "arch.attribution: no matching Dataset or readback yet accepted IN_FLIGHT"
+      ]
+    },
+    {
+      "id": "V23",
+      "test": "墓碑前后允许直接检索的视图",
+      "before_line": 2289,
+      "sql_lines": [
+        "RAISE NOTICE 'ROOT-hidden task_summary=% case_scope=% dataset_work=% plan_targets=%',",
+        "    (SELECT count(*) FROM task_summary WHERE task_id='t'),",
+        "    (SELECT count(*) FROM case_scope WHERE research_id='r'),",
+        "    (SELECT count(*) FROM dataset_work WHERE research_id='r'),",
+        "    (SELECT count(*) FROM admitted_target WHERE task_id='t');"
+      ],
+      "notices": [
+        "ROOT-hidden task_summary=0 case_scope=1 dataset_work=0 plan_targets=1"
+      ]
+    },
+    {
+      "id": "V24",
+      "test": "JSON 附件未清即确认完成",
+      "before_line": 2289,
+      "sql_lines": [
+        "BEGIN",
+        "    DECLARE",
+        "        victim uuid:=gen_random_uuid(); proof uuid; h digest_hex; content bytea:=convert_to('{}','UTF8');",
+        "    BEGIN",
+        "        h:=encode(sha256(content),'hex');",
+        "        INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)",
+        "            VALUES(a,'task:t',h,content,octet_length(content));",
+        "        INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,",
+        "          retention_key,bytes_sha,observed_at,provenance)",
+        "          VALUES(a,victim,proj,'task','t','attachment','task_artifact','fixture','task:t',h,now(),'{}');",
+        "        BEGIN",
+        "            PERFORM purge_task_artifact(a,'t',victim,raw_id);",
+        "            RAISE EXCEPTION 'Missing artifact release accepted';",
+        "        EXCEPTION WHEN check_violation THEN NULL; END;",
+        "        proof:=pg_temp.fixture_evidence(a,proj,'artifact_release','task','t',NULL,jsonb_build_object('id',victim),h,",
+        "           (SELECT deleted_revision FROM research_task WHERE task_id='t'),victim::text);",
+        "        DECLARE close_ref uuid; ctx text;",
+        "        BEGIN",
+        "            SELECT pg_temp.fixture_evidence(a,proj,'task_cleanup','task','t',NULL,",
+        "                jsonb_build_object('state','completed','reason',NULL::text),deleted_revision) INTO STRICT close_ref",
+        "                FROM research_task WHERE task_id='t';",
+        "            PERFORM record_task_cleanup(a,'t',NULL,'completed',close_ref);",
+        "            RAISE NOTICE 'ROOT-JSON cleanup=% victim=%',",
+        "                (SELECT cleanup_status FROM research_task WHERE task_id='t'),",
+        "                (SELECT count(*) FROM research_evidence WHERE evidence_id=victim);",
+        "            BEGIN",
+        "                PERFORM purge_task_artifact(a,'t',victim,proof);",
+        "                RAISE NOTICE 'ROOT-JSON purge allowed after completed';",
+        "            EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'ROOT-JSON purge rejected % %',SQLSTATE,SQLERRM; END;",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN GET STACKED DIAGNOSTICS ctx=PG_EXCEPTION_CONTEXT;",
+        "                RAISE NOTICE 'ROOT-cleanup raw % % %',SQLSTATE,SQLERRM,left(ctx,180); END;",
+        "",
+        "    END;",
+        "    RAISE SQLSTATE 'ZG321';",
+        "EXCEPTION WHEN SQLSTATE 'ZG321' THEN NULL; END;"
+      ],
+      "notices": [
+        "ROOT-JSON cleanup=completed victim=1",
+        "ROOT-JSON purge rejected 23514 Stale cleanup or missing release proof"
+      ]
+    },
+    {
+      "id": "V25",
+      "test": "非 JSON 附件和清理回执",
+      "before_line": 2304,
+      "sql_lines": [
+        "DECLARE close_ref uuid; ctx text;",
+        "        BEGIN",
+        "            SELECT pg_temp.fixture_evidence(a,proj,'task_cleanup','task','t',NULL,",
+        "                jsonb_build_object('state','completed','reason',NULL::text),deleted_revision) INTO STRICT close_ref",
+        "                FROM research_task WHERE task_id='t';",
+        "            PERFORM record_task_cleanup(a,'t',NULL,'completed',close_ref);",
+        "            RAISE NOTICE 'R4-P14 cleanup=% victim=%',",
+        "                (SELECT cleanup_status FROM research_task WHERE task_id='t'),",
+        "                (SELECT count(*) FROM research_evidence WHERE evidence_id=victim);",
+        "            BEGIN",
+        "                PERFORM purge_task_artifact(a,'t',victim,proof);",
+        "                RAISE NOTICE 'R4-P14 purge allowed after completed';",
+        "            EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'R4-P14 purge rejected % %',SQLSTATE,SQLERRM; END;",
+        "            RAISE SQLSTATE 'ZX403';",
+        "        EXCEPTION WHEN SQLSTATE 'ZX403' THEN NULL;",
+        "             WHEN OTHERS THEN GET STACKED DIAGNOSTICS ctx=PG_EXCEPTION_CONTEXT;",
+        "                RAISE NOTICE 'ROOT-cleanup raw % % %',SQLSTATE,SQLERRM,left(ctx,180); END;"
+      ],
+      "notices": [
+        "ROOT-cleanup raw 22P02 invalid input syntax for type json JSON data, line 1: private...\nSQL expression \"(to_jsonb(NEW)-mutable_cols) IS DISTINCT FROM (to_jsonb(OLD)-mutable_cols)\n           OR NEW.cleanup_id IS NULL OR NEW.cleanup_id IS N"
+      ]
+    }
+  ]
+}

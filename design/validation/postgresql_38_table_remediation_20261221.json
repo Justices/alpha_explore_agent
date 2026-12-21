@@ -1,0 +1,614 @@
+{
+  "subject": "2026-12-21 DB-01–10 38 表联合复审整改回归",
+  "scope": "独立空库、合成证据、真实并行连接。未接入正式存储、真实签发服务、模型或平台。未执行历史迁移。",
+  "file_sha256_lf": {
+    "research_schema.sql": "bf9aca2593a0c5dcadd1879a3312a6b2493caaacad51cfd55b86fd2b03e61ae2",
+    "contract_examples.sql": "bc98f22362da9e64f2891fc93e65f72d8954afc98b3a6b29a450df0a274226fc",
+    "data_dictionary.html": "0aae1aac0982bf04e96d02c34598ccc9d07eec955038205b67e750b775061958"
+  },
+  "previous_sha256_lf": {
+    "research_schema.sql": "72682abd6b8a9a7e58a54f4ada9be7e85e8960936ea44b898c2fd0a2587e63a0",
+    "contract_examples.sql": "a6d793fb94f7f42c1d710da83da8a70bb63e63beb75c35a76902a0a90995f87d",
+    "data_dictionary.html": "33a17a6b6b7821ec03e7f15fac3a3b738403c9df64c84c8c7825ab4f2daf71bc"
+  },
+  "catalog": {
+    "tables": 38,
+    "columns": 686,
+    "jsonb": 14,
+    "views": 22,
+    "view_outputs": 398,
+    "foreign_keys": 158,
+    "explicit_indexes": 63,
+    "checks": 176,
+    "primary_keys": 38,
+    "unique_constraints": 84
+  },
+  "regression_from_review": {
+    "P0-2": [
+      "V10",
+      "V12",
+      "V13",
+      "V14",
+      "V15",
+      "V16",
+      "V17"
+    ],
+    "P0-3": [
+      "V03",
+      "V04",
+      "V08",
+      "V22"
+    ],
+    "P1-02": [
+      "V04",
+      "V07"
+    ],
+    "P1-03": [
+      "V03"
+    ],
+    "P1-04": [
+      "V02",
+      "V10",
+      "V22"
+    ],
+    "P1-05": [
+      "V05",
+      "V06"
+    ],
+    "P1-07": [
+      "V08",
+      "V09",
+      "V13"
+    ],
+    "P1-09": [
+      "V11",
+      "V18"
+    ],
+    "P1-10": [
+      "V09"
+    ],
+    "P1-11": [
+      "V04",
+      "V07"
+    ],
+    "P1-13": [
+      "V01"
+    ],
+    "P1-14": [
+      "V23",
+      "V24",
+      "V25"
+    ]
+  },
+  "prior_scenarios_retested": [
+    "P0-1",
+    "P1-01",
+    "P1-06",
+    "P1-08",
+    "P1-12"
+  ],
+  "coverage": {
+    "V01": {
+      "previous_observation": "手工规范字节与原 Python 校验的兼容性",
+      "guard": "guard_manual_collection",
+      "schema_line": 238,
+      "examples": [
+        248
+      ]
+    },
+    "V02": {
+      "previous_observation": "继续授权后再普通恢复的有效模式",
+      "guard": "effective_continuation",
+      "schema_line": 3216,
+      "examples": [
+        921
+      ]
+    },
+    "V03": {
+      "previous_observation": "字段预研登记模型调用",
+      "guard": "guard_model_call",
+      "schema_line": 4012,
+      "examples": [
+        1056
+      ]
+    },
+    "V04": {
+      "previous_observation": "零槽画像计划的非画像生成调用",
+      "guard": "guard_model_call",
+      "schema_line": 4012,
+      "examples": [
+        958,
+        1098
+      ]
+    },
+    "V05": {
+      "previous_observation": "待核对批次与任务完成",
+      "guard": "task_has_unsettled",
+      "schema_line": 3093,
+      "examples": [
+        1586
+      ]
+    },
+    "V06": {
+      "previous_observation": "失败结算后覆盖游标和原因",
+      "guard": "guard_batch",
+      "schema_line": 3718,
+      "examples": [
+        1601
+      ]
+    },
+    "V07": {
+      "previous_observation": "无活动代次的画像工作项推进",
+      "guard": "guard_profile_item",
+      "schema_line": 3440,
+      "examples": [
+        958,
+        1229
+      ]
+    },
+    "V08": {
+      "previous_observation": "生成游标、调用位置、终态与同源跨轮快照",
+      "guard": "guard_batch",
+      "schema_line": 3718,
+      "examples": [
+        87,
+        1511
+      ]
+    },
+    "V09": {
+      "previous_observation": "已发布组退回暂缓，跨代次无派发扣记",
+      "guard": "require_dispatch",
+      "schema_line": 4371,
+      "examples": [
+        1735,
+        1799,
+        1824
+      ]
+    },
+    "V10": {
+      "previous_observation": "单意图恢复路径接受首次发送标记",
+      "guard": "verify_execution_binding",
+      "schema_line": 3236,
+      "examples": [
+        1881
+      ]
+    },
+    "V11": {
+      "previous_observation": "优化后核验时序与未核实即判失败",
+      "guard": "guard_branch",
+      "schema_line": 3869,
+      "examples": [
+        1932
+      ]
+    },
+    "V12": {
+      "previous_observation": "无关非 JSON 附件和发送标记",
+      "guard": "evidence_json",
+      "schema_line": 2830,
+      "examples": [
+        2083
+      ]
+    },
+    "V13": {
+      "previous_observation": "预登记后命中历史，已证实未发仍无法终止",
+      "guard": "require_unsent_closure",
+      "schema_line": 4669,
+      "examples": [
+        2033,
+        2357
+      ]
+    },
+    "V14": {
+      "previous_observation": "关闭代次及删除后错误终态的账号占用",
+      "guard": "require_terminal_proof",
+      "schema_line": 4692,
+      "examples": [
+        2131,
+        2165,
+        2193
+      ]
+    },
+    "V15": {
+      "previous_observation": "子项未决时的终态失败凭据",
+      "guard": "require_terminal_proof",
+      "schema_line": 4692,
+      "examples": [
+        2222
+      ]
+    },
+    "V16": {
+      "previous_observation": "清单摘要匹配但子项未决的终态失败凭据",
+      "guard": "require_terminal_proof",
+      "schema_line": 4692,
+      "examples": [
+        2222
+      ]
+    },
+    "V17": {
+      "previous_observation": "重试时原始回执摘要和授权摘要的差异",
+      "guard": "post_binding",
+      "schema_line": 4638,
+      "examples": [
+        2383
+      ]
+    },
+    "V18": {
+      "previous_observation": "父 Dataset 未结束与子优化设置越界",
+      "guard": "verify_embedded_settings",
+      "schema_line": 4340,
+      "examples": [
+        2489
+      ]
+    },
+    "V19": {
+      "previous_observation": "资格原件与调用同时省略空值",
+      "guard": "canonical_review_peers",
+      "schema_line": 5155,
+      "examples": [
+        2598
+      ]
+    },
+    "V20": {
+      "previous_observation": "观测早于认领且有效期超长",
+      "guard": "guard_probe",
+      "schema_line": 4942,
+      "examples": [
+        2727,
+        2752
+      ]
+    },
+    "V21": {
+      "previous_observation": "已删除研究追加无批次知识引用",
+      "guard": "guard_relation",
+      "schema_line": 5283,
+      "examples": [
+        1378,
+        3022
+      ]
+    },
+    "V22": {
+      "previous_observation": "仅归因授权扩大为 Dataset 复盘",
+      "guard": "guard_event",
+      "schema_line": 3373,
+      "examples": [
+        2902,
+        2926,
+        2948
+      ]
+    },
+    "V23": {
+      "previous_observation": "墓碑前后允许直接检索的视图",
+      "guard": "case_scope",
+      "schema_line": 3000,
+      "examples": [
+        3035
+      ]
+    },
+    "V24": {
+      "previous_observation": "JSON 附件未清即确认完成",
+      "guard": "guard_task",
+      "schema_line": 3103,
+      "examples": [
+        3053
+      ]
+    },
+    "V25": {
+      "previous_observation": "非 JSON 附件和清理回执",
+      "guard": "evidence_json",
+      "schema_line": 2830,
+      "examples": [
+        3053
+      ]
+    }
+  },
+  "static_counts": {
+    "assert_sites": 281,
+    "expected_refusal_sentinels": 234
+  },
+  "repeat_full_runs_with_identical_output": 2,
+  "sql_run_output": [
+    "PostgreSQL 15.20, compiled by Visual C++ build 1944, 64-bit",
+    "created [",
+    "  { relkind: 'c', count: '3' },",
+    "  { relkind: 'i', count: '185' },",
+    "  { relkind: 'r', count: '38' },",
+    "  { relkind: 'v', count: '22' }",
+    "] [ { functions: '89' } ] [ { triggers: '99' } ]",
+    "contracts [",
+    "  [",
+    "    {",
+    "      outcome: 'Catalog, membership, usage, capacity, simulations and review checks passed'",
+    "    }",
+    "  ],",
+    "  []",
+    "] remaining [ { row_count: 0 } ]",
+    "prepared 6",
+    "positive q1 rows 1",
+    "positive q4 rows 14",
+    "positive q3 rows 1",
+    "q1 rows 0",
+    "q2 rows 5",
+    "q3 rows 0",
+    "q4 rows 0",
+    "q5 rows 3",
+    "trace empty 1 rows",
+    "trace preview 2 rows",
+    "trace 7 linked batch 6 pending targets [ 'B' ] audit rows 1",
+    "deleted target retained without task details 1",
+    "DB04 two recovery permits blocked=true 23514 Original request or recovery position changed",
+    "DB04 after recovery {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "DB04 disconnect before completion commit blocked=true 23505 submission_guard",
+    "DB04 after connection loss {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "REPEATABLE READ blocked before locks 25001",
+    "SERIALIZABLE blocked before locks 25001",
+    "DB04 commit before competing admission blocked=true 23514 Known backtest member",
+    "DB04 after completed handoff {",
+    "  status: 'RESPONSE_RECEIVED',",
+    "  same_charge: true,",
+    "  pending: 0,",
+    "  held: 0,",
+    "  history: 2,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "last expression { blocked: true, code: '23514', message: 'Expression budget exceeded' }",
+    "batch close versus model reservation {",
+    "  blocked: true,",
+    "  code: '23514',",
+    "  message: 'Model work outside active batch or Dataset'",
+    "}",
+    "last slot { blocked: true, code: '23514', message: 'Invalid launch reservation' }",
+    "manual etag { blocked: true, code: '40001', message: 'Stale manual ETag' }",
+    "editor privileges: 4 forbidden commands denied",
+    "passed"
+  ],
+  "query_cases": [
+    "六条查询按 CURRENT_DESIGN §6.1 顺序执行。先执行 PREPARE，第一、四条分别在字段与 Theme 尚存在的测试数据上检查。第一条为 F 补 dateCoverage=0，含筛选零值。第三条使用通过原审核的单个 review_check。三次独立事务都回滚。",
+    "再按原验例运行至墓碑步骤之前，以现有范围、字段、可用设置和空审核检查执行查询。第六条传 empty、preview、research-plan 三份计划。墓碑后再查询一次，要求已删除标记存在且任务、研究、批次、成果和审核详情均不返回。"
+  ],
+  "multi_connection": [
+    "原锁竞争次序沿用 postgresql_38_table_validation_20261221.json，预登记和扣记增加对应 dispatch_id，原平台请求另存 platform_receipt。竞争完整结算前写入原发送标记和 SUBMITTED 确认。用 pg_blocking_pids 观察真实等待。",
+    "下方为独立空库再次建表后的 V13 及锁序实验。A、B 开启自动提交，按顺序运行，第一条的占位符替换成新版 contract_examples.sql 对应行。B 的重试在 A COMMIT 前异步发出。观察到等待再提交 A，回收 B 的结果。其余语句按原顺序执行。",
+    "短事务内的反向更新刻意选择同账号另一批 sup，使触发器真正执行 NOWAIT。直接更新已锁的 b 会先等待其行锁，不能验证反向取账号锁的行为。"
+  ],
+  "history_and_cancellation": [
+    {
+      "connection": "A",
+      "sql": "[fixture 1..2082]\n        EXIT;\n    END LOOP;\n    SET CONSTRAINTS ALL IMMEDIATE;\nEND $research$;\nCOMMIT;",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SET statement_timeout=15000; SET search_path=ar,pg_catalog",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,i.account_id,'history_sync',s.platform_request_id,i.request_sha) IS NOT NULL AS prepared FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "prepared": true
+        }
+      ]
+    },
+    {
+      "connection": "B",
+      "sql": "INSERT INTO backtest_fingerprint(account_id,domain_key,contract,fingerprint,source_id,observed_at) SELECT i.account_id,'PLATFORM_REGULAR','backtest_v2',m.history_fingerprint,e.evidence_id,clock_timestamp() FROM simulation_intent i JOIN research_expression m USING(account_id,unit_id) JOIN research_evidence e ON e.account_id=i.account_id AND e.kind='history_sync' WHERE i.group_key='unit-1' AND m.member_no=1 LIMIT 1",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT mark_post_started(i.account_id,i.intent_id,i.request_sha,s.attempt_id,pg_temp.sim_proof(i.account_id,r.project_id,s.attempt_id,'post_started',s.platform_request_id,i.request_sha,submission_manifest(i.account_id,i.unit_id))) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Known backtest member"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT settle_attempt(i.account_id,i.intent_id,i.request_sha,s.attempt_id,'PROVEN_UNSENT',pg_temp.sim_proof(i.account_id,r.project_id,s.attempt_id,'proven_unsent',s.platform_request_id,i.request_sha,NULL,'submission_gate_v1')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "settle_attempt": ""
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT admit_attempt(i.account_id,i.intent_id,i.request_sha,'12340000-0000-4000-8000-000000000000','launch',s.platform_request_id,pg_temp.sim_proof(i.account_id,r.project_id,'12340000-0000-4000-8000-000000000000','recovery_authorization',s.settlement_id,i.request_sha),s.attempt_id) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Known backtest member"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',pg_temp.sim_proof(i.account_id,r.project_id,i.intent_id,'cancel_unsubmitted',i.request_id,i.request_sha)) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Current cancellation authority required"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,i.intent_id,'cancel_unsubmitted',s.settlement_id,i.request_sha) IS NOT NULL AS approved FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "approved": true
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,'12340000-0000-4000-8000-000000000001','recovery_authorization',s.settlement_id,i.request_sha) IS NOT NULL AS retry_authorized FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "retry_authorized": true
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "BEGIN",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',(SELECT evidence_id FROM research_evidence WHERE owner_id=i.intent_id::text AND parent_id=s.settlement_id AND kind='cancel_unsubmitted')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "close_unsubmitted": ""
+        }
+      ]
+    },
+    {
+      "connection": "B",
+      "sql": "UPDATE research_batch SET revision=revision+1 WHERE batch_id='sup'",
+      "expected": "55P03",
+      "actual": "55P03",
+      "message": "could not obtain lock on row in relation \"platform_account\""
+    },
+    {
+      "connection": "A",
+      "sql": "COMMIT",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SELECT admit_attempt(i.account_id,i.intent_id,i.request_sha,'12340000-0000-4000-8000-000000000001','launch',s.platform_request_id,(SELECT evidence_id FROM research_evidence WHERE owner_id='12340000-0000-4000-8000-000000000001' AND kind='recovery_authorization'),s.attempt_id) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Unsafe retry",
+      "sent_before": "A COMMIT",
+      "lock_wait_observed": true
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',(SELECT evidence_id FROM research_evidence WHERE owner_id=i.intent_id::text AND parent_id=s.settlement_id AND kind='cancel_unsubmitted')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "close_unsubmitted": ""
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "UPDATE research_batch SET status='stopped',reason_code='known_history',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SELECT i.status AS unit_status,s.status AS attempt_status,task_has_unsettled(i.account_id,r.task_id) AS unsettled, (SELECT count(*)::int FROM research_expression WHERE key_held) AS held, (SELECT count(*)::int FROM submission_attempt WHERE settled_at IS NULL) AS pending, (SELECT status FROM research_batch WHERE batch_id='b') AS batch_status, (SELECT count(*)::int FROM backtest_fingerprint WHERE domain_key='PLATFORM_REGULAR') AS history,i.charged_at IS NOT NULL AS charged FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "unit_status": "CANCELLED_UNSENT",
+          "attempt_status": "PROVEN_UNSENT",
+          "unsettled": false,
+          "held": 0,
+          "pending": 0,
+          "batch_status": "stopped",
+          "history": 1,
+          "charged": true
+        }
+      ]
+    }
+  ],
+  "history_run_output": [
+    "PostgreSQL 15.20, compiled by Visual C++ build 1944, 64-bit",
+    "created [",
+    "  { relkind: 'c', count: '3' },",
+    "  { relkind: 'i', count: '185' },",
+    "  { relkind: 'r', count: '38' },",
+    "  { relkind: 'v', count: '22' }",
+    "] [ { functions: '89' } ] [ { triggers: '99' } ]",
+    "A 00000  0",
+    "B 00000  0",
+    "A 00000  1",
+    "B 00000  0",
+    "A 23514 Known backtest member 0",
+    "A 00000  1",
+    "A 23514 Known backtest member 0",
+    "A 23514 Current cancellation authority required 0",
+    "A 00000  1",
+    "A 00000  1",
+    "A 00000  0",
+    "A 00000  1",
+    "B 55P03 could not obtain lock on row in relation \"platform_account\" 0",
+    "A 00000  0",
+    "B 23514 Unsafe retry 0",
+    "concurrent close vs retry, blocked true",
+    "A 00000  1",
+    "A 00000  0",
+    "B 00000  1",
+    "{",
+    "  unit_status: 'CANCELLED_UNSENT',",
+    "  attempt_status: 'PROVEN_UNSENT',",
+    "  unsettled: false,",
+    "  held: 0,",
+    "  pending: 0,",
+    "  batch_status: 'stopped',",
+    "  history: 1,",
+    "  charged: true",
+    "}",
+    "passed"
+  ],
+  "dictionary_browser": [
+    {
+      "width": 1366,
+      "objects": 60,
+      "tabs": 245,
+      "errors": 0,
+      "jsonb_rows": 14
+    },
+    {
+      "width": 390,
+      "objects": 60,
+      "tabs": 245,
+      "errors": 0,
+      "jsonb_rows": 14
+    }
+  ],
+  "limitations": [
+    "合成凭据只校验结构、归属与状态转换。权威签发、业务阈值、进程级许可仍由原服务核验。",
+    "未做正式环境、适配器、工作台原件下载、全应用回归、生产压测与灾备验证。"
+  ]
+}

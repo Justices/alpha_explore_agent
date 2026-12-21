@@ -164,78 +164,106 @@ Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、�
 
 源码见[任务监督](../alpha_research/orchestration/tasks/supervisor.py)、[恢复协调](../alpha_research/orchestration/recovery/workflow.py)、[状态存储](../alpha_research/state/store.py)、[状态查询](../alpha_research/application/queries/service.py)和[任务维护](../alpha_research/application/task_maintenance.py)。
 
-### 6.1 PostgreSQL 持久化详细设计（2026-12-18，业务关系版 DB-01–10）
+### 6.1 PostgreSQL 持久化详细设计（2026-12-21，38 表联合复审整改 DB-01–10）
 
-**本轮决策**　平台基础数据只保留最近一次完整值。计划、研究、画像或审核实际使用时才冻结输入。每个回测成员只有一条成果记录，按独立状态记录审核与优选。按用户要求先由产品专家和架构师共同梳理需求，再确定结构。本节面向 PostgreSQL 15 及以上的独立新库，设计新数据的存储和接入，不做历史迁移，不切换现有工作台、CLI、Runtime 或独立授权服务。
+**本轮决策**　平台基础数据只保留最近一次完整值。计划、研究、画像或审核实际使用时才冻结输入。每个回测成员只有一条成果记录，审核及优选按轮次一起记录。产品、架构和开发依据[41 表复审](OFFLINE_VALIDATION.md#L1987)逐项核对，并依据[38 表联合复审](OFFLINE_VALIDATION.md#L2105)补查遗漏路径。参见[本轮验收](OFFLINE_VALIDATION.md#L2201)及[接入细则](#L542)。本节面向 PostgreSQL 15 及以上的独立新库，设计新数据的存储和接入，不做历史迁移，不切换现有工作台、CLI、Runtime 或独立授权服务。
 
-[交互式数据字典](postgresql/data_dictionary.html)可搜索新旧表名、查看列、JSONB 用途与双向关系。[空库建表脚本](postgresql/research_schema.sql)是本节的可执行结构附件，[合成验例](postgresql/contract_examples.sql)只用于装入该脚本的独立空库。所有对象均位于 `ar` 模式下。当前正式运行路径仍按文件版契约执行，以下为改造目标。
+[交互式数据字典](postgresql/data_dictionary.html)可搜索新旧表名、查看列、JSONB 用途与双向关系，也可展开全库 JSONB 清单、查视图输出列。[空库建表脚本](postgresql/research_schema.sql)是本节的可执行结构附件，[合成验例](postgresql/contract_examples.sql)只用于装入该脚本的独立空库。所有对象均位于 `ar` 模式下。当前正式运行路径仍按文件版契约执行，以下为改造目标。
 
 #### 产品与架构联合评审记录
 
-产品专家先从目录浏览、画像预览、研究执行、复核与手工编辑确定必须回答的问题。架构师独立检查当前调用链、事务和授权。双方交叉确认下列需求、读取路径与事务边界后再决定如何拆分或合并，没有预设表数。表数是评审结果。业务范围仍受 [RESEARCH_SCOPE](RESEARCH_SCOPE.md) 和 [画像需求 DP-01–12](DATA_PROFILE_REQUIREMENTS.md) 约束。
+产品专家先从目录浏览、画像预览、研究执行、复核与手工编辑确定必须回答的问题。架构师独立检查当前调用链、事务和授权。开发专家用现有仓库、查询及恢复路径核对读写契约。三方按以下验收条件决定取舍。业务范围仍受 [RESEARCH_SCOPE](RESEARCH_SCOPE.md) 和 [画像需求 DP-01–12](DATA_PROFILE_REQUIREMENTS.md) 约束。
 
 | 需求 | 用户要得到的结果 | 共同确认的边界与验收 |
 | --- | --- | --- |
-| DB-09 当前目录 | 查到相同账号与范围下的最新完整设置、Dataset、字段、算子 | 同一完整分区最多保留一套当前数据。部分失败不替换成功值，合法空集清空旧成员，搜索结果不能替换全量。浏览和无人使用的刷新不产生研究历史 |
+| DB-09 当前目录 | 分别查询有效范围与回测参数，并按所属范围读取 Dataset、字段，按账号读取算子和 Theme | Dataset 只能引用有效范围。仅调整回测参数时，已有范围和目录不受影响。部分失败不替换成功值，合法空集清空旧成员，搜索结果不能替换全量。浏览和无人使用的刷新不产生研究历史。推荐、实际标记、资格分别核对 |
 | DB-08、DB-10 消费取证 | 多久以后仍能解释当时用了什么 | 同一一致读内冻结原内容、范围、时间、指纹、用途和使用者。范围发现、抽样与分母依赖全集时保存必要全集。刷新、下架和当前目录清空不影响原证据。能查历史不代表能继续执行 |
 | DB-01、DB-02、DB-03 执行 | 知道任务、Dataset、调用及批次进度，出错能续作 | 原请求、操作、启动代次、实际执行和模型指纹分开。预览可早于任务。停止、额度耗尽、技术问题与信号判断分开。Super 和优化保留原生路径 |
 | DB-04 回测 | 不重复收费、占位或发送，停止后有准确恢复依据 | 发布、预登记、预留、可能已发送和已读回是不同事实。任务预约、每 Dataset 批次、每组槽位与表达式扣记分别核验。未知不重发，失败结算容量仍防重 |
-| DB-05、DB-07 成果 | 在回测、审核、候选与优选页面看同一份数据 | 读回原值不可变，每轮审核同时落当前状态和历史。未审不进审核史和成果池。按最新已审结果判断，不能从较旧通过回退。独立审核指标不能覆盖回测指标 |
+| DB-05、DB-07 成果 | 在回测、审核、候选与优选页面看同一份数据 | 读回原值不可变，每轮审核只追加一次，当前结论从历史推导。未审不进审核史和成果池。按最新已审结果判断，不能从较旧通过回退。独立审核指标不能覆盖回测指标 |
 | DB-06、DB-10 画像 | 从字段找画像、族与诊断，也能回看当时的结论 | 同名不串范围，条件计数零有效，旧证据不自动改绑。选填画像缺失不阻断合法研究。人工记录、模拟、诊断均不进入生产池 |
-
 | DB-01、DB-07 手工记录 | 维护有序 Case 与 Alpha，支持编辑冲突提示 | 原集合一次校验和提交，禁止悬空 Case 引用。未提交的手工判断不得改变自动资格 |
 | DB-02、DB-10 预研 | 多 Dataset 分别建立任务、明确剩余目标并安全重试 | 预览可早于任务。已成功目标不重建，部分失败保留目标顺序、操作号、证据和原因 |
 
-**联合结论**　产品专家按用户会查什么、会改什么、需要回看的最小单位划分对象。架构师沿读写入口核对唯一性、并发、失效和证据归属。双方对照后，确认四类容易混淆的事实。
+**联合结论**　产品专家按用户会查什么、会改什么、需要回看的最小单位划分对象。架构师沿读写入口核对唯一性、并发、失效和证据归属。三方对照现有调用路径，确认四类容易混淆的事实。
 
 - 字段定义、随范围变化的观测值和画像的生命周期不同。当前字段按完整分区逐行保存，画像引用研究消费的成员。清空目录不能清掉研究关联。
 - 一份读回数据可以多次复核。审核当轮的候选、优选、指标和策略属于同一次判断，对照对象有多个。只修改一个状态会丢失历史，按结果、审核轮次、对照成员三个粒度存储。
-- 预览、启动、执行会话、实际研究和原生迭代各有自己的身份。允许一个计划产生多个任务、一个任务反复启动、原生迭代在无受管任务时运行。
+- 预览与受理分开。普通 CLI、工作台和受控研究共享任务准入。一次启动可以没有主会话，至多承载一个主会话。子研究复用父执行上下文。
 - Regular 存在已发布但预算不足而没有意图的组。Super 和优化会在 POSTING 前扣预算。组、扣记、网络尝试和逐表达式防重在各自时间点生效，恢复时必须能分辨。
+
+#### DB-01–10 本轮产品验收和架构决策
+
+产品、架构与开发按[41 表复审](OFFLINE_VALIDATION.md#L1987)的原编号和[本次反例](OFFLINE_VALIDATION.md#L2124)验收。正式执行从任务准入。计划按需出现，研究可以跨启动，批次按实际推进创建。用户从任务页分别看本次启动和研究进展，展开批次再看回测成员与审核。状态缺失显示待核对，任务退出不代表远端已结算。
+
+| 复审项 | 产品行为和接口边界 | 存储与约束 |
+| --- | --- | --- |
+| P0-1、2 / DB-04 | 竞争请求、错配证明与未知发送不得取得新许可 | 受控写入口核隔离级别，账号内串行核容量、在途与历史。区分原请求、原回执与本次授权，终态验证确认地址和每个成员 |
+| P0-3 / DB-01、03 | 停止或失去预约后只收回执。已结位置只允许原流程规定的复盘、归因和独立 Case 下一步判断 | 新预约绑定当前任务、代次、用途与工作位置。画像是获准零槽任务。已在途调用保留原身份独立结算 |
+| P1-01、04、10 / DB-01 | 同参可在不同工作区分别研究。续作绑定原任务和目标 | 分离内部实例键与对外业务号。主会话并入启动，保留执行标识和两套终态。原请求冻结，本次恢复命令、权限和结果留在代次 |
+| P1-02、03、11 / DB-01、03、10 | 画像整份受理，分组预研逐目标受理。补测不能变成普通生产 | 冻结输入、预算、阶段、位置、动作和预期版本。发布核对回执。画像预览与部分受理进度分开 |
+| P1-05、06、07 / DB-02、04 | 单批、Case、Campaign 分别计次。预算不足可终止，已结批次不再预留 | 研究内统一尝试序号，Dataset 独立轮号。发布队列、模型调用、扣记与批次结算在同一归属下核对 |
+| P1-08、09 / DB-02、05 | 原生迭代不重号、不换源。内嵌优化能追到父 Dataset 的实际成果 | 研究持有来源和上限，原生运行号可以先于业务批次号。按父 Dataset 与复盘依据唯一绑定子研究，分支证据覆盖本次候选和确切读回 |
+| P1-12、13、14 / DB-05、07 | 同内容审核重试幂等。手工编辑无损往返。独占内容可清除，共享与未决资料继续保护 | 对照先规范化再比较。project 只维护一份手工集合，明细从视图取。删除标记与可重试的清理步骤分离 |
 
 #### 表结构及取舍依据
 
-本轮按业务需要确定 **44 张表、12 个普通视图**。表内共 **750 列，17 列 JSONB**。SQL 中的 JSONB 批量参数和触发器局部变量不计作持久化列。数据字典按下表分组，每列列明类型、业务含义、可空性、默认值和引用对象，关系页可查看复合外键与反向引用。物理键、约束及索引以脚本为准。
+本轮按业务需要确定 **38 张表、22 个普通视图**。表内共 **686 列，14 列 JSONB**。SQL 中的 JSONB 批量参数和触发器局部变量不计作持久化列。数据字典按下表分组，另列 22 个视图的 398 个输出列。每个表字段列明类型、业务含义、可空性、默认值和引用对象，关系页可查看复合外键与反向引用。物理键、约束及索引以脚本为准。
 
 | 需求与领域 | 表数 | 物理表 |
 | --- | ---: | --- |
-| DB-01、DB-07 项目、账号与手工记录 | 4 | `project`、`manual_case`、`manual_alpha`、`platform_account` |
-| DB-09 平台当前目录 | 6 | `platform_catalog`、`platform_setting`、`platform_dataset`、`platform_dataset_scope`、`platform_field`、`platform_operator` |
+| DB-01、DB-07 项目、账号与手工记录 | 2 | `project`、`platform_account` |
+| DB-09 平台基础数据 | 6 | `platform_scope`、`platform_simulation_setting`、`platform_dataset`、`platform_field`、`platform_operator`、`platform_theme` |
 | DB-08 研究证据 | 3 | `evidence_blob`、`research_evidence`、`evidence_member` |
-| DB-01、DB-10 计划、任务与执行 | 6 | `research_task`、`research_plan`、`plan_target`、`task_execution`、`research_run`、`execution_session` |
-| DB-02 研究范围、批次与原生流程 | 8 | `dataset_subtask`、`research_combination`、`research_case`、`research_batch`、`native_run`、`optimization_branch`、`research_item`、`item_dependency` |
-| DB-03 模型调用与用量 | 3 | `model_call`、`usage_correction`、`usage_correction_line` |
-| DB-04 回测与提交 | 7 | `simulation_budget`、`simulation_intent`、`research_expression`、`expression_field`、`submission_attempt`、`submission_key`、`backtest_fingerprint` |
+| DB-01、DB-10 计划、任务与执行 | 5 | `research_task`、`research_plan`、`plan_target`、`task_execution`、`research_run` |
+| DB-02 研究范围、批次与原生流程 | 7 | `dataset_subtask`、`research_combination`、`research_case`、`research_batch`、`optimization_branch`、`research_item`、`item_dependency` |
+| DB-03 模型调用与用量 | 2 | `model_call`、`usage_correction` |
+| DB-04 回测与提交 | 5 | `simulation_intent`、`research_expression`、`expression_field`、`submission_attempt`、`backtest_fingerprint` |
 | DB-05 成果与复核 | 4 | `alpha_result`、`alpha_review`、`review_peer`、`research_event` |
-| DB-06、DB-10 知识、分类与诊断 | 3 | `data_profile`、`profile_relation`、`probe_observation` |
+| DB-06、DB-10 知识、分类与诊断 | 4 | `data_profile`、`profile_publication`、`profile_relation`、`probe_observation` |
 
-**选型准则**　身份、状态、范围、时间、金额或计数、排序和门禁用明确类型。需要独立定位、恢复、外键或多次追加的对象逐行存储。平台原生的一维有序小集合若无独立生命周期，例如同一设置下的可选 Universe 和中性化列表，保留 text[]，由视图按需展开。原请求、响应、模型原件及签名材料按原始字节保存。只有同一业务对象内共同读写、结构随类型变化、无需独立约束的附加信息才使用 JSONB。
+**合并与复审取舍**　相对复审时的 41 表，移除 3 张物理表，净减 20 列。相对前一版 38 表，增加 8 个必要字段，分别用于生成凭据、派生授权、画像工作项、归因读回、派发、消费依据、诊断期限与复用时刻。原 execution_session 归入 task_execution，原 manual_case、manual_alpha 改为项目手工原件的只读视图。保留已有的原生迭代与批次合并、按成员保存提交键、按账本计算核正明细、内容与发布分离。新增的 admitted_target、case_scope 和 dataset_work 只做查询，没有另写一套状态。
+
+| 能从既有事实唯一得到的数据 | 新的唯一来源 | 防止误合并的例外 |
+| --- | --- | --- |
+| 任务表达式上限、授权生效情况 | research_task.expression_limit 与任务下实际扣记，代次固定命令与目标 | 槽位、批次次数和模型用量各自计量。预研目标保留用户确认值以核对受理 |
+| 后续会话与进程的关联 | task_execution 内可选 execution_id 及会话修订、状态、停止、结果凭据 | 进程退出和会话结束分别控制。排队撤销、零槽画像允许无会话 |
+| Campaign Case 范围、原生迭代顺序 | case_scope 从组合取值。research_batch.attempt_no 统一研究内位置，替代 iteration_no | 独立 Case 保留自身范围。round_no 专指一个 Dataset 内的轮次。native_run_id 与后绑定的 platform_batch_id 观察时间不同 |
+| 优化源、目标和父 Dataset | research_run 固定 source_alpha_id、source_type、objective、父级和命中成果。批次只存当轮来源快照 | 分支保存具体候选、提案和前后核实依据，不能以研究级“已验证”代替 |
+| 成果的 intent_id、alpha_type、意图的 response_id | 按 unit_id 找意图及 effective_type，按 attempt_id 找证明，按 readback_id 找原件 | alpha_result 保留实际读回指标。审核是可重复判断，保留每轮策略和对照 |
+| 手工页顺序、字段以及强 ETag | project.manual_bytes 保存一次整集，生成摘要并展开两个视图 | 手工数据不参与正式成果、资格及预算计算。变更粒度与原整集保存接口一致 |
+
+**仍需分别保存的对象**　预览可无任务、一个预研计划可分多次受理，所以计划和目标分开。任务管理启停、额度和清理。研究固定业务范围，同一任务可有主研究及源自父成果的子研究。恢复增加启动代次，沿用研究和未完的批次。一个批次可只产生失败依据，也可能产生多组回测。每组只有一个逻辑意图，只有经证实未发并重新授权才可能有多次物理尝试。读回按成员保存，重审不重跑。这些基数和独立失败路径决定了剩余的表边界。
+
+**选型准则**　身份、状态、范围、时间、金额或计数、排序和门禁用明确类型。需要独立定位、恢复、外键或多次追加的对象逐行存储。平台原生的一维有序小集合若无独立生命周期，例如同一品种和地区的中性化列表和算子 scope，保留 text[]。结构固定的小型有序对象列表使用复合类型数组。原请求、响应、模型原件及签名材料按原始字节保存。只有同一业务对象内共同读写、结构随类型变化、无需独立约束的附加信息才使用 JSONB。
 
 | 上版存储位置 | 当前处理和取数理由 |
 | --- | --- |
-| project.manual_records | Case、Alpha 分行，保留顺序、名称、范围、表达式、审核、优选及指标。manual_case.notes、manual_alpha.notes 仅容纳分类型附注、其他检查、阶段记录与扩展 |
-| platform_account.namespaces，platform_catalog.scope / last_attempt，platform_item.attributes | 账号、分区范围、重试、错误、完整性和各资源属性独立列。仅 platform_catalog.filter_conditions 接受非空且随接口变化的筛选条件，限 field_filter。所有字段行、Dataset 行、设置行和算子行均无 JSONB |
+| project.manual_records、manual_case、manual_alpha | 原始规范字节整体读写并以旧 ETag 比较后更新。两个视图投影有序成员和筛选列，兼容属性只在查询时解析 |
+| platform_account.namespaces，platform_catalog，platform_item.attributes | 六张基础表的业务列均不使用 JSONB。资源归属、主题、统计、范围与时点可直接查询。原目录表改为状态视图，搜索条件留在请求中 |
 | research_evidence.provenance | 只放取证方法、抽样说明。来源、摘要、数量、成员与顺序分开，外键约束历史成员 |
-| research_task.deletion，task_execution.session_data，research_run.model_limits / cursor_state / config | 删除凭据与游标列化，执行会话、计划和目标拆出。research_run.config 只存工作流的可选配置，不能决定权限或预算 |
-| dataset_subtask.combinations，research_case.scope / field_pool，research_batch.outcome | 组合逐行，范围按列，字段池引用有序成员。research_batch.outcome 仅供阅读归因说明，状态和原因码可直接过滤 |
+| research_task.deletion，task_execution.session_data，research_run.model_limits / cursor_state / config | 删除凭据列化，游标由批次位置还原，会话随代次存储，计划和目标独立。research_run.config 只存工作流的可选配置，不能决定权限或预算 |
+| dataset_subtask.combinations，research_case.scope / field_pool，research_batch.outcome | 组合逐行，Case 范围按来源取值，字段池引用有序成员。research_batch.outcome 仅供阅读归因说明，状态和原因码可直接过滤 |
 | research_item.details，research_event.details | 前者保留各阶段或假设的差异项，后者保留不同类别事件的单次附带信息。步骤、目标、指纹、依赖边、审核、校正、顺序及结果分别可查 |
 | model_call.session_info / receipt | 留后端选项和回执附加信息。线程、角色、路由、耗时、用量、错误均可按列筛选。原响应另存 |
 | simulation_intent.settings / native_definition，research_expression.field_keys / declaration，submission_attempt.receipt | 生效设置、Super 选择和组合均使用类型列。用到的字段逐行绑定。research_expression.declaration 只描述经济依据、变体和适配，submission_attempt.receipt 只保留有界附加反馈 |
-| alpha_result.metrics / audit | metrics 只放其他原生指标。审核固定指标和对照逐行保存，alpha_review.audit 只保留多态检查、阈值、解释及优选依据。不得用 JSONB 覆盖独立状态或审核指标 |
+| alpha_result.metrics / audit | 固定列必须与原读回一致，metrics 只放其他原生指标。审核固定指标和对照逐行保存，alpha_review.audit 只保留多态检查、阈值、解释及优选依据。不得用 JSONB 覆盖独立状态或审核指标 |
 | data_profile.content，profile_relation.metadata，probe_observation.parameters | 留主张、反例、成员关系说明及模板特有选项。轴、标签、分类状态、条件参数、观测窗口及复用关系单独持久化 |
 
 以上是旧设计的字段去向，未包含任何数据导入。每个保留的 JSONB 均为对象，应用按 kind 与所属契约验证允许键、大小和正文，拒绝重复事实。给新属性增加检索、关联、排序或强校验时，先补类型列或成员表及其约束，更新读写接口、查询、字典和测试。完整原件能保留以后需解释的新属性，无须为每个资源设置兜底 JSONB。
 
-#### DB-09 最新目录和 DB-08 实际使用时冻结
+#### DB-09 六张平台基础表与 DB-08 研究取证
+
+**业务粒度**　按用户要求，将有效的 Region、Delay、Universe 组合与回测参数分表。账号和品种共同限定可见范围。Dataset 只引用范围，字段只引用其所属 Dataset。算子和 Theme 由同一账号独立更新。已有 platform_account 继续隔离账号、来源和 Runtime 权限，作为三个账号级响应的保存位置。
 
 ```mermaid
 erDiagram
-    platform_account ||--o{ platform_catalog : partitions
-    platform_catalog ||--o{ platform_setting : settings
-    platform_catalog ||--o{ platform_dataset : datasets
-    platform_dataset ||--o{ platform_dataset_scope : availability
-    platform_catalog ||--o{ platform_field : fields
-    platform_catalog ||--o{ platform_operator : operators
+    platform_account ||--o{ platform_scope : scopes
+    platform_account ||--o{ platform_simulation_setting : settings
+    platform_scope ||--o{ platform_dataset : datasets
+    platform_dataset ||--o{ platform_field : contains
+    platform_account ||--o{ platform_operator : operators
+    platform_account ||--o{ platform_theme : themes
     evidence_blob ||--o{ research_evidence : stores
     research_evidence ||--o{ evidence_member : freezes
     research_evidence ||--o{ data_profile : grounds
@@ -244,22 +272,43 @@ erDiagram
     research_expression ||--o{ expression_field : binds
 ```
 
-图中故意没有从历史证据到平台当前行的外键。取证时复制内容和来源，后续读历史无须当前目录。catalog_id 是稳定分区 ID，revision 仅用于当前数据的并发比较，更新覆盖，不存在按 revision 取旧目录的接口。catalog_member 统一提供键、顺序和摘要，仅用于冻结。业务查询直接访问类型表或专用视图。
+图中实线只表示外键。主题标记和推荐清单按下面的业务键查询，允许两端独立更新。研究证据保留当时的内容与身份，不依赖任何一条仍然存在的当前数据。
 
-**当前分区和成员**
+| 表 | 一行表示什么 | 取数和写入规则 |
+| --- | --- | --- |
+| [platform_scope](postgresql/data_dictionary.html#platform_scope) | 一个可用的 Region、Delay、Universe 组合 | 账号、instrument_type、region、delay、universe 联合唯一。scope_id 是主键，范围持续有效时不变。每条组合只来自同一行原生选项，不跨行拼接。datasets_at、datasets_bytes 记录该范围最新一次完整的 Dataset 列表及时间 |
+| [platform_simulation_setting](postgresql/data_dictionary.html#platform_simulation_setting) | 一项回测参数规则 | 账号级按 setting_key 保存 decay、truncation、selectionLimit 等的类型、可选值、上下限和默认值。neutralization 按账号、品种、Region 共享一行有序选项，不按 Delay 和 Universe 复制。setting_id 只标识参数，不参与 Dataset 关联。研究的生效设置仍由原流程逐次核实并写入 simulation_intent |
+| [platform_dataset](postgresql/data_dictionary.html#platform_dataset) | 该范围内一个原生 Dataset | scope_id 直接外键引用 platform_scope.scope_id，(scope_id, dataset_id) 唯一。名称、描述、category 和 subcategory 的 ID 与名称、dateCoverage、coverage、valueScore、userCount、alphaCount、fieldCount、pyramidMultiplier、dateUpdated、主题 ID 及 researchPapers 分列。平台 fieldCount 与实际扫描数分别核对 |
+| [platform_field](postgresql/data_dictionary.html#platform_field) | 该 Dataset 里一个原生字段 | (dataset_key, field_id) 为主键。存描述、type、两个覆盖率、两个计数、倍率、dateCreated、单位、低使用率、主题和异常键。上层 ID、名称、分类与账号范围通过外键读。字段与 Dataset 各自保留统计值、倍率和主题标记 |
+| [platform_operator](postgresql/data_dictionary.html#platform_operator) | 当前一个算子定义 | 账号、name 和定义摘要共同识别，允许同名不同定义。category、definition、description、documentation、level 分列。scope 用 text[]，如 add 同时可用于 COMBO、REGULAR、SELECTION。按任一适用位置查询无需拆行 |
+| [platform_theme](postgresql/data_dictionary.html#platform_theme) | 一个账号当前可见的一项主题 | (account_id, theme_id) 为主键。name、multiplier、powerPool、announcementDate、startDate、endDate、requirements、multiplierDescription 分列。recommendedDatasets、recommendedArticles 保留平台原顺序和显示信息。自然日只用于展示与查询，实际资格、时区、有效期口径和加成以平台核验为准 |
 
-- 根据 [CatalogQuery](../alpha_research/integrations/brain/runtime/catalog_requests.py) 和[设置解析器](../alpha_research/integrations/brain/runtime/catalog.py) 规范化资源种类、账号来源、证券类型、Region、Delay、Universe、Dataset 以及实际筛选条件。query_sha 绑定完整语义，不含分页位置。平台设置与算子按账号和来源共享。账号由 [AccountIdentity](../alpha_research/integrations/brain/runtime/identity.py) 核实，各根目录的 HMAC 绑定只能由同一 Runtime 确认。
-- settings 以原生选项行为单位，platform_settings 展开该行的 Universe，保留适用的中性化列表。datasets 按分区保存列表，dataset_detail 按 Dataset 保留一条详情，data 内每个适用范围写入 platform_dataset_scope。列表和详情独立更新。算子按签名或原始位置定义 member_key，允许同名。Alpha 动态详情、PnL、年度序列及 OS 名单按实际用途冻结。
-- 字段由账号、目录分区和 field_id 唯一定位，分区包含 instrument_type、Region、Delay、Universe、Dataset 与资源类型。fields 保存完整字段，field_filter 为独立的带条件分区，仅供浏览。当前原件由 current_bytes 与 source_sha 绑定。定义摘要使用项目原生算法，不能仅凭 ID 合并不同 Universe 的字段。
-- 本次对本地 knowledge 中 94 份字段文件的只读抽查共见 17,053 行，按字段 ID 去重为 8,535 个。447 行缺 dateCoverage，12,622 行缺 underutilized，139 行覆盖率为 0，另有 4 行为 SYMBOL。以上仅说明样本中的缺失、重名和类型差异，不推定平台全集或准入。固定列保存 0、false 和 NULL，标记 invalid_keys 区分非法与缺省。原字段大小写、日期文本、未知扩展与额外频率口径回看原件。
-- [工作台筛选](../alpha_research/domain/field_filters.py)使用 ID、描述、类型、分类、日期、倍率、覆盖率、用户数、Alpha 数和三态标记，统一数值区间和美东日期边界。[研究预筛](../alpha_research/workflows/regular/field_catalog.py)使用自己的规则，当前证券覆盖率与日期覆盖率都至少为 0.5 且 Alpha 数不超过 800。允许缺省必须显式开启，非法值不能借此入选。无效日期、单位和未知类型的可见性与研究准入分开处理。
+**范围和设置的刷新边界**
 
-**刷新时序**
+[设置解析器](../alpha_research/integrations/brain/runtime/catalog.py) 用 include_schema=True 取得同一份完整证据。沿用一次 settings 拉取、一次发布、一次按需取证。拆表不增加平台请求数。工作台用 current_scope_options 组合有效范围和适用的中性化选项，[Regular 解析器](../alpha_research/workflows/regular/scope_resolver.py) 仍按完整组合校验，其他参数按账号和 setting_key 查询。current_dataset 直接连接范围表，读目录无需解析回测参数。复杂条件树仍按原件核验。
 
-1. 读当前成功值将 attempted_at、attempt_status、error_code、retry_after 组装为上次尝试摘要。revision=0 是未取得，revision>0 且 item_count=0 是合法空集。限流、不可用、部分、过期和上一次完整观察分开反馈。[七天选项](../alpha_research/integrations/brain/catalog_choice_cache.py)沿用小于七天，[执行快照](../alpha_research/integrations/brain/runtime/catalog_snapshots.py)沿用原检查边界。未来时间不可接受。浏览画像不自动访问平台。
-2. 按分区 CAS 领取 refresh_token 与短租约，其他读者继续读上次完整值。原 Runtime 在事务外拉取和核对所有页、ID、Dataset 归属与来源。仅幂等目录读取可在租约过期后接管。失败事务回滚后按原 token 记录失败摘要，不覆盖完整结果。
-3. publish_catalog 在同一事务验证预期修订、令牌、时间、完整性和数量，批量替换当前成员和原件。重复 ID、错误类型或插入失败时整批回滚。允许空集的完整分区移除旧成员。设置、算子不得为空，详情必须唯一且 ID 相符。数据相同的优化路径也要核验新响应。脚本示例统一执行整分区置换。刷新没有向研究表写入的路径。
-4. 保留 [项目契约](../AGENTS.md) 要求的共享 knowledge 位置与七天选项文件缓存。实施时改成已提交当前值的单向文件投影，移除[刷新时归档原目录](../alpha_research/integrations/brain/runtime/catalog_snapshots.py)的行为。按摘要核对过期投影，失败只修复当前缓存，不能形成第二套权威。不会删除现存历史文件。已有独立 [Authority](../alpha_research/orchestration/authority/application.py) 继续管理授权和消费。密钥、进程锁、停止信号与技术日志不写入研究 JSONB。
+- 一个账号内，同一品种和地区的多个有效组合共用一条中性化规则。若该地区的两个原始选项给出互相冲突的列表，拒绝整份发布，保留上次完整设置。平台若增加其他依赖维度，先调整对应规则的适用键，不能合并不兼容的选项。
+- 在账号锁下同步两表，独立维护有效组合和参数。范围的业务键不变时保留 scope_id 以及已取的 Dataset 和字段。只改变可选值或参数上下限不重建范围。参数下架只删除对应参数，确认一个组合下架后仅清除该组合的当前 Dataset 和字段，已冻结证据不受影响。
+- 数据库外键直接阻止将普通设置 ID 写入 platform_dataset.scope_id。设置和范围的可见性仍由 Runtime 核验账号及来源。设置原件的观察时间不能代替 Dataset 和字段各自的观察时间。
+
+**如何查询样例**
+
+- 在 current_scope_options 选定 EQUITY、ASI、Delay 1、MINVOL1M，用 scope_id 和 acquisition_model 在 current_dataset 取唯一 dataset_key。用该键和 industry_percentile_acquisition_likelihood 查 current_field_profile，可同时取得 VECTOR、所属 Dataset 的名称和分类及匹配的画像。相同 ID 在其他 Universe 的统计不互相覆盖。画像仍绑定实际用过的字段定义与来源，见 DB-06。
+- Dataset 和字段的 themes 各自提取原生 ID 到 theme_ids，按账号和 ID 关联 platform_theme。为空数组表示明确无主题，NULL 表示没有可用 ID 列表。名称、原倍率和未识别属性可随原件核验。若字段只有名称、字符串或显式布尔标记，沿用[字段筛选规则](../alpha_research/domain/field_filters.py)生成 theme_flag，只有缺少可用 ID 列表才保存。冲突或非法标记保持未知。不能按名称猜 ID，也不能把 Dataset 的主题继承到字段。
+- 主题 PBVkxVD 在样例中有 14 个推荐 Dataset 和 2 篇文章。theme_recommendations 按原顺序展开推荐项，账号、主题 ID 与 position 定位。先限定账号、主题，再左连接指定范围的 Dataset。没有匹配时仍能展示推荐名称。反查目录标记使用同账号和 `theme_ids @> ARRAY[$1::text]`，可利用 GIN 索引。两种关系都不能证明 Alpha 符合要求。对照本地 GLB / D1 / TOP3000 列表，14 个推荐项中仅 6 个带此标记，未列入推荐的 analyst10 有 4 个字段带此标记。此对照仅说明样本关系。
+- 该示例的 multiplier 为 2，powerPool 为 false，requirements 排除 techindi_model。条件 3 倍与链接完整保留在 multiplier_description，读取时按不可信文本转义。不得据推荐项、日期或关键词自动赋予倍率、PPA 或其他资格。若研究用到了这条规则，连同实际采用的 Dataset、字段等依据分别冻结。
+- 有序短列表使用 PostgreSQL 复合类型数组。dataset_ref 包含 id、name，research_paper 包含 type、title、url，推荐文章未给 type 时留空。它们随父对象整体替换，不单设关系表，也不把列表塞进字符串或 JSONB。遇到独立编辑、引用完整性或高频跨主题反查需求时再评估拆行。
+
+**刷新与实际取数**
+
+1. 由 [AccountIdentity](../alpha_research/integrations/brain/runtime/identity.py) 验明账号与来源。先读 platform_catalog 视图的 (account_id, kind, catalog_id, observed_at)。settings、operators、themes 的 catalog_id 是账号 ID，datasets 是 scope_id，fields 是 dataset_key。NULL 时间表示从未成功，已观察且零行表示确认空集。普通读取不取原件。沿用[七天选项](../alpha_research/integrations/brain/catalog_choice_cache.py)和[执行快照](../alpha_research/integrations/brain/runtime/catalog_snapshots.py)的独立时效核验。
+2. 需要新值时由现有 Runtime 在事务外读取并核实完整分页、来源、范围、归属、数量和每个原生对象的摘要。p_raw 用含 metadata 的完整响应封装，头部含 source、account_namespace、fetched_at、complete、count 和适用范围。p_meta 为非设置目录按原顺序提供逐项 canonical_json 和 definition_sha。SQL 解析并比较成员、重算摘要及核对头部来源和时间，按需附 invalid_keys 和 theme_flag。适配器必须按原算法核实对应顺序和内容。SQL 直接从响应解析业务列。缺失、零、false 和非法值分开。无效键不能借允许缺省进入[研究预筛](../alpha_research/workflows/regular/field_catalog.py)。字段自然日按美东日界转换，带时区的时间保留时刻。
+3. [范围发现](../alpha_research/workflows/regular/scope.py)与[准备流程](../alpha_research/workflows/regular/preparation.py)用 Dataset 详情 data[] 补证适用范围。详情参与研究时单独存入 research_evidence，不能凭详情生成其他范围的统计或冒充全量列表。原生筛选页限展示与既有短期缓存，不能覆盖完整字段。新增 Theme 只读入口需接入 [CatalogQuery](../alpha_research/integrations/brain/runtime/catalog_requests.py)、Runtime、[目录维护](../alpha_research/integrations/brain/runtime/catalog_maintenance.py) 和工作台查询。仓库尚无完整 Theme 取数，接入前须核实来源、权限、分页和完整性。不可用时明确提示，不从零散标记拼装整份主题。
+4. publish_catalog 在同一短事务内锁定父行，要求 p_expected 仍等于上次观察时间且 p_observed 严格更新、不在未来。并发冲突返回 40001，调用方重新读取。对仍有效的范围和 Dataset 保持原键与已取子数据，完整响应确认下架才级联清理当前子项。字段、算子、主题按所属对象整体替换。未取全、重复、归属冲突、主题推荐缺少 ID 等整批回滚，保留上次完整值。设置与算子禁止空集。失败原因和重试信息由 Runtime 反馈，不另存一套失败版本。不同资源的时间分开检查，不能因父级刷新延长子级有效期。
+5. 每类只在所属父行保留一份完整原件及其观察时间。账号保存设置、算子和主题，有效范围保存 Dataset 列表，Dataset 保存字段列表。用于精确冻结以及核验未展开的条件与原始文本。列表读取只查业务列。platform_catalog、catalog_member 都是普通视图，不产生版本或历史副本。原件写入的存储成本及账号行与提交锁的竞争需在实库测量。
+6. [项目契约](../AGENTS.md)要求的共享 knowledge 位置和七天文件缓存保留。正式接入时改为按提交结果生成的单向投影，移除[刷新即归档](../alpha_research/integrations/brain/runtime/catalog_snapshots.py)路径。损坏或过期投影只从已提交当前值修复。旧文件保持原状。[独立授权](../alpha_research/orchestration/authority/application.py)仍管理授权及消费。凭据、进程锁与停止信号不混入平台响应或研究 JSONB。
+
+抽查本地 knowledge 的 24 份 Dataset 列表有 4,701 行，按 ID 去重为 410 个。94 份字段文件有 17,053 行、8,535 个字段 ID，447 行缺 dateCoverage，12,622 行缺 underutilized，139 行 coverage 为 0，4 行为 SYMBOL。样本说明范围隔离、可空列与未知类型保留的必要性，不能推断平台全量或当前资格。
 
 **实际使用的判定与证据**
 
@@ -268,175 +317,260 @@ erDiagram
 | 查看目录、普通分页、刷新 | 只维护当前值 | 每次获取的旧版目录、用户没消费过的历史页 |
 | 研究范围发现、筛选并固定字段池 | 有效组合及约束证明，必要时为完整候选集、分母与排除依据。记录抽中 ID、顺序及真实字段定义 | 不相关范围或其他账号的数据 |
 | 画像预览和建设、字段预研 | 在操作或计划 ID 下先冻结命中的字段、族样本、代表依据、对照或确需的全集，绑定请求、配置与模型指纹。接受计划后同一原件被引用 | 不要求先启动任务。只看页面不自动建计划，不自动调用模型或探针 |
+| 主题影响研究选择 | 所用 Theme 规则、当时标记和选择依据。推荐全集参与排序时保留原顺序 | 其他未使用主题的历史目录 |
 | 信号、模型和回测 | 原输入、假设、实际可见算子、固定设置、预登记、请求和完整回执。模型实际读取全目录时该目录即实际输入 | 其他批次的调用、可再生显示文本 |
 | Super、优化和资格 | 实际适用输入、已用 OS 名单、源 Alpha 属性、PnL、年度序列、对照窗口、收据与当前策略 | 账号无关 Alpha 的推测状态 |
 
-freeze_catalog_input 在一致读中检查预期 revision 并加共享锁，按显式键顺序冻结单个或多个已选成员。NULL 键数组专指确需完整原件，空数组和遗漏成员拒绝。一次使用由账号、项目、所有者类型与 ID、usage_key 唯一标识。同一身份重试核验原绑定返回同一 evidence_id，变更输入报冲突。多分区按稳定 ID 顺序锁定并一次提交。需要模型判断或外部付款前，先提交实际输入和所对应的计划、上下文或调用意图。外部调用在事务外进行。
+freeze_catalog_input 在一致读中依次锁账号及所需父项。选项缓存严格小于 168 小时，执行快照允许恰好 168 小时。当前字段同时提供范围、Dataset 和字段时效，名称或分类变化导致 source_consistent 失配。父项过期或冲突时只可浏览，禁止冻结。catalog_member 提供键、顺序和摘要。Dataset、字段与 Theme 按原生 ID 选择，算子按名称和定义摘要组成的键选择。设置按一个完整条件文档冻结。NULL 键数组专指确需完整原件，空数组和遗漏成员拒绝。一次使用由账号、项目、所有者类型与 ID、usage_key 唯一标识。同一身份重试核验原绑定返回同一 evidence_id，变更输入报冲突。多资源按账号、范围、Dataset 的父子顺序加锁，同级按稳定 ID 排序，一次提交。需要模型判断或外部付款前，先提交实际输入和所对应的计划、上下文或调用意图。外部调用在事务外进行。
 
-evidence_member 记录消费顺序、原顺序和定义摘要，事务提交时校验成员数量。全量路径按实际字节保存。选择路径保存有序结构化投影的精确字节，另存原目录摘要。需要字节级原生文档、原始算子定义或精确模型请求的用例必须另外保存所用原件，不能用 JSONB 重编码冒充原始平台响应。保持[原调用摘要算法](../alpha_research/state/fingerprint.py)。相同正文按账号、保留边界和 bytes_sha 去重。证明内容只读，历史查询不受新目录变化影响，继续执行仍必须满足原时效与授权。
+evidence_member 记录消费顺序、原顺序和定义摘要，同一可写 CTE 写入头和成员并核对数量，调用前切换为立即检查仍有效。全量路径按实际字节保存。选择路径保存有序结构化投影的精确字节，另存原目录摘要。需要字节级原生文档、原始算子定义或精确模型请求的用例必须另外保存所用原件，不能用 JSONB 重编码冒充原始平台响应。保持[原调用摘要算法](../alpha_research/state/fingerprint.py)。相同正文按账号、保留边界和 bytes_sha 去重。证明内容只读，历史查询不受新目录变化影响，继续执行仍必须满足原时效与授权。
 
-#### DB-01–05 研究与成果的生命周期
+#### DB-01–05 从计划到审核的关联
 
 ```mermaid
 erDiagram
-    project ||--o{ manual_case : contains
-    manual_case ||--o{ manual_alpha : references
-    project ||--o{ research_task : owns
-    research_plan ||--o{ plan_target : targets
-    research_plan |o--o{ research_run : plans
-    research_task |o--o{ plan_target : starts
+    research_plan ||--o{ plan_target : includes
+    research_task |o--o{ plan_target : admits
+    research_task |o--o| research_plan : builds_profile
+    research_plan |o--o{ research_run : guides
     research_task ||--o{ task_execution : launches
-    task_execution |o--o{ execution_session : attaches
-    research_task |o--o{ research_run : manages
-    research_run ||--o{ execution_session : records
+    research_task ||--o{ research_run : owns
+    research_run |o--o{ task_execution : resumes
+    research_run |o--o{ research_run : optimizes_from
+    task_execution |o--o{ research_event : records
+    research_batch |o--o{ research_event : participates
     research_run ||--o{ dataset_subtask : schedules
-    dataset_subtask ||--o{ research_combination : discovers
-    research_combination |o--o{ research_case : binds
-    research_combination |o--o{ research_batch : attempts
-    research_case |o--o{ research_batch : scopes
-    research_run ||--o{ native_run : iterates
-    native_run ||--o{ optimization_branch : explores
-    research_run ||--o{ research_item : plans
-    research_item ||--o{ item_dependency : needs
-    research_run ||--o{ model_call : invokes
-    model_call ||--o| usage_correction_line : corrects
-    usage_correction ||--|{ usage_correction_line : groups
-```
-
-**预览、建项与启动**　research_plan 保存计划及请求的原始引用、状态、摘要和目标总数，plan_target 记录逐目标位置、Dataset、输入、操作、任务与剩余额度依据。[字段预研分组](../workbench/application/prestudy_group.py)按 1–16 个 Dataset、同一范围、合计不超过 100 个字段、每目标预算在 1 到字段数的 12 倍之间、总模拟上限 1200 检查，数据库在提交时核对顺序唯一、组内限额与输入数量。预览不占账号槽位。部分创建成功后按相同操作号查询每个目标，已建任务复用，未决目标先核对，完整目标不重新提交。画像计划不套用预研约束。
-
-**任务、研究及分支**　受管任务持有原操作 ID、请求与配置摘要、工作区、代次和删除凭据。重复操作只允许相同输入。启动先登记，退出要有原进程回执，单任务只允许一个未关闭代次。独立 CLI 可无 task_id。研究运行持有固定策略、研究范围、画像或 Campaign 计划与来源，预算按其实际所有者关联。每个 Dataset 独立子任务，组合按真实顺序冻结。调度先写一条 batch 预留再派发，待核对位置保留原 attempt_no 和预算。多个 Dataset 可并行，同一 Dataset 子任务至多一个运行位置。每个研究按组合保存完整可见范围。combination_progress 从组合左连批次，保留未访问位置。execution_session 持有执行 ID、实际策略、任务与启动代次，脱离进程重启后仍可核验。
-
-**数据集、批次与变体**　原 Case 输入清单保留完整范围和冻结顺序。按[研究范围](RESEARCH_SCOPE.md)筛选与抽样，研究使用 1–100 个已冻结字段。组合保留可供下次派发的池引用，每个已派发批次固定 pool_id。后续调整不得覆盖原批次。表达式的字段通过 expression_field 绑定批次、成员、定义摘要与角色，逐条核对，保留拒绝的变体。research_expression 保存结构摘要、信号族、阶段、位置与总数，declaration 记录经济依据及适配说明。field_results 从消费成员反查表达式、回测状态和成果，允许查询尚未送测的表达式。
-
-**原生研究**　[原生迭代](../alpha_research/workflows/iteration.py)按 iteration_id 与 iteration_no 定位 native_run。Super 使用平台的 selection、combo 和约束。优化以源 Alpha 的真实范围取证，冻结源快照、属性、目标和候选摘要。optimization_branch 分支跟踪提案与来源核实，内嵌优化额外绑定父研究和子任务。来源还未核实的分支不能发布回测组。一个失败分支不改变源 Alpha，不套用 Regular 的轮次、Dataset 限额和字段池。
-
-**工作项与事件**　research_item 用 hypothesis、profile、checkpoint、attribution、feedback、control、offline、history_sync 区分。每个研究内按类型与 position_key 唯一定位。profile 步骤必须带阶段、对象、分包、动作和输入与计划摘要。item_dependency 记录多前置关系，应用校验无环且归属一致。假设保留机制、方向、期限、失败标准与对照设计。按原修订号条件更新业务对象并在同一事务追加 research_event，按流、序号和摘要恢复控制记录。签名、时钟、撤销及消费仍由原授权系统核验。事件不能替代原始证据、计量明细或审核事实。离线演练与真实研究使用不同来源。
-
-**DB-03 模型调用**　[画像建设](../alpha_research/application/profile_build.py)按计划核对调用和 token 硬限额。[普通调用治理](../alpha_research/agents/governance.py)保留原计量与未知状态的处理，不为其他研究引入画像限额。锁定所属研究或计划，按事务登记位置、预留序号、上下文与精确指纹并提交。角色、后端、路由、阶段、分包或上下文不符不得复用。外部响应先封存，按 call_id 收尾。未知结果占原位置，不能自动重发。乱序完成不改变派发顺序。
-
-同线程报告需要核正时，usage_correction 保存整次依据，usage_correction_line 按原生次序保存每次调用、更正前基数和有效值。锁定后校验相邻累计数、非负差额、行数和唯一性，整批成功才写 applied_at。model_usage 同时返回原值与生效值，未应用的更正不改变汇总。普通列表无需复制或解析响应全文。
-
-```mermaid
-erDiagram
-    research_run ||--o{ simulation_intent : publishes
-    native_run |o--o{ simulation_intent : produces
+    dataset_subtask ||--o{ research_combination : includes
+    research_combination |o--o{ research_case : scopes
+    research_case |o--o{ research_batch : fixes
+    research_run ||--o{ research_batch : advances
+    research_batch ||--o{ optimization_branch : proposes
+    research_batch ||--o{ simulation_intent : publishes
     optimization_branch |o--o{ simulation_intent : evaluates
-    simulation_budget |o--o{ simulation_intent : charges
     simulation_intent |o--o{ research_expression : orders
     simulation_intent ||--o{ submission_attempt : attempts
-    submission_attempt ||--|{ submission_key : guards
-    research_expression ||--o| alpha_result : produces
-    alpha_result ||--o{ alpha_review : reviewed
+    research_expression ||--o| alpha_result : yields
+    alpha_result ||--o{ alpha_review : reassesses
     alpha_review ||--o{ review_peer : compares
     research_batch |o--o{ alpha_review : revisits
-    alpha_result |o--o{ probe_observation : measures
 ```
 
-**DB-04 回测组的事务边界**
+**一条实际查询路径**　计划从 admitted_target 解析每个目标的受理任务，独立 CLI 则从任务开始。任务按实际研究和父子关系查批次，批次查发布组，按组和成员找读回，按 result_id 找审核。查某次启动时，沿 research_event 实际记录的 launch_id、execution_id、research_id、batch_id 回到代次。不得按任务把所有启动和研究做笛卡尔积。画像任务的多个目标不能重复合计用量。所有 ID 带账号边界，项目、工作区和凭证归属须相符。
 
-| 时点 | 原子写入 | 不变量 |
+| 对象 | 一条记录回答的问题 | 允许的空缺及恢复边界 |
 | --- | --- | --- |
-| 发布 | 以 unit_id 建组，写入 1–8 个成员、冻结输入和生成游标。事务提交后才通知消费者 | PUBLISHED 无 intent_id。未发布变体无组号。完整但超预算的未提交组标 BUDGET_SKIPPED，存在矛盾证据为 BLOCKED，二者均不能计为待发送 |
-| 预登记与预算 | PREPARED 固定 intent_id、request_id 与 request_sha。使用 reserve_unit 按预算行、原意图顺序加锁，写一次 charged_at 和 budget_id | [Super](../alpha_research/workflows/super_alpha/run.py) 和 [优化](../alpha_research/workflows/optimization/run.py) 可提前预留。停止在提交前仍可带扣记。幂等重入仅返回相同请求的原时间。按 member_count 计表达式数，不能删已扣行回填余额 |
-| 进入提交 | 研究端先进入 POSTING。账号 Runtime 在既有门禁下核对停止、授权、预约、未结、历史缓存与逐条防重，提交 SUBMITTING 尝试及整组提交键 | POSTING 要求已预留。占用按组计，一组 8 条只占一槽。提交结果不明先按尝试 ID 核实，不凭缺失回执发送 |
-| HTTP 与收集 | 网络无数据库锁。保存 Location、异步 handle、原始收据、终态与子项证明。收到最终响应后写 RESPONSE_RECEIVED | 只有原契约认可的未发送证明才可按允许路径继续。UNKNOWN 和 OUTCOME_UNKNOWN 禁止自动重发。终态失败可以释放占用，提交键继续防重 |
-| 读回 | 先验证一组结果和顺序。以同一事务插入全部 alpha_result，最后把组置 READ_BACK，核对相同读回证据 | 任意缺项、重复 Alpha、错误尝试或回执绑定不一致都不能发布。不把完成、来源标签、资格和激活混为一项 |
+| 计划和目标 | 预览冻结了哪些目标，哪些操作已受理 | preview_status 保留输入完整性，plan_progress.admission_status 单独表示受理程度。画像整份绑定，预研每个目标按子操作号受理。零目标仍显示计划 |
+| 任务和启动 | 谁持有预算、停止请求与删除凭据，本次由哪一代进程执行 | 一个任务只能有一个未关闭代次。queued 可撤销，无需退出回执。exited 核原进程回执，isolated 核隔离证明。未知进程未隔离前不可再排。旧代次关闭不释放远端未决 |
+| 研究和会话 | 哪份研究使用本代授权，恢复沿用哪套请求 | 直接研究可无计划，必须有任务。工作区内业务号独立于内部键。一个启动最多一个主会话，同一研究可跨启动。内嵌优化沿用父授权，另有子研究及派发证据 |
+| 批次 | 在哪个位置推进了哪次研究 | 允许尚未产生回测组。Regular 对应已冻结组合的一次访问，独立批次可无调度位置，原生对应一次迭代。暂缓、恢复和结算沿用原 batch_id |
+| 回测 | 实验组是否获得额度、尝试发送、确认完成和完整读回 | 未送测变体允许无组。一批可发布多组，发布后才预登记意图。一个意图可有多次尝试，除最后一次外必须全部证实未发。每个成员至多一份成果 |
+| 审核 | 谁在何时、用哪份策略和证据作出这次判断 | 回测完成可无审核。原批次由组推导，后续复核可给出另一个 review_batch_id。每轮一并判定候选和优选。对照可有多个，未核实不得放行 |
 
-同一账号的任务预约仍由[原分配器](../alpha_research/state/capacity.py)统一持有。pending_capacity 按任务统计未结尝试。account_capacity 另列最多两个零槽任务。有效占用为无归属未决组加每任务 max(预约数, 未决组数) 之和，最多 8 个。backtest_fingerprint 维护独立的已知历史指纹。恢复前核验原租约和实际未结占用。数据库为空、任务退出、超时、停止或删除都不是释放凭据。使用 READ COMMITTED 短写事务，受影响更新依次锁原停止门禁、账号、任务、预算、意图和尝试，只申请实际需要的锁。严禁在网络请求前未提交占用，或将 POST 裹入自动重试事务。
+**DB-01 计划与启动**　[预研分组](../workbench/application/prestudy_group.py)的 1–16 个 Dataset 同范围，合计最多 100 个字段。每目标至少 1 次、至多字段数的 12 倍，总模拟上限 1200。先写计划和有序目标，同事务提交。只在任务创建并核实操作号、槽位和表达式上限后绑定该目标，剩余目标保存原因。绑定后不可改挂。重复操作由原服务核实输入一致。代次按 [监督器](../alpha_research/orchestration/tasks/supervisor.py) 先登记、再预约、再启动。任务的槽位、请求、配置和执行契约不可热改。同一任务的业务状态、进程状态和实际研究结果分别展示。
 
-#### DB-05 一份成果，独立状态，逐轮可追溯
+- [请求构造](../alpha_research/application/research_requests.py) 保留请求推导的 business_research_id、campaign_id，按账号和工作区唯一。内部 research_id 独立分配。同一任务最多一项主研究，不能换号重置批次上限。CLI 创建或复用任务，再建立主研究。原操作重放先核同一项目、请求、配置、模式、工作区和墓碑。两项独立同参研究仍共享账号防重历史。
+- 任务受理后锁任务并写代次。监督器核实进程、Runtime、预约和停止门禁。会话准备时绑定原请求、策略和 launch_authorization，按修订推进运行、排空与终态。终态凭据挂回该授权。零槽画像另验计划许可，无需伪造主会话。停止后只允许按原身份记录已发生的回执和未决核对。代次退出不能重开会话。
+- [续作命令](../alpha_research/orchestration/recovery/task_resume.py) 在新代次写 command_kind、target_ref 和证明。原 continuous 保持冻结。effective_continuation 按有效代次重新核权，沿用原持续模式或本次及此前实际生效的 continue，且无显式全局或 Dataset 上限。推算覆盖量由组合清单计算，不写成用户上限。仅核对、仅归因、指定批次、单意图、补测分别核对操作及目标。初次清单覆盖不需要前轮证明。每次追加整轮前，调度器按[原判据](../alpha_research/workflows/regular/campaign/continuation.py)检查最近完整覆盖中的完成项、已核验的部分读回或经隔离恢复确认的中断。冻结上一位置、相关证据和下一轮范围为 continuation_checkpoint，数据库核对所属研究、原请求、位置和进展依据。逐项隔离条件与结果真伪由原调度器核准。无进展保留 no_verified_progress 待核对。
 
-逻辑主键为账号、intent_id、member_no，result_id 便于引用。alpha_id 仅用于跨研究查询，不能全局唯一。一个可验证的读回成员是一条成果，未提交、在途、无结果的失败和未知仍查意图。simulation_summary 关联组状态，不在主表重复写一份会漂移的回测状态。
+**DB-02 调度与执行**　[Campaign 调度](../alpha_research/workflows/regular/campaign/aggregate.py) 保留未访问组合，按原顺序选择位置。研究、Dataset 加锁后核验总上限与子任务上限，分配全局 attempt_no、Dataset 内 round_no。组合的 item_index 只存一处。按 Dataset 给定上限时逐轮访问，未给上限时沿已冻结全清单顺序，明确持续模式才追加。调度服务仍负责按批准范围生成完整、正确的清单。每个 Dataset 同时至多一个占用位置，不能用改号、插入已结算行或修改上限绕过检查。
 
-| 事实 | 存储和写入权限 | 示例 |
+- held 保留调度位置，先恢复较早项。reserved、running、pending 占用预留。completed、failed、stopped 各结算一次。未决模型、PUBLISHED 队列、未结意图和待读回项阻止结批。先核对生成游标、剩余组、终态依据，再同事务结算。combination_progress 展示位置统计，dataset_work 按 started_at 定位最近实际启动和池大小，表达式数按子任务汇总。
+- 派发前将 Case、组合、位置、1–100 个有序字段及范围绑定，之后只允许新批次使用新池。expression_field 引用原成员、定义和用途，拒绝的变体仍可追溯。有效范围和设置以当时证据为准。 发布、预登记和首次扣记必须显式绑定本代的 dispatch_id。允许一次操作多次派发，每次均须匹配 launch_id、execution_id、研究、批次及原操作号。
+- 独立 Case 在研究锁内按 attempt_no 顺序计次，受 campaign_batch_limit 限制。单批与预研上限为 1。失败保留位置，恢复复用原批。Campaign 另按 Dataset 的 round_no 轮转，不能把一个 Dataset 的上限当成全部研究的总数。 已发布组不能退回 held。Regular 正常结批核验 generation_id 和原生成游标，未生成、生成中、无候选和生成失败分别处理。正常任务完成还须排空零组未结位置和未完成的画像工作项。终态只读，后续独立凭据追加。
+- [原生迭代](../alpha_research/workflows/iteration.py)也使用 attempt_no。锁研究查前轮结算、连续位置和 max_iterations。native_run_id 先绑定，platform_batch_id 在实际生成后只补一次。Super 输入固定选择与组合。优化以研究的来源、类型、地区及目标核每轮快照、属性与分支。换源另建研究。优化 Super 仍按实际机制执行。
+- [Dataset 复盘](../alpha_research/workflows/regular/dataset_review.py)先以 dataset_review_manifest 核对本 Dataset 有限排程全部位置，标记 Dataset 完成时也用同一判据。随后冻结已结算父批、父 Dataset、指定 result_id 及其读回、设置摘要和复盘凭据。每一父 Dataset 至多一项内嵌优化，重启先查原研究和意图。独立优化可从外部来源快照开始。每个分支绑定一组候选，派发前核候选与来源，读回后再核该组的读回与来源。禁止用源 Alpha 本身或相邻组证明核验通过。 子优化批次使用同 Dataset 与同设置的字段池，候选字段逐项绑定该池。未核源先记 source_unresolved，核验时间不能早于本次读回。核实前禁止发布任何资格结论。
+- research_item 统一假设、画像、检查点、归因与控制等工作，按类型及 position_key 更新。多前置用 item_dependency，同一研究锁内拒绝环。research_event 保存控制、操作和恢复引用，execution 流从 1 连续追加并核对前序摘要，其他流按各自契约处理。[派发与续作](../alpha_research/workflows/regular/campaign/runner.py) 在每次开始或恢复时，将唯一 dispatch_id、会话、代次、实际研究、批次、原操作号及绑定授权的派发凭据写入同一事件，和本次位置变更同事务。记录多次参与，不用最后一次启动覆盖早期执行证据。未派发或没有可核实会话时不补造关系。签名、时钟及授权消费仍由原服务核验。 画像计划原件列出全部初始工作项，派生包通过 expansion_id 回指扩展依据。失去授权后仅可补记原已发调用和可验证回执。
+
+**DB-03 调用和用量**　[调用治理](../alpha_research/agents/governance.py) 先核原调用指纹、会话、角色、后端和并行许可。[画像服务](../alpha_research/application/profile_build.py) 另核计划硬限额。短事务先用 require_active_execution 核 launch_id、当前 Runtime、停止、槽位、研究、命令及适用批次，再锁研究以 IN_FLIGHT 预约，提交后才调用模型。不同 Dataset 可并行，同 Dataset 仅允许原服务仍持有的独立字段语义并行。不能从数据库中已有 IN_FLIGHT 倒推仍持有进程许可。人工确认 UNKNOWN 要给出理由，永久阻止本研究新预约或改判成功，其他已发出的独立调用仍可收尾。 结算时 model_response 指向本调用的上下文，model_audit 指向该响应或失败上下文。原件校验、路由、指纹及正文核验由调用服务负责。 字段预研不调用模型。画像按工作项与上下文限定具体动作。批内语义调用不得省略批次号，仅归因须有原生产读回，不能代替整份 Dataset 复盘。归因服务采纳后，以 readback_id 为流号追加唯一的 attribution.complete 事件，引用 attribution_result、原模型调用、响应和审计。只收到模型响应仍待核验。按已有结批状态和各生产组的已采纳事件计算剩余工作，补齐后禁止重复发起。
+
+[用量核正](../alpha_research/application/model_usage_correction.py) 对照原调用审计、原生事件和响应后，写入绑定研究及线程的 model_usage 凭据。锁内遍历完整账本，核对原审计、响应摘要、每个调用及角色、路由、后端、递增事件位置和累计值，要求抵达最后一个事件。保存 last_reservation，待应用时阻止新预约。核实外部基线后一次设置 applied_at。model_usage 在同一线程按原预约号求差，只影响截止位置以内的报告。30/4 和 48/9 对应 30/4 与 18/5。缺行、未结、乱序或冲突均不得发布。 更正后新增报告沿用原代码的增量口径，不再求差。
+
+#### DB-04 回测和恢复的事务
+
+| 顺序 | 提交的事实 | 中断时的处理 |
 | --- | --- | --- |
-| 原始回测 | alpha_result 的归属、身份、读回凭据、时间、原始指标及 metrics 不可更新 | 同一 Alpha 被优化并再次回测，两个结果独立保留 |
-| 最新状态 | alpha_result 只保留最近轮次、候选 ID、审核与优选状态及时间，受触发器保护 | 未审为 UNREVIEWED，待决为 EVALUATION_PENDING 和 PENDING_PREFERRED。只有 CANDIDATE 才可 PREFERRED |
-| 每次审核 | alpha_review 保存独立 review_id、审核时间、策略、证据、当轮指标、相关性、失败数、PPA 资格、结论及 audit | origin_batch_id 来自回测，review_batch_id 指实际复核批次，可在后续批次复核旧成果。assessment_history 每轮一行 |
-| 成对对照 | review_peer 保存每个对照 Alpha、带符号的测量值或缺失与排除原因、人工决议 | 允许外部对照没有本地成果。提交时核对数量和最大绝对值，未决对照不能生成候选 |
-| 来源与平台事实 | tag_receipt_id 只能补一次。platform_status 变化需独立观察证据。平台分类与审核中的本地 PPA 判断分开 | 标签验证、归因、平台状态更新不生成新审核轮次，无自动提交 Alpha 的路径 |
+| 发布组 | 批次在运行，unit_id、固定设置、组摘要、1–8 个有序成员和字段绑定同事务提交。有效 Alpha 类型由实际定义推导并核对来源 | PUBLISHED 可以没有 intent_id。BUDGET_SKIPPED、BLOCKED 不发送。缺成员禁止提交 |
+| 预登记与预留 | prepare_unit 以派发号冻结原组、意图和请求，reserve_unit 持当前派发号按成员数从任务额度扣一次。两步都在锁内重查活动位置 | 重放先读原扣记。发布后未预登记可按原规则跳过。已登记但无额度的未发组由 close_unsubmitted 以 BUDGET_EXHAUSTED 关闭。暂停保留恢复入口，明确放弃须持授权并以 CANCELLED_UNSENT 关闭。原扣记不退，未知发送不得走此路径 |
+| 尝试许可及恢复 | admit_attempt 串行核验请求、代次权限、停止、容量、前次证明、历史及各成员提交键，保存 SUBMITTING。提交后只持有本尝试的执行权 | 身份不符或提交结果未知先查原记录，禁止据此重新发送 |
+| 发送标记 | Runtime 在最后门禁通过后调用 mark_post_started，绑定尝试、成员清单、原请求和原预登记回执的字节摘要，再查历史与停止 | 仅首次标记的事务明确提交后可由原持有者执行一次 POST。标记重复或提交不确定只核对。门禁拒绝只能在未写标记的 SUBMITTING 阶段证明未发送 |
+| 收集反馈 | 网络在事务外。collect_receipt 接受原尝试的 /simulations/ 路径与确认时间，或登记 UNKNOWN，确认不得早于发送标记 | 晚到确认不能改写已有回执。失联或缺 Location 保留未知和提交键，不凭进程退出判定未发 |
+| 结算 | settle_attempt 复核原尝试、双摘要、标记、确认地址、时间、完整父子终态和清单 | COMPLETE 先全组登记适用历史，核齐每个成员后释放键和容量，同事务进入 RESPONSE_RECEIVED。TERMINAL_FAILURE 只释放容量。任何步骤失败整笔回滚 |
+| 经证实未发送 | 无确认且未发的门禁证明须在标记之前。连接超时证明必须引用原 POST 标记并核双摘要，UNKNOWN 不能用事后门禁证明解除 | PROVEN_UNSENT 后须带上次尝试和以其证明为父的重新授权。沿用原意图、原扣记和原双摘要，重新核准后建新尝试。所有尝试均已证实未发时，可凭绑定最后一次未发证明的独立授权终止，与重试互斥。真正未知绝不重发 |
+| 完整读回 | 事务内以延迟约束写入每个成员的 alpha_result，再设置 READ_BACK。类型、已完成尝试和同组读回凭据均须匹配 | 缺成员、错尝试、错类型全部回滚。诊断只进入观测，不进入正式成果池。Regular 来源标签由原服务写入并读回，诊断单独标记 |
 
-原 [QualificationService](../alpha_research/qualification/service.py) 和 [EvaluationPublisher](../alpha_research/qualification/publication.py) 决定准入和审核。原 RA、本地预筛、平台 PC/SC、成对冲突和优选顺序不变。首次审核固定候选身份和 source_ref、candidate_ref。复核先比对 review_id、预期序号和原证据。相同操作及相同完整内容返回已有记录，操作号冲突则拒绝。一次事务插入 alpha_review 及全部 review_peer，触发器锁定并推进原成果的最新状态，按 review_no 连续递增、时间严格递增，任一步失败整体回滚。审核只追加。仅因指标或策略改变而重评时追加记录，不改原始读回。旧审核不允许反向覆盖。
+**三个计数单位**　Dataset 和 Campaign 按批次位置与结算计数，任务按表达式扣记，平台按在途组占槽。一组八条只占一槽。[原分配器](../alpha_research/state/capacity.py) 的账号容量为每个任务预约和未决组数二者的较大值之和，上限八槽，零槽任务最多两个。pending_capacity、account_capacity 始终包含保留证据，删除、关闭进程和超时均不释放真实未知。
 
-alpha_latest 先排除诊断、非真实、尚未读回和从未审核的数据，再按项目、账号、Alpha 及原审核时间与候选 ID 取最新已审结果。最后核对策略和证据有效性并过滤资格。新增未审核结果不会抹掉已完成的评估，较新失败或待决则必须取代旧成功。策略过期或证据不可核验时只读服务降级，不能回退到历史通过。审核史按完整轮次范围筛选、排序、分页，缺失指标在两个排序方向均排后。
+**两类防重**　[平台提交键](../alpha_research/simulation/platform_cache.py) 是每个规范化成员的 64 位小写十六进制文本，research_expression.key_held 由尝试事务维护，部分唯一索引拒绝同账号并发重用。[完成指纹](../alpha_research/simulation/cache.py) 按原 8 字节值无损编码为保留前导零的 16 位小写十六进制，禁止截取提交键。PLATFORM_REGULAR 对实际非 Super 的成员在 COMPLETE 登记，工作区 WORKSPACE 加工作区 ID 的本地指纹仅在 Regular 和诊断整组读回后登记。保留原历史协议、原服务缓存判定和外部同步凭据。按成员顺序核验提交清单，不接受调用方用一条成功状态代替整组历史。
+
+**隔离与重试**　部署连接池默认 READ COMMITTED，每次归还前结束事务并复位。模型预约、任务代次、批次及回测等受控写入口执行 require_read_committed，错误隔离级别返回 25001。写事务首先调用 lock_task_write 锁账号和任务，再锁代次、研究、批次、意图和尝试。绕开预锁的更新若在行触发器中反向等待账号，会以 55P03 拒绝，回滚后从预锁和版本核验重新开始。等待者在新语句快照下复核历史、额度和权限。禁止持锁等待外部 I/O。提交结果未知先按操作、意图、尝试及凭据查原事务。40001 和 40P01 仅允许重新读取并核对可安全重做的本地事务，不能自动重发。23514 返回业务拒绝，23505 先核对原身份，无权操作返回 42501。simulation_summary 分开显示意图、最后尝试和证据状态，失败仍防重时给出 FAILURE_PROTECTED。
+
+#### DB-05 一份成果与多轮审核
+
+- 每个账号、组、成员只有一份成果。alpha_id 可重复。读回指标不可改，标签凭据只补一次，平台状态与原观察成对更新。审核既不改变平台状态，也不触发提交。
+- [QualificationService](../alpha_research/qualification/service.py) 和 [EvaluationPublisher](../alpha_research/qualification/publication.py) 负责 RA、本地预筛、平台相关性、成对冲突与优选。由受信适配器封存 qualification 原件，绑定 review_id、读回父证据、策略及证据摘要、Alpha、当轮判定和对照。数据库比对判定与写入列，不维护第二套阈值。未获授权的调用方不能制作有效凭据。 qualification 原件保留原文。签发前、首次核对和同轮重放均用 canonical_review_peers 处理可空键，冲突不得覆盖。
+- publish_assessment 以轮次身份串行，先写对照再写审核，最后核对延迟外键。锁成果后核对首轮候选身份、前轮顺序、来源、时间和有效类型。首写和重放共用同一类型化转换、空值补齐、按成员排序与去重校验。一次聚合全部对照，核对人数、最大绝对值及未决项，封存后不可补写。相同操作和完整内容重复返回原 ID，冲突拒绝。一轮失败整体回滚。
+- assessment_history 每轮一行。alpha_latest 按账号、项目和 Alpha 先选最新已审结果，再核可见性。新读回尚未审核时不影响旧判断。新审核失败、待决或已隐藏时不回退。recorded_candidate 和 recorded_preferred 是当时判断。assessed_alphas 使用本次服务核实的 review_check 数组，检查当前策略、唯一轮次、证据摘要、核验结果和适用截止时间。失效或缺失降级后才可筛选、计数和分页。外部审核失败必须显式报不可核实，不能用历史状态代替。
 
 #### DB-06、DB-10 画像、诊断与研究反馈
 
-- **身份**　data_profile 由账号、来源、范围、Dataset、kind 与目标确定 key_sha，按原 [KnowledgeKey](../alpha_research/knowledge/intelligence_contracts.py) 核验。当前字段视图 current_field_profile 以账号、Region、Delay、Universe、Dataset 和 field_id 找最新字段语义画像。当前研究限定 EQUITY，扩展其他品种时必须将品种加入画像键与索引。仅在字段定义摘要和来源摘要均匹配时返回当前画像 ID。目录时效单独计算。无画像为 MISSING，有旧依据待核实为 STALE，已评估未知为 UNKNOWN，推断是 PROPOSED。输入损坏另报不可核验，缺少可选知识不阻断普通研究。
-- **变化**　研究画像按键与修订号只追加，指向已冻结 source_id。字段说明、适配、类型、单位、样本或依赖变化按原 [profile_semantics](../alpha_research/knowledge/profile_semantics.py) 重算。仅动态统计变化时先核实原模型可见输入、合同、依赖和证据是否等价，显式换绑可复用原调用，保留 rebound_from。不能根据同名或相同 coverage 复用。当前目录移除成员时下架当前展示，历史仍能按原证据查看。
-- **计划与族**　[画像预览](../alpha_research/application/profile_build_state.py) 在任务前按 operation_id、请求、账号、配置及计划摘要保存证据。成功受理后由 research_run 关联，按 [五个阶段](../alpha_research/domain/profile_build.py) 和对象创建 profile 工作项。阶段预算、冲突、未处理位置和质量审查独立维护。关系表绑定画像修订、成员证据、族、标签、反例与研究引用。统计按唯一成员，完整分母与模型样本分开，无分母返回未知。
-- **诊断**　[六维条件](../alpha_research/domain/field_diagnostics.py) 保留 12 项适用模板对应的窗口、阈值、符号和适配器。condition_sha 由原 [probe_identity](../alpha_research/knowledge/field_probe_cache.py) 计算，包含实际字段定义、适用范围、设置和算子。definition_sha 用于还原原行，probe_definition_sha 按诊断协议排除动态观测项，不能混用这两个摘要。原观测只引读回结果，多空计数为零仍有效。目录名义覆盖与实测分别标注。在途认领唯一，不能自行超时释放。过期、无计数和不可核验的条件不可自动重试。补测需要独立授权及任务。诊断不进入真实成果池。
+- **身份**　data_profile 由账号、来源、范围、Dataset、kind 与目标确定 key_sha，按原 [KnowledgeKey](../alpha_research/knowledge/intelligence_contracts.py) 核验。当前字段视图 current_field_profile 以账号、Region、Delay、Universe、Dataset 和 field_id 按最近一次成功发布找字段语义画像。当前研究限定 EQUITY，扩展其他品种时必须将品种加入画像键与索引。仅在字段定义摘要和来源摘要均匹配时返回当前画像 ID。目录时效单独计算。无画像为 MISSING，定义变动为 STALE，同定义但原件或父级变化为 RECHECK，已评估未知为 UNKNOWN，推断是 PROPOSED。输入损坏另报不可核验，缺少可选知识不阻断普通研究。
+- **变化**　data_profile 按键和内容摘要去重，指向已冻结 source_id。publish_profile 按原期望摘要比较，profile_publication 按键追加成功与冲突事件。冲突不替换当前结论。A→B→A 只写两份内容，记录三次发布。人工或修复需对应证明。首次裁决后冻结成员，仅允许另加已发布内容的消费引用。字段说明、适配、类型、单位、样本或依赖变化按原 [profile_semantics](../alpha_research/knowledge/profile_semantics.py) 重算。仅动态统计变化时先核实原模型可见输入、合同、依赖和证据是否等价，显式换绑可复用原调用，保留 rebound_from。不能根据同名或相同 coverage 复用。当前目录移除成员时下架当前展示，历史仍能按原证据查看。
+- **计划与族**　[画像预览](../alpha_research/application/profile_build_state.py) 在任务前按 operation_id、请求、账号、配置及计划摘要保存证据。成功受理后由 research_run 关联，按 [五个阶段](../alpha_research/domain/profile_build.py) 和对象创建 profile 工作项。阶段预算、冲突、未处理位置和质量审查独立维护。关系表绑定画像内容、成员证据、族、标签、反例与研究引用。统计按唯一成员，完整分母与模型样本分开，无分母返回未知。 admit_profile_plan 核原计划摘要、账户、配置、正的调用和 Token 上限以及 allow_model_call。部分输入还要 accept_partial。首次绑定唯一零槽任务，重复确认返回原任务。工作项锁定目标、阶段、动作、输入与修订号。发布、冲突、未知、复用须分别核对应凭据，不能用空输出宣称发布成功。 批前消费须显式引用研究输入，批内从冻结池或原生输入取得 consumption_input_id。任务及研究可见、当前定义与已发布内容适用时才登记消费，查询不产生写入。
+- **诊断**　[六维条件](../alpha_research/domain/field_diagnostics.py) 保留 12 项适用模板对应的窗口、阈值、符号和适配器。condition_sha 由原 [probe_identity](../alpha_research/knowledge/field_probe_cache.py) 计算，包含实际字段定义、适用范围、设置和算子。definition_sha 用于还原原行，probe_definition_sha 按诊断协议排除动态观测项，不能混用这两个摘要。探针以 probe_plan_v1 证明绑定维度、参数、表达式、设置、算子、字段池和定义，逐项核对实际诊断成员。原观测只引读回结果，多空计数为零仍有效。目录名义覆盖与实测分别标注。在途认领唯一，不能自行超时释放。过期、无计数和不可核验的条件不可自动重试。补测需要独立授权及任务。诊断不进入真实成果池。 采集以认领和关闭时刻约束观察，失效时刻由观察加当时期限计算。复用时由数据库记录 reused_at，以本次计划 ttl_days 重新计算，1 至 365 个连续 24 小时，默认 7 天，含截止点。
+
+**其余文件的事实归属**　[知识包](../alpha_research/knowledge/packs.py) 按内容摘要保存原件与 evidence_member 清单，应用按保留边界还原。跨研究[修复规则](../alpha_research/knowledge/remedies.py) 采用账号和规则 ID 定位专用事件流，按失败签名在封存规则中筛选。每次应用以批次 ID 作操作号，同一流锁内检查有效规则、追加结果和凭据，以已提交历史计算次数、成功与连续失败。原规则服务决定失效。[研究反馈](../alpha_research/knowledge/research_feedback.py) 以提案摘要定位证据，research_item 跟踪处理，原决议和替代凭据一同进入 [管理审计](../alpha_research/knowledge/journal.py) 对应的事件流。只有允许补证的原决定才能续写。跨研究规则投影要可从事件重建，不能并行接受文件版修改。
+
+[PnL 及本地自相关](../alpha_research/integrations/brain/runtime/audit.py)、OS 名单、原始报告、属性和标签按实际用途冻结，取证键区分时间窗、对照集、算法与缺失原因。原服务负责数值和签名核验。导出、页面索引和缓存可从事实重建。工作区用项目、workspace_id 和 layout 定位。原授权及消费、进程锁、紧急停止和密钥独立管理，仅关联相应的回执。
 
 #### 按模块实施的改造清单
 
-应用装配处配置按进程独立的有界连接池，建议 psycopg 3。适配器按责任放在 `alpha_research/state/postgresql/`，以消费者需要的用例契约注入，不为每张表建立透传服务。每次命令由用例明确同一个事务中的写入，仓库不自行提交。下列方法为拟建接口。
+应用装配处配置按进程独立的有界连接池，建议 psycopg 3。适配器按责任放在 `alpha_research/state/postgresql/`，以消费者需要的用例契约注入，不为每张表建立透传服务。每次命令由用例明确同一个事务中的写入，仓库不自行提交。表内为应用适配器拟建接口，与 SQL 同名时直接调用对应函数。不同工作流共用一次事务和同一连接，不重复实现许可与算法。
 
 | 现有所有者 | 目标改造 | 验收边界 |
 | --- | --- | --- |
-| [任务仓库](../alpha_research/orchestration/tasks/repository.py)、[启动仓库](../alpha_research/orchestration/tasks/launch_repository.py)、[工作区](../alpha_research/state/workspaces.py)、[监督器](../alpha_research/orchestration/tasks/supervisor.py) | create_task_once、claim_launch、save_with_revision、append_progress。任务行合并首个操作与墓碑，后续操作另记事件。按任务身份和位置查询，保留启动锁、代次和退出证据 | 改名不改变请求指纹，旧窗口不能覆盖新状态。查询不再逐项加载 task.json |
-| [执行会话](../alpha_research/state/sessions.py)、[操作核验](../alpha_research/application/operation_evidence.py)、[控制任务](../alpha_research/orchestration/control/repository.py)、[执行事件](../alpha_research/orchestration/evidence/journal.py) | checkpoint_step、record_receipt、unsettled_operations。会话另用 execution_session 同启动记录关联。控制阶段、执行内操作、授权回执和签名分别核验 | 缺事件只补投影。保留独立 Authority 的时钟、签名、撤销及授权核验 |
-| [快照](../alpha_research/integrations/brain/runtime/catalog_snapshots.py)、[目录维护](../alpha_research/integrations/brain/runtime/catalog_maintenance.py)、[平台目录](../alpha_research/integrations/brain/platform_catalog.py)、[画像目录](../alpha_research/integrations/brain/profile_catalog.py) | begin_refresh、publish_catalog、read_current、freeze_catalog_input。原 Runtime 获取并核验，SQL 适配器集合写入。只读接口没有拉取能力 | 并发只接受持有效令牌者发布，筛选页不能冒充完整分区。画像浏览无模型、平台或目录刷新 |
+| [任务仓库](../alpha_research/orchestration/tasks/repository.py)、[启动仓库](../alpha_research/orchestration/tasks/launch_repository.py)、[工作区](../alpha_research/state/workspaces.py)、[监督器](../alpha_research/orchestration/tasks/supervisor.py) | create_task_once 以原操作号和请求摘要创建任务。按工作区分配研究键。claim_launch 预约 Runtime 及整份槽位，save_with_revision 按旧修订写回 | 同参不同工作区互不覆盖。单任务一个未闭代次，拒绝过期修订和墓碑后复活 |
+| [执行会话](../alpha_research/state/sessions.py)、[操作核验](../alpha_research/application/operation_evidence.py)、[控制任务](../alpha_research/orchestration/control/repository.py)、[执行事件](../alpha_research/orchestration/evidence/journal.py) | 在 task_execution 绑定主研究、授权和可选会话。checkpoint_step 按 session_revision 推进。record_receipt 保存终态。令牌和授权消费仍由 Authority 核准 | 无会话退出、排空、子研究派发、仅归因和指定批次恢复分别验证，事件不能跨代借用 |
+| [快照](../alpha_research/integrations/brain/runtime/catalog_snapshots.py)、[目录维护](../alpha_research/integrations/brain/runtime/catalog_maintenance.py)、[平台目录](../alpha_research/integrations/brain/platform_catalog.py)、[画像目录](../alpha_research/integrations/brain/profile_catalog.py) | read_current、publish_catalog、freeze_catalog_input。原 Runtime 获取并核验，包括拟接入的 Theme。设置发布在同一事务写入有效范围和回测参数，现有设置接口读取两表后保留原有响应结构。SQL 适配器集合写入。只读接口没有拉取能力 | 上次观察时间匹配且响应更新才允许发布，筛选页不能冒充完整分区。画像浏览无模型、平台或目录刷新 |
 | [字段筛选](../alpha_research/domain/field_filters.py)、[预研](../workbench/application/prestudy_group.py)、[画像计划](../alpha_research/application/profile_build.py) | page_fields、save_plan、attach_target、resume_targets。先一次读取轻量候选列，按原抽样算法选定后同事务冻结实际输入及目标，分配任务时再锁单个目标 | 页数、顺序、非法与缺省边界不变，未创建任务也能回显预览。原操作号重入不重复创建 |
-| [Campaign](../alpha_research/workflows/regular/campaign/repository.py)、[调度器](../alpha_research/workflows/regular/campaign/runner.py)、[Case](../alpha_research/workflows/regular/case_repository.py)、[批次](../alpha_research/workflows/regular/batch_repository.py)、[表达式组](../alpha_research/workflows/regular/field_pipeline/groups.py) | reserve_batch、freeze_pool、publish_group、settle_batch。原 active、running、pending 统一为调度位置状态。只更新变化批次、对应 Dataset 和游标 | 多 Dataset 隔离。恢复不重抽、不重复预留、不遗漏未访问组合。批次完成不扫描全部结果 |
-| [原生 Run](../alpha_research/state/runs.py)、[Super](../alpha_research/workflows/super_alpha/workflow.py)、[优化](../alpha_research/workflows/optimization/workflow.py) | freeze_native_input、capture_source、record_branch。按稳定引用读取原生机制及分支证据。来源或设置冲突即拒绝 | 复用原结果，不修改源 Alpha，能反查关联研究及内嵌归因 |
-| [模型审计](../alpha_research/integrations/model/journal.py)、[用量纠正](../alpha_research/application/model_usage_correction.py) | reserve_call、seal_response、settle_call、correct_usage。原调用关联研究与批次。上下文、响应与完整审计保留取证 ID | 不再复制正文。未知调用冻结费用和位置。乱序响应按原分包位置和指纹核对 |
-| [回测协调](../alpha_research/simulation/coordinator.py)、[预算](../alpha_research/simulation/budget.py)、[提交门禁](../alpha_research/integrations/brain/runtime/submission.py)、[账本](../alpha_research/integrations/brain/runtime/ledger.py)、[历史](../alpha_research/integrations/brain/runtime/history.py) | reserve_unit、mark_posting、admit_attempt、collect_receipt、accept_readback。历史完成指纹与在途防重分开。仅索引未结占用 | 原受控入口和诊断也必须共用账号检查。恢复不重复 POST。结果、身份与回执完整方可发布 |
-| [审计读取](../alpha_research/integrations/brain/runtime/audit.py)、[资格服务](../alpha_research/qualification/service.py)、[成果池](../alpha_research/qualification/pool.py) | save_observations、publish_assessment、latest_by_alpha。追加审核与对照，触发器投影原成果的最新状态，按轮次读取 audit 及证据 | 新失败覆盖旧通过。原 RA、预筛、PC、SC、成对冲突和 Preferred 规则保持不变 |
+| [Campaign](../alpha_research/workflows/regular/campaign/repository.py)、[调度器](../alpha_research/workflows/regular/campaign/runner.py)、[Case](../alpha_research/workflows/regular/case_repository.py)、[批次](../alpha_research/workflows/regular/batch_repository.py)、[表达式组](../alpha_research/workflows/regular/field_pipeline/groups.py) | reserve_batch 锁研究和 Dataset 定位，freeze_pool 固定池，publish_group 与成员原子写，settle_batch 先核游标、调用和全部组。查询用 case_scope、dataset_work | 独立 Case、预研和 Campaign 各自计次。恢复不重新抽样或漏掉未访问组合 |
+| [原生 Run](../alpha_research/state/runs.py)、[Super](../alpha_research/workflows/super_alpha/workflow.py)、[优化](../alpha_research/workflows/optimization/workflow.py) | freeze_native_input 分配顺序并登记原生运行，产生业务批次号时补齐。capture_source 和 record_branch 校验父成果、来源类型、候选及读回证据 | 并发首轮、换源、冒用别组读回、父子越界均拒绝。重启先核对已发意图 |
+| [模型审计](../alpha_research/integrations/model/journal.py)、[用量纠正](../alpha_research/application/model_usage_correction.py) | reserve_call 带 launch_id 和作用位置。seal_response、settle_call 绑定上下文和审计。correct_usage 截止封存位置求差 | 停止和代次结束后只能收尾，未知冻结用量。核正后新增增量不重复求差 |
+| [回测协调](../alpha_research/simulation/coordinator.py)、[预算](../alpha_research/simulation/budget.py)、[提交门禁](../alpha_research/integrations/brain/runtime/submission.py)、[账本](../alpha_research/integrations/brain/runtime/ledger.py)、[历史](../alpha_research/integrations/brain/runtime/history.py) | 协调器携带实际派发号调用 prepare_unit 和 reserve_unit，或用 close_unsubmitted 独立关闭。Runtime 独占 admit_attempt、mark_post_started、collect_receipt 和 settle_attempt。读回事务逐成员核验 | 诊断共用账号防重和占用。即使数据库提交回执丢失也先查原尝试。禁止未知重发 |
+| [审计读取](../alpha_research/integrations/brain/runtime/audit.py)、[资格服务](../alpha_research/qualification/service.py)、[成果池](../alpha_research/qualification/pool.py) | save_observations、publish_assessment、latest_by_alpha。追加审核与对照，以 assessed_alphas 核对当前资格，按轮次读取 audit 及证据 | 新失败覆盖旧通过。原 RA、预筛、PC、SC、成对冲突和 Preferred 规则保持不变 |
 | [画像检查点](../alpha_research/application/profile_build_state.py)、[知识仓库](../alpha_research/knowledge/intelligence_repository.py)、[诊断仓库](../alpha_research/knowledge/field_probe_cache.py)、[知识维护](../alpha_research/knowledge/administration.py) | checkpoint_item、publish_if_current、claim_condition、use_verified_probe。画像修订与关系同时提交，复用行引用原观测 ID。按类型验证 content | 冲突保留、身份隔离、诊断缺口明确。无画像仍可进行符合条件的研究 |
-| [工作台查询](../alpha_research/application/queries/service.py)、[记录](../workbench/persistence/records.py)、[进度](../alpha_research/progress.py) | page_tasks、page_simulations、page_evaluations、field_details、replace_manual_records。手工记录按 project 行锁检查原强 ETag，按原顺序重建整份业务集合并验证，再在同一事务替换 manual_case、manual_alpha 和摘要 | URL、排序、缺失值处理、编辑冲突、校验上限及导出格式不变。只读角色无运行权限 |
-| [恢复](../alpha_research/orchestration/recovery/workflow.py)、[删除](../alpha_research/application/task_maintenance.py)、[离线循环](../alpha_research/research_cycle/durable.py) | inspect_unsettled、record_recovery、retire_task。先核验代次和归属，再保护关联数据和处理独占资源。合成轮次带独立来源 | 无路径猜测、无删除后重复启动、无级联解除未决占用 |
+| [工作台查询](../alpha_research/application/queries/service.py)、[记录](../workbench/persistence/records.py)、[进度](../alpha_research/progress.py) | 按需调用 page_tasks、page_simulations、page_evaluations、field_details。手工读写原规范字节，导出按原字节下载，清单页面用两个视图。批量查询保留未受理和无结果项 | 保持 URL、顺序、缺失值、编辑冲突、校验上限与导出格式。无可用授权时动作禁用 |
+| [恢复](../alpha_research/orchestration/recovery/workflow.py)、[删除](../alpha_research/application/task_maintenance.py)、[离线循环](../alpha_research/research_cycle/durable.py) | inspect_unsettled、record_recovery 先核权限与归属。retire_task 留墓碑和不可变凭据。record_task_cleanup 按前一回执推进，purge_task_artifact 仅删除批准的独占附件 | 失败和保留原因可查，重启按原回执接续。共享、被引用、未决和正式证据受保护，清理不释放未知容量 |
 
 #### 查询、接口及交互量（DB-07）
 
-以下为字段分页、反查某字段的真实使用情况、查最新优选的三个独立参数化查询。服务端解析并校验账号、范围和目录分区。批量获取同页的族与条件，不先连接全部标签和观测再分页。
+以下为字段分页、反查某字段的真实使用情况、查优选、按原顺序查询 Theme 推荐、查指定范围可用设置和追溯计划的六个独立参数化查询。服务端解析并校验账号、范围和目录分区。批量获取同页的族与条件，不先连接全部标签和观测再分页。
 
 ```sql
 SELECT field_id, definition_sha, storage_type, coverage,
        observed_at, expires_at, catalog_fresh, profile_state, profile_id
 FROM ar.current_field_profile
-WHERE account_id = $1 AND catalog_id = $2 AND storage_type = $3
+WHERE account_id = $1 AND dataset_key = $2 AND storage_type = $3
   AND coverage >= $4 AND date_coverage >= $5 AND alpha_count <= $6
 ORDER BY field_id
 LIMIT $7 OFFSET $8;
 
 SELECT expression_id, batch_id, validation_status, simulation_status,
-       result_id, alpha_id, candidate_status, preferred_status
+       result_id, alpha_id, recorded_candidate, recorded_preferred
 FROM ar.field_results
 WHERE account_id = $1 AND project_id = $2 AND region = $3 AND delay = $4
   AND universe = $5 AND dataset_id = $6 AND field_id = $7 AND definition_sha = $8
 ORDER BY expression_id LIMIT $9;
 
-SELECT alpha_id, review_id, reviewed_at, sharpe, prod_corr, self_corr
-FROM ar.alpha_latest
-WHERE account_id = $1 AND project_id = $2 AND preferred_status = 'PREFERRED'
-ORDER BY sharpe DESC NULLS LAST, alpha_id LIMIT $3;
+SELECT alpha_id, review_id, reviewed_at, sharpe, prod_corr, self_corr,
+       count(*) OVER () AS total_matches
+FROM ar.assessed_alphas($1, $2, $3, $4::ar.review_check[])
+WHERE candidate_status = 'CANDIDATE' AND preferred_status = 'PREFERRED'
+ORDER BY sharpe DESC NULLS LAST, alpha_id LIMIT $5 OFFSET $6;
+
+SELECT t.position, t.dataset_id, t.recommended_name, d.dataset_key,
+       d.name, d.coverage, d.theme_ids @> ARRAY[t.theme_id] AS marked
+FROM ar.theme_recommendations t
+LEFT JOIN ar.current_dataset d
+  ON d.account_id = t.account_id AND d.scope_id = $3 AND d.dataset_id = t.dataset_id
+WHERE t.account_id = $1 AND t.theme_id = $2
+ORDER BY t.position;
+
+SELECT p.setting_key, p.value_type, p.choices, p.min_value, p.max_value, p.default_value
+FROM ar.platform_scope s
+JOIN ar.platform_simulation_setting p ON p.account_id = s.account_id
+  AND (p.region IS NULL OR (p.instrument_type, p.region) = (s.instrument_type, s.region))
+WHERE s.account_id = $1 AND s.scope_id = $2
+ORDER BY p.setting_key;
+
+SELECT root.plan_id, root.preview_status, root.admission_status, g.target_id, g.position, g.reason_code, coalesce(g.task_deleted, false) AS task_deleted,
+       p.source_type, t.task_id, t.launch_id AS latest_launch_id, t.launch_status, r.research_id, r.parent_research_id,
+       b.batch_id, b.status AS batch_status, sessions.execution_ids,
+       i.unit_id, i.kind AS simulation_kind, i.status AS group_status, x.member_no, a.result_id, a.alpha_id,
+       h.review_id, h.review_no, h.candidate_status AS recorded_candidate
+FROM ar.plan_progress root
+LEFT JOIN ar.admitted_target g USING (account_id, project_id, plan_id)
+LEFT JOIN ar.task_summary t ON t.account_id = root.account_id AND t.project_id = root.project_id AND t.task_id = g.task_id
+JOIN ar.platform_account p ON p.account_id = root.account_id
+LEFT JOIN ar.visible_run r ON r.account_id = root.account_id AND r.project_id = root.project_id
+  AND r.task_id = t.task_id AND (r.plan_id = root.plan_id OR EXISTS (
+      SELECT FROM ar.visible_run parent WHERE parent.account_id = r.account_id
+        AND parent.research_id = r.parent_research_id AND parent.plan_id = root.plan_id AND parent.task_id = t.task_id))
+LEFT JOIN ar.research_batch b ON b.account_id = r.account_id AND b.research_id = r.research_id
+LEFT JOIN LATERAL (
+    SELECT array_agg(DISTINCT e.execution_id ORDER BY e.execution_id) AS execution_ids
+    FROM ar.research_event e
+    WHERE e.account_id = b.account_id AND e.batch_id = b.batch_id AND e.execution_id IS NOT NULL
+) sessions ON true
+LEFT JOIN ar.simulation_intent i ON i.account_id = b.account_id AND i.batch_id = b.batch_id
+LEFT JOIN ar.research_expression x ON x.account_id = i.account_id AND x.unit_id = i.unit_id
+LEFT JOIN ar.alpha_result a ON a.account_id = x.account_id AND a.unit_id = x.unit_id AND a.member_no = x.member_no
+LEFT JOIN LATERAL (
+    SELECT review_id, review_no, candidate_status FROM ar.assessment_history
+    WHERE account_id = a.account_id AND result_id = a.result_id ORDER BY review_no DESC LIMIT 1
+) h ON true
+WHERE root.account_id = $1 AND root.project_id = $2 AND root.plan_id = $3
+  AND (g.task_id IS NULL OR g.task_deleted OR t.task_id IS NOT NULL)
+ORDER BY g.position, r.research_id, b.batch_id, i.unit_id, x.member_no;
 ```
 
-- **查询边界**　以上第一条只展示明确提供数值的情况。允许缺省、无效值排除、日期边界及用户搜索由原规则编译为参数，不能直接拼接路径或排序名。第二条按已用定义查历史，不依赖当前目录。第三条的审核指标只用于查询，发布仍须核对有效证据。任务页用 task_summary，回测页用 simulation_summary，审核史用 assessment_history，当前成果用 alpha_latest，计量页用 model_usage。
-- **手工保存**　保留原集合大小与字段校验。以 project 行锁比对强 ETag，先按旧接口顺序校验全部引用，按子到父清除旧明细、父到子插入新明细。根据原有序序列化计算新摘要并更新 manual_revision。不能保证重新编码一致的数字文本、字段缺省和显式 null 需在 notes 保留表示差异，实施时以往返测试确认，不能把 JSONB 显示文本当 ETag。只变更本项目的手工集合。
-- **原目录和画像入口**　`/api/catalog/settings`、`/api/catalog/datasets`、`/api/catalog/fields` 可增加 catalog_id、observed_at、expires_at、complete、last_attempt。多分区分别报告。`/api/data-profiles`、其 structure、members 子路径及知识历史可增加 definition_sha、profile_id、profile_state 和用到的证据引用。兼容原 field_id 和范围深链，证据损坏返回不可核实。画像失效与目录过期分别展示。
+- **查询边界**　以上第一条只展示明确提供数值的情况。允许缺省、无效值排除、日期边界及用户搜索由原规则编译为参数，不能直接拼接路径或排序名。第二条按已用定义查历史，不依赖当前目录。第三条传当前策略和资格服务本次核验的完整轮次集合，先降级再筛选分页。review_check 包括 review_id、evidence_sha、verified、valid_until。无时限的证据仍需本次显式核验通过。总数随页返回，空页如需总数，在同一快照对相同条件另计。第四条 d.dataset_key 为空只表示指定范围未匹配，marked 为 NULL 表示标记未知，同名推荐不能替代实际标记。第五条一次取回账号通用参数及所选品种和地区的中性化选项，不带入其他地区的设置。找不到该范围时不得退回默认设置。第六条用于同项目的授权追溯。保留空预览、已受理后删除的目标（只返回受理标志和 task_deleted，屏蔽任务详情）、待受理目标、尚无批次的启动、零组批次及未回测组。latest_launch_id 仅为任务最近启动，某批实际会话看 execution_ids。多个画像目标共享任务，汇总须按任务或调用主键去重。审核只取该成员的最近一轮。诊断和非真实来源需要独立标识，正式成果只用前述资格查询。任务页用 task_summary，回测页用 simulation_summary，审核史用 assessment_history，最新已审用 alpha_latest，当前成果用 assessed_alphas，计量页用 model_usage。
+- **手工保存**　[记录服务](../workbench/persistence/records.py)沿用原校验和序列化约定，replace_manual_records 在项目行锁内核旧强 ETag、大小、结构与引用，整体替换 manual_bytes 并递增 manual_revision。manual_etag 从字节生成。read_manual_records 同时给出原件、解析值、版本和摘要。读取与导出使用原字节，保留布尔值、数值表示、顺序和显式空值。视图只供检索。40001 按旧接口提示版本冲突，不自动覆盖。 records 为 JSON，允许附加属性含转义 NUL。视图中 U+0001 后接 0 表示 NUL，后接 1 表示原 U+0001。按原 Python 规则裁剪范围空白，接受 ISO 周日期、逗号小数时刻。工作台导出须将 [RecordsPage](../workbench/frontend/src/features/records/RecordsPage.vue#L140) 的再次序列化替换为原字节响应，未保存的编辑另行提示。
+- **原目录和画像入口**　`/api/catalog/settings`、`/api/catalog/datasets`、`/api/catalog/fields` 可增加 scope_id、dataset_key、observed_at、expires_at、complete。多范围分别报告，last_attempt 由 Runtime 提供。拟增只读 `/api/catalog/themes`，按账号和主题 ID 返回基础规则和有序推荐。无完整数据时报告不可用，不能当成零个主题。`/api/data-profiles`、其 structure、members 子路径及知识历史可增加 definition_sha、profile_id、profile_state 和用到的证据引用。兼容原 field_id 和范围深链，证据损坏返回不可核实。画像失效与目录过期分别展示。
 - **任务与实时状态**　`/api/tasks`、详情、槽位和 Campaign 保留原参数、动作、代次及 revision。任务分页只取当前页，按需叠加运行进程和配额。按 launch、事件序号增量取进度。实时槽位或进程不可观测时显示 unavailable。换库本身不会减少轮询次数，延长无变化时的轮询间隔仍需单独验证停止反馈。
 - **成果及手工**　`/api/simulation-results`、`/api/alpha-results` 和审核历史在数据库内筛选、排序和分页。相同排序值用稳定 ID 打破并列，缺失指标两向均排后。分页与总数用同一读快照。普通 20 行回测页的目标为一次分页加至多一次计数，不加载逐条原件。证据和投影健康度由原查询服务核验，失败不报空集。强 ETag 或操作版本冲突按既有 412、409 反馈。断库无结果可用时建议 503，安全错误码不暴露凭证。
 - **读写成本**　字段分区和表达式组批量写。运营列表使用普通 B-tree 或部分索引。优先计量真实过滤条件和执行计划，不在所有 JSONB 上默认创建索引。按字段、族、条件和回测状态反查取结构化列。若某个 JSONB 内的属性需要跨任务频繁过滤、独立更新、唯一性约束或稳定关联，才评估提升为列或关系表。列表视图没有物化，深分页、精确计数和 DISTINCT ON 的成本须实测。
 
 #### 写入权限、故障及新数据启用条件
 
+- **接口分权**　初始化身份只负责部署。手工编辑仅授予 replace_manual_records，目录维护只用 publish_catalog，回测协调调用 prepare_unit、reserve_unit、close_unsubmitted，Runtime 独占 admit_attempt、mark_post_started、collect_receipt 和 settle_attempt，资格发布独占 publish_assessment，知识发布独占 publish_profile。受控执行和取证适配器使用各自最小必要列，普通账号不得直接插入证明、调整余额、解锁、更新明细或删除历史。绑定服务必须核实传入的账号、项目、操作摘要和授权，函数不接受浏览器直接调用。有效资格只开放给能核实策略与证据的查询服务。
 - **约束分工**　SQL 负责复合键、唯一位置、类型和必要的状态约束。应用在写入前按 kind 选择原契约校验器，核实项目、研究、账号、业务位置、证据类型、授权及正文摘要。数据库按复合外键和 verify_owner 校验受保护写入的归属。其余仅带账号的证据引用、JSONB 内声明、序列顺序、原件与解析值的一致性仍须用例核实。字段画像即使绑定全量原件也须逐项核验原定义。目录发布和研究冻结须通过受控适配器，脚本不为任意直接 DML 提供授权语义。未知类型或破损证据不作为有效输入。保留原字节、规范化算法和协议号，不用数据库的 JSONB 显示文本重建既有签名。
-- **授权**　部署身份执行空库脚本，独立业务身份按需授予 schema、列、函数和视图权限。当前函数按调用者权限运行。将目录发布、研究调度、审核发布与读模型的连接分开管理。禁止普通业务角色任意删除事件、证据和占用，原始模型输入和账号历史只允许经过授权的服务访问。脚本撤销公共授权，不创建登录用户。按项目和账号绑定每个请求，不将数据库或平台凭证写入文件投影、日志及 JSONB。
-- **中断**　提交结果未知先按操作号重新查询。冻结证据遇唯一冲突时回滚后再核实原绑定。只有尚未产生外部副作用的幂等事务允许有限重试。断库立即停止新的外部写入。已发送的请求丢失回执时保留原未决占用并进入核对，恢复不得盲发。数据库不可用时禁止降级为本地文件继续写同一研究。删除先冻结入口并核实共享证据、工作区、未决尝试和启动代次，留存防重、历史与墓碑，不以级联删除替代业务判断。
+- **授权**　部署身份执行空库脚本，独立业务身份按需授予 schema、列、函数和视图权限。受控写函数带 SECURITY DEFINER 和固定 search_path，按各入口执行权隔离。普通读取及内部守卫沿用调用身份。将目录发布、研究调度、审核发布与读模型的连接分开管理。禁止普通业务角色任意删除事件、证据和占用，原始模型输入和账号历史只允许经过授权的服务访问。脚本撤销公共授权，不创建登录用户。按项目和账号绑定每个请求，不将数据库或平台凭证写入文件投影、日志及 JSONB。 原始 evidence_blob、内部 admitted_target 和签发入口不直接授权给页面角色。角色不能既构造外部事实又据此给自己授权。
+- **中断**　提交结果未知先按操作号重新查询。冻结证据遇唯一冲突时回滚后再核实原绑定。只有尚未产生外部副作用的幂等事务允许有限重试。断库立即停止新的外部写入。已发送的请求丢失回执时保留原未决占用并进入核对，恢复不得盲发。数据库不可用时禁止降级为本地文件继续写同一研究。删除先冻结入口并核实共享证据、工作区、未决尝试和启动代次，留存防重、历史与墓碑，不以级联删除替代业务判断。 清理状态由 record_task_cleanup 按前一回执比较后推进。待清理、失败、保留、完成分别留证。purge_task_artifact 仅接受本任务待清理阶段、专项授权且没有未决工作的独占辅助材料。共享正文及被引用事实由外键、用途和不可变保护阻止删除。 待清的 task: 专属正文全部移除后才能完成，有共享引用时保留原因再重试。已完成的集合禁止再加附件。证据通过 evidence_json 按账号和证据号先取唯一原件，再单独解码，不解析同账号的其他附件。
 - **空库启用**　只接收新研究，不扫描旧任务导入，不清理旧目录。新库账号默认为未核对。启用真实写入前先停用同账号旧写入口，按原 Runtime 核对未结提交、历史防重和可用容量。无法核对时维持只读和受控恢复。旧证据按原边界保留，新库为空不构成放行理由。
 
 #### 实施次序、原则与验收
 
 1. M1 在 [应用装配](../alpha_research/application/composition.py)、[任务装配](../alpha_research/application/task_composition.py)、[研究装配](../alpha_research/application/agent_composition.py)、CLI 与 Runtime 明确项目、账号、证据及单事务接口，先闭合 DB-09 目录写入和读取。连接凭据从受保护的部署环境注入，不传模型进程。数据库角色分初始化、业务、只读及清理。运行端禁止直接改写原件和删除未决记录。
-2. M4 按同一份已消费的证据接入知识、族、诊断、画像建设与复核。M2/M3 依次接入任务、会话、批次、模型、回测、资格和恢复。先替换业务路径 ID，再逐一核对 [批次定位](../alpha_research/workflows/regular/batch_catalog.py)、[字段派发](../alpha_research/workflows/regular/field_pipeline/dispatcher.py)、[资格证据](../alpha_research/qualification/evidence.py)、[工作区查询](../alpha_research/application/queries/workspace_records.py) 与 [恢复检查](../alpha_research/orchestration/recovery/inspection.py) 中的目录扫描、文件相邻判断、锁和路径摘要。禁止使用伪路径模拟旧仓库。
+2. M2/M3 先贯通任务和代次授权，再接入研究与批次、模型预约、预算、回测及恢复，最后接读回与资格。M4 复用原任务和证据接入画像整份受理、族、诊断与复核。先替换业务路径 ID，再逐一核对 [批次定位](../alpha_research/workflows/regular/batch_catalog.py)、[字段派发](../alpha_research/workflows/regular/field_pipeline/dispatcher.py)、[资格证据](../alpha_research/qualification/evidence.py)、[工作区查询](../alpha_research/application/queries/workspace_records.py) 与 [恢复检查](../alpha_research/orchestration/recovery/inspection.py) 中的目录扫描、文件相邻判断、锁和路径摘要。禁止使用伪路径模拟旧仓库。 各消费方签发、准入和交接条件按下表执行。
 3. M5 接工作台与 CLI 查询、原始证据授权查看和手工编辑。受影响的写入和恢复链完整后再切入新研究。单次研究只用一个权威存储。M6 在集成完成后集中回归。只读请求不能触发数据修复、授权、模型或平台操作。
 4. 备份按独立故障域加密保存，建议基础备份配合 PostgreSQL 时间点恢复，与独立身份密钥分开管理。恢复演练先隔离外部写入，按恢复点核对可能已发生的外部操作，再决定后续处置。恢复时间、允许丢失窗口和保留期由实际部署确定。
 
 **六项原则复核**　SRP 由原服务执行领域判断，适配器负责事务。OCP 用既有类型和阶段校验器扩展 JSONB 结构。LSP 以相同身份、失败、停止、证据和不重放契约验收。DIP 由使用方定义窄接口，在应用边界装配。ISP 分离查询、发布、执行和清理。LoD 只通过业务 ID、版本及所属服务访问其他域，不直接改写他域 JSON 路径。当前代码对文件位置仍有实际依赖，以上为设计约束，不代表已完成替换。
 
-**验收边界**　DB-01/02 验证并发创建、冻结范围、Dataset 预算和中断恢复。DB-03 覆盖计费中断、原指纹重用和用量更正。DB-04 需真实多连接争抢最后一槽、模拟发送后断库、停止竞争、丢失 Location 及部分终态。DB-05/06 验证失败覆盖、原始检查、证据错配和冲突。DB-07 比较列表冷读、持续刷新、SQL 往返、P95、内存与锁等待。DB-08 核对备份恢复、删除与回执竞争。DB-09/10 验证同名字段、完整空集、分页失败、七天边界、目录刷新和画像换绑、零计数及缺口。SQL 示例只验证其中可在隔离库检验的约束，实际结果与缺口见[验收记录](OFFLINE_VALIDATION.md)。
+**验收边界**　DB-01/02 验证并发创建、冻结范围、Dataset 预算和中断恢复。DB-03 覆盖计费中断、原指纹重用和用量更正。DB-04 需真实多连接争抢最后一槽、模拟发送后断库、停止竞争、丢失 Location 及部分终态。DB-05/06 验证失败覆盖、原始检查、证据错配和冲突。DB-07 比较列表冷读、持续刷新、SQL 往返、P95、内存与锁等待。DB-08 核对备份恢复、删除与回执竞争。DB-09/10 验证范围与回测参数分离、配置变化不清空目录、不同范围中性化适用性、组合下架隔离、主题标记和推荐分离、未匹配推荐仍可见、倍率说明保真、主题下架后研究证据不变、同名字段、完整空集、分页失败、七天边界、目录刷新和画像换绑、零计数及缺口。SQL 示例只验证其中可在隔离库检验的约束，实际结果与缺口见[验收记录](OFFLINE_VALIDATION.md)。
+
+#### 38 表复审后的接入细则
+
+本次约束适用于独立空库。当前文件实现和原接口继续运行，下面的交接条件用于改造和验收。按[上次复审的观察编号](validation/postgresql_38_table_review_20261221.json)定位问题，按[新版 SQL 验例](postgresql/contract_examples.sql)验证写入结果。不得将旧库实验的行号套到新脚本。
+
+| 责任与影响范围 | 实施及交接条件 | 异常与用户可见结果 |
+| --- | --- | --- |
+| M1 证据和事务，V12、25 | 在应用装配注入按业务操作划分的事务适配器。写事务按上文锁序持有同一连接。结构化证据先核签发者、账号、项目、所有者、用途、上下游及摘要，再按证据号取字节。正文与用户附件可共用存储 | 目标缺失或解码错误返回 23514，整笔回滚。无关附件即使不是 UTF-8 也不得阻断其他工作。读取错误不得写成信号失败 |
+| M2 监督器与调度，V02、05、06、08、09 | 区分未启动、已准备、已生效和已关闭的续作代次。派发前核准当前命令，写入 batch_dispatch 与 research_event。将事件的 dispatch_id 交给组发布、prepare_unit 和 reserve_unit。跨代接手先重新派发，旧号不得扣记 | 任务正常完成时必须查 task_has_unsettled。外部未决、无组未结和未完成画像位置均须处理。停止和技术失败需保留原因。已完成批次不允许覆写，归因补记走原调用和独立回执 |
+| M2/M3 模型，V03、04、07、08、22 | 调用治理把实际 call_task、launch_id、研究、位置、指纹及下表要求的输入在模型请求前一次提交。补结算只允许命中原调用。按调用身份读回旧响应，防止重复预约 | 未获批的任务类型、错误位置和空批次绕过均返回 23514。仅归因、仅核对不能新增生产或画像调用。错代次不能改用当前代次 |
+| M2/M3 回测与恢复，V09、10、13–17 | 使用下文的原始回执、逐次许可和结算协议。[恢复检查](../alpha_research/orchestration/recovery/inspection.py)先核状态与版本，Runtime 独占实际发送。撤销已证未发的组与重试锁同一意图 | 预算耗尽、已证未发、发送未知、未决子项、真实失败和完成分别反馈。未知只查证。取消成功保留实际扣记和历史。重复终止只返回原回执 |
+| M3 复盘与审核，V11、18、19 | [调度](../alpha_research/workflows/regular/campaign/aggregate.py)确认全部应访位置结清后，生成 dataset_review_v1。以同一任务的派发推进子批次。[优化](../alpha_research/workflows/optimization/source.py)核来源、原设置和字段池。完成读回后由 [completion](../alpha_research/workflows/optimization/completion.py) 核对来源未变，资格服务才签发本轮 | 待结、暂缓、持续模式、旧凭据、错来源和设置漂移均拒绝。后核验缺失时展示待核源。原件缺少可空对照键仍允许首次写入和同内容重放 |
+| M4 画像和诊断，V04、07、20、21 | [建设服务](../alpha_research/application/profile_build.py)按原计划和授权扩展生成可核验的工作项。[缓存查询](../alpha_research/knowledge/field_probe_cache.py)调用时传当前期限。知识发布与消费按知识键串行，重新核对可见性、来源、字段定义、范围及当前已发布版本 | 已删除研究不得追加消费。UNKNOWN 字段语义不能进入正式消费。咨询失配只跳过，原生反馈仍要求历史与仅供参考的裁决。没有可选画像不阻塞合法研究 |
+| M5 查询和清理，V01、23–25 | 工作台接入整集读写和字节导出，按原强 ETag 比较。独立 Case 从 case_scope 按账号、研究、case_id 左连接批次，按 attempt_no 倒序取最近一批，未启动也保留。计划追溯保留 task_deleted，屏蔽墓碑明细。清理检查 task_has_unsettled_external 与独占正文 | 返回原编辑冲突。对已删除目标显示“已受理，已删除”，禁止重新受理。失败和保留能重试，未清的专属内容不得标成已完成。普通角色没有直查内部视图或删除正文的权限 |
+| M6 集成验证 | 先验证旧实现和 PostgreSQL 适配器在相同业务输入下的身份、范围、停止、计次和证据，再验证中断、只读、浏览器原件导出、备份恢复与并发压力。真实外部操作仍按项目授权边界执行 | SQL 合成验例只证明相应持久化约束。部署角色、签发授权、真实外部响应和页面回归须独立留证 |
+
+**调用位置与输入**
+
+| 用途 | 必需身份与凭据 |
+| --- | --- |
+| 预研、补缺 | 限定冻结的诊断计划和字段，不得登记模型调用。普通研究的 select_scope、select_dataset 可在创建批次前按原流程执行 |
+| 批内研究和原生迭代 | 按真实动作名核模式、原研究及活动批次。字段语义调用绑定本批 Dataset。Super 与优化分别使用 construct_super、optimize_alpha 或获准的 review_native_signal。独立 Case 的 decide_next 只能用于已结位置 |
+| 归因和复盘 | attribute_results 必须携带本批已读回生产组的 readback_id。仅归因命令只补已结批的 pending 或 unresolved。review_dataset_results 按已结 Dataset 核对排程和读回，禁止用仅归因授权发起 |
+| 画像 | 整份计划的 items 冻结 position_key、target_id、input_id、stage、packet_no、action、input_sha、item_sha、profile_key_sha、expected_sha。派生包的 profile_expansion 关联原分类工作项、输出、提案和计划摘要。按阶段核实 BUILD、INPUT_FROZEN、item_id、目标 Dataset、profile_context 与输入摘要，成功响应和审计齐全后才可记决策。复用等动作另核原发布版本 |
+
+**回测事务顺序**
+
+1. 派发、发布、预登记和首次扣记分别核原位置。派发号可还原发起代次，组上保留最近实际采用的派发，历史派发事件只追加。单意图恢复只认已有尝试的 POSTING、OUTCOME_UNKNOWN、RESPONSE_RECEIVED 或 READ_BACK，核对许可不产生首次发送权。
+2. Runtime 封存 platform_request 与唯一的 platform_receipt。后者与原请求同项目、同意图，usage_key 固定为 platform_receipt，parent_id 指向原平台请求，source_sha 为其字节摘要，canonical_sha 对应成员清单。post_binding 返回请求与原回执的两个字节摘要。submission_attempt.admission_id 仅代表当次许可，恢复时不能替换原回执。
+3. 发送前最后门禁按原状态核 submission_gate_v1。已登记标记时只有原标记绑定的 connect_timeout_v1 与原双摘要一致且无确认，才可结为 PROVEN_UNSENT。重试、终止均须新授权。若出现已提交历史而不能重试，逐次核清全部未发证明，cancel_unsubmitted 须指向最新未发结算。尚无尝试时指向原请求。两条路径都保留既有扣记。
+4. collect_receipt 先固定原确认地址和确认时间。simulation_terminal_v1 记录两个字节摘要、attempt_id、marker_id、resume_url、parent_status、children 和 members。子路径按原顺序，成员含 member_no、key_sha、location、status、read_error。单成员使用父地址，子路径列表为空。终态时间须落在确认至结算之间，证据的清单摘要必须匹配全部成员。缺少任何成员、读取失败、仍在运行或状态矛盾一律保留容量。全部成功才记完成。完整终态中存在失败时按 TERMINAL_FAILURE 保留防重键。
+5. 审核先核真实整组读回。正常 Regular 生成凭据 generation_complete 以原字段池为父，绑定研究、批次、完成标志、游标和生成结论。Dataset 复盘凭据按有序轮号、批次、组合、状态和修订重算。内嵌优化的源快照指向指定成果的读回和设置，候选表达式从本批字段池逐项取证，源设置继承准入时的完整值。外部独立优化仍按原契约逐轮核源。
+
 
 ## 7. 入口、控制面和验证范围
 

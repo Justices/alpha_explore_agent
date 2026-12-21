@@ -1,0 +1,197 @@
+{
+  "subject": "DB-01–10，41 表复审整改，空库和离线验例",
+  "baseline": "postgresql_41_table_review_20261221.json",
+  "file_sha256_lf": {
+    "research_schema.sql": "72682abd6b8a9a7e58a54f4ada9be7e85e8960936ea44b898c2fd0a2587e63a0",
+    "contract_examples.sql": "a6d793fb94f7f42c1d710da83da8a70bb63e63beb75c35a76902a0a90995f87d",
+    "data_dictionary.html": "33a17a6b6b7821ec03e7f15fac3a3b738403c9df64c84c8c7825ab4f2daf71bc"
+  },
+  "catalog": {
+    "tables": 38,
+    "views": 22,
+    "table_columns": 678,
+    "jsonb_columns": 14,
+    "view_columns": 397,
+    "foreign_keys": 152,
+    "explicit_indexes": 63,
+    "functions": 73,
+    "triggers": 86
+  },
+  "review_to_example_lines": {
+    "P0-1": {
+      "guard": "require_read_committed",
+      "schema_line": 19,
+      "example_line": 4
+    },
+    "P0-2": {
+      "guard": "guard_attempt",
+      "schema_line": 4225,
+      "example_line": 1694
+    },
+    "P0-3": {
+      "guard": "require_active_execution",
+      "schema_line": 3127,
+      "example_line": 1321
+    },
+    "P1-01": {
+      "guard": "guard_run",
+      "schema_line": 3005,
+      "example_line": 729
+    },
+    "P1-02": {
+      "guard": "admit_profile_plan",
+      "schema_line": 3677,
+      "example_line": 887
+    },
+    "P1-03": {
+      "guard": "require_plan_admission",
+      "schema_line": 2889,
+      "example_line": 933
+    },
+    "P1-04": {
+      "guard": "effective_continuation",
+      "schema_line": 3038,
+      "example_line": 854
+    },
+    "P1-05": {
+      "guard": "guard_batch",
+      "schema_line": 3460,
+      "example_line": 1348
+    },
+    "P1-06": {
+      "guard": "close_unsubmitted",
+      "schema_line": 4116,
+      "example_line": 1548
+    },
+    "P1-07": {
+      "guard": "task_has_unsettled",
+      "schema_line": 2915,
+      "example_line": 1538
+    },
+    "P1-08": {
+      "guard": "guard_batch",
+      "schema_line": 3460,
+      "example_line": 1143
+    },
+    "P1-09": {
+      "guard": "check_child_source",
+      "schema_line": 2834,
+      "example_line": 1933
+    },
+    "P1-10": {
+      "guard": "guard_event",
+      "schema_line": 3185,
+      "example_line": 2203
+    },
+    "P1-11": {
+      "guard": "guard_model_call",
+      "schema_line": 3699,
+      "example_line": 1048
+    },
+    "P1-12": {
+      "guard": "publish_assessment",
+      "schema_line": 4645,
+      "example_line": 2000
+    },
+    "P1-13": {
+      "guard": "replace_manual_records",
+      "schema_line": 283,
+      "example_line": 202
+    },
+    "P1-14": {
+      "guard": "purge_task_artifact",
+      "schema_line": 5008,
+      "example_line": 2300
+    }
+  },
+  "protocol": [
+    "独立 PostgreSQL 15.20 空库执行 research_schema.sql 后执行 contract_examples.sql。开启断言，查询表行数总和。另将主设计第 6.1 节的 SQL 分为六条逐一 PREPARE。",
+    "在新的回滚事务内使用验例至 END $research$，用第六条查询检查 empty、preview、research-plan。并发测试改用隔离库内另行提交的合成数据，不能在验例回滚后的空表上观察行锁。",
+    "准备已扣一次的双成员组，第一尝试标记后超时，经绑定证明确认未发。为同一旧尝试出具两份恢复许可，另准备一个单成员重复组。观测连接用 pg_blocking_pids 检查写入方确实等待。默认 READ COMMITTED。",
+    "首个恢复获准并提交，竞争恢复必须失败。在新尝试上写一次标记并取得完整证明。完成事务先断连再复测提交，竞争重复组分别被在途键、完成指纹拒绝。完成事务持锁期间另用 REPEATABLE READ 和 SERIALIZABLE 竞争，均在取锁前被拒绝。",
+    "任务额度 5，预占 4 后竞争最后一个表达式。另一个原生批结算时竞争模型预约。账号预占 7 后竞争最后一槽。手工编辑身份以同一强 ETag 保存两份不同输入。观测锁后才提交第一笔。",
+    "只授予手工保存函数执行权和 schema 使用权，尝试删历史、改手工原件、改成员保护键及执行结算均收到 42501。"
+  ],
+  "postgres_run_log": [
+    "PostgreSQL 15.20, compiled by Visual C++ build 1944, 64-bit",
+    "created [",
+    "  { relkind: 'c', count: '3' },",
+    "  { relkind: 'i', count: '184' },",
+    "  { relkind: 'r', count: '38' },",
+    "  { relkind: 'v', count: '22' }",
+    "] [ { functions: '73' } ] [ { triggers: '86' } ]",
+    "contracts [",
+    "  [",
+    "    {",
+    "      outcome: 'Catalog, membership, usage, capacity, simulations and review checks passed'",
+    "    }",
+    "  ],",
+    "  []",
+    "] remaining [ { row_count: 0 } ]",
+    "prepared 6",
+    "trace empty 1 rows",
+    "trace preview 2 rows",
+    "trace 7 linked batch 6 pending targets [ 'B' ] audit rows 1",
+    "DB04 two recovery permits blocked=true 23514 Original request or recovery position changed",
+    "DB04 after recovery {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "DB04 disconnect before completion commit blocked=true 23505 submission_guard",
+    "DB04 after connection loss {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "REPEATABLE READ blocked before locks 25001",
+    "SERIALIZABLE blocked before locks 25001",
+    "DB04 commit before competing admission blocked=true 23514 Known backtest member",
+    "DB04 after completed handoff {",
+    "  status: 'RESPONSE_RECEIVED',",
+    "  same_charge: true,",
+    "  pending: 0,",
+    "  held: 0,",
+    "  history: 2,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "last expression { blocked: true, code: '23514', message: 'Expression budget exceeded' }",
+    "batch close versus model reservation {",
+    "  blocked: true,",
+    "  code: '23514',",
+    "  message: 'Model work outside active batch or Dataset'",
+    "}",
+    "last slot { blocked: true, code: '23514', message: 'Invalid launch reservation' }",
+    "manual etag { blocked: true, code: '40001', message: 'Stale manual ETag' }",
+    "editor privileges: 4 forbidden commands denied",
+    "passed"
+  ],
+  "browser": [
+    {
+      "width": 1366,
+      "objects": 60,
+      "tabs": 242,
+      "errors": 0,
+      "failures": 0,
+      "search_keyboard_history_and_jsonb": "passed"
+    },
+    {
+      "width": 390,
+      "objects": 60,
+      "tabs": 242,
+      "errors": 0,
+      "failures": 0,
+      "search_keyboard_history_and_jsonb": "passed"
+    }
+  ],
+  "scope": "仅合成数据、SQL、文档及本地数据字典。未切换应用、实施历史迁移或访问平台。"
+}
