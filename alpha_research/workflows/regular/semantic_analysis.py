@@ -9,6 +9,7 @@ from alpha_research.workflows.regular.errors import (
 )
 from alpha_research.observability import get_logger
 from alpha_research.progress import write_pipeline_progress
+from alpha_research.workflows.regular.contracts import use_fixed_field_packets
 from alpha_research.workflows.regular.field_catalog import _field_summaries, optional_field_metadata
 from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 from alpha_research.workflows.regular.semantic_evidence import (
@@ -260,7 +261,7 @@ def _dataset_cache_publish(context, request, row, call):
 def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
     from alpha_research.workflows.regular.semantic_field_plan import POLICY, finish_fields, run_field_packets, _request
     from alpha_research.workflows.regular.semantic_knowledge import (
-        DATASET, capture_environment, check_adapter, enrich_request, dispatch,
+        DATASET, FIELD, capture_environment, check_adapter, enrich_request, dispatch,
     )
     inputs = semantic_inputs(context)
     selected_policy = inputs.get("semantic_request_policy", STABLE_REQUEST_POLICY)
@@ -403,9 +404,10 @@ def prepare_semantics(context, decisions, identity, *, stopped=lambda: False):
             _dataset_cache_publish(context, request, row, call)
     parallel = bool(getattr(identity, "campaign_dataset_id", None))
     if record.get("request_policy") == POLICY:
+        fixed = "field_plan" not in record and use_fixed_field_packets(decisions, FIELD)
         finish_fields(context, inputs, record, decide, path, resumed=resumed, stopped=stopped,
-                       workflow=workflow, validate_record=validate_record,
-                       parallel=parallel)
+                      workflow=workflow, validate_record=validate_record,
+                      parallel=parallel, fixed=fixed)
         _publish_cache(cache, record, inputs)
         return copy.deepcopy(record["profile"]), fingerprint_json(record)
 

@@ -1,7 +1,9 @@
 """Offline contract tests for simultaneous Dataset production and field decisions."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from copy import copy, deepcopy
+import json
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 from threading import Barrier, Event, Lock
 from tempfile import TemporaryDirectory
@@ -11,17 +13,20 @@ from unittest.mock import Mock, patch
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.agents.model_contracts import ModelError, ProviderResponse
+from alpha_research.agents.reasoner import ResearchReasoner
 from alpha_research.agents.router import RoleRouter
-from alpha_research.application.model_factory import build_model_invocations
+from alpha_research.application.model_factory import build_model_invocations, build_model_provider
+from alpha_research.progress import progress_destination
 from alpha_research.simulation.queue import SimulationQueue
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.campaign.aggregate import RegularCampaign
 from alpha_research.workflows.regular.campaign.contracts import _now, completed_item_indexes
+from alpha_research.workflows.regular.errors import FieldPacketModelError
 from alpha_research.workflows.regular.field_pipeline.common import (
     ANCHOR_PACKING, generation_ranges, field_generation_progress,
 )
 from alpha_research.workflows.regular.semantic_analysis import prepare_semantics, load_semantics
-from alpha_research.workflows.regular.semantic_field_plan import POLICY as FIELD_POLICY
+from alpha_research.workflows.regular.semantic_field_plan import POLICY as FIELD_POLICY, run_field_packets
 from tests import test_campaign_model_isolation as fixtures, test_semantic_analysis as semantics
 from tests.test_agent_runtime_concurrency import role_config
 from tests.test_model_transaction_boundary import POLICY
@@ -101,6 +106,29 @@ class ParallelCampaignTests(unittest.TestCase):
         self.assertEqual(final["budget"]["used"]["batches"], 6)
         self.assertCountEqual(self.batches.calls, self.datasets * 2)
 
+    def test_campaign_reports_field_checkpoint_instead_of_expression_generation(self):
+        def fail(index):
+            raise ModelError("private-provider-fixture")
+
+        def fault(dataset, n):
+            if dataset == "bravo":
+                run_field_packets(fail, self.fail, 7, 8, parallel=True, dataset=dataset,
+                                  workflow="regular", stopped=lambda: False)
+
+        self.fault = fault
+        result = self.run_campaign(max_batches=1)
+        self.assertEqual(result["budget"]["used"]["batches"], 2)
+        self.assertEqual(result["budget"]["reserved"]["batches"], 1)
+        pending, = result["pending_batches"]
+        self.assertEqual(pending["recovery_code"], "DATASET_RECOVERY_REQUIRED")
+        reason = pending["reason"]
+        self.assertIn("字段语义分析中断", reason)
+        self.assertIn("已保存 7/8 包", reason)
+        self.assertIn("第 8 包", reason)
+        self.assertNotIn("表达式生成中断", reason)
+        self.assertNotIn("private-provider-fixture", reason)
+        self.assertNotIn("回测执行证据", reason)
+
     def test_crash_recovers_each_worker_once_without_repeating_fresh_work(self):
         def interrupt(dataset, n):
             raise KeyboardInterrupt()
@@ -142,6 +170,173 @@ class ParallelFieldTests(unittest.TestCase):
         return DecisionRequest.create("analyze_field_semantics", {
             "dataset_id": "analyst", "round_index": index, "target_field_ids": [f"f{index}"]
         }, identity=self.identity)
+
+    def test_codex_chunks_ten_misses_even_with_large_shared_context_and_four_workers(self):
+        config = role_config()
+        config["backends"]["lead"] = {"provider": "codex_cli", "session": "semantic_ephemeral"}
+        config["task_roles"]["construct_field_expressions"] = "executor"
+        calls = []
+
+        def complete(request):
+            if request.task == "analyze_field_semantics":
+                calls.append((request.context["round_index"], request.context["target_field_ids"]))
+            return ProviderResponse.create(semantics.decision(request.task, request.context).decision)
+
+        router = RoleRouter(config, backend_factory=lambda cfg: SimpleNamespace(complete=complete))
+        recorder = build_model_invocations(router, self.root)
+        knowledge, packs = Mock(), Mock()
+        knowledge.build_pack.side_effect = lambda task, context: {
+            "schema_version": 1, "task": task, "l1_rules": ["x" * 20000],
+            "l2_field_notes": [], "l2_operator_notes": [], "l3_evidence": [],
+            "l2_lookup_gaps": {"field_ids": sorted(context.get("target_field_ids", [])),
+                               "operator_names": []}}
+        packs.retain.return_value = {"source_ref": "fixture"}
+        decisions = ResearchReasoner(knowledge, recorder, packs)
+        ctx = semantics.context(self.identity.batch_dir, 23)
+        ctx.research_id = self.research
+        ctx.semantic_request_policy = FIELD_POLICY
+        ctx.memory_account_namespace = "b" * 64
+        profile, digest = prepare_semantics(ctx, decisions, self.identity)
+        ids = [f"f{i}" for i in range(23)]
+        self.assertEqual(sorted(calls), [(0, ids[:10]), (1, ids[10:20]), (2, ids[20:])])
+        self.assertEqual([row["field_id"] for row in profile["fields"]], ids)
+        self.assertEqual(load_semantics(ctx, digest), profile)
+        self.assertFalse(decisions.prefers_fixed_field_packets("construct_field_expressions"))
+        calls.clear()
+        other = deepcopy(ctx)
+        other.batch_dir = self.root / "other"
+        other.fields[1]["description"] = "Revised forecast"
+        other.fields[12]["description"] = "New evidence"
+        prepare_semantics(other, decisions, self.identity.for_batch(other.batch_dir))
+        # The 21 cache hits occupy their own frozen prefix. Model calls
+        # keep the plan index, even when only one request is dispatched.
+        self.assertEqual(calls, [(21, ["f1", "f12"])])
+        frozen = read_json(other.batch_dir / "dataset_semantic_profile.json")["field_plan"]
+        self.assertEqual([e["kind"] for e in frozen["entries"]], ["cached"] * 21 + ["model"])
+        calls.clear()
+        other.batch_dir = self.root / "all-cached"
+        other.fields.reverse()
+        prepare_semantics(other, decisions, self.identity.for_batch(other.batch_dir))
+        self.assertEqual(calls, [])
+        frozen = read_json(other.batch_dir / "dataset_semantic_profile.json")["field_plan"]
+        self.assertEqual([e["kind"] for e in frozen["entries"]], ["cached"] * 23)
+
+    def test_codex_frozen_plan_survives_interruption_and_rejects_repacking(self):
+        from alpha_research.state.fingerprint import fingerprint_json
+        from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
+        ctx = semantics.context(self.identity.batch_dir, 80)
+        ctx.semantic_request_policy = FIELD_POLICY
+        ctx.memory_account_namespace = "b" * 64
+        calls = []
+
+        def decide(task, request, **kwargs):
+            if task == "analyze_field_semantics":
+                calls.append(request["target_field_ids"])
+            return semantics.decision(task, request)
+
+        adapter = SimpleNamespace(decide=decide, prefers_fixed_field_packets=lambda task: True)
+        with self.assertRaises(ResearchError):
+            prepare_semantics(ctx, adapter, None, stopped=lambda: len(calls) == 1)
+        path = ctx.batch_dir / "dataset_semantic_profile.json"
+        record = read_json(path)
+        self.assertEqual([len(e["field_ids"]) for e in record["field_plan"]["entries"]], [10] * 8)
+        adapter.prefers_fixed_field_packets = self.fail
+        prepare_semantics(ctx, adapter, None)
+        self.assertEqual(calls, [[f"f{i}" for i in range(start, start + 10)]
+                                 for start in range(0, 80, 10)])
+        record["field_plan"]["packing"] = "parallel_v1"
+        record["field_plan_sha256"] = fingerprint_json(record["field_plan"])
+        atomic_write_json(path, record)
+        with self.assertRaises(BatchRecoveryRequired):
+            prepare_semantics(ctx, adapter, None)
+
+    def test_late_success_preserves_prefix_and_identifies_each_failed_call_without_reissue(self):
+        provider = build_model_provider({"provider": "codex_cli", "session": "semantic_ephemeral"},
+                                        environ={})
+        recorder = build_model_invocations(provider, self.root, governance=POLICY)
+        observed_failure = Event()
+        saved = []
+
+        def collect(*args, **kwargs):
+            done, pending = wait(*args, **kwargs)
+            if any(job.exception() for job in done):
+                observed_failure.set()
+            return done, pending
+
+        def cli(args, *, input, **kwargs):
+            if json.loads(input)["context"]["round_index"] == 56:
+                self.assertTrue(observed_failure.wait(15))
+                return subprocess.CompletedProcess(args, 0, '\n'.join([
+                    '{"type":"item.completed","item":{"type":"agent_message","text":"{}"}}',
+                    '{"type":"turn.completed"}']), "")
+            return subprocess.CompletedProcess(args, 1, "", "private-provider-fixture")
+
+        def analyze(index):
+            return recorder.invoke(self.request(index))
+
+        events = self.root / "progress.jsonl"
+        with (patch("alpha_research.integrations.model.providers.cli.resolve_cli_executable",
+                    return_value="offline"),
+              patch("subprocess.run", side_effect=cli) as transport,
+              patch("alpha_research.workflows.regular.semantic_field_plan.wait", collect),
+              progress_destination(events)):
+            with self.assertRaises(FieldPacketModelError) as failed:
+                run_field_packets(analyze, lambda i, result: saved.append(i), 56, 80, parallel=True,
+                                  dataset="analyst", workflow="regular", stopped=lambda: False)
+            self.assertEqual(saved, [56])
+            self.assertEqual(transport.call_count, 4)
+            self.assertEqual(recorder.usage_status(self.research)["failed"], 3)
+            detail = failed.exception.summary
+            self.assertIn("已保存 57/80 包", detail)
+            self.assertIn("第 58、59、60 包", detail)
+            self.assertIn("CLI_EXIT_UNCLASSIFIED", detail)
+            self.assertIn("退出码 1", detail)
+            self.assertNotIn("private-provider-fixture", detail)
+            messages = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
+            failures = [row["message"] for row in messages if row.get("phase") == "model_failed"]
+            self.assertEqual(len(failures), 3)
+            success, = [row for row in messages if row.get("phase") == "model_completed"]
+            self.assertIn("第 57 包", success["message"])
+            self.assertGreater(messages.index(success), next(
+                i for i, row in enumerate(messages) if row.get("phase") == "model_failed"))
+            failed_ids = {}
+            for path in (self.identity.batch_dir / "model_calls").glob("*.record.json"):
+                audit = read_json(path)
+                if audit["status"] != "error":
+                    continue
+                number = read_json(Path(audit["context_ref"]))["round_index"] + 1
+                failed_ids[number] = audit["call_id"]
+            self.assertEqual(set(failed_ids), {58, 59, 60})
+            for number, call_id in failed_ids.items():
+                self.assertTrue(any("analyst" in msg and f"第 {number} 包" in msg and
+                                    call_id[:8] in msg and "CLI_EXIT_UNCLASSIFIED" in msg
+                                    for msg in failures))
+            self.assertIn(failed_ids[58][:8], detail)
+            with self.assertRaises(FieldPacketModelError) as blocked:
+                run_field_packets(analyze, self.fail, 57, 58, parallel=False, dataset="analyst",
+                                  workflow="regular", stopped=lambda: False)
+            self.assertIn("未重发", blocked.exception.summary)
+            self.assertIn(failed_ids[58][:8], blocked.exception.summary)
+            self.assertEqual(transport.call_count, 4)
+            self.assertEqual(recorder.usage_status(self.research)["failed"], 3)
+            self.assertNotIn("private-provider-fixture", events.read_text(encoding="utf-8"))
+
+    def test_later_success_is_not_counted_as_committed_or_failed(self):
+        def analyze(index):
+            if index in (1, 3):
+                raise ModelError("private")
+            return index
+
+        saved = []
+        with self.assertRaises(FieldPacketModelError) as failed:
+            run_field_packets(analyze, lambda i, row: saved.append(i), 0, 4, parallel=True,
+                              dataset="analyst", workflow="regular", stopped=lambda: False)
+        self.assertEqual(saved, [0])
+        self.assertEqual(str(failed.exception), "private")
+        self.assertNotIn("private", failed.exception.summary)
+        self.assertIn("已保存 1/4 包", failed.exception.summary)
+        self.assertIn("第 2、4 包", failed.exception.summary)
+        self.assertIsInstance(failed.exception.__cause__, ModelError)
 
     def test_router_and_ledger_overlap_fields_preserve_locks_and_replay_exactly(self):
         entered, release = Barrier(3, timeout=15), Event()

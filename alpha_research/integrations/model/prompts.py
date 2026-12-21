@@ -5,6 +5,35 @@ from alpha_research.domain.field_probe_policy import (
     REQUIRED_FIELD_DIMENSIONS,
 )
 from alpha_research.domain.profile_semantic_schema import AXES, TASKS
+from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS, STANDALONE_POLICY
+from alpha_research.integrations.model.errors import ModelError
+
+
+_PLAN_RULE = (
+    "A standalone hypothesis can support several structurally distinct signals. "
+    "Keep them under ONE hypothesis with one anchor and the same mechanism, direction, "
+    "horizon and falsification criterion. A comparison needs baseline, mechanism "
+)
+_IMPLEMENTATION_RULE = (
+    "For design=standalone prefer 2 or 3 structurally distinct implementations when justified. "
+    f"Return one if only one is defensible, never more than {MAX_REVIEW_VARIANTS}. "
+    "Each must use ALL declared fields and preserve the hypothesis, direction, horizon and "
+    "failure criterion. For each reason explain what distinct information the structure extracts "
+    "or which specific risk it controls relative to the other implementations. Consider different "
+    "extraction, risk normalization, robustness to outliers or conditional activation only where "
+    "the supplied evidence supports them. Never fill a quota. Changing windows, thresholds, "
+    "coefficients, signs, optional arguments, equivalent arithmetic or redundant nesting alone "
+    "does not count. Each implementation must stand on its own and pass independent review. "
+)
+
+# Keep the precise historical sentences only for requests frozen before the
+# variant policy. The rest of the instruction and its route binding are shared.
+_SINGLE_SIGNAL_RULES = {
+    "plan_dataset_structures": (_PLAN_RULE,
+        "A standalone hypothesis needs one justified signal; comparison needs baseline, mechanism "),
+    "construct_field_expressions": (_IMPLEMENTATION_RULE,
+        "For design=standalone return exactly one signal using all declared fields. "),
+}
 
 
 TASK_INSTRUCTIONS = {
@@ -326,7 +355,7 @@ TASK_INSTRUCTIONS = {
         "When research_type is PPA, every hypothesis must fit ppa_expression_limits: no more "
         "than three distinct fields and an implementable eight-operator signal. Do not treat "
         "complexity limits as a target, and do not change the PPA profile. "
-        "A standalone hypothesis needs one justified signal; comparison needs baseline, mechanism "
+        f"{_PLAN_RULE}"
         "and structural control. Keep a unique anchor per family; do not enumerate windows or "
         "duplicate mechanisms. An empty relationships list with meaningful unresolved reasons is valid. "
         "All permitted live operators may be considered if the mechanism justifies their use; "
@@ -354,7 +383,7 @@ TASK_INSTRUCTIONS = {
         "for target_field_ids, using their exact fields, economic mechanism, prediction horizon "
         "and expected direction. The Dataset-wide plan is already frozen; the relevant field "
         "descriptions and operator catalog are supplied. Return the fields/variants/research schema "
-        "below. For design=standalone return exactly one signal using all declared fields. "
+        f"below. {_IMPLEMENTATION_RULE}"
         "For design=comparison return EXACTLY THREE variants IN ORDER: a justified single-anchor "
         "baseline, the mechanism using every declared field, and a structural control using the "
         "same fields. Single-field comparisons are allowed. Each additional component must add "
@@ -489,9 +518,21 @@ KNOWLEDGE_POLICY = (
 )
 
 
-def instruction_for(task: str, *, forbid_tools: bool = False) -> str:
-    """Return identical task/evidence policy across model transports."""
+def task_instruction(task, context=None):
+    """Select the same frozen instruction for rendering, auditing and replay."""
     instruction = TASK_INSTRUCTIONS.get(task, "Return one JSON object only.")
+    if task in _SINGLE_SIGNAL_RULES and context is not None:
+        if "standalone_policy" not in context:
+            current, previous = _SINGLE_SIGNAL_RULES[task]
+            return instruction.replace(current, previous, 1)
+        if context["standalone_policy"] != STANDALONE_POLICY:
+            raise ModelError("unknown standalone signal policy")
+    return instruction
+
+
+def instruction_for(task: str, *, forbid_tools: bool = False, context=None) -> str:
+    """Return identical task/evidence policy across model transports."""
+    instruction = task_instruction(task, context)
     instruction += " " + KNOWLEDGE_POLICY
     if forbid_tools:
         instruction += " Answer from the supplied evidence. Do not call tools."

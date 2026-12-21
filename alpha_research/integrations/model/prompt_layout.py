@@ -21,7 +21,7 @@ def render_prompt(task, context, *, forbid_tools=False):
             **({"l1_rules": pack.pop("l1_rules")} if "l1_rules" in pack else {}),
             **pack,
         }
-    return json.dumps({"instruction": instruction_for(task, forbid_tools=forbid_tools),
+    return json.dumps({"instruction": instruction_for(task, forbid_tools=forbid_tools, context=context),
                        "task": task, "context": {**stable, **source}},
                       ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 

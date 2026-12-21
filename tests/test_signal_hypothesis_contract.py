@@ -42,6 +42,55 @@ class SignalHypothesisContractTests(unittest.TestCase):
         self.assertEqual(result[0]["comparison"]["stage"], "signal")
         self.assertEqual(result[0]["research"]["relationship_evidence"]["field_ids"], ["a"])
 
+    def alternatives(self, *expressions):
+        plan = {"relationships": [hypothesis()], "standalone_policy": "structural_variants_v1",
+                "signal_review_contract": "signal_economic_review_v1"}
+        return prepare_variants([variant(expr) for expr in expressions], "a", plan, self.context,
+                                self.catalog, self.operators | {"reverse", "ts_delta", "ts_rank"}, set())
+
+    def test_structurally_distinct_standalones_share_a_hypothesis_without_parent_deltas(self):
+        items = self.alternatives("rank(a)", "rank(ts_mean(a,5))", "ts_rank(ts_delta(a,5),20)")
+        self.assertEqual(len({v["comparison"]["structure_fingerprint"] for v in items}), 3)
+        for i, item in enumerate(items, 1):
+            info = item["comparison"]
+            self.assertEqual((info["relationship_id"], info["stage"]), ("revision", "signal"))
+            self.assertIsNone(info["parent_expression"])
+            self.assertEqual((info["signal_index"], info["signal_count"]), (i, 3))
+            evidence = item["research"]["relationship_evidence"]
+            self.assertEqual(evidence["expression"], item["expression"])
+            self.assertEqual(evidence["hypothesis_id"], "revision")
+
+    def test_parameters_aliases_and_direction_are_not_new_structures(self):
+        for first, second in (
+            ("rank(ts_mean(a,5))", "rank(ts_mean(a,60))"),
+            ("rank(a)", "reverse(rank(a))"),
+            ("rank(a)", "-rank(a)"),
+            ("rank(a)", "rank(rank(a))"),
+            ("rank(a)", "rank(a,rate=3)"),
+            ("rank(a)", "multiply(rank(a),2)"),
+            ("rank(a)", "rank(a) * -1"),
+            ("rank(a)", "rank(a+3)"),
+        ):
+            with self.subTest(second=second), self.assertRaisesRegex(ResearchError, "change structure"):
+                self.alternatives(first, second)
+
+    def test_standalone_bounds_and_original_field_binding(self):
+        six = self.alternatives("rank(a)", "rank(ts_mean(a,5))", "rank(ts_delta(a,5))",
+                                "ts_rank(a,5)", "rank(ts_delta(ts_mean(a,5),10))",
+                                "rank(ts_mean(ts_delta(a,5),10))")
+        self.assertEqual([v["comparison"]["signal_index"] for v in six], list(range(1, 7)))
+        with self.assertRaises(ResearchError):
+            self.alternatives()
+        with self.assertRaisesRegex(ResearchError, "complete planned"):
+            self.alternatives(*["rank(a)"] * 7)
+        with self.assertRaisesRegex(ResearchError, "fields or operators"):
+            self.alternatives("rank(a)", "ts_rank(b,20)")
+        for plan in ({"relationships": [hypothesis()]},
+                     {"relationships": [hypothesis()], "standalone_policy": "structural_variants_v1"}):
+            with self.assertRaises(ResearchError):
+                prepare_variants([variant("rank(a)"), variant("rank(ts_mean(a,5))")],
+                                 "a", plan, self.context, self.catalog, self.operators, set())
+
     def test_justified_arithmetic_requires_exact_signal_declaration(self):
         plan = validate_plan({"relationships": [hypothesis(fields=("a", "b"))], "unresolved": []},
                              self.catalog, version=3)

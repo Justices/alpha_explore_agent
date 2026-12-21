@@ -6,11 +6,13 @@ The cached result is a source-bound inference, not verified predictive power.
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 
+from alpha_research.agents.model_contracts import ModelError
 from alpha_research.agents.parallel_calls import FIELD_WORKERS
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.contracts import FIXED_FIELD_PACKET_SIZE
+from alpha_research.workflows.regular.errors import FieldPacketModelError, ResearchError
 from alpha_research.progress import write_pipeline_progress
 from alpha_research.workflows.regular.semantic_knowledge import (
     FIELD, DATASET, enrich_request, project_pack, checked_environment,
@@ -22,7 +24,8 @@ from alpha_research.workflows.regular.semantic_contracts import (
 
 POLICY = "independent_field_semantics_v2"
 CACHE_CONTRACT = "semantic_independent_field_v2"
-MAX_FIELDS = 8
+ADAPTIVE_MAX_FIELDS = 8
+FIXED_PACKING = "fixed_10_v1"
 TARGET_BYTES = 16384
 INDEPENDENCE = (
     "Analyze each target field independently using its own supplied definition, "
@@ -86,7 +89,7 @@ def _check_cached(record, account, request, field):
             or set(origin) != set(request)
             or type(origin.get("round_index")) is not int or origin["round_index"] < 0
             or not isinstance(origin.get("fields"), list)
-            or not 1 <= len(origin["fields"]) <= MAX_FIELDS
+            or not 1 <= len(origin["fields"]) <= max(ADAPTIVE_MAX_FIELDS, FIXED_FIELD_PACKET_SIZE)
             or any(not isinstance(row, dict) or not _text(row.get("id")) for row in origin["fields"])):
         raise ResearchError("field semantic cache origin request invalid")
     ids = [row["id"] for row in origin["fields"]]
@@ -134,24 +137,27 @@ def _publish(context, account, request, row, call):
         return
 
 
-def _entries(inputs, dataset, hits, environment, *, parallel=False):
+def _entries(inputs, dataset, hits, environment, *, packing):
     """Freeze cache hits first; pack only misses in source order.
 
-    A single oversized field is retained intact, never truncated. The byte
-    target covers the logical request, not provider instructions or tokens.
+    Only adaptive plans use a soft byte target. A large shared context must
+    not fragment fixed packets or truncate a field.
     """
     ids = [row["id"] for row in inputs["fields"]]
     entries = [{"kind": "cached", "field_ids": [field], "evidence": hits[field]}
                for field in ids if field in hits]
+    misses = [field for field in ids if field not in hits]
+    if packing == FIXED_PACKING:
+        entries.extend({"kind": "model", "field_ids": misses[i:i + FIXED_FIELD_PACKET_SIZE]}
+                       for i in range(0, len(misses), FIXED_FIELD_PACKET_SIZE))
+        return entries
     # Small pools can otherwise fit one request even with many independent
     # decisions. Large pools still benefit from bounded packet aggregation.
-    limit = MAX_FIELDS
-    if parallel:
-        limit = min(limit, max(1, (len(ids) - len(hits) + FIELD_WORKERS - 1) // FIELD_WORKERS))
+    limit = ADAPTIVE_MAX_FIELDS
+    if packing == "parallel_v1":
+        limit = min(limit, max(1, (len(misses) + FIELD_WORKERS - 1) // FIELD_WORKERS))
     pending = []
-    for field in ids:
-        if field in hits:
-            continue
+    for field in misses:
         trial = pending + [field]
         if pending and (len(trial) > limit or
                         len(canonical_json_bytes(_request(inputs, dataset, trial, len(entries), environment))) > TARGET_BYTES):
@@ -220,8 +226,8 @@ def validate_field_record(record, inputs, *, complete=False):
         elif entry.get("kind") != "model":
             raise ResearchError("independent semantic field plan kind invalid")
     packing = plan.get("packing")
-    if (packing not in (None, "parallel_v1") or seen != set(sources)
-            or entries != _entries(stable, dataset, hits, environment, parallel=packing is not None)):
+    if (packing not in (None, "parallel_v1", FIXED_PACKING) or seen != set(sources)
+            or entries != _entries(stable, dataset, hits, environment, packing=packing)):
         raise ResearchError("independent semantic field plan differs from frozen packet rules")
     count = len(calls) - 1
     if count > len(entries):
@@ -246,7 +252,7 @@ def validate_field_record(record, inputs, *, complete=False):
 
 
 def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, workflow,
-                  validate_record, parallel=False):
+                  validate_record, parallel=False, fixed=False):
     stable = stable_semantic_inputs(inputs)
     dataset = record["profile"]["dataset"]
     account = inputs["semantic_account_namespace"]
@@ -263,11 +269,14 @@ def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, wo
                 cached = _read(context, account, _request(stable, dataset, [fid], 0, environment), fid)
                 if cached is not None:
                     hits[fid] = cached
+        packing = "parallel_v1" if parallel else None
+        if fixed:
+            packing = FIXED_PACKING
         plan = {"contract": POLICY, "account_namespace": account,
                 "dataset_sha256": fingerprint_json(dataset),
-                "entries": _entries(stable, dataset, hits, environment, parallel=parallel)}
-        if parallel:
-            plan["packing"] = "parallel_v1"
+                "entries": _entries(stable, dataset, hits, environment, packing=packing)}
+        if packing is not None:
+            plan["packing"] = packing
         record["field_plan"] = plan
         record["field_plan_sha256"] = fingerprint_json(plan)
         validate_record(record, inputs)
@@ -325,7 +334,11 @@ def run_field_packets(analyze, commit, cursor, end, *, parallel, dataset, workfl
     """Run frozen independent requests concurrently and commit only a verified prefix."""
     if not parallel or end - cursor < 2:
         for index in range(cursor, end):
-            commit(index, analyze(index))
+            try:
+                result = analyze(index)
+            except ModelError as exc:
+                raise FieldPacketModelError({index: exc}, end) from exc
+            commit(index, result)
         return
 
     count = min(FIELD_WORKERS, end - cursor)
@@ -352,5 +365,14 @@ def run_field_packets(analyze, commit, cursor, end, *, parallel, dataset, workfl
                 if future.exception() is not None:
                     failed = True
             while cursor in ready:
+                error = ready[cursor].exception()
+                if isinstance(error, ModelError):
+                    # The executor already waits for dispatched calls on exit.
+                    # Collect their failures before reporting the first gap.
+                    if inflight:
+                        break
+                    failures = {i: exc for i, job in ready.items()
+                                if isinstance(exc := job.exception(), ModelError)}
+                    raise FieldPacketModelError(failures, end) from error
                 commit(cursor, ready.pop(cursor).result())
                 cursor += 1

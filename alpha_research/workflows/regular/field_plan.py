@@ -6,7 +6,7 @@ Simulation Intent controls, and never invokes a model directly.
 """
 
 from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.workflows.regular.contracts import platform_settings
+from alpha_research.workflows.regular.contracts import platform_settings, use_fixed_field_packets
 import hashlib
 import time
 from alpha_research.progress import write_pipeline_progress
@@ -23,6 +23,7 @@ from alpha_research.workflows.regular.field_pipeline.common import (
 
 
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.domain.signal_variants import STANDALONE_POLICY
 from alpha_research.simulation.budget import SimulationBudgetExceeded
 from alpha_research.state.store import atomic_write_json
 from alpha_research.workflows.regular.structure_research import prepare_plan, inspect_structure_plan
@@ -87,10 +88,12 @@ class FieldPlanService:
             pipeline.producer.groups = list(saved.get("groups", []))
             pipeline.producer.field_skips = list(saved.get("field_skips", []))
             generation = field_generation_progress(
-                saved.get("generation_progress"), len(core_fields)
+                saved.get("generation_progress"), len(core_fields),
+                fixed=not saved and use_fixed_field_packets(self.decisions, "construct_field_expressions"),
             )
             if not saved:
-                generation["packing"] = ANCHOR_PACKING
+                generation.setdefault("packing", ANCHOR_PACKING)
+                generation["standalone_policy"] = STANDALONE_POLICY
             pipeline.producer.generation_progress = generation
             if not saved:
                 # Save the pool and cursor before the first model call. Resume
@@ -100,6 +103,7 @@ class FieldPlanService:
             preparation_started = time.monotonic()
             structure_plan, pipeline.producer.structure_plan = prepare_plan(
                 context, self.decisions, identity, saved.get("structure_plan"),
+                standalone_policy=generation.get("standalone_policy"),
                 stopped=lambda: bool(self.stop_flag and self.stop_flag.exists()),
                 prepare_history_fn=prepare_history)
             write_pipeline_progress("字段语义与假设计划已就绪", phase="structure_ready", workflow=workflow,
@@ -140,7 +144,7 @@ class FieldPlanService:
                                     "observations": pipeline.dispatcher.feedback_snapshot()}
                         if pipeline.producer.group_policy is not None:
                             snapshot["mechanism_observations"] = pipeline.recovery.mechanism_feedback(
-                                pipeline.producer.groups, structure_plan, settings)
+                                pipeline.producer.groups, structure_plan, settings, variants)
                         generation["feedback_snapshot"] = snapshot
                         write_pipeline_progress("后续生成反馈版本已冻结", phase="feedback_frozen",
                                                 workflow=workflow,

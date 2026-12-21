@@ -33,9 +33,21 @@ from alpha_research.integrations.model.evidence import read_trusted_json
 from alpha_research.integrations.model.sessions import index_path as _session_index_path
 from alpha_research.integrations.model.sessions import merge_index
 from alpha_research.integrations.model.replay import replay_batch_call
-from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
+from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS, task_instruction
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 from alpha_research.integrations.model.prompt_layout import PROMPT_LAYOUT_VERSION
+
+
+def _progress_label(task, context, identity):
+    label = task if task in TASK_INSTRUCTIONS else "research"
+    if task == "analyze_field_semantics":
+        dataset = identity.campaign_dataset_id
+        if isinstance(dataset, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", dataset):
+            label += f" · {dataset}"
+        index = context.get("round_index")
+        if type(index) is int and 0 <= index < 10**6:
+            label += f" · 第 {index + 1} 包"
+    return label
 
 
 class ModelInvocationService:
@@ -120,7 +132,7 @@ class ModelInvocationService:
                 "another model call is active for this research or batch"
             ) from exc
 
-    def _call_route(self, task):
+    def _call_route(self, task, context=None):
         route_for = getattr(self.model, "route_for", None)
         if callable(route_for):
             binding = route_for(task)
@@ -138,9 +150,7 @@ class ModelInvocationService:
                 "role": selected_role,
                 "backend_name": selected_backend,
                 "backend": config,
-                "instruction": TASK_INSTRUCTIONS.get(
-                    task, "Return one JSON object only."
-                ),
+                "instruction": task_instruction(task, context),
                 "knowledge_policy": KNOWLEDGE_POLICY,
                 **({"prompt_layout": PROMPT_LAYOUT_VERSION} if config.get("provider") in
                    ("codex_cli", "claude_cli", "openai_sdk", "antigravity_sdk") else {}),
@@ -154,9 +164,14 @@ class ModelInvocationService:
         _, _, _, route_sha, backend_digest = self._call_route(task)
         return hashlib.sha256(_json_bytes({
             "task": task, "route_sha256": route_sha, "backend_sha256": backend_digest,
-            "instruction": TASK_INSTRUCTIONS.get(task, "Return one JSON object only."),
+            "instruction": task_instruction(task),
             "knowledge_policy": KNOWLEDGE_POLICY, "prompt_layout": PROMPT_LAYOUT_VERSION,
         })).hexdigest()
+
+    def provider_for(self, task):
+        """Resolve the selected transport without constructing it or exposing settings."""
+        config, *_ = self._call_route(task)
+        return config.get("provider")
 
     def reconcile_saved_call(self, research_id, call_id):
         """Reconcile one successful journaled response without dispatching a model."""
@@ -228,9 +243,20 @@ class ModelInvocationService:
                     research_id, record, batch, paths
                 )
 
+    def _saved_route(self, record):
+        """Resolve the original prompt version before verifying its exact route."""
+        context_path, _, _ = self.journal.call_paths(record["call_id"])
+        try:
+            context = read_trusted_json(context_path, label="global context")
+        except (OSError, ValueError) as exc:
+            raise ModelError("recorded model input is unreadable; replay blocked") from exc
+        if not isinstance(context, dict):
+            raise ModelError("recorded model input is unreadable; replay blocked")
+        return self._call_route(record["task"], context)
+
     def _reconcile_unbound_call_locked(self, research_id, record):
         task, call_id = record["task"], record["call_id"]
-        _, role, backend, route_sha, backend_digest = self._call_route(task)
+        _, role, backend, route_sha, backend_digest = self._saved_route(record)
         # The provider lifecycle verifies its original counter/binding before
         # changing the general budget; the research lock is still held.
         payload = self.lifecycle.verify_unbound(
@@ -266,7 +292,7 @@ class ModelInvocationService:
             for row in index["batches"]
         ):
             raise ModelError("saved call session index does not identify its owner")
-        _, role, backend, route_sha, backend_digest = self._call_route(task)
+        _, role, backend, route_sha, backend_digest = self._saved_route(record)
         if record.get("agent_role") != role or record.get("agent_backend") != backend:
             raise ModelError(
                 "saved call audit role or backend differs from current configuration"
@@ -335,7 +361,7 @@ class ModelInvocationService:
         call_id = uuid4().hex
         context_sha = hashlib.sha256(_json_bytes(context)).hexdigest()
         config, selected_role, selected_backend, route_sha, backend_digest = (
-            self._call_route(task)
+            self._call_route(task, context)
         )
 
         replayed_call = []
@@ -437,7 +463,7 @@ class ModelInvocationService:
         response_payload = None
         error = None
         receipt = None
-        task_label = task if task in TASK_INSTRUCTIONS else "research"
+        task_label = _progress_label(task, context, identity)
         logger.info("模型调用开始 role=%s backend=%s model=%s call_id=%s task=%s",
                     selected_role, selected_backend, config.get("model"), call_id, task_label)
         write_progress(f"正在请求模型决策 · {task_label}")
@@ -516,9 +542,14 @@ class ModelInvocationService:
         if self.in_flight is not None:
             self.in_flight.settle(global_record)
         if error is not None:
-            logger.error("模型调用失败 role=%s backend=%s call_id=%s elapsed_ms=%s error=%s",
-                         selected_role, selected_backend, call_id, latency_ms, failure_detail(error))
-            write_pipeline_progress(f"模型调用失败 · {task_label}", phase="model_failed",
+            detail = ""
+            if isinstance(error, ModelError):
+                error.call_id = call_id
+                detail = " · " + error.safe_detail()
+            logger.error("模型调用失败 role=%s backend=%s call_id=%s elapsed_ms=%s error=%s task=%s%s",
+                         selected_role, selected_backend, call_id, latency_ms, failure_detail(error),
+                         task_label, detail)
+            write_pipeline_progress(f"模型调用失败 · {task_label}{detail}", phase="model_failed",
                                     metrics=model_metrics)
             raise error
         logger.info("模型调用完成 role=%s backend=%s call_id=%s elapsed_ms=%s token_in=%s token_out=%s",

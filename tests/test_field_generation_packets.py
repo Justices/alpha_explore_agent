@@ -4,7 +4,7 @@ import unittest
 from alpha_research.integrations.model.prompts import instruction_for
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline.common import (
-    GROUP_SIZE, MODEL_FIELD_PACKET_SIZE, field_generation_progress,
+    ANCHOR_PACKING, GROUP_SIZE, MODEL_FIELD_PACKET_SIZE, field_generation_progress, generation_ranges,
 )
 
 
@@ -20,6 +20,20 @@ class FieldGenerationPacketTests(unittest.TestCase):
             with self.subTest(cursor=cursor):
                 saved = {"next_field_offset": cursor, "packet_size": 4}
                 self.assertEqual(field_generation_progress(saved, 37), saved)
+
+    def test_fixed_packets_count_selected_targets_and_bind_the_saved_size(self):
+        fields = list(range(23))
+        selected = set(fields[::2])
+        generation = field_generation_progress(None, len(fields), fixed=True)
+        self.assertEqual(generation["packet_size"], 10)
+        self.assertEqual(list(generation_ranges(fields, selected, generation)), [(0, 19), (19, 23)])
+        self.assertEqual(field_generation_progress(generation, 23), generation)
+        old = {"next_field_offset": 7, "packet_size": 4, "packing": ANCHOR_PACKING}
+        self.assertEqual(field_generation_progress(old, 23, fixed=True), old)
+        for changed in (dict(generation, packet_size=4), dict(generation, packing=None),
+                        dict(generation, packing="other"), dict(old, packet_size=10)):
+            with self.assertRaises(BatchRecoveryRequired):
+                field_generation_progress(changed, 23)
 
     def test_invalid_legacy_cursor_is_not_silently_repaired(self):
         for cursor, size in ((16, 16), (24, 8), (37, 16), (3, 4), (-1, 8), (41, 16), (0, 3), (False, 8)):

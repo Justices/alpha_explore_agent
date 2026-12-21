@@ -33,32 +33,71 @@ CLI_COMMANDS = {
     "claude_cli": "claude",
 }
 
+
+def _diagnostic_tail(value):
+    if isinstance(value, bytes):
+        return value[-65536:].decode("utf-8", errors="replace")
+    return value[-65536:] if isinstance(value, str) else ""
+
+
+def _cli_failure_text(stdout):
+    """Prefer the final CLI error event. Decision text is not an error signal."""
+    plain = []
+    last_error = ""
+    for line in _diagnostic_tail(stdout).splitlines():
+        if not line.lstrip().startswith("{"):
+            plain.append(line)
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind in ("turn.failed", "error") or (kind is None and "error" in event):
+            detail = event.get("error", event)
+            if isinstance(detail, dict):
+                detail = " ".join(detail[key] for key in ("code", "type", "message")
+                                  if isinstance(detail.get(key), str))
+            if isinstance(detail, str) and detail.strip():
+                last_error = detail
+        elif kind == "result" and event.get("is_error") and isinstance(event.get("result"), str):
+            last_error = event["result"]
+    return last_error or "\n".join(plain)
+
+
 def _cli_failure_kind(stderr, stdout):
     """Classify provider failures locally; never emit raw provider output."""
-    # Bound the text considered by the classifier. Neither stream is logged.
-    def tail(value):
-        if isinstance(value, bytes):
-            return value[-65536:].decode("utf-8", errors="replace")
-        return value[-65536:] if isinstance(value, str) else ""
+    return (_classify_failure(_cli_failure_text(stdout))
+            or _classify_failure(_diagnostic_tail(stderr)) or "CLI_EXIT_UNCLASSIFIED")
 
-    message = (tail(stderr) + "\n" + tail(stdout)).casefold()
+
+def _classify_failure(message):
+    message = message.casefold()
     for markers, kind in (
         (("claude_code_git_bash_path", "requires git-bash", "requires git bash",
           "git bash not found", "git-bash not found"), "GIT_BASH_UNAVAILABLE"),
         (("not logged in", "please run /login", "please run claude auth login",
           "authentication failed", "invalid api key", "invalid_api_key",
-          "authentication_error"), "AUTHENTICATION_REQUIRED_OR_FAILED"),
+          "authentication_error", "unexpected status 401"), "AUTHENTICATION_REQUIRED_OR_FAILED"),
         (("unknown option", "unknown argument", "unrecognized option",
           "unrecognized arguments"), "CLI_ARGUMENT_UNSUPPORTED"),
-        (("rate_limit_error", "rate limit exceeded", "hit your limit",
+        (("rate_limit_error", "rate limit exceeded", "rate_limit_exceeded", "hit your limit",
+          "hit your usage limit", "usage_limit_reached", "unexpected status 429",
           "overloaded_error"), "PROVIDER_LIMIT_OR_OVERLOAD"),
+        (("unexpected status 500", "unexpected status 502", "unexpected status 503",
+          "unexpected status 504"), "PROVIDER_SERVICE_ERROR"),
+        (("stream disconnected before completion", "stream closed before response.completed"),
+         "STREAM_INTERRUPTED"),
         (("certificate verify failed", "self signed certificate", "econnrefused",
-          "econnreset", "enotfound", "unable to connect", "network error"),
+          "econnreset", "enotfound", "unable to connect", "network error",
+          "error sending request for url", "connection reset by peer"),
          "NETWORK_OR_TLS_FAILURE"),
     ):
         if any(marker in message for marker in markers):
             return kind
-    return "CLI_EXIT_UNCLASSIFIED"
+    return None
 
 
 def _command(
@@ -242,7 +281,7 @@ class LocalCliModelTool:
             if thread_path and _thread_from_output(exc.stdout):
                 _verify_thread(thread_path, thread_id, exc.stdout)
             logger.error("CLI runtime failed provider=%s reason=TIMEOUT timeout_s=%s", provider, timeout)
-            raise CliModelError(f"{provider} timed out") from exc
+            raise CliModelError(f"{provider} timed out", reason="TIMEOUT") from exc
         except (OSError, UnicodeError) as exc:
             logger.error("CLI runtime failed provider=%s reason=EXECUTION_ERROR error=%s",
                          provider, failure_detail(exc))
@@ -255,7 +294,8 @@ class LocalCliModelTool:
             reason = _cli_failure_kind(getattr(process, "stderr", None), process.stdout)
             logger.error("CLI runtime failed provider=%s exit_code=%s reason=%s",
                          provider, process.returncode, reason)
-            raise CliModelError(f"{provider} exited with code {process.returncode} ({reason})")
+            raise CliModelError(f"{provider} exited with code {process.returncode} ({reason})",
+                                reason=reason, exit_code=process.returncode)
         try:
             message, usage, reported_model = _response(provider, process.stdout)
             if usage_journal:
@@ -284,7 +324,7 @@ class CliModelProvider:
                 **({"call_id": invocation.call_id} if invocation.call_id is not None else {}),
             )
         except CliModelError as exc:
-            raise ModelError(str(exc)) from exc
+            raise ModelError(str(exc), reason=exc.reason, exit_code=exc.exit_code) from exc
         receipt = ProviderReceipt.capture(
             model=model, usage=usage, response_text=message, thread_id=thread_id,
             request_metadata=prompt_metadata(prompt)

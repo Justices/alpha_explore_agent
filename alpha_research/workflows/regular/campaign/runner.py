@@ -22,7 +22,7 @@ from alpha_research.domain.platform_failures import (
 )
 from alpha_research.agents.governance import ModelBudgetError
 from alpha_research.workflows.regular.errors import (
-    BatchRecoveryRequired, ResearchError, SemanticDecisionRejected,
+    BatchRecoveryRequired, FieldPacketModelError, ResearchError, SemanticDecisionRejected,
     network_recovery_code, recovery_failure_code,
 )
 from alpha_research.simulation.budget import SimulationBudgetExceeded
@@ -39,6 +39,27 @@ from alpha_research.workflows.regular.campaign.preflight import preflight
 
 
 logger = get_logger(__name__)
+
+
+def _interruption_reason(exc, *, generation_pending, evidence_present):
+    if isinstance(exc, FieldPacketModelError):
+        reason = f"{exc.summary}；请核对原批次模型记录"
+    elif isinstance(exc, (ModelError, ModelBudgetError)):
+        reason = (
+            "模型调用或记录核验异常，表达式生成中断；已保存原批次，恢复前核对模型记录和回测回执"
+            if generation_pending else "模型调用或记录核验异常；恢复前核对原批次模型记录"
+        )
+    elif isinstance(exc, SemanticDecisionRejected):
+        reason = f"字段语义证据校验失败（{exc}）；已保留原字段包和原批次"
+    else:
+        if (generation_pending and not evidence_present and not isinstance(exc, BatchRecoveryRequired)
+                and network_recovery_code(exc) is None):
+            return "表达式生成未完成；已保存原批次，请核对生成记录后恢复"
+        return (NETWORK_FAILURE_MESSAGES | SIMULATION_FAILURE_MESSAGES).get(
+            recovery_failure_code(exc), "回测批次存在未核实的执行记录；请核对原始回执后恢复")
+    if evidence_present:
+        reason += "；存在回测执行证据，须按原意图核验"
+    return reason
 
 
 class CampaignRunner:
@@ -571,8 +592,10 @@ class CampaignRunner:
                     break
                 batch_ref = resume_batch or worker.active_batch_path
                 code = network_recovery_code(exc)
-                logger.warning("Campaign batch interrupted error=%s recovery_code=%s",
-                               failure_detail(exc), recovery_failure_code(exc))
+                field_summary = exc.summary if isinstance(exc, FieldPacketModelError) else ""
+                logger.warning("Campaign batch interrupted error=%s recovery_code=%s dataset=%s%s",
+                               failure_detail(exc), recovery_failure_code(exc), item["dataset_id"],
+                               f" · {field_summary}" if field_summary else "")
                 # Preserve the active item and its reservation if any execution
                 # evidence exists. Never spend another batch to hide an unknown POST.
                 evidence_present = False
@@ -603,26 +626,8 @@ class CampaignRunner:
                     or resume_batch is not None
                     or code is not None
                 ):
-                    reason = (NETWORK_FAILURE_MESSAGES | SIMULATION_FAILURE_MESSAGES).get(
-                        recovery_failure_code(exc),
-                        "回测批次存在未核实的执行记录；请核对原始回执后恢复",
-                    )
-                    if isinstance(exc, (ModelError, ModelBudgetError)):
-                        # Incomplete generation alone is not evidence of an unknown POST.
-                        reason = (
-                            "模型调用或记录核验异常，表达式生成中断；已保存原批次，"
-                            "恢复前核对模型记录和回测回执"
-                            if generation_pending else
-                            "模型调用或记录核验异常；恢复前核对原批次模型记录"
-                        )
-                        if evidence_present:
-                            reason += "；存在回测执行证据，须按原意图核验"
-                    elif isinstance(exc, SemanticDecisionRejected):
-                        reason = f"字段语义证据校验失败（{exc}）；已保留原字段包和原批次"
-                        if evidence_present:
-                            reason += "；存在回测执行证据，须按原意图核验"
-                    elif generation_pending and not evidence_present and not isinstance(exc, BatchRecoveryRequired) and code is None:
-                        reason = "表达式生成未完成；已保存原批次，请核对生成记录后恢复"
+                    reason = _interruption_reason(exc, generation_pending=generation_pending,
+                                                  evidence_present=evidence_present)
                     pending_simulation = code in {"SIMULATION_OUTCOME_UNKNOWN", "SIMULATION_READBACK_PENDING"}
                     can_reserve_slot = getattr(gateway, "supports_deferred_simulations", False) is True
                     if (self.can_isolate_failure(exc, item["dataset_id"]) and batch_ref
@@ -670,7 +675,7 @@ class CampaignRunner:
                         "研究目录准备或证据核验未完成（"
                         f"{getattr(exc, 'code', None) or 'CATALOG_MANUAL_PULL_REQUIRED'}），"
                         "请核对任务日志及原研究证据后恢复"
-                        if catalog_missing else str(exc)
+                        if catalog_missing else field_summary or str(exc)
                     )
                     self.campaign.fail(failure_reason, batch_ref)
                     resume_batch = None
@@ -688,13 +693,13 @@ class CampaignRunner:
                     )
                     detail = (
                         f" · {failure_reason[:250]}"
-                        if catalog_missing or isinstance(exc, ResearchError) else ""
+                        if catalog_missing or field_summary or isinstance(exc, ResearchError) else ""
                     )
                     write_progress(
                         f"第 {used + 1} 批未完成，已记录失败 · {type(exc).__name__}{detail}"
                     )
                     if self.can_isolate_failure(exc, item["dataset_id"]):
-                        reason = failure_reason if catalog_missing else f"{type(exc).__name__} · 本批研究证据待核验"
+                        reason = failure_reason if catalog_missing or field_summary else f"{type(exc).__name__} · 本批研究证据待核验"
                         self.block_dataset(item["dataset_id"], reason)
                         can_continue = self.check_calls()
                         self.repository.save(state, path)
@@ -710,7 +715,7 @@ class CampaignRunner:
                     # Single-Dataset, controlled and global model failures pause this launch.
                     if isinstance(exc, (ModelError, ModelBudgetError)):
                         state["status"] = "unresolved"
-                        state["error"] = str(exc)
+                        state["error"] = failure_reason
                         self.repository.save(state, path)
                         write_progress(
                             "模型调用或记录核验异常，Campaign 已暂停；请核对模型记录后再继续"
@@ -718,7 +723,7 @@ class CampaignRunner:
                         break
                     continue
                 state["status"] = "unresolved"
-                state["error"] = str(exc)
+                state["error"] = field_summary or str(exc)
                 state.setdefault("failures", []).append(
                     {
                         "item_index": index,

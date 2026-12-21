@@ -1,6 +1,7 @@
 """Independent, evidence-bound pre-Simulation review of exact signal variants."""
 import copy
 
+from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS
 from alpha_research.expressions.economic_review import component_inventory, validate_review as _validate_review
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.errors import ResearchError
@@ -40,9 +41,6 @@ def verify_saved_review(saved, expected, context):
     expected["research"]["signal_review"] = copy.deepcopy(review)
 
 
-MAX_REVIEW_VARIANTS = 6
-
-
 def review_families(decisions, identity, context, families, *, stopped=lambda: False):
     """Bound review output per call without splitting an atomic signal family."""
     passed, rejected, packet = {}, {}, {}
@@ -71,10 +69,19 @@ def _review_packet(decisions, identity, context, families, *, stopped):
     if stopped():
         raise ResearchError("stopped before economic signal review")
     requests = [review_input(variant, context) for family in families.values() for variant in family]
+    diversity = {}
+    if any("signal_count" in row["comparison"] for row in requests):
+        diversity["structural_review"] = (
+            "For each standalone implementation, check its distinct economic contribution against "
+            "the other signals with the same relationship_id. Require a separate verdict and actual "
+            "component evidence for EVERY expression. Do not pass cosmetic rewrites, parameter-only "
+            "changes, or equivalent transformations. They are parallel experiments, not a baseline "
+            "and its controls."
+        )
     result = decisions.decide("review_signal_expressions", {
         "dataset_id": context.dataset_id, "scope": context.scope,
         "review_contract": REVIEW_CONTRACT, "variants": requests,
-        "target_field_ids": list(families),
+        "target_field_ids": list(families), **diversity,
     }, identity=identity)
     response = result.decision
     rows = response.get("reviews") if isinstance(response, dict) else None

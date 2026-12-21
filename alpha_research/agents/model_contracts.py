@@ -2,15 +2,44 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 from typing import Protocol
+
+
+_FAILURE_LABELS = {
+    "GIT_BASH_UNAVAILABLE": "Git Bash 不可用",
+    "AUTHENTICATION_REQUIRED_OR_FAILED": "登录或认证失败",
+    "CLI_ARGUMENT_UNSUPPORTED": "CLI 参数不受支持",
+    "PROVIDER_LIMIT_OR_OVERLOAD": "模型服务报告额度限制、限流或过载",
+    "PROVIDER_SERVICE_ERROR": "模型服务返回服务端错误",
+    "NETWORK_OR_TLS_FAILURE": "网络或 TLS 连接异常",
+    "STREAM_INTERRUPTED": "模型响应流中断",
+    "CLI_EXIT_UNCLASSIFIED": "CLI 退出原因未识别",
+    "TIMEOUT": "本地 CLI 等待超时",
+    "PRIOR_MODEL_ERROR": "原调用已有失败记录，未重发",
+}
 
 
 class ModelError(RuntimeError):
     """Shared error contract for provider, invocation and journal failures."""
 
-    def __init__(self, message, *, receipt=None):
+    def __init__(self, message, *, receipt=None, reason=None, exit_code=None, call_id=None):
         super().__init__(message)
         self.receipt = receipt
+        self.reason = reason
+        self.exit_code = exit_code
+        self.call_id = call_id
+
+    def safe_detail(self):
+        """Render only fixed diagnostics, never the exception or provider text."""
+        parts = []
+        if isinstance(self.reason, str) and self.reason in _FAILURE_LABELS:
+            parts.append(f"{_FAILURE_LABELS[self.reason]}（{self.reason}）")
+        if type(self.exit_code) is int and -(2**31) <= self.exit_code < 2**32:
+            parts.append(f"退出码 {self.exit_code}")
+        if isinstance(self.call_id, str) and re.fullmatch(r"[0-9a-f]{32}", self.call_id):
+            parts.append(f"调用 {self.call_id[:8]}")
+        return " · ".join(parts)
 
 
 @dataclass(frozen=True)

@@ -85,9 +85,10 @@ class FieldGroupRecovery:
                 self._defer_qualification(entry, exc)
                 break
 
-    def mechanism_feedback(self, entries, structure, settings):
+    def mechanism_feedback(self, entries, structure, settings, variants):
         return incremental_feedback(
-            self.repository.context, {"groups": entries, "simulation_settings": settings},
+            self.repository.context, {"groups": entries, "simulation_settings": settings,
+                                      "variants": variants},
             structure, list(self._incrementally_qualified.values()),
         )
 

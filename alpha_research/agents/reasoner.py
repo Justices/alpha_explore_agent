@@ -17,6 +17,11 @@ class ResearchReasoner:
             self.packs.attach_batch(bound, self.invocations.calls_for(bound))
         return bound
 
+    def prefers_fixed_field_packets(self, task):
+        """Select batching per decision, including when the two tasks use different roles."""
+        provider_for = getattr(self.invocations, "provider_for", None)
+        return callable(provider_for) and provider_for(task) == "codex_cli"
+
     def capture_semantic_environment(self, task, context):
         if task not in ("analyze_dataset_semantics", "analyze_field_semantics"):
             raise ModelError("unsupported frozen semantic task")

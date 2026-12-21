@@ -148,6 +148,7 @@ def replay_batch_call(batch_dir, task, context_sha, route_sha=None, *,
             continue
         raise ModelError(
             "previous model decision is not a verified successful result; "
-            "an explicit state reconciliation is required")
+            "an explicit state reconciliation is required",
+            reason="PRIOR_MODEL_ERROR", call_id=row["call_id"])
     return None
 

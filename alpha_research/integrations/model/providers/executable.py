@@ -6,7 +6,10 @@ import shutil
 
 
 class CliModelError(RuntimeError):
-    pass
+    def __init__(self, message, *, reason=None, exit_code=None):
+        super().__init__(message)
+        self.reason = reason
+        self.exit_code = exit_code
 
 
 def resolve_cli_executable(provider, name, environ, *, which=None, windows=None):

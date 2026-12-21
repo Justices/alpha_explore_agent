@@ -139,6 +139,93 @@ class DatasetStructureResearchTests(unittest.TestCase):
         self.assertTrue(all(v["research"]["signal_review"]["decision"]["verdict"] == "PASS"
                             for v in relational))
 
+    def test_standalone_siblings_are_reviewed_and_revalidated_together(self):
+        from copy import deepcopy
+        from alpha_research.workflows.regular.structure_research import inspect_structure_plan
+        from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+
+        def decide(task, request, **kwargs):
+            result = self.decide(task, request, **kwargs)
+            if task == "construct_field_expressions":
+                result.decision["fields"][1]["variants"].append(proposal("rank(ts_mean(b,5))"))
+            return result
+
+        self.agent.simulation.remaining_budget.return_value = None
+        self.decisions.decide.side_effect = decide
+        self.construct()
+        saved = read_json(self.batch / "field_research_plan.json")
+        self.assertEqual(saved["generation_progress"]["standalone_policy"], "structural_variants_v1")
+        for task, request in self.requests:
+            if task in ("construct_field_expressions", "plan_dataset_structures"):
+                self.assertEqual(request["standalone_policy"], "structural_variants_v1")
+        reviewed = [row for name, request in self.requests if name == "review_signal_expressions"
+                    for row in request["variants"] if row["field_id"] == "b"]
+        self.assertEqual([r["expression"] for r in reviewed], ["rank(b)", "rank(ts_mean(b,5))"])
+        self.assertEqual([g["size"] for g in saved["groups"]], [5])
+        inspect_structure_plan(self.context, saved, current_only=True)
+        for corrupt in ("drop", "review", "count", "policy"):
+            bad = deepcopy(saved)
+            if corrupt == "drop":
+                bad["variants"].pop()
+            elif corrupt == "review":
+                bad["variants"][-1]["research"]["signal_review"] = bad["variants"][-2]["research"]["signal_review"]
+            elif corrupt == "count":
+                bad["variants"][-1]["comparison"]["signal_count"] = 1
+            else:
+                del bad["generation_progress"]["standalone_policy"]
+            with self.subTest(corrupt=corrupt), self.assertRaises(BatchRecoveryRequired):
+                inspect_structure_plan(self.context, bad, current_only=True)
+
+    def test_one_rejected_standalone_never_leaks_its_unapproved_sibling(self):
+        def decide(task, request, **kwargs):
+            result = self.decide(task, request, **kwargs)
+            if task == "construct_field_expressions":
+                for row in result.decision["fields"]:
+                    if row["field_id"] == "b":
+                        row["variants"].append(proposal("rank(ts_mean(b,5))"))
+            if task == "review_signal_expressions":
+                for row in result.decision["reviews"]:
+                    if row["expression"] == "rank(ts_mean(b,5))":
+                        row["verdict"] = "REJECT"
+            return result
+
+        self.decisions.decide.side_effect = decide
+        self.construct()
+        saved = read_json(self.batch / "field_research_plan.json")
+        self.assertEqual([v["field_id"] for v in saved["variants"]], ["a"] * 3)
+        self.assertEqual(saved["field_failures"][0].get("review_verdict"), "REJECT")
+        self.assertEqual(sum(t == "construct_field_expressions" for t, _ in self.requests), 1)
+
+    def test_revision_rechecks_all_siblings_without_repeating_other_hypotheses(self):
+        original, revised = "rank(ts_mean(b,5))", "ts_mean(rank(b),5)"
+
+        def decide(task, request, **kwargs):
+            result = self.decide(task, request, **kwargs)
+            if task == "construct_field_expressions":
+                other = revised if request.get("validation_feedback") else original
+                for row in result.decision["fields"]:
+                    if row["field_id"] == "b":
+                        row["variants"].append(proposal(other))
+            if task == "review_signal_expressions":
+                self.assertIn("structural_review", request)
+                for row in result.decision["reviews"]:
+                    if row["expression"] == original:
+                        row["verdict"] = "REVISE"
+            return result
+
+        self.agent.simulation.remaining_budget.return_value = 5
+        self.decisions.decide.side_effect = decide
+        self.construct()
+        saved = read_json(self.batch / "field_research_plan.json")
+        for task in ("construct_field_expressions", "review_signal_expressions"):
+            self.assertEqual([r["target_field_ids"] for t, r in self.requests if t == task],
+                             [["a", "b"], ["b"]])
+        self.assertEqual([g["size"] for g in saved["groups"]], [3, 2])
+        siblings = [v for v in saved["variants"] if v["field_id"] == "b"]
+        self.assertEqual([v["expression"] for v in siblings], ["rank(b)", revised])
+        self.assertEqual([v["research"]["signal_review"]["decision"]["expression"]
+                          for v in siblings], ["rank(b)", revised])
+
     def test_saved_plan_is_reused_without_another_model_call(self):
         from alpha_research.workflows.regular.structure_research import prepare_plan
         self.construct()
@@ -148,6 +235,19 @@ class DatasetStructureResearchTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in plan["relationships"]], ["relative_signal", "standalone_b"])
         self.assertEqual(len(plan["relationships"][0]["mechanism_key"]), 64)
         self.assertEqual(ref, saved["structure_plan"])
+        self.decisions.decide.assert_not_called()
+
+    def test_orphaned_structure_plan_must_match_previously_saved_generation_policy(self):
+        from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+        from alpha_research.workflows.regular.structure_research import prepare_plan
+        self.construct()
+        self.decisions.reset_mock()
+        with self.assertRaisesRegex(BatchRecoveryRequired, "standalone policy"):
+            prepare_plan(self.context, self.decisions, None, standalone_policy=None)
+        plan, ref = prepare_plan(self.context, self.decisions, None,
+                                 standalone_policy="structural_variants_v1")
+        self.assertEqual(plan["standalone_policy"], "structural_variants_v1")
+        self.assertEqual(ref, read_json(self.batch / "field_research_plan.json")["structure_plan"])
         self.decisions.decide.assert_not_called()
 
     def test_changed_relationship_cannot_be_recovered(self):
@@ -356,6 +456,9 @@ class StructureComparisonTests(unittest.TestCase):
 
 
 class DatasetStructureEndToEndTests(unittest.TestCase):
+    def test_standalone_implementations_reach_readback_as_distinct_experiments(self):
+        self._managed_research(max_probes=0, multiple=True)
+
     def test_plan_preregistration_readback_and_comparison_share_the_same_family(self):
         self._managed_research(max_probes=0)
 
@@ -374,7 +477,8 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
     def test_campaign_only_repair_reuses_the_original_field_pipeline_and_child_receipts(self):
         self._managed_research(max_probes=0, repair=True)
 
-    def _managed_research(self, *, max_probes, prestudy=False, deferred=False, fill=False, repair=False):
+    def _managed_research(self, *, max_probes, prestudy=False, deferred=False, fill=False, repair=False,
+                          multiple=False):
         from tests import test_research_agent as agent_fixtures
         from alpha_research.application.regular_composition import build_regular_batch_runner
         from alpha_research.workflows.regular.batch_context import BatchSpec
@@ -617,6 +721,9 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
         self.model.decisions["construct_field_expressions"] = {"fields": [
             {"field_id": "signal_a", "variants": [proposal(e) for e in expressions]},
             {"field_id": "signal_b", "variants": [proposal("rank(signal_b)")]}]}
+        if multiple:
+            self.model.decisions["construct_field_expressions"]["fields"][1]["variants"].append(
+                proposal("rank(ts_mean(signal_b,5))"))
         agent = build_regular_batch_runner(self.gateway, self.model, self.config, source_owner.root / "runs")
         if repair:
             from alpha_research.workflows.regular.dataset_review import DatasetReviewService
@@ -651,6 +758,23 @@ class DatasetStructureEndToEndTests(unittest.TestCase):
             self.assertTrue(all(row["attribution_status"] == "complete" for row in updated["child_batches"]))
             return
         result = agent.execute(BatchSpec("compare relative signals", dataset_id="risk60", field_research=True))
+        if multiple:
+            self.assertEqual(len(result["alpha_ids"]), 5)
+            self.assertEqual(len(result["structure_comparisons"]["comparisons"]), 2)
+            self.assertEqual(result["research_funnel"]["admitted_families"], 2)
+            self.assertEqual(result["research_funnel"]["admitted_expressions"], 5)
+            parent = Path(result["batch_dir"])
+            memory = read_json(parent / "mechanism_memory.json")
+            records = [r for r in memory["experiments"] if r["hypothesis_id"] == "independent_signal"]
+            self.assertEqual(len(records), 2)
+            self.assertEqual(len({r["experiment_id"] for r in records}), 2)
+            self.assertEqual(len({r["mechanism_key"] for r in records}), 1)
+            self.assertEqual({r["observations"][0]["expression"] for r in records},
+                             {"rank(signal_b)", "rank(ts_mean(signal_b,5))"})
+            self.assertTrue(all(len(r["observations"]) == 1 and r["reason"] != "ambiguous_experiment_stage"
+                                for r in records))
+            self.assertEqual(self.model.tasks.count("review_signal_expressions"), 1)
+            return
         self.assertEqual(len(result["alpha_ids"]), 4)
         comparisons = result["structure_comparisons"]["comparisons"]
         self.assertEqual([row["status"] for row in comparisons], ["measured", "measured"])

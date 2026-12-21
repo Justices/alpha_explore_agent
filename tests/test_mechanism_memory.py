@@ -28,6 +28,36 @@ class MechanismMemoryTests(unittest.TestCase):
         self.assertFalse(valid_evaluation_rule({**self.rule, "min_years": 1}, "comparison"))
         self.assertFalse(valid_evaluation_rule({**self.rule, "support_threshold": -1}, "comparison"))
 
+    def test_sibling_outcomes_do_not_mix_evidence_or_fill_a_missing_readback(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from alpha_research.workflows.regular.mechanism_memory import build_memory, incremental_feedback
+        from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT
+        context = SimpleNamespace(batch_dir=Path("batch"), dataset_id="ds", research_id="fixture", scope={})
+        hypothesis = {**self.hypothesis, "design": "standalone", "anchor_field": "a",
+                      "mechanism_key": "k", "id": "h", "failure_criterion": "test",
+                      "evaluation_rule": {**self.rule, "basis": "absolute"}}
+        structure = {"relationships": [hypothesis], "mechanism_memory_contract": MEMORY_CONTRACT}
+        expressions = ["rank(a-b)", "rank(ts_mean(a-b,5))", "rank(ts_delta(a-b,5))"]
+        plan = {"variants": [{"expression": expr, "comparison": {"relationship_id": "h"}}
+                             for expr in expressions]}
+        rows = [{**observation("signal", [n, n]), "alpha_id": str(n), "expression": expr,
+                 "mechanism_key": "k", "hypothesis_id": "h", "metrics": {}, "gate_status": "PENDING",
+                 "gate_failures": [], "source_ref": "fixture", "results_sha256": "r", "receipt_sha256": "s"}
+                for expr, n in zip(expressions, [1, -1])]
+        module = "alpha_research.workflows.regular.mechanism_memory"
+        with patch(module + ".semantic_definition_inputs", return_value={}), patch(
+                module + "._child_observations", return_value=list(reversed(rows))):
+            memory = build_memory(context, plan, structure, [{}])
+            feedback = incremental_feedback(context, plan, structure, [{}])
+        experiments = memory["experiments"]
+        self.assertEqual([e["status"] for e in experiments], ["SUPPORTED", "FALSIFIED", "PROPOSED"])
+        self.assertEqual([e["expression"] for e in experiments], expressions)
+        self.assertEqual(len({e["experiment_id"] for e in experiments}), 3)
+        self.assertEqual([e["experiment_id"] for e in feedback],
+                         [e["experiment_id"] for e in experiments[:2]])
+
     def test_lifecycle_requires_full_family_and_aligned_annual_rule(self):
         base = observation("baseline", [1, 1])
         control = observation("control", [1, 1])

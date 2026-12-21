@@ -123,6 +123,25 @@ class ContinuousExpressionQueueTests(unittest.TestCase):
             self.assertEqual((self.batch / ref).read_bytes(), data)
         self.agent.gateway.call.assert_not_called()
 
+    def test_ten_anchor_packets_resume_and_keep_platform_groups_at_eight_or_less(self):
+        self.decisions.prefers_fixed_field_packets.side_effect = (
+            lambda task: task == "construct_field_expressions")
+        path, plan = self.seed_prefix(20)
+        self.assertEqual(plan["generation_progress"]["packet_size"], 10)
+        self.decisions.prefers_fixed_field_packets.side_effect = self.fail
+        pipeline = self.factory.create(self.batch, self.context)
+        pipeline.dispatcher.enqueue = Mock()
+        self.consumer_fixture(pipeline)
+        with patch.object(self.factory, "create", return_value=pipeline):
+            self.service.execute(self.batch, self.context, resume_published=True)
+        self.assertEqual([call["target_field_ids"] for call in self.calls],
+                         [self.fields[20:30], self.fields[30:40], self.fields[40:48]])
+        final = read_json(path)
+        self.assertTrue(final["generation_complete"])
+        self.assertEqual([row["size"] for row in final["groups"]], [8, 2] * 4 + [8])
+        self.assertEqual(len(final["variants"]), 48)
+        self.agent.gateway.call.assert_not_called()
+
     def test_resume_input_failure_cannot_leave_a_dispatcher_running(self):
         self.seed_prefix(32)
         pipeline = self.factory.create(self.batch, self.context)

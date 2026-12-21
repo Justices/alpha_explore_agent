@@ -3,6 +3,15 @@
 from alpha_research.workflows.regular.errors import ResearchError
 
 
+FIXED_FIELD_PACKET_SIZE = 10
+
+
+def use_fixed_field_packets(decisions, task):
+    """Only a decision adapter with an explicit preference changes the default."""
+    preference = getattr(decisions, "prefers_fixed_field_packets", None)
+    return callable(preference) and preference(task) is True
+
+
 def platform_settings(scope, *, probe=False):
     return {
         "instrument_type": "EQUITY",

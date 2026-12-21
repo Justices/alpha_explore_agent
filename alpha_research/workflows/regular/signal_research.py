@@ -9,8 +9,9 @@ import hashlib
 import json
 
 from alpha_research.domain.events import emit_execution_event
+from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS, STANDALONE_POLICY
 from alpha_research.expressions.relationships import RELATIONSHIP_TEXT, SIGNAL_CONTRACT, SIGNAL_TEXT
-from alpha_research.expressions.structure import structure_fingerprint
+from alpha_research.expressions.structure import signal_structure_fingerprint, structure_fingerprint
 from alpha_research.expressions.validator import validate
 from alpha_research.workflows.regular.contracts import has_complete_runner_research
 from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
@@ -66,6 +67,8 @@ def validate_signal_progress(context, saved, plan):
     failed = {row["field_id"] for row in failures}
     if generated & failed or (generated | failed) != (prefix & anchors):
         raise BatchRecoveryRequired("signal generation cursor has incomplete hypothesis evidence")
+    if progress.get("standalone_policy") != plan.get("standalone_policy"):
+        raise BatchRecoveryRequired("standalone policy differs from the frozen structure plan")
 
 
 def prepare_signal_variants(proposed, field_id, plan, context, catalog, operators, seen):
@@ -73,9 +76,15 @@ def prepare_signal_variants(proposed, field_id, plan, context, catalog, operator
     hypothesis = next((row for row in plan["relationships"] if row["anchor_field"] == field_id), None)
     if hypothesis is None:
         raise ResearchError("field has no selected signal hypothesis")
-    stages = ("signal",) if hypothesis["design"] == "standalone" else ("baseline", "mechanism", "control")
-    if not isinstance(proposed, list) or len(proposed) != len(stages):
+    standalone = hypothesis["design"] == "standalone"
+    multiple_allowed = (plan.get("standalone_policy") == STANDALONE_POLICY
+                        and plan.get("signal_review_contract") == REVIEW_CONTRACT)
+    count = len(proposed) if isinstance(proposed, list) else 0
+    if (standalone and not 1 <= count <= (MAX_REVIEW_VARIANTS if multiple_allowed else 1)
+            or not standalone and count != 3):
         raise ResearchError("signal hypothesis requires its complete planned variant family")
+    stages = ("signal",) * count if standalone else ("baseline", "mechanism", "control")
+    siblings = standalone and count > 1
     accepted, local_seen, shapes = [], set(seen), set()
     for stage, item in zip(stages, proposed):
         if not isinstance(item, dict) or not has_complete_runner_research(item.get("research")):
@@ -114,14 +123,16 @@ def prepare_signal_variants(proposed, field_id, plan, context, catalog, operator
                            ppa=context.research_type == "PPA", relationship_evidence=evidence)
         if verdict["verdict"] != "PASS" or set(verdict["fields"]) != expected:
             raise ResearchError("signal fields or operators rejected: " + json.dumps(verdict["errors"]))
-        shape = structure_fingerprint(expression, expected)
+        shape = (signal_structure_fingerprint(expression, expected, context.operator_catalog)
+                 if siblings else structure_fingerprint(expression, expected))
         if shape in shapes:
-            raise ResearchError("signal comparison must change structure, not only windows or constants")
+            raise ResearchError("signal comparison must change structure beyond parameters, signs or equivalent operations")
         shapes.add(shape)
         local_seen.add(expression)
         item["comparison"] = {
             "relationship_id": hypothesis["id"], "stage": stage,
-            "parent_expression": accepted[-1]["expression"] if accepted else None,
+            "parent_expression": accepted[-1]["expression"] if accepted and not standalone else None,
+            **({"signal_index": len(accepted) + 1, "signal_count": count} if siblings else {}),
             "added_component": reason, "structure_fingerprint": shape,
         }
         item["field_id"] = field_id
@@ -140,6 +151,8 @@ def construct_signal_packet(decisions, identity, request, plan, context, catalog
         if stopped():
             raise ResearchError("stopped before signal family decision")
         current = project_signal_request(request, targets, local_seen)
+        if "standalone_policy" in plan:
+            current["standalone_policy"] = plan["standalone_policy"]
         if feedback:
             current["validation_feedback"] = list(feedback.values())
         decision = decisions.decide("construct_field_expressions", current, identity=identity)

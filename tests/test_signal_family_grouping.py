@@ -39,6 +39,29 @@ class SignalFamilyGroupingTests(unittest.TestCase):
         self.assertEqual(pack_signal_families(family("a", True)), [family("a", True)])
         self.assertEqual(pack_signal_families([]), [])
 
+    def test_multiple_signals_have_a_verified_whole_family_boundary(self):
+        from copy import deepcopy
+        signals = []
+        for i in range(1, 4):
+            item = family("s", True)[0]
+            item["expression"] = "signal_" + str(i)
+            item["comparison"].update(signal_index=i, signal_count=3, parent_expression=None,
+                                      structure_fingerprint=str(i)*64)
+            signals.append(item)
+        groups = pack_signal_families(family("a") + family("b") + signals)
+        self.assertEqual([len(g) for g in groups], [6, 3])
+        self.assertEqual(groups[-1], signals)
+        for change in ({"signal_index": 1}, {"signal_count": 2}, {"parent_expression": "signal_1"},
+                       {"structure_fingerprint": "1" * 64}, {"signal_index": True}):
+            invalid = deepcopy(signals)
+            invalid[1]["comparison"].update(change)
+            with self.subTest(change=change), self.assertRaises(BatchRecoveryRequired):
+                pack_signal_families(invalid)
+        with self.assertRaises(BatchRecoveryRequired):
+            pack_signal_families(signals[:-1])
+        with self.assertRaises(BatchRecoveryRequired):
+            pack_signal_families(signals, capacity=2)
+
     def test_incomplete_or_repeated_family_is_rejected(self):
         for variants in (family("a")[:2], family("a", True) * 2,
                          family("a") + family("b")[1:]):

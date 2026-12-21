@@ -14,6 +14,45 @@ from alpha_research.integrations.model.providers.cli_environment import resolve_
 
 
 class CliProviderDiagnosticTests(unittest.TestCase):
+    def test_codex_terminal_error_takes_precedence_over_earlier_output(self):
+        earlier = json.dumps({"type": "item.completed", "item": {
+            "type": "agent_message", "text": "rate_limit_error private-fixture"}})
+        for message, expected in (
+            ("stream disconnected before completion: private-fixture", "STREAM_INTERRUPTED"),
+            ("unexpected status 429 Too Many Requests", "PROVIDER_LIMIT_OR_OVERLOAD"),
+            ("You've hit your usage limit", "PROVIDER_LIMIT_OR_OVERLOAD"),
+            ("unexpected status 503 Service Unavailable", "PROVIDER_SERVICE_ERROR"),
+            ("unexpected status 401 Unauthorized", "AUTHENTICATION_REQUIRED_OR_FAILED"),
+            ("error sending request for url (private-fixture)", "NETWORK_OR_TLS_FAILURE"),
+            ("private-fixture", "CLI_EXIT_UNCLASSIFIED"),
+        ):
+            with self.subTest(message=message):
+                last = json.dumps({"type": "turn.failed", "error": {"message": message}})
+                self.assertEqual(_cli_failure_kind("", earlier + "\n" + last), expected)
+        self.assertEqual(_cli_failure_kind("", '{"type":"error","message":"usage_limit_reached"}'),
+                         "PROVIDER_LIMIT_OR_OVERLOAD")
+        self.assertEqual(_cli_failure_kind("", earlier), "CLI_EXIT_UNCLASSIFIED")
+        self.assertEqual(_cli_failure_kind("earlier rate limit exceeded",
+                         '{"type":"turn.failed","error":{"message":"unexpected status 503"}}'),
+                         "PROVIDER_SERVICE_ERROR")
+        self.assertEqual(_cli_failure_kind("", '{"error":{"code":"invalid_api_key"}}'),
+                         "AUTHENTICATION_REQUIRED_OR_FAILED")
+        self.assertEqual(_cli_failure_kind("", '{"type":"error","error":[]}' + "\n{broken"),
+                         "CLI_EXIT_UNCLASSIFIED")
+
+    def test_local_cli_timeout_and_untrusted_error_metadata(self):
+        tool = LocalCliModelTool({"provider": "codex_cli"}, {})
+        provider = CliModelProvider(tool.config, tool=tool)
+        with (patch("alpha_research.integrations.model.providers.cli.resolve_cli_executable",
+                    return_value="offline"),
+              patch("subprocess.run", side_effect=subprocess.TimeoutExpired("private", 240)),
+              self.assertRaises(ModelError) as timeout):
+            provider.complete(ProviderRequest.create("analyze_field_semantics", {}))
+        self.assertIn("TIMEOUT", timeout.exception.safe_detail())
+        self.assertNotIn("private", timeout.exception.safe_detail())
+        unsafe = ModelError("private", reason="private", exit_code=True, call_id="private")
+        self.assertEqual(unsafe.safe_detail(), "")
+
     def test_classification_uses_fixed_codes_only(self):
         for output, expected in (
             ("Claude Code requires git-bash", "GIT_BASH_UNAVAILABLE"),

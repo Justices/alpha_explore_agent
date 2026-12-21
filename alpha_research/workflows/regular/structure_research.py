@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from alpha_research.expressions.relationships import RELATIONSHIP_TEXT, SIGNAL_TEXT
+from alpha_research.domain.signal_variants import STANDALONE_POLICY
 from alpha_research.qualification.ppa import PPA_MAX_FIELDS, PPA_MAX_OPERATORS
 from alpha_research.expressions.structure import structure_fingerprint
 from alpha_research.expressions.validator import validate
@@ -32,6 +33,8 @@ from alpha_research.workflows.regular.semantic_evidence import (
 def validate_plan(plan, fields, *, version=2, ppa=False):
     if not isinstance(plan, dict) or not isinstance(plan.get("relationships"), list):
         raise ResearchError("Dataset structure plan requires relationships")
+    if "standalone_policy" in plan and plan["standalone_policy"] != STANDALONE_POLICY:
+        raise ResearchError("unknown standalone signal policy")
     unresolved = plan.get("unresolved")
     if (not isinstance(unresolved, list)
             or any(not isinstance(row, str) or not row.strip() for row in unresolved)
@@ -131,19 +134,22 @@ def load_plan(context, reference, *, current_only=False):
 
 
 def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda: False,
-                  prepare_history_fn=None):
+                  prepare_history_fn=None, standalone_policy=STANDALONE_POLICY):
     if context.field_research_version != 3:
         raise BatchRecoveryRequired("legacy field research cannot continue; original evidence retained")
     path = context.batch_dir / "dataset_structure_plan.json"
     if path.is_symlink():
         raise BatchRecoveryRequired("Dataset structure plan path is symlinked")
-    if reference is not None:
-        return load_plan(context, reference, current_only=True), reference
     # A crash after capturing the decision but before publishing the empty
     # queue must reuse it, with the same input binding and no new model call.
-    if path.exists():
+    if reference is None and path.exists():
         reference = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-        return load_plan(context, reference, current_only=True), reference
+    if reference is not None:
+        plan = load_plan(context, reference, current_only=True)
+        if plan.get("standalone_policy") != standalone_policy:
+            raise BatchRecoveryRequired("standalone policy differs from the frozen structure plan")
+        return plan, reference
+    variant_policy = {"standalone_policy": standalone_policy} if standalone_policy is not None else {}
     diagnostics = prepare_field_diagnostics(context)
     description = context.dataset_selection.get("description")
     profile, profile_sha = prepare_semantics(context, decisions, identity, stopped=stopped)
@@ -169,7 +175,7 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
             ),
         }
     decision = decisions.decide("plan_dataset_structures", {
-        **coverage,
+        **coverage, **variant_policy,
         "objective": context.objective, "dataset_id": context.dataset_id,
         "dataset_description": context.dataset_selection.get("description"),
         "scope": context.scope, "fields": _field_summaries(context.fields),
@@ -202,10 +208,10 @@ def prepare_plan(context, decisions, identity, reference=None, *, stopped=lambda
     plan = validate_plan(decision.decision, {r["id"] for r in context.fields},
                          version=context.field_research_version,
                          ppa=context.research_type == "PPA")
-    if any(key in plan for key in ("semantic_profile", "relationship_graph", "signal_review_contract",
+    if any(key in plan for key in ("standalone_policy", "semantic_profile", "relationship_graph", "signal_review_contract",
                                    "mechanism_memory_contract")):
         raise ResearchError("hypothesis planner must not replace prior semantic or graph analysis")
-    plan = {**plan, "semantic_profile": profile, "relationship_graph": graph,
+    plan = {**plan, **variant_policy, "semantic_profile": profile, "relationship_graph": graph,
             "signal_review_contract": REVIEW_CONTRACT,
             "mechanism_memory_contract": MEMORY_CONTRACT}
     validate_semantic_profile(plan, description, context.fields, full_pool=True,

@@ -29,6 +29,33 @@ class OfflineRoutedModel:
 
 
 class SemanticPromptReplayTests(unittest.TestCase):
+    def test_variant_policy_binds_both_prompt_and_route_without_reissuing_old_work(self):
+        from alpha_research.integrations.model.prompt_layout import render_prompt
+        from tests.test_model_transaction_boundary import POLICY
+        for task, legacy in (("plan_dataset_structures", "needs one justified signal"),
+                             ("construct_field_expressions", "return exactly one signal")):
+            with self.subTest(task=task), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                model = OfflineRoutedModel()
+                service = build_model_invocations(model, root, governance=POLICY)
+                identity = service.attach_batch(DecisionIdentity.create(research_id="fixture"), root / "batch")
+                old = {"signal_research_version": 3}
+                new = {**old, "standalone_policy": "structural_variants_v1"}
+                self.assertIn(legacy, json.loads(render_prompt(task, old))["instruction"])
+                prompt = json.loads(render_prompt(task, new))["instruction"]
+                self.assertNotIn(legacy, prompt)
+                self.assertIn("structurally distinct", prompt)
+                digests = set()
+                for context in (old, new):
+                    request = DecisionRequest.create(task, context, identity=identity)
+                    result = service.invoke(request)
+                    audit = root / "logs" / "model_calls" / (result.call_id + ".record.json")
+                    digests.add(json.loads(audit.read_text(encoding="utf8"))["route_sha256"])
+                    service.reconcile_saved_call(identity.research_id, result.call_id)
+                    self.assertTrue(service.invoke(request).replayed)
+                self.assertEqual(len(digests), 2)
+                self.assertEqual(model.calls, 2)
+
     def create(self, root, task):
         model = OfflineRoutedModel()
         recorder = build_model_invocations(model, root)

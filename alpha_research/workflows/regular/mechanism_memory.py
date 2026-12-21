@@ -108,6 +108,20 @@ def _child_observations(context, field_plan, child_entry):
     return observations
 
 
+def _experiments(hypothesis, variants, measured):
+    """Evaluate alternatives separately, including a proposed but unread signal."""
+    if hypothesis["design"] == "standalone":
+        for_variant = [v for v in variants if v["comparison"]["relationship_id"] == hypothesis["id"]]
+        if len(for_variant) > 1:
+            for variant in for_variant:
+                expression = variant["expression"]
+                yield expression, [row for row in measured if row["expression"] == expression]
+            return
+    # Preserve the original identity and joint outcome of comparisons and
+    # single-signal observations, including historical publications.
+    yield None, measured
+
+
 def build_memory(context, field_plan, structure, completed):
     source_sha = fingerprint_json(semantic_definition_inputs(context))
     observations, missing = [], []
@@ -121,18 +135,20 @@ def build_memory(context, field_plan, structure, completed):
         key = hypothesis["mechanism_key"]
         measured = [row for row in observations if row["mechanism_key"] == key
                     and row["hypothesis_id"] == hypothesis["id"]]
-        outcome = experiment_outcome(hypothesis, measured)
-        records.append({"mechanism_key": key, "hypothesis_id": hypothesis["id"],
-                        "field_ids": hypothesis["field_ids"], "mechanism": hypothesis["mechanism"],
-                        "prediction_horizon": hypothesis["prediction_horizon"],
-                        "expected_sign": hypothesis["expected_sign"],
-                        "failure_criterion": hypothesis["failure_criterion"],
-                        "evaluation_rule": hypothesis["evaluation_rule"],
-                        "experiment_id": fingerprint_json([context.research_id, context.batch_dir.name,
-                                                           key, hypothesis["id"]]),
-                        "observations": measured, **outcome,
-                        "conclusion_scope": "preregistered_experiment_only",
-                        "general_effectiveness_proven": False, "out_of_sample": "unverified"})
+        identity = [context.research_id, context.batch_dir.name, key, hypothesis["id"]]
+        for expression, observed in _experiments(hypothesis, field_plan.get("variants", []), measured):
+            outcome = experiment_outcome(hypothesis, observed)
+            records.append({"mechanism_key": key, "hypothesis_id": hypothesis["id"],
+                            "field_ids": hypothesis["field_ids"], "mechanism": hypothesis["mechanism"],
+                            "prediction_horizon": hypothesis["prediction_horizon"],
+                            "expected_sign": hypothesis["expected_sign"],
+                            "failure_criterion": hypothesis["failure_criterion"],
+                            "evaluation_rule": hypothesis["evaluation_rule"],
+                            **({"expression": expression} if expression else {}),
+                            "experiment_id": fingerprint_json(identity + ([expression] if expression else [])),
+                            "observations": observed, **outcome,
+                            "conclusion_scope": "preregistered_experiment_only",
+                            "general_effectiveness_proven": False, "out_of_sample": "unverified"})
     return {"contract": MEMORY_CONTRACT, "source_sha256": source_sha,
             "dataset_id": context.dataset_id, "scope": context.scope,
             "research_id": context.research_id, "experiments": records,
