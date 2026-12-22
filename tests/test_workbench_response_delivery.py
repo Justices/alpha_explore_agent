@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from tests.portable_temp import TemporaryDirectory
+from workbench.application.database_directory import DatabaseDirectory
 from workbench.application.commands import WorkbenchCommands
 from workbench.application.intelligence import WorkbenchIntelligence
 from workbench.http.handler import handler_for, logger
@@ -15,12 +15,11 @@ class ResponseDeliveryTests(TestCase):
     url = "/api/data-profiles/structure?kind=categories&region=USA&delay=1&universe=TOP3000&q=private-query"
 
     def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.handler = handler_for(["--state-root", directory.name], 8765, credentials_from_config=True)
+        self.handler = handler_for([], 8765, credentials_from_config=True)
         workspace = self.handler.workspace_resources
         self.addCleanup(workspace.close)
-        workspace.catalog = Mock()
+        self.enterContext(patch.object(DatabaseDirectory, "intelligence",
+                                       return_value=WorkbenchIntelligence(Mock(), Mock())))
         self.enterContext(patch.object(workspace, "configured_credentials_available", return_value=True))
         self.read = self.enterContext(patch.object(WorkbenchIntelligence, "category_structure",
                                                    return_value={"items": []}))
