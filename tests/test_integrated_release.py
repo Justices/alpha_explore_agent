@@ -10,17 +10,18 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from tests.grant_case import GrantCase
-from alpha_research.orchestration.governance.billing import (inspect_provider_invoice_batch,
+from alpha_research.orchestration.evidence.read_session import (
+    inspect_brain_read_session,
+    inspect_brain_readback_observation,
 )
-from alpha_research.orchestration.evidence.read_session import (inspect_brain_read_session,
+from alpha_research.orchestration.governance.billing import (
+    inspect_provider_invoice_batch,
 )
-from alpha_research.orchestration.evidence.read_session import (inspect_brain_readback_observation,
-)
-from alpha_research.orchestration.release.supervision import inspect_canary_supervision
-from alpha_research.orchestration.release.matrix import inspect_research_release
 from alpha_research.orchestration.release.gate import inspect_production_release_gate
+from alpha_research.orchestration.release.matrix import inspect_research_release
+from alpha_research.orchestration.release.supervision import inspect_canary_supervision
 from alpha_research.state.fingerprint import fingerprint_json
+from tests.grant_case import GrantCase
 
 _NOW = datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc)
 _SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000",
