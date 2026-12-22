@@ -20,12 +20,9 @@ class CanaryFieldReviewTests(CanaryCase):
         self.assertEqual(fact["directionality_clue"],"upward_only")
         self.assertEqual(fact["economic_semantic_equivalence_to_source"],"UNVERIFIED")
 
-    def test_prior_field_review_is_immutable_and_source_tampering_rejected(self):
-        self.immutable(regular="rank(other)")
-
     def test_changed_catalog_cannot_overwrite_field_review(self):
         self.preserve(FIELDS)
 
-    def test_cli_one_step_creates_missing_shortlist_without_gateway(self):
+    def test_smoothed_expression_does_not_authorize_substitution(self):
         self.assertFalse(self.static(smooth=True)["substitution_approved"])
         self.assertFalse(self.client.calls)

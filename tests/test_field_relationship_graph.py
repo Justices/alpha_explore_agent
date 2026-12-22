@@ -54,5 +54,3 @@ class RelationshipGraphTests(ProfileCase):
         graph = {"edges": []}
         validate_hypothesis_graph({"relationships": [{"anchor_field": "f0",
             "field_ids": ["f0"], "graph_edge_ids": []}]}, graph)
-
-

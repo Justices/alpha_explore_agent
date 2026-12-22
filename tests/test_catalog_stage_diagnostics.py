@@ -13,7 +13,8 @@ from alpha_research.integrations.brain.catalog_error_codes import (
     classify_catalog_failure,
 )
 from alpha_research.workflows.regular.scope import discover_regular_scope
-from tests.catalog_case import DATASETS, OPERATORS, SETTINGS, CatalogCase
+from tests.catalog_case import DATASETS, OPERATORS, CatalogCase
+from tests.test_postgresql_catalog import SETTINGS
 
 
 class CatalogStageDiagnosticTests(CatalogCase):

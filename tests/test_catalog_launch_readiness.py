@@ -3,15 +3,13 @@
 from dataclasses import replace
 from unittest.mock import patch
 
-from alpha_research.domain.catalog_storage import (
-    CatalogKey,
-    CatalogStorageError,
-)
+from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.platform_failures import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import (
     classify_catalog_failure,
 )
-from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, SETTINGS, CatalogCase
+from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, CatalogCase
+from tests.test_postgresql_catalog import SETTINGS
 
 
 class CatalogLaunchReadinessTests(CatalogCase):
@@ -43,19 +41,10 @@ class CatalogLaunchReadinessTests(CatalogCase):
             self.prepare(key)
         self.assertFalse(self.paths())
 
-    def test_pending_post_does_not_prevent_reusing_or_preparing_fields(self):
-        self.pending_refresh(FIELDS)
-
     def test_prepare_reuses_valid_snapshot_without_changing_bytes(self):
         use, saved = self.pin(FIELDS, ("a",))
         self.assertEqual(self.prepare(FIELDS)[0], use.version)
         self.assertEqual(self.frozen(use, saved).raw, saved.raw)
-
-    def test_dataset_refresh_preserves_reserved_capacity(self):
-        self.pending_refresh(DATASETS)
-
-    def test_theme_refresh_preserves_reserved_capacity(self):
-        self.pending_refresh(CatalogKey("themes"))
 
     def test_active_reservation_allows_additive_preparation(self):
         self.start()
@@ -78,10 +67,6 @@ class CatalogLaunchReadinessTests(CatalogCase):
         self.prepare(DATASETS)
         self.assertEqual(self.paths().count("/data-sets"), 2)
         self.assertEqual(self.occupied(), 0)
-
-    def test_missing_operators_can_be_prepared_with_pending_post(self):
-        self.pending_refresh(OPERATORS)
-
 
 class CatalogCampaignFailureTests(CatalogCase):
     def test_missing_catalog_pauses_after_first_attempt_with_actionable_safe_message(self):

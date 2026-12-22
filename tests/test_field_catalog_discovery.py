@@ -20,7 +20,7 @@ class FieldDiscoveryTests(CatalogCase):
         self.assertEqual(self.page(FIELDS,offset=2)["rows"],[])
         self.assertEqual(self.page(FIELDS,offset=2)["total"],2)
 
-    def test_category_type_and_legacy_index(self):
+    def test_dataset_category_and_field_storage_types_are_preserved(self):
         self.seed()
         self.assertEqual(self.page(DATASETS)["rows"][0]["category_id"],"analyst")
         self.assertEqual([r["storage_type"] for r in self.page(FIELDS)["rows"]],["MATRIX","VECTOR"])
@@ -38,9 +38,6 @@ class FieldDiscoveryTests(CatalogCase):
         self.assertFalse(a["has_theme"])
         self.assertTrue(b["has_theme"])
         self.assertEqual(self.page(FIELDS,offset=1)["rows"],[b])
-
-    def test_cursor_bound_to_filters_account_and_snapshot(self):
-        self.reject_pin(FIELDS,key=replace(FIELDS,universe="ALT"))
 
     def test_refresh_and_invalid_membership(self):
         use,saved=self.pin(FIELDS,("z",))

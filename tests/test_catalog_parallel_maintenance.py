@@ -8,6 +8,7 @@ from uuid import uuid4
 from alpha_research.application.catalog_composition import open_catalog_maintenance
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from tests.catalog_case import DATASETS, FIELDS, OPERATORS, CatalogCase
+from tests.test_postgresql_catalog import SETTINGS, THEMES
 
 
 class ParallelCatalogMaintenanceTests(CatalogCase):
@@ -27,9 +28,19 @@ class ParallelCatalogMaintenanceTests(CatalogCase):
         self.prepare(replace(DATASETS,universe="ALT"))
         self.assertEqual(self.occupied(),2)
 
-    def test_refresh_preserves_pinned_evidence_and_unknown_submission(self):
-        self.pending_refresh(OPERATORS)
-        self.assertEqual(self.paths().count("/operators"),2)
+    def test_refresh_during_unknown_submission_preserves_charge_and_slots(self):
+        grant, charged = self.charged()
+        occupied = self.occupied()
+        self.assertGreater(occupied, 0)
+        self.client.request = type(self.client).request.__get__(self.client)
+        for key in (OPERATORS, SETTINGS, DATASETS, FIELDS, THEMES):
+            with self.subTest(catalog=key.kind):
+                self.refresh(key)
+                self.assertEqual(self.occupied(), occupied)
+                current = self.groups.read(grant.research_id, "one")
+                self.assertEqual(current["charged_at"], charged["charged_at"])
+                self.assertEqual(self.posts, [])
+        self.assertEqual(self.paths().count("/operators"), 2)
 
     def test_slow_refresh_does_not_hold_task_supervisor_or_slot_allocator(self):
         from concurrent.futures import ThreadPoolExecutor

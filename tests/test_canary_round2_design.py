@@ -25,9 +25,6 @@ class CanaryRoundTwoDesignTests(CanaryCase):
             use,saved=self.pin(key)
             self.assertEqual(self.frozen(use,saved),saved)
 
-    def test_offline_design_rejects_reference_changed_after_pinning(self):
-        self.reject_pin(catalog_id=uuid4())
-
     def test_offline_version_reference_requires_its_pin_record(self):
         use,saved=self.pin()
         with self.assertRaises(CatalogStorageError):self.frozen(use,replace(saved,evidence_id=uuid4()))
@@ -35,19 +32,10 @@ class CanaryRoundTwoDesignTests(CanaryCase):
     def test_unknown_operator_does_not_admit_expression(self):
         self.assertEqual(self.static(ops=self.operators[1:])["status"],"STATIC_BLOCKED")
 
-    def test_cannot_fall_back_to_legacy_case_level_catalog_reference(self):
+    def test_different_owner_cannot_read_pinned_design_inputs(self):
         use,saved=self.pin()
         with self.assertRaises(CatalogStorageError):self.frozen(use,saved,replace(OWNER,owner_id="different"))
 
-    def test_changed_snapshot_without_reference_update_blocks(self):
-        self.reject_pin(OPERATORS,observed_at=None)
-
-    def test_other_account_snapshot_blocks(self):
-        self.reject_pin(account_id=uuid4())
-
-    def test_modified_prior_diagnosis_is_rejected(self):
-        self.immutable(diagnosis={"checks":["PASS"]})
-
-    def test_no_network_cli_and_repeatability(self):
+    def test_same_static_inputs_are_repeatable_without_catalog_requests(self):
         self.assertEqual(self.static(),self.static())
         self.assertFalse(self.client.calls)

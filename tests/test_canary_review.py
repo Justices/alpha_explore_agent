@@ -7,12 +7,22 @@ from tests.canary_case import CanaryCase
 
 
 class CanaryReviewTests(CanaryCase):
-    def test_invalid_live_settings_are_refused_without_a_request(self):
+    def test_unverified_live_scope_and_missing_settings_are_rejected(self):
         from alpha_research.workflows.regular.canary.service import _effective_settings
 
-        with self.assertRaises(CanaryError):
-            _effective_settings({"instrument_options": [], "simulation_settings_schema": {}})
-        self.transport.request.assert_not_called()
+        scope = {
+            "InstrumentType": "EQUITY", "Region": "USA", "Delay": 1,
+            "Universe": ["TOP3000"], "Neutralization": ["INDUSTRY"],
+        }
+        for rows, reason in (
+            (None, "metadata unavailable"),
+            ([], "INDUSTRY"),
+            ([dict(scope, Region="EUR")], "INDUSTRY"),
+            ([scope, scope], "INDUSTRY"),
+            ([scope], "unsupported: decay"),
+        ):
+            with self.subTest(rows=rows), self.assertRaisesRegex(CanaryError, reason):
+                _effective_settings({"instrument_options": rows, "simulation_settings_schema": {}})
 
     def test_offline_review_reports_metric_failure_and_never_promotes(self):
         out = self.observe()
@@ -24,7 +34,14 @@ class CanaryReviewTests(CanaryCase):
         self.assertFalse(self.client.calls)
 
     def test_modified_output_rejected_not_replaced(self):
-        self.immutable(status="PASS")
+        for update in (
+            {"status": "PASS"}, {"regular": "rank(other)"}, {"is": {"checks": []}},
+            {"diagnosis": "accepted"}, {"diagnosis": {"checks": ["PASS"]}},
+            {"shortlist": ["unverified"]},
+        ):
+            with self.subTest(update=update):
+                self.immutable(**update)
+        self.assertFalse(self.client.calls)
 
     def test_platform_omits_test_period_but_post_evidence_is_still_verified(self):
         echo = self.save(self.settings_input)
@@ -60,16 +77,9 @@ class CanaryReviewTests(CanaryCase):
         )
         self.assertEqual(ra_correlation_check_state(detail), "fail")
 
-    def test_diagnosis_no_gateway_cli_and_original_review_immutable(self):
-        self.immutable(diagnosis="accepted")
-        self.assertFalse(self.client.calls)
-
     def test_diagnosis_blocks_invalid_ra_checks(self):
         self.details["is"]["checks"][0]["result"] = "BAD"
         self.assertEqual(ra_correlation_check_state(self.save(self.details)), "unavailable")
-
-    def test_diagnosis_refuses_modified_audit_and_unchanged_canonical_output(self):
-        self.immutable(**{"is": {"checks": []}})
 
     def test_missing_ra_does_not_get_assumed_pass(self):
         del self.details["is"]["checks"]

@@ -97,9 +97,6 @@ class SemanticAnalysisTests(ProfileCase):
         self.assertEqual(before, self.dependency(data))
         self.reuse(lambda fields: fields[0].update(coverage=0.9))
 
-    def test_foreign_project_cannot_reuse_pinned_semantics(self):
-        self.reject_pin(project_id=uuid4())
-
     def test_stop_resumes_at_original_packet(self):
         self.stopped()
         self.assertEqual(self.build()["plan_sha256"], self.auth["plan_sha256"])

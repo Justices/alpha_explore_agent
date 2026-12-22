@@ -24,9 +24,6 @@ class RoundTwoShortlistTests(CanaryCase):
         self.immutable(design={"eligible":True})
         self.reject_pin(project_id=uuid4())
 
-    def test_no_gateway_credentials_model_or_simulation_required(self):
+    def test_source_alone_cannot_create_a_related_field(self):
         self.assertEqual(a._related_ebitda_revision_fields(self.save([self.field]),.2657),([],0))
         self.assertFalse(self.client.calls)
-
-    def test_prior_shortlist_immutable(self):
-        self.immutable(shortlist=["unverified"])

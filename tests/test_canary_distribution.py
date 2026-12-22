@@ -170,7 +170,7 @@ class CanaryDistributionTests(DistributionCase):
         with self.assertRaisesRegex(CanaryError,"identity or scope"):
             self._audit()
 
-    def test_cli_no_gateway_and_report_can_never_be_overwritten(self):
+    def test_offline_distribution_cannot_invoke_simulation_or_overwrite_original(self):
         self._export()
         first=self._audit()
         self.assertFalse(first["simulation_invoked"])

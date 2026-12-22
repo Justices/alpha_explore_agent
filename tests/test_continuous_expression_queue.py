@@ -72,7 +72,7 @@ class DatasetQueuePreparationTests(CampaignCase):
         self.assertEqual(self.reader.model_totals(self.task["task_id"])["calls"],0)
 
     def test_setting_selection_does_not_fetch_unused_field_and_operator_catalogs(self):
-        from tests.catalog_case import SETTINGS
+        from tests.test_postgresql_catalog import SETTINGS
         self.refresh(SETTINGS)
         self.assertTrue(self.client.calls)
         self.assertFalse(any(p in ("/operators","/data-fields") for _,p,_ in self.client.calls))

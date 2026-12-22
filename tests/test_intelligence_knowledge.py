@@ -219,5 +219,3 @@ class KnowledgeContracts(ProfileCase):
         result = service.dataset(**self.scope, dataset_id="demo")
         self.assertEqual(result["taxonomy_status"], "UNAVAILABLE")
         self.assertEqual(result["scanned_field_count"], 2)
-
-

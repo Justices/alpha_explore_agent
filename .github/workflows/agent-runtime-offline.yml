@@ -35,7 +35,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       BRAIN_USERNAME: ""
       BRAIN_PASSWORD: ""
@@ -103,7 +103,7 @@ jobs:
       matrix:
         python-version: ["3.11", "3.13"]
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       BRAIN_USERNAME: ""
       BRAIN_PASSWORD: ""

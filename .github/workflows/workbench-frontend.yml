@@ -15,6 +15,9 @@ on:
       - "workbench/frontend/playwright.config.js"
       - "workbench/frontend/playwright.backend.config.js"
       - "tests/e2e_workbench_server.py"
+      - "tests/test_postgresql_tasks.py"
+      - "tests/database_case.py"
+      - "tests/postgresql_instance.py"
       - "pyproject.toml"
       - "MANIFEST.in"
       - "setup.py"
@@ -28,9 +31,9 @@ on:
       - "workbench/application/**"
       - "alpha_research/application/task_configuration.py"
       - "alpha_research/application/queries/**"
-      - "alpha_research/state/writer_lock.py"
+      - "alpha_research/state/postgresql/workbench.py"
       - "alpha_research/state/paths.py"
-      - "alpha_research/state/store.py"
+      - "design/postgresql/workbench_service.sql"
       - "alpha_research/observability.py"
   workflow_dispatch:
   pull_request:
@@ -38,15 +41,18 @@ on:
       - "workbench/frontend/**"
       - ".github/workflows/workbench-frontend.yml"
       - "tests/e2e_workbench_server.py"
+      - "tests/test_postgresql_tasks.py"
+      - "tests/database_case.py"
+      - "tests/postgresql_instance.py"
       - "workbench/serve.py"
       - "workbench/http/**"
       - "workbench/persistence/**"
       - "workbench/application/workspace.py"
       - "workbench/application/commands.py"
       - "alpha_research/application/task_configuration.py"
-      - "alpha_research/state/writer_lock.py"
+      - "alpha_research/state/postgresql/workbench.py"
       - "alpha_research/state/paths.py"
-      - "alpha_research/state/store.py"
+      - "design/postgresql/workbench_service.sql"
       - "alpha_research/observability.py"
       - "pyproject.toml"
       - "MANIFEST.in"
@@ -117,6 +123,12 @@ jobs:
           export ALPHA_RESEARCH_TEST_PG_BIN="$(pg_config --bindir)"
           test -x "$ALPHA_RESEARCH_TEST_PG_BIN/initdb"
           npm run test:e2e:backend
+      - name: Verify database browser export and task cleanup
+        env:
+          ALPHA_RESEARCH_TEST_DB_BROWSER: "1"
+        run: |
+          export ALPHA_RESEARCH_TEST_PG_BIN="$(pg_config --bindir)"
+          python -m unittest tests.test_postgresql_tasks.PostgreSQLTasks.test_database_browser -v
       - name: Upload Playwright diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4

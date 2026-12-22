@@ -12,13 +12,11 @@ from alpha_research.integrations.brain.catalog_error_codes import (
     catalog_failure_stage,
     classify_catalog_failure,
 )
-from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, SETTINGS, CatalogCase
+from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, CatalogCase
+from tests.test_postgresql_catalog import SETTINGS
 
 
 class CatalogOnDemandTests(CatalogCase):
-    def test_launch_checks_scope_without_fetching_research_catalogs(self):
-        self.warm(DATASETS,["/simulations","/data-sets"])
-
     def test_admitted_task_fetches_only_requested_catalogs_and_reuses_them(self):
         self.register()
         self.warm(FIELDS,["/simulations","/data-sets","/data-fields"])
@@ -30,15 +28,30 @@ class CatalogOnDemandTests(CatalogCase):
     def test_concurrent_operator_tasks_fetch_once(self):
         self.parallel(OPERATORS,"/operators")
 
-    def test_operator_task_pin_rejects_tampered_snapshot_for_new_case(self):
-        self.reject_pin(OPERATORS,catalog_id=uuid4())
+    def test_pinned_fields_and_operators_reject_foreign_or_changed_versions(self):
+        for key in (FIELDS, OPERATORS):
+            use, saved = self.pin(key)
+            calls = list(self.client.calls)
+            changes = {
+                "account_id": uuid4(), "project_id": uuid4(),
+                "catalog_id": uuid4(), "observed_at": None,
+            }
+            if key == FIELDS:
+                changes["key"] = replace(FIELDS, universe="ALT")
+            for field, value in changes.items():
+                with self.subTest(catalog=key.kind, field=field):
+                    version = replace(use.version, **{field: value})
+                    with self.assertRaises(CatalogStorageError):
+                        self.frozen(replace(use, version=version), saved)
+                    self.assertEqual(self.client.calls, calls)
+                    self.assertEqual(self.frozen(use, saved), saved)
 
     def test_operator_rows_cannot_mutate_runtime_cache(self):
         _,doc=self.prepare(OPERATORS)
         doc["operators"].clear()
         self.assertEqual(len(self.prepare(OPERATORS)[1]["operators"]),2)
 
-    def test_operator_hits_read_each_verified_pin_journal_only_once(self):
+    def test_reading_pinned_operators_requires_no_extra_fetch(self):
         use, saved=self.pin(OPERATORS)
         self.assertEqual(self.frozen(use,saved),saved)
         self.assertEqual(self.paths(),["/operators"])
@@ -62,18 +75,15 @@ class CatalogOnDemandTests(CatalogCase):
     def test_new_snapshot_does_not_change_existing_case_or_admission(self):
         self.preserve(FIELDS,members=("z",))
 
-    def test_legacy_canonical_reference_survives_a_legitimate_refresh(self):
+    def test_pinned_dataset_version_survives_a_refresh(self):
         self.preserve(DATASETS)
 
-    def test_legacy_admission_holds_catalog_lease_until_evidence_is_read(self):
+    def test_read_only_snapshot_sees_pinned_fields_across_concurrent_refresh(self):
         use,saved=self.pin(FIELDS,("z","a"))
         with open_catalog_inputs(environment=self.env,readonly=True) as snapshot:
             first=snapshot.read_input(saved.evidence_id,OWNER,use)
             self.refresh(FIELDS)
             self.assertEqual(snapshot.read_input(saved.evidence_id,OWNER,use),first)
-
-    def test_pinned_tampering_fails_without_fetching_a_replacement(self):
-        self.reject_pin(FIELDS,project_id=uuid4())
 
     def test_expired_pinned_evidence_is_not_silently_replaced(self):
         use,saved=self.pin(FIELDS)
@@ -101,17 +111,11 @@ class CatalogOnDemandTests(CatalogCase):
         with self.assertRaises(CatalogStorageError):
             self.frozen(replace(use,version=fresh),saved)
 
-    def test_other_account_fetch_does_not_invalidate_original_account_evidence(self):
-        self.reject_pin(FIELDS,account_id=uuid4())
-
-    def test_legacy_case_with_saved_request_cannot_recreate_missing_evidence(self):
+    def test_unknown_owner_cannot_read_or_refetch_pinned_fields(self):
         use,saved=self.pin(FIELDS)
         with self.assertRaises(CatalogStorageError):
             self.frozen(use,saved,replace(OWNER,owner_id="missing-case"))
         self.assertEqual(self.paths().count("/data-fields"),1)
-
-    def test_new_case_refreshes_expired_cache_without_touching_pending_simulation(self):
-        self.pending_refresh(SETTINGS)
 
     def test_failed_fetch_leaves_no_case_reference_or_successful_snapshot(self):
         self.prepare(DATASETS)

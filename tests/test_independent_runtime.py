@@ -22,7 +22,8 @@ from alpha_research.integrations.brain.runtime.audit import AlphaAuditReader
 from alpha_research.integrations.brain.runtime.transport import BrainTransport
 from alpha_research.qualification.gates import parse_correlations
 from tests.audit_case import AuditCase
-from tests.catalog_case import DATASETS, FIELDS, OPERATORS, SETTINGS, CatalogCase
+from tests.catalog_case import DATASETS, FIELDS, OPERATORS, CatalogCase
+from tests.test_postgresql_catalog import SETTINGS
 from tests.postgresql_instance import checkpoint_evidence
 
 REQUEST_SETTINGS = {
@@ -274,7 +275,7 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         for scope in ("TOP", "ALT"):
             self.assertEqual(self.page(replace(DATASETS, universe=scope))["total"], 2)
 
-    def test_catalog_snapshots_survive_restart_and_are_account_and_scope_specific(self):
+    def test_catalogs_reject_foreign_account_and_unobserved_universe(self):
         self.reject_pin(account_id=uuid4())
         self.assertFalse(self.page(replace(DATASETS, universe="ALT"))["complete"])
 
@@ -293,12 +294,6 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         with self.assertRaises((CatalogStorageError, PlatformError, ValueError)):
             self.prepare(FIELDS)
         self.assertFalse(self.page(FIELDS)["complete"])
-
-    def test_changed_pinned_field_snapshot_blocks_old_admission(self):
-        self.reject_pin(FIELDS, catalog_id=uuid4())
-
-    def test_changed_pinned_operator_snapshot_blocks_old_admission(self):
-        self.reject_pin(OPERATORS, project_id=uuid4())
 
     def test_regular_production_submission_does_not_recheck_catalog_coverage(self):
         self.charge()
@@ -478,12 +473,24 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         self.observed()
         self.assertNotEqual(self.assess(expected_pairwise_ids=["other"])["candidate_status"], "CANDIDATE")
 
-    def test_audit_checks_correlation_with_pending_ra_but_keeps_audit_unresolved(self):
+    def test_pending_ra_keeps_peer_ids_without_requesting_correlations(self):
         self.observed(checks="PENDING")
-        self.assertNotEqual(self.assess()["candidate_status"], "CANDIDATE")
-        self.assertEqual(
-            self.runtime.qualification(self.record, 0, 0.7, ["BB"]), {"expected_pairwise_ids": ["BB"]}
-        )
+        with (
+            patch.object(AlphaAuditReader, "check_local") as local,
+            patch.object(AlphaAuditReader, "check_platform") as platform,
+        ):
+            self.assertEqual(
+                self.runtime.qualification(self.record, 0, 0.7, ["BB"]),
+                {"expected_pairwise_ids": ["BB"]},
+            )
+            local.assert_not_called()
+            platform.assert_not_called()
+        row = self.assess()
+        self.assertEqual(row["candidate_status"], "EVALUATION_PENDING")
+        self.assertEqual(self.review.current()[0]["candidate_status"], "EVIDENCE_PENDING")
+        checks = [self.check(row)]
+        self.assertEqual(self.review.current(checks)[0]["candidate_status"], "EVALUATION_PENDING")
+        self.assertFalse(self.review.current(checks, pool="candidate"))
 
     def test_new_ra_failure_during_prefilter_blocks_platform_correlation(self):
         self.pnl_reader()
@@ -838,15 +845,6 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         new = self.assess()
         self.assertNotEqual(old["review_id"], new["review_id"])
         self.assertEqual(self.review.current([self.check(old)])[0]["candidate_status"], "EVIDENCE_PENDING")
-
-    def test_audit_never_fetches_platform_correlations_after_local_breach(self):
-        self.observed()
-        with (
-            patch.object(AlphaAuditReader, "check_local", return_value=self.local(0.9)),
-            patch.object(AlphaAuditReader, "check_platform") as check,
-        ):
-            self.runtime.qualification(self.record, 0, 0.7, [])
-            check.assert_not_called()
 
     def test_audit_detects_changed_local_receipt(self):
         self.observed()

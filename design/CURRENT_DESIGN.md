@@ -602,7 +602,7 @@ DB-05、DB-07、DB-10 进度补充。工作台和 db-task 的 tasks 报表通过
 
 DB-05/06 对单次 Canary 复核保留原字段、设置、相关性、结构化记录及短名单算法。复核仅消费封存的离线数据，记录集传输只允许已验证身份的 GET，静态分析不能授权模拟、写标签或自动替换字段。原独立实盘命令撤销，一次性提交、计费及丢失回执在统一模拟组验证。
 
-SRP 将临时集群、项目夹具、领域场景和核验记录分开。OCP 通过组合现有任务、目录、组、回执、审核能力扩展用例。LSP 核对原用例身份及业务结果、拒绝和副作用。DIP 只替换外部传输与非确定性输入。ISP 在查询、写入、授权和故障注入之间分离权限。LoD 由业务所有者处理存储身份，不在测试中重新实现生产流程。完成装配后运行严格依赖检查和全仓发现，按原方法核对结果、复测失败并保留未覆盖范围。
+SRP 将临时集群、项目夹具、领域场景和核验记录分开。OCP 通过组合现有任务、目录、组、回执、审核能力扩展用例。LSP 核对原用例身份及业务结果、拒绝和副作用。DIP 只替换外部传输与非确定性输入。ISP 在查询、写入、授权和故障注入之间分离权限。LoD 由业务所有者处理存储身份，不在测试中重新实现生产流程。完成装配后运行严格依赖检查和全仓发现，按业务场景和用例去向核对结果，复测失败并保留未覆盖范围。
 
 DB-03、DB-04 和 DB-08 回归补充。单个应用内同一目录分区的按需准备串行检查新鲜度，未命中才读取平台，其他分区与任务写入独立。显式刷新仍由数据库比较版本。诊断按成员序列校验，机制观测按假设和表达式分开。模型调用缺原始身份时由数据库统一拒绝，探测结果必须精确符合只读响应契约，不能借探测发起平台操作。
 
@@ -1205,6 +1205,8 @@ M1/M5 显示字段数、六维命中/部分命中/miss/过期/不支持、实际
 | Windows/macOS/Linux、工作台与CLI | 路径、原子写、锁、重启、队列状态投影与 CLI 一致；未实测平台标记未验证 |
 
 ### 7.1 性能指标与比较方法
+
+**2026-12-22 更新**　下文 M1–M6 文件存储时期的基准命令和数值只保留历史背景。原生及 Regular 流水线、目录、画像、资格 I/O 和 RPC 的旧脚本已随运行入口退役。当前查询成本测量启用 `ALPHA_RESEARCH_TEST_DB_BENCH=1` 后运行 `python -m unittest tests.test_postgresql_tasks.PostgreSQLTasks.test_report_cost -v`，需配置一次性 PostgreSQL 工具。该测量只覆盖现行报表，不代表旧脚本的全部性能指标。
 
 使用固定 synthetic fixture、相同字段池、假设及表达式序列、相同模拟延迟和槽位配置，比较基线与目标提交。确定性闩锁测试证明并行时序，性能测试另跑，禁止把 mock 耗时当真实 BRAIN 延迟。
 - 首合法 family ready→POST 的延迟；冷/热启动→首个 POST；生成阶段/队列等待/回测阶段耗时（p50/p95）。
@@ -2554,12 +2556,12 @@ main 独有提交：
 | G-V01 | `workbench/frontend/src/app/*`、`navigation.test.mjs`、`router.js` | `npm run test:contracts`（含 navigation contract） | 每个可见菜单项唯一映射一个有效路由；分组和面包屑归属正确 |
 | G-V02 | `ResearchLaunchPanel.vue`、`FieldPrestudyPage.vue`、`CatalogPage.vue`、`IntelligencePage.vue`、`ResearchFunnelPanel.vue`、`catalog.js`、`research.js`、Node contract tests | Node contract + Vue SFC build | 所有 Dataset 选择入口、Category / Category 成员 / Campaign 漏斗尝试分页、搜索、跨页选择、范围切换、无 Universe 语义及完整性状态一致 |
 | G-V03 | 全部 Vue 页面与共享组件 | `npm run build` | 所有 Vue SFC、模板表达式、样式与动态导入编译成功 |
-| G-V04 | Task / Campaign / Campaign Detail / Runtime / Launch / Research Summary / Records / Alpha / Evaluation API | `tests/test_workbench_paged_http.py`、`tests/test_campaign_detail_pagination.py`、`tests/test_research_summary_pagination.py`、`tests/test_workbench_read_views.py`、`tests/test_workbench_evaluations.py`、`tests/test_workbench.py` | 查询参数、分页边界、筛选排序、ETag、只读不启动 Runtime、错误状态符合契约 |
+| G-V04 | Task / Campaign / Campaign Detail / Runtime / Launch / Research Summary / Records / Alpha / Evaluation API | `tests/test_postgresql_tasks.py`、`tests/test_campaign_detail_pagination.py`、`tests/test_workbench_read_views.py`、`tests/test_alpha_result_pages.py`、`tests/test_workbench.py` | 查询参数、分页边界、筛选排序、ETag、只读不启动 Runtime、错误状态符合契约 |
 | G-V05 | Catalog / Field / Category / Graph / Intelligence / Feedback API | 前端 Node contracts + 对应 Python HTTP / application tests | page/cursor/offset 连续性、Category 成员独立分页、范围绑定、空页、末页、无权限和未知来源处理正确 |
-| G-V06 | Regular Campaign / Batch / Qualification / Feedback | `tests/test_campaign_architecture.py`、`tests/test_campaign_pending_recovery.py`、`tests/test_campaign_detail_pagination.py`、`tests/test_campaign_coverage.py`、`tests/test_candidate_pool.py`、`tests/test_intelligence_feedback.py`、`tests/test_research_summary_pagination.py`、相关 Regular workflow tests | 启动、停止、排空、恢复、未决隔离、RA→本地预筛→PC/SC、Candidate 与反馈顺序正确 |
-| G-V07 | Super workflow / completion / native feedback | `tests/test_super_alpha_architecture.py`、`tests/test_super_feedback.py`、Super recovery / readback tests | 原生 selection/combo、读回身份、资格记录、反馈和恢复不重复执行 |
-| G-V08 | Optimization source / branch / completion / native feedback | `tests/test_optimization_architecture.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
-| G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_workbench_lifecycle.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
+| G-V06 | Regular Campaign / Batch / Qualification / Feedback | `tests/test_postgresql_tasks.py`、`tests/test_campaign_pending_recovery.py`、`tests/test_campaign_detail_pagination.py`、`tests/test_campaign_coverage.py`、`tests/test_candidate_pool.py`、`tests/test_intelligence_feedback.py`、相关 Regular workflow tests | 启动、停止、排空、恢复、未决隔离、RA→本地预筛→PC/SC、Candidate 与反馈顺序正确 |
+| G-V07 | Super workflow / completion / native feedback | `tests/test_postgresql_tasks.py`、`tests/test_super_feedback.py`、Super recovery / readback tests | 原生 selection/combo、读回身份、资格记录、反馈和恢复不重复执行 |
+| G-V08 | Optimization source / branch / completion / native feedback | `tests/test_research_agent.py`、`tests/test_optimization_feedback.py`、Optimization recovery tests | 来源快照不可变、分支独立、读回与资格绑定、反馈和恢复沿用原 Intent |
+| G-V09 | `ResearchApplication`、Supervisor、Recovery、Runtime | `tests/test_research_deletion.py`、`tests/test_recovery_architecture.py`、`tests/test_recovery_coordinator.py`、`tests/test_async_simulation_recovery.py`、`tests/test_model_budget_recovery.py` | start/stop/resume/recover 幂等；未知 POST 保留占用；排空后才释放；不重投未知请求 |
 | G-V10 | 六原则与模块依赖 | `python scripts/check_architecture.py`、`tests/test_architecture_audit.py`、`tests/test_knowledge_packs.py`、`tests/test_native_aggregate_ownership.py`、`tests/test_field_probe_policy_ownership.py` 及 `tests/test_*_architecture.py` | 输出固定 HEAD 的完整 AST/import graph（包含函数内延迟 import）、循环依赖、缺失模块/符号、依赖方向错误；重复定义、函数体/常量重复、未引用顶层定义、未使用 import、超长模块/函数、深层/私有属性链和动态 import 均形成候选清单；逐项人工判定，不机械删除动态入口或业务策略 |
 | G-V11 | HTTP + Browser | `npm run test:e2e:backend`、`npm run test:e2e`、`tests/e2e_workbench_server.py` | 菜单导航、Dataset / Category / Campaign 详情（含已选 Dataset）分页、筛选、跨页选择、任务操作、凭证错误、空态和失败态均符合实际后端响应 |
 | G-V12 | 跨平台与最终提交 | 同一固定 SHA 的 Windows / macOS / Linux CI；`git diff --check`、编译 / 打包检查 | 同一源码提交通过声明的平台矩阵；所有跳过、失败和外部依赖均明确记录 |
@@ -3001,7 +3003,7 @@ FieldProfile 诊断仍由 FieldProfileRepository 与 DataProfiles 既有 owner �
 | 5 | UI与研究消费 | DP-01/07/08/11/12 | Vue/CLI 同契约、旧深链、计划授权/任务监控、可选 hints；Node/浏览器/HTTP mock；普通研究无知识仍可运行、冻结回放及反馈不改变资格 |
 | 6 | 集中验收 | DP-01–12 | 固定 SHA 运行专项与既有 DI/RI/RE/K/UI/PERF、V01/V05/V06/V07；Python/Node/Vue/跨平台/恢复及实际语义抽查；记录实际证据，不以新增文件数验收 |
 
-工程开发必须以本表为追踪依据，在每批提交记录 requirement IDs、涉及契约、代码 owner、未通过/未执行测试。先从批次1版本修复与 scope catalog 开始，按依赖推进，不先堆 UI。测试建议新增 tests/test_profile_build_contracts.py、test_profile_semantics.py、test_profile_build_recovery.py 及扩展 test_classified_profiles、test_intelligence_knowledge、test_cognition_tasks/status、test_data_profiles_query 和 Workbench E2E；实际沿用仓库现有 fixture 与命名约定，不创建重复测试框架。真实平台数据结构、语义推断质量和成本仍待授权实测。当前技术方案为设计交付，既有分类画像基础已源码实现但尚未验收；上述新模块/接口/状态机未实现，不宣称完成或通过测试。
+工程开发必须以本表为追踪依据，在每批提交记录 requirement IDs、涉及契约、代码 owner、未通过/未执行测试。先从批次1版本修复与 scope catalog 开始，按依赖推进，不先堆 UI。画像验证使用 tests/test_profile_build_contracts.py、tests/test_semantic_analysis.py、tests/test_section10_semantic_recovery.py 及现有 test_classified_profiles、test_intelligence_knowledge、test_cognition_tasks/status、test_data_profiles_query 和 Workbench E2E；实际沿用仓库现有 fixture 与命名约定，不创建重复测试框架。真实平台数据结构、语义推断质量和成本仍待授权实测。当前技术方案为设计交付，既有分类画像基础已源码实现但尚未验收；上述新模块/接口/状态机未实现，不宣称完成或通过测试。
 Implementation continuation (source only, validation deferred as requested): independent dataset_semantics is an explicit Dataset cognition option, stored as a separate immutable KnowledgeKey with native Dataset definition, bounded field sample, inference claims, model lineage and catalog SHA. Field semantics now publish immediately per member using the pre-decision CAS version; missing-description and empty-claim UNKNOWN records are retained as terminal evidence rather than repeatedly invoking the model. A versioned semantic input whitelist permits an explicit new-record rebind when a retained catalog SHA changes but the actual model-visible field/Dataset inputs remain identical. Rebind records keep original lineage and a prior-version SHA, while the old version is not mutated. The full multi-Dataset plan, diagnostic aggregation, accuracy sampling, browser/backend E2E and performance acceptance remain pending; do not mark M4 complete.
 Further source review: the Dataset structure query now exposes an exact-catalog read-only build preview (target denominator, proposed/unknown/missing/stale/unavailable fields, model-call upper bound). The managed Dataset cognition command has a separate explicit dataset-semantic option. The model-visible semantic input fingerprints are versioned; a retained prior proposal can be rebound only when account/origin/scope/Dataset, exact prior version and whitelisted semantic input match. Per-field publications use the expected version read before model work, so a concurrent change becomes a CAS conflict. UNKNOWN records retain a reason and are not rerun on an unchanged snapshot. This is not a claim that multi-Dataset admission, full profile aggregation or acceptance testing is complete.
 

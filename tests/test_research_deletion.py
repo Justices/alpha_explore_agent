@@ -22,7 +22,7 @@ class TaskDeletionTests(DatabaseCase):
         return dict(snapshot, confirm=True)
 
     def visible(self):
-        return {row["task_id"] for row in self.app.report({"area": "tasks"})["rows"]}
+        return {row["task"] for row in self.app.report({"area": "tasks"})["rows"]}
 
     def test_missing_confirmation_or_incomplete_identity_leaves_queue_unchanged(self):
         queued = self.register()

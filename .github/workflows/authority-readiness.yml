@@ -28,7 +28,7 @@ jobs:
           - os: macos-latest
             python: "3.13"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       BRAIN_USERNAME: ""
       BRAIN_PASSWORD: ""

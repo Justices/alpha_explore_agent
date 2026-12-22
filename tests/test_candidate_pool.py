@@ -32,13 +32,38 @@ class TestGlobalCandidatePool(AuditCase):
         self.assertEqual(self.assess(review_id=rid), first)
         self.assertEqual(self.assess()["review_no"], 2)
 
-    def test_exact_policy_and_evidence_required_for_reuse(self):
+    def test_expired_unverified_or_changed_evidence_cannot_reuse_a_candidate(self):
         self.observed()
         first = self.assess()
-        self.assertEqual(
-            self.review.current([self.check(first, evidence_sha="a" * 64)])[0]["candidate_status"],
-            "EVIDENCE_PENDING",
-        )
+        self.assertEqual(len(self.review.current([self.check(first)], pool="candidate")), 1)
+        for changes in (
+            {"verified": False},
+            {"valid_until": "2000-01-01T00:00:00Z"},
+            {"evidence_sha": "a" * 64},
+        ):
+            with self.subTest(changes=changes):
+                checks = [self.check(first, **changes)]
+                self.assertEqual(self.review.current(checks)[0]["candidate_status"], "EVIDENCE_PENDING")
+                self.assertFalse(self.review.current(checks, pool="candidate"))
+
+    def test_new_review_supersedes_qualified_evidence_even_when_old_check_remains_valid(self):
+        self.observed()
+        weak = {**self.detail, "is": {**self.detail["is"], "sharpe": 0.01}}
+        for status, evidence in (
+            ("METRICS_FAILED", {"details": weak}),
+            ("CORR_REJECTED", {"correlations": {"prod": 0.98, "self": 0.3}}),
+            ("PAIRWISE_CONFLICT", {"pairwise": {"BB": 0.96}, "expected_pairwise_ids": ["BB"]}),
+        ):
+            with self.subTest(status=status):
+                previous = self.assess()
+                verified = self.check(previous)
+                self.assertEqual(len(self.review.current([verified], pool="candidate")), 1)
+                latest = self.assess(**evidence)
+                self.assertEqual(latest["candidate_status"], status)
+                self.assertEqual(self.review.current([verified])[0]["candidate_status"], "EVIDENCE_PENDING")
+                for checks in ([verified, self.check(latest)], [self.check(latest), verified]):
+                    self.assertEqual(self.review.current(checks)[0]["candidate_status"], status)
+                    self.assertFalse(self.review.current(checks, pool="candidate"))
 
     def test_unmatched_preferred_cannot_promote_candidate(self):
         self.observed()
@@ -47,12 +72,16 @@ class TestGlobalCandidatePool(AuditCase):
 
     def test_failed_ra_never_requests_correlations(self):
         self.observed(checks="FAIL")
-        with patch.object(AlphaAuditReader, "check_local") as fetch:
+        with (
+            patch.object(AlphaAuditReader, "check_local") as local,
+            patch.object(AlphaAuditReader, "check_platform") as platform,
+        ):
             self.assertEqual(
                 self.runtime.qualification(self.record, 0, 0.7, []), {"expected_pairwise_ids": []}
             )
-            fetch.assert_not_called()
-        self.assertNotEqual(self.assess()["candidate_status"], "CANDIDATE")
+            local.assert_not_called()
+            platform.assert_not_called()
+        self.assertEqual(self.assess()["candidate_status"], "RA_FAILED")
 
     def test_missing_preferred_is_pending_not_not_candidate(self):
         self.observed(checks=None)

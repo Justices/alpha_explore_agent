@@ -22,19 +22,18 @@ class CanaryRecordsetsReviewTests(CanaryCase):
         )
 
     def test_unavailable_recordset_index_yields_negative_review_not_generic_block(self):
-        out = self.observe(index=503)
-        self.assertEqual(out["index"]["status"], "UNAVAILABLE")
-        self.assertEqual(out["recordsets"], {})
+        for status in (401, 503):
+            with self.subTest(status=status):
+                out = self.observe(index=status)
+                self.assertEqual(out["index"], {"status": "UNAVAILABLE", "http_status": status})
+                self.assertEqual(out["recordsets"], {})
+                self.assertEqual(self.transport.request.call_count, 2)
+                self.assertFalse(out["simulation_authorized"])
 
     def test_empty_listed_catalog_yields_negative_review(self):
         out = self.observe(names=())
         self.assertEqual(out["index"]["status"], "AVAILABLE")
         self.assertEqual(out["recordsets"], {})
-
-    def test_scope_and_revision_conflicts_are_explicitly_distinguished(self):
-        for changes, reason in [({"settings": {}}, "scope"), ({"regular": "new"}, "expression")]:
-            with self.assertRaisesRegex(CanaryError, reason):
-                a._verify_alpha(self.save({**self.details, **changes}), "TESTALPHA")
 
     def test_missing_date_and_nonfinite_metric_cannot_be_interpreted(self):
         data = self.save(self.record)

@@ -1,4 +1,3 @@
-import inspect
 import sys
 import unittest
 from pathlib import Path
@@ -25,12 +24,14 @@ class TestPpaRules(unittest.TestCase):
                 self.assertFalse(ppa_policy.ppa_requested(objective))
 
     def test_ppa_structural_limits_are_inclusive(self):
-        self.assertIn("ppa", inspect.signature(validate).parameters)
         catalog = {name: {"type": "MATRIX", "dataset": "data"} for name in ("a", "b", "c", "d")}
         for count, expected in ((8, "PASS"), (9, "REJECT")):
             expression = "rank(" * count + "a" + ")" * count
-            result = validate(expression, "data", catalog, {"rank"}, ppa=True)
-            self.assertEqual(result["verdict"], expected, result["errors"])
+            with self.subTest(operators=count):
+                result = validate(expression, "data", catalog, {"rank"}, ppa=True)
+                self.assertEqual(result["verdict"], expected, result["errors"])
+                if count == 9:
+                    self.assertIn("E_OPERATOR_COUNT", {error["code"] for error in result["errors"]})
         expression = "rank(max(max(a, b), max(c, d)))"
         result = validate(expression, "data", catalog, {"rank", "max"}, ppa=True)
         self.assertIn("E_TOO_MANY_FIELDS", {error["code"] for error in result["errors"]})
@@ -38,7 +39,6 @@ class TestPpaRules(unittest.TestCase):
         self.assertEqual(result["verdict"], "PASS", result["errors"])
 
     def test_ppa_three_criteria_and_missing_evidence(self):
-        self.assertTrue(hasattr(gatekeeper, "evaluate_ppa"))
         evaluate = gatekeeper.evaluate_ppa
         self.assertEqual(evaluate(8, 3, 1.0)["status"], "PASS")
         for values, failure in (((9, 3, 1.0), "operator_count"),

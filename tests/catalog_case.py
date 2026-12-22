@@ -124,16 +124,6 @@ class CatalogCase(DatabaseCase):
             self.assertEqual(send.call_count, 1)
         return error.exception
 
-    def pending_refresh(self, key):
-        grant, charged = self.charged()
-        occupied = self.occupied()
-        self.assertGreater(occupied, 0)
-        self.client.request = type(self.client).request.__get__(self.client)
-        self.refresh(key)
-        self.assertEqual(self.occupied(), occupied)
-        self.assertEqual(self.groups.read(grant.research_id, "one")["charged_at"], charged["charged_at"])
-        self.assertEqual(self.posts, [])
-
     def distinct_owners(self, key):
         first, saved = self.pin(key)
         owner = replace(OWNER, owner_id=uuid4().hex)

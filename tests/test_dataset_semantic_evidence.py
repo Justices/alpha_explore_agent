@@ -120,5 +120,3 @@ class DatasetSemanticEvidenceTests(unittest.TestCase):
             evidence = variants[0]["research"]["relationship_evidence"]
             self.assertEqual({row["field_id"] for row in evidence["semantic_evidence"]["fields"]}, {"a", "b"})
             self.assertEqual(evidence["field_usage"], plan["relationships"][0]["field_usage"])
-
-

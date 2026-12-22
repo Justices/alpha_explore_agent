@@ -26,6 +26,6 @@ class CanaryFieldDecisionTests(CanaryCase):
     def test_inconsistent_upstream_review_refuses_decision(self):
         with self.assertRaisesRegex(CanaryError,"delta"): a.review_alternative(self.alternative(),.1)
 
-    def test_no_network_cli_no_credential_needed(self):
+    def test_static_decision_counts_valid_expressions_without_fetching_data(self):
         self.assertEqual(a.review_alternative(self.alternative(),.2657)["static_pass_count"],2)
         self.assertFalse(self.client.calls)

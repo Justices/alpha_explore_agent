@@ -28,7 +28,7 @@ class CanaryDistributionPackageTests(DistributionCase):
         metrics=self._audit()["computed_metrics"]
         self.assertTrue(all(item["portfolio"] is None for item in metrics["dates"]))
 
-    def test_changed_csv_requires_a_new_immutable_manifest_not_overwrite(self):
+    def test_changed_weights_cannot_overwrite_archived_manifest(self):
         self._export()
         self._audit()
         original=self.stored()
@@ -52,7 +52,7 @@ class CanaryDistributionPackageTests(DistributionCase):
             self._audit()
         self.assertIsNone(self.stored())
 
-    def test_command_routing_does_not_construct_gateway(self):
+    def test_offline_report_never_authorizes_model_or_simulation(self):
         self._export()
         report=self._audit()
         self.assertFalse(report["simulation_invoked"])

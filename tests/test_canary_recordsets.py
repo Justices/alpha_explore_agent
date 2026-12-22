@@ -1,7 +1,7 @@
 """Regression contracts for canary recordsets."""
 
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from alpha_research.workflows.regular.canary import assessment as a
 from alpha_research.workflows.regular.canary.service import CanaryError
@@ -21,8 +21,12 @@ class CanaryRecordsetsTests(CanaryCase):
         self.assertFalse(observation["simulation_authorized"])
 
     def test_wrong_expression_or_scope_rejected_before_recordset_reads(self):
-        for bad in (dict(regular="other"),dict(settings={**self.settings_input,"region":"EUR"})):
-            with self.assertRaises(CanaryError): a._verify_alpha(self.save({**self.details,**bad}),"TESTALPHA")
+        for changes, reason in (({"regular": "other"}, "expression"), ({"settings": {}}, "scope"),
+                                ({"settings": dict(self.settings_input, region="EUR")}, "scope")):
+            with self.subTest(changes=changes), patch.dict(self.details, changes):
+                with self.assertRaisesRegex(CanaryError, reason):
+                    self.observe()
+                self.transport.request.assert_called_once_with("GET", "/alphas/TESTALPHA")
 
     def test_recordset_http_unavailability_is_not_fabricated(self):
         self.assertEqual(self.observe(record=403)["recordsets"]["coverage"],{"status":"UNAVAILABLE","http_status":403})
@@ -35,8 +39,3 @@ class CanaryRecordsetsTests(CanaryCase):
 
     def test_manifest_or_prior_evidence_unchanged_and_report_is_immutable(self):
         self.immutable(recordsets=self.observe()["recordsets"])
-
-    def test_read_permission_is_explicit_cli_default_deny(self):
-        self.assertFalse(self.client.calls)
-        self.assertEqual(self.observe(index=401)["index"]["status"],"UNAVAILABLE")
-        self.assertFalse(self.client.calls)
