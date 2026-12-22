@@ -5,10 +5,8 @@ import io
 import json
 import logging
 import os
-from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread
 import unittest
 from unittest.mock import patch
@@ -17,7 +15,7 @@ from alpha_research.observability import (
     configure_logging, forward_child_record, get_logger, log_context, WIRE_PREFIX, bind_log_context,
 )
 from alpha_research.integrations.process.log_stream import child_log_stream
-from alpha_research.progress import write_progress
+from alpha_research.progress import progress_destination, write_progress
 
 
 class RuntimeLoggingTests(unittest.TestCase):
@@ -36,22 +34,19 @@ class RuntimeLoggingTests(unittest.TestCase):
         self.root_logger.handlers = self.old_handlers
         self.root_logger.setLevel(self.old_level)
 
-    def test_context_progress_file_and_stdout_protocol(self):
-        with TemporaryDirectory() as directory:
-            progress = Path(directory).resolve() / "progress.jsonl"
-            logfile = Path(directory).resolve() / "runtime" / "workbench.log"
-            configure_logging(stream=self.console, log_path=logfile, level="INFO")
-            output = io.StringIO()
-            with redirect_stdout(output), log_context(task_id="a"*32, launch_id="b"*32, workflow="regular"):
-                write_progress("正在执行字段诊断", path=progress)
-                print(json.dumps({"status": "ok"}))
-            self.assertEqual(json.loads(output.getvalue()), {"status": "ok"})
-            self.assertIn("正在执行字段诊断", self.console.getvalue())
-            self.assertIn("task=" + "a"*32, logfile.read_text(encoding="utf-8"))
-            self.assertIn("workflow=regular", self.console.getvalue())
-            self.assertEqual(set(json.loads(progress.read_text(encoding="utf-8"))), {"time", "message"})
-            # Close the rotating file before TemporaryDirectory removes it on Windows.
-            configure_logging(stream=self.console, level="INFO")
+    def test_context_progress_sink_and_stdout_protocol(self):
+        output, events = io.StringIO(), []
+        with (redirect_stdout(output), progress_destination(events.append),
+              log_context(task_id="a"*32, launch_id="b"*32, workflow="regular")):
+            write_progress("正在执行字段诊断")
+            print(json.dumps({"status": "ok"}))
+        self.assertEqual(json.loads(output.getvalue()), {"status": "ok"})
+        self.assertIn("正在执行字段诊断", self.console.getvalue())
+        self.assertIn("task=" + "a"*32, self.console.getvalue())
+        self.assertIn("workflow=regular", self.console.getvalue())
+        self.assertEqual(set(events[0]), {"time", "message"})
+        write_progress("unbound")
+        self.assertEqual(len(events), 1)
 
     def test_worker_inherits_only_logging_context(self):
         from contextvars import ContextVar
@@ -100,29 +95,19 @@ class RuntimeLoggingTests(unittest.TestCase):
             self.assertTrue(all("task=" + task * 32 in line and
                                 "launch=" + launch * 32 in line for line in lines))
 
-    def test_rotation_reconfiguration_and_file_failure(self):
-        from logging.handlers import RotatingFileHandler
-        with TemporaryDirectory() as directory:
-            path = Path(directory).resolve() / "runtime.log"
-            try:
-                configure_logging(stream=self.console, log_path=path, level="INFO")
-                configure_logging(stream=self.console, log_path=path, level="INFO")
-                handlers = [h for h in self.root_logger.handlers if isinstance(h, RotatingFileHandler)]
-                self.assertEqual(len(handlers), 1)
-                handlers[0].maxBytes = 600
-                handlers[0].backupCount = 2
-                logger = get_logger("alpha_research.test")
-                for index in range(12):
-                    logger.info("rotation-marker-%s %s", index, "x" * 300)
-                self.assertEqual(len(list(path.parent.glob("runtime.log.*"))), 2)
-                self.assertIn("rotation-marker-11", path.read_text(encoding="utf-8"))
-                self.assertEqual(self.console.getvalue().count("rotation-marker-11"), 1)
-                # A directory cannot be opened as a log file.
-                configure_logging(stream=self.console, log_path=path.parent, level="INFO")
-                logger.info("console-still-works")
-                self.assertIn("console-still-works", self.console.getvalue())
-            finally:
-                configure_logging(stream=self.console, level="INFO")
+    def test_reconfiguration_and_observer_failure_without_file_fallback(self):
+        configure_logging(stream=self.console, level="INFO")
+        configure_logging(stream=self.console, level="INFO")
+        self.assertFalse(any(isinstance(h, logging.FileHandler) for h in self.root_logger.handlers))
+        with patch.dict(os.environ, ALPHA_RESEARCH_PROGRESS_FILE="must-be-ignored"):
+            def unavailable(_event):
+                raise RuntimeError("private details")
+
+            with progress_destination(unavailable):
+                write_progress("console-still-works")
+        self.assertEqual(self.console.getvalue().count("console-still-works"), 1)
+        self.assertIn("Progress observer unavailable", self.console.getvalue())
+        self.assertNotIn("private details", self.console.getvalue())
 
     def test_malformed_frame_cannot_stop_reader(self):
         with child_log_stream(task_id="a"*32, launch_id="b"*32, workflow="regular") as writer:

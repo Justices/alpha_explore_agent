@@ -112,12 +112,17 @@ class ResearchLogDistiller:
             self._compact_component_evidence(batch.get("child_batches", []))
 
 
-    def batch(self, prereg, gate, readback, diagnosis):
+    def batch(self, prereg, gate, readback, diagnosis, *, alpha_ids=None):
         variants = prereg.get("variants") or []
         if len(variants) != len(gate) or set(gate) != set(readback):
             raise ValueError("diagnosis inputs differ from the verified batch")
         alphas, counts = {}, Counter()
-        for (alpha_id, verdict), variant in zip(gate.items(), variants, strict=True):
+        # JSONB object keys have no receipt order. Use the member sequence supplied by the owner.
+        order = list(gate) if alpha_ids is None else alpha_ids
+        if len(order) != len(gate) or set(order) != set(gate):
+            raise ValueError("diagnosis members differ from the receipt")
+        for alpha_id, variant in zip(order, variants, strict=True):
+            verdict = gate[alpha_id]
             evidence = readback[alpha_id]
             details = evidence.get("details") or {}
             expression = variant["expression"]

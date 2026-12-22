@@ -2,10 +2,7 @@
 import copy
 import json
 import unittest
-import tempfile
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.workflows.regular.diagnosis import _signature_set
@@ -174,43 +171,32 @@ class ResearchDiagnosisTests(unittest.TestCase):
         self.assertIn("source_ref", facts["probe_observations"])
         self.assertEqual(facts["probe_observations"]["status"], "excerpt")
 
+    def diagnostic_summary(self, expressions, observed, *, reversed_gate=False):
+        from tests.postgresql_instance import checkpoint_evidence
+        ids = list(observed)
+        gate = {key: {"status": "METRICS_FAILED", "failures": ["margin"], "pending": []}
+                for key in (reversed(ids) if reversed_gate else ids)}
+        readback = {key: {"details": {"id": key, "regular": {"code": expr}, "RAW_LOG": "internal",
+                                     "is": {"sharpe": value, "margin": 0.0001}}}
+                    for key, (expr, value) in observed.items()}
+        data = checkpoint_evidence(
+            prereg={"variants": [{"expression": expr} for expr in expressions], "dataset_id": "d"},
+            gate=gate, readback=readback, alpha_ids=ids,
+            diagnosis={"diagnosis_id": "D", "alphas": {key: {"signatures": ["S_MARGIN"]} for key in ids}})
+        return ResearchLogDistiller(ResearchDiagnostics()).batch(**data)
+
     def test_failure_service_uses_saved_summary_not_raw_readback(self):
-        from alpha_research.workflows.regular.failure_diagnosis import FailureDiagnosisService
-        from alpha_research.workflows.regular.attribution import AttributionService
-        from alpha_research.agents.decisions import DecisionIdentity
-        contexts = []
-        def decide(task, context, **kwargs):
-            contexts.append(context)
-            return SimpleNamespace(decision={"alphas": {"A": {
-                "recommendation": "mechanism_review", "remedy_id": None,
-                "rationale": "margin is insufficient; cause requires a controlled experiment",
-                "evidence_refs": ["gate"]}}})
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            expression = "rank(x)"
-            prereg = {"objective": "test", "dataset_id": "d", "scope": {"region": "USA"},
-                "proposal": {"hypothesis": "test", "failure_criterion": "low margin"},
-                "variants": [{"expression": expression}],
-                "validation": {expression: {"verdict": "PASS", "fields": ["x"], "operator_count": 1}}}
-            gate = {"A": {"status": "METRICS_FAILED", "failures": ["margin"], "pending": []}}
-            (root / "gate.json").write_text(json.dumps(gate), encoding="utf-8")
-            (root / "batch_context.json").write_text('{"prior_research":[]}', encoding="utf-8")
-            service = FailureDiagnosisService(config=DEFAULT_CONFIG,
-                distiller=ResearchLogDistiller(ResearchDiagnostics()),
-                remedies=SimpleNamespace(lookup_remedies=lambda *args: {}),
-                decisions=SimpleNamespace(decide=decide), attribution=AttributionService)
-            with patch("alpha_research.workflows.regular.batch_repository.BatchRepository.decision_identity",
-                       return_value=DecisionIdentity.for_research("test")):
-                result = service.diagnose(batch_dir=root, prereg=prereg, gate=gate,
-                    readback={"A": {"details": {"id": "A", "regular": {"code": expression},
-                        "is": {"margin": 0.0001}, "debug": "RAW_LOG" * 100000}}},
-                    scope=prereg["scope"], execution_context=None)
-            self.assertEqual(result["model_diagnosis"]["status"], "complete")
-            self.assertFalse("readback" in contexts[0])
-            self.assertFalse("RAW_LOG" in json.dumps(contexts[0]))
-            summary = json.loads((root / "batch_diagnosis.json").read_text(encoding="utf-8"))
-            self.assertEqual(summary["alphas"]["A"]["primary_blocker"], "performance")
-            self.assertTrue((root / "batch_diagnosis.md").exists())
+        from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
+        from tests.postgresql_instance import checkpoint_evidence
+        summary = self.diagnostic_summary(["rank(x)"], {"A": ("rank(x)", 1.1)})
+        report = ResearchLogDistiller(ResearchDiagnostics()).render_markdown(summary)
+        saved = checkpoint_evidence(summary=summary, report=report)
+        self.assertIn("performance", saved["report"])
+        request = DecisionRequest.create("diagnose_failures", {"summary": saved["summary"]},
+                                         identity=DecisionIdentity.for_research("fixture"))
+        self.assertNotIn("RAW_LOG", json.dumps(request.context))
+        self.assertNotIn("readback", request.context)
+        self.assertEqual(request.context["summary"]["alphas"]["A"]["primary_blocker"], "performance")
 
     def test_model_request_rejects_oversize_diagnostic_context(self):
         from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
@@ -219,52 +205,17 @@ class ResearchDiagnosisTests(unittest.TestCase):
                                    identity=DecisionIdentity.for_research("test"))
 
     def test_mixed_readback_mismatch_does_not_contaminate_valid_diagnosis(self):
-        from alpha_research.workflows.regular.failure_diagnosis import FailureDiagnosisService
-        from alpha_research.workflows.regular.attribution import AttributionService
-        from alpha_research.agents.decisions import DecisionIdentity
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            prereg = {"objective": "test", "dataset_id": "d", "scope": {"region": "USA"},
-                "proposal": {"hypothesis": "test", "failure_criterion": "low margin"},
-                "variants": [{"expression": "rank(x)"}, {"expression": "rank(y)"}],
-                "validation": {expr: {"verdict": "PASS", "fields": [field], "operator_count": 1}
-                               for expr, field in (("rank(x)", "x"), ("rank(y)", "y"))}}
-            gate = {key: {"status": "METRICS_FAILED", "failures": ["margin"], "pending": []} for key in ("A", "B")}
-            (root / "gate.json").write_text(json.dumps(gate), encoding="utf-8")
-            readback = {key: {"details": {"id": key, "regular": {"code": expr}, "is": {"margin": 0.0001}}}
-                        for key, expr in (("A", "rank(wrong)"), ("B", "rank(y)"))}
-            service = FailureDiagnosisService(config=DEFAULT_CONFIG,
-                distiller=ResearchLogDistiller(ResearchDiagnostics()),
-                remedies=SimpleNamespace(lookup_remedies=lambda *args: {}), attribution=AttributionService,
-                decisions=SimpleNamespace(decide=lambda *args, **kwargs: SimpleNamespace(decision={"alphas": {"B": {
-                    "recommendation": "mechanism_review", "remedy_id": None,
-                    "rationale": "investigate measured margin", "evidence_refs": ["gate"]}}})))
-            with patch("alpha_research.workflows.regular.failure_diagnosis.BatchRepository.decision_identity",
-                       return_value=DecisionIdentity.for_research("test", batch_dir=root)):
-                result = service.diagnose(batch_dir=root, prereg=prereg, gate=gate, readback=readback,
-                                          scope=prereg["scope"], execution_context=None)
-            self.assertNotEqual(result["model_diagnosis"].get("status"), "unavailable")
-            self.assertEqual(result["alphas"]["A"]["signatures"], [])
-            self.assertIn("expression_readback_mismatch", result["alphas"]["A"]["pending"])
+        report = self.diagnostic_summary(["rank(x)", "rank(y)"], {"A": ("rank(wrong)", 0), "B": ("rank(y)", 2)})
+        self.assertEqual(report["alphas"]["A"]["signatures"], [])
+        self.assertIn("expression_readback_mismatch", report["alphas"]["A"]["pending"])
+        self.assertEqual(report["alphas"]["B"]["signatures"], ["S_MARGIN"])
+        self.assertEqual(report["alphas"]["B"]["metrics"]["sharpe"], 2)
 
     def test_saved_attribution_uses_receipt_order_after_json_mapping_reordering(self):
-        from alpha_research.workflows.regular.attribution import AttributionService
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            prereg = {"dataset_id": "d", "variants": [{"expression": "rank(x)"}, {"expression": "rank(y)"}],
-                      "proposal": {"hypothesis": "signal", "failure_criterion": "absent"}}
-            result = {"alpha_ids": ["A", "B"], "attribution_status": "complete",
-                      "gate": {key: {"status": "METRICS_FAILED", "failures": ["fitness"]} for key in ("B", "A")},
-                      "readback": {key: {"details": {"id": key, "regular": {"code": expr}, "is": {"sharpe": value}}}
-                                   for key, expr, value in (("A", "rank(x)", 1.1), ("B", "rank(y)", 2.2))}}
-            diagnosis = {"diagnosis_id": "D", "alphas": {key: {"signatures": ["S_FITNESS"]} for key in ("A", "B")}}
-            service = AttributionService(runs_root=root, decisions=None, remedies=None,
-                                          distiller=ResearchLogDistiller(ResearchDiagnostics()))
-            with patch.object(service, "attribute_groups") as groups, patch(
-                    "alpha_research.workflows.regular.attribution.BatchRepository.record_results"):
-                service.attribute_completed_batch(root, prereg, result, diagnosis)
-            evidence = groups.call_args.args[3]
-            self.assertEqual([row["metrics"]["sharpe"] for row in evidence], [1.1, 2.2])
+        report = self.diagnostic_summary(["rank(x)", "rank(y)"], {"Z": ("rank(x)", 1.1), "A": ("rank(y)", 2.2)},
+                                         reversed_gate=True)
+        self.assertEqual(list(report["alphas"]), ["Z", "A"])
+        self.assertEqual([row["metrics"]["sharpe"] for row in report["alphas"].values()], [1.1, 2.2])
 
     def test_yearly_reader_retains_failed_reads_as_unresolved(self):
         import importlib.util

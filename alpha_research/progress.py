@@ -11,7 +11,6 @@ from alpha_research.observability import get_logger, redact_text
 logger = get_logger(__name__)
 
 
-PROGRESS_ENV = "ALPHA_RESEARCH_PROGRESS_FILE"
 _progress_sink = ContextVar("research_progress_sink", default=None)
 _PIPELINE_PHASES = frozenset({
     "structure_ready", "packet_reviewed", "slot_ready", "first_dispatch",

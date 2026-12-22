@@ -83,6 +83,11 @@ class DatabaseAccount:
         self.account_namespace()
         return self.transport.paginate("/users/self/alphas", {"stage": "OS", "order": "-dateSubmitted"})
 
+    def verify_identity(self, credentials):
+        if not isinstance(credentials, dict) or credentials.get("username") != self.client.catalog_account:
+            raise ValueError("当前工作区已绑定另一个 BRAIN 账号")
+        self.account_namespace()
+
     def replace_credentials(self, credentials):
         self.client.replace_credentials(credentials)
 

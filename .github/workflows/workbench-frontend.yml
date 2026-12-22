@@ -113,7 +113,10 @@ jobs:
         run: npm run test:e2e
       - name: Run real Python Workbench HTTP and ETag CAS browser integration
         working-directory: workbench/frontend
-        run: npm run test:e2e:backend
+        run: |
+          export ALPHA_RESEARCH_TEST_PG_BIN="$(pg_config --bindir)"
+          test -x "$ALPHA_RESEARCH_TEST_PG_BIN/initdb"
+          npm run test:e2e:backend
       - name: Upload Playwright diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4

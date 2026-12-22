@@ -3,7 +3,6 @@
 from alpha_research.agents.model_contracts import (
     ProviderRequest,
     ProviderResponse,
-    ProviderReceipt,
 )
 import copy
 import json
@@ -264,11 +263,7 @@ class TestDurableResearchCycle(unittest.TestCase):
 
         class FlakyExecutor(MockModelProvider):
             def complete(self, invocation):
-                task, context = (
-                    invocation.task,
-                    invocation.context,
-                )
-                if task == "prepare_execution":
+                if invocation.task == "prepare_execution":
                     calls["prepare"] += 1
                     if calls["prepare"] == 1:
                         return ProviderResponse.create({"experiment_ids": ["INVALID"]})

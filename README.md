@@ -16,7 +16,7 @@
 
 配置字段以 [config.example.json](config.example.json)、[模型注册中心](alpha_research/agents/model_registry.json) 与 [pyproject.toml](pyproject.toml) 为准。历史设计、阶段报告和操作指南保留在 Git 历史中，不是当前规范。
 
-日常运行的数据存储、恢复与部署契约见[当前设计的 PostgreSQL 章节](design/CURRENT_DESIGN.md#L575)。使用新建的研究库，历史文件不参与启动、查询和恢复。
+日常运行的数据存储、恢复与部署契约见[当前设计的 PostgreSQL 章节](design/CURRENT_DESIGN.md#db-runtime)。使用新建的研究库，历史文件不参与启动、查询和恢复。
 
 真实验收范围为 EUR / acquisition_model，累计最多 24 条表达式。首组 8 条回测请求响应丢失，仍保留未知状态与预算占用，尚无完成回执或 Candidate；真实端到端验收未完成。窗口扰动目前只生成计划，不能视作实测稳健性通过。
 
@@ -28,11 +28,13 @@ CLI 入口为 `python -m alpha_research`，工作台入口为 `python -m workben
 
 ## 部署独立新库
 
+建议在仓库根目录运行 `python -m venv .venv` 并激活项目环境。若已创建，可直接使用 Windows 的 `.\.venv\Scripts\python.exe` 或 macOS、Linux 的 `.venv/bin/python` 运行下列命令。虚拟环境只管理依赖，不会创建或连接研究数据库。
+
 1. 在仓库根目录执行 `python -m pip install -e .`。使用 PostgreSQL 15 或以上版本的 UTF-8 独立空库。数据库管理员预先创建下表所列的 14 个普通角色，按部署方式为其配置登录权限。服务角色不持有库所有权和管理权限。
 2. 通过受保护的进程环境设置 `ALPHA_RESEARCH_DB_PROJECT`、`ALPHA_RESEARCH_DB_ORIGIN`、`ALPHA_RESEARCH_DB_SOURCE` 和 `ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE`。来源取值为 LIVE、SYNTHETIC、OFFLINE_DOMAIN_MOCK。连接真实平台时必须为 LIVE。账号命名空间按 [DatabaseAccount](alpha_research/integrations/brain/runtime/database_account.py) 对 BRAIN 登录账号的 UTF-8 字节计算 HMAC-SHA256，取小写十六进制。密钥由受保护环境 `ALPHA_RESEARCH_DB_ACCOUNT_KEY` 提供，解码前为 64 位十六进制。登录凭据仍由 `BRAIN_CREDENTIALS_FILE` 或工作台临时会话提供。不要将连接串、账号密钥或登录凭据写入研究配置、任务参数或日志。
 3. 只在部署进程设置 `ALPHA_RESEARCH_DB_DEPLOY_DSN`，执行 `python -m scripts.install_postgresql`。脚本按顺序创建 ar 模式、授权、装载服务并写入新项目、未核对账号及当前项目规则原件。已存在 ar 模式时拒绝执行。各脚本独立提交，失败后由部署方检查，不会自动清库。运行端不需要部署连接。账号占用经外部核对前必须保留 `reconciled=false`，不允许从空库推断平台无占用。
 4. 只向受信服务注入所需的运行角色连接。先用 `python -m alpha_research status` 检查绑定，再用 `python -m alpha_research db-catalog settings` 查看目录。未观察与已观察的空集不同。真实刷新需要另行授权，在获准时执行 `python -m alpha_research db-catalog-refresh settings --allow-brain-read`。按范围依次准备 datasets 和 fields，operators 与 themes 按账号独立刷新。
-5. CLI 与工作台均可显式指定 `--config` 和 `--registry`。保留的 `--state-root` 仅用来定位部署配置和注册表。研究、恢复、导出、清理全部使用业务编号。无历史文件迁移步骤。
+5. CLI 与工作台均可显式指定 `--config` 和 `--registry`。研究、恢复、导出、清理全部使用业务编号。无历史文件迁移步骤。
 
 数据库集成测试只在设置 `ALPHA_RESEARCH_TEST_PG_BIN` 指向含 initdb、pg_ctl、postgres 的本地目录时运行。`python -m unittest tests.test_postgresql_catalog -v` 使用一次性本地实例、合成响应和受限角色，无需部署库地址。实施与验收边界见[系统设计 §6.1](design/CURRENT_DESIGN.md)。
 

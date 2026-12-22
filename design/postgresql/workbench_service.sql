@@ -2,6 +2,64 @@
 BEGIN;
 SET LOCAL search_path=pg_catalog,ar,pg_temp;
 
+-- Called only for the requested page. One intent represents one group, even when
+-- it has several attempts, members, or qualification revisions.
+CREATE FUNCTION ar.task_progress(a uuid,p uuid,tid text,task_mode text)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    WITH units AS (
+        SELECT i.kind, i.member_count, i.status, t.status AS attempt,
+               i.status='READ_BACK' AND i.kind='regular' AND i.member_count<>(
+                   SELECT count(*) FROM alpha_result x
+                   JOIN LATERAL (
+                       SELECT v.candidate_status FROM alpha_review v
+                       WHERE v.account_id=a AND v.project_id=p AND v.result_id=x.result_id
+                       ORDER BY v.review_no DESC LIMIT 1
+                   ) decision ON decision.candidate_status<>'EVALUATION_PENDING'
+                   WHERE x.account_id=a AND x.project_id=p AND x.unit_id=i.unit_id
+               ) AS needs_review
+        FROM visible_run r JOIN simulation_intent i USING(account_id,research_id)
+        LEFT JOIN LATERAL (
+            SELECT q.status FROM submission_attempt q WHERE q.account_id=a AND q.unit_id=i.unit_id
+            ORDER BY q.attempt_no DESC LIMIT 1
+        ) t ON true
+        WHERE r.account_id=a AND r.project_id=p AND r.task_id=tid
+          AND (i.kind IN ('super','optimization') OR i.kind=CASE WHEN task_mode='field_prestudy'
+               THEN 'diagnostic' ELSE 'regular' END)
+    ), groups AS (
+        SELECT *, status IN ('PUBLISHED','PREPARED') OR coalesce(attempt='PROVEN_UNSENT',false) AS waiting,
+               status IN ('BUDGET_EXHAUSTED','BUDGET_SKIPPED') AS skipped,
+               status IN ('CANCELLED_UNSENT','STOPPED_BEFORE_SUBMISSION') OR
+                   coalesce(attempt='TERMINAL_FAILURE',false) AS stopped,
+               status<>'READ_BACK' AND (attempt IN ('SUBMITTED','SUBMITTING','COMPLETE')
+                   OR status='RESPONSE_RECEIVED') AS submitted
+        FROM units
+    ), counted AS (
+        SELECT CASE WHEN kind IN ('super','optimization') THEN kind ELSE 'queue' END AS family,
+               count(*) AS total, sum(member_count) AS expressions,
+               count(*) FILTER(WHERE waiting) AS prepared,
+               coalesce(sum(member_count) FILTER(WHERE waiting),0) AS waiting_expressions,
+               count(*) FILTER(WHERE submitted) AS submitted,
+               count(*) FILTER(WHERE status='READ_BACK') AS read_back,
+               count(*) FILTER(WHERE needs_review) AS pending,
+               count(*) FILTER(WHERE stopped) AS stopped, count(*) FILTER(WHERE skipped) AS skipped,
+               count(*) FILTER(WHERE status<>'READ_BACK' AND NOT waiting AND NOT skipped AND NOT stopped
+                              AND NOT coalesce(submitted,false)) AS unresolved
+        FROM groups GROUP BY 1
+    )
+    SELECT jsonb_build_object(
+        'expression_queue', jsonb_build_object(
+            'published_groups',coalesce(q.total,0),'published_expressions',coalesce(q.expressions,0),
+            'waiting',coalesce(q.prepared,0),'waiting_expressions',coalesce(q.waiting_expressions,0),
+            'submitted',coalesce(q.submitted,0),'read_back',coalesce(q.read_back,0),
+            'qualification_pending',coalesce(q.pending,0),'unresolved',coalesce(q.unresolved,0),
+            'stopped',coalesce(q.stopped,0),'budget_skipped',coalesce(q.skipped,0)),
+        'native_simulations',coalesce((SELECT jsonb_object_agg(family,jsonb_build_object(
+            'prepared',prepared,'submitted',submitted,'read_back',read_back,
+            'stopped',stopped+skipped,'unresolved',unresolved))
+            FROM counted WHERE family IN ('super','optimization')),'{}'))
+    FROM (VALUES ('queue')) AS family(name) LEFT JOIN counted q ON q.family=family.name
+$$;
+
 CREATE FUNCTION ar.workbench_page(a uuid,p uuid,area text,tid text,skip_rows bigint,take_rows integer)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE packet jsonb;
@@ -33,7 +91,9 @@ BEGIN
             SELECT * FROM records WHERE tid IS NULL OR task=tid ORDER BY stamp DESC NULLS LAST,identity COLLATE "C"
             OFFSET skip_rows LIMIT take_rows+1
         )
-        SELECT jsonb_build_object('rows',coalesce(jsonb_agg(to_jsonb(x) ORDER BY stamp DESC NULLS LAST,identity COLLATE "C")
+        SELECT jsonb_build_object('rows',coalesce(jsonb_agg(
+            jsonb_set(to_jsonb(x),'{attrs}',attrs||task_progress(a,p,task,attrs->>'mode'))
+            ORDER BY stamp DESC NULLS LAST,identity COLLATE "C")
             FILTER(WHERE n<=take_rows),'[]'),'more',count(*)>take_rows,'offset',skip_rows,'limit',take_rows)
             INTO packet FROM (SELECT page.*,row_number() OVER(ORDER BY stamp DESC NULLS LAST,identity COLLATE "C") AS n FROM page) x;
         RETURN packet;

@@ -16,6 +16,10 @@ class StorageBoundaryTests(unittest.TestCase):
             "import sqlite3 as db",
             "from alpha_research.state.store import StateStore",
             "root.rglob('*.json')",
+            "from alpha_research.state import store",
+            "repository.path_for('candidate', key)",
+            "batch / 'execution' / child",
+            "os.getenv('ALPHA_RESEARCH_PROGRESS_FILE')",
             "open(path, 'r')",
             "open(path, mode='w')",
             "artifact.write_bytes(content)",
@@ -31,4 +35,5 @@ class StorageBoundaryTests(unittest.TestCase):
         self.assertEqual(list(violations(path, "config.read_text(encoding='utf-8')")), [])
         self.assertTrue(list(violations(path, "config.write_text(payload)")))
         path = "alpha_research/orchestration/authority/deployment.py"
-        self.assertTrue(list(violations(path, "open(path, mode='wb')")))
+        for mode in ("wb", "ab+", "r+b", "wt"):
+            self.assertTrue(list(violations(path, f"open(path, mode='{mode}')")))

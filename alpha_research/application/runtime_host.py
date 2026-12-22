@@ -21,11 +21,20 @@ class ResearchServiceHost:
                     stack.callback(account.close)
                 else:
                     account = self.account
+                if credentials is not None:
+                    account.verify_identity(credentials)
                 self.application = stack.enter_context(database_application(
                     self.arguments, runtime=account, environment=self.environment))
                 self.account = account
                 self._resources = stack.pop_all()
+        elif credentials is not None:
+            self.account.verify_identity(credentials)
         return self.application
+
+    def replace_credentials(self, credentials):
+        if self.account is not None:
+            self.account.verify_identity(credentials)
+            self.account.replace_credentials(credentials)
 
     def close(self):
         self._resources.close()

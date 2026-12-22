@@ -101,3 +101,27 @@ def offline_checkpoints(dsn, admin):
            "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": namespace, "ALPHA_RESEARCH_DB_PROJECT": project.hex}
     with open_offline_checkpoints(environment=env) as store:
         yield store
+
+
+def regression_cluster():
+    """Reuse the disposable local server while keeping each project's grants isolated."""
+    import atexit
+    from contextlib import ExitStack
+    from unittest import SkipTest
+
+    if not os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"):
+        raise SkipTest("isolated PostgreSQL binaries not configured")
+    if not hasattr(regression_cluster, "instance"):
+        stack = ExitStack()
+        regression_cluster.instance = stack.enter_context(temporary_postgres(task_services=True))
+        atexit.register(stack.close)
+    return regression_cluster.instance
+
+
+def checkpoint_evidence(**evidence):
+    """Round trip an offline scenario through the real checkpoint and proof contracts."""
+    with offline_checkpoints(*regression_cluster()) as journal:
+        packet = {"request": {"research_id": "scenario"}, "mode": "offline_mock",
+                  "status": "completed", "evidence": evidence}
+        journal.save(packet)
+        return journal.read("scenario")["evidence"]

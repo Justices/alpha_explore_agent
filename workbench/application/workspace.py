@@ -26,19 +26,11 @@ class WorkbenchWorkspace:
         with self._lock:
             if self._closed:
                 raise RuntimeError("工作台已关闭")
-            app = self._host.open(credentials)
-            if credentials is not None:
-                if credentials["username"] != self._host.account.client.catalog_account:
-                    raise ValueError("当前工作区已绑定另一个 BRAIN 账号")
-                self._host.account.account_namespace()
-            return app
+            return self._host.open(credentials)
 
     def replace_credentials(self, credentials):
         with self._lock:
-            if self._host.account is not None:
-                if credentials["username"] != self._host.account.client.catalog_account:
-                    raise ValueError("账号与数据库绑定不一致")
-                self._host.account.replace_credentials(credentials)
+            self._host.replace_credentials(credentials)
 
     def close(self):
         with self._lock:

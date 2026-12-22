@@ -35,37 +35,8 @@ class PipelineProgressTest(unittest.TestCase):
                                                  "metrics": {"queued": 2}}})
 
 
-    def test_queue_projection_distinguishes_readback_awaiting_qualification(self):
-        import hashlib
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-        from alpha_research.application.queries.service import QueryService
-        from alpha_research.state.store import atomic_write_json
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            tasks = Mock()
-            tasks.workspace.return_value = root
-            tasks.binding.return_value = SimpleNamespace(task_id="fixture", root=root, layout="isolated")
-            batch = root / "runs" / "20261213_000000_abcdef12"
-            groups = [{"group": 1, "size": 2}, {"group": 2, "size": 1}]
-            atomic_write_json(batch / "field_research_plan.json", {"schema_version": 2, "groups": groups})
-            children = []
-            for entry in groups:
-                suffix = hashlib.sha256(f"{batch.name}:{entry['group']}".encode()).hexdigest()[:8]
-                child = batch / "execution" / f"{batch.name[:-8]}{suffix}"
-                atomic_write_json(child / "simulation_intent.json", {"status": "READ_BACK"})
-                children.append(child)
-            atomic_write_json(children[0] / "results.json", {"alpha_ids": ["A1", "A2"]})
-            queries = QueryService(root=root, tasks=tasks)
-            counts = queries.expression_queue("fixture")
-            self.assertEqual(counts["read_back"], 2)
-            self.assertEqual(counts["qualification_pending"], 1)
-            self.assertEqual(counts["unresolved"], 0)
-            self.assertEqual(counts["submitted"], 0)
-            atomic_write_json(children[1] / "results.json", {"alpha_ids": ["A3"]})
-            self.assertEqual(queries.expression_queue("fixture")["qualification_pending"], 0)
-
+    # Queue readback and native ownership scenarios run in PostgreSQLTasks with
+    # actual intents, immutable results and independent project bindings.
 
     def test_intent_observation_latency_distinguishes_missing_and_backwards_time(self):
         from datetime import datetime, timezone
@@ -140,36 +111,3 @@ class PipelineProgressTest(unittest.TestCase):
         self.assertEqual(summary["field_diagnostics"]["diagnostic_probes"], 2)
         self.assertEqual(summary["field_diagnostics"]["catalog_only"], 10)
         self.assertIsNone(observed_pipeline_metrics([])["model_cache"]["hit_rate"])
-
-    def test_native_intent_projection_uses_owner_and_not_regular_groups(self):
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-        from alpha_research.application.queries.service import QueryService
-        from alpha_research.simulation.intent import SimulationIntent
-        from alpha_research.state.store import atomic_write_json
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            tasks = Mock()
-            tasks.workspace.return_value = root
-            tasks.binding.return_value = SimpleNamespace(
-                task_id="fixture", root=root, layout="shared",
-                owns=lambda path: not path.name.startswith("foreign"))
-            for workflow, directory, request in (
-                ("super", "super_runs", {"selection": "fixture", "combo": "fixture"}),
-                ("optimization", "optimization", {"variants": [{"expression": "rank(signal)"}]}),
-            ):
-                target = root / "state" / "research_v1_1" / directory
-                intent = SimulationIntent.prepare(workflow=workflow, run_id="r", batch_id="b",
-                                                  request=request, settings={})
-                atomic_write_json(target / "owned_simulation_intent.json", intent.snapshot)
-                atomic_write_json(target / "foreign_simulation_intent.json", intent.snapshot)
-                atomic_write_json(target / "bad_simulation_intent.json", {"status": "READ_BACK"})
-            queries = QueryService(root=root, tasks=tasks)
-            native = queries.native_simulations("fixture")
-            self.assertEqual(set(native), {"super", "optimization"})
-            for counts in native.values():
-                self.assertEqual(counts["prepared"], 1)
-                self.assertEqual(counts["unreadable"], 1)
-                self.assertEqual(counts["read_back"], 0)
-            self.assertEqual(queries.expression_queue("fixture")["published_groups"], 0)

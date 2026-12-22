@@ -29,16 +29,13 @@ class MechanismMemoryTests(unittest.TestCase):
         self.assertFalse(valid_evaluation_rule({**self.rule, "support_threshold": -1}, "comparison"))
 
     def test_sibling_outcomes_do_not_mix_evidence_or_fill_a_missing_readback(self):
-        from pathlib import Path
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        from alpha_research.workflows.regular.mechanism_memory import build_memory, incremental_feedback
-        from alpha_research.knowledge.mechanisms import MEMORY_CONTRACT
-        context = SimpleNamespace(batch_dir=Path("batch"), dataset_id="ds", research_id="fixture", scope={})
+        from tests.postgresql_instance import checkpoint_evidence
+        from alpha_research.workflows.regular.mechanism_memory import (
+            measured_experiments, project_incremental_experiments,
+        )
         hypothesis = {**self.hypothesis, "design": "standalone", "anchor_field": "a",
                       "mechanism_key": "k", "id": "h", "failure_criterion": "test",
                       "evaluation_rule": {**self.rule, "basis": "absolute"}}
-        structure = {"relationships": [hypothesis], "mechanism_memory_contract": MEMORY_CONTRACT}
         expressions = ["rank(a-b)", "rank(ts_mean(a-b,5))", "rank(ts_delta(a-b,5))"]
         plan = {"variants": [{"expression": expr, "comparison": {"relationship_id": "h"}}
                              for expr in expressions]}
@@ -46,12 +43,10 @@ class MechanismMemoryTests(unittest.TestCase):
                  "mechanism_key": "k", "hypothesis_id": "h", "metrics": {}, "gate_status": "PENDING",
                  "gate_failures": [], "source_ref": "fixture", "results_sha256": "r", "receipt_sha256": "s"}
                 for expr, n in zip(expressions, [1, -1])]
-        module = "alpha_research.workflows.regular.mechanism_memory"
-        with patch(module + ".semantic_definition_inputs", return_value={}), patch(
-                module + "._child_observations", return_value=list(reversed(rows))):
-            memory = build_memory(context, plan, structure, [{}])
-            feedback = incremental_feedback(context, plan, structure, [{}])
-        experiments = memory["experiments"]
+        saved = checkpoint_evidence(plan=plan, observations=list(reversed(rows)), hypothesis=hypothesis)
+        experiments = list(measured_experiments("fixture", "batch", saved["hypothesis"],
+                                                saved["plan"]["variants"], saved["observations"]))
+        feedback = project_incremental_experiments({"source_sha256": "fixture", "experiments": experiments})
         self.assertEqual([e["status"] for e in experiments], ["SUPPORTED", "FALSIFIED", "PROPOSED"])
         self.assertEqual([e["expression"] for e in experiments], expressions)
         self.assertEqual(len({e["experiment_id"] for e in experiments}), 3)

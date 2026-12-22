@@ -88,8 +88,7 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertFalse((ROOT / "alpha_research" / "agents" / "__main__.py").exists())
 
     def test_business_example_can_resolve_registered_roles_without_model_copy(self):
-        with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")):
+        with patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")):
             output = io.StringIO()
             with redirect_stdout(output):
                 result = research_main([
@@ -191,8 +190,7 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertFalse(result["brain_invoked"])
 
     def test_cli_list_is_offline_and_does_not_require_config(self):
-        with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
+        with patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
              patch("subprocess.run", side_effect=AssertionError("Agent called")):
             output=io.StringIO()
             with redirect_stdout(output):
@@ -203,8 +201,7 @@ class ModelRegistryTests(unittest.TestCase):
             self.assertFalse(rendered["provider_invoked"])
 
     def test_cli_inspect_assigns_llm_api_and_agent_runtime_without_calls(self):
-        with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
+        with patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
              patch("subprocess.run", side_effect=AssertionError("Agent called")):
             output=io.StringIO()
             with redirect_stdout(output):
@@ -226,13 +223,12 @@ class ModelRegistryTests(unittest.TestCase):
             })
 
     def test_cli_inspect_fails_closed_for_partial_assignment(self):
-        with tempfile.TemporaryDirectory() as td:
-            err=io.StringIO()
-            with redirect_stderr(err):
-                rc=research_main(["--lead", "codex",
-                                  "models", "inspect"])
-            self.assertEqual(rc,2)
-            self.assertIn("every configured role",err.getvalue())
+        err=io.StringIO()
+        with redirect_stderr(err):
+            rc=research_main(["--lead", "codex",
+                              "models", "inspect"])
+        self.assertEqual(rc,2)
+        self.assertIn("every configured role",err.getvalue())
 
 
 if __name__ == "__main__":

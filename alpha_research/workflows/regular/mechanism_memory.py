@@ -1,3 +1,7 @@
+from alpha_research.knowledge.mechanisms import experiment_outcome
+from alpha_research.state.fingerprint import fingerprint_json
+
+
 HISTORY_SCAN_LIMIT = 24
 
 def _experiments(hypothesis, variants, measured):
@@ -12,6 +16,22 @@ def _experiments(hypothesis, variants, measured):
     # Preserve the original identity and joint outcome of comparisons and
     # single-signal observations, including historical publications.
     yield None, measured
+
+
+def measured_experiments(research_id, batch_id, hypothesis, variants, observations):
+    """Keep sibling measurements separate when rebuilding from an ordered batch."""
+    key = hypothesis["mechanism_key"]
+    relevant = [row for row in observations if row["mechanism_key"] == key
+                and row["hypothesis_id"] == hypothesis["id"]]
+    identity = [research_id, batch_id, key, hypothesis["id"]]
+    for expression, rows in _experiments(hypothesis, variants, relevant):
+        yield {"mechanism_key": key, "hypothesis_id": hypothesis["id"], "expression": expression,
+               "field_ids": hypothesis["field_ids"], "evaluation_rule": hypothesis["evaluation_rule"],
+               "experiment_id": fingerprint_json(identity + ([expression] if expression else [])),
+               "observations": rows, **experiment_outcome(hypothesis, rows),
+               "conclusion_scope": "preregistered_experiment_only",
+               "general_effectiveness_proven": False, "out_of_sample": "unverified"}
+
 
 def project_incremental_experiments(record):
     rows = []

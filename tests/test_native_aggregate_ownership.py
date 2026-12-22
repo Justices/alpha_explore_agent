@@ -47,8 +47,8 @@ class NativeAggregateOwnershipTests(unittest.TestCase):
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[1] / "alpha_research" / "state"
-        for relative in ("native_codec.py", "runs.py"):
-            source = (root / relative).read_text(encoding="utf-8")
+        for relative in ("tasks.py", "batches.py", "simulations.py", "reviews.py"):
+            source = (root / "postgresql" / relative).read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.workflows", source)
 
 
