@@ -1,4 +1,5 @@
 <script setup>
+import {exportDatabaseRecord} from '../../shared/api/database.js'
 import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption } from 'element-plus'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/checkbox/style/css'
@@ -35,6 +36,7 @@ const {result:casePage,items:caseRows,error:caseError,loading:caseLoading,query:
 const {result:alphaPage,items:alphaRows,error:alphaError,loading:alphaLoading,query:alphaSearch,direction:alphaDirection,pageSize:alphaSize,go:goAlpha,search:searchAlpha,order:orderAlpha,resize:resizeAlpha,refresh:refreshAlphas}=alphaQuery
 function refreshLists(){return Promise.all([refreshCases(),refreshAlphas()])}
 watch(()=>store.refreshVersion,()=>{if(!caseLoading.value&&!alphaLoading.value)refreshLists()})
+const readOnly=computed(()=>casePage.value?.writable===false || alphaPage.value?.writable===false)
 const busy=ref(false),error=ref(''),notice=ref(''),upload=ref(null)
 const mode=ref('')
 const editingAlpha=ref(null)
@@ -88,7 +90,7 @@ async function persist(next) {
   try {
     assertEnvelope(next)
     const {body,etag}=await saveRecords(next,snapshot.value.etag)
-    snapshot.value={records:next,etag}
+    snapshot.value={...snapshot.value,records:next,etag}
     notice.value='服务端原子保存成功 · 研究任务 '+body.case_count+' · Alpha '+body.alpha_count
     await refreshLists()
   } catch(e) {
@@ -142,6 +144,7 @@ async function exportRecords(){
   busy.value=true;error.value=''
   try{
     await loadSnapshot()
+    if(snapshot.value.database)return await exportDatabaseRecord('manual',snapshot.value.etag)
     const blob=new Blob([JSON.stringify(snapshot.value.records,null,2)],{type:'application/json'})
     const url=URL.createObjectURL(blob)
     const a=document.createElement('a')
@@ -174,12 +177,14 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
   <StatePanel title="手工研究记录" :error="''" :loading="false" :empty="false">
     <ElAlert v-if="caseError||alphaError" type="error" :closable="false" show-icon :title="caseError||alphaError" />
     <p v-if="caseLoading||alphaLoading" class="notice">正在读取项目记录页…</p>
-    <p>手工记录仅保存在本地，不会启动回测或授予 Alpha 资格。修改表达式、设置或指标后，需要重新核对相关审核证据。</p>
+    <p>手工记录保存在{{casePage?.source==='postgresql'?'项目数据库':'本地'}}，不会启动回测或授予 Alpha 资格。修改表达式、设置或指标后，需要重新核对相关审核证据。</p>
+    <p v-if="readOnly" role="status">当前工作台仅有读取和导出权限。</p>
     <div class="actions">
-      <ElButton type="primary" :disabled="busy||editorOpen" @click="openEditor('case')">新建手工任务</ElButton>
-      <ElButton :disabled="busy||editorOpen||!casePage?.case_count" @click="openEditor('alpha')">新建手工 Alpha</ElButton>
+      <ElButton type="primary" :disabled="readOnly||busy||editorOpen" @click="openEditor('case')">新建手工任务</ElButton>
+      <ElButton :disabled="readOnly||busy||editorOpen||!casePage?.case_count" @click="openEditor('alpha')">新建手工 Alpha</ElButton>
+      <span v-if="editorOpen" role="status">编辑内容尚未保存，请保存或取消后导出</span>
       <ElButton :disabled="busy||editorOpen" @click="exportRecords">JSON 导出</ElButton>
-      <ElButton :disabled="busy||editorOpen" @click="upload?.click()">JSON 合并导入</ElButton>
+      <ElButton :disabled="readOnly||busy||editorOpen" @click="upload?.click()">JSON 合并导入</ElButton>
       <input ref="upload" type="file" accept="application/json,.json" hidden @change="importRecords" />
       <ElButton :disabled="busy" @click="resetSnapshot">刷新列表版本</ElButton>
     </div>
@@ -250,7 +255,7 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
         <p>{{ [c.dataset?'Dataset '+c.dataset:'',c.category?'Category '+c.category:'',c.delay!=null?'D'+c.delay:'',c.universe?'Universe '+c.universe:'',c.ppa?'PPA':''].filter(Boolean).join(' · ') || (c.workflow==='optimization'?'来源 Alpha '+(c.sourceId||'待补'):'范围待补') }}</p>
         <p>{{ c.objective || '研究目标待补' }}</p>
         <p>关联 Alpha：{{ c.alpha_count }}</p>
-        <div class="actions"><ElButton :disabled="busy||editorOpen||caseLoading" @click="openEditor('case',c)">查看与编辑研究任务</ElButton></div>
+        <div class="actions"><ElButton :disabled="readOnly||busy||editorOpen||caseLoading" @click="openEditor('case',c)">查看与编辑研究任务</ElButton></div>
       </article>
     </div>
     <p v-else-if="casePage" class="notice">当前查询没有匹配手工研究记录。</p>
@@ -262,7 +267,7 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
       <template #cell-c1="{row: a}">{{ a.alphaId || '未绑定' }}</template>
       <template #cell-c2="{row: a}">{{ a.case_name || '不存在' }}</template>
       <template #cell-c3="{row: a}">{{ a.receipt_present ? '仅有手工引用' : '待补' }}</template>
-      <template #cell-c4="{row: a}"><ElButton :disabled="busy||editorOpen||alphaLoading" @click="openEditor('alpha',a)">编辑与审核证据</ElButton></template>
+      <template #cell-c4="{row: a}"><ElButton :disabled="readOnly||busy||editorOpen||alphaLoading" @click="openEditor('alpha',a)">编辑与审核证据</ElButton></template>
     </DataTable>
     <PaginationControls :result="alphaPage" :page-size="alphaSize" :busy="alphaLoading||busy" @page="goAlpha" @size="resizeAlpha" />
   </StatePanel>

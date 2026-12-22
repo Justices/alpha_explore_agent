@@ -9,7 +9,7 @@ from alpha_research.domain.profile_semantic_schema import validate_semantic_body
 DIGEST = re.compile(r"[0-9a-f]{64}")
 KINDS = frozenset({"category_taxonomy", "scope_dataset_taxonomy", "dataset_taxonomy", "dataset_semantics", "research_direction",
                    "field_semantics", "field_family_semantics", "research_method", "signal_pattern",
-                   "data_feedback", "research_feedback", "native_research_feedback"})
+                   "research_directions", "research_patterns", "data_feedback", "research_feedback", "native_research_feedback"})
 
 
 def text_value(value, maximum=512):

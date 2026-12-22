@@ -1,5 +1,6 @@
 """Split CLI adapters must preserve command grammar and fail-closed defaults."""
 import io
+import os
 import json
 import tempfile
 import unittest
@@ -8,61 +9,51 @@ from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.cli import main
-from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.cli_commands.parser import build_parser
-from alpha_research.cli_commands.orchestration import ORCHESTRATION_COMMANDS
 
 
 class CliBoundaryTests(unittest.TestCase):
-    def test_grammar_declares_offline_and_production_entrypoints(self):
+    def test_grammar_declares_database_entrypoints(self):
         parser = build_parser()
-        with tempfile.TemporaryDirectory() as root:
-            for argv, command in (
-                (["--state-root", root, "status"], "status"),
-                (["--state-root", root, "orchestration-status", "0" * 32],
-                 "orchestration-status"),
-                (["--state-root", root, "brain-readonly-check", "--region",
-                  "USA", "--delay", "1", "--universe", "TOP3000"],
-                 "brain-readonly-check"),
-            ):
-                with self.subTest(command=command):
-                    parsed = parser.parse_args(argv)
-                    self.assertEqual(parsed.command, command)
-            self.assertIn("orchestration-release-gate", ORCHESTRATION_COMMANDS)
-            self.assertNotIn("brain-readonly-check", ORCHESTRATION_COMMANDS)
-            self.assertNotIn("run-super", ORCHESTRATION_COMMANDS)
+        for argv in (["status"], ["db-task", "--waiting"], ["db-catalog", "settings"], ["resume", "--task-id", "t"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(parser.parse_args(argv).command, argv[0])
+
+    def test_http_and_cli_launch_arguments_match_without_local_state(self):
+        from alpha_research.application.research_arguments import parse_research_arguments
+
+        for command in (["run-campaign", "--region", "USA", "--objective", "test", "--dataset", "demo"],
+                        ["plan-regular", "--region", "USA", "--delay", "1"],
+                        ["run-super", "--objective", "test", "--region", "EUR"],
+                        ["plan-super", "--objective", "test", "--region", "EUR"],
+                        ["plan-optimization", "--alpha-id", "AA"],
+                        ["run-optimization", "--alpha-id", "AA", "--objective", "test"]):
+            with self.subTest(command=command):
+                http = vars(parse_research_arguments(command))
+                cli = vars(build_parser().parse_args(command))
+                self.assertEqual(http, {k: cli[k] for k in http})
+                self.assertNotIn("state_root", http)
+        with self.assertRaises(ValueError):
+            parse_research_arguments(["recover", "path"])
 
     def test_status_adapter_requires_no_credentials_or_external_calls(self):
         with tempfile.TemporaryDirectory() as location:
             output, error = io.StringIO(), io.StringIO()
-            with (patch("alpha_research.cli.Gateway",
-                        side_effect=AssertionError("BRAIN access denied")),
-                  patch("alpha_research.cli.build_model_runtime",
-                        side_effect=AssertionError("paid model denied")),
+            with (patch.dict(os.environ, {}, clear=True),
+                  patch("alpha_research.application.cli.database_application", side_effect=AssertionError),
                   redirect_stdout(output), redirect_stderr(error)):
-                code = main(["--state-root", location, "status"])
-            self.assertEqual(code, 0, error.getvalue())
-            data = json.loads(output.getvalue())
-            self.assertIn("global_alpha_pool", data)
-            self.assertIn("unfinished_batches", data)
-            self.assertIn("campaigns", data)
+                code = main(["status"])
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(error.getvalue()), {"error": "DATABASE_NOT_CONFIGURED"})
+            self.assertEqual(output.getvalue(), "")
+            self.assertEqual(list(Path(location).iterdir()), [])
 
-    def test_probe_and_knowledge_commands_are_not_implicit_live(self):
-        from alpha_research.cli_commands.diagnostics import PROBE_COMMANDS
-        from alpha_research.cli_commands.knowledge import KNOWLEDGE_COMMANDS
-        self.assertIn("brain-readonly-check", PROBE_COMMANDS)
-        self.assertNotIn("tag-alpha", PROBE_COMMANDS)
-        self.assertNotIn("orchestration-run", KNOWLEDGE_COMMANDS)
-        with tempfile.TemporaryDirectory() as location:
-            out, err = io.StringIO(), io.StringIO()
-            with (patch("alpha_research.cli.Gateway",
-                        side_effect=AssertionError("no BRAIN before explicit opt-in")),
-                  redirect_stdout(out), redirect_stderr(err)):
-                result = main(["--state-root", location,
-                               "brain-readonly-check", "--region", "USA",
-                               "--delay", "1", "--universe", "TOP3000"])
-            self.assertEqual(result, 2)
-            self.assertIn("--allow-brain-read", err.getvalue())
+    def test_refresh_requires_explicit_permission(self):
+        with (patch("alpha_research.cli_commands.database_catalog.refresh_platform_catalog",
+                    side_effect=AssertionError("no BRAIN before explicit opt-in")),
+              redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err):
+            self.assertEqual(main(["db-catalog-refresh", "settings"]), 2)
+            self.assertEqual(json.loads(err.getvalue())["error"], "CATALOG_COMMAND_DENIED")
             self.assertEqual(out.getvalue(), "")
 
     def test_cli_and_canary_modules_follow_domain_boundaries(self):
@@ -71,11 +62,10 @@ class CliBoundaryTests(unittest.TestCase):
         self.assertTrue((package_root / "cli_commands" / "parser.py").is_file())
         parser_sections = package_root / "cli_commands" / "parser_sections"
         for section in (
-                "diagnostics", "models", "orchestration", "research",
-                "knowledge", "canary", "maintenance"):
+                "models", "research", "knowledge", "maintenance"):
             self.assertTrue((parser_sections / (section + ".py")).is_file())
-        canary_root = package_root / "workflows" / "regular" / "canary"
-        self.assertTrue((canary_root / "service.py").is_file())
+        canary_root = package_root / "orchestration" / "authority"
+        self.assertTrue((canary_root / "canary.py").is_file())
         for module in canary_root.glob("*.py"):
             source = module.read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.cli_commands", source, module.name)
@@ -98,74 +88,61 @@ class CliBoundaryTests(unittest.TestCase):
         cli_source = (package_root / "cli.py").read_text(encoding="utf-8")
         self.assertLessEqual(len(cli_source.splitlines()), 40)
         application_root = package_root / "application"
-        for module in (
-                "cli.py", "cli_guards.py", "cli_registry.py",
-                "research_application.py", "composition.py", "execution_resources.py",
-                "research_execution.py", "dependencies.py"):
+        for module in ("cli.py", "task_composition.py", "database_application.py", "database_supervisor.py",
+                       "database_research.py", "database_profiles.py"):
             self.assertTrue((application_root / module).is_file(), module)
-        self.assertLessEqual(
-            len((application_root / "research_application.py").read_text(
-                encoding="utf-8").splitlines()), 60)
+        self.assertNotIn("TaskRepository", cli_source)
+        self.assertNotIn("SingleWriterLock", cli_source)
         for module in application_root.rglob("*.py"):
             source = module.read_text(encoding="utf-8")
             self.assertNotIn("alpha_research.cli_commands", source, str(module))
-        status_adapter = package_root / "cli_commands" / "status.py"
-        self.assertLessEqual(len(status_adapter.read_text(encoding="utf-8").splitlines()), 30)
-        query_root = package_root / "application" / "queries" / "research"
-        for module in ("progress.py", "records.py", "record_details.py", "service.py"):
-            self.assertTrue((query_root / module).is_file(), module)
-        self.assertLessEqual(
-            len((query_root / "records.py").read_text(
-                encoding="utf-8").splitlines()), 180)
+        from alpha_research.state.postgresql.tasks import TaskQueries
+        for query in ("capacity", "report", "inspect", "model_totals", "waiting", "batches"):
+            self.assertTrue(callable(getattr(TaskQueries, query)), query)
+        with (patch("alpha_research.application.cli.open_database_tasks") as queries,
+              patch("alpha_research.application.cli.open_database_supervisor", side_effect=AssertionError),
+              patch("alpha_research.application.cli.database_application", side_effect=AssertionError),
+              redirect_stdout(io.StringIO()) as out):
+            queries.return_value.__enter__.return_value.capacity.return_value = {"waiting": 5}
+            self.assertEqual(main(["status"]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"storage": "postgresql", "waiting": 5})
 
-    def test_entry_guards_use_the_declared_live_command_set(self):
-        from types import SimpleNamespace
-        from alpha_research.application.cli_guards import validate_entry_guards
+    def test_file_launch_environment_cannot_reassert_authority(self):
+        with (patch.dict(os.environ, {"ALPHA_RESEARCH_TASK_LAUNCH_ID": "old"}),
+              patch("alpha_research.application.cli.database_application", side_effect=AssertionError),
+              redirect_stderr(io.StringIO()) as err):
+            self.assertEqual(main(["resume", "--task-id", "t"]), 2)
+            self.assertEqual(json.loads(err.getvalue()), {"error": "DATABASE_LEASE_REQUIRED"})
 
-        with tempfile.TemporaryDirectory() as location:
-            args = SimpleNamespace(command="run")
-            marker = SimpleNamespace(exists=lambda: True, is_symlink=lambda: False)
-            with patch("alpha_research.application.cli_guards.marker_path",
-                       return_value=marker), redirect_stderr(io.StringIO()):
-                self.assertEqual(validate_entry_guards(args, Path(location), None), 2)
-
-    def test_entry_guards_allow_non_live_command_in_mock_workspace(self):
-        from types import SimpleNamespace
-        from alpha_research.application.cli_guards import validate_entry_guards
-
-        with tempfile.TemporaryDirectory() as location:
-            args = SimpleNamespace(command="status")
-            marker = SimpleNamespace(exists=lambda: True, is_symlink=lambda: False)
-            with patch("alpha_research.application.cli_guards.marker_path",
-                       return_value=marker), redirect_stderr(io.StringIO()):
-                self.assertIsNone(validate_entry_guards(args, Path(location), None))
+    def test_research_discovery_requires_permission_and_operation_identity(self):
+        argv = ["cognition-research", "--region", "USA", "--delay", "1", "--universe", "TOP",
+                "--dataset", "demo"]
+        for incomplete in (["--operation-id", "a" * 32], ["--allow-model-call"]):
+            with self.subTest(flags=incomplete), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                build_parser().parse_args(argv + incomplete)
+        parsed = build_parser().parse_args(argv + ["--operation-id", "a" * 32, "--allow-model-call"])
+        self.assertEqual(parsed.dataset_id, "demo")
+        self.assertFalse(parsed.include_signal_patterns)
 
     def test_control_dispatch_is_split_by_command_responsibility(self):
         package_root = Path(__file__).resolve().parents[1] / "alpha_research"
         cli_root = package_root / "cli_commands"
-        self.assertLessEqual(
-            len((cli_root / "control_dispatch.py").read_text(
-                encoding="utf-8").splitlines()), 30)
-        for module in ("control_orchestration.py", "control_state.py",
-                       "control_auxiliary.py"):
+        for module in ("database_catalog.py", "database_tasks.py", "models.py"):
             self.assertTrue((cli_root / module).is_file(), module)
+        with (patch("alpha_research.application.cli.open_database_supervisor") as supervisor,
+              patch("alpha_research.application.cli.database_application", side_effect=AssertionError),
+              redirect_stdout(io.StringIO())):
+            pause = supervisor.return_value.__enter__.return_value.pause
+            pause.return_value = {}
+            self.assertEqual(main(["stop"]), 0)
+            pause.assert_called_once_with(True)
 
-    def test_orchestration_requires_roles_not_live_transport(self):
-        with tempfile.TemporaryDirectory() as location:
-            config_path = Path(location) / "config" / "nastu_quant.json"
-            config_path.parent.mkdir(parents=True)
-            config_path.write_text(json.dumps(DEFAULT_CONFIG), encoding="utf-8")
-            output, error = io.StringIO(), io.StringIO()
-            with (patch("alpha_research.cli.Gateway",
-                        side_effect=AssertionError("BRAIN access denied")),
-                  patch("alpha_research.cli.build_model_runtime",
-                        side_effect=AssertionError("paid model denied")),
-                  redirect_stdout(output), redirect_stderr(error)):
-                code = main(["--state-root", location,
-                             "orchestration-release-gate", "f" * 32])
-            self.assertEqual(code, 2)
-            self.assertIn("orchestration preparation failed: ResearchControlError", error.getvalue())
-            self.assertEqual(output.getvalue(), "")
+    def test_old_workspace_commands_are_unavailable(self):
+        for command in ("orchestration-status", "orchestration-release-gate", "brain-readonly-check",
+                        "db-catalog-project", "sync-backtest-cache"):
+            with self.subTest(command=command), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+                main([command])
+            self.assertIn("invalid choice", err.getvalue())
 
 
 if __name__ == "__main__":

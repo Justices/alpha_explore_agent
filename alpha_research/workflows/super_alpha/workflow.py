@@ -1,8 +1,6 @@
-"""One admitted Super research session over bounded native selection/combo runs."""
-
 from alpha_research.domain.requests import SuperRequest
-from alpha_research.workflows.outcomes import native_outcome
 
+from alpha_research.workflows.outcomes import native_outcome
 
 class SuperWorkflow:
     def __init__(self, *, iterations, recovery):

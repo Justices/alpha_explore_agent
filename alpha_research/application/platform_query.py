@@ -1,41 +1,51 @@
-"""Resource owner for a model-free platform query process."""
+"""Open the account only for an explicitly authorized catalog refresh."""
 
-from dataclasses import dataclass
-import os
-from pathlib import Path
-
-from alpha_research.integrations.brain.client import BrainHttpClient
-from alpha_research.integrations.brain.runtime.account import BrainAccountRuntime
-from alpha_research.integrations.brain.runtime.bindings import TaskCapacityBinding
-from alpha_research.state.paths import default_state_root
-from alpha_research.state.store import StopSignals
+from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 
 
-@dataclass
-class PlatformQueryResources:
-    account: BrainAccountRuntime
-    runtime: object
+class PlatformQuery:
+    """The diagnostic bridge cannot launch a research job or issue a simulation."""
+
+    def __init__(self, account):
+        self.account = account
+        self.runtime = self
+
+    def dispatch(self, command, params):
+        from alpha_research.application.catalog_composition import open_catalog_queries
+        from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
+        from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
+
+        if command == "validate_simulation_settings":
+            from alpha_research.integrations.brain.runtime.settings import SimulationSettings
+            return SimulationSettings.validate(params["settings"])
+
+        if command in ("get_platform_setting_options", "get_simulation_settings_schema", "readonly_probe_datasets",
+                       "get_datasets", "get_dataset_details", "get_datafields", "get_operators", "get_themes"):
+            if command in ("get_platform_setting_options", "get_simulation_settings_schema"):
+                key = CatalogKey("settings")
+            elif command in ("get_operators", "get_themes"):
+                key = CatalogKey(command[4:])
+            else:
+                fields = command == "get_datafields"
+                with catalog_stage("CATALOG_SCOPE"):
+                    if command == "get_dataset_details" and not params.get("dataset_id"):
+                        raise CatalogStorageError("INVALID_CATALOG_IDENTITY")
+                    key = CatalogKey("fields" if fields else "datasets", params.get("region"), params.get("delay"),
+                                     params.get("universe"), params.get("dataset_id") if fields else None)
+            with catalog_stage("CATALOG_SNAPSHOT_READ"), open_catalog_queries() as reader:
+                _, doc = reader.document(key)
+            if command == "get_dataset_details":
+                return next((row for row in doc[key.rows_key] if row.get("id") == params["dataset_id"]), None)
+            if command == "get_simulation_settings_schema":
+                return doc["simulation_settings_schema"]
+            return doc if key.kind == "settings" else doc[key.rows_key]
+        if command == "get_alpha_details":
+            return self.account.alpha(params["alpha_id"])
+        raise ValueError("Operation requires the database research service")
 
     def close(self):
         self.account.close()
 
 
-def build_platform_query(*, credentials=None, state_root=None):
-    state = Path(
-        state_root
-        or os.environ.get("NASTU_QUANT_STATE_DIR")
-        or default_state_root() / "state"
-    ).resolve()
-    client = BrainHttpClient(credentials=credentials)
-    account = None
-    try:
-        account = BrainAccountRuntime(state, client=client)
-        binding = TaskCapacityBinding(state, state, 0, None, None, account.runtime_id)
-        runtime = account.open_task(binding, stop_signals=StopSignals(state))
-        return PlatformQueryResources(account, runtime)
-    except BaseException:
-        if account is not None:
-            account.close()
-        else:
-            client.close()
-        raise
+def build_platform_query(*, credentials=None):
+    return PlatformQuery(DatabaseAccount(credentials=credentials))

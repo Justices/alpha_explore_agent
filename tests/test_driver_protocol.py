@@ -18,7 +18,9 @@ class TestDriver(unittest.TestCase):
 
     def run_driver(self, commands):
         env = dict(os.environ)
-        env["NASTU_QUANT_STATE_DIR"] = self.tmp.name
+        for key in list(env):
+            if key.startswith("ALPHA_RESEARCH_DB_"):
+                env.pop(key)
         env["BRAIN_FLOW_HOME"] = str(Path(self.tmp.name) / "absent-reference-repository")
         env["BRAIN_PYTHON"] = str(Path(self.tmp.name) / "absent-interpreter")
         env.pop("BRAIN_CREDENTIALS_FILE", None)
@@ -43,12 +45,16 @@ class TestDriver(unittest.TestCase):
     def test_missing_platform_credentials_fails_without_network(self):
         proc, responses = self.run_driver([
             {"cmd": "get_dataset_details", "dataset_id": "analyst69"},
+            {"cmd": "get_dataset_details", "dataset_id": "analyst69",
+             "region": "USA", "delay": 1, "universe": "TOP3000"},
             {"cmd": "shutdown"}])
         self.assertEqual(proc.returncode, 0)
         self.assertFalse(responses[1]["ok"])
-        self.assertEqual(responses[1]["error_code"], "CATALOG_CREDENTIALS_UNAVAILABLE")
-        self.assertEqual(responses[1]["error_stage"], "CATALOG_ACCOUNT_IDENTITY")
-        self.assertEqual(responses[2]["stage"], "shutdown")
+        self.assertEqual(responses[1]["error_code"], "CATALOG_REQUEST_REJECTED")
+        self.assertEqual(responses[1]["error_stage"], "CATALOG_SCOPE")
+        self.assertEqual(responses[2]["error_code"], "CATALOG_DATABASE_UNAVAILABLE")
+        self.assertEqual(responses[2]["error_stage"], "CATALOG_SNAPSHOT_READ")
+        self.assertEqual(responses[3]["stage"], "shutdown")
 
 
 if __name__ == "__main__":

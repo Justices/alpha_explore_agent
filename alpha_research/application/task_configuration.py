@@ -4,13 +4,10 @@ A browser selects registry IDs, never transport definitions, provider payloads,
 or credentials. No function here invokes a model or BRAIN endpoint.
 """
 
-from pathlib import Path
-import json
 
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.state.store import atomic_write_json
 
-from alpha_research.config import config_path, is_default_config_path, load_config
+from alpha_research.config import default_config, load_config
 from alpha_research.state.paths import expand_path
 
 from alpha_research.agents.readiness import inspect_live_model_roles
@@ -33,27 +30,20 @@ def _argument(agent_args, name):
     return None
 
 
-def registry_path(agent_args, root):
+def registry_path(agent_args):
     configured = _argument(agent_args, "--registry")
     if configured:
         return expand_path(configured).absolute()
-    override = Path(root) / "config" / "model_registry.json"
-    return override if override.exists() else bundled_registry_path()
+    return bundled_registry_path()
 
 
-def research_config_path(agent_args, root):
+def initialize_research_config(agent_args):
+    """Only explicitly selected configuration may override deployment defaults."""
     configured = _argument(agent_args, "--config")
-    return expand_path(configured).absolute() if configured else config_path(root)
-
-
-def initialize_research_config(agent_args, root):
-    """Use the CLI's canonical config contract, including default initialization.
-
-    Never create a missing custom config or overwrite invalid Scope data.
-    """
-    path = research_config_path(agent_args, root)
+    if configured is None:
+        return default_config()
     try:
-        return load_config(path, initialize=is_default_config_path(path, root))
+        return load_config(expand_path(configured).absolute(), initialize=False)
     except FileNotFoundError as exc:
         raise ValueError("指定的研究配置文件不存在，请检查 --config 路径") from exc
     except (OSError, ValueError, RuntimeError) as exc:
@@ -62,12 +52,12 @@ def initialize_research_config(agent_args, root):
         ) from exc
 
 
-def listed_models(agent_args, root):
+def listed_models(agent_args):
     """Return no-secret metadata for the UI selection controls."""
-    return describe_registry(load_registry(registry_path(agent_args, root)))
+    return describe_registry(load_registry(registry_path(agent_args)))
 
 
-def checked_selection(payload, agent_args, root):
+def checked_selection(payload, agent_args):
     """Return immutable role IDs and the effective profile fingerprint.
 
     This preflight checks local prerequisites only. A healthy executable or
@@ -82,13 +72,13 @@ def checked_selection(payload, agent_args, root):
         )
     ):
         raise ValueError("研究启动必须明确选择 Lead 与 Executor 模型")
-    config = initialize_research_config(agent_args, root)
+    config = initialize_research_config(agent_args)
     # Validate the accounting contract and fixed model routing before launch.
     # Accumulated calls and tokens are statistics, not execution quotas.
     validate_policy(config.get("model_governance"))
     ready = inspect_live_model_roles(
         config,
-        registry_path(agent_args, root),
+        registry_path(agent_args),
         lead=payload["lead"],
         executor=payload["executor"],
     )
@@ -109,13 +99,12 @@ def checked_selection(payload, agent_args, root):
 
 
 class TaskConfiguration:
-    def __init__(self, *, root, arguments):
-        self.root = Path(root).resolve()
+    def __init__(self, *, arguments):
         self.arguments = tuple(arguments)
 
     def snapshot(self, selection):
-        config = initialize_research_config(self.arguments, self.root)
-        source = registry_path(self.arguments, self.root)
+        config = initialize_research_config(self.arguments)
+        source = registry_path(self.arguments)
         if source.is_symlink():
             raise ValueError("model registry symlink forbidden")
         registry = load_registry(source)
@@ -123,7 +112,6 @@ class TaskConfiguration:
             pinned = checked_selection(
                 {key: selection[key] for key in ("lead", "executor")},
                 self.arguments,
-                self.root,
             )
             if pinned != selection:
                 raise ValueError("model selection changed while creating the task")
@@ -133,39 +121,3 @@ class TaskConfiguration:
         }
 
     digest = staticmethod(fingerprint_json)
-
-    def pin(self, directory, snapshot):
-        directory = Path(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        hashes = {}
-        for key, name in (
-            ("config", "nastu_quant.json"),
-            ("registry", "model_registry.json"),
-        ):
-            path = directory / name
-            value = snapshot[key]
-            if path.is_symlink() or path.parent.is_symlink():
-                raise ValueError("task configuration symlink forbidden")
-            if path.exists():
-                if self.digest(
-                    json.loads(path.read_text(encoding="utf-8"))
-                ) != self.digest(value):
-                    raise ValueError(
-                        "partial task configuration differs from the operation receipt"
-                    )
-            else:
-                atomic_write_json(path, value)
-            hashes[key + "_sha256"] = self.digest(value)
-        return hashes
-
-    def verify(self, directory, row):
-        for key, name in (
-            ("config_sha256", "nastu_quant.json"),
-            ("registry_sha256", "model_registry.json"),
-        ):
-            path = Path(directory) / name
-            if (
-                path.is_symlink()
-                or self.digest(json.loads(path.read_text(encoding="utf-8"))) != row[key]
-            ):
-                raise ValueError("task configuration changed after admission")

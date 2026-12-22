@@ -13,12 +13,12 @@ export async function readAgentStatus({view='full',...options}={}) {
 }
 
 export async function readRecords(options) {
-  const { body, etag } = await getJson('/api/workbench-records', options)
+  const { body, etag, database } = await getJson('/api/workbench-records', options)
   if (body?.version !== 1 || !Array.isArray(body.cases) || !Array.isArray(body.alphas)) {
     throw new Error('工作台记录契约不匹配（期望 version=1）')
   }
   // Read-only trial must not write without the existing If-Match contract.
-  return { records: body, etag }
+  return { records: body, etag, ...(database ? {database:true} : {}) }
 }
 
 export async function readLaunchStatus(options) {

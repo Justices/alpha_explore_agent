@@ -2,11 +2,8 @@
 
 import os
 from copy import deepcopy
+from alpha_research.state.deployment_environment import without_database_settings
 from alpha_research.agents.router import RoleRouter
-from alpha_research.agents.invocation import ModelInvocationService
-from alpha_research.agents.governance import ModelCallLedger
-from alpha_research.integrations.model.journal import ModelCallJournal
-from alpha_research.integrations.model.invocation_lifecycle import ProviderInvocationLifecycle
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.providers.cli import (
     CLI_COMMANDS,
@@ -22,7 +19,7 @@ from alpha_research.integrations.model.providers.mock import MockModelProvider
 
 class ModelProviderRegistry:
     def __init__(self, *, environ=None, sdk_factory=None):
-        self.environ = dict(os.environ if environ is None else environ)
+        self.environ = without_database_settings(os.environ if environ is None else environ)
         self.sdk_factory = sdk_factory
 
     def build(self, config):
@@ -59,16 +56,3 @@ def build_model_runtime(config):
             "model runtime requires provider=role_router and registered roles"
         )
     return RoleRouter(config, backend_factory=ModelProviderRegistry().build)
-
-
-def build_model_invocations(model, state_root, *, governance=None, in_flight=None):
-    journal = ModelCallJournal(state_root)
-    return ModelInvocationService(
-        model,
-        in_flight=in_flight,
-        journal=journal,
-        lifecycle=ProviderInvocationLifecycle(journal),
-        budget=ModelCallLedger(state_root, governance)
-        if governance is not None
-        else None,
-    )

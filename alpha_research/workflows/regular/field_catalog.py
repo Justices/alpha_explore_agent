@@ -1,10 +1,6 @@
 """Deterministic field-catalog admission and persisted Campaign field pools."""
-from random import sample
 
-from alpha_research.progress import write_progress
-from alpha_research.state.store import atomic_write_json, read_json
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.scope import SCOPE_KEYS
 
 
 def _rows(payload):
@@ -64,42 +60,3 @@ def _passes_field_prefilter(row, *, allow_missing_metadata=False):
     return (coverage_ok(coverage) and coverage_ok(date_coverage)
             and ((allow_missing_metadata and alpha_count is None)
                  or (type(alpha_count) is int and 0 <= alpha_count <= 800)))
-
-
-def _campaign_field_pool(path, fields, dataset_id, scope, *, allow_missing_metadata=False):
-    admissible = _admissible_field_rows(fields, dataset_id, allow_missing_metadata=allow_missing_metadata)
-    eligible = {field_id: row for field_id, row in admissible.items()
-                if _passes_field_prefilter(row, allow_missing_metadata=allow_missing_metadata)}
-    identity = {"dataset_id": dataset_id, "scope": {key: scope[key] for key in SCOPE_KEYS}}
-    saved = None
-    if path.exists():
-        saved = read_json(path)
-        if not isinstance(saved, dict) or any(saved.get(key) != value
-                                               for key, value in identity.items()):
-            raise ResearchError("saved Campaign field pool does not match the Dataset scope")
-        field_ids = saved.get("field_ids")
-        if (not isinstance(field_ids, list) or not 1 <= len(field_ids) <= 100
-                or any(not isinstance(key, str) or key not in admissible for key in field_ids)
-                or len(set(field_ids)) != len(field_ids)):
-            raise ResearchError("saved Campaign field pool cannot be verified against live fields")
-    if not eligible:
-        write_progress(f"{dataset_id} · {len(admissible)} 个可读字段中，没有字段满足覆盖率和 Alpha 数量预筛选")
-        raise ResearchError("no fields pass instrument coverage >= 50%, date coverage >= 50%, and Alpha count <= 800")
-    if saved is not None and all(field_id in eligible for field_id in saved["field_ids"]):
-        field_ids = saved["field_ids"]
-        selection = "复用已保存的字段池"
-    else:
-        field_ids = list(eligible)
-        selection = "使用全部预筛通过的字段"
-        if len(field_ids) > 100:
-            field_ids = sample(field_ids, 100)
-            selection = "预筛后随机抽样"
-        if saved is not None:
-            selection = f"重新筛选字段池 · {selection}"
-    pool = {**identity, "eligible_count": len(eligible), "field_ids": field_ids}
-    if saved != pool:
-        atomic_write_json(path, pool)
-    write_progress(f"{dataset_id} · {selection} · 目录 {len(fields)} 条，可读 {len(admissible)} 条，"
-                   f"预筛通过 {len(eligible)} 条，"
-                   f"选入 {len(field_ids)} 条 · {path}")
-    return [eligible[field_id] for field_id in field_ids]

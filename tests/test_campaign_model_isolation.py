@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from alpha_research.agents.decisions import DecisionIdentity
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
 from alpha_research.application.queries.task_actions import action_projection, resolve_task_action
-from alpha_research.application.research_requests import ResearchRequestResolver
+from alpha_research.application.research_requests import campaign_recovery
 from alpha_research.cli_commands.parser import build_parser
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 from alpha_research.integrations.model.errors import ModelError
@@ -139,8 +139,9 @@ class CampaignModelIsolationTests(unittest.TestCase):
                          action_token=view["action_tokens"]["attribute"]), cid)
         args, _ = TaskRecoveryPlanner().command(self.binding, self.task, cid, "regular", attribution_only=True)
         self.assertEqual(args, ["run-campaign", "--resume-campaign=" + cid, "--attribution-only"])
-        resolved = ResearchRequestResolver(self.root, {}).resolve(build_parser().parse_args(args))
-        self.assertEqual(resolved.recovery.kind, "attribution")
+        recovery = campaign_recovery(build_parser().parse_args(args))
+        self.assertEqual(recovery["command"], "attribution")
+        self.assertEqual(recovery["task_id"], cid)
         self.reviews.reset_mock()
         def restore(identity, receipt):
             self.assertEqual(identity, "regular:campaign:" + cid)

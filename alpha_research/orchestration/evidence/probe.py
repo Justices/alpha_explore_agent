@@ -1,18 +1,6 @@
-"""Explicitly authorized, narrowly scoped BRAIN read-only connectivity probe.
-
-The caller must grant this probe separately via --allow-brain-read. The
-Gateway and its driver both enforce the same two-command whitelist. The
-authentication POST is the platform's required login handshake; no
-simulation POST, Alpha tag, upload or submission can be issued here.
-"""
 import re
 
-from alpha_research.integrations.brain.gateway import READONLY_PROBE_COMMANDS
-
 _ALLOWED = frozenset({"get_platform_setting_options", "readonly_probe_datasets"})
-if READONLY_PROBE_COMMANDS != _ALLOWED:
-    raise RuntimeError("read-only Gateway contract drift")
-
 
 def run_readonly_probe(gateway, *, region, delay, universe):
     if (not isinstance(region, str)

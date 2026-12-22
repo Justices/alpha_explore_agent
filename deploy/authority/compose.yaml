@@ -20,6 +20,7 @@ services:
     init: true
     restart: unless-stopped
     environment:
+      ALPHA_RESEARCH_DB_AUTHORITY_DSN: ${ALPHA_RESEARCH_DB_AUTHORITY_DSN:?isolated PostgreSQL DSN required}
       ALPHA_RESEARCH_AUTHORITY_API_TOKEN_FILE: /run/alpha-research/api-token
       ALPHA_RESEARCH_AUTHORITY_ADMIN_TOKEN_FILE: /run/alpha-research/admin-token
       BRAIN_USERNAME: ""
@@ -36,8 +37,5 @@ services:
         source: ./private
         target: /run/alpha-research
         read_only: true
-      - type: bind
-        source: ./state
-        target: /var/lib/alpha-research
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m

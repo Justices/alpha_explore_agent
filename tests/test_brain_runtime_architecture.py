@@ -32,7 +32,7 @@ class BrainRuntimeArchitectureTests(unittest.TestCase):
         source = (self.brain / "runtime" / "transport.py").read_text(encoding="utf-8")
         self.assertIn("class BrainTransport:", source)
         self.assertIn("self.client.request(", source)
-        composition = (self.brain.parents[1] / "application" / "platform_query.py").read_text(encoding="utf-8")
+        composition = (self.brain / "runtime" / "database_account.py").read_text(encoding="utf-8")
         self.assertIn("BrainHttpClient(credentials=credentials)", composition)
 
 

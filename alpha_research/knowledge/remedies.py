@@ -2,30 +2,15 @@
 import copy
 from datetime import datetime
 import json
-from pathlib import Path
-from alpha_research.state.store import atomic_write_json, verify_prereg
 from alpha_research.knowledge.common import KnowledgeError, _sha256, _matches_preconditions
 
 
 class RemedyRepository:
-    def __init__(self, *, runs_root, knowledge_root, journal):
-        self.runs_root = runs_root
-        self.knowledge_root = knowledge_root
-        self.remedies_path = knowledge_root / "remedies.json"
+    def __init__(self, journal):
         self.journal = journal
 
     def load(self):
-        self.knowledge_root.mkdir(parents=True, exist_ok=True)
-        if not self.remedies_path.exists():
-            atomic_write_json(self.remedies_path, {"schema_version": 1, "entries": []})
-        try:
-            payload = json.loads(self.remedies_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise KnowledgeError("remedies.json is unreadable") from exc
-        if not isinstance(payload, dict) or payload.get("schema_version") != 1 or not isinstance(payload.get("entries"), list):
-            raise KnowledgeError("remedies.json schema is unsupported")
-        return payload["entries"]
-
+        return self.journal.remedies()
 
     def lookup_remedies(self, signatures, field_facts=None, include_historical=False):
         field_facts = field_facts or {}
@@ -55,7 +40,7 @@ class RemedyRepository:
         return {"verified": candidates, "historical": historical}
 
 
-    def record_remedy_outcome(self, reference: dict, diagnosis: dict, batch_dir: Path):
+    def record_remedy_outcome(self, reference: dict, diagnosis: dict, batch_id: str):
         """Record a remedy batch once; the target gate signature is measured, not inferred."""
         remedy_id = reference.get("remedy_id")
         entries = self.load()
@@ -66,8 +51,10 @@ class RemedyRepository:
         outcomes = entry.setdefault("outcomes", [])
         if not isinstance(outcomes, list):
             raise KnowledgeError("remedy outcome history schema is unsupported")
-        batch_ref = str(Path(batch_dir).resolve())
-        if any(row.get("batch") == batch_ref for row in outcomes if isinstance(row, dict)):
+        previous = copy.deepcopy(entry)
+        if not isinstance(batch_id, str) or not batch_id.strip():
+            raise KnowledgeError("batch ID required")
+        if any(row.get("batch_id") == batch_id for row in outcomes if isinstance(row, dict)):
             return entry
         if entry.get("status") != "verified":
             raise KnowledgeError("remedy status changed before outcome was recorded")
@@ -86,7 +73,7 @@ class RemedyRepository:
             raise KnowledgeError("remedy usage counters must be non-negative integers")
         entry["uses"] = uses + 1
         entry["successes"] = successes + int(successful)
-        outcomes.append({"batch": batch_ref,
+        outcomes.append({"batch_id": batch_id,
                          "diagnosis_id": diagnosis.get("diagnosis_id"),
                          "source_diagnosis_id": reference.get("diagnosis_id"),
                          "source_alpha_id": reference.get("source_alpha_id"),
@@ -105,143 +92,21 @@ class RemedyRepository:
         outcomes[-1].update({"uses_after": entry["uses"],
                              "successes_after": entry["successes"],
                              "status_after": entry.get("status")})
-        atomic_write_json(self.remedies_path, {"schema_version": 1, "entries": entries})
-        return entry
-
+        return self.journal.record_remedy(entry, previous, {"action": "record_outcome", "batch_id": batch_id})
 
     def _verified_remedy_evidence(self, evidence):
         if not isinstance(evidence, list) or not evidence:
-            raise KnowledgeError(
-                "verified remedies require batch, alpha_id and measured_change evidence"
-            )
-        verified_refs = []
+            raise KnowledgeError("verified remedies require reviewed observations")
+        refs = []
         for row in evidence:
-            if (not isinstance(row, dict) or
-                    any(not isinstance(row.get(key), str) or not row[key].strip()
-                        for key in ("batch", "alpha_id", "measured_change"))):
-                raise KnowledgeError(
-                    "verified remedies require batch, alpha_id and measured_change evidence"
-                )
-            batch_ref = row["batch"].strip()
-            alpha_id = row["alpha_id"].strip()
-            try:
-                candidate = Path(batch_ref)
-                if not candidate.is_absolute():
-                    if candidate.parts and candidate.parts[0] == self.runs_root.name:
-                        candidate = self.runs_root.parent / candidate
-                    else:
-                        candidate = self.runs_root / candidate
-                batch_dir = candidate.resolve()
-            except (OSError, ValueError) as exc:
-                raise KnowledgeError("verified remedy batch path is invalid") from exc
-            if not batch_dir.is_relative_to(self.runs_root) or not batch_dir.is_dir():
-                raise KnowledgeError(
-                    "verified remedy batch must be a local directory under runs_root"
-                )
-
-            prereg_path = batch_dir / "prereg.json"
-            state_path = batch_dir / "state.json"
-            intent_path = batch_dir / "simulation_intent.json"
-            simulation_path = batch_dir / "simulation_raw.json"
-            recovery_path = batch_dir / "recovery.json"
-            results_path = batch_dir / "results.json"
-            try:
-                prereg_raw = prereg_path.read_bytes()
-                state = json.loads(state_path.read_text(encoding="utf-8"))
-                intent_raw = intent_path.read_bytes()
-                intent = json.loads(intent_raw.decode("utf-8"))
-                gate_raw = (batch_dir / "gate.json").read_bytes()
-                saved_gate = json.loads(gate_raw.decode("utf-8"))
-                results_raw = results_path.read_bytes()
-                results = json.loads(results_raw.decode("utf-8"))
-                prereg = json.loads(prereg_raw.decode("utf-8"))
-                if simulation_path.exists():
-                    simulation_raw_raw = simulation_path.read_bytes()
-                    simulation_raw = json.loads(simulation_raw_raw.decode("utf-8"))
-                    recovery_raw = None
-                    recovery = None
-                else:
-                    recovery_raw = recovery_path.read_bytes()
-                    recovery = json.loads(recovery_raw.decode("utf-8"))
-                    simulation_raw_raw = None
-                    simulation_raw = None
-            except (OSError, UnicodeDecodeError, ValueError) as exc:
-                raise KnowledgeError(
-                    f"verified remedy batch is missing readable prereg/state/intent/gate/results and simulation or recovery evidence: {batch_dir}"
-                ) from exc
-            try:
-                prereg_is_locked = (isinstance(state, dict) and
-                                    verify_prereg(prereg_path, state))
-            except (OSError, AttributeError, TypeError):
-                prereg_is_locked = False
-            if not isinstance(prereg, dict) or not prereg_is_locked:
-                raise KnowledgeError(
-                    "verified remedy batch preregistration is invalid or its hash does not match"
-                )
-            intent_alpha_ids = intent.get("alpha_ids") if isinstance(intent, dict) else None
-            if (not isinstance(intent, dict) or intent.get("status") != "READ_BACK" or
-                    not isinstance(intent_alpha_ids, list) or
-                    alpha_id not in intent_alpha_ids):
-                raise KnowledgeError(
-                    f"verified remedy batch is not closed with alpha read-back: {batch_dir}"
-                )
-            recovery_digest = None
-            if simulation_raw is not None:
-                raw_rows = (simulation_raw.get("alpha_results")
-                            if isinstance(simulation_raw, dict) else None)
-                if isinstance(simulation_raw, dict) and simulation_raw.get("alpha_id"):
-                    raw_rows = [simulation_raw]
-                if (not isinstance(raw_rows, list) or
-                        not any(isinstance(item, dict) and item.get("alpha_id") == alpha_id
-                                for item in raw_rows)):
-                    raise KnowledgeError(
-                        f"verified remedy Alpha is absent from saved simulation response: {alpha_id}"
-                    )
-                simulation_digest = _sha256(simulation_raw_raw)
-            else:
-                variants = prereg.get("variants")
-                matched = recovery.get("matched") if isinstance(recovery, dict) else None
-                missing = recovery.get("missing") if isinstance(recovery, dict) else None
-                try:
-                    alpha_index = intent_alpha_ids.index(alpha_id)
-                    expression = variants[alpha_index].get("expression")
-                except (AttributeError, IndexError, TypeError, ValueError):
-                    expression = None
-                if (not isinstance(variants, list) or
-                        not isinstance(matched, dict) or not isinstance(missing, list) or
-                        missing or not isinstance(expression, str) or
-                        matched.get(expression) != alpha_id):
-                    raise KnowledgeError(
-                        f"verified remedy Alpha is absent from saved recovery mapping: {alpha_id}"
-                    )
-                recovery_digest = _sha256(recovery_raw)
-                simulation_digest = None
-            readback = results.get("readback") if isinstance(results, dict) else None
-            gate = results.get("gate") if isinstance(results, dict) else None
-            alpha_readback = readback.get(alpha_id) if isinstance(readback, dict) else None
-            details = (alpha_readback.get("details")
-                       if isinstance(alpha_readback, dict) else None)
-            if (not isinstance(readback, dict) or
-                    not isinstance(details, dict) or details.get("id") != alpha_id or
-                    not isinstance(gate, dict) or not isinstance(gate.get(alpha_id), dict) or
-                    not isinstance(saved_gate, dict) or
-                    saved_gate.get(alpha_id) != gate.get(alpha_id) or
-                    not isinstance(gate[alpha_id].get("status"), str) or
-                    not gate[alpha_id]["status"].strip()):
-                raise KnowledgeError(
-                    f"verified remedy alpha is absent from saved readback or gate: {alpha_id}"
-                )
-            verified_refs.append({
-                "batch": str(batch_dir), "alpha_id": alpha_id,
-                "prereg_sha256": _sha256(prereg_raw),
-                "simulation_raw_sha256": simulation_digest,
-                "recovery_sha256": recovery_digest,
-                "gate_sha256": _sha256(gate_raw),
-                "results_sha256": _sha256(results_raw),
-                "intent_sha256": _sha256(intent_raw),
-            })
-        return verified_refs
-
+            if not isinstance(row, dict) or any(not isinstance(row.get(key), str) or not row[key].strip()
+                                                for key in ("batch_id", "alpha_id", "measured_change")):
+                raise KnowledgeError("batch ID, Alpha ID and measured change required")
+            ref = self.journal.observation(row["batch_id"], row["alpha_id"])
+            if not ref:
+                raise KnowledgeError("verified remedy requires a completed batch, readback and review")
+            refs.append(ref)
+        return refs
 
     def _reviewed_remedy_evidence_state(self, entry):
         history = entry.get("review_history")
@@ -317,12 +182,7 @@ class RemedyRepository:
                  "remedy_id": remedy_id, "operator": operator.strip(),
                  "after_sha256": _sha256(json.dumps(
                      entry, ensure_ascii=False, sort_keys=True).encode("utf-8"))}
-        self.journal.commit_with_audit(
-            self.remedies_path,
-            {"schema_version": 1, "entries": [*entries, entry]},
-            {"schema_version": 1, "entries": entries}, event)
-        return entry
-
+        return self.journal.record_remedy(entry, None, event)
 
     def review_remedy(self, remedy_id: str, status: str, *, reviewer: str, reason: str):
         allowed = {"pending_review", "verified", "falsified", "void"}
@@ -343,7 +203,7 @@ class RemedyRepository:
             entry.get("evidence"), ensure_ascii=False, sort_keys=True,
             separators=(",", ":")).encode("utf-8"))
                            if status == "verified" else None)
-        previous_entries = copy.deepcopy(entries)
+        previous = copy.deepcopy(entry)
         old_status = entry.get("status")
         stamp = datetime.now().astimezone().isoformat()
         entry["status"] = status
@@ -356,7 +216,5 @@ class RemedyRepository:
                  "to_status": status, "reviewer": reviewer.strip(),
                  "reason": reason.strip(), "evidence_refs": evidence_refs,
                  "evidence_sha256": evidence_sha256}
-        self.journal.commit_with_audit(
-            self.remedies_path, {"schema_version": 1, "entries": entries},
-            {"schema_version": 1, "entries": previous_entries}, event)
+        self.journal.record_remedy(entry, previous, event)
         return entry

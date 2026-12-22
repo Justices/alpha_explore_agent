@@ -1,14 +1,9 @@
-"""Observed component deltas, never an automatic effectiveness or Candidate verdict."""
 import math
+
 from collections import Counter
-from pathlib import Path
-
-from alpha_research.state.store import read_json
-
 
 def _finite(value):
     return type(value) in (int, float) and math.isfinite(value)
-
 
 def compare_structures(variants, observations):
     comparisons, stages, shapes = [], Counter(), Counter()
@@ -43,36 +38,6 @@ def compare_structures(variants, observations):
             "structure_counts": dict(shapes), "comparisons": comparisons,
             "out_of_sample": "unverified", "effectiveness_proven": False,
             "interpretation": "In-sample observations only; compare gates, costs, period stability and correlations before retaining a component."}
-
-
-def collect_structure_comparisons(plan, completed):
-    observations = {}
-    for child in completed:
-        path = Path(child["batch_dir"])
-        result = read_json(path / "results.json", default={})
-        prereg = read_json(path / "prereg.json", default={})
-        if (prereg.get("dataset_id") != plan.get("dataset_id")
-                or prereg.get("simulation_settings") != plan.get("simulation_settings")
-                or len(result.get("alpha_ids", [])) != len(prereg.get("variants", []))):
-            continue
-        for alpha, variant in zip(result.get("alpha_ids", []), prereg.get("variants", [])):
-            readback = (result.get("readback") or {}).get(alpha) or {}
-            details = readback.get("details") or {}
-            gate = (result.get("gate") or {}).get(alpha)
-            expression = variant.get("expression")
-            if (not isinstance(gate, dict) or details.get("id") != alpha
-                    or (details.get("regular") or {}).get("code") != expression):
-                continue
-            metrics = details.get("is") or {}
-            observations[expression] = {
-                "alpha_id": alpha, "evidence_ref": str(path / "results.json"),
-                "metrics": {k: v for k, v in metrics.items() if _finite(v)},
-                "checks": metrics.get("checks"), "gate": gate,
-                "yearly_stats": readback.get("yearly_stats"),
-                "correlations": readback.get("correlation_raw"),
-            }
-    return compare_structures(plan.get("variants", []), observations)
-
 
 def comparison_feedback(report):
     """Keep next-round context compact without converting missing controls to success."""

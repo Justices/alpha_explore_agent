@@ -41,8 +41,6 @@ class OpenAIModelProvider:
 
     def complete(self, invocation):
         task, context = invocation.task, invocation.context
-        if invocation.thread_path is not None:
-            raise ModelError("OpenAI SDK model API cannot use a CLI research thread")
         config = self.config
         # Do not trust a runtime caller to have passed through the model
         # registry: the same allowlist/URL/secret-property validation is applied

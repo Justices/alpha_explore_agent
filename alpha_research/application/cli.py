@@ -1,62 +1,61 @@
-"""CLI application composition root."""
+"""Resolve only deployment inputs locally. Every stateful command uses PostgreSQL."""
 
-import os
-from alpha_research.observability import get_logger, failure_detail, configure_logging
-from alpha_research.state.task_workspace import task_identity
-from alpha_research.state.workspaces import admitted_identity
+import json
+import sys
 
-from alpha_research.application.cli_guards import (
-    resolve_stop_flag,
-    validate_entry_guards,
-)
-from alpha_research.application.cli_registry import resolve_registry
-from alpha_research.application.research_application import ResearchCommandApplication
-from alpha_research.domain.cognition_tasks import COMMANDS as COGNITION_COMMANDS
-from alpha_research.application.cognition_execution import CognitionCommandApplication
-from alpha_research.application.standalone import (
-    RESEARCH_EXECUTIONS,
-    StandaloneResearchExecution,
-)
-
-logger = get_logger(__name__)
+from alpha_research.application.task_composition import database_application, open_database_supervisor, open_database_tasks
+from alpha_research.application.task_configuration import listed_models
+from alpha_research.domain.catalog_storage import CatalogKey
 
 
-def run_application(args, dependencies):
-    root = args.state_root.resolve()
-    identity = admitted_identity(root, os.environ) or task_identity(root)
-    stop_flag = resolve_stop_flag(root, identity)
+def run_application(args, arguments):
+    command = args.command
+    if command in {"knowledge", "evidence-validity"}:
+        from alpha_research.application.knowledge_composition import manage_knowledge
+        return manage_knowledge(args)
+    if command in {"status", "preflight"}:
+        with open_database_tasks() as reader:
+            result = {"storage": "postgresql", **reader.capacity()}
+            if command != "status":
+                result["models"] = listed_models(arguments)
+            return result
+    if command == "stop" or (command == "resume" and not args.task_id):
+        with open_database_supervisor() as writer:
+            if command == "stop" and args.task_id:
+                with open_database_tasks() as reader:
+                    return writer.stop(reader.inspect(args.task_id), reason="user requested stop")
+            return writer.pause(command == "stop")
+    with database_application(arguments) as app:
+        if getattr(args, "brain_credentials_stdin", False):
+            app.catalog.account.replace_credentials(json.loads(sys.stdin.readline()))
+        if command.startswith("plan-"):
+            return app.plan(args)
+        if command == "cognition-profile-plan":
+            return app.preview(json.loads(args.request))
+        if command == "cognition-profile-prepare":
+            _, document = app.catalog.document(CatalogKey("datasets", args.region, args.delay, args.universe))
+            return document["metadata"]
+        if command == "resume-queue":
+            return app.supervisor.resume_queue()
+        if command == "cognition-research":
+            row = app.accept(dict(workflow="research_cognition", operation_id=args.operation_id,
+                                  region=args.region, delay=args.delay, universe=args.universe,
+                                  dataset_id=args.dataset_id, maximum=args.sample_size,
+                                  include_signal_patterns=args.include_signal_patterns,
+                                  lead=args.lead, executor=args.executor, allow_model_call=args.allow_model_call))
+        elif command == "cognition-profile-run":
+            row = app.accept(json.loads(args.authorization))
+        elif getattr(args, "resume_campaign", None):
+            from alpha_research.application.research_requests import campaign_recovery
 
-    blocked = validate_entry_guards(args, root, identity)
-    if blocked is not None:
-        return blocked
-    if log_path := getattr(args, "runtime_log_path", None):
-        configure_logging(log_path=log_path)
-        logger.info("CLI 准入检查通过 command=%s", args.command)
-
-    registry_path, registry_assignments = resolve_registry(args, root)
-    if args.command in {"cognition-profile-prepare", "cognition-profile-plan"}:
-        from alpha_research.application.profile_commands import run_profile_command
-        return run_profile_command(args, root, registry_path)
-    result = dependencies.control_command_dispatcher(
-        args, root, stop_flag, registry_path, registry_assignments, dependencies
-    )
-    if result is not None:
-        return result
-
-    if args.command in RESEARCH_EXECUTIONS and not os.environ.get(
-        "ALPHA_RESEARCH_TASK_LAUNCH_ID"
-    ):
-        try:
-            return StandaloneResearchExecution(dependencies).run(
-                args, root, registry_path, registry_assignments
-            )
-        except (OSError, ValueError, RuntimeError) as exc:
-            logger.error("research admission unavailable error=%s", failure_detail(exc))
-            return 2
-
-    if args.command in COGNITION_COMMANDS:
-        return CognitionCommandApplication(dependencies).run(args, root, identity, registry_path, registry_assignments)
-
-    return ResearchCommandApplication(dependencies).run(
-        args, root, identity, registry_path, registry_assignments
-    )
+            row = app.supervisor.resume(**campaign_recovery(args))
+        elif command.startswith("recover") or command == "resume":
+            row = app.supervisor.resume(args.task_id, command="resume" if command == "resume" else "reconcile",
+                                        workflow=getattr(args, "workflow", None))
+        else:
+            selection = None if command == "prestudy-fields" else app.selection(vars(args))
+            row = app.start(args, selection, operation_id=getattr(args, "operation_id", None))
+        if "tasks" in row:
+            return {**row, "tasks": [app.supervisor.wait(t["task_id"]) if t.get("task_id") else t
+                                     for t in row["tasks"]]}
+        return app.supervisor.wait(row["task_id"])

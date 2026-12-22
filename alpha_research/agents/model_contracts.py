@@ -1,9 +1,7 @@
 """Immutable per-invocation values shared by reasoning and provider adapters."""
 from dataclasses import dataclass
 import json
-from pathlib import Path
 import re
-from typing import Protocol
 
 
 _FAILURE_LABELS = {
@@ -46,7 +44,6 @@ class ModelError(RuntimeError):
 class ProviderRequest:
     task: str
     context_json: str
-    thread_path: Path | None = None
     call_id: str | None = None
     independent: bool = False
 
@@ -54,15 +51,13 @@ class ProviderRequest:
         if not isinstance(self.task, str) or not self.task or not isinstance(self.context, dict):
             raise ValueError("provider invocation requires a task and object context")
         json.dumps(self.context, allow_nan=False)
-        if self.thread_path is not None and not isinstance(self.thread_path, Path):
-            raise ValueError("thread binding must be a Path")
 
     @classmethod
-    def create(cls, task, context, *, thread_path=None, call_id=None):
+    def create(cls, task, context, *, call_id=None):
         if not isinstance(task, str) or not task or not isinstance(context, dict):
             raise ValueError("provider invocation requires a task and object context")
         return cls(task, json.dumps(context, ensure_ascii=False, sort_keys=True, allow_nan=False),
-                   Path(thread_path) if thread_path is not None else None, call_id)
+                   call_id=call_id)
 
     @property
     def context(self):
@@ -115,19 +110,3 @@ class ProviderResponse:
     @property
     def decision(self):
         return json.loads(self.decision_json)
-
-
-class InvocationLifecycle(Protocol):
-    """Provider evidence policy required by the recorded invocation service.
-
-    A lifecycle prepares an immutable transport request and verifies or
-    acknowledges its provider-owned evidence. It does not dispatch calls,
-    reserve/settle model budget, or publish the general invocation journal.
-    """
-
-    def request(self, config, task, context, *, research_id, role, call_id) -> ProviderRequest: ...
-    def usage_evidence(self, receipt: ProviderReceipt | None) -> dict | None: ...
-    def cache_metrics(self, receipt: ProviderReceipt | None, *, config) -> dict: ...
-    def acknowledge(self, research_id, role, call_id, payload) -> None: ...
-    def unbound_owner(self, research_id, record) -> Path | None: ...
-    def verify_unbound(self, research_id, record, *, task, role, backend, route_sha) -> dict: ...

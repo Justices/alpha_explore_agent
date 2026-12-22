@@ -2,15 +2,14 @@
 from collections import Counter
 
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
-from workbench.persistence.records import load_workbench_records, workbench_revision
 
 
-def record_page(root, *, kind, page=1, page_size=20, q="", direction="asc"):
+def record_page(*, kind, page=1, page_size=20, q="", direction="asc", snapshot):
     validate_page(page, page_size)
     needle = validate_search(q, direction)
     if kind not in {"cases", "alphas"}:
         raise ValueError("手工记录列表类型无效")
-    records = load_workbench_records(root)
+    records, revision = snapshot
     cases = {row["id"]: row for row in records["cases"]}
     counts = Counter(row["caseId"] for row in records["alphas"])
     if kind == "cases":
@@ -27,5 +26,5 @@ def record_page(root, *, kind, page=1, page_size=20, q="", direction="asc"):
     filtered = [row for row in rows if matches_query(row, needle, search_keys)]
     filtered.sort(key=lambda row: row["id"], reverse=direction == "desc")
     return {**page_rows(filtered, page=page, page_size=page_size), "kind": kind,
-            "revision": workbench_revision(records), "case_count": len(cases),
+            "revision": revision, "case_count": len(cases),
             "alpha_count": len(records["alphas"])}

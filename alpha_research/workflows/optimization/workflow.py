@@ -1,8 +1,6 @@
-"""One admitted Optimization session with an immutable source and finite rounds."""
-
 from alpha_research.domain.requests import OptimizationRequest
-from alpha_research.workflows.outcomes import native_outcome
 
+from alpha_research.workflows.outcomes import native_outcome
 
 class OptimizationWorkflow:
     def __init__(self, *, iterations, recovery):

@@ -10,15 +10,11 @@ Simulation and Alpha submission are independently forbidden.
 import base64
 import re
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.authorization.identity import inspect_execution_identity
-from alpha_research.orchestration.contracts.proposal import inspect_execution_proposal
-from alpha_research.state.mock_workspace import marker_path
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.agents.governance import validate_policy, ModelCallPolicy
 
@@ -50,21 +46,10 @@ _CLAIMS = _FIXED | _ISSUER
 
 
 def _safe_task(orchestrator, task_id):
-    task = orchestrator.load(task_id)
-    root = Path(orchestrator.state_root)
-    stop = root / "state" / "stop.flag"
-    marker = marker_path(root)
-    if marker.exists() or marker.is_symlink():
-        raise ResearchControlError("real research approval prohibited in mock workspace")
-    if stop.exists() or stop.is_symlink():
-        raise ResearchControlError("research approval blocked by global stop")
-    if (task["status"] != "CREATED"
-            or task["workflow"] not in {"super", "optimization"}
-            or task["budget"] != {"limit": 1, "used": 0, "reserved": 0}
-            or task.get("recovery_target") is not None
-            or task.get("research_identity") is not None
-            or task.get("checkpoints") != {}):
-        raise ResearchControlError("research approval requires fresh unexecuted Task")
+    task = orchestrator.consent_snapshot(task_id)
+    if (not task or task.get("task_id") != task_id or task.get("workflow") not in {"super", "optimization"}
+            or task.get("max_simulations") != 1):
+        raise ResearchControlError("research approval requires a fresh pinned task")
     req = task["request"]
     scope = {key: (req.get(key) if key != "instrument_type" else "EQUITY")
              for key in _SCOPE}
@@ -76,7 +61,7 @@ def _safe_task(orchestrator, task_id):
             or re.fullmatch(r"[A-Za-z0-9_-]{1,40}", scope["universe"]) is None):
         raise ResearchControlError("research approval requires exact pinned scope")
     if (task["workflow"] == "optimization"
-            and not isinstance(req.get("alpha_id"), str)):
+            and not isinstance(req.get("source_alpha_id"), str)):
         raise ResearchControlError("optimization requires pinned source Alpha")
     return task, scope
 
@@ -85,10 +70,12 @@ def expected_research_consent_fields(orchestrator, task_id, model_config,
                                     governance_policy):
     """Only immutable, externally reviewable non-secret task/role fields."""
     task, scope = _safe_task(orchestrator, task_id)
-    proposal = inspect_execution_proposal(orchestrator, task_id)
-    identity = inspect_execution_identity(
-        orchestrator, task_id, model_config, governance_policy)["identity"]
     policy = validate_policy(governance_policy)
+    if task.get("model") != model_config or task.get("policy") != policy:
+        raise ResearchControlError("research approval does not match the admitted configuration")
+    identity = {"model_profile_sha256": fingerprint_json(model_config),
+                "model_governance_policy_sha256": fingerprint_json(policy)}
+    proposal = {"proposal_sha256": task["proposal_sha256"]}
     return {
         "schema_version": _VERSION, "operation": _OPERATION,
         "task_id": task_id, "workflow": task["workflow"],

@@ -14,13 +14,12 @@ COPY alpha_research ./alpha_research
 COPY workbench ./workbench
 
 RUN python -m pip install --no-compile . \
-    && mkdir -p /run/alpha-research /var/lib/alpha-research \
-    && chown -R 65532:65532 /var/lib/alpha-research
+    && mkdir -p /run/alpha-research
 
 USER 65532:65532
 
-# Checks only local secret/PKI custody and read-only SQLite recovery state.
-# Does not open any outbound socket or authorize model/BRAIN dispatch.
+# Checks only local secret/PKI custody and read-only PostgreSQL recovery state.
+# Does not authorize model/BRAIN dispatch.
 HEALTHCHECK --interval=30s --timeout=8s --start-period=20s --retries=3 \
     CMD ["python", "-m", "alpha_research.orchestration.authority.server", "--config", "/run/alpha-research/config.json", "--port", "8765", "--require-mtls", "--require-file-secrets", "--check-ready"]
 

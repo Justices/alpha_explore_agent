@@ -4,10 +4,8 @@ Stop is GLOBAL, durable, latched, and never reset by an API. Monitoring
 exposes no keys, prompts, receipts or provider content. No real dispatch.
 """
 import secrets
-import sqlite3
-from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
+from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from alpha_research.errors import ResearchControlError
 
@@ -19,7 +17,7 @@ CREATE TABLE IF NOT EXISTS research_canary_control (
     stopped_at TEXT
 );
 CREATE TABLE IF NOT EXISTS research_canary_stop_events (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     event_id TEXT NOT NULL UNIQUE,
     scope_id TEXT NOT NULL CHECK(scope_id='GLOBAL'),
     stopped_at TEXT NOT NULL
@@ -28,7 +26,7 @@ CREATE TABLE IF NOT EXISTS research_canary_stop_events (
 
 
 def assert_research_canary_not_stopped(db):
-    """Must be invoked *inside* a caller's BEGIN IMMEDIATE transaction."""
+    """Must be invoked *inside* a caller's serialized transaction."""
     row = db.execute(
         "SELECT state,event_id,stopped_at FROM research_canary_control"
         " WHERE scope_id='GLOBAL'").fetchone()
@@ -39,22 +37,17 @@ def assert_research_canary_not_stopped(db):
 class ReferenceResearchCanaryControl:
     """Reference-only operator control; no reset, dispatch, or SDK access."""
 
-    def __init__(self, database_path):
-        self.path = Path(database_path)
-
-    def _connect(self):
-        return sqlite3.connect(str(self.path), timeout=10, isolation_level=None)
+    def __init__(self, dsn):
+        self._dsn = dsn
 
     def initialize_schema(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as db:
-            db.executescript(CANARY_CONTROL_SQL)
+        with authority_transaction(self._dsn, initialize=True) as db:
+            db.execute(CANARY_CONTROL_SQL)
             try:
-                db.execute("BEGIN IMMEDIATE")
                 db.execute(
-                    "INSERT OR IGNORE INTO research_canary_control"
+                    "INSERT INTO research_canary_control"
                     " (scope_id,state,event_id,stopped_at)"
-                    " VALUES ('GLOBAL','ARMED',NULL,NULL)")
+                    " VALUES ('GLOBAL','ARMED',NULL,NULL) ON CONFLICT (scope_id) DO NOTHING")
                 row = db.execute(
                     "SELECT state,event_id,stopped_at"
                     " FROM research_canary_control WHERE scope_id='GLOBAL'"
@@ -64,23 +57,16 @@ class ReferenceResearchCanaryControl:
                                  and isinstance(row[1], str)
                                  and isinstance(row[2], str))):
                     raise ResearchControlError("research stop record corrupted")
-                db.execute("COMMIT")
-            except (sqlite3.Error, ResearchControlError) as exc:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            except ResearchControlError as exc:
                 raise ResearchControlError(
                     "research stop initial state unavailable") from exc
 
     def assert_armed(self):
         """Read-only veto; the spend service checks again atomically."""
-        with closing(self._connect()) as db:
+        with authority_transaction(self._dsn) as db:
             try:
-                db.execute("BEGIN")
                 assert_research_canary_not_stopped(db)
-                db.execute("COMMIT")
-            except (sqlite3.Error, ResearchControlError) as exc:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            except ResearchControlError as exc:
                 raise ResearchControlError("research emergency stop not armed") from exc
         return True
 
@@ -88,12 +74,11 @@ class ReferenceResearchCanaryControl:
         """Irreversibly latch stop, globally serialized with budget writes."""
         event_id = secrets.token_hex(16)
         stopped_at = datetime.now(timezone.utc).isoformat()
-        with closing(self._connect()) as db:
+        with authority_transaction(self._dsn, write=True) as db:
             try:
-                db.execute("BEGIN IMMEDIATE")
                 row = db.execute(
                     "UPDATE research_canary_control"
-                    " SET state='STOPPED',event_id=?,stopped_at=?"
+                    " SET state='STOPPED',event_id=%s,stopped_at=%s"
                     " WHERE scope_id='GLOBAL' AND state='ARMED'"
                     " AND event_id IS NULL AND stopped_at IS NULL",
                     (event_id, stopped_at))
@@ -102,11 +87,8 @@ class ReferenceResearchCanaryControl:
                 db.execute(
                     "INSERT INTO research_canary_stop_events"
                     " (event_id,scope_id,stopped_at)"
-                    " VALUES (?,'GLOBAL',?)", (event_id, stopped_at))
-                db.execute("COMMIT")
-            except (sqlite3.Error, ResearchControlError) as exc:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+                    " VALUES (%s,'GLOBAL',%s)", (event_id, stopped_at))
+            except ResearchControlError as exc:
                 raise ResearchControlError(
                     "research canary stop unavailable or already latched"
                 ) from exc
@@ -119,9 +101,8 @@ class ReferenceResearchCanaryControl:
 
     def snapshot(self):
         """Passive counters + global stop. All spend is *committed reserve*."""
-        with closing(self._connect()) as db:
+        with authority_transaction(self._dsn) as db:
             try:
-                db.execute("BEGIN")
                 control = db.execute(
                     "SELECT state,event_id,stopped_at"
                     " FROM research_canary_control WHERE scope_id='GLOBAL'"
@@ -133,8 +114,7 @@ class ReferenceResearchCanaryControl:
                             and (not control[1] or not control[2]))):
                     raise ResearchControlError("research canary control invalid")
                 initialized = db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table'"
-                    " AND name='research_model_spend'"
+                    "SELECT 1 WHERE to_regclass('research_authority.research_model_spend') IS NOT NULL"
                 ).fetchone() is not None
                 spend = (db.execute(
                     "SELECT status, COUNT(*), COALESCE(SUM(reserved_usd_micros),0)"
@@ -153,10 +133,7 @@ class ReferenceResearchCanaryControl:
                     "SELECT max_usd_micros FROM research_model_spend_limits"
                     " WHERE scope_id='GLOBAL'"
                 ).fetchone() if initialized else None)
-                db.execute("COMMIT")
-            except (sqlite3.Error, ResearchControlError) as exc:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            except ResearchControlError as exc:
                 raise ResearchControlError(
                     "research canary telemetry unavailable") from exc
         by_state = {state: count for state, count, _ in spend}

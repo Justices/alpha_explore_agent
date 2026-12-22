@@ -51,12 +51,7 @@
     "mode": "auto",
     "credential_env": "BRAIN_CREDENTIALS_FILE"
   },
-  "knowledge": {
-    "construction_advisory_path": null,
-    "prior_knowledge_path": null,
-    "operator_root": null,
-    "field_root": null
-  },
+  "knowledge": {},
   "model_governance": {
     "max_calls": 80,
     "max_reported_tokens": 250000,

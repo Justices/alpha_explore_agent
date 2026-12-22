@@ -5,10 +5,8 @@ reviews and real service observations, but *only* the external driver/global
 budget authority could ever authorize live research. Neither exists here.
 """
 import re
-from pathlib import Path
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.state.mock_workspace import marker_path
 from alpha_research.orchestration.evidence.attestation import inspect_signed_research_evidence
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -67,10 +65,7 @@ def inspect_research_release_gate(orchestrator, task_id, *, receipt=None,
             raise ResearchControlError("research component evidence invalid: " + name)
         presence[name] = "SIGNED_AUDIT_ONLY"
         digests[name] = evidence["evidence_sha256"]
-    root = Path(orchestrator.state_root)
-    stopped = ((root / "state" / "stop.flag").exists()
-               or (root / "state" / "stop.flag").is_symlink()
-               or marker_path(root).exists() or marker_path(root).is_symlink())
+    stopped = not orchestrator.consent_snapshot(task_id)
     if stopped:
         blockers.append("RESEARCH_GLOBAL_STOP_OR_MOCK_WORKSPACE")
     if (canary_approval is None) != (canary_trust is None):

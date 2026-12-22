@@ -3,17 +3,9 @@ import hashlib
 import json
 import math
 from datetime import datetime
-from pathlib import Path
-
-from alpha_research.state.store import atomic_write_json
-from alpha_research.state.writer_lock import SingleWriterLock
 
 
-def _workbench_records_path(root):
-    return Path(root) / "state" / "workbench" / "records.json"
-
-
-def _validate_workbench_records(payload):
+def validate_workbench_records(payload):
     if (not isinstance(payload, dict) or set(payload) != {"version", "cases", "alphas"}
             or type(payload.get("version")) is not int or payload.get("version") != 1
             or not isinstance(payload.get("cases"), list)
@@ -157,16 +149,8 @@ def _validate_workbench_records(payload):
     return payload
 
 
-def load_workbench_records(root):
-    path = _workbench_records_path(root)
-    state_dir = Path(root) / "state"
-    if state_dir.is_symlink() or path.parent.is_symlink() or path.is_symlink():
-        raise ValueError("工作台记录路径不能是符号链接")
-    if not path.exists():
-        return {"version": 1, "cases": [], "alphas": []}
-    if path.stat().st_size > 5 * 1024 * 1024:
-        raise ValueError("工作台记录超过 5 MB")
-    return _validate_workbench_records(json.loads(path.read_text(encoding="utf-8")))
+# Compatibility for existing validation callers.
+_validate_workbench_records = validate_workbench_records
 
 
 class WorkbenchRecordConflict(ValueError):
@@ -179,20 +163,25 @@ def workbench_revision(payload):
     return '"' + hashlib.sha256(encoded).hexdigest() + '"'
 
 
-def save_workbench_records(root, payload, *, expected_revision=None):
-    payload = _validate_workbench_records(payload)
-    path = _workbench_records_path(root)
-    state_dir = Path(root) / "state"
-    if state_dir.is_symlink():
-        raise ValueError("工作台状态目录不能是符号链接")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink() or path.is_symlink():
-        raise ValueError("工作台记录路径不能是符号链接")
-    with SingleWriterLock(state_dir / "workbench-records.lock"):
-        if path.parent.is_symlink() or path.is_symlink():
-            raise ValueError("工作台记录路径不能是符号链接")
-        if expected_revision is not None and workbench_revision(load_workbench_records(root)) != expected_revision:
-            raise WorkbenchRecordConflict("研究记录已被其他窗口修改，请刷新后重新编辑")
-        atomic_write_json(path, payload)
-    return {"saved": True, "case_count": len(payload["cases"]),
-            "alpha_count": len(payload["alphas"])}
+def load_workbench_records():
+    from contextlib import closing
+    from alpha_research.application.database import open_database
+    from alpha_research.state.postgresql.workbench import read_manual
+
+    _, database = open_database("TASK_READ", None)
+    with closing(database):
+        raw, _ = read_manual(database)
+        return validate_workbench_records(json.loads(raw))
+
+
+def save_workbench_records(payload, *, expected_revision=None):
+    from contextlib import closing
+    from alpha_research.application.database import open_database
+    from alpha_research.state.postgresql.workbench import save_manual
+
+    validate_workbench_records(payload)
+    if not expected_revision:
+        raise WorkbenchRecordConflict("需要数据库中当前记录的版本")
+    _, database = open_database("MANUAL", None)
+    with closing(database):
+        return save_manual(database, payload, expected_revision)

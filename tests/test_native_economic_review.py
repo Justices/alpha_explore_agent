@@ -26,7 +26,7 @@ class NativeEconomicReviewTests(unittest.TestCase):
                         workflow="super", proposal={"selection": "rank(a)", "combo": "rank(b)",
                                                    "hypothesis": "test"},
                         settings={"region": "USA"}, evidence={"active_submitted_pool": []},
-                        knowledge_pack={}, pack_path="pack.json")
+                        knowledge_pack={})
                 if mutation == "none":
                     self.assertEqual(run()["decision"]["overall_verdict"], "PASS")
                 else:
@@ -58,7 +58,7 @@ class NativeEconomicReviewTests(unittest.TestCase):
                 def review(proposal):
                     return review_native(SimpleNamespace(invoke=invoke),
                         DecisionIdentity.for_research("test"), workflow="super", proposal=proposal,
-                        settings=proposal["settings"], evidence={}, knowledge_pack={}, pack_path="pack.json")
+                        settings=proposal["settings"], evidence={}, knowledge_pack={})
 
                 def run():
                     return construct_reviewed_native(construct, review, review_required=True)

@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-22",
+  "scope": "DB-01, DB-02, DB-03, DB-08 / M2 and initial M3 services",
+  "os": "win32",
+  "python": "3.12.10",
+  "test_data": "isolated PostgreSQL, synthetic platform and model data",
+  "checks": {
+    "parsed_files": 868,
+    "modules": 618,
+    "dependency_edges": 2623,
+    "dependency_cycles": [],
+    "errors": []
+  },
+  "suites": [
+    {
+      "suite": "database_integration",
+      "executed": 31,
+      "elapsed_seconds": 64.264,
+      "result": "OK",
+      "cases_by_module": {
+        "tests.test_postgresql_tasks": 17,
+        "tests.test_postgresql_catalog": 14
+      },
+      "database_tests": [
+        "AdmissionContracts.test_refuse_unusable_identity_before_writing",
+        "AdmissionContracts.test_version_is_never_assumed",
+        "PostgreSQLTasks.test_cli_and_role_separation",
+        "PostgreSQLTasks.test_concurrent_claim_and_runtime_capacity",
+        "PostgreSQLTasks.test_dispatch_and_cross_generation_preserve_pool_and_journal",
+        "PostgreSQLTasks.test_failed_dispatch_rolls_back_pool_case_and_event",
+        "PostgreSQLTasks.test_held_started_position_is_reclaimed_before_redispatch",
+        "PostgreSQLTasks.test_incomplete_catalog_fails_closed_verified_empty_can_complete",
+        "PostgreSQLTasks.test_model_replay_receipt_and_usage_after_stop",
+        "PostgreSQLTasks.test_model_unknown_is_not_a_retry_authorization",
+        "PostgreSQLTasks.test_parallel_field_wait_requires_the_same_process_ownership",
+        "PostgreSQLTasks.test_prepared_exit_does_not_consume_start_but_running_does",
+        "PostgreSQLTasks.test_racing_operation_replay_preserves_identity_and_exact_inputs",
+        "PostgreSQLTasks.test_schedule_order_budget_held_and_stale_revision",
+        "PostgreSQLTasks.test_standalone_case_batch_limit_and_unresolved_receipt",
+        "PostgreSQLTasks.test_stop_unknown_exit_and_fence_hold_capacity",
+        "PostgreSQLTasks.test_super_optimization_and_foreign_project"
+      ]
+    },
+    {
+      "suite": "affected_regression",
+      "executed": 262,
+      "elapsed_seconds": 184.857,
+      "result": "OK",
+      "cases_by_module": {
+        "tests.test_research_task_contract": 3,
+        "tests.test_campaign_architecture": 3,
+        "tests.test_campaign_continuous": 13,
+        "tests.test_campaign_coverage": 8,
+        "tests.test_campaign_feedback": 3,
+        "tests.test_campaign_model_isolation": 8,
+        "tests.test_campaign_pending_recovery": 12,
+        "tests.test_parallel_campaign": 17,
+        "tests.test_recovery_coordinator": 20,
+        "tests.test_recovery_preflight": 4,
+        "tests.test_research_only_admission": 16,
+        "tests.test_optimization_architecture": 2,
+        "tests.test_optimization_diagnosis": 3,
+        "tests.test_optimization_feedback": 5,
+        "tests.test_admitted_model_profile": 1,
+        "tests.test_model_budget_concurrency": 10,
+        "tests.test_model_budget_recovery": 16,
+        "tests.test_model_governance": 21,
+        "tests.test_model_journal_replay": 10,
+        "tests.test_model_usage_observation": 3,
+        "tests.test_model_cross_instance": 11,
+        "tests.test_model_transaction_boundary": 9,
+        "tests.test_model_registry": 12,
+        "tests.test_cli_architecture": 10,
+        "tests.test_workbench_task_names": 2,
+        "tests.test_workbench_task_actions": 6,
+        "tests.test_catalog_launch_readiness": 17,
+        "tests.test_documentation_links": 3,
+        "tests.test_architecture_audit": 14
+      }
+    },
+    {
+      "suite": "parallel_and_governance_retest",
+      "executed": 92,
+      "elapsed_seconds": 80.333,
+      "result": "OK",
+      "cases_by_module": {
+        "tests.test_parallel_campaign": 17,
+        "tests.test_campaign_model_isolation": 8,
+        "tests.test_model_budget_concurrency": 10,
+        "tests.test_model_journal_replay": 10,
+        "tests.test_model_governance": 21,
+        "tests.test_model_cross_instance": 11,
+        "tests.test_documentation_links": 3,
+        "tests.test_model_transaction_boundary": 9,
+        "tests.test_research_task_contract": 3
+      }
+    }
+  ],
+  "retest_subset_of_affected_regression": true,
+  "full_repository_run": false,
+  "external_calls": false,
+  "production_migration": false
+}

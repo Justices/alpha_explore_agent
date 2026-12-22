@@ -2,15 +2,13 @@
 
 Usage:
     python -m alpha_research.research_cycle --config model.json \
-      --fixtures simulation.json --research-id R1 --objective "demo" --region CHN
+      --fixtures '{...}' --research-id R1 --objective "demo" --region CHN
 """
 import argparse
 import json
 from pathlib import Path
 from alpha_research.application.model_factory import build_model_runtime
-from alpha_research.state.paths import default_state_root
-from alpha_research.state.store import atomic_write_json
-import hashlib
+from alpha_research.application.task_composition import open_offline_checkpoints
 from alpha_research.research_cycle.engine import OfflineResearchCycle, OfflineSimulationGateway
 from alpha_research.research_cycle.durable import DurableOfflineResearchRunner
 
@@ -18,8 +16,7 @@ from alpha_research.research_cycle.durable import DurableOfflineResearchRunner
 def main(argv=None):
     p = argparse.ArgumentParser(description="Offline mock-only research cycle")
     p.add_argument("--config", type=Path, required=True)
-    p.add_argument("--state-root", type=Path, default=default_state_root())
-    p.add_argument("--fixtures", type=Path, required=True)
+    p.add_argument("--fixtures", type=json.loads, required=True)
     p.add_argument("--research-id", required=True)
     p.add_argument("--objective", required=True)
     p.add_argument("--region", required=True)
@@ -38,26 +35,28 @@ def main(argv=None):
             not isinstance(v, dict) or v.get("provider") != "mock"
             for v in backends.values()):
         p.error("offline cycle permits only mock model providers")
-    fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
+    fixtures = args.fixtures
     model = build_model_runtime(model_cfg)
     gateway = OfflineSimulationGateway(fixtures)
     if args.durable:
-        report = DurableOfflineResearchRunner(
-            model, gateway, args.state_root,
-            max_rounds=args.max_rounds,
-            max_total_experiments=args.max_total_experiments,
-            max_per_round=args.max_per_round,
-        ).run(research_id=args.research_id, objective=args.objective,
-              region=args.region, resume_blocked=args.resume_blocked)
+        with open_offline_checkpoints() as store:
+            report = DurableOfflineResearchRunner(
+                model, gateway, store,
+                max_rounds=args.max_rounds,
+                max_total_experiments=args.max_total_experiments,
+                max_per_round=args.max_per_round,
+            ).run(research_id=args.research_id, objective=args.objective,
+                  region=args.region, resume_blocked=args.resume_blocked)
     else:
         if args.resume_blocked:
             p.error("--resume-blocked requires --durable")
-        report = OfflineResearchCycle(model, gateway).run_once(
-            research_id=args.research_id, objective=args.objective, region=args.region)
-        # Hashed path prevents arbitrary research_id from influencing file paths.
-        case_key = hashlib.sha256(args.research_id.encode("utf-8")).hexdigest()
-        path = args.state_root / "state" / "research_cycle" / (case_key + ".json")
-        atomic_write_json(path, report)
+        with open_offline_checkpoints() as store, store.claim(args.research_id):
+            if store.read(args.research_id) is not None:
+                p.error("research-id already exists")
+            report = OfflineResearchCycle(model, gateway).run_once(
+                research_id=args.research_id, objective=args.objective, region=args.region)
+            store.save({"mode": "offline_mock", "request": {"research_id": args.research_id},
+                        "status": "SINGLE_ROUND", "report": report})
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

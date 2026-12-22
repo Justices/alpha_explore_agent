@@ -1,26 +1,12 @@
-"""Validated domain records and atomic revision-checked writes.
-
-Callers must hold the existing single-writer lock for read-modify-write
-operations. This module does not schedule work or post simulations.
-"""
-
-import copy
 import re
+
 from contextlib import contextmanager
+
 from contextvars import ContextVar
+
 from datetime import datetime
-from pathlib import Path
-from alpha_research.state.filesystem import LocalFileSystem
 
-from alpha_research.state.store import atomic_write_json
-from alpha_research.state.json_contract import read_strict_object
-from alpha_research.state.writer_lock import SingleWriterLock
-
-
-# Context-local mock origin, never process-wide monkey-patching.
-# The store still verifies the persistent workspace marker independently.
 _ACTIVE_EVIDENCE_ORIGIN = ContextVar("active_research_evidence_origin", default=None)
-
 
 @contextmanager
 def offline_mock_record_scope():
@@ -29,7 +15,6 @@ def offline_mock_record_scope():
         yield
     finally:
         _ACTIVE_EVIDENCE_ORIGIN.reset(token)
-
 
 SCHEMA_VERSIONS = {
     "campaign": 2,
@@ -42,7 +27,9 @@ SCHEMA_VERSIONS = {
     "candidate": 1,
     "preferred": 1,
 }
+
 ID_PATTERN = re.compile(r"[0-9a-f]{16,64}\Z")
+
 IMMUTABLE_FIELDS = {
     "campaign": ("campaign_id", "workflow", "request", "created_at"),
     "dataset_subtask": ("subtask_id", "campaign_id", "dataset_id", "created_at"),
@@ -104,6 +91,7 @@ IMMUTABLE_FIELDS = {
         "created_at",
     ),
 }
+
 RECORD_IDS = {
     "campaign": "campaign_id",
     "dataset_subtask": "subtask_id",
@@ -116,21 +104,17 @@ RECORD_IDS = {
     "preferred": "candidate_id",
 }
 
-
 def _nonempty(value, field):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be a nonempty string")
-
 
 def _id(value, field):
     if not isinstance(value, str) or not ID_PATTERN.fullmatch(value):
         raise ValueError(f"{field} must be a 16-64 character lowercase hex ID")
 
-
 def _list(value, field):
     if not isinstance(value, list):
         raise ValueError(f"{field} must be a list")
-
 
 def _timestamp(value, field):
     _nonempty(value, field)
@@ -140,7 +124,6 @@ def _timestamp(value, field):
         raise ValueError(f"{field} must be ISO-8601") from exc
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must have a timezone")
-
 
 def _validate_budget(value, *, unbounded=()):
     if not isinstance(value, dict):
@@ -168,7 +151,6 @@ def _validate_budget(value, *, unbounded=()):
             raise ValueError(f"budget.{key} values must be integers")
         if limit < 1 or reserved < 0 or used < 0 or reserved + used > limit:
             raise ValueError(f"budget.{key} exceeds its limit")
-
 
 def validate_record(kind: str, record: dict) -> None:
     """Reject malformed records before they can be persisted."""
@@ -288,91 +270,3 @@ def validate_record(kind: str, record: dict) -> None:
         _nonempty(record.get("region"), "region")
         _nonempty(record.get("objective"), "objective")
         _validate_budget(record.get("budget"))
-
-
-class ResearchRecordStore:
-    """Persist validated domain records with fixed identity and source lineage."""
-
-    def __init__(self, state_root: Path):
-        self.state_root = LocalFileSystem.resolve(state_root)
-        self.root = self.state_root / "state" / "research_v1_1"
-
-    def path_for(self, kind: str, record_id: str) -> Path:
-        if kind not in SCHEMA_VERSIONS:
-            raise ValueError(f"unknown research record kind: {kind}")
-        _id(record_id, "record_id")
-        path = self.root / kind / f"{record_id}.json"
-        if any(
-            LocalFileSystem.path(item).is_symlink()
-            for item in (path, path.parent, self.root, self.root.parent)
-        ):
-            raise ValueError("research record path is symlinked")
-        return path
-
-    def get(self, kind: str, record_id: str) -> dict:
-        path = self.path_for(kind, record_id)
-        if not LocalFileSystem.path(path).exists():
-            raise FileNotFoundError(path)
-        record = read_strict_object(path, "research record")
-        validate_record(kind, record)
-        if record[RECORD_IDS[kind]] != record_id:
-            raise ValueError(f"research record ID disagrees with path: {path}")
-        return record
-
-    def list(self, kind: str) -> list[dict]:
-        """Return validated records of one kind in stable ID order."""
-        if kind not in SCHEMA_VERSIONS:
-            raise ValueError(f"unknown research record kind: {kind}")
-        folder = self.root / kind
-        if not LocalFileSystem.path(folder).exists():
-            return []
-        return [self.get(kind, path.stem) for path in sorted(LocalFileSystem.glob(folder, "*.json"))]
-
-    def put(self, kind: str, record: dict, *, expected_updated_at=None) -> Path:
-        """Create, or replace with an explicit last-read timestamp.
-
-        The caller holds SingleWriterLock. Existing identity and source
-        lineage cannot be changed by a replacement.
-        """
-        origin = _ACTIVE_EVIDENCE_ORIGIN.get()
-        if origin == "OFFLINE_DOMAIN_MOCK" and isinstance(record, dict):
-            # Copy rather than mutating the domain-owned record object.
-            record = {**record, "evidence_origin": origin}
-        validate_record(kind, record)
-        # Record-store enforcement is independent of the CLI mock adapter.
-        # A marked workspace can never persist records claiming live origin.
-        from alpha_research.state.mock_workspace import is_mock_workspace
-        from alpha_research.state.mock_workspace import marker_path
-
-        state_root = self.state_root
-        marker = marker_path(state_root)
-        if LocalFileSystem.path(marker).exists() or LocalFileSystem.path(marker).is_symlink():
-            if not is_mock_workspace(state_root):
-                raise ValueError("invalid offline mock workspace marker")
-            if record.get("evidence_origin") != "OFFLINE_DOMAIN_MOCK":
-                raise ValueError(
-                    "offline mock workspace requires mock evidence provenance"
-                )
-        elif record.get("evidence_origin") == "OFFLINE_DOMAIN_MOCK":
-            raise ValueError(
-                "offline mock evidence cannot be persisted in an unmarked workspace"
-            )
-        path = self.path_for(kind, record[RECORD_IDS[kind]])
-        with SingleWriterLock(path.with_suffix(".lock")):
-            try:
-                previous = self.get(kind, record[RECORD_IDS[kind]])
-            except FileNotFoundError:
-                if expected_updated_at is not None:
-                    raise ValueError("record disappeared before update")
-            else:
-                if expected_updated_at != previous["updated_at"]:
-                    raise ValueError("record changed since it was read")
-                for field in IMMUTABLE_FIELDS[kind]:
-                    if record.get(field) != previous.get(field):
-                        raise ValueError(f"{field} cannot change in place")
-                if datetime.fromisoformat(
-                    record["updated_at"]
-                ) <= datetime.fromisoformat(previous["updated_at"]):
-                    raise ValueError("updated_at must advance")
-            atomic_write_json(path, copy.deepcopy(record))
-        return path

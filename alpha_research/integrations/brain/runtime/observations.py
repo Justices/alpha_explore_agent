@@ -19,7 +19,7 @@ _KINDS = frozenset({"http_request", "transport_attempt", "transport_operation",
 _METHODS = frozenset({"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
 _ENDPOINTS = frozenset({"UNKNOWN", "OTHER", "SIMULATION_STATUS", "SIMULATIONS",
     "ALPHA_RECORDSET", "ALPHA_CORRELATION", "ALPHA_SUBRESOURCE", "ALPHA_DETAILS",
-    "USER_ALPHAS", "DATA_FIELDS", "DATASETS", "OPERATORS", "AUTHENTICATION"})
+    "USER_ALPHAS", "DATA_FIELDS", "DATASETS", "OPERATORS", "THEMES", "AUTHENTICATION"})
 
 
 def endpoint_kind(path):
@@ -42,7 +42,7 @@ def endpoint_kind(path):
         return "ALPHA_DETAILS"
     if parts[:3] == ["users", "self", "alphas"]:
         return "USER_ALPHAS"
-    return {"data-fields": "DATA_FIELDS", "data-sets": "DATASETS",
+    return {"data-fields": "DATA_FIELDS", "data-sets": "DATASETS", "themes": "THEMES",
             "operators": "OPERATORS", "authentication": "AUTHENTICATION"}.get(root, "OTHER")
 
 

@@ -8,10 +8,8 @@ import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from uuid import UUID, uuid4
-from alpha_research.integrations.model.providers.codex_usage import CodexUsageJournal
+from uuid import UUID
 
-from alpha_research.state.store import atomic_write_json
 
 from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.integrations.model.providers.executable import (
@@ -101,7 +99,7 @@ def _classify_failure(message):
 
 
 def _command(
-    provider, executable, workspace, prompt, *, persistent=False, thread_id=None
+    provider, executable, prompt
 ):
     if provider == "claude_cli":
         return [
@@ -119,30 +117,9 @@ def _command(
             "",
         ], prompt
     command = [executable, "-a", "never", "exec", "--sandbox", "read-only"]
-    if thread_id:
-        command.append("resume")
     command.extend(["--json", "--ignore-user-config", "--skip-git-repo-check"])
-    if not persistent:
-        command.append("--ephemeral")
+    command.append("--ephemeral")
     return command, prompt
-
-
-def _bound_thread(path):
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as exc:
-        raise CliModelError("Codex thread binding is unreadable") from exc
-    if isinstance(record, dict) and record.get("status") == "starting":
-        raise CliModelError("Codex thread creation is unresolved for this research")
-    try:
-        thread_id = record["thread_id"]
-        if record["status"] != "bound" or str(UUID(thread_id)) != thread_id:
-            raise ValueError("invalid thread binding")
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise CliModelError("Codex thread binding is invalid") from exc
-    return thread_id
 
 
 def _thread_from_output(stdout):
@@ -158,17 +135,6 @@ def _thread_from_output(stdout):
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     return None
-
-
-def _verify_thread(path, expected, stdout):
-    found = _thread_from_output(stdout)
-    if expected is not None and found != expected:
-        raise CliModelError("Codex did not confirm the bound research thread")
-    if found is None:
-        raise CliModelError("Codex did not return a research thread ID")
-    if expected is None:
-        atomic_write_json(path, {"status": "bound", "thread_id": found})
-    return found
 
 
 def _response(provider, stdout):
@@ -197,17 +163,9 @@ class LocalCliModelTool:
         self.config = config
         self.environ = environ
 
-    def invoke(self, prompt, *, thread_path=None, call_id=None):
-        if self.config["provider"] == "codex_cli" and thread_path is not None:
-            journal = CodexUsageJournal(thread_path)
-            with journal.lease():
-                return self._invoke(prompt, thread_path=thread_path,
-                                    usage_journal=journal, call_id=call_id or uuid4().hex,
-                                    require_settlement=call_id is not None)
-        return self._invoke(prompt, thread_path=thread_path)
-
-    def _invoke(self, prompt, *, thread_path=None, usage_journal=None, call_id=None,
-                require_settlement=False):
+    def invoke(self, prompt):
+        # Each request carries its frozen context. The reservation and receipt are
+        # the sole source of call identity, accounting and retry decisions.
         provider = self.config["provider"]
         if provider not in CLI_COMMANDS:
             raise CliModelError(f"unsupported CLI runtime: {provider}")
@@ -240,33 +198,16 @@ class LocalCliModelTool:
         except CliModelError:
             logger.error("CLI runtime unavailable provider=%s reason=EXECUTABLE_UNAVAILABLE", provider)
             raise
-        thread_id = _bound_thread(thread_path) if thread_path else None
-        usage_baseline = usage_journal.before_call(thread_id, call_id) if usage_journal else None
         try:
             with TemporaryDirectory(
                 prefix="alpha-model-", ignore_cleanup_errors=True
             ) as directory:
                 workspace = Path(directory)
-                if thread_path:
-                    workspace = thread_path.parent / "workspace"
-                    workspace.mkdir(parents=True, exist_ok=True)
-                args, stdin = _command(
-                    provider,
-                    executable,
-                    workspace,
-                    prompt,
-                    persistent=thread_path is not None,
-                    thread_id=thread_id,
-                )
+                args, stdin = _command(provider, executable, prompt)
                 if model:
                     args.extend(["--model", model])
                 if provider == "codex_cli":
-                    if thread_id:
-                        args.append(thread_id)
                     args.append("-")
-                if thread_path and thread_id is None:
-                    with thread_path.open("x", encoding="utf-8") as pending:
-                        json.dump({"status": "starting"}, pending)
                 process = subprocess.run(
                     args,
                     input=stdin,
@@ -278,18 +219,13 @@ class LocalCliModelTool:
                     timeout=timeout,
                 )
         except subprocess.TimeoutExpired as exc:
-            if thread_path and _thread_from_output(exc.stdout):
-                _verify_thread(thread_path, thread_id, exc.stdout)
             logger.error("CLI runtime failed provider=%s reason=TIMEOUT timeout_s=%s", provider, timeout)
             raise CliModelError(f"{provider} timed out", reason="TIMEOUT") from exc
         except (OSError, UnicodeError) as exc:
             logger.error("CLI runtime failed provider=%s reason=EXECUTION_ERROR error=%s",
                          provider, failure_detail(exc))
             raise CliModelError(f"{provider} could not execute") from exc
-        if thread_path and (
-            not process.returncode or _thread_from_output(process.stdout)
-        ):
-            thread_id = _verify_thread(thread_path, thread_id, process.stdout)
+        thread_id = _thread_from_output(process.stdout) if provider == "codex_cli" else None
         if process.returncode:
             reason = _cli_failure_kind(getattr(process, "stderr", None), process.stdout)
             logger.error("CLI runtime failed provider=%s exit_code=%s reason=%s",
@@ -298,9 +234,6 @@ class LocalCliModelTool:
                                 reason=reason, exit_code=process.returncode)
         try:
             message, usage, reported_model = _response(provider, process.stdout)
-            if usage_journal:
-                usage = usage_journal.record(call_id, thread_id, usage_baseline, usage,
-                                             require_settlement=require_settlement)
             return message, usage, reported_model, thread_id
         except (AttributeError, KeyError, IndexError, ValueError, TypeError) as exc:
             logger.error("CLI runtime failed provider=%s reason=INVALID_DECISION_ENVELOPE error=%s",
@@ -319,10 +252,7 @@ class CliModelProvider:
         task, context = invocation.task, invocation.context
         prompt = render_prompt(task, context, forbid_tools=True)
         try:
-            message, usage, model, thread_id = self.tool.invoke(
-                prompt, thread_path=invocation.thread_path,
-                **({"call_id": invocation.call_id} if invocation.call_id is not None else {}),
-            )
+            message, usage, model, thread_id = self.tool.invoke(prompt)
         except CliModelError as exc:
             raise ModelError(str(exc), reason=exc.reason, exit_code=exc.exit_code) from exc
         receipt = ProviderReceipt.capture(

@@ -6,7 +6,7 @@ from alpha_research.integrations.brain.catalog_contract import (inspect_catalog_
 )
 from alpha_research.integrations.brain.catalog_contract import (research_catalog_request_allowed,
 )
-from alpha_research.orchestration.control.service import ControlTaskService
+from unittest.mock import Mock
 
 
 class ResearchCatalogProtocolTests(unittest.TestCase):
@@ -79,24 +79,19 @@ class ResearchCatalogProtocolTests(unittest.TestCase):
             {**self.scope, "region": "../USA"}))
 
     def test_contract_is_read_only_metadata(self):
-        import tempfile
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            runner = ControlTaskService(root)
-            task = runner.create("super", {
-                "objective": "catalog read contract",
-                "region": "USA", "delay": 1, "universe": "TOP3000",},)
-            before = sorted(str(p) for p in root.rglob("*"))
-            report = inspect_catalog_read_contract(runner, task["task_id"])
-            self.assertEqual(report["status"],
+        task = {"workflow": "super", "request": self.scope}
+        runner = Mock(spec=["load"])
+        runner.load.return_value = task
+        report = inspect_catalog_read_contract(runner, "fixture-task")
+        runner.load.assert_called_once_with("fixture-task")
+        self.assertEqual(report["status"],
                              "CATALOG_PROTOCOL_VALIDATED_NO_LIVE_DRIVER")
-            self.assertEqual(report["scope"], self.scope)
-            self.assertNotIn("get_alpha_details", report["allowed_read_actions"])
-            self.assertFalse(report["driver_authorized"])
-            self.assertFalse(report["permission_to_dispatch"])
-            self.assertFalse(report["model_call_authorized"])
-            self.assertEqual(before, sorted(str(p) for p in root.rglob("*")))
+        self.assertEqual(report["scope"], self.scope)
+        self.assertNotIn("get_alpha_details", report["allowed_read_actions"])
+        self.assertFalse(report["driver_authorized"])
+        self.assertFalse(report["permission_to_dispatch"])
+        self.assertFalse(report["model_call_authorized"])
+
 
 
 if __name__ == "__main__":

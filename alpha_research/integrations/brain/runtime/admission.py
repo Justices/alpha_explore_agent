@@ -1,69 +1,15 @@
 """Validate expressions against the exact admitted field and operator snapshots."""
 
 import math
-from pathlib import Path
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.expressions.validator import regular_operator_names, validate
 
 
 class SimulationAdmission:
-    def __init__(self, *, catalog, workspace, snapshots, origin):
-        self.origin = origin
-        self.catalog = catalog
-        self.workspace = workspace
-        self.snapshots = snapshots
-
-    def admission_catalog(self, relative, expected, rows_key, label):
-        root = self.workspace.require_case()
-        try:
-            with self.snapshots.lease():
-                pinned = self.snapshots.referenced(root, relative, expected, rows_key)
-        except (OSError, ValueError, PlatformError) as exc:
-            raise PlatformError(
-                f"{label} snapshot changed or expired after research admission"
-            ) from exc
-        if pinned is None:
-            raise PlatformError(f"{label} snapshot changed or expired after research admission")
-        return pinned[0]
-
-    def admit(self, request):
+    @staticmethod
+    def validate_members(request, fields, operators, *, ppa=False):
         settings = request["settings"]
-        relative = (
-            Path("fields")
-            / settings["region"]
-            / str(settings["delay"])
-            / settings["universe"]
-            / f"{request['dataset_id']}.json"
-        )
-        expected = {
-            "region": settings["region"],
-            "delay": settings["delay"],
-            "universe": settings["universe"],
-            "instrument_type": settings["instrument_type"],
-            "dataset": request["dataset_id"],
-            "complete": True,
-        }
-        snapshot = self.admission_catalog(
-            relative,
-            {**expected, "source": self.origin + "/data-fields"},
-            "fields",
-            "field",
-        )
-        metadata, fields = snapshot.get("metadata"), snapshot.get("fields")
-        if (
-            not isinstance(metadata, dict)
-            or any(metadata.get(k) != v for k, v in expected.items())
-            or not isinstance(fields, list)
-            or metadata.get("count") != len(fields)
-        ):
-            raise PlatformError("exact-scope field snapshot is unavailable")
-        operators = self.admission_catalog(
-            Path("catalogs", "operators.json"),
-            {"source": self.origin + "/operators"},
-            "operators",
-            "operator",
-        ).get("operators")
         if not isinstance(operators, list) or not operators:
             raise PlatformError("operator snapshot is unavailable")
         names = regular_operator_names(operators)
@@ -96,7 +42,7 @@ class SimulationAdmission:
                 request["dataset_id"],
                 catalog,
                 names,
-                operator_definitions=operators,
+                operator_definitions=operators, ppa=ppa,
                 relationship_evidence=(variant.get("research") or {}).get("relationship_evidence")
                 if isinstance(variant.get("research"), dict) else None,
             )
@@ -147,7 +93,8 @@ class SimulationAdmission:
             )
         return admissions
 
-    def validate_super(self, settings):
+    @staticmethod
+    def validate_super_inputs(settings, schema, combos):
         if not isinstance(settings, dict):
             raise PlatformError("Super settings must be an object")
         regular = {
@@ -176,7 +123,6 @@ class SimulationAdmission:
             - {"selectionHandling", "selectionLimit", "componentActivation"}
         ):
             raise PlatformError("unsupported Super setting cannot be preserved")
-        schema = self.catalog.settings_schema()
         for key in ("selectionHandling", "componentActivation"):
             rule = schema.get(key)
             choices = rule.get("choices") if isinstance(rule, dict) else None
@@ -198,7 +144,11 @@ class SimulationAdmission:
             and limit > rule["maxValue"]
         ):
             raise PlatformError("selectionLimit is not a live supported Super setting")
-        combos = self.catalog.setting_options()["instrument_options"]
+        SimulationAdmission.require_combination(regular, combos)
+        return {"compatible": True, "entry_point": "native_super_runtime"}
+
+    @staticmethod
+    def require_combination(regular, combos):
         if not any(
             row.get("InstrumentType") == regular["instrument_type"]
             and row.get("Region") == regular["region"]
@@ -207,5 +157,4 @@ class SimulationAdmission:
             and regular["neutralization"] in row.get("Neutralization", [])
             for row in combos
         ):
-            raise PlatformError("Super scope is not a live supported combination")
-        return {"compatible": True, "entry_point": "native_super_runtime"}
+            raise PlatformError("scope is not a live supported combination")

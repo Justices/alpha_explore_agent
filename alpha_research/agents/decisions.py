@@ -3,7 +3,6 @@
 from dataclasses import dataclass, replace
 import json
 import hashlib
-from pathlib import Path
 import re
 from uuid import uuid4
 
@@ -31,7 +30,6 @@ CONTEXT_BYTE_LIMITS = {
 class DecisionIdentity:
     research_id: str
     session_id: str
-    batch_dir: Path | None = None
     campaign_dataset_id: str | None = None
 
     def __post_init__(self):
@@ -41,29 +39,20 @@ class DecisionIdentity:
             r"[0-9a-f]{32}", self.session_id
         ):
             raise ValueError("model session ID must be a 32-character lowercase hex ID")
-        if self.batch_dir is not None and not isinstance(self.batch_dir, Path):
-            raise ValueError("decision batch binding must be a Path")
 
     @classmethod
-    def create(cls, session_id=None, *, research_id=None, batch_dir=None):
+    def create(cls, session_id=None, *, research_id=None):
         selected = uuid4().hex if session_id is None else session_id
-        return cls(
-            research_id or selected,
-            selected,
-            Path(batch_dir).resolve() if batch_dir is not None else None,
-        )
-
-    def for_batch(self, batch_dir):
-        return replace(self, batch_dir=Path(batch_dir).resolve())
+        return cls(research_id or selected, selected)
 
     @classmethod
-    def for_research(cls, research_id, *, batch_dir=None, dataset_id=None):
+    def for_research(cls, research_id, *, dataset_id=None):
         if not isinstance(research_id, str) or not research_id.strip():
             raise ValueError("a decision requires a research identity")
         session_id = hashlib.sha256(
             ("research-model:" + research_id).encode("utf-8")
         ).hexdigest()[:32]
-        identity = cls.create(session_id, research_id=research_id, batch_dir=batch_dir)
+        identity = cls.create(session_id, research_id=research_id)
         if dataset_id and re.fullmatch(r"regular:campaign:[0-9a-f]{32}", research_id):
             return replace(identity, campaign_dataset_id=dataset_id)
         return identity

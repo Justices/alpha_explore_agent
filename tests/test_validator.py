@@ -3,14 +3,15 @@ expressions must PASS; every violation class must REJECT with its code."""
 import sys
 import unittest
 from pathlib import Path
+import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from alpha_research.expressions.validator import load_catalog, load_operators, regular_operator_names, operator_signature, validate
+from alpha_research.expressions.validator import field_catalog, extract_rows, regular_operator_names, operator_signature, validate
 
 FIX = Path(__file__).parent / "fixtures"
-CATALOG = load_catalog(str(FIX / "catalog_risk60.json"))
-OPERATORS = load_operators(str(FIX / "operators.json"))
+CATALOG = field_catalog(extract_rows(json.loads((FIX / "catalog_risk60.json").read_text(encoding="utf8"))))
+OPERATORS = {r["name"] for r in json.loads((FIX / "operators.json").read_text(encoding="utf8"))}
 
 BATCH21 = [
     "group_rank(-vec_avg(rsk60_offer), market)",

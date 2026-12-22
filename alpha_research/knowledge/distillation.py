@@ -2,7 +2,6 @@
 from collections import Counter
 from copy import deepcopy
 import json
-from pathlib import Path
 
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -61,7 +60,7 @@ class ResearchLogDistiller:
         for source in result["eligible_sources"]:
             gate = source.get("gate")
             source["gate_evidence"] = {
-                "source_ref": str(Path(source["batch_ref"]) / "results.json"),
+                "source_ref": source["batch_ref"],
                 "json_pointer": "/gate/" + source["alpha_id"].replace("~", "~0").replace("/", "~1"),
                 "sha256": fingerprint_json(gate),
             }
@@ -78,7 +77,7 @@ class ResearchLogDistiller:
                 summary["canonical_audit"] = {key: audit[key] for key in (
                     "candidate_eligible", "evidence_complete", "candidate_status",
                     "risk_neutralized_state", "gate_failures", "gate_pending",
-                    "gate_config", "audit_path",
+                    "gate_config", "audit_id",
                 ) if key in audit}
             elif audit is not None:
                 summary["canonical_audit"] = {"evidence_state": "unresolved"}
@@ -102,7 +101,7 @@ class ResearchLogDistiller:
                             "alpha_id": observation.get("alpha_id"),
                             "evidence_ref": observation.get("evidence_ref"),
                             "evidence_sha256": fingerprint_json(observation),
-                            "source_ref": str(Path(batch["batch_ref"]) / "results.json"),
+                            "source_ref": batch["batch_ref"],
                             "json_pointer": f"/structure_comparisons/comparisons/{index}/{side}",
                             "metrics": self.diagnostics.metrics(details),
                             "checks": self.diagnostics.checks(details),
@@ -174,5 +173,5 @@ class ResearchLogDistiller:
             cells = [alpha_id, row["primary_blocker"], ", ".join(row["categories"]),
                      *(metrics.get(key) for key in ("sharpe", "fitness", "turnover", "returns", "drawdown", "margin", "two_year_sharpe"))]
             lines.append("| " + " | ".join(map(cell, cells)) + " |")
-        lines += ["", "完整表达式、失败项、待核验项、年度观测及证据引用见同目录 batch_diagnosis.json。", ""]
+        lines += ["", "完整表达式、失败项、待核验项、年度观测及证据引用见数据库中的批次诊断。", ""]
         return "\n".join(lines)

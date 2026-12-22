@@ -65,19 +65,20 @@ class CampaignContinuousTests(unittest.TestCase):
         self.assertEqual(result["status"], "budget_complete")
 
     def test_resolver_keeps_campaign_identity_when_enabling_continuation(self):
-        from alpha_research.application.research_requests import ResearchRequestResolver
+        from alpha_research.application.research_requests import ResearchRequestResolver, campaign_recovery
         from alpha_research.cli_commands.parser import build_parser
-        first = self.run_campaign()
-        args = build_parser().parse_args(["run-campaign", "--resume-campaign=" + first["campaign_id"], "--continuous"])
-        resolved = ResearchRequestResolver(self.root, {}).resolve(args)
-        self.assertTrue(resolved.request.continuous)
-        self.assertEqual(resolved.research_id, "regular:campaign:" + first["campaign_id"])
-        self.assertEqual(resolved.request.objective, "fixture")
+        task = "1" * 32
+        args = build_parser().parse_args(["run-campaign", "--resume-campaign=" + task, "--continuous"])
+        self.assertEqual(campaign_recovery(args), dict(task_id=task, workflow="regular", mode="campaign",
+                                                       command="continue"))
+        args.region = "USA"
+        with self.assertRaises(ValueError):
+            campaign_recovery(args)
         command = ["run-campaign", "--objective=fixture", "--region=USA", "--delay=1", "--dataset=ds1"]
         plain = build_parser().parse_args(command)
         ongoing = build_parser().parse_args([*command, "--continuous"])
-        self.assertEqual(ResearchRequestResolver(self.root, {}).resolve(plain).research_id,
-                         ResearchRequestResolver(self.root, {}).resolve(ongoing).research_id)
+        self.assertEqual(ResearchRequestResolver({}).resolve(plain).research_id,
+                         ResearchRequestResolver({}).resolve(ongoing).research_id)
 
     def test_completed_legacy_campaign_exposes_continuation_without_reopening_budget(self):
         from alpha_research.application.queries.research.progress import ResearchProgressQuery

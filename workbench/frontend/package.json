@@ -9,7 +9,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test:contracts": "node --test tests/*.test.mjs",
     "test:e2e": "playwright test",
-    "test:e2e:backend": "playwright test --config=playwright.backend.config.js"
+    "test:e2e:backend": "cd ../.. && python -m tests.e2e_workbench_server"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

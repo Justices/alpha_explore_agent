@@ -274,12 +274,12 @@ class ParallelFieldTests(unittest.TestCase):
         def analyze(index):
             return recorder.invoke(self.request(index))
 
-        events = self.root / "progress.jsonl"
+        messages = []
         with (patch("alpha_research.integrations.model.providers.cli.resolve_cli_executable",
                     return_value="offline"),
               patch("subprocess.run", side_effect=cli) as transport,
               patch("alpha_research.workflows.regular.semantic_field_plan.wait", collect),
-              progress_destination(events)):
+              progress_destination(messages.append)):
             with self.assertRaises(FieldPacketModelError) as failed:
                 run_field_packets(analyze, lambda i, result: saved.append(i), 56, 80, parallel=True,
                                   dataset="analyst", workflow="regular", stopped=lambda: False)
@@ -292,7 +292,6 @@ class ParallelFieldTests(unittest.TestCase):
             self.assertIn("CLI_EXIT_UNCLASSIFIED", detail)
             self.assertIn("退出码 1", detail)
             self.assertNotIn("private-provider-fixture", detail)
-            messages = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
             failures = [row["message"] for row in messages if row.get("phase") == "model_failed"]
             self.assertEqual(len(failures), 3)
             success, = [row for row in messages if row.get("phase") == "model_completed"]
@@ -319,7 +318,7 @@ class ParallelFieldTests(unittest.TestCase):
             self.assertIn(failed_ids[58][:8], blocked.exception.summary)
             self.assertEqual(transport.call_count, 4)
             self.assertEqual(recorder.usage_status(self.research)["failed"], 3)
-            self.assertNotIn("private-provider-fixture", events.read_text(encoding="utf-8"))
+            self.assertNotIn("private-provider-fixture", json.dumps(messages))
 
     def test_later_success_is_not_counted_as_committed_or_failed(self):
         def analyze(index):

@@ -6,14 +6,11 @@ An external issuer, independent platform execution consumer, credentials,
 cost control and operator-approved canary cannot be inferred from source
 code or local filesystem evidence. These remain hard release blockers.
 """
-from alpha_research.orchestration.admission.audit import audit_execution_admission
-from alpha_research.orchestration.admission.dispatch import inspect_simulation_dispatch_gate
-from alpha_research.orchestration.recovery.simulation import inspect_simulation_recovery_evidence
+from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.release.research import inspect_research_release_gate
 from alpha_research.orchestration.release.canary import inspect_canary_release_gate
 from alpha_research.orchestration.release.readiness import inspect_readiness_release
 from alpha_research.orchestration.release.matrix import inspect_research_release
-from alpha_research.orchestration.evidence.scope_binding import inspect_platform_read_scope_binding
 
 _BLOCKERS = (
     "EXTERNAL_OPERATOR_CONSENT_ISSUER_NOT_PROVISIONED",
@@ -37,25 +34,16 @@ def inspect_production_release_gate(orchestrator, task_id, model_config,
                                     canary_report=None):
     """Assemble verified negative evidence; no write or network side effects."""
     task = orchestrator.load(task_id)
-    baseline = audit_execution_admission(
-        orchestrator, task_id, model_config,
-        governance_policy, config_source=config_source)
-    reports = {"general_admission": baseline}
-    blockers = list(baseline["blockers"]) + list(_BLOCKERS)
+    blockers = list(_BLOCKERS)
+    if task.get("model") != model_config or task.get("policy") != governance_policy:
+        blockers.append("TASK_CONFIGURATION_MISMATCH")
+    if config_source != "user_config":
+        blockers.append("USER_CONFIGURATION_REQUIRED")
+    reports = {"general_admission": {"status": "PREPARATION_ONLY", "permission_to_dispatch": False,
+                                      "request_sha256": task["request_sha256"]}}
     if platform_read_evidence_id is not None:
-        local_read = inspect_platform_read_scope_binding(
-            orchestrator, task_id, platform_read_evidence_id)
-        reports["local_platform_read_observation"] = local_read
-        # Local checksums and caller-provided record IDs are NEVER trusted
-        # remote attestation or an executable operation grant.
-        blockers.append("PLATFORM_READ_LOCAL_ONLY_NOT_INDEPENDENTLY_ATTESTED")
-        if local_read["status"] != "LOCAL_SCOPE_MATCH_UNATTESTED":
-            blockers.append("LOCAL_PLATFORM_SCOPE_EVIDENCE_" + local_read["status"])
+        raise ResearchControlError("external platform read evidence is not an admission proof")
     if task["workflow"] in {"super", "optimization"}:
-        dispatch = inspect_simulation_dispatch_gate(
-            orchestrator, task_id, governance_policy)
-        recovery = inspect_simulation_recovery_evidence(
-            orchestrator, task_id, governance_policy)
         reports["research_preparation"] = inspect_research_release_gate(
             orchestrator, task_id)
         reports["research_canary"] = inspect_canary_release_gate(
@@ -69,10 +57,9 @@ def inspect_production_release_gate(orchestrator, task_id, model_config,
             canary_report=canary_report)
         blockers.extend(reports["research_readiness"]["blockers"])
         blockers.extend(reports["research_acceptance"]["blockers"])
-        reports["simulation_dispatch"] = dispatch
-        reports["simulation_recovery"] = recovery
-        blockers.extend(dispatch["blockers"])
-        blockers.extend(recovery["blockers"])
+        # This audit accepts only a fresh unclaimed, non-simulated task.
+        reports["simulation_dispatch"] = {"status": "DISABLED", "permission_to_dispatch": False}
+        reports["simulation_recovery"] = {"status": "NO_ATTEMPT", "automatic_retry_allowed": False}
     else:
         blockers.append("REGULAR_ALPHA_WRITE_PATH_NOT_PRODUCTION_ADMITTED")
     needs_reconciliation = any(

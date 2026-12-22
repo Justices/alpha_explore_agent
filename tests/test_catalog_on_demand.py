@@ -453,9 +453,9 @@ class CatalogOnDemandTests(unittest.TestCase):
         gateway = Gateway()
         gateway.proc = Mock()
         gateway.proc.poll.return_value = None
-        log = self.root / "progress.jsonl"
+        events = []
         for command in ("get_datafields", "get_operators", "get_dataset_details"):
-            with self.subTest(command=command), progress_destination(log):
+            with self.subTest(command=command), progress_destination(events.append):
                 gateway._send = lambda _: {"ok": True, "result": []}
                 gateway.call(command, **self.fields)
                 gateway._send = lambda _: {"ok": False, "error": "private-secret-sentinel",
@@ -463,7 +463,7 @@ class CatalogOnDemandTests(unittest.TestCase):
                 with self.assertRaises(GatewayError) as caught:
                     gateway.call(command, **self.fields)
                 self.assertEqual(caught.exception.code, "CATALOG_UPSTREAM_ERROR")
-        messages = log.read_text(encoding="utf-8")
+        messages = "\n".join(event["message"] for event in events)
         self.assertIn("字段目录", messages)
         self.assertIn("算子目录", messages)
         self.assertIn("TOP3000", messages)

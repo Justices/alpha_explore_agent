@@ -1,15 +1,4 @@
-"""Explicit offline domain runtime for Super and Optimization contract verification.
-
-Invokes the actual domain dispatch/intent/record code while replacing ALL
-external model and gateway entrypoints with in-process scripted fakes.
-Synthetic data must never be confused with real research evidence.
-"""
-
-from alpha_research.agents.decisions import DecisionResult
-from uuid import uuid4
-
 from alpha_research.errors import ResearchControlError
-
 
 class DomainMockGateway:
     is_offline_mock = True
@@ -106,10 +95,8 @@ class DomainMockGateway:
             }
         raise ResearchControlError("offline gateway rejected unsupported command")
 
-
 class DomainMockModel:
     is_offline_mock = True
-
 
 def native_review_fixture(context):
     """Explicit synthetic verdict for offline tests only."""
@@ -124,66 +111,6 @@ def native_review_fixture(context):
         "overall_hypothesis_consistent": True, "overall_material_risk_unresolved": False,
         "overall_risks": [],
     }
-
-
-class DomainMockRecorder:
-    """Scripted decisions. Does not reserve a live ModelCallLedger budget."""
-
-    def __init__(self, model, state_root, *, governance=None, in_flight=None):
-        if not getattr(model, "is_offline_mock", False):
-            raise ResearchControlError("offline model required")
-        if in_flight is not None:
-            raise ResearchControlError("synthetic model cannot attach to an admitted live execution")
-        self.model = model
-        self._call_sequence = 0
-
-    def invoke(self, request):
-        task, context = request.task, request.context
-        self._call_sequence += 1
-        # Only the explicit isolated runtime records this scripted
-        # attempt. Its write-ahead entry is durable before the model fake
-        # returns. Existing domain mocks remain independent.
-        from alpha_research.orchestration.execution.context import (
-            active_offline_runtime,
-        )
-
-        runtime = active_offline_runtime()
-        if runtime is not None:
-            runtime.reserve_scripted_model_call(task, context)
-        proposal = {
-            "selection": "rank(signal_a)",
-            "combo": "rank(signal_b)",
-            "hypothesis": "synthetic hypothesis",
-            "rationale": "offline-only test",
-            "failure_criterion": "mock-only",
-        }
-        if task == "review_native_signal":
-            proposal = native_review_fixture(context)
-        elif task == "construct_super":
-            proposal["settings"] = {
-                "region": context.get("region", "GLB")
-                if isinstance(context, dict)
-                else "GLB",
-                "delay": 1,
-                "universe": "TOP3000",
-            }
-        elif task == "optimize_alpha":
-            proposal["changes"] = ["change combo expression"]
-            proposal["experiment"] = {
-                "target_category": "investigate",
-                "evidence_refs": ["source_diagnosis"],
-                "expected_effect": "measure the synthetic combo change",
-                "acceptable_tradeoffs": "preserve the captured source scope",
-                "falsification": "missing readback or failed measured checks",
-            }
-        else:
-            if runtime is not None:
-                runtime.conclude_scripted_model_call(unknown=True)
-            raise ResearchControlError("unsupported offline model decision task")
-        if runtime is not None:
-            runtime.conclude_scripted_model_call(proposal)
-        return DecisionResult.create(request.identity, uuid4().hex, proposal)
-
 
 class DomainMockKnowledge:
     def __init__(self, *args, **kwargs):

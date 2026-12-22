@@ -8,7 +8,6 @@ import sys
 import traceback
 from contextlib import contextmanager
 from contextvars import ContextVar
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 LOG_LEVEL_ENV = "ALPHA_LOG_LEVEL"
@@ -118,12 +117,6 @@ class _ConsoleHandler(logging.StreamHandler):
         pass
 
 
-class _FileHandler(RotatingFileHandler):
-    def handleError(self, record):
-        # Do not print raw handler errors or recursively log.
-        pass
-
-
 class _WireFormatter(logging.Formatter):
     def format(self, record):
         return WIRE_PREFIX + json.dumps(
@@ -154,11 +147,9 @@ def _attach(handler, formatter):
     _ROOT.addHandler(handler)
 
 
-def configure_logging(*, log_path=None, wire=False, stream=None, level=None):
+def configure_logging(*, wire=False, stream=None, level=None):
     """Configure only our logger namespace, once at each process entrypoint.
 
-    A service owns its rotating file; child processes forward records over a
-    dedicated diagnostic stream. No rotating file has multiple process owners.
     CLI stdout remains machine-readable JSON.
     """
     selected = str(level or os.environ.get(LOG_LEVEL_ENV, "INFO")).upper()
@@ -170,17 +161,6 @@ def configure_logging(*, log_path=None, wire=False, stream=None, level=None):
     _ROOT.setLevel(selected)
     _attach(_ConsoleHandler(sys.stderr if stream is None else stream),
             _WireFormatter() if wire else _human_formatter())
-    if log_path is not None:
-        path = Path(log_path)
-        try:
-            if any(p.is_symlink() for p in (path, *path.parents)):
-                raise ValueError("unsafe log path")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _attach(_FileHandler(path, maxBytes=5 * 1024 * 1024, backupCount=5,
-                                 encoding="utf-8", errors="backslashreplace"),
-                    _human_formatter())
-        except (OSError, ValueError) as exc:
-            get_logger(__name__).warning("运行日志文件不可用，仅输出控制台 error=%s", failure_detail(exc))
 
 
 def forward_child_record(raw, *, task_id, launch_id, workflow):

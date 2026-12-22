@@ -640,7 +640,10 @@ CREATE TABLE research_evidence (
     FOREIGN KEY (account_id,project_id,parent_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (parent_id IS DISTINCT FROM evidence_id AND owner_id<>'' AND usage_key<>''),
     CHECK (jsonb_typeof(provenance) = 'object'),
-    CHECK ((selection_mode IS NULL AND num_nonnulls(source_catalog_id,source_count,member_count)=0) OR (selection_mode IS NOT NULL AND selection_mode IN ('FULL','SELECTED') AND num_nonnulls(source_catalog_id,source_count,member_count,query_sha,source_sha)=5 AND member_count<=source_count AND CASE WHEN selection_mode='FULL' THEN member_count=source_count ELSE member_count>0 END)),
+    CHECK ((selection_mode IS NULL AND num_nonnulls(source_catalog_id,source_count,member_count)=0) OR
+           (kind='knowledge_pack' AND selection_mode IS NOT NULL AND selection_mode='MEMBERS'
+             AND source_catalog_id IS NULL AND source_count IS NOT NULL AND member_count IS NOT NULL
+             AND member_count=source_count AND canonical_sha IS NOT NULL AND canonical_sha=bytes_sha) OR (selection_mode IS NOT NULL AND selection_mode IN ('FULL','SELECTED') AND num_nonnulls(source_catalog_id,source_count,member_count,query_sha,source_sha)=5 AND member_count<=source_count AND CASE WHEN selection_mode='FULL' THEN member_count=source_count ELSE member_count>0 END)),
     CHECK (kind<>'fields' OR (selection_mode IS NOT NULL AND num_nonnulls(instrument_type,region,delay,universe,dataset_id)=5)),
     UNIQUE (account_id,evidence_id,member_count),
     UNIQUE (account_id,evidence_id,dataset_id,query_sha)
@@ -750,7 +753,7 @@ CREATE TABLE research_task (
     CHECK (status IN ('queued','running','recovering','execution_unknown','cancelled','exited','deleted',
                       'completed','failed','stopped','blocked','partial','unresolved')),
     CHECK ((mode='profile')=(kind='profile') AND
-           (mode<>'profile' OR (workflow='data_cognition' AND slots=0 AND expression_limit IS NULL))),
+           (mode<>'profile' OR (workflow IN ('data_cognition','research_cognition') AND slots=0 AND expression_limit IS NULL))),
     CHECK ((mode='field_prestudy')=(kind='prestudy') AND
            (mode<>'field_prestudy' OR (workflow='regular' AND input_id IS NOT NULL AND expression_limit IS NOT NULL))),
     CHECK (mode NOT IN ('campaign','case','batch','field_prestudy','super','optimization') OR slots>0),
@@ -1036,7 +1039,7 @@ CREATE TABLE research_run (
     CHECK (parent_research_id IS DISTINCT FROM research_id),
     CHECK ((workflow='regular' AND mode IN ('campaign','case','batch','field_prestudy'))
         OR (workflow IN ('super','optimization') AND mode=workflow)
-        OR (workflow='data_cognition' AND mode='profile')),
+        OR (workflow IN ('data_cognition','research_cognition') AND mode='profile')),
     CHECK ((campaign_id IS NOT NULL)=(mode='campaign') AND btrim(campaign_id)<>''),
     CHECK (mode='campaign' OR continuous IS NOT TRUE),
     CHECK (campaign_batch_limit IS NULL OR workflow='regular'),
@@ -1401,7 +1404,8 @@ CREATE TABLE research_item (
     publication_no revision_no,
     expansion_id uuid,
     FOREIGN KEY (account_id,expansion_id) REFERENCES research_evidence(account_id,evidence_id),
-    CHECK (expansion_id IS NULL OR (kind='profile' AND stage='family_semantics' AND parent_id IS NOT NULL)),
+    CHECK (expansion_id IS NULL OR (kind='profile' AND stage IN ('family_semantics','research_patterns')
+        AND parent_id IS NOT NULL)),
     reason_code text,
     PRIMARY KEY (account_id, item_id),
     FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
@@ -1417,7 +1421,8 @@ CREATE TABLE research_item (
     CHECK (CASE WHEN kind='profile' THEN
         num_nonnulls(stage,target_id,packet_no,action,input_id,input_sha,plan_sha,item_sha,profile_key_sha)=9
         AND position_key ~ '^[0-9a-f]{64}$' AND packet_no>0 AND batch_id IS NULL
-        AND stage IN ('dataset_taxonomy','dataset_semantics','field_taxonomy','family_semantics','field_semantics')
+        AND stage IN ('dataset_taxonomy','dataset_semantics','field_taxonomy','family_semantics','field_semantics',
+                      'research_directions','research_patterns')
         AND action IN ('BUILD','REUSE','REBIND','RECLASSIFY','UNKNOWN','UNAVAILABLE')
         AND (action NOT IN ('REUSE','REBIND','RECLASSIFY') OR expected_sha IS NOT NULL)
         AND status IN ('PENDING','BUDGET_PENDING','INPUT_FROZEN','DECISION_RECORDED','PROPOSAL_READY',
@@ -1431,7 +1436,7 @@ CREATE TABLE research_item (
     CHECK (parent_id IS DISTINCT FROM item_id)
 );
 COMMENT ON TABLE research_item IS '一条可独立推进的研究对象，按 kind 和业务位置做 CAS。历史在研究事件中追加。';
-COMMENT ON COLUMN research_item.expansion_id IS '授权字段分类发布后派生的字段族清单证据。原计划中的工作项为空';
+COMMENT ON COLUMN research_item.expansion_id IS '授权字段分类或研究方向发布后派生的字段族或模式清单证据。原计划中的工作项为空';
 COMMENT ON COLUMN research_item.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_item.item_id IS '独立工作项标识';
 COMMENT ON COLUMN research_item.research_id IS '实际研究运行的标识';
@@ -2199,6 +2204,7 @@ CREATE TABLE data_profile (
     CHECK (rebound_from IS DISTINCT FROM profile_id),
     CHECK (kind IN ('category_taxonomy','scope_dataset_taxonomy','dataset_taxonomy','dataset_semantics',
         'research_direction','field_semantics','field_family_semantics','research_method','signal_pattern',
+        'research_directions','research_patterns',
         'data_feedback','research_feedback','native_research_feedback')),
     CHECK (kind<>'field_semantics' OR (scope_sha IS NOT NULL AND dataset_id IS NOT NULL AND definition_sha IS NOT NULL AND status IN ('PROPOSED','UNKNOWN'))),
     CHECK (jsonb_typeof(content) = 'object'),
@@ -3211,7 +3217,8 @@ BEGIN
         SELECT e.evidence_id INTO expansion FROM research_item i JOIN research_evidence e
           ON e.account_id=i.account_id AND e.kind='profile_expansion' AND e.owner_kind='item' AND e.owner_id=i.item_id::text
          AND e.project_id=p.project_id AND e.parent_id=i.output_id AND e.source_sha=i.proposal_sha AND e.canonical_sha=p.plan_sha
-         WHERE i.account_id=p_account AND i.research_id=p_research AND i.kind='profile' AND i.stage='field_taxonomy'
+         WHERE i.account_id=p_account AND i.research_id=p_research AND i.kind='profile'
+           AND i.stage IN ('field_taxonomy','research_directions')
            AND i.position_key=step->>'depends_on' AND i.target_id=step->>'target_id' AND i.status IN ('PUBLISHED','REUSED');
         IF NOT FOUND THEN RETURN true; END IF;
         IF profile_items_missing(p_account,p_research,evidence_json(p_account,expansion)->'items',expansion)
@@ -3245,7 +3252,8 @@ BEGIN
         JOIN research_task t ON (t.account_id,t.project_id,t.task_id)=(g.account_id,g.project_id,g.task_id)
         WHERE g.account_id=r.account_id AND g.project_id=r.project_id AND g.plan_id=r.plan_id
           AND g.task_id=r.task_id AND t.deleted_at IS NULL AND
-          CASE g.kind WHEN 'profile' THEN r.mode='profile' AND r.workflow='data_cognition'
+          CASE g.kind WHEN 'profile' THEN r.mode='profile' AND r.workflow=t.workflow
+              AND r.workflow IN ('data_cognition','research_cognition')
               WHEN 'prestudy' THEN r.mode='field_prestudy' AND r.workflow='regular' AND t.input_id=g.input_id
                  AND EXISTS (SELECT 1 FROM research_evidence e WHERE e.account_id=g.account_id
                     AND e.evidence_id=g.input_id AND e.region=r.request_region AND e.dataset_id=g.dataset_id)
@@ -3758,7 +3766,7 @@ CREATE FUNCTION guard_profile_expansion() RETURNS trigger LANGUAGE plpgsql SET s
 DECLARE parent research_item%ROWTYPE; manifest uuid;
 BEGIN
     SELECT i.* INTO parent FROM research_item i WHERE i.account_id=NEW.account_id AND NEW.owner_kind='item'
-        AND i.item_id::text=NEW.owner_id AND i.kind='profile' AND i.stage='field_taxonomy'
+        AND i.item_id::text=NEW.owner_id AND i.kind='profile' AND i.stage IN ('field_taxonomy','research_directions')
         AND i.status IN ('PUBLISHED','REUSED') AND i.output_id=NEW.parent_id
         AND i.proposal_sha=NEW.source_sha AND i.plan_sha=NEW.canonical_sha;
     IF NOT FOUND THEN RAISE EXCEPTION 'Missing sealed taxonomy result' USING ERRCODE='23514'; END IF;
@@ -3809,6 +3817,9 @@ BEGIN
       JOIN plan_target g USING(account_id,project_id,plan_id)
       WHERE r.account_id=i.account_id AND r.research_id=i.research_id AND r.mode='profile'
         AND q.profile_task_id=r.task_id AND q.plan_sha=i.plan_sha
+        AND (r.workflow='research_cognition')=(i.stage IN ('research_directions','research_patterns'))
+        AND (i.stage<>'research_patterns' OR i.expansion_id IS NOT NULL)
+        AND (i.stage<>'research_directions' OR i.expansion_id IS NULL)
         AND g.target_id=i.target_id AND g.input_id=i.input_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'Work item is outside its frozen profile target' USING ERRCODE='23514'; END IF;
     -- V07 原清单中的位置或已批准分类的派生清单，不能由任意目标推断包号及动作。
@@ -3823,7 +3834,8 @@ BEGIN
               AND e.owner_kind='item' AND e.owner_id=parent.item_id::text AND e.parent_id=parent.output_id
               AND e.source_sha=parent.proposal_sha AND e.canonical_sha=p.plan_sha
             WHERE parent.account_id=i.account_id AND parent.research_id=i.research_id AND parent.item_id=i.parent_id
-              AND parent.kind='profile' AND parent.stage='field_taxonomy' AND parent.status IN ('PUBLISHED','REUSED')
+              AND parent.kind='profile' AND parent.status IN ('PUBLISHED','REUSED')
+              AND parent.stage=CASE WHEN i.stage='research_patterns' THEN 'research_directions' ELSE 'field_taxonomy' END
               AND parent.input_id=i.input_id AND parent.target_id=i.target_id AND parent.plan_sha=i.plan_sha
         ) THEN RAISE EXCEPTION 'Unauthorized profile expansion' USING ERRCODE='23514'; END IF;
         entries:=evidence_json(i.account_id,i.expansion_id);
@@ -4051,6 +4063,31 @@ CREATE TRIGGER scope_guard BEFORE INSERT OR UPDATE ON research_case FOR EACH ROW
 
 -- 调度顺序在研究行锁内计算。held 只占位置，reserved、running、pending 占预留，失败同样结算。
 -- 已完成的 Dataset 不能再次追加位置。
+CREATE FUNCTION next_combination(r research_run,next_no bigint,initial_count bigint,per_dataset boolean,continuing boolean)
+RETURNS text LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE expected text;
+BEGIN
+    IF NOT per_dataset AND next_no<=initial_count THEN
+        -- 没有指定每 Dataset 上限时，先按已核验的完整组合清单顺序走一遍。
+        SELECT combination_id INTO expected FROM research_combination
+            WHERE account_id=r.account_id AND research_id=r.research_id AND item_index=next_no-1;
+    ELSIF per_dataset OR continuing THEN
+        -- 指定上限时，每轮每个 Dataset 一项。持续模式从原覆盖之后再追加整轮。
+        WITH schedule AS (
+            SELECT d.subtask_id,d.position,d.attempt_limit,array_agg(c.combination_id ORDER BY c.item_index) AS combinations,
+                   (SELECT coalesce(max(x.round_no),0) FROM research_batch x
+                    WHERE x.account_id=d.account_id AND x.subtask_id=d.subtask_id) AS visits
+            FROM dataset_subtask d JOIN research_combination c USING(account_id,research_id,subtask_id)
+            WHERE d.account_id=r.account_id AND d.research_id=r.research_id
+            GROUP BY d.account_id,d.subtask_id
+        )
+        SELECT combinations[1+(visits%cardinality(combinations))::int] INTO expected FROM schedule
+        WHERE visits<attempt_limit OR (attempt_limit IS NULL AND continuing)
+        ORDER BY visits-CASE WHEN attempt_limit IS NULL THEN cardinality(combinations) ELSE 0 END,position LIMIT 1;
+    END IF;
+    RETURN expected;
+END $$;
+
 CREATE FUNCTION check_position(b research_batch,r research_run) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE current_dataset dataset_subtask%ROWTYPE;
         next_no bigint;
@@ -4076,24 +4113,7 @@ BEGIN
         SELECT 1 FROM dataset_subtask d WHERE d.account_id=b.account_id AND d.research_id=b.research_id
         AND (d.attempt_limit IS NULL)<>(current_dataset.attempt_limit IS NULL)
     ) THEN RAISE EXCEPTION 'Campaign cannot mix schedule modes' USING ERRCODE='23514'; END IF;
-    IF current_dataset.attempt_limit IS NULL AND next_no<=initial_count THEN
-        -- 没有指定每 Dataset 上限时，先按已核验的完整组合清单顺序走一遍。
-        SELECT combination_id INTO expected FROM research_combination
-            WHERE account_id=b.account_id AND research_id=b.research_id AND item_index=next_no-1;
-    ELSIF current_dataset.attempt_limit IS NOT NULL OR continuing THEN
-        -- 指定上限时，每轮每个 Dataset 一项。持续模式从原覆盖之后再追加整轮。
-        WITH schedule AS (
-            SELECT d.subtask_id,d.position,d.attempt_limit,array_agg(c.combination_id ORDER BY c.item_index) AS combinations,
-                   (SELECT coalesce(max(x.round_no),0) FROM research_batch x
-                    WHERE x.account_id=d.account_id AND x.subtask_id=d.subtask_id) AS visits
-            FROM dataset_subtask d JOIN research_combination c USING(account_id,research_id,subtask_id)
-            WHERE d.account_id=b.account_id AND d.research_id=b.research_id
-            GROUP BY d.account_id,d.subtask_id
-        )
-        SELECT combinations[1+(visits%cardinality(combinations))::int] INTO expected FROM schedule
-        WHERE visits<attempt_limit OR (attempt_limit IS NULL AND continuing)
-        ORDER BY visits-CASE WHEN attempt_limit IS NULL THEN cardinality(combinations) ELSE 0 END,position LIMIT 1;
-    END IF;
+    expected:=next_combination(r,next_no,initial_count,current_dataset.attempt_limit IS NOT NULL,continuing);
     -- 初始覆盖无需上轮证明。只有追加整轮时才核对最近一次完整覆盖的进展和原复盘凭据。
     IF next_no>initial_count AND current_dataset.attempt_limit IS NULL AND continuing
        AND (next_no-initial_count-1) % nullif((SELECT count(DISTINCT subtask_id) FROM research_combination
@@ -4430,7 +4450,8 @@ BEGIN
             AND e.source_sha=plan.plan_sha)
           OR jsonb_typeof(evidence_json(plan.account_id,plan.manifest_id)->'items') IS DISTINCT FROM 'array'
           OR (evidence_json(plan.account_id,auth_ref) @> jsonb_build_object('profile_plan_id',plan.plan_id,
-            'operation_id',plan.operation_id,'workflow','data_cognition','plan_sha256',plan.plan_sha,
+            'operation_id',plan.operation_id,'workflow',coalesce(evidence_json(plan.account_id,plan.manifest_id)->>'workflow',
+                'data_cognition'),'plan_sha256',plan.plan_sha,
             'accept_partial',plan.accept_partial,'allow_model_call',true)) IS NOT TRUE THEN
             RAISE EXCEPTION 'Missing profile manifest or authorization' USING ERRCODE='23514';
         END IF;
@@ -4451,7 +4472,8 @@ BEGIN
                END))
        OR (plan.profile_task_id IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM research_task t WHERE t.account_id=plan.account_id AND t.task_id=plan.profile_task_id
-            AND t.kind='profile' AND t.workflow='data_cognition' AND t.mode='profile' AND t.slots=0
+            AND t.kind='profile' AND t.mode='profile' AND t.slots=0
+            AND t.workflow=coalesce(evidence_json(plan.account_id,plan.manifest_id)->>'workflow','data_cognition')
             AND t.expression_limit IS NULL AND t.input_id=plan.manifest_id
             AND t.configuration_sha=plan.profile_configuration_sha AND EXISTS (
                 SELECT 1 FROM research_evidence e
@@ -4567,7 +4589,9 @@ BEGIN
               AND e.parent_id=i.input_id AND e.canonical_sha=i.input_sha AND e.source_sha=i.item_sha
               AND NEW.call_task=CASE i.stage WHEN 'dataset_semantics' THEN 'discover_dataset_semantics_v2'
                   WHEN 'field_semantics' THEN 'discover_field_semantics_v2'
-                  WHEN 'family_semantics' THEN 'discover_family_semantics_v1' ELSE 'discover_data_taxonomy_v2' END
+                  WHEN 'family_semantics' THEN 'discover_family_semantics_v1'
+                  WHEN 'research_directions' THEN 'discover_research_directions_v2'
+                  WHEN 'research_patterns' THEN 'discover_research_patterns_v1' ELSE 'discover_data_taxonomy_v2' END
         ) THEN RAISE EXCEPTION 'Missing frozen BUILD position or matching context' USING ERRCODE='23514'; END IF;
     ELSIF NEW.call_task='review_dataset_results' THEN
         SELECT d.subtask_id INTO review_subtask FROM dataset_subtask d
@@ -6365,6 +6389,37 @@ BEGIN
         'alpha_result','model_call','usage_correction','research_plan','plan_target','probe_observation'] LOOP
         EXECUTE format('CREATE TRIGGER no_delete BEFORE DELETE ON ar.%I FOR EACH ROW EXECUTE FUNCTION ar.immutable_record()',item);
     END LOOP;
+END $$;
+
+-- M1 取证服务只按完整绑定读取一份已消费目录。不给查询端或维护端原件表权限。
+CREATE FUNCTION read_catalog_input(p_account uuid,p_project uuid,p_evidence uuid,
+    p_owner_kind text,p_owner_id text,p_usage text,p_retention text)
+RETURNS TABLE(kind text,contract text,observed_at timestamptz,source_catalog_id uuid,
+    instrument_type text,region text,delay smallint,universe text,dataset_id text,
+    source_sha text,bytes_sha text,body bytea,source_count bigint,member_count bigint,
+    member_keys text[],source_ordinals integer[],definitions text[])
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    RETURN QUERY
+    SELECT e.kind,e.contract,e.observed_at,e.source_catalog_id,
+           e.instrument_type,e.region,e.delay,e.universe,e.dataset_id,
+           e.source_sha::text,e.bytes_sha::text,b.body,e.source_count::bigint,e.member_count::bigint,
+           m.keys,m.ordinals,m.digests
+    FROM research_evidence e
+    JOIN evidence_blob b ON (b.account_id,b.retention_key,b.bytes_sha)=(e.account_id,e.retention_key,e.bytes_sha)
+    CROSS JOIN LATERAL (
+        SELECT array_agg(i.member_key ORDER BY i.member_pos) AS keys,
+               array_agg(i.source_ordinal::integer ORDER BY i.member_pos) AS ordinals,
+               array_agg(i.definition_sha::text ORDER BY i.member_pos) AS digests
+        FROM evidence_member i WHERE i.account_id=e.account_id AND i.evidence_id=e.evidence_id
+    ) m
+    WHERE e.account_id=p_account AND e.project_id=p_project AND e.evidence_id=p_evidence
+      AND e.owner_kind=p_owner_kind AND e.owner_id=p_owner_id AND e.usage_key=p_usage
+      AND e.retention_key=p_retention AND e.selection_mode IS NOT NULL
+      AND e.kind IN ('settings','datasets','fields','operators','themes');
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Catalog evidence unavailable' USING ERRCODE='23514';
+    END IF;
 END $$;
 
 REVOKE ALL ON SCHEMA ar FROM PUBLIC;

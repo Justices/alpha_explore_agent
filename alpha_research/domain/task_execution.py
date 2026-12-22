@@ -1,0 +1,70 @@
+"""Optimistic task transitions and the worker capability for a single database generation."""
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from alpha_research.domain.research_contract import require_current_research_contract
+
+
+DATABASE_REPORTS = (
+    "tasks", "events", "usage", "cases", "batches", "simulations", "pending", "reviews",
+    "latest", "profiles", "diagnostics", "plans", "datasets", "fields", "scopes", "themes", "operators",
+)
+
+
+class TaskStorageError(RuntimeError):
+    def __init__(self, code, sqlstate=None):
+        super().__init__(code)
+        self.code = code
+        self.sqlstate = sqlstate
+
+
+def required_id(value):
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValueError("Missing execution identity")
+    return value
+
+
+def current_revision(snapshot):
+    require_current_research_contract({"research_contract_version": snapshot.get("contract_version")})
+    return {
+        "task_id": required_id(snapshot["task_id"]),
+        "launch_id": required_id(snapshot["launch_id"]),
+        "revision": required_id(snapshot["revision"]),
+        "session_revision": snapshot.get("session_revision"),
+        "contract_version": snapshot["contract_version"],
+    }
+
+
+@dataclass(frozen=True)
+class ExecutionGrant:
+    task_id: str
+    launch_id: str
+    research_id: str
+    execution_id: str | None
+    contract_version: int
+    lease: UUID = field(repr=False)
+
+    @classmethod
+    def from_session(cls, snapshot, lease):
+        revision = current_revision(snapshot)
+        if (snapshot.get("mode") == "profile" and snapshot.get("slots") == 0
+                and snapshot.get("launch_status") == "running" and not snapshot.get("execution_id")
+                and isinstance(lease, UUID)):
+            return cls(revision["task_id"], revision["launch_id"], required_id(snapshot["research_id"]),
+                       None, revision["contract_version"], lease)
+        if snapshot.get("session_status") != "running" or snapshot.get("launch_status") != "running":
+            raise ValueError("A running session is required")
+        if not isinstance(lease, UUID):
+            raise ValueError("Missing lease")
+        return cls(revision["task_id"], revision["launch_id"],
+                   required_id(snapshot["research_id"]), required_id(snapshot["execution_id"]),
+                   revision["contract_version"], lease)
+
+
+@dataclass(frozen=True)
+class TaskRegistration:
+    spec: dict
+    request: dict
+    configuration: dict
+    policy: dict

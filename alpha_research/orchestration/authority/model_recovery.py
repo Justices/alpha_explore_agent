@@ -6,10 +6,8 @@ valid signature is an audit assertion, NOT evidence of provider billing custody.
 Neither settlement nor refund nor SDK retry exists in this reference module.
 """
 import re
-import sqlite3
-from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
+from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.recovery.remote import inspect_research_remote_reconciliation
@@ -27,7 +25,7 @@ CREATE TABLE IF NOT EXISTS research_model_operations (
     recorded_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS research_model_recovery_observations (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     attempt_id TEXT NOT NULL,
     evidence_id TEXT NOT NULL UNIQUE,
     evidence_sha256 TEXT NOT NULL UNIQUE,
@@ -45,28 +43,25 @@ def _hex32(value):
 
 
 class ReferenceExternalModelRecovery:
-    """Operate on the SAME independently controlled SQLite as the spend ledger."""
+    """Operate on the SAME independently controlled PostgreSQL as the spend ledger."""
 
-    def __init__(self, database_path, *, grant_id):
+    def __init__(self, dsn, *, grant_id):
         if not _hex32(grant_id):
             raise ResearchControlError("model recovery Grant ID invalid")
-        self.path = Path(database_path)
+        self._dsn = dsn
         self.grant_id = grant_id
-
-    def _connect(self):
-        return sqlite3.connect(str(self.path), timeout=10, isolation_level=None)
 
     def initialize_schema(self):
         # Explicit deployment migration. Never performed by the research Agent.
-        with closing(self._connect()) as db:
-            db.executescript(RECOVERY_SCHEMA)
+        with authority_transaction(self._dsn, initialize=True) as db:
+            db.execute(RECOVERY_SCHEMA)
 
     def _attempt(self, db, task_id, attempt_id):
         if not _hex32(task_id) or not _hex32(attempt_id):
             raise ResearchControlError("model recovery Task/attempt ID invalid")
         row = db.execute(
             "SELECT reserved_usd_micros,status FROM research_model_spend"
-            " WHERE grant_id=? AND task_id=? AND attempt_id=?",
+            " WHERE grant_id=%s AND task_id=%s AND attempt_id=%s",
             (self.grant_id, task_id, attempt_id)).fetchone()
         if row is None:
             raise ResearchControlError("model recovery attempt not reserved")
@@ -83,20 +78,16 @@ class ReferenceExternalModelRecovery:
                 or not _PROVIDER_ID.fullmatch(provider_operation_id)
                 or source not in {"SDK_REPORTED", "SIGNED_READBACK"}):
             raise ResearchControlError("model recovery operation ID invalid")
-        with closing(self._connect()) as db:
+        with authority_transaction(self._dsn, write=True) as db:
             try:
-                db.execute("BEGIN IMMEDIATE")
                 self._attempt(db, task_id, attempt_id)
                 db.execute(
                     "INSERT INTO research_model_operations"
                     " (attempt_id,provider_operation_id,source,recorded_at)"
-                    " VALUES (?,?,?,?)",
+                    " VALUES (%s,%s,%s,%s)",
                     (attempt_id, provider_operation_id, source,
                      datetime.now(timezone.utc).isoformat()))
-                db.execute("COMMIT")
-            except (sqlite3.Error, ResearchControlError) as exc:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            except ResearchControlError as exc:
                 raise ResearchControlError(
                     "model operation binding replay, conflict or unavailable"
                 ) from exc
@@ -109,19 +100,19 @@ class ReferenceExternalModelRecovery:
         }
 
     def snapshot(self, *, task_id, attempt_id):
-        with closing(self._connect()) as db:
+        with authority_transaction(self._dsn) as db:
             reserved, state = self._attempt(db, task_id, attempt_id)
             op = db.execute(
                 "SELECT provider_operation_id,source"
-                " FROM research_model_operations WHERE attempt_id=?",
+                " FROM research_model_operations WHERE attempt_id=%s",
                 (attempt_id,)).fetchone()
             observations = db.execute(
                 "SELECT COUNT(*),MAX(seq) FROM"
-                " research_model_recovery_observations WHERE attempt_id=?",
+                " research_model_recovery_observations WHERE attempt_id=%s",
                 (attempt_id,)).fetchone()
             last = (db.execute(
                 "SELECT evidence_sha256,verdict FROM"
-                " research_model_recovery_observations WHERE seq=?",
+                " research_model_recovery_observations WHERE seq=%s",
                 (observations[1],)).fetchone()
                 if observations[1] is not None else None)
         return {
@@ -165,9 +156,8 @@ class ReferenceExternalModelRecovery:
         if not _PROVIDER_ID.fullmatch(provider_id):
             raise ResearchControlError("model recovery provider operation ID invalid")
         digest = fingerprint_json(evidence)
-        with closing(self._connect()) as db:
+        with authority_transaction(self._dsn, write=True) as db:
             try:
-                db.execute("BEGIN IMMEDIATE")
                 reserved, state = self._attempt(db, task_id, attempt_id)
                 # Never convert a report into release/settlement. A charge
                 # greater than the committed reservation is an incident.
@@ -177,7 +167,7 @@ class ReferenceExternalModelRecovery:
                     verdict = "RECONCILIATION_REQUIRED_RESERVATION_EXCEEDED"
                 op = db.execute(
                     "SELECT provider_operation_id"
-                    " FROM research_model_operations WHERE attempt_id=?",
+                    " FROM research_model_operations WHERE attempt_id=%s",
                     (attempt_id,)).fetchone()
                 if op is not None and op[0] != provider_id:
                     raise ResearchControlError(
@@ -187,20 +177,17 @@ class ReferenceExternalModelRecovery:
                     db.execute(
                         "INSERT INTO research_model_operations"
                         " (attempt_id,provider_operation_id,source,recorded_at)"
-                        " VALUES (?,?,'SIGNED_READBACK',?)",
+                        " VALUES (%s,%s,'SIGNED_READBACK',%s)",
                         (attempt_id, provider_id, clock.astimezone(
                             timezone.utc).isoformat()))
                 db.execute(
                     "INSERT INTO research_model_recovery_observations"
                     " (attempt_id,evidence_id,evidence_sha256,evidence_json,"
-                    " verdict,observed_at) VALUES (?,?,?,?,?,?)",
+                    " verdict,observed_at) VALUES (%s,%s,%s,%s,%s,%s)",
                     (attempt_id, signed_claims["evidence_id"], digest,
                      canonical_json_bytes(evidence).decode("utf-8"),
                      verdict, clock.astimezone(timezone.utc).isoformat()))
-                db.execute("COMMIT")
-            except (sqlite3.Error, ResearchControlError) as exc:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
+            except ResearchControlError as exc:
                 raise ResearchControlError(
                     "remote recovery evidence replay, drift or ledger unavailable"
                 ) from exc

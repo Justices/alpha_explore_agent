@@ -7,9 +7,9 @@ cross the driver/Gateway boundary.
 
 from contextlib import contextmanager
 from alpha_research.domain.platform_failures import (
-    CATALOG_FAILURE_CODES,
+    CATALOG_FAILURE_CODES as CATALOG_FAILURE_CODES,
     CATALOG_FAILURE_STAGES,
-    CATALOG_DRIVER_PHASES,
+    CATALOG_DRIVER_PHASES as CATALOG_DRIVER_PHASES,
 )
 
 CATALOG_COMMANDS = frozenset({
@@ -25,6 +25,13 @@ _MESSAGES = {
     "platform catalog changed during pagination": "CATALOG_PAGE_COUNT_CHANGED",
     "platform catalog contains duplicate records": "CATALOG_DUPLICATE_IDS",
     "platform catalog is incomplete": "CATALOG_PAGE_INCOMPLETE",
+    "platform operator catalog is incomplete": "CATALOG_PAGE_INCOMPLETE",
+    "catalog account binding mismatch": "CATALOG_AUTHORIZATION_REJECTED",
+    "invalid catalog entry": "CATALOG_INVALID_RECORDS",
+    "missing catalog identity": "CATALOG_INVALID_RECORDS",
+    "invalid field identity or Dataset": "CATALOG_INVALID_RECORDS",
+    "catalog row scope mismatch": "CATALOG_INVALID_RECORDS",
+    "duplicate catalog entry": "CATALOG_DUPLICATE_IDS",
     "platform catalog contains invalid records": "CATALOG_INVALID_RECORDS",
     "platform catalog page is unreadable": "CATALOG_INVALID_PAGE",
     "platform catalog count is unavailable": "CATALOG_INVALID_COUNT",
@@ -38,11 +45,16 @@ def classify_catalog_failure(exc):
     """Map trusted exception *types* and expected messages to fixed codes."""
     from alpha_research.integrations.brain.common import PlatformError
     from alpha_research.domain.platform_failures import CatalogRateLimitError
-    from alpha_research.state.writer_lock import WriterLockError
+    from alpha_research.domain.catalog_storage import CatalogStorageError
+
+    if isinstance(exc, CatalogStorageError):
+        if exc.code in {"INVALID_CATALOG_SCOPE", "INVALID_CATALOG_IDENTITY"}:
+            return "CATALOG_REQUEST_REJECTED"
+        if exc.code in {"DATABASE_NOT_CONFIGURED", "DATABASE_UNAVAILABLE", "DATABASE_ACCESS_DENIED"}:
+            return "CATALOG_DATABASE_UNAVAILABLE"
+        return "CATALOG_PINNED_EVIDENCE_INVALID"
     if isinstance(exc, CatalogRateLimitError):
         return "CATALOG_RATE_LIMITED"
-    if isinstance(exc, WriterLockError):
-        return "CATALOG_LOCK_UNAVAILABLE"
     if isinstance(exc, OSError):
         return "CATALOG_LOCAL_IO_ERROR"
     if not isinstance(exc, PlatformError):
@@ -96,9 +108,6 @@ def catalog_failure_stage(exc):
 def catalog_exception_kind(exc):
     """Optional fixed code for unknown failures, never raw exception text."""
     from alpha_research.integrations.brain.common import PlatformError
-    from alpha_research.state.writer_lock import WriterLockError
-    if isinstance(exc, WriterLockError):
-        return "LOCK"
     if isinstance(exc, PermissionError):
         return "PERMISSION"
     if isinstance(exc, OSError):

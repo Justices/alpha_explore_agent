@@ -22,7 +22,8 @@ async function requestJson(method, path, { body, signal, headers = {} } = {}) {
     if(typeof result?.code==='string')error.code=result.code
     throw error
   }
-  return { body: result, etag: response.headers.get('ETag') }
+  return { body: result, etag: response.headers.get('ETag'),
+    ...(response.headers.get('X-Records-Source') === 'postgresql' ? {database:true} : {}) }
 }
 export function getJson(path, options) { return requestJson('GET', path, options) }
 export function postJson(path, body, options) { return requestJson('POST', path, { ...options, body }) }

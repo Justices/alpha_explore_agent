@@ -92,7 +92,7 @@ npm run test:e2e:backend
 
 - `test:contracts`：纯函数、请求契约、候选证据匹配、筛选、记录 CAS 等 Node 契约测试。
 - `test:e2e`：生产构建产物上的 Chromium 浏览器交互，API 使用受控 mock，非预期写请求拒绝。
-- `test:e2e:backend`：启动真实本地 Python Workbench HTTP 服务，使用临时 State Root 与空凭证验证静态入口、记录持久化及跨窗口 ETag/CAS。
+- `test:e2e:backend` 需要安装 Python 项目依赖并设置 `ALPHA_RESEARCH_TEST_PG_BIN`。测试启动一次性 PostgreSQL 和本地 Python Workbench，通过浏览器验证静态入口、跨窗口 ETag、任务改名与确认删除。测试不会读取部署数据库连接。
 - 这些离线测试不调用真实模型、BRAIN、Simulation 或 Alpha 提交；真实平台能力仍按单独授权和证据验收。
 
 

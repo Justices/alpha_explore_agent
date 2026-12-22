@@ -47,7 +47,8 @@ export const navigation = [
     ['compare','/compare','指标对比','Alpha 指标对比','最多并排比较四条 Alpha。',true]
   ]},
   {id:'system',label:'系统管理',entry:'system',pages:[
-    ['system','/system','系统管理','系统配置与运行','凭证、模型、容量、队列及诊断。']
+    ['system','/system','运行配置','系统配置与运行','凭证、模型、容量、队列及诊断。'],
+    ['database','/system/database','研究库','PostgreSQL 研究库','核对数据库中的任务、证据、画像和处理进度。']
   ]}
 ]
 export const pageByName = Object.fromEntries(navigation.flatMap(group =>

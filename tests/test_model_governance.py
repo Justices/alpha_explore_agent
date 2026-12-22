@@ -3,7 +3,6 @@
 from alpha_research.agents.decisions import (
     DecisionIdentity,
     DecisionRequest,
-    DecisionResult,
 )
 import io
 import json
@@ -94,7 +93,7 @@ class ModelDoctorTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch(
-                "alpha_research.cli.Gateway", side_effect=AssertionError("brain call")
+                "alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("brain call")
             ),
             patch("subprocess.run", side_effect=AssertionError("agent call")),
             patch("alpha_research.agents.doctor.shutil.which", return_value=None),
@@ -424,77 +423,31 @@ class ModelLedgerTests(unittest.TestCase):
             ledger.reserve("R2", "C1", task="plan_experiments")
             ledger.settle("R2", "C1", success=True)
 
-    def test_explicit_cli_unknown_acknowledgement_is_local_only(self):
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch(
-                "alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")
-            ),
-        ):
-            root = Path(folder)
-            cfg_path = root / "config.json"
-            cfg_path.write_text(
-                json.dumps({"model_governance": POLICY}), encoding="utf-8"
-            )
-            ledger = ModelCallLedger(root / "state", POLICY)
+    def test_acknowledgement_keeps_the_unknown_call_blocked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = ModelCallLedger(Path(folder) / "state", POLICY)
             ledger.reserve("R1", "C1", task="plan_experiments")
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                code = research_main(
-                    [
-                        "--state-root",
-                        str(root),
-                        "--config",
-                        str(cfg_path),
-                        "models",
-                        "acknowledge-unknown",
-                        "--research-id",
-                        "R1",
-                        "--call-id",
-                        "C1",
-                        "--reason",
-                        "Manual outcome unknown after crash",
-                    ]
-                )
-            self.assertEqual(code, 0)
-            report = json.loads(buf.getvalue())
+            ledger.acknowledge_unknown("R1", "C1", reason="Manual outcome unknown after crash")
+            report = ledger.status("R1")
             self.assertEqual(report["unknown"], 1)
             self.assertTrue(report["blocked"])
             self.assertEqual(report["attempts"], 1)
 
-    def test_models_budget_cli_is_local_only(self):
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch(
-                "alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")
-            ),
-        ):
+    def test_models_budget_cli_does_not_consume_a_file_ledger(self):
+        from contextlib import redirect_stderr
+        import os
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
             root = Path(folder)
-            cfg_path = root / "config.json"
-            cfg_path.write_text(
-                json.dumps({"model_governance": POLICY}), encoding="utf-8"
-            )
             ledger = ModelCallLedger(root / "state", POLICY)
             ledger.reserve("R1", "C1", task="plan_experiments")
             ledger.settle("R1", "C1", success=True, token_in=3, token_out=4)
             buf = io.StringIO()
-            with redirect_stdout(buf):
-                rc = research_main(
-                    [
-                        "--state-root",
-                        str(root),
-                        "--config",
-                        str(cfg_path),
-                        "models",
-                        "budget",
-                        "--research-id",
-                        "R1",
-                    ]
-                )
-            self.assertEqual(rc, 0)
-            output = json.loads(buf.getvalue())
-            self.assertEqual(output["reported_tokens"], 7)
-            self.assertEqual(output["attempts"], 1)
+            with redirect_stderr(buf):
+                code = research_main(["--state-root", str(root), "models", "budget", "--task-id", "R1"])
+            self.assertEqual(code, 2)
+            self.assertIn("DATABASE_NOT_CONFIGURED", buf.getvalue())
+            self.assertEqual(ledger.status("R1")["reported_tokens"], 7)
 
 
 if __name__ == "__main__":

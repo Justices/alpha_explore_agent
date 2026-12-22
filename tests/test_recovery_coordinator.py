@@ -1,5 +1,3 @@
-from alpha_research.simulation.repository import IntentRepository
-
 """Offline tests for the unified fail-closed recovery coordinator."""
 
 import json
@@ -12,6 +10,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from alpha_research.simulation.repository import IntentRepository
 from alpha_research.orchestration.recovery.workflow import RecoveryCoordinator
 from alpha_research.orchestration.recovery.task import TaskRecoveryService
 from alpha_research.orchestration.recovery.contracts import RecoveryError
@@ -25,6 +24,7 @@ from alpha_research.application.regular_composition import build_campaign_execut
 from alpha_research.state.records import ResearchRecordStore
 from alpha_research.state.store import atomic_write_json
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+from alpha_research.domain.execution import ExecutionContext
 
 
 class FakeAgent:
@@ -47,6 +47,13 @@ class FakeGateway:
     def call(self, command, **kwargs):
         self.calls.append(command)
         raise AssertionError("coordinator test must not call a live gateway")
+
+
+def _serial_batches(root):
+    # These fixtures assert exact call order and supply execute() on this instance.
+    # An unconstrained Mock fabricates a callable for_dataset and unrelated workers.
+    return Mock(runs_root=root / "runs", stop_flag=None, simulation_slots=8,
+                for_dataset=None, active_batch_path=None)
 
 
 class RecoveryCoordinatorTests(unittest.TestCase):
@@ -83,7 +90,8 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             ],
             "status": "unresolved",
             "error": "model service timed out during expression planning",
-            "budget": {"reserved": {"batches": 1}},
+            "active_attempt": 1,
+            "budget": {"used": {"batches": 0}, "reserved": {"batches": 1}},
         }
         intent = batch / "probe_1_intent.json"
         atomic_write_json(
@@ -104,7 +112,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(state["budget"]["reserved"]["batches"], 0)
 
     def test_unspecified_campaign_attempts_all_d1_datasets_with_budget_one_each(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
+        agent = _serial_batches(self.root)
         agent.execute.side_effect = lambda *args, **kwargs: {
             "batch_dir": f"batch-{agent.execute.call_count}",
             "alpha_ids": ["A1"],
@@ -223,7 +231,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             )
 
     def test_campaign_records_failed_attempt_and_continues_to_next_dataset(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
+        agent = _serial_batches(self.root)
         result = {
             "batch_dir": "batch",
             "alpha_ids": ["A1"],
@@ -277,7 +285,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(resumed["batches_completed"], 1)
         self.assertEqual(agent.execute.call_count, 2)
 
-    def test_campaign_pauses_on_model_or_ledger_failure_without_draining_schedule(self):
+    def test_controlled_campaign_pauses_on_model_or_ledger_failure_without_draining_schedule(self):
         from alpha_research.integrations.model.errors import ModelError
         from alpha_research.agents.governance import ModelBudgetError
 
@@ -294,11 +302,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             ModelBudgetError("model budget ledger is invalid or policy changed"),
         ):
             with self.subTest(error=type(error).__name__):
-                agent = Mock(
-                    runs_root=self.root / type(error).__name__ / "runs",
-                    stop_flag=None,
-                    simulation_slots=8,
-                )
+                agent = _serial_batches(self.root / type(error).__name__)
                 agent.execute.side_effect = error
                 with patch(
                     "alpha_research.workflows.regular.campaign.execution.discover_regular_scope",
@@ -309,6 +313,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                         region="GLB",
                         dataset_ids=["analyst69", "analyst70"],
                         max_batches=1,
+                        execution_context=ExecutionContext(binding=Mock(task_id="controlled")),
                     )
                 self.assertEqual(outcome["status"], "unresolved")
                 self.assertEqual(outcome["budget"]["used"]["batches"], 1)
@@ -316,6 +321,33 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 self.assertEqual(outcome["error"], str(error))
                 self.assertEqual(len(outcome["failures"]), 1)
                 self.assertEqual(agent.execute.call_count, 1)
+
+    def test_independent_campaign_isolates_model_failure_but_not_global_ledger_failure(self):
+        from alpha_research.integrations.model.errors import ModelError
+        from alpha_research.agents.governance import ModelBudgetError
+
+        combo = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
+        datasets = ["analyst69", "analyst70"]
+        plan = {"unresolved": [], "datasets": [
+            {"dataset_id": name, "category": "analyst", "combinations": [combo]} for name in datasets
+        ]}
+        for error, calls in ((ModelError("provider request failed"), 2),
+                             (ModelBudgetError("model budget ledger is invalid or policy changed"), 1)):
+            with self.subTest(error=type(error).__name__):
+                agent = _serial_batches(self.root / type(error).__name__)
+                agent.execute.side_effect = [
+                    error, {"batch_dir": "second", "alpha_ids": ["A2"],
+                            "candidate_status": {"A2": "EVIDENCE_PENDING"}},
+                ]
+                with patch("alpha_research.workflows.regular.campaign.execution.discover_regular_scope",
+                           return_value=plan):
+                    outcome = build_campaign_execution(agent, Mock()).execute(
+                        objective="independent recovery", region="GLB", dataset_ids=datasets, max_batches=1)
+                self.assertEqual([call.args[0].dataset_id for call in agent.execute.call_args_list], datasets[:calls])
+                self.assertEqual(outcome["budget"]["used"]["batches"], calls)
+                self.assertEqual(outcome["budget"]["reserved"]["batches"], 0)
+                self.assertEqual(len(outcome["failures"]), 1)
+                self.assertEqual(outcome["batches_completed"], calls - 1)
 
     def test_campaign_keeps_active_reservation_after_possible_post(self):
         from alpha_research.workflows.regular.errors import ResearchError
@@ -328,7 +360,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
                 for name in ("analyst69", "analyst70")
             ],
         }
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
+        agent = _serial_batches(self.root)
         batch = agent.runs_root / "GLB" / "D1" / "TOP3000" / "analyst69" / "batch"
 
         def fail_after_post(spec, **kwargs):
@@ -370,7 +402,7 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         )
 
     def test_unavailable_catalog_scope_does_not_block_other_verified_combinations(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
+        agent = _serial_batches(self.root)
         agent.execute.return_value = {
             "batch_dir": "batch",
             "alpha_ids": ["A1"],
@@ -410,7 +442,13 @@ class RecoveryCoordinatorTests(unittest.TestCase):
         )
 
     def test_campaign_keeps_running_with_bad_batch_receipt_and_failed_projection(self):
-        agent = Mock(runs_root=self.root / "runs", stop_flag=None, simulation_slots=8)
+        self._check_incomplete_receipt(controlled=False)
+
+    def test_controlled_campaign_records_partial_coverage_with_incomplete_receipt(self):
+        self._check_incomplete_receipt(controlled=True)
+
+    def _check_incomplete_receipt(self, *, controlled):
+        agent = _serial_batches(self.root)
         agent.execute.side_effect = [
             {},
             {
@@ -448,14 +486,21 @@ class RecoveryCoordinatorTests(unittest.TestCase):
             ),
         ):
             result = build_campaign_execution(agent, Mock()).execute(
-                objective="isolation", region="GLB", max_batches=1
+                objective="isolation", region="GLB", max_batches=1,
+                execution_context=ExecutionContext(binding=Mock(task_id="controlled") if controlled else None),
             )
         saved = json.loads(Path(result["state_path"]).read_text(encoding="utf-8"))
-        self.assertEqual(saved["status"], "partial")
+        if controlled:
+            self.assertEqual(saved["status"], "partial")
+        else:
+            # The isolated Dataset remains unresolved even after its sibling succeeds.
+            self.assertEqual(saved["status"], "unresolved")
+            self.assertEqual(set(saved["dataset_blocks"]), {"analyst69"})
         self.assertEqual(
             [row["dataset_id"] for row in saved["completed"]], ["analyst70"]
         )
         self.assertEqual(len(saved["failures"]), 1)
+        self.assertEqual(saved["failures"][0]["reason"], "batch returned an incomplete receipt")
         self.assertEqual(saved["budget"]["used"]["batches"], 2)
 
     def _regular_target(self, status="POSTING"):

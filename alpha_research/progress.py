@@ -2,21 +2,17 @@
 
 from datetime import datetime
 import json
-import os
 import math
-from threading import Lock
-from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from alpha_research.observability import get_logger, redact_text, failure_detail
+from alpha_research.observability import get_logger, redact_text
 
 logger = get_logger(__name__)
 
 
 PROGRESS_ENV = "ALPHA_RESEARCH_PROGRESS_FILE"
-_progress_path = ContextVar("research_progress_path", default=None)
-_progress_write_lock = Lock()
+_progress_sink = ContextVar("research_progress_sink", default=None)
 _PIPELINE_PHASES = frozenset({
     "structure_ready", "packet_reviewed", "slot_ready", "first_dispatch",
     "readback_ready", "simulation_posting", "simulation_dispatch_ack",
@@ -44,12 +40,13 @@ _PIPELINE_METRICS = frozenset({
 
 
 @contextmanager
-def progress_destination(path):
-    token = _progress_path.set(path)
+def progress_destination(sink):
+    """Deliver redacted telemetry to an injected observer. Never resolve a path."""
+    token = _progress_sink.set(sink if callable(sink) else None)
     try:
         yield
     finally:
-        _progress_path.reset(token)
+        _progress_sink.reset(token)
 
 
 def pipeline_stage(*, phase, metrics=None, workflow=None):
@@ -79,45 +76,24 @@ def elapsed_since_intent_state(record, status, *, now=None):
         return None
 
 
-def saved_readback_delay(batch_dir):
-    """Best-effort telemetry; never verifies or grants qualification."""
-    return intent_readback_delay(Path(batch_dir) / "simulation_intent.json")
-
-
-def intent_readback_delay(path):
-    try:
-        path = Path(path)
-        if any(part.is_symlink() for part in (path, *path.parents)):
-            return None
-        record = json.loads(path.read_text(encoding="utf-8"))
-        return (elapsed_since_intent_state(record, "READ_BACK")
-                if record.get("status") == "READ_BACK" else None)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
-
-
 def write_pipeline_progress(message, *, phase, metrics=None, workflow=None):
     _write_progress(message, stage=pipeline_stage(phase=phase, metrics=metrics, workflow=workflow))
 
 
-def write_progress(message, path=None):
-    _write_progress(message, path=path)
+def write_progress(message):
+    _write_progress(message)
 
 
-def _write_progress(message, path=None, *, stage=None):
+def _write_progress(message, *, stage=None):
     message = redact_text(message)
     if stage:
         logger.info("%s pipeline=%s", message, json.dumps(stage, ensure_ascii=True, sort_keys=True))
     else:
         logger.info("%s", message)
-    path = path or _progress_path.get() or os.environ.get(PROGRESS_ENV)
-    if not path:
-        return
-    event = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"),
-             "message": message, **(stage or {})}
-    try:
-        with _progress_write_lock, Path(path).open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(event, ensure_ascii=False) + "\n")
-    except OSError as exc:
-        # An unavailable log must never change a platform operation's outcome.
-        logger.warning("进度事件文件不可写 error=%s", failure_detail(exc))
+    sink = _progress_sink.get()
+    if sink is not None:
+        try:
+            sink({"time": datetime.now().astimezone().isoformat(timespec="milliseconds"),
+                  "message": message, **(stage or {})})
+        except Exception as exc:
+            logger.warning("Progress observer unavailable error=%s", type(exc).__name__)

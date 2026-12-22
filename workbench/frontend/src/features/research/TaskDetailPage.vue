@@ -35,8 +35,8 @@ const recoveryCheck = computed(()=>{
 })
 const choices = computed(() => row.value?.recovery_choices || [])
 const recoveryToken = ref('')
-const completedStudy = computed(() => row.value?.task_kind==='prestudy' && row.value.status==='exited' &&
-  row.value.outcome?.result_status==='FIELD_PRESTUDY_COMPLETE' && row.value.pending_simulations===0 &&
+const completedStudy = computed(() => row.value?.task_kind==='prestudy' && (row.value.status==='completed' || (row.value.status==='exited' &&
+  row.value.outcome?.result_status==='FIELD_PRESTUDY_COMPLETE')) && row.value.pending_simulations===0 &&
   row.value.contract_compatible===true)
 const labels={attribute:'仅恢复归因',stop:'停止',recover:'恢复执行',resume:'继续研究',continue:'启用持续研究',delete:'删除任务',acknowledge:'确认旧进程已结束'}
 const confirmations={

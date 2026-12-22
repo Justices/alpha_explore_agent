@@ -1,13 +1,10 @@
 """Explicit evidence validity changes with durable audit history."""
-import copy
-import json
 from datetime import datetime
 from alpha_research.knowledge.common import KnowledgeError, VALIDITY
 
 
 class EvidenceValidityService:
-    def __init__(self, *, validity_path, evidence, journal):
-        self.validity_path = validity_path
+    def __init__(self, *, evidence, journal):
         self.evidence = evidence
         self.journal = journal
 
@@ -24,15 +21,7 @@ class EvidenceValidityService:
         indexed = {row["id"]: row for row in self.evidence.index_documents()}
         if evidence_id not in indexed:
             raise KnowledgeError(f"unknown evidence ID: {evidence_id}")
-        try:
-            rows = json.loads(self.validity_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            rows = {}
-        except (OSError, ValueError) as exc:
-            raise KnowledgeError("evidence_validity.json is unreadable") from exc
-        if not isinstance(rows, dict):
-            raise KnowledgeError("evidence validity index schema is unsupported")
-        previous_rows = copy.deepcopy(rows)
+        rows = self.journal.annotations("evidence_validity")
         previous = rows.get(evidence_id) or {}
         history = previous.get("history", []) if isinstance(previous, dict) else []
         if not isinstance(history, list):
@@ -43,8 +32,8 @@ class EvidenceValidityService:
                  "from_validity": indexed[evidence_id].get("validity")}
         history = [*history, event]
         rows[evidence_id] = {**event, "history": history}
-        self.journal.commit_with_audit(
-            self.validity_path, rows, previous_rows,
+        self.journal.annotate(
+            "evidence_validity", evidence_id, rows[evidence_id], previous or None,
             {"at": stamp, "action": "set_evidence_validity",
              "evidence_id": evidence_id,
              "from_validity": event["from_validity"],

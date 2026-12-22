@@ -120,9 +120,9 @@ def _fixture_pkix(private, client):
 
 
 def _provision(root):
-    private, state, client = (
-        root / "private", root / "state", root / "client")
-    for p in (private, state, client):
+    private, client = (
+        root / "private", root / "client")
+    for p in (private, client):
         p.mkdir(mode=0o700)
     _fixture_pkix(private, client)
     for name in ("consumer.pem", "ledger.pem"):
@@ -136,7 +136,6 @@ def _provision(root):
         _write(folder / "admin-token", (admin + "\n").encode("ascii"))
     config = {
         "schema_version": 1,
-        "database_file": "/var/lib/alpha-research/authority.sqlite3",
         "operator_trust_file": "/run/alpha-research/operator-trust.json",
         "consumer_private_key_file": "/run/alpha-research/consumer.pem",
         "ledger_private_key_file": "/run/alpha-research/ledger.pem",
@@ -149,21 +148,21 @@ def _provision(root):
     }
     _write(private / "config.json", json.dumps(config).encode("utf-8"))
     # The container process is UID 65532; keep host test client owned by
-    # the CI user, but chown only its private mount + state volume.
+    # the CI user, but chown only its private mount.
     subprocess.run([
-        "sudo", "chown", "-R", "65532:65532", str(private), str(state)
+        "sudo", "chown", "-R", "65532:65532", str(private)
     ], check=True, stdout=subprocess.DEVNULL)
-    return private, state, client
+    return private, client
 
 
-def _docker(args, *, capture=False):
+def _docker(args, *, capture=False, environment=None):
     return subprocess.run(
-        ["docker", *args], check=True, text=True,
+        ["docker", *args], check=True, text=True, env=environment,
         stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
         stderr=subprocess.PIPE if capture else None)
 
 
-def _start(name, private, state):
+def _start(name, private, dsn):
     _docker([
         "run", "--detach", "--name", name, "--network", "host",
         "--read-only", "--cap-drop", "ALL",
@@ -173,10 +172,10 @@ def _start(name, private, state):
         "-e", "ALPHA_RESEARCH_AUTHORITY_API_TOKEN_FILE=/run/alpha-research/api-token",
         "-e", "ALPHA_RESEARCH_AUTHORITY_ADMIN_TOKEN_FILE=/run/alpha-research/admin-token",
         "-v", f"{private}:/run/alpha-research:ro",
-        "-v", f"{state}:/var/lib/alpha-research",
+        "-e", "ALPHA_RESEARCH_DB_AUTHORITY_DSN",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
         _IMAGE,
-    ])
+    ], environment={**os.environ, "ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn})
 
 
 def _request(client_dir, token_file, route):
@@ -238,10 +237,24 @@ def main():
     with tempfile.TemporaryDirectory(prefix="alpha-authority-container-") as base:
         root = Path(base)
         root.chmod(0o755)
-        private, state, client = _provision(root)
+        private, client = _provision(root)
         name = f"alpha-research-authority-ci-{os.getpid()}"
+        pg = name + "-postgres-" + secrets.token_hex(6)
+        password = secrets.token_hex(32)
+        _docker(["run", "--detach", "--name", pg, "-p", "127.0.0.1::5432",
+                 "-e", "POSTGRES_PASSWORD", "postgres:15"],
+                environment={**os.environ, "POSTGRES_PASSWORD": password})
         try:
-            _start(name, private, state)
+            port = _docker(["port", pg, "5432/tcp"], capture=True).stdout.strip().rsplit(":", 1)[1]
+            for _ in range(60):
+                if subprocess.run(["docker", "exec", pg, "pg_isready", "-h", "127.0.0.1",
+                                   "-U", "postgres"], capture_output=True).returncode == 0:
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError("fixture PostgreSQL unavailable")
+            dsn = f"host=127.0.0.1 port={port} user=postgres dbname=postgres password={password}"
+            _start(name, private, dsn)
             _await_monitor(client, "ARMED")
             _check_readiness(name, "ARMED")
             stopped = _request(client, "admin-token", "/v1/canary/stop")
@@ -250,13 +263,13 @@ def main():
             _await_monitor(client, "STOPPED")
             _check_readiness(name, "STOPPED")
             _docker(["rm", "-f", name])
-            _start(name, private, state)
+            _start(name, private, dsn)
             _await_monitor(client, "STOPPED")
             _check_readiness(name, "STOPPED")
             print("RELEASE_OFFLINE_CONTAINER_MTLS_STOP_RESTART_VERIFIED")
         finally:
             subprocess.run(
-                ["docker", "rm", "-f", name],
+                ["docker", "rm", "-f", "-v", name, pg],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 check=False)
             # Private fixture files were deliberately owned by container UID
@@ -265,7 +278,7 @@ def main():
             subprocess.run([
                 "sudo", "chown", "-R",
                 f"{os.getuid()}:{os.getgid()}",
-                str(private), str(state),
+                str(private),
             ], check=True, stdout=subprocess.DEVNULL)
 
 

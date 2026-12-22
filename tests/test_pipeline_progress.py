@@ -10,12 +10,14 @@ class PipelineProgressTest(unittest.TestCase):
     def test_shared_progress_preserves_only_safe_metrics(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.jsonl"
-            with progress_destination(path):
+            events = []
+            with progress_destination(events.append):
                 write_pipeline_progress("ready", phase="slot_ready", workflow="regular",
                                         metrics={"queued": 2, "elapsed_ms": 1.25,
                                                  "secret": "hidden", "fields": float("nan"),
                                                  "groups": True, "accepted": 10**400})
-            record = json.loads(path.read_text(encoding="utf-8"))
+            self.assertFalse(path.exists())
+            record, = events
             self.assertEqual(record["phase"], "slot_ready")
             self.assertEqual(record["workflow"], "regular")
             self.assertEqual(record["metrics"], {"queued": 2, "elapsed_ms": 1.25})

@@ -5,6 +5,7 @@ No Docker daemon, live Provider, BRAIN login or Simulation is touched.
 import io
 import json
 import os
+from tests.postgresql_instance import temporary_postgres, isolated_authority
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -21,15 +22,36 @@ from alpha_research.orchestration.authority.server import main
 from alpha_research.orchestration.authority.application import ResearchAuthorityApplication
 
 
+@unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"), "isolated PostgreSQL binaries not configured")
 class AuthorityDeploymentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dsn, cls.admin = cls.enterClassContext(temporary_postgres(task_services=False))
+
+    def test_research_and_authority_databases_must_be_distinct(self):
+        import psycopg
+
+        from alpha_research.orchestration.authority.postgresql import authority_transaction
+        from scripts.install_postgresql import install
+
+        with self.assertRaisesRegex(ResearchControlError, "dedicated authority"):
+            with authority_transaction(self.dsn + " user=postgres", initialize=True):
+                self.fail("Research database accepted as authority")
+        self.assertIsNone(self.admin.execute("SELECT to_regnamespace('research_authority')").fetchone()[0])
+        with authority_transaction(self.db, initialize=True):
+            pass
+        with psycopg.connect(self.db, autocommit=True) as db:
+            with self.assertRaisesRegex(ValueError, "separate research database"):
+                install(db)
+            self.assertIsNone(db.execute("SELECT to_regnamespace('ar')").fetchone()[0])
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.db = self.root / "authority.sqlite3"
+        self.db = isolated_authority(self)
         self.config = {
             "schema_version": 1,
-            "database_file": str(self.db),
             "operator_trust_file": str(self.root / "operator.json"),
             "consumer_private_key_file": str(self.root / "consumer.pem"),
             "ledger_private_key_file": str(self.root / "ledger.pem"),
@@ -48,9 +70,15 @@ class AuthorityDeploymentTests(unittest.TestCase):
             self.api_file.chmod(0o600)
             self.admin_file.chmod(0o600)
         self.environ = {
+            "ALPHA_RESEARCH_DB_AUTHORITY_DSN": self.db,
             "ALPHA_RESEARCH_AUTHORITY_API_TOKEN_FILE": str(self.api_file),
             "ALPHA_RESEARCH_AUTHORITY_ADMIN_TOKEN_FILE": str(self.admin_file),
         }
+
+    def schema_exists(self):
+        import psycopg
+        with psycopg.connect(self.db) as connection:
+            return connection.execute("SELECT to_regnamespace('research_authority') IS NOT NULL").fetchone()[0]
 
     def _app(self):
         app = ResearchAuthorityApplication(
@@ -108,7 +136,7 @@ class AuthorityDeploymentTests(unittest.TestCase):
         pre = inspect_local_authority_deployment(
             self.config, require_file_secrets=True, environ=self.environ)
         self.assertFalse(pre["ready"])
-        self.assertFalse(self.db.exists())
+        self.assertFalse(self.schema_exists())
         self.assertFalse(pre["permission_to_dispatch"])
         app = self._app()
         ready = inspect_local_authority_deployment(
@@ -151,7 +179,7 @@ class AuthorityDeploymentTests(unittest.TestCase):
                              "--port", "8765", "--check-ready",
                              "--require-file-secrets"])
             self.assertEqual(code, 3)
-            self.assertFalse(self.db.exists())
+            self.assertFalse(self.schema_exists())
             self._app()
             output = io.StringIO()
             with redirect_stdout(output):

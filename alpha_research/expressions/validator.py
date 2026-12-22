@@ -13,21 +13,8 @@ reach the platform:
   - ending-operator rules: no vec_* ending, no pure ts_* ending
     (ts_zscore / ts_rank are allowed endings), binary endings warn
 
-Usage:
-  python -m alpha_research.expressions.validator check "EXPR" --dataset risk60 --catalog runs/datafields_risk60.json
-  python -m alpha_research.expressions.validator batch exprs.txt --dataset risk60 --catalog runs/datafields_risk60.json
-Exit codes: 0 = all pass, 1 = at least one reject, 2 = input error.
 """
-import argparse
-import json
-import os
 import re
-import sys
-from pathlib import Path
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
 from alpha_research.qualification.ppa import PPA_MAX_FIELDS, PPA_MAX_OPERATORS
 from alpha_research.expressions.relationships import valid_relationship, valid_signal_hypothesis
 
@@ -206,9 +193,7 @@ def extract_rows(data):
     return []
 
 
-def load_catalog(path):
-    with open(path) as f:
-        rows = extract_rows(json.load(f))
+def field_catalog(rows):
     catalog = {}
     for row in rows:
         if isinstance(row, dict) and "id" in row:
@@ -218,17 +203,6 @@ def load_catalog(path):
                 "dataset": ds.get("id") if isinstance(ds, dict) else None,
             }
     return catalog
-
-
-def load_operators(path):
-    if path and os.path.exists(path):
-        with open(path) as f:
-            rows = extract_rows(json.load(f))
-        names = {r["name"] for r in rows
-                 if isinstance(r, dict) and "name" in r}
-        if names:
-            return names
-    return None  # unknown-operator check disabled
 
 
 # ---------------------------------------------------------------- rules
@@ -482,70 +456,3 @@ def validate(expr, dataset, catalog, operators,
     return {"verdict": "REJECT" if errors else "PASS",
             "fields": field_names, "operator_count": op_count,
             "errors": errors, "warnings": warnings}
-
-
-# ---------------------------------------------------------------- CLI
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="mode", required=True)
-    for name in ("check", "batch"):
-        p = sub.add_parser(name)
-        p.add_argument("target", help="expression (check) or file path (batch)")
-        p.add_argument("--dataset", required=True)
-        p.add_argument("--catalog", required=True,
-                       help="datafields JSON for the dataset")
-        p.add_argument("--operators",
-                       default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                            "operators_study_raw.json"))
-        p.add_argument("--allow-field-diff-ratio", action="store_true")
-        p.add_argument("--reason", default="")
-        p.add_argument("--ppa", action="store_true", help="apply PPA structural limits")
-        p.add_argument("--json", action="store_true")
-    args = ap.parse_args(argv)
-
-    try:
-        catalog = load_catalog(args.catalog)
-    except Exception as e:
-        print(f"cannot load catalog: {e}", file=sys.stderr)
-        return 2
-    if not catalog:
-        print("catalog is empty", file=sys.stderr)
-        return 2
-    operators = load_operators(args.operators)
-
-    if args.mode == "check":
-        exprs = [args.target]
-    else:
-        try:
-            with open(args.target) as f:
-                content = f.read()
-        except Exception as e:
-            print(f"cannot read batch file: {e}", file=sys.stderr)
-            return 2
-        if args.target.endswith(".json"):
-            exprs = json.loads(content)
-        else:
-            exprs = [ln.strip() for ln in content.splitlines()
-                     if ln.strip() and not ln.strip().startswith("#")]
-
-    any_reject = False
-    for expr in exprs:
-        res = validate(expr, args.dataset, catalog, operators,
-                       args.allow_field_diff_ratio, args.reason, ppa=args.ppa)
-        any_reject |= res["verdict"] == "REJECT"
-        if args.json:
-            print(json.dumps({"expression": expr, **res}, ensure_ascii=False))
-        else:
-            mark = "PASS  " if res["verdict"] == "PASS" else "REJECT"
-            print(f"[{mark}] ops={res['operator_count']} "
-                  f"fields={res['fields']}\n        {expr}")
-            for e in res["errors"]:
-                print(f"        ERROR {e['code']}: {e['message']}")
-            for w in res["warnings"]:
-                print(f"        warn  {w['code']}: {w['message']}")
-    return 1 if any_reject else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

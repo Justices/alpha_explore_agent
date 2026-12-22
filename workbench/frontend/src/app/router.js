@@ -25,6 +25,7 @@ export const createWorkbenchRouter = (history = createWebHashHistory('/')) => cr
     {path:'/data/build',name:'data-profile-build',component:()=>import('../features/cognition/DataProfileBuildPage.vue')},
     {path:'/data/fields',name:'fields',component:()=>import('../features/catalog/LocalFieldProfilesPage.vue')},
     {path:'/system',name:'system',component:()=>import('../features/system/SystemPage.vue')},
+    {path:'/system/database',name:'database',component:()=>import('../features/system/DatabasePage.vue')},
     {path:'/results/simulations',name:'simulation-results',component:()=>import('../features/results/SimulationResultsPage.vue')},
     {path:'/candidates',name:'candidates',component:()=>import('../features/candidates/CandidatesPage.vue'),props:{qualification:'candidate'}},
     {path:'/results/preferred',name:'preferred',component:()=>import('../features/candidates/CandidatesPage.vue'),props:{qualification:'preferred'}},

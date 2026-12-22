@@ -7,24 +7,18 @@ or external model service. These tests never submit or simulate an Alpha.
 from alpha_research.agents.decisions import (
     DecisionIdentity,
     DecisionRequest,
-    DecisionResult,
 )
 from alpha_research.agents.model_contracts import (
-    ProviderRequest,
     ProviderResponse,
-    ProviderReceipt,
 )
 import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
-from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.agents.governance import ModelBudgetError, ModelCallLedger
-from alpha_research.cli import main
 from alpha_research.application.model_factory import build_model_invocations
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.journal import ModelCallJournal
@@ -41,11 +35,7 @@ class CountingModel:
         self.fail = fail
 
     def complete(self, invocation):
-        task, context, thread_path = (
-            invocation.task,
-            invocation.context,
-            invocation.thread_path,
-        )
+        task, context = invocation.task, invocation.context
         self.calls += 1
         if self.fail:
             raise TimeoutError("synthetic failed model call")
@@ -176,43 +166,7 @@ class BudgetRecoveryTests(unittest.TestCase):
                     ledger_path.read_bytes(),
                     original.journal.log_path.read_bytes(),
                 )
-                config_path = root.parent / "config.json"
-                config_path.write_text(
-                    json.dumps({"model_governance": POLICY}), encoding="utf-8"
-                )
-                with (
-                    patch(
-                        "alpha_research.cli.Gateway",
-                        side_effect=AssertionError("BRAIN called"),
-                    ),
-                    patch(
-                        "alpha_research.cli_commands.models.build_model_runtime",
-                        return_value=model,
-                    ),
-                    redirect_stdout(StringIO()) as output,
-                ):
-                    self.assertEqual(
-                        main(
-                            [
-                                "--state-root",
-                                str(root.parent),
-                                "--config",
-                                str(config_path),
-                                "--lead",
-                                "deepseek",
-                                "--executor",
-                                "deepseek",
-                                "models",
-                                "reconcile-saved",
-                                "--research-id",
-                                "R1",
-                                "--call-id",
-                                call_id,
-                            ]
-                        ),
-                        0,
-                    )
-                self.assertEqual(json.loads(output.getvalue()), result)
+                self.assertEqual(original.reconcile_saved_call("R1", call_id), result)
                 self.assertEqual(
                     snapshot,
                     (

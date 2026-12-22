@@ -39,6 +39,14 @@ def submission_key(payload):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def observed_settings(settings):
+    """Discard only the platform's reporting dates and explicit full simulation default."""
+    values = {key: value for key, value in settings.items() if key not in {"startDate", "endDate"}}
+    if values.get("simulationMode") == "FULL":
+        del values["simulationMode"]
+    return values
+
+
 def history_payload(alpha):
     """Project only complete FASTEXPR history without supplying absent defaults."""
     if alpha.get("type") != "REGULAR":
@@ -48,10 +56,7 @@ def history_payload(alpha):
     if (not isinstance(settings, dict) or settings.get("language") != "FASTEXPR"
             or any(settings.get(key) is None for key in required)):
         return None
-    payload = {"type": "REGULAR", "settings": {
-        key: value for key, value in settings.items() if key not in {"startDate", "endDate"}}}
-    if payload["settings"].get("simulationMode") == "FULL":
-        del payload["settings"]["simulationMode"]
+    payload = {"type": "REGULAR", "settings": observed_settings(settings)}
     # An omitted test period is not evidence of any particular default.
     # Keep explicit periods in history keys, and accept an absent period only
     # when all remaining effective settings are present.

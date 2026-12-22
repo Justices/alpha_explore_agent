@@ -1,0 +1,191 @@
+{
+  "date": "2026-12-22",
+  "scope": "M1–M6 / DB-01–10, default CLI and Workbench PostgreSQL cutover",
+  "system": "Windows",
+  "python": "3.12.10",
+  "postgresql": "15.20",
+  "isolated_clusters": true,
+  "platform_and_model": "synthetic",
+  "history_imported": false,
+  "production_deployed": false,
+  "commands": {
+    "verifiedreg": "python -X utf8 -m unittest tests.test_research_task_contract tests.test_campaign_architecture tests.test_campaign_continuous tests.test_campaign_coverage tests.test_campaign_feedback tests.test_campaign_model_isolation tests.test_campaign_pending_recovery tests.test_parallel_campaign tests.test_recovery_coordinator tests.test_recovery_preflight tests.test_optimization_architecture tests.test_optimization_diagnosis tests.test_optimization_feedback tests.test_model_budget_concurrency tests.test_model_budget_recovery tests.test_model_governance tests.test_model_journal_replay tests.test_model_usage_observation tests.test_model_cross_instance tests.test_model_transaction_boundary tests.test_model_registry tests.test_documentation_links tests.test_architecture_audit tests.test_brain_runtime_architecture tests.test_candidate_pool tests.test_catalog_domain_ownership tests.test_catalog_driver_phase_diagnostics tests.test_catalog_failure_codes tests.test_catalog_on_demand tests.test_catalog_parallel_maintenance tests.test_catalog_stage_diagnostics tests.test_execution_identity tests.test_field_profile_cache tests.test_profile_build_contracts tests.test_qualification_io tests.test_qualification_numeric tests.test_qualification_rpc tests.test_runtime_config tests.test_runtime_context tests.test_runtime_observations tests.test_runtime_owner_contracts tests.test_simulation_budget tests.test_simulation_failure_diagnostics tests.test_simulation_intent tests.test_simulation_pipeline tests.test_simulation_scope tests.test_simulation_settings_projection tests.test_simulation_staging tests.test_super_alpha_architecture tests.test_super_feedback tests.test_workbench_runtime_environment tests.test_workbench_vue_assets tests.test_data_intelligence tests.test_field_filters tests.test_ppa_rules tests.test_independent_correlation tests.test_intelligence_knowledge tests.test_pipeline_progress -v",
+    "cutover": "python -X utf8 -m unittest tests.test_prestudy_group tests.test_field_probe_policy_ownership tests.test_documentation_links tests.test_postgresql_catalog tests.test_postgresql_tasks -v",
+    "cliaudit": "python -X utf8 -m unittest tests.test_cli_architecture tests.test_model_governance.ModelLedgerTests.test_models_budget_cli_does_not_consume_a_file_ledger tests.test_postgresql_catalog.PostgreSQLCatalogTests.test_cli_refresh_and_read_without_files tests.test_postgresql_tasks.PostgreSQLTasks.test_cli_and_role_separation tests.test_postgresql_tasks.PostgreSQLTasks.test_database_cli_launch tests.test_postgresql_tasks.PostgreSQLTasks.test_database_cli_model_receipts tests.test_postgresql_tasks.PostgreSQLTasks.test_database_workbench_routes tests.test_postgresql_tasks.PostgreSQLTasks.test_database_driver_prestudy tests.test_postgresql_tasks.PostgreSQLTasks.test_database_research_cognition -v"
+  },
+  "test_settings": {
+    "cutover": [
+      "ALPHA_RESEARCH_TEST_DB_BROWSER=1",
+      "ALPHA_RESEARCH_TEST_DB_BENCH=1"
+    ],
+    "postgresql_binaries": "ALPHA_RESEARCH_TEST_PG_BIN"
+  },
+  "suites": [
+    {
+      "run": "verifiedreg",
+      "cases": 445,
+      "seconds": 297.856,
+      "skipped": 1,
+      "repeated": 0,
+      "log_sha256": "877e763df49fdbeee9da63ecfb7e62800cc9d593e800170d9d35fa3278362764",
+      "by_module": {
+        "tests.test_architecture_audit": 14,
+        "tests.test_brain_runtime_architecture": 3,
+        "tests.test_campaign_architecture": 3,
+        "tests.test_campaign_continuous": 13,
+        "tests.test_campaign_coverage": 8,
+        "tests.test_campaign_feedback": 3,
+        "tests.test_campaign_model_isolation": 8,
+        "tests.test_campaign_pending_recovery": 12,
+        "tests.test_candidate_pool": 17,
+        "tests.test_catalog_domain_ownership": 2,
+        "tests.test_catalog_driver_phase_diagnostics": 5,
+        "tests.test_catalog_failure_codes": 3,
+        "tests.test_catalog_on_demand": 25,
+        "tests.test_catalog_parallel_maintenance": 6,
+        "tests.test_catalog_stage_diagnostics": 5,
+        "tests.test_data_intelligence": 8,
+        "tests.test_documentation_links": 3,
+        "tests.test_execution_identity": 6,
+        "tests.test_field_filters": 4,
+        "tests.test_field_profile_cache": 2,
+        "tests.test_independent_correlation": 9,
+        "tests.test_intelligence_knowledge": 14,
+        "tests.test_model_budget_concurrency": 10,
+        "tests.test_model_budget_recovery": 16,
+        "tests.test_model_cross_instance": 11,
+        "tests.test_model_governance": 21,
+        "tests.test_model_journal_replay": 10,
+        "tests.test_model_registry": 12,
+        "tests.test_model_transaction_boundary": 9,
+        "tests.test_model_usage_observation": 3,
+        "tests.test_optimization_architecture": 2,
+        "tests.test_optimization_diagnosis": 3,
+        "tests.test_optimization_feedback": 5,
+        "tests.test_parallel_campaign": 17,
+        "tests.test_pipeline_progress": 8,
+        "tests.test_ppa_rules": 3,
+        "tests.test_profile_build_contracts": 12,
+        "tests.test_qualification_io": 9,
+        "tests.test_qualification_numeric": 2,
+        "tests.test_qualification_rpc": 6,
+        "tests.test_recovery_coordinator": 20,
+        "tests.test_recovery_preflight": 4,
+        "tests.test_research_task_contract": 3,
+        "tests.test_runtime_config": 3,
+        "tests.test_runtime_context": 2,
+        "tests.test_runtime_observations": 2,
+        "tests.test_runtime_owner_contracts": 3,
+        "tests.test_simulation_budget": 12,
+        "tests.test_simulation_failure_diagnostics": 9,
+        "tests.test_simulation_intent": 6,
+        "tests.test_simulation_pipeline": 6,
+        "tests.test_simulation_scope": 11,
+        "tests.test_simulation_settings_projection": 1,
+        "tests.test_simulation_staging": 20,
+        "tests.test_super_alpha_architecture": 2,
+        "tests.test_super_feedback": 2,
+        "tests.test_workbench_runtime_environment": 3,
+        "tests.test_workbench_vue_assets": 4
+      }
+    },
+    {
+      "run": "cutover",
+      "cases": 79,
+      "seconds": 157.366,
+      "skipped": 0,
+      "repeated": 3,
+      "log_sha256": "3c626403071514fae0c5f813fd7cd42b3bc1122f358ba405fb0457ee249e5c3a",
+      "by_module": {
+        "tests.test_documentation_links": 3,
+        "tests.test_field_probe_policy_ownership": 2,
+        "tests.test_postgresql_catalog": 15,
+        "tests.test_postgresql_tasks": 51,
+        "tests.test_prestudy_group": 8
+      }
+    },
+    {
+      "run": "cliaudit",
+      "cases": 19,
+      "seconds": 55.486,
+      "skipped": 0,
+      "repeated": 8,
+      "log_sha256": "6a98b5eb961d0a89b0cb633029c89ac87bb7365c0a28ac08a302f4df75eb1543",
+      "by_module": {
+        "tests.test_cli_architecture": 11,
+        "tests.test_model_governance": 1,
+        "tests.test_postgresql_catalog": 1,
+        "tests.test_postgresql_tasks": 6
+      }
+    }
+  ],
+  "python_distinct": {
+    "tests": 532,
+    "passed": 531,
+    "skipped": [
+      {
+        "test": "tests.test_workbench_runtime_environment.WorkbenchRuntimeEnvironmentTests.test_old_nvm_path_selects_newest_installed_node_and_codex",
+        "reason": "skipped 'native POSIX nvm executable fixture'"
+      }
+    ]
+  },
+  "ui": {
+    "build": {
+      "duration": "2.84s",
+      "log_sha256": "11c071a515040c2fe8eb49586d65b6815a651a03bfda3de9db4bee7198f8e56b"
+    },
+    "test-contracts": {
+      "passed": 85,
+      "log_sha256": "4aaac90e1090d2e25651abf0abfc5aee2d830c53b43ac86e6d5997c28a6546fb"
+    },
+    "test-e2e": {
+      "passed": 72,
+      "log_sha256": "c78dc44d304e42e7fdbe5078147c2fd3fbee07115c7989000b9917baeb54db05"
+    },
+    "pg-backend": {
+      "passed": 4,
+      "log_sha256": "271cccc5673cc7726234f0c06505c045f4a1cdace0ccbb2bbbced2416430eca6"
+    }
+  },
+  "task_page_sample": {
+    "cold_ms": 119.77,
+    "statements": [
+      "SET",
+      "SET",
+      "SET",
+      "SELECT",
+      "SELECT"
+    ],
+    "warm_median_ms": 7.27,
+    "warm_p95_ms": 9.66,
+    "traced_peak_bytes": 47956,
+    "row_locked_read_ms": 6.68,
+    "four_readers_p95_ms": 61.71
+  },
+  "architecture": {
+    "parsed_files": 889,
+    "modules": 638,
+    "dependency_edges": 2687,
+    "errors": [],
+    "dependency_cycles": []
+  },
+  "sql_sha256": {
+    "batch_service.sql": "66003a33e0f92499cb42fffdec85c01da609a9a87d31488ffe908176c3918c65",
+    "catalog_access.sql": "d1d075c796dfcd7e0afa1841a0efd42781ca2b52182ee4f57f30602258b7b8c7",
+    "contract_examples.sql": "6e226255336facfd341aaae6cf5fc6e665fbc630694a49bf3947a7d6b2f669ad",
+    "model_service.sql": "940578f698bf16c12bc5841b2f3ad52b12a5a241c42f6fd5749cd000ea310474",
+    "profile_service.sql": "b6032d6c70252f3519b6e9b2545c5b5542a4ff577037b9e894fa18ebf32fad65",
+    "research_schema.sql": "a21edbb96d21ba09b0b85e06ed7e75ef3314dd65cbcf7081f2b031a80a25a4a1",
+    "simulation_service.sql": "d810f3667fc007b7c504a733d14e24c5bd8c1a691737d3fb95ce66a475c1b997",
+    "task_access.sql": "46dac9380ef07c2ddfaa3e1b74eda3ba6a8682cb071ad387941ec0aac9f590e4",
+    "task_service.sql": "237f211b03d11b3b1509a173f7a4ca151a21822a109438a2372ab093c9768d29",
+    "workbench_service.sql": "81cd7771881fb38c4804b89959de6e5a560eae0f545b4f2a2b38c3fb63428444"
+  },
+  "exclusions": [
+    "Production database and account reconciliation",
+    "External model and BRAIN requests",
+    "Live simulations or Alpha changes",
+    "All legacy file-only tests",
+    "Cross-machine recovery or production load"
+  ]
+}

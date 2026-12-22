@@ -43,7 +43,7 @@ def construct_reviewed_native(construct, review, *, review_required, stopped=lam
 
 
 def review_native(recorder, identity, *, workflow, proposal, settings, evidence,
-                  knowledge_pack, pack_path):
+                  knowledge_pack):
     parts = ("expression",) if workflow == "optimization_regular" else ("selection", "combo")
     request = {
         "workflow": workflow,
@@ -58,8 +58,7 @@ def review_native(recorder, identity, *, workflow, proposal, settings, evidence,
         "knowledge_pack": knowledge_pack,
     }
     result = recorder.invoke(DecisionRequest.create(
-        "review_native_signal", request, identity=identity,
-        knowledge_pack_ref=str(pack_path)))
+        "review_native_signal", request, identity=identity))
     decision = result.decision
     rows = decision.get("reviews") if isinstance(decision, dict) else None
     if not isinstance(rows, list) or len(rows) != len(parts):

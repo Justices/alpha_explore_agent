@@ -25,6 +25,12 @@ def operator_rows(payload):
             (payload[key] for key in ("operators", "results", "data", "items")
              if isinstance(payload.get(key), list)), None,
         ))
+    if isinstance(payload, dict) and isinstance(rows, list) and (
+        payload.get("next") or payload.get("previous") or payload.get("partial") is True
+        or payload.get("complete") is False
+        or ("count" in payload and (type(payload["count"]) is not int or payload["count"] != len(rows)))
+    ):
+        raise PlatformError("platform operator catalog is incomplete")
     if (not isinstance(rows, list) or not rows or any(
         not isinstance(row, dict) or not isinstance(row.get("name"), str)
         or not row["name"].strip() for row in rows

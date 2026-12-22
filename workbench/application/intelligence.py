@@ -9,13 +9,11 @@ from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.knowledge.field_semantic_query import FieldSemanticQuery
 from alpha_research.knowledge.dataset_semantic_query import DatasetSemanticQuery
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, digest_value
-from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy_publication import TaxonomyPublication, CategoryTaxonomyPublication
 from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 from alpha_research.knowledge.taxonomy_revision import revision
 from alpha_research.research_intelligence import ResearchIntelligence
-from alpha_research.state.project_layout import ProjectLayout
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -29,9 +27,9 @@ _SCOPE_FILTERS = {
 
 
 class WorkbenchIntelligence:
-    def __init__(self, catalog, state_root):
+    def __init__(self, catalog, repository):
         self.catalog = catalog
-        self.repository = IntelligenceRepository(ProjectLayout.discover().catalog_root(state_root))
+        self.repository = repository
         self.field_semantics = FieldSemanticQuery(self.repository)
         self.dataset_semantics = DatasetSemanticQuery(self.repository)
         self.data = DataIntelligence(catalog, catalog, self.repository, catalog,

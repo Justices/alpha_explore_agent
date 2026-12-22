@@ -159,7 +159,7 @@ class SimulationBudgetTests(unittest.TestCase):
         request = {"region": "EUR", "dataset_ids": ["acquisition_model"],
                    "objective": "bounded acceptance", "max_simulations": 24}
         args = build_parser().parse_args(campaign_arguments(request))
-        resolved = ResearchRequestResolver(self.root, default_config()).resolve(args)
+        resolved = ResearchRequestResolver(default_config()).resolve(args)
         self.assertEqual(resolved.request.max_simulations, 24)
         self.assertEqual(resolved.request.campaign_arguments()["max_simulations"], 24)
         request["max_simulations"] = True

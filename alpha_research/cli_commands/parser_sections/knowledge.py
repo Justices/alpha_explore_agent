@@ -1,6 +1,6 @@
 """Knowledge and evidence maintenance command argument definitions."""
 
-def register_knowledge_commands(sub, path_argument):
+def register_knowledge_commands(sub):
     validity = sub.add_parser("evidence-validity",
                               help="mark an indexed evidence item with an explicit validity")
     validity.add_argument("evidence_id")
@@ -8,7 +8,7 @@ def register_knowledge_commands(sub, path_argument):
                           required=True)
     validity.add_argument("--reason", required=True)
     validity.add_argument("--operator", default="user")
-    knowledge = sub.add_parser("knowledge", help="inspect and maintain local research knowledge")
+    knowledge = sub.add_parser("knowledge", help="inspect and maintain PostgreSQL research knowledge")
     knowledge_sub = knowledge.add_subparsers(dest="knowledge_command", required=True)
     listing = knowledge_sub.add_parser("list", help="list managed knowledge items")
     listing.add_argument("--kind", choices=("all", "operator", "field", "remedy", "evidence"),
@@ -22,7 +22,7 @@ def register_knowledge_commands(sub, path_argument):
     note_put = note_sub.add_parser("put", help="add or explicitly replace an exact note")
     note_put.add_argument("--kind", choices=("operator", "field"), required=True)
     note_put.add_argument("--key", required=True)
-    note_put.add_argument("--content-file", type=path_argument, required=True)
+    note_put.add_argument("--content", required=True)
     note_put.add_argument("--source", required=True)
     note_put.add_argument("--date", default="unknown")
     note_put.add_argument("--validity", choices=("valid", "void", "falsified", "pending"),
@@ -33,7 +33,7 @@ def register_knowledge_commands(sub, path_argument):
     remedy = knowledge_sub.add_parser("remedy", help="register and review remedies")
     remedy_sub = remedy.add_subparsers(dest="remedy_command", required=True)
     remedy_add = remedy_sub.add_parser("add", help="register a remedy as pending review")
-    remedy_add.add_argument("--file", type=path_argument, required=True)
+    remedy_add.add_argument("--record", help="JSON", required=True)
     remedy_add.add_argument("--operator", default="user")
     remedy_review = remedy_sub.add_parser("review", help="review a registered remedy")
     remedy_review.add_argument("--id", required=True)
@@ -42,7 +42,7 @@ def register_knowledge_commands(sub, path_argument):
                                required=True)
     remedy_review.add_argument("--reviewer", required=True)
     remedy_review.add_argument("--reason", required=True)
-    search = knowledge_sub.add_parser("search", help="search local indexed evidence")
+    search = knowledge_sub.add_parser("search", help="search indexed research evidence")
     search.add_argument("--dataset", default="*")
     search.add_argument("--mechanism", action="append", default=[])
     search.add_argument("--failure-signature", action="append", default=[])

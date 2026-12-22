@@ -6,7 +6,7 @@ class TaskConnectionAdmission:
         self.tasks = tasks
 
     def workspace(self, task_id, *, launch_id, runtime_id, slots):
-        manifest = self.tasks.load(task_id)
+        manifest = self.tasks.inspect(task_id)
         if (
             manifest.get("task_id") != task_id
             or manifest.get("slots") != slots
@@ -16,4 +16,4 @@ class TaskConnectionAdmission:
             or manifest.get("status") not in {"running", "recovering"}
         ):
             raise ValueError("task not admitted")
-        return self.tasks.binding(task_id).root
+        return manifest["workspace_id"]

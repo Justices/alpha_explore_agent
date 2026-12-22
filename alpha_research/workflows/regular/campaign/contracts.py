@@ -1,8 +1,12 @@
 """Campaign request identity, lifecycle contracts and work-item projections."""
 import hashlib
 import json
-from alpha_research.clock import utc_now_iso as _now
 from itertools import zip_longest
+
+from alpha_research.clock import utc_now_iso
+
+_now = utc_now_iso
+
 
 def _key(request):
     raw = json.dumps(request, sort_keys=True, ensure_ascii=False,
@@ -50,7 +54,7 @@ def _needs_dataset_review(receipt, reviews):
 
 
 
-def _work_items(plan):
+def campaign_work_items(plan):
     by_dataset = [
         [{"dataset_id": dataset["dataset_id"], "category": dataset["category"],
           "region": combo["region"], "delay": combo["delay"], "universe": combo["universe"]}

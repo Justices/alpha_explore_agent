@@ -3,10 +3,11 @@ from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 from uuid import uuid4
 
 from tests.portable_temp import TemporaryDirectory
+from tests.profile_request_fixture import SCOPE, payload
 from alpha_research.agents.registry import bundled_registry_path, load_registry
 from alpha_research.application.cognition_evidence import CognitionEvidence
 from alpha_research.application.profile_build import ProfileBuilder
@@ -18,7 +19,7 @@ from alpha_research.application.queries.data_profiles import DataProfiles
 from alpha_research.config import default_config
 from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.cognition_tasks import CognitionTask
-from alpha_research.domain.profile_build import ProfileBuildRequest, ProfilePlanConflict, STAGES
+from alpha_research.domain.profile_build import ProfileBuildRequest, ProfilePlanConflict
 from alpha_research.integrations.brain.profile_catalog import LocalProfileCatalog
 from alpha_research.integrations.brain.runtime.catalog_requests import CatalogQuery
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal
@@ -32,15 +33,7 @@ from alpha_research.knowledge.taxonomy_revision import revision
 from alpha_research.state.fingerprint import fingerprint_json
 from workbench.application.commands import WorkbenchCommands
 
-SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000"}
 ORIGIN = "https://offline.invalid"
-
-
-def payload(**kwargs):
-    return {**SCOPE, "schema_version": 1, "operation_id": uuid4().hex, "mode": "build_missing",
-            "target": {"kind": "scope"}, "stages": list(STAGES), "maximum": 10,
-            "lead": "codex", "executor": "codex", "max_model_calls": 500, "max_reported_tokens": 50000,
-            **kwargs}
 
 
 def field(i, dataset="d1"):
@@ -250,9 +243,10 @@ class ProfileContracts(TestCase):
         workspace = SimpleNamespace(arguments=(), root=self.root, open=Mock(return_value=app))
         body = {"workflow": "data_cognition", "profile_plan_id": req.operation_id, "plan_sha256": digest,
                 **req.roles, "operation_id": req.operation_id, "allow_model_call": True, "accept_partial": False}
-        with patch("workbench.application.commands.checked_selection", return_value=selection):
-            WorkbenchCommands(workspace).start_cognition(body, None)
-            app.start.assert_called_once_with("data_cognition", command, selection, 0, operation_id=req.operation_id)
+        app.accept.return_value = {"task_id": req.operation_id, "slots": 0}
+        status, accepted = WorkbenchCommands(workspace).execute("/api/intelligence/tasks", body, None)
+        self.assertEqual((status, accepted["task_id"], accepted["slots"]), (202, req.operation_id, 0))
+        app.accept.assert_called_once_with(body)
         row = {"task_id": req.operation_id, "args": command, "models": selection, "workflow": "data_cognition",
                "slots": 0, "status": "running", "active_args": command, "runtime_id": "r", "launch_id": "l"}
         root = self.root / "worker"

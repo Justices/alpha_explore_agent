@@ -1,76 +1,49 @@
-"""Compose bounded knowledge capabilities without opening model or platform clients."""
+"""Knowledge maintenance uses the scoped review role and never starts a provider."""
 
-from pathlib import Path
-from alpha_research.state.paths import expand_path
-from alpha_research.state.project_layout import ProjectLayout
-from alpha_research.knowledge.rules import RuleCatalog
-from alpha_research.knowledge.retrieval import EvidenceRetriever
+import json
+
+from alpha_research.application.task_composition import open_knowledge_journal
+from alpha_research.knowledge.administration import KnowledgeAdministration
 from alpha_research.knowledge.notes import NoteRepository
 from alpha_research.knowledge.remedies import RemedyRepository
-from alpha_research.knowledge.journal import KnowledgeJournal
+from alpha_research.knowledge.retrieval import EvidenceRetriever
 from alpha_research.knowledge.validity import EvidenceValidityService
 
-from alpha_research.knowledge.service import KnowledgeService
-from alpha_research.knowledge.administration import KnowledgeAdministration
-from alpha_research.knowledge.packs import KnowledgePackRepository
 
-
-class KnowledgeComposition:
-    def __init__(self, state_root, runs_root, config=None):
-        state_root = Path(state_root).resolve()
-        runs_root = Path(runs_root).resolve()
-        cfg = (config or {}).get("knowledge", {})
-        knowledge_root = state_root / "knowledge"
-        project = ProjectLayout.discover()
-
-        def configured_path(key):
-            value = cfg.get(key)
-            if not value:
-                return None
-            path = expand_path(value)
-            return (path if path.is_absolute() else state_root / path).resolve()
-
-        self.journal = KnowledgeJournal(knowledge_root)
-        self.rules = RuleCatalog(
-            canonical_path=project.rules,
-            scope_path=project.scope,
-            advisory_path=configured_path("construction_advisory_path"),
-        )
-        self.notes = NoteRepository(
-            operator_notes_path=knowledge_root / "operator_notes.json",
-            field_notes_path=knowledge_root / "field_notes.json",
-            journal=self.journal,
-        )
-        self.evidence = EvidenceRetriever(
-            runs_root=runs_root,
-            operator_root=configured_path("operator_root"),
-            field_root=configured_path("field_root"),
-            prior_knowledge_path=configured_path("prior_knowledge_path"),
-            operator_notes_path=self.notes.operator_notes_path,
-            field_notes_path=self.notes.field_notes_path,
-            index_path=knowledge_root / "evidence_index.json",
-            validity_path=knowledge_root / "evidence_validity.json",
-            rules=self.rules,
-        )
-        self.remedies = RemedyRepository(
-            runs_root=runs_root, knowledge_root=knowledge_root, journal=self.journal
-        )
-        self.validity = EvidenceValidityService(
-            validity_path=self.evidence.validity_path,
-            evidence=self.evidence,
-            journal=self.journal,
-        )
-
-        self.packs = KnowledgePackRepository(state_root / "logs" / "knowledge_packs")
-
-    def research(self):
-        return KnowledgeService(rules=self.rules, evidence=self.evidence)
-
-    def administration(self):
-        return KnowledgeAdministration(
-            notes=self.notes,
-            remedies=self.remedies,
-            validity=self.validity,
-            evidence=self.evidence,
-            journal=self.journal,
-        )
+def manage_knowledge(args):
+    with open_knowledge_journal() as journal:
+        evidence = EvidenceRetriever(journal)
+        service = KnowledgeAdministration(
+            notes=NoteRepository(journal), remedies=RemedyRepository(journal), evidence=evidence,
+            journal=journal, validity=EvidenceValidityService(evidence=evidence, journal=journal))
+        if args.command == "evidence-validity":
+            return service.validity.set_evidence_validity(args.evidence_id, args.status, args.reason, args.operator)
+        if args.knowledge_command == "list":
+            result = service.list_managed(args.kind)
+        elif args.knowledge_command == "show":
+            result = service.get_managed(args.kind, args.id)
+        elif args.knowledge_command == "note":
+            content = args.content
+            result = service.notes.put_note(
+                args.kind, args.key, content, args.source, date=args.date,
+                validity=args.validity, replace=args.replace, reason=args.reason,
+                operator=args.operator)
+        elif args.knowledge_command == "remedy":
+            if args.remedy_command == "add":
+                payload = json.loads(args.record)
+                result = service.remedies.add_remedy(payload, operator=args.operator)
+            else:
+                result = service.remedies.review_remedy(
+                    args.id, args.status, reviewer=args.reviewer,
+                    reason=args.reason)
+        else:
+            tags = {"dataset_id": args.dataset,
+                    "mechanism": args.mechanism,
+                    "failure_signature": args.failure_signature,
+                    "field_generation": args.field_generation,
+                    "scope": {"region": args.region, "delay": args.delay,
+                              "universe": args.universe}}
+            result = service.evidence.search_evidence(
+                tags, k=args.limit, query_text=args.text,
+                include_history=args.include_history)
+        return result if isinstance(result, dict) else {"items": result}

@@ -89,11 +89,10 @@ class ModelRegistryTests(unittest.TestCase):
 
     def test_business_example_can_resolve_registered_roles_without_model_copy(self):
         with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")):
+             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")):
             output = io.StringIO()
             with redirect_stdout(output):
                 result = research_main([
-                    "--state-root", td,
                     "--config", str(ROOT / "config.example.json"),
                     "--lead", "deepseek", "--executor", "claude-code",
                     "models", "inspect",
@@ -138,7 +137,7 @@ class ModelRegistryTests(unittest.TestCase):
         """Explicit registry selection owns routes, not obsolete business model config."""
         from alpha_research.config import DEFAULT_CONFIG
         with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")), \
+             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
              patch("subprocess.run", side_effect=AssertionError("Agent called")):
             root = Path(td)
             config = copy.deepcopy(DEFAULT_CONFIG)
@@ -153,7 +152,7 @@ class ModelRegistryTests(unittest.TestCase):
             cfgpath.write_text(json.dumps(config), encoding="utf-8")
             with redirect_stdout(io.StringIO()) as output:
                 rc = research_main([
-                    "--state-root", str(root), "--lead", "deepseek",
+                    "--config", str(cfgpath), "--lead", "deepseek",
                     "--executor", "deepseek", "models", "inspect",
                 ])
             self.assertEqual(rc, 0)
@@ -193,11 +192,11 @@ class ModelRegistryTests(unittest.TestCase):
 
     def test_cli_list_is_offline_and_does_not_require_config(self):
         with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")), \
+             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
              patch("subprocess.run", side_effect=AssertionError("Agent called")):
             output=io.StringIO()
             with redirect_stdout(output):
-                rc=research_main(["--state-root", td, "models", "list"])
+                rc=research_main(["models", "list"])
             self.assertEqual(rc,0)
             rendered=json.loads(output.getvalue())
             self.assertEqual({row["id"] for row in rendered["entries"]}, set(registry()["entries"]))
@@ -205,12 +204,12 @@ class ModelRegistryTests(unittest.TestCase):
 
     def test_cli_inspect_assigns_llm_api_and_agent_runtime_without_calls(self):
         with tempfile.TemporaryDirectory() as td, \
-             patch("alpha_research.cli.Gateway", side_effect=AssertionError("BRAIN called")), \
+             patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient", side_effect=AssertionError("BRAIN called")), \
              patch("subprocess.run", side_effect=AssertionError("Agent called")):
             output=io.StringIO()
             with redirect_stdout(output):
                 rc=research_main([
-                    "--state-root", td, "--lead", "kimi", "--executor",
+                    "--lead", "kimi", "--executor",
                     "claude-code", "models", "inspect",
                 ])
             self.assertEqual(rc,0)
@@ -230,7 +229,7 @@ class ModelRegistryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             err=io.StringIO()
             with redirect_stderr(err):
-                rc=research_main(["--state-root", td, "--lead", "codex",
+                rc=research_main(["--lead", "codex",
                                   "models", "inspect"])
             self.assertEqual(rc,2)
             self.assertIn("every configured role",err.getvalue())

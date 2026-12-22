@@ -1,39 +1,44 @@
-"""Versioned independent field decisions, frozen cache admission and bounded packets.
-
-Only decisions explicitly requested under this contract may populate the cache.
-The cached result is a source-bound inference, not verified predictive power.
-"""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
 from contextvars import copy_context
 
 from alpha_research.agents.model_contracts import ModelError
+
 from alpha_research.agents.parallel_calls import FIELD_WORKERS
+
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
-from alpha_research.state.store import atomic_write_json, read_json
-from alpha_research.state.writer_lock import SingleWriterLock, WriterLockError
+
 from alpha_research.workflows.regular.contracts import FIXED_FIELD_PACKET_SIZE
+
 from alpha_research.workflows.regular.errors import FieldPacketModelError, ResearchError
+
 from alpha_research.progress import write_pipeline_progress
+
 from alpha_research.workflows.regular.semantic_knowledge import (
     FIELD, DATASET, enrich_request, project_pack, checked_environment,
 )
+
 from alpha_research.workflows.regular.semantic_contracts import (
     FIELD_ATTRIBUTES, _diagnostic_projection, _fields, _dataset,
-    _dataset_request, stable_semantic_inputs, _ordered_fields,
+    _dataset_request, stable_semantic_inputs,
 )
 
 POLICY = "independent_field_semantics_v2"
+
 CACHE_CONTRACT = "semantic_independent_field_v2"
+
 ADAPTIVE_MAX_FIELDS = 8
+
 FIXED_PACKING = "fixed_10_v1"
+
 TARGET_BYTES = 16384
+
 INDEPENDENCE = (
     "Analyze each target field independently using its own supplied definition, "
     "its own diagnostics, and the frozen Dataset analysis. Do not compare, rank "
     "or infer one field from another field in this packet or from previous turns. "
     "Cross-field relationships belong to the later relationship graph stage."
 )
-
 
 def _request(inputs, dataset, ids, index, environment=None):
     fields = {row["id"]: row for row in inputs["fields"]}
@@ -45,7 +50,6 @@ def _request(inputs, dataset, ids, index, environment=None):
         "field_semantic_policy": POLICY, "field_independence_instruction": INDEPENDENCE,
     }
     return enrich_request(request, environment, FIELD)
-
 
 def _dependency(request, field):
     """Exact logical per-field input; exclude only packet peers and position."""
@@ -60,14 +64,8 @@ def _dependency(request, field):
            if "field_diagnostics" in request else {}),
     }
 
-
 def _key(account, dependency):
     return fingerprint_json([CACHE_CONTRACT, account, dependency])
-
-
-def _path(context, key):
-    return context.batch_dir.parent / ".semantic_fields" / (key + ".json")
-
 
 def _call_valid(call, task, ids):
     from alpha_research.workflows.regular.semantic_evidence import _text
@@ -76,7 +74,6 @@ def _call_valid(call, task, ids):
             and _text(call.get("session_id"))
             and ("repair_of_call_id" not in call or
                  (_text(call["repair_of_call_id"]) and call["repair_of_call_id"] != call["call_id"])))
-
 
 def _check_cached(record, account, request, field):
     from alpha_research.workflows.regular.semantic_evidence import _text
@@ -105,37 +102,6 @@ def _check_cached(record, account, request, field):
         raise ResearchError("field semantic cache dependency changed")
     _fields([record.get("row")], dependency["fields"])
     return record
-
-
-def _read(context, account, request, field):
-    key = _key(account, _dependency(request, field))
-    path = _path(context, key)
-    try:
-        if any(item.is_symlink() for item in (path, *path.parents)) or not path.is_file():
-            return None
-        return _check_cached(read_json(path), account, request, field)
-    except (OSError, ValueError, TypeError, KeyError, ResearchError):
-        return None
-
-
-def _publish(context, account, request, row, call):
-    key = _key(account, _dependency(request, row["field_id"]))
-    path = _path(context, key)
-    try:
-        if any(item.is_symlink() for item in (path, *path.parents)):
-            return
-        with SingleWriterLock(path.with_suffix(".lock")):
-            if path.exists() or path.is_symlink():
-                return
-            record = {"contract": CACHE_CONTRACT, "account_namespace": account,
-                      "field_key": key, "origin_request": request, "origin_call": call,
-                      "origin_research_id": context.research_id, "row": row,
-                      "row_sha256": fingerprint_json(row)}
-            _check_cached(record, account, request, row["field_id"])
-            atomic_write_json(path, record)
-    except (WriterLockError, OSError, ValueError, ResearchError):
-        return
-
 
 def _entries(inputs, dataset, hits, environment, *, packing):
     """Freeze cache hits first; pack only misses in source order.
@@ -168,7 +134,6 @@ def _entries(inputs, dataset, hits, environment, *, packing):
         entries.append({"kind": "model", "field_ids": pending})
     return entries
 
-
 def _cached_call(entry):
     evidence = entry["evidence"]
     origin = evidence["origin_call"]
@@ -176,7 +141,6 @@ def _cached_call(entry):
             "origin_field_ids": origin["field_ids"],
             "field_cache_origin": evidence["origin_research_id"],
             "field_cache_key": evidence["field_key"]}
-
 
 def validate_field_record(record, inputs, *, complete=False):
     from alpha_research.workflows.regular.semantic_evidence import _text
@@ -249,86 +213,6 @@ def validate_field_record(record, inputs, *, complete=False):
     if record["complete"] != finished or (complete and not finished):
         raise ResearchError("independent semantic completion inconsistent")
     return profile
-
-
-def finish_fields(context, inputs, record, decide, path, *, resumed, stopped, workflow,
-                  validate_record, parallel=False, fixed=False):
-    stable = stable_semantic_inputs(inputs)
-    dataset = record["profile"]["dataset"]
-    account = inputs["semantic_account_namespace"]
-    environment = checked_environment(record, inputs)
-    if "field_plan" not in record:
-        hits = {}
-        # Open checkpoints must never adopt new shared evidence in place of
-        # a previously dispatched request. A new plan is durable before calls.
-        if not resumed:
-            for field in stable["fields"]:
-                if stopped():
-                    raise ResearchError("stopped before semantic analysis")
-                fid = field["id"]
-                cached = _read(context, account, _request(stable, dataset, [fid], 0, environment), fid)
-                if cached is not None:
-                    hits[fid] = cached
-        packing = "parallel_v1" if parallel else None
-        if fixed:
-            packing = FIXED_PACKING
-        plan = {"contract": POLICY, "account_namespace": account,
-                "dataset_sha256": fingerprint_json(dataset),
-                "entries": _entries(stable, dataset, hits, environment, packing=packing)}
-        if packing is not None:
-            plan["packing"] = packing
-        record["field_plan"] = plan
-        record["field_plan_sha256"] = fingerprint_json(plan)
-        validate_record(record, inputs)
-        atomic_write_json(path, record)
-        if not resumed:
-            write_pipeline_progress("语义字段缓存状态", phase="semantic_field_cache", workflow=workflow,
-                metrics={"cache_hits": len(hits), "cache_misses": len(stable["fields"]) - len(hits),
-                         "fields": len(stable["fields"])})
-    entries = record["field_plan"]["entries"]
-    cursor = len(record["analysis_calls"]) - 1
-
-    def checkpoint(rows, calls, next_cursor):
-        merged = {row["field_id"]: row for row in record["profile"]["fields"] + rows}
-        record["profile"]["fields"] = [merged[row["id"]] for row in inputs["fields"] if row["id"] in merged]
-        record["analysis_calls"].extend(calls)
-        record["complete"] = next_cursor == len(entries)
-        validate_record(record, inputs)
-        atomic_write_json(path, record)
-
-    # All cached entries precede model packets and have already been frozen.
-    # Apply their rows and individual provenance together; no repeated fsync
-    # or full-plan validation per hit, no external operation to reconcile.
-    cached_rows, cached_calls = [], []
-    while cursor < len(entries) and entries[cursor]["kind"] == "cached":
-        if stopped():
-            raise ResearchError("stopped before semantic analysis")
-        entry = entries[cursor]
-        cached_rows.append(entry["evidence"]["row"])
-        cached_calls.append(_cached_call(entry))
-        cursor += 1
-    if cached_calls:
-        checkpoint(cached_rows, cached_calls, cursor)
-
-    def analyze(index):
-        if stopped():
-            raise ResearchError("stopped before semantic analysis")
-        ids = entries[index]["field_ids"]
-        request = _request(stable, dataset, ids, index, environment)
-        rows, call = decide("analyze_field_semantics", request, ids,
-                            lambda answer: _ordered_fields(answer, request["fields"]))
-        call["field_request_sha256"] = fingerprint_json(request)
-        return request, rows, call
-
-    def commit(index, result):
-        request, rows, call = result
-        checkpoint(rows, [call], index + 1)
-        for row in rows:
-            _publish(context, account, request, row, call)
-
-    run_field_packets(analyze, commit, cursor, len(entries), parallel=parallel,
-                      dataset=stable["dataset_id"], workflow=workflow, stopped=stopped)
-
 
 def run_field_packets(analyze, commit, cursor, end, *, parallel, dataset, workflow, stopped):
     """Run frozen independent requests concurrently and commit only a verified prefix."""

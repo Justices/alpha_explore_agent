@@ -3,7 +3,7 @@ from typing import Protocol
 
 from alpha_research.agents.governance import ModelCallPolicy
 from alpha_research.agents.registry import load_role_profile, select_registered_backends, assert_live_model_routes
-from alpha_research.application.profile_build_state import ProfilePlanStore, check_plan
+from alpha_research.application.profile_build_state import check_plan
 from alpha_research.domain.catalog import dataset_category
 from alpha_research.domain.profile_build import MODEL_TASK, ProfilePlanConflict, dataset_targets, startable
 from alpha_research.domain.profile_semantic_schema import TASKS
@@ -16,6 +16,10 @@ from alpha_research.integrations.model.prompt_layout import PROMPT_LAYOUT_VERSIO
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, KnowledgeReader
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 from alpha_research.state.fingerprint import fingerprint_json
+
+
+class ProfilePlanStore(Protocol):
+    def save_once(self, request, identity, model, build) -> dict: ...
 
 
 class PlanningCatalog(Protocol):

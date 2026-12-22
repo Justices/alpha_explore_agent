@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from alpha_research.config import (
-    DEFAULT_CONFIG, ConfigError, load_config, save_config,
+    DEFAULT_CONFIG, ConfigError, load_config,
 )
 
 
@@ -23,14 +23,10 @@ class SystemConfigTests(unittest.TestCase):
         self.assertEqual(json.loads(template.read_text(encoding="utf-8")),
                          expected)
 
-    def test_missing_default_config_is_created_complete(self):
+    def test_missing_default_config_uses_memory_without_creating_files(self):
         config = load_config(self.path)
-        self.assertTrue(self.path.is_file())
+        self.assertFalse(self.path.exists())
         self.assertEqual(config, DEFAULT_CONFIG)
-        persisted = json.loads(self.path.read_text(encoding="utf-8"))
-        expected_persisted = {key: value for key, value in DEFAULT_CONFIG.items()
-                              if key != "model"}
-        self.assertEqual(persisted, expected_persisted)
         self.assertIn("model_governance", config)
         self.assertEqual(config["model"], DEFAULT_CONFIG["model"])
 
@@ -68,9 +64,7 @@ class SystemConfigTests(unittest.TestCase):
         self.assertEqual(config["model"], DEFAULT_CONFIG["model"])
         self.assertNotIn("user_defined_section", config)
         persisted = json.loads(self.path.read_text(encoding="utf-8"))
-        expected_persisted = {key: value for key, value in config.items()
-                              if key != "model"}
-        self.assertEqual(persisted, expected_persisted)
+        self.assertEqual(persisted, raw)
 
     def test_unknown_scope_keys_fail_closed_without_overwriting_file(self):
         self.path.parent.mkdir(parents=True)
@@ -81,31 +75,35 @@ class SystemConfigTests(unittest.TestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
 
     def test_explicit_diagnostic_budget_survives_reload(self):
-        save_config({"scope": {"region": "USA"}, "field_diagnostics": {
-            "max_probes": 12, "production_reserve": 6, "ttl_days": 3}}, self.path)
+        self.path.parent.mkdir()
+        self.path.write_text(json.dumps({"scope": {"region": "USA"}, "field_diagnostics": {
+            "max_probes": 12, "production_reserve": 6, "ttl_days": 3}}), encoding="utf-8")
         self.assertEqual(load_config(self.path)["field_diagnostics"],
                          {"max_probes": 12, "production_reserve": 6, "ttl_days": 3})
+        content = json.dumps({"field_diagnostics": {"max_probes": -1}})
+        self.path.write_text(content, encoding="utf-8")
         with self.assertRaises(ConfigError):
-            save_config({"field_diagnostics": {"max_probes": -1}}, self.path)
-        self.assertEqual(load_config(self.path)["field_diagnostics"]["max_probes"], 12)
+            load_config(self.path)
+        self.assertEqual(self.path.read_text(encoding="utf8"), content)
 
     def test_explicit_missing_path_can_remain_missing(self):
         with self.assertRaises(FileNotFoundError):
             load_config(self.path, initialize=False)
         self.assertFalse(self.path.exists())
 
-    def test_save_config_cannot_persist_user_overrides_to_fixed_sections(self):
+    def test_deployment_config_cannot_override_fixed_sections(self):
         config = {
             "scope": {"region": "CHN"},
             "gate": {"sharpe_min": 0},
             "model_governance": {"max_calls": 1},
         }
-        save_config(config, self.path)
-        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.path.parent.mkdir()
+        self.path.write_text(json.dumps(config), encoding="utf8")
+        saved = load_config(self.path)
         self.assertEqual(saved["scope"]["region"], "CHN")
         self.assertEqual(saved["gate"], DEFAULT_CONFIG["gate"])
         self.assertEqual(saved["model_governance"], DEFAULT_CONFIG["model_governance"])
-        self.assertNotIn("model", saved)
+        self.assertEqual(saved["model"], DEFAULT_CONFIG["model"])
 
 
 if __name__ == "__main__":

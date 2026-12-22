@@ -15,7 +15,7 @@ from alpha_research.integrations.brain.runtime.observations import (
 )
 
 logger = get_logger(__name__)
-_CATALOG_ENDPOINTS = frozenset({"DATASETS", "DATA_FIELDS", "OPERATORS"})
+_CATALOG_ENDPOINTS = frozenset({"DATASETS", "DATA_FIELDS", "OPERATORS", "THEMES"})
 _CATALOG_COOLDOWN_SECONDS = 30
 _CATALOG_PAGE_INTERVAL_SECONDS = 1.0
 
@@ -75,6 +75,10 @@ class BrainTransport:
         self._closing = False
         self._catalog_lock = Lock()
         self._catalog_blocked_until = 0.0
+
+    @property
+    def origin(self):
+        return self.client.base_url
 
     def request(self, method, path, *, retry_stop=None, **kwargs):
         with self._idle:
@@ -215,7 +219,8 @@ class BrainTransport:
                     "GET", path, params={**params, "limit": 50, "offset": offset}
                 )
             )
-            if not isinstance(page, dict) or not isinstance(page.get("results"), list):
+            if (not isinstance(page, dict) or not isinstance(page.get("results"), list)
+                    or page.get("error") or page.get("partial") is True):
                 raise PlatformError("platform catalog page is unreadable")
             count = page.get("count")
             if not isinstance(count, int) or isinstance(count, bool) or count < 0:
@@ -241,6 +246,8 @@ class BrainTransport:
             rows.extend(current)
             offset += len(current)
             if offset == total:
+                if page.get("next") or page.get("complete") is False:
+                    raise PlatformError("platform catalog is incomplete")
                 return rows
             if offset > total:
                 raise PlatformError("platform catalog contains too many rows")

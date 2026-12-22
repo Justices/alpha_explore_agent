@@ -1,6 +1,5 @@
 """Shared contracts and deterministic helpers for the knowledge domain."""
 import hashlib
-from pathlib import Path
 import re
 
 
@@ -83,7 +82,7 @@ def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _document_date(text: str, path: Path) -> str:
+def _document_date(text: str) -> str:
     match = re.search(r"20\d{2}-\d{2}-\d{2}", text[:6000])
     return match.group(0) if match else "unknown"
 

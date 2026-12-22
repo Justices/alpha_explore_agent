@@ -32,7 +32,17 @@ class ParallelCatalogMaintenanceTests(unittest.TestCase):
         self.fields = {**self.scope, "dataset_id": "analyst69"}
         self.query = CatalogQuery.create("get_datafields", self.fields, self.client.base_url)
         self.catalog = PlatformCatalog(self.account)
-        self.application = SimpleNamespace(supervisor=SimpleNamespace(lock=Lock()))
+        self.publications = {}
+        identity = SimpleNamespace(source_type="LIVE", origin=self.client.base_url,
+                                   account_namespace=self.account.snapshots.account_namespace())
+
+        def refresh(key):
+            doc = self.account.catalog_maintenance.fetch_complete(key, identity)
+            self.publications[key.kind] = doc
+            return {"count": doc.count, "version": doc}
+
+        self.application = SimpleNamespace(supervisor=SimpleNamespace(lock=Lock()),
+                                           catalog=SimpleNamespace(refresh=refresh))
         self.workspace = SimpleNamespace(account=self.account, catalog=self.catalog,
                                          open=lambda credentials: self.application)
         self.commands = WorkbenchCommands(self.workspace)
@@ -65,7 +75,8 @@ class ParallelCatalogMaintenanceTests(unittest.TestCase):
                 status, result = self.commands.execute("/api/catalog/pull", request, None)
                 self.assertEqual(status, 200, result)
         self.assertEqual(self.account.allocator.snapshot(), before)
-        self.assertTrue(self.account.snapshots.path_for(self.query.relative).is_file())
+        self.assertEqual(set(self.publications), {"datasets", "operators", "fields"})
+        self.assertFalse(self.account.snapshots.path_for(self.query.relative).exists())
         self.assertTrue(all(call[0] in {"GET", "OPTIONS"} for call in self.client.calls))
 
     def test_new_research_scope_can_fill_missing_cache_while_another_task_runs(self):

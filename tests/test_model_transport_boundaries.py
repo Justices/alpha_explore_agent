@@ -121,14 +121,8 @@ class ModelTransportBoundaryTests(unittest.TestCase):
 
     def test_sdk_backend_rejects_cli_research_thread_before_request(self):
         client, sdk, options = self.sdk([('{"ok":true}', None)])
-        with self.assertRaisesRegex(ModelError, "cannot use a CLI research thread"):
-            (
-                _provider_response := client.complete(
-                    ProviderRequest.create(
-                        "sample", {}, thread_path=Path("thread.json")
-                    )
-                )
-            ).decision
+        with self.assertRaisesRegex(TypeError, "thread_path"):
+            client.complete(ProviderRequest.create("sample", {}, thread_path=Path("thread.json")))
         self.assertEqual(sdk.requests, [])
         self.assertEqual(options, [])
 

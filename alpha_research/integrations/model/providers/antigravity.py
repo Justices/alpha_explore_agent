@@ -81,9 +81,7 @@ class AntigravityModelProvider:
         return await asyncio.wait_for(interact(), timeout=timeout)
 
     def complete(self, invocation):
-        task, context, thread_path = invocation.task, invocation.context, invocation.thread_path
-        if thread_path is not None:
-            raise AntigravityAdapterError("AGY SDK does not accept Codex thread bindings")
+        task, context = invocation.task, invocation.context
         key_name = self.config.get("api_key_env")
         if not isinstance(key_name, str) or not key_name:
             raise AntigravityAdapterError("AGY SDK requires api_key_env")

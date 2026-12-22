@@ -1,6 +1,11 @@
 """offline trust-boundary integration and negative-permission tests."""
 
-from tests.runtime_fixture import query_resources
+import os
+from uuid import uuid4
+from tests.postgresql_instance import isolated_authority, temporary_postgres
+from alpha_research.application.task_composition import open_database_supervisor
+from alpha_research.domain.task_execution import TaskRegistration
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 from alpha_research.orchestration.evidence.driver_gate import (
     inspect_evidence_bound_driver_frame,
@@ -17,11 +22,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from alpha_research.agents.registry import bundled_registry_path
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.control.service import ControlTaskService
-from alpha_research.orchestration.authorization.identity import (
-    persist_execution_identity,
-)
-from alpha_research.orchestration.contracts.proposal import persist_execution_proposal
 from alpha_research.orchestration.evidence.attestation import (
     inspect_signed_research_evidence,
 )
@@ -66,22 +66,26 @@ def _pub(private):
     ).decode()
 
 
+@unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"), "isolated PostgreSQL binaries not configured")
 class ResearchP4FinalModulesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dsn, cls.admin = cls.enterClassContext(temporary_postgres(task_services=True))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.runner = ControlTaskService(self.root)
-        task = self.runner.create(
-            "super",
-            {
-                "objective": "offline final",
-                "region": "USA",
-                "delay": 1,
-                "universe": "TOP3000",
-            },
-        )
-        self.task_id = task["task_id"]
+        self.authority = isolated_authority(self)
+        project, account = uuid4(), uuid4()
+        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+        self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
+                              runtime_id,reconciled) VALUES(%s,'https://fixture.invalid',%s,'LIVE','test-runtime',true)""",
+                           (account, account.hex*2))
+        env = {"ALPHA_RESEARCH_DB_PROJECT": project.hex, "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": account.hex*2,
+               "ALPHA_RESEARCH_DB_ORIGIN": "https://fixture.invalid", "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
+               "ALPHA_RESEARCH_DB_SUPERVISOR_DSN": self.dsn + " user=task_supervisor"}
+        self.runner = self.enterContext(open_database_supervisor(environment=env))
         prepared = prepare_registered_model_runtime(
             {
                 "model_governance": {
@@ -95,8 +99,12 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         )
         self.model = prepared["model"]
         self.policy = prepared["model_governance"]
-        persist_execution_proposal(self.runner, self.task_id)
-        persist_execution_identity(self.runner, self.task_id, self.model, self.policy)
+        spec = dict(operation_id=uuid4().hex, workspace_id=str(uuid4()), layout="isolated", slots=1,
+                    contract_version=RESEARCH_CONTRACT_VERSION, business_research_id=uuid4().hex, region="USA")
+        request = dict(workflow="super", objective="offline final", region="USA", delay=1, universe="TOP3000",
+                       max_simulations=1, max_iterations=1)
+        task = self.runner.register(TaskRegistration(spec, request, prepared, self.policy))
+        self.task_id = task["task_id"]
         self.now = datetime.now(timezone.utc)
         self.operator_private = Ed25519PrivateKey.generate()
         self.operator_trust = {
@@ -694,7 +702,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
             self.operator_trust,
             now=self.now,
         )
-        db = self.root / "independent-service" / "grant.sqlite3"
+        db = self.authority
 
         def new_service():
             return ReferenceExternalGrantLedger(
@@ -746,7 +754,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         )
 
         service = ReferenceExternalGrantLedger(
-            self.root / "isolated" / "ledger.sqlite3",
+            self.authority,
             signer=self.consumer_private,
             operator_trust=self.operator_trust,
             consumer_id="consumer",
@@ -775,7 +783,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
             ReferenceExternalSpendLedger,
         )
 
-        path = self.root / "external-metering" / "metering.sqlite3"
+        path = self.authority
 
         def new_ledger():
             return ReferenceExternalSpendLedger(
@@ -829,7 +837,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         )
 
         ledger = ReferenceExternalSpendLedger(
-            self.root / "meter.sqlite3",
+            self.authority,
             grant_id="a" * 32,
             max_model_calls=1,
             max_total_cost_usd_micros=5_000,
@@ -855,7 +863,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
             ReferenceExternalSpendLedger,
         )
 
-        shared = self.root / "global-spend.sqlite3"
+        shared = self.authority
 
         def ledger(grant_id):
             return ReferenceExternalSpendLedger(
@@ -886,7 +894,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
             ReferenceExternalSpendLedger,
         )
 
-        path = self.root / "persistent-policy.sqlite3"
+        path = self.authority
 
         def ledger(grant_cap, global_cap):
             return ReferenceExternalSpendLedger(
@@ -920,7 +928,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
 
         ledger_signer = Ed25519PrivateKey.generate()
         app = ResearchAuthorityApplication(
-            self.root / "authority-pilot.sqlite3",
+            self.authority,
             consumer_signer=self.consumer_private,
             ledger_signer=ledger_signer,
             operator_trust=self.operator_trust,
@@ -1036,7 +1044,6 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
 
     def test_transport_authentication_and_request_filtering(self):
         import http.client
-        import json
         from alpha_research.orchestration.authority.client import (
             LoopbackAuthorityClient,
         )
@@ -1174,7 +1181,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
                 side_effect=AssertionError("BRAIN client forbidden"),
             ),
             patch(
-                "alpha_research.application.platform_query.BrainHttpClient",
+                "alpha_research.integrations.brain.runtime.database_account.BrainHttpClient",
                 side_effect=AssertionError("credentials forbidden"),
             ),
         ):
@@ -1232,7 +1239,6 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         trust_path.write_text(json.dumps(self.operator_trust), encoding="utf-8")
         cfg = {
             "schema_version": 1,
-            "database_file": str((self.root / "pilot.sqlite3").resolve()),
             "operator_trust_file": str(trust_path.resolve()),
             "consumer_private_key_file": str(consumer.resolve()),
             "ledger_private_key_file": str(ledger.resolve()),
@@ -1246,7 +1252,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         config_path.write_text(json.dumps(cfg), encoding="utf-8")
         app = load_pilot_application(str(config_path.resolve()))
         app.initialize_schema()
-        self.assertTrue((self.root / "pilot.sqlite3").exists())
+        self.assertEqual(app.canary.snapshot()["stop_state"], "ARMED")
         bad = copy.deepcopy(cfg)
         bad["consumer_private_key_file"] = str(ledger.resolve())
         config_path.write_text(json.dumps(bad), encoding="utf-8")
@@ -1585,9 +1591,6 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         return app, client, trust, ack, readback, reserve, inspect, reconcile
 
     def test_sdk_operation_persists_without_billing_settlement(self):
-        from alpha_research.orchestration.execution.model_rehearsal import (
-            run_research_sdk_offline_pilot,
-        )
         from alpha_research.state.fingerprint import fingerprint_json
 
         _app, client, _trust, _ack, _signed, _reserve, _inspect, _reconcile = (
@@ -1660,7 +1663,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         )
 
         restarted = ResearchAuthorityApplication(
-            app.path,
+            self.authority,
             consumer_signer=app.grants.signer,
             ledger_signer=app.signer,
             operator_trust=self.operator_trust,
@@ -1756,7 +1759,6 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         self.assertEqual(inspect()["signed_observation_count"], 0)
 
     def test_requires_distinct_recovery_trust_and_admin_role(self):
-        import base64 as b64
         from alpha_research.orchestration.authority.client import (
             LoopbackAuthorityClient,
         )
@@ -1784,7 +1786,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         bad["issuers"]["remote-provider"]["public_key_b64"] = _pub(app.grants.signer)
         with self.assertRaises(ResearchControlError):
             ResearchAuthorityApplication(
-                app.path,
+                self.authority,
                 consumer_signer=app.grants.signer,
                 ledger_signer=app.signer,
                 operator_trust=self.operator_trust,
@@ -1802,7 +1804,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         )
         with self.assertRaises(ResearchControlError):
             ResearchAuthorityApplication(
-                app.path,
+                self.authority,
                 consumer_signer=app.grants.signer,
                 ledger_signer=app.signer,
                 operator_trust=self.operator_trust,
@@ -1868,7 +1870,7 @@ class ResearchP4FinalModulesTests(unittest.TestCase):
         )
         with self.assertRaises(ResearchControlError):
             client.consume(handoff, self.receipt)
-        restored = ReferenceResearchCanaryControl(app.path)
+        restored = ReferenceResearchCanaryControl(self.authority)
         restored.initialize_schema()
         self.assertEqual(restored.snapshot()["stop_state"], "STOPPED")
         with self.assertRaises(ResearchControlError):

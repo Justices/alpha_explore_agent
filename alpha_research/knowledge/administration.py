@@ -18,10 +18,10 @@ class KnowledgeAdministration:
             )
         result = {}
         if kind in {"all", "operator"}:
-            _, notes = self.notes.read_store("operator")
+            notes = self.notes.read_store("operator")
             result["operator_notes"] = notes
         if kind in {"all", "field"}:
-            _, notes = self.notes.read_store("field")
+            notes = self.notes.read_store("field")
             result["field_notes"] = notes
         if kind in {"all", "remedy"}:
             result["remedies"] = [
@@ -33,7 +33,7 @@ class KnowledgeAdministration:
 
     def get_managed(self, kind: str, key: str):
         if kind in {"operator", "field"}:
-            _, notes = self.notes.read_store(kind)
+            notes = self.notes.read_store(kind)
             value = notes.get(key)
         elif kind == "remedy":
             value = next(

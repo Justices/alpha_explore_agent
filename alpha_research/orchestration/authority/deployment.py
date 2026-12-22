@@ -6,12 +6,10 @@ transport materials can be read. It is not independent service attestation.
 """
 import os
 import re
-import sqlite3
 import stat
-from contextlib import closing
 from pathlib import Path
-from urllib.parse import quote
 
+from .postgresql import authority_dsn, authority_transaction
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.authority.mtls import make_authority_mtls_server_context
 
@@ -142,57 +140,42 @@ def inspect_local_authority_deployment(config, *, require_mtls=False,
         raise ResearchControlError("isolated service requires all mTLS materials")
     if has_tls:
         make_protected_authority_mtls_context(config)
-    db_path = config.get("database_file")
-    if not isinstance(db_path, str) or not Path(db_path).is_absolute():
-        raise ResearchControlError("authority database path invalid")
-    database = Path(db_path)
     ready = False
     stop_state = "UNKNOWN"
     spend_initialized = False
-    reason = "LOCAL_RECOVERY_STORE_UNAVAILABLE"
-    if database.is_file() and not database.is_symlink():
-        try:
-            # SQLite mode=ro never initializes or mutates missing state.
-            uri = "file:" + quote(str(database), safe="/") + "?mode=ro"
-            with closing(sqlite3.connect(
-                    uri, uri=True, isolation_level=None, timeout=2)) as db:
-                db.execute("PRAGMA query_only=ON")
-                db.execute("BEGIN")
-                check = db.execute("PRAGMA quick_check").fetchone()
-                tables = {name for (name,) in db.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'")}
-                row = (db.execute(
-                    "SELECT state,event_id,stopped_at"
-                    " FROM research_canary_control WHERE scope_id='GLOBAL'"
-                ).fetchone() if _TABLES.issubset(tables) else None)
-                budget_table = "research_model_spend_limits" in tables
-                limit = (db.execute(
-                    "SELECT max_usd_micros FROM research_model_spend_limits"
-                    " WHERE scope_id='GLOBAL'"
-                ).fetchone() if budget_table else None)
-                db.execute("COMMIT")
-            valid_armed = row == ("ARMED", None, None)
-            valid_stopped = (
-                row is not None
-                and row[0] == "STOPPED"
-                and isinstance(row[1], str) and bool(row[1])
-                and isinstance(row[2], str) and bool(row[2]))
-            if check == ("ok",) and (valid_armed or valid_stopped):
-                stop_state = row[0]
-                ready = True
-                reason = ("LOCAL_AUDIT_ONLY"
-                          if stop_state == "ARMED"
-                          else "LOCAL_RECOVERY_ONLY_STOP_LATCHED")
-                spend_initialized = (
-                    limit is not None
-                    and type(limit[0]) is int
-                    and limit[0] == config.get("global_max_usd_micros"))
-            elif check != ("ok",):
-                reason = "LOCAL_RECOVERY_STORE_INTEGRITY_FAILED"
-            else:
-                reason = "LOCAL_RECOVERY_SCHEMA_OR_STOP_INVALID"
-        except (OSError, sqlite3.Error, ValueError, TypeError):
-            reason = "LOCAL_RECOVERY_STORE_UNAVAILABLE"
+    try:
+        with authority_transaction(authority_dsn(environ)) as db:
+            tables = {name for (name,) in db.execute(
+                "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='research_authority'")}
+            row = (db.execute(
+                "SELECT state,event_id,stopped_at"
+                " FROM research_canary_control WHERE scope_id='GLOBAL'"
+            ).fetchone() if _TABLES.issubset(tables) else None)
+            budget_table = "research_model_spend_limits" in tables
+            limit = (db.execute(
+                "SELECT max_usd_micros FROM research_model_spend_limits"
+                " WHERE scope_id='GLOBAL'"
+            ).fetchone() if budget_table else None)
+        valid_armed = row == ("ARMED", None, None)
+        valid_stopped = (
+            row is not None
+            and row[0] == "STOPPED"
+            and isinstance(row[1], str) and bool(row[1])
+            and isinstance(row[2], str) and bool(row[2]))
+        if valid_armed or valid_stopped:
+            stop_state = row[0]
+            ready = True
+            reason = ("LOCAL_AUDIT_ONLY"
+                      if stop_state == "ARMED"
+                      else "LOCAL_RECOVERY_ONLY_STOP_LATCHED")
+            spend_initialized = (
+                limit is not None
+                and type(limit[0]) is int
+                and limit[0] == config.get("global_max_usd_micros"))
+        else:
+            reason = "LOCAL_RECOVERY_SCHEMA_OR_STOP_INVALID"
+    except ResearchControlError:
+        reason = "LOCAL_RECOVERY_STORE_UNAVAILABLE"
     return {
         "schema_version": 1,
         "status": reason,

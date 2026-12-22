@@ -48,6 +48,7 @@ export async function feedbackDecision({source,item,decision,reviewNote}) {
   const action=decision==='accept'?'accept':'disposition'
   return (await postJson('/api/intelligence/feedback',{
     action,task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
+    ...(source.result_id ? {result_id:source.result_id} : {}),
     ...(action==='disposition'?{decision}:{}),review_note:reviewNote.trim()
   })).body
 }

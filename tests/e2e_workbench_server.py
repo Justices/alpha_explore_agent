@@ -1,78 +1,80 @@
-"""Disposable real Workbench HTTP server for Playwright integration tests.
+"""Run Playwright on a disposable loopback Workbench bound exclusively to a fresh PostgreSQL cluster."""
 
-The server binds only to loopback and owns a TemporaryDirectory state root.
-No credentials, model calls, BRAIN sessions, or platform writes are configured.
-"""
+from http.server import BaseHTTPRequestHandler
+import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from threading import Event, Thread
-import signal
+import subprocess
 import sys
+from threading import Thread
+from unittest.mock import patch
+from uuid import uuid4
 
-PROJECT=Path(__file__).resolve().parents[1]
-if str(PROJECT) not in sys.path:
-    sys.path.insert(0,str(PROJECT))
-
+from alpha_research.application.database_tasks import register_research
+from alpha_research.application.task_composition import open_database_supervisor
 from alpha_research.application.task_configuration import initialize_research_config
-from alpha_research.state.writer_lock import SingleWriterLock
-from alpha_research.state.store import atomic_write_json
-from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
-from alpha_research.orchestration.tasks.repository import TaskRepository
+from alpha_research.domain.requests import RegularRequest, SuperRequest
+from alpha_research.state.deployment_environment import without_database_settings
+from tests.postgresql_instance import temporary_postgres
+from tests.test_postgresql_tasks import options, resolved
 from workbench.http.handler import handler_for
 from workbench.serve import WorkbenchServer
 
-PORT=18765
 
-def seed_confirmed_task(root):
-    """One interrupted Campaign confirmed before launch-bound acknowledgements existed."""
-    tasks = TaskRepository(root)
-    task, launch, campaign = "a" * 32, "b" * 32, "c" * 32
-    tasks.save({"task_id": task, "launch_id": launch, "workflow": "regular", "active_workflow": "regular",
-                "research_contract_version": RESEARCH_CONTRACT_VERSION, "status": "execution_unknown",
-                "stop_requested": True, "created_at": "2026-12-18T00:00:00+00:00",
-                "exit_acknowledged_at": "2026-12-18T01:00:00+00:00", "slots": 1,
-                "campaign_id": campaign, "args": ["run-campaign", "--dataset=disposable_fixture"]})
-    manifest, _, _ = tasks.launch_paths(task, launch)
-    atomic_write_json(manifest, {"schema_version": 1, "task_id": task, "launch_id": launch,
-                                 "status": "superseded", "started_at": "2026-12-18T00:00:00+00:00"})
-    workspace = tasks.workspace(task)
-    atomic_write_json(workspace / "state/research_v1_1/campaign_runs" / (campaign + ".json"), {
-        "campaign_id": campaign, "status": "unresolved", "research_contract_version": RESEARCH_CONTRACT_VERSION,
-        "request": {"dataset_ids": ["disposable_fixture"]}, "items": [], "completed": [],
-        "budget": {"used": {"batches": 0}, "limits": {"batches": 1}}})
+FRONTEND = Path(__file__).resolve().parents[1] / "workbench" / "frontend"
 
-def seed_queued_plan(root):
-    TaskRepository(root).save({
-        "task_id": "d" * 32, "launch_id": "e" * 32, "workflow": "super_plan",
-        "task_name": "待执行预检", "args": ["plan-super"], "status": "queued",
-        "created_at": "2026-12-18T02:00:00+00:00", "slots": 1})
+
+def seed(dsn, admin):
+    project, account = uuid4(), uuid4()
+    admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+    admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,runtime_id,reconciled)
+                     VALUES(%s,'https://offline.invalid',%s,'LIVE','test-runtime',true)""", (account, "a" * 64))
+    env = dict(ALPHA_RESEARCH_DB_PROJECT=project.hex, ALPHA_RESEARCH_DB_ORIGIN="https://offline.invalid",
+               ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE="a" * 64, ALPHA_RESEARCH_DB_SOURCE="LIVE")
+    for service, role in (("TASK_READ", "task_reader"), ("SUPERVISOR", "task_supervisor"), ("READ", "catalog_reader"),
+                          ("MANUAL", "task_manual"), ("CLEANUP", "task_cleanup")):
+        env["ALPHA_RESEARCH_DB_" + service + "_DSN"] = dsn + " user=" + role
+    with open_database_supervisor(environment=env) as writer:
+        request = RegularRequest("check", "USA", dataset_ids=("disposable_fixture",), universe="TOP", max_batches=1)
+        row = register_research(writer, resolved(request), **dict(options(), task_name="disposable_fixture"))
+        lease = uuid4()
+        claim = writer.claim(row, runtime_id="test-runtime", runtime_epoch=1, lease=lease)
+        running = writer.activate(writer.prepare(claim, lease, process_id=101), lease)
+        ended = writer.finish(writer.drain(running, lease), lease, status="unresolved",
+                              reason="offline test", unresolved_refs=[])
+        writer.close(ended, lease, receipt=dict(task_id=row["task_id"], launch_id=row["launch_id"], process_id=101,
+                                                runtime_id="test-runtime", runtime_epoch=1, kind="launch_exit",
+                                                exit_code=0, reason="offline test"))
+        register_research(writer, resolved(SuperRequest("check", "USA")), **dict(options(), task_name="待执行预检"))
+    return env
 
 
 def main():
-    stopped=Event()
-    def request_stop(_signum,_frame):
-        stopped.set()
-    signal.signal(signal.SIGTERM,request_stop)
-    signal.signal(signal.SIGINT,request_stop)
+    if not os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"):
+        raise SystemExit("ALPHA_RESEARCH_TEST_PG_BIN must point to the PostgreSQL binaries")
+    clean = {k: v for k, v in without_database_settings(os.environ).items()
+             if not k.startswith("BRAIN_") and not k.endswith("_API_KEY")}
+    with (patch.dict(os.environ, clean, clear=True),
+          temporary_postgres(task_services=True) as (dsn, admin),
+          WorkbenchServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server):
+        os.environ.update(seed(dsn, admin))
+        arguments = []
+        initialize_research_config(arguments)
+        port = server.server_port
+        server.RequestHandlerClass = handler_for(arguments, port)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            run = subprocess.run(["node", "node_modules/@playwright/test/cli.js", "test",
+                                  "--config=playwright.backend.config.js", *sys.argv[1:]], cwd=FRONTEND,
+                                 env=dict(clean, WORKBENCH_TEST_PORT=str(port)), stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            sys.stdout.buffer.write(run.stdout)
+            return run.returncode
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+            server.RequestHandlerClass.workspace_resources.close()
 
-    with TemporaryDirectory(prefix='alpha-workbench-e2e-') as directory:
-        root=Path(directory).resolve()
-        arguments=['--state-root',str(root)]
-        service_lock=root/'state'/'workbench-service.lock'
-        with SingleWriterLock(service_lock):
-            initialize_research_config(arguments,root)
-            seed_confirmed_task(root)
-            seed_queued_plan(root)
-            server=WorkbenchServer(('127.0.0.1',PORT),handler_for(arguments,PORT))
-            thread=Thread(target=server.serve_forever,kwargs={'poll_interval':0.2},daemon=True)
-            thread.start()
-            try:
-                stopped.wait()
-            finally:
-                server.shutdown()
-                thread.join(timeout=5)
-                server.RequestHandlerClass.workspace_resources.close()
-                server.server_close()
 
-if __name__=='__main__':
-    main()
+if __name__ == "__main__":
+    sys.exit(main())

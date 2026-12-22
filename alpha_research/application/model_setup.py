@@ -47,7 +47,7 @@ def prepare_registered_model_runtime(config, assignments, registry_path):
 def load_preparation_config(config_path, *, explicit=False):
     """Load the same canonical config used by preflight and live runs.
 
-    A missing default State Root config is initialized automatically. An
+    Missing deployment defaults are resolved in memory. An
     explicitly requested missing path still fails closed. Only Scope survives
     loading; all policy sections come from application defaults.
     """
@@ -59,4 +59,4 @@ def load_preparation_config(config_path, *, explicit=False):
         raise FileNotFoundError(
             f"research configuration file not found: {path}")
     cfg = load_config(path, initialize=not explicit)
-    return cfg, "system_defaults_initialized" if missing else "state_config"
+    return cfg, "system_defaults" if missing else "state_config"

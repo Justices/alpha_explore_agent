@@ -3,12 +3,11 @@
 Both durable research checkpoints and model-attempt ledgers store the same
 schema-independent state_sha256 over strict canonical JSON. This is an
 accidental-corruption detector, NOT a signature or protection against
-someone with filesystem write access.
+a privileged writer.
 """
 import hmac
 
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.state.store import atomic_write_json
 
 
 CHECKSUM_KEY = "state_sha256"
@@ -38,8 +37,3 @@ def is_sealed_state(state):
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(expected, actual)
-
-
-def write_sealed_json(path, state):
-    """Persist only a sealed object using the common atomic JSON writer."""
-    atomic_write_json(path, seal_state(state))

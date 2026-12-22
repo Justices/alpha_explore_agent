@@ -24,7 +24,7 @@ export async function startDiagnosticFill(target,plan) {
     ...target,mode:'fill_missing',plan_sha256:plan.plan_sha256,
     operation_id:plan.operation_id,allow_brain_simulation:true,
   })
-  if(body?.task_id!==plan.operation_id || body.max_simulations!==plan.missing.length) {
+  if(!body?.task_id || (body.operation_id??body.task_id)!==plan.operation_id || body.max_simulations!==plan.missing.length) {
     throw new Error('未取得匹配的补测受理回执')
   }
   return body

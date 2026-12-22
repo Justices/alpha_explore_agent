@@ -44,10 +44,10 @@ async function removeTask() {
       <TaskIdentity :row="row" />
       <code class="task-id">{{row.task_id}}</code>
     </div>
-    <p>确定删除此任务及其本地记录吗？删除后无法恢复。</p>
+    <p>确定从工作台删除此任务吗？删除后无法恢复，数据库会保留必要的审计证据。</p>
     <p v-if="row.status==='queued'">任务将移出队列，不再启动。</p>
     <p>已发送的平台操作不会撤销，未结算的回测记录会保留。</p>
-    <p v-if="row.model_preflight?.pending?.length" class="warning">仍有未结算的模型调用，删除后可能失去本地核对依据。</p>
+    <p v-if="row.model_preflight?.pending?.length" class="warning">仍有未结算的模型调用，请先核对调用结果。</p>
     <p v-if="row.pending_simulations" class="warning">仍有 {{row.pending_simulations}} 项平台回测待核对。</p>
     <template #footer>
       <div class="actions">

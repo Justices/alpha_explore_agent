@@ -7,7 +7,8 @@ from alpha_research.agents.model_contracts import (
 )
 import copy
 import json
-import tempfile
+import os
+from tests.postgresql_instance import temporary_postgres, offline_checkpoints
 import unittest
 from pathlib import Path
 
@@ -94,14 +95,19 @@ def simulated_gateway():
     )
 
 
+@unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"), "isolated PostgreSQL binaries not configured")
 class TestDurableResearchCycle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dsn, cls.admin = cls.enterClassContext(temporary_postgres(task_services=True))
+
     def test_two_round_optimized_flow(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             gw = simulated_gateway()
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(two_round_config()),
                 gw,
-                root,
+                store,
                 max_rounds=3,
                 max_total_experiments=3,
                 max_per_round=1,
@@ -120,11 +126,11 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(gw.invocations, ["E1", "E2"])
 
     def test_immutable_scope(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(fixture_config()),
                 simulated_gateway(),
-                root,
+                store,
                 max_rounds=1,
             )
             runner.run(research_id="R1", objective="original", region="CHN")
@@ -132,12 +138,12 @@ class TestDurableResearchCycle(unittest.TestCase):
                 runner.run(research_id="R1", objective="changed", region="CHN")
 
     def test_budget_stops_before_unapproved_round(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             gw = simulated_gateway()
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(two_round_config()),
                 gw,
-                root,
+                store,
                 max_rounds=3,
                 max_total_experiments=1,
                 max_per_round=1,
@@ -148,7 +154,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(gw.invocations, ["E1"])
 
     def test_global_expression_deduplication(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             cfg = two_round_config()
             duplicate = cfg["backends"]["codex_mock"]["responses"]["plan_experiments"][
                 1
@@ -158,7 +164,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(cfg),
                 gw,
-                root,
+                store,
                 max_rounds=3,
                 max_total_experiments=3,
                 max_per_round=1,
@@ -171,7 +177,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(state["used_experiments"], 1)
 
     def test_unresolved_intent_does_not_repost_on_restart(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             gw = simulated_gateway()
             calls = []
 
@@ -181,7 +187,7 @@ class TestDurableResearchCycle(unittest.TestCase):
 
             gw.execute = uncertain
             runner = DurableOfflineResearchRunner(
-                build_model_runtime(fixture_config()), gw, root, max_rounds=1
+                build_model_runtime(fixture_config()), gw, store, max_rounds=1
             )
             with self.assertRaisesRegex(OSError, "response lost"):
                 runner.run(research_id="R1", objective="uncertain", region="CHN")
@@ -211,14 +217,14 @@ class TestDurableResearchCycle(unittest.TestCase):
             )
 
     def test_blocked_invalid_executor_plan_has_no_simulation(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             cfg = fixture_config()
             cfg["backends"]["agy_mock"]["responses"]["prepare_execution"] = {
                 "experiment_ids": ["NOT_AUTHORIZED"]
             }
             gw = simulated_gateway()
             runner = DurableOfflineResearchRunner(
-                build_model_runtime(cfg), gw, root, max_rounds=1
+                build_model_runtime(cfg), gw, store, max_rounds=1
             )
             with self.assertRaisesRegex(ResearchContractError, "unauthorized"):
                 runner.run(research_id="R1", objective="invalid", region="CHN")
@@ -233,18 +239,18 @@ class TestDurableResearchCycle(unittest.TestCase):
             )
 
     def test_model_routing_profile_is_immutable_on_resume(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             first = DurableOfflineResearchRunner(
                 build_model_runtime(fixture_config()),
                 simulated_gateway(),
-                root,
+                store,
                 max_rounds=1,
             )
             first.run(research_id="R1", objective="pinned", region="CHN")
             changed = fixture_config()
             changed["task_roles"]["prepare_execution"] = "research_lead"
             second = DurableOfflineResearchRunner(
-                build_model_runtime(changed), simulated_gateway(), root, max_rounds=1
+                build_model_runtime(changed), simulated_gateway(), store, max_rounds=1
             )
             with self.assertRaisesRegex(ResearchContractError, "scope"):
                 second.run(research_id="R1", objective="pinned", region="CHN")
@@ -258,10 +264,9 @@ class TestDurableResearchCycle(unittest.TestCase):
 
         class FlakyExecutor(MockModelProvider):
             def complete(self, invocation):
-                task, context, thread_path = (
+                task, context = (
                     invocation.task,
                     invocation.context,
-                    invocation.thread_path,
                 )
                 if task == "prepare_execution":
                     calls["prepare"] += 1
@@ -278,10 +283,10 @@ class TestDurableResearchCycle(unittest.TestCase):
                 return FlakyExecutor(backend)
             return MockModelProvider(backend)
 
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             model = RoleRouter(cfg, backend_factory=backend_factory)
             runner = DurableOfflineResearchRunner(
-                model, simulated_gateway(), root, max_rounds=1
+                model, simulated_gateway(), store, max_rounds=1
             )
             with self.assertRaises(ResearchContractError):
                 runner.run(research_id="R1", objective="fix", region="CHN")
@@ -299,7 +304,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(state["used_experiments"], 1)
 
     def test_reconciliation_validates_offline_fixture(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             gw = simulated_gateway()
 
             def interrupted(experiment):
@@ -307,7 +312,7 @@ class TestDurableResearchCycle(unittest.TestCase):
 
             gw.execute = interrupted
             runner = DurableOfflineResearchRunner(
-                build_model_runtime(fixture_config()), gw, root, max_rounds=1
+                build_model_runtime(fixture_config()), gw, store, max_rounds=1
             )
             with self.assertRaises(RuntimeError):
                 runner.run(research_id="R1", objective="unknown", region="CHN")
@@ -320,7 +325,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             )
 
     def test_unsettled_result_requires_explicit_readback(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             gw = OfflineSimulationGateway(
                 {
                     "E1": {"source": "offline_fixture", "status": "PENDING"},
@@ -329,7 +334,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(fixture_config()),
                 gw,
-                root,
+                store,
                 max_rounds=1,
             )
             with self.assertRaisesRegex(ResearchContractError, "unsettled simulation"):
@@ -364,7 +369,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(gw.invocations, ["E1"])
 
     def test_cross_round_experiment_identity_is_unique(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             cfg = two_round_config()
             cfg["backends"]["codex_mock"]["responses"]["plan_experiments"][1][
                 "experiments"
@@ -376,7 +381,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(cfg),
                 gw,
-                root,
+                store,
                 max_rounds=3,
                 max_total_experiments=3,
                 max_per_round=1,
@@ -387,7 +392,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(gw.invocations, ["E1"])
 
     def test_completed_round_crash_gap_does_not_run_next_round(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             cfg = fixture_config()
             cfg["backends"]["codex_mock"]["responses"]["research_decide"] = {
                 "action": "STOP",
@@ -398,7 +403,7 @@ class TestDurableResearchCycle(unittest.TestCase):
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(cfg),
                 gw,
-                root,
+                store,
                 max_rounds=3,
                 max_total_experiments=3,
                 max_per_round=1,
@@ -415,12 +420,12 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(len(recovered["rounds"]), 1)
 
     def test_budget_boundary_crash_gap_is_settled(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             gw = simulated_gateway()
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(fixture_config()),
                 gw,
-                root,
+                store,
                 max_rounds=1,
                 max_total_experiments=1,
                 max_per_round=1,
@@ -436,36 +441,34 @@ class TestDurableResearchCycle(unittest.TestCase):
             self.assertEqual(gw.invocations, ["E1"])
 
     def test_tampered_result_is_rejected_before_resume(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(fixture_config()),
                 simulated_gateway(),
-                root,
+                store,
                 max_rounds=1,
             )
             runner.run(research_id="R1", objective="tamper", region="CHN")
-            state_path = runner._path("R1")
-            raw = json.loads(state_path.read_text(encoding="utf-8"))
+            raw = store.read("R1")
             raw["rounds"][0]["report"]["simulation_results"]["E1"]["metrics"][
                 "sharpe"
             ] = 99
-            state_path.write_text(json.dumps(raw), encoding="utf-8")
+            store.read = lambda research_id: raw
             with self.assertRaisesRegex(ResearchContractError, "checksum"):
                 runner.run(research_id="R1", objective="tamper", region="CHN")
 
     def test_unsealed_state_cannot_be_recovered_silently(self):
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             runner = DurableOfflineResearchRunner(
                 build_model_runtime(fixture_config()),
                 simulated_gateway(),
-                root,
+                store,
                 max_rounds=1,
             )
             runner.run(research_id="R1", objective="unsealed", region="CHN")
-            state_path = runner._path("R1")
-            raw = json.loads(state_path.read_text(encoding="utf-8"))
+            raw = store.read("R1")
             raw.pop("state_sha256")
-            state_path.write_text(json.dumps(raw), encoding="utf-8")
+            store.read = lambda research_id: raw
             with self.assertRaisesRegex(ResearchContractError, "unsealed"):
                 runner.load("R1")
 
@@ -476,10 +479,10 @@ class TestDurableResearchCycle(unittest.TestCase):
             def execute(self, experiment):
                 raise AssertionError("must never be called")
 
-        with tempfile.TemporaryDirectory() as root:
+        with offline_checkpoints(self.dsn, self.admin) as store:
             with self.assertRaises(ResearchContractError):
                 DurableOfflineResearchRunner(
-                    build_model_runtime(fixture_config()), Imposter(), root
+                    build_model_runtime(fixture_config()), Imposter(), store
                 )
 
 

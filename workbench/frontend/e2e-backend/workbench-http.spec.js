@@ -75,7 +75,7 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   const firstRequest=await firstRequestPromise
   const firstResponse=await firstResponsePromise
   expect(firstRequest.headers()['if-match']).toBe(initialRevision)
-    expect(firstResponse.status()).toBe(200)
+  expect(firstResponse.status()).toBe(200)
   const nextRevision=firstResponse.headers()['etag']
   expect(nextRevision).toMatch(/^"[0-9a-f]{64}"$/)
   expect(nextRevision).not.toBe(initialRevision)
@@ -100,13 +100,14 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
 })
 
 test('the Python task list can remove an acknowledged temporary Campaign without credentials',async({page})=>{
-  const id='a'.repeat(32)
+  const tasks=await (await page.request.get('/api/tasks')).json()
+  const campaign=tasks.items.find(row=>row.task_name==='disposable_fixture')
+  expect(campaign).toMatchObject({workflow:'regular',status:'unresolved',launch_status:'exited'})
+  const id=campaign.task_id
   await page.goto('/#/tasks')
   await expect(page.getByText('disposable_fixture')).toBeVisible()
-  await expect(page.getByText('已确认旧进程结束')).toBeVisible()
   await page.locator('a[href="#/tasks/'+id+'"]').click()
-  await expect(page.getByRole('table',{name:'各 Dataset 执行进度'})).toContainText('disposable_fixture')
-  await expect(page.getByRole('region',{name:'回测槽位'})).toContainText('暂无观测')
+  await expect(page.getByRole('region',{name:'任务状态'})).toContainText('disposable_fixture')
   await page.getByRole('button',{name:'修改任务名称'}).click()
   const editor=page.getByRole('dialog',{name:'修改任务名称'})
   await editor.getByRole('textbox').fill('本地验证任务')
@@ -127,7 +128,7 @@ test('the Python task list can remove an acknowledged temporary Campaign without
   await dialog.getByRole('button',{name:'确认删除'}).click()
   const response=await submitted
   expect(response.status()).toBe(200)
-  expect(await response.json()).toEqual({deleted:'c'.repeat(32),task_id:id})
+  expect(await response.json()).toMatchObject({deleted:true,task_id:id,cleanup:'completed'})
   await expect(page.getByText('任务已删除。')).toBeVisible()
   await expect(page.getByText('没有匹配的任务。',{exact:false})).toBeVisible()
   await expect(page.getByRole('button',{name:'删除任务',exact:true})).toHaveCount(0)
@@ -138,7 +139,10 @@ test('the Python task list can remove an acknowledged temporary Campaign without
 })
 
 test('the Python task detail deletes a queued plan without credentials or a Campaign',async({page})=>{
-  const id='d'.repeat(32)
+  const tasks=await (await page.request.get('/api/tasks')).json()
+  const queued=tasks.items.find(row=>row.task_name==='待执行预检')
+  expect(queued).toMatchObject({workflow:'super',status:'queued'})
+  const id=queued.task_id
   await page.goto('/#/tasks/'+id)
   await expect(page.getByText('BRAIN 凭证未配置')).toBeVisible()
   const remove=page.getByRole('button',{name:'删除任务',exact:true})
@@ -154,7 +158,7 @@ test('the Python task detail deletes a queued plan without credentials or a Camp
   await dialog.getByRole('button',{name:'确认删除'}).click()
   const response=await submitted
   expect(response.status()).toBe(200)
-  expect(await response.json()).toEqual({task_id:id,deleted:id})
+  expect(await response.json()).toMatchObject({task_id:id,deleted:true,cleanup:'completed'})
   await expect(page).toHaveURL(/#\/tasks$/)
   await expect(page.getByText('待执行预检')).toHaveCount(0)
   expect((await page.request.get('/api/tasks/'+id+'/detail')).status()).toBe(404)

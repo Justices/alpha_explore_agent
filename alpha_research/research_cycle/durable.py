@@ -12,8 +12,6 @@ This conservative contract matches existing live BRAIN recovery requirements.
 from dataclasses import asdict
 from alpha_research.agents.model_contracts import ProviderResponse, ProviderReceipt
 import copy
-import hashlib
-from pathlib import Path
 
 from alpha_research.domain.text import nonempty_text as _is_nonempty
 from alpha_research.research_cycle.contracts import ResearchContractError
@@ -21,10 +19,8 @@ from alpha_research.research_cycle.engine import (
     OfflineResearchCycle,
     OfflineSimulationGateway,
 )
-from alpha_research.state.store import read_json
-from alpha_research.state.writer_lock import SingleWriterLock
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.state.sealed import write_sealed_json, is_sealed_state
+from alpha_research.state.sealed import is_sealed_state
 
 
 def fingerprint(value):
@@ -140,7 +136,7 @@ class DurableOfflineResearchRunner:
         self,
         model,
         gateway,
-        state_root,
+        store,
         *,
         max_rounds=3,
         max_total_experiments=12,
@@ -160,29 +156,23 @@ class DurableOfflineResearchRunner:
         self.model = model
         self.model_profile_sha256 = _model_profile_hash(model)
         self.gateway = gateway
-        self.state_root = Path(state_root).expanduser().resolve()
+        self.store = store
         self.max_rounds = max_rounds
         self.max_total_experiments = max_total_experiments
         self.max_per_round = max_per_round
-        self.lock_path = self.state_root / "state" / "agent.lock"
-
-    def _path(self, research_id):
-        if not _is_nonempty(research_id):
-            raise ResearchContractError("research_id must be nonempty")
-        key = hashlib.sha256(research_id.encode("utf-8")).hexdigest()
-        return self.state_root / "state" / "research_cycle" / (key + ".json")
 
     def _save(self, state):
-        write_sealed_json(self._path(state["request"]["research_id"]), state)
+        self.store.save(state)
 
     def load(self, research_id):
-        path = self._path(research_id)
-        state = read_json(path)
+        if not _is_nonempty(research_id):
+            raise ResearchContractError("research_id must be nonempty")
+        state = self.store.read(research_id)
         if not isinstance(state, dict):
             raise ResearchContractError("no readable durable research state")
         if not is_sealed_state(state):
             raise ResearchContractError(
-                "durable state checksum invalid or unsealed; explicit migration required"
+                "durable state checksum invalid or unsealed"
             )
         request = state.get("request")
         rounds = state.get("rounds")
@@ -289,8 +279,7 @@ class DurableOfflineResearchRunner:
         self._save(state)
 
     def _initialize(self, request):
-        path = self._path(request["research_id"])
-        if path.exists():
+        if self.store.read(request["research_id"]) is not None:
             state = self.load(request["research_id"])
             if state.get("request_sha256") != fingerprint(request):
                 raise ResearchContractError(
@@ -330,7 +319,7 @@ class DurableOfflineResearchRunner:
             "max_per_round": self.max_per_round,
             "model_profile_sha256": self.model_profile_sha256,
         }
-        with SingleWriterLock(self.lock_path):
+        with self.store.claim(research_id):
             state = self._initialize(request)
             if state["status"] == "RUNNING":
                 self._settle_completed_round(state)
@@ -433,7 +422,7 @@ class DurableOfflineResearchRunner:
             raise ResearchContractError(
                 "checkpoint invalidation requires a meaningful reason"
             )
-        with SingleWriterLock(self.lock_path):
+        with self.store.claim(research_id):
             state = self.load(research_id)
             if state["status"] != "BLOCKED" or not state["rounds"]:
                 raise ResearchContractError(
@@ -472,7 +461,7 @@ class DurableOfflineResearchRunner:
         NEVER use this method for the real platform: live recovery must use
         its own immutable intent and verified remote simulation receipts.
         """
-        with SingleWriterLock(self.lock_path):
+        with self.store.claim(research_id):
             state = self.load(research_id)
             if state["status"] != "BLOCKED":
                 raise ResearchContractError("reconciliation requires BLOCKED research")

@@ -1,35 +1,6 @@
-"""Bounded read-only progress projection."""
-
-import json
-import os
 import math
 
 from alpha_research.progress import pipeline_stage
-from alpha_research.state.trusted_evidence import open_trusted_evidence
-
-
-def recent_progress(path):
-    try:
-        with open_trusted_evidence(path, label="launch progress log") as stream:
-            size = stream.seek(0, os.SEEK_END)
-            stream.seek(max(0, size - 65536))
-            lines = stream.read(65536).splitlines()
-    except (OSError, RuntimeError):
-        return []
-    events = []
-    for line in lines[-60:]:
-        try:
-            event = json.loads(line)
-        except (UnicodeError, ValueError):
-            continue
-        if (
-            isinstance(event, dict)
-            and isinstance(event.get("time"), str)
-            and isinstance(event.get("message"), str)
-        ):
-            events.append(event)
-    return events
-
 
 def latest_pipeline_stages(events):
     """Latest observed stage records in the bounded launch-log window."""
@@ -40,7 +11,6 @@ def latest_pipeline_stages(events):
         if "phase" in stage:
             stages[stage["phase"]] = {"time": event["time"], **stage}
     return stages
-
 
 def sampled_slot_metrics(phases):
     """Point observations and left-endpoint estimates over explicit blocked waits.
@@ -86,7 +56,6 @@ def sampled_slot_metrics(phases):
         "estimated_receipt_recorded_slot_ms": round(sum(row["wait_ms"] * row["task_receipt_recorded"]
                                                        for row in known), 3) if known else None,
     }
-
 
 def observed_pipeline_metrics(events):
     """Recent launch-log sample, never lifetime counters or admission evidence.

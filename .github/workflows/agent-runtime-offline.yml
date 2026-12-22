@@ -6,7 +6,8 @@ on:
     branches:
       - refactor/configurable-codex-agy-runtime
     paths:
-      - "scripts/check_architecture.py"
+      - "scripts/**"
+      - "design/postgresql/**"
       - "alpha_research/**"
       - "tests/**"
       - "config*.json"
@@ -62,6 +63,22 @@ jobs:
         run: python -m pip install -e .
       - name: Compile
         run: python -m compileall -q alpha_research tests
+      - name: Locate isolated PostgreSQL tools
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            $directory = Get-ChildItem "$env:ProgramFiles\PostgreSQL\*\bin\initdb.exe" |
+              Sort-Object { [int]$_.Directory.Parent.Name } -Descending |
+              Select-Object -First 1 -ExpandProperty DirectoryName
+          } else {
+            $directory = pg_config --bindir
+          }
+          if (!$directory -or !(Test-Path "$directory/initdb*")) { throw "PostgreSQL server tools missing" }
+          "ALPHA_RESEARCH_TEST_PG_BIN=$directory" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Audit runtime persistence
+        run: python scripts/check_database_storage.py
+      - name: PostgreSQL offline matrix
+        run: python -m scripts.offline_acceptance_matrix
       - name: Static architecture audit
         if: runner.os == 'Linux'
         run: python scripts/check_architecture.py
@@ -77,18 +94,11 @@ jobs:
       - name: Synthetic qualification RPC contention baseline (local socket only)
         if: runner.os == 'Linux'
         run: python -m tests.benchmark_qualification_rpc
-      - name: Cold and warm operator catalog benchmark (offline transport)
+      - name: PostgreSQL query and restart benchmarks
         if: runner.os == 'Linux'
-        run: python -m tests.benchmark_operator_catalog
-      - name: Fixed Regular and PPA pipeline performance fixture (offline ports)
-        if: runner.os == 'Linux'
-        run: python -m tests.benchmark_research_pipeline
-      - name: Fixed native Super and Optimization pipeline fixture (offline ports)
-        if: runner.os == 'Linux'
-        run: python -m tests.benchmark_native_pipeline
-      - name: Mock research CLI smoke (no network)
-        run: |
-          python -m alpha_research.research_cycle --config config.mock.example.json --fixtures tests/fixtures/research_cycle_simulations.json --research-id R1 --objective "offline demo" --region CHN --state-root .alpha-ci-runtime --durable --max-rounds 1
+        env:
+          ALPHA_RESEARCH_TEST_DB_BENCH: "1"
+        run: python -m unittest tests.test_postgresql_tasks.PostgreSQLTasks.test_report_cost -v
 
   macos-prepared-domain-mock:
     strategy:
@@ -121,12 +131,13 @@ jobs:
         run: python -m pip install -e .
       - name: Compile
         run: python -m compileall -q alpha_research tests
-      - name: Prepared task and real offline domain CLI integration (no network)
+      - name: Locate PostgreSQL server tools
+        shell: bash
         run: |
-          python -m unittest discover -s tests -p 'test_orchestration_prepare_cli.py' -v
-          python -m unittest discover -s tests -p 'test_orchestration_run_cli.py' -v
-          python -m unittest discover -s tests -p 'test_orchestration_domain_mock_cli.py' -v
-          python -m unittest discover -s tests -p 'test_full_mock_orchestration.py' -v
+          brew list postgresql@16 >/dev/null 2>&1 || brew install postgresql@16
+          echo "ALPHA_RESEARCH_TEST_PG_BIN=$(brew --prefix postgresql@16)/bin" >> "$GITHUB_ENV"
+      - name: PostgreSQL offline matrix
+        run: python -m scripts.offline_acceptance_matrix
       - name: Complete macOS offline regression suite
         run: python -m unittest discover -s tests -v
 

@@ -1,33 +1,18 @@
 import { defineConfig } from '@playwright/test'
 
+const port = Number(process.env.WORKBENCH_TEST_PORT)
+if (!Number.isInteger(port) || port < 1 || port > 65535)
+  throw new Error('Run npm run test:e2e:backend to start an isolated Workbench')
+
 export default defineConfig({
   testDir:'./e2e-backend',
   testMatch:'**/*.spec.js',
   fullyParallel:false,
   workers:1,
-  retries:process.env.CI?1:0,
+  retries:0,
   reporter:'list',
   use:{
-    baseURL:'http://127.0.0.1:18765',
+    baseURL:'http://127.0.0.1:'+port,
     trace:'retain-on-failure'
-  },
-  webServer:{
-    command:'python tests/e2e_workbench_server.py',
-    cwd:'../..',
-    url:'http://127.0.0.1:18765/',
-    reuseExistingServer:!process.env.CI,
-    timeout:60_000,
-    env:{
-      BRAIN_USERNAME:'',
-      BRAIN_PASSWORD:'',
-      BRAIN_API_TOKEN:'',
-      BRAIN_CREDENTIALS_FILE:'',
-      OPENAI_API_KEY:'',
-      GEMINI_API_KEY:'',
-      DEEPSEEK_API_KEY:'',
-      ZAI_API_KEY:'',
-      MOONSHOT_API_KEY:'',
-      ANTHROPIC_API_KEY:''
-    }
   }
 })

@@ -7,14 +7,12 @@ import base64
 import copy
 import json
 import secrets
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.authorization.consumption import _OPERATION
 from alpha_research.orchestration.authority.grants import ReferenceExternalGrantLedger
 from alpha_research.orchestration.authority.spend import ReferenceExternalSpendLedger
 from alpha_research.orchestration.governance.cost import ceil_cost_usd_micros
@@ -34,9 +32,9 @@ def _grant_id(value):
 
 
 class ResearchAuthorityApplication:
-    """Standalone local control plane: grant and spend share one SQLite file."""
+    """Standalone local control plane: grant and spend share one PostgreSQL database."""
 
-    def __init__(self, database_path, *, consumer_signer, ledger_signer,
+    def __init__(self, dsn, *, consumer_signer, ledger_signer,
                  operator_trust, consumer_id, consumer_key_id, ledger_id,
                  ledger_issuer_id, ledger_key_id, global_max_usd_micros,
                  recovery_trust=None):
@@ -52,8 +50,8 @@ class ResearchAuthorityApplication:
                     or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
                            for ch in value)):
                 raise ResearchControlError("research ledger identity invalid")
-        self.path = Path(database_path)
-        self.canary = ReferenceResearchCanaryControl(self.path)
+        self._dsn = dsn
+        self.canary = ReferenceResearchCanaryControl(self._dsn)
         self.signer = ledger_signer
         self.ledger_issuer_id = ledger_issuer_id
         self.ledger_key_id = ledger_key_id
@@ -97,23 +95,23 @@ class ResearchAuthorityApplication:
                         "remote recovery signer must be separate from Grant/ledger")
         self.recovery_trust = copy.deepcopy(recovery_trust)
         self.grants = ReferenceExternalGrantLedger(
-            self.path, signer=consumer_signer, operator_trust=operator_trust,
+            self._dsn, signer=consumer_signer, operator_trust=operator_trust,
             consumer_id=consumer_id, key_id=consumer_key_id,
             ledger_id=ledger_id, require_canary_arm=True)
 
     def initialize_schema(self):
         """Explicit migration. No network, provider or BRAIN initialization."""
         self.grants.initialize_schema()
-        with closing(self.grants._connect()) as db:
-            db.executescript(RECOVERY_SCHEMA)
+        with authority_transaction(self._dsn, initialize=True) as db:
+            db.execute(RECOVERY_SCHEMA)
         self.canary.initialize_schema()
 
     def _recovery(self, grant_id):
-        return ReferenceExternalModelRecovery(self.path, grant_id=grant_id)
+        return ReferenceExternalModelRecovery(self._dsn, grant_id=grant_id)
 
     def _spend(self, grant_id, claims):
         return ReferenceExternalSpendLedger(
-            self.path, grant_id=grant_id,
+            self._dsn, grant_id=grant_id,
             max_model_calls=claims["max_model_calls"],
             max_total_cost_usd_micros=claims["max_total_cost_usd_micros"],
             global_max_total_cost_usd_micros=self.global_max,
@@ -121,13 +119,13 @@ class ResearchAuthorityApplication:
 
     def _consumed(self, grant_id, *, allow_revoked=False):
         grant_id = _grant_id(grant_id)
-        with closing(self.grants._connect()) as db:
+        with authority_transaction(self._dsn) as db:
             row = db.execute(
                 "SELECT receipt_sha256,receipt_json,ack_json"
-                " FROM research_grant_consumptions WHERE grant_id=?",
+                " FROM research_grant_consumptions WHERE grant_id=%s",
                 (grant_id,)).fetchone()
             revoked = db.execute(
-                "SELECT 1 FROM research_grant_revocations WHERE grant_id=?",
+                "SELECT 1 FROM research_grant_revocations WHERE grant_id=%s",
                 (grant_id,)).fetchone()
         if not row or not row[2] or (revoked and not allow_revoked):
             raise ResearchControlError("external service Grant absent or revoked")
@@ -241,10 +239,10 @@ class ResearchAuthorityApplication:
                                  "ack_sha256"}):
             raise ResearchControlError("research quarantine payload invalid")
         grant_id = _grant_id(data["grant_id"])
-        with closing(self.grants._connect()) as db:
+        with authority_transaction(self._dsn) as db:
             row = db.execute(
                 "SELECT receipt_json,ack_json"
-                " FROM research_grant_consumptions WHERE grant_id=?",
+                " FROM research_grant_consumptions WHERE grant_id=%s",
                 (grant_id,)).fetchone()
         if not row or not row[0] or not row[1]:
             raise ResearchControlError("research quarantine Grant unknown")

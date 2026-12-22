@@ -15,6 +15,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from .postgresql import authority_dsn
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.authority.application import ResearchAuthorityApplication
 from alpha_research.orchestration.authority.http import make_loopback_authority_server
@@ -24,7 +25,7 @@ from alpha_research.orchestration.authority.deployment import load_authority_tra
 from alpha_research.orchestration.authority.deployment import make_protected_authority_mtls_context
 
 _CONFIG_FIELDS = {
-    "schema_version", "database_file", "operator_trust_file",
+    "schema_version", "operator_trust_file",
     "consumer_private_key_file", "ledger_private_key_file",
     "consumer_id", "consumer_key_id", "ledger_id",
     "ledger_issuer_id", "ledger_key_id", "global_max_usd_micros",
@@ -114,9 +115,7 @@ def _application_from_config(cfg):
     recovery_trust = (
         _read_bounded_json(cfg["recovery_trust_file"], 65_536)
         if "recovery_trust_file" in cfg else None)
-    database = _safe_path(cfg["database_file"])
-    if database.exists() and not database.is_file():
-        raise ResearchControlError("pilot authority database path invalid")
+    database = authority_dsn()
     return ResearchAuthorityApplication(
         database,
         consumer_signer=_load_private_key(cfg["consumer_private_key_file"]),
