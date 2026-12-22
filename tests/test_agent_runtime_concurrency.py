@@ -46,10 +46,7 @@ class MetadataBackend:
         self.config = config
 
     def complete(self, invocation):
-        task, context = (
-            invocation.task,
-            invocation.context,
-        )
+        context = invocation.context
         marker = context["marker"]
         if context.get("fail"):
             raise ModelError(
@@ -135,10 +132,7 @@ class AgentRuntimeConcurrencyTests(ModelCase):
 
         class BlockingBackend(MetadataBackend):
             def complete(self, invocation):
-                task, context = (
-                    invocation.task,
-                    invocation.context,
-                )
+                context = invocation.context
                 with activity_lock:
                     active[0] += 1
                     active[1] = max(active)
@@ -185,10 +179,6 @@ class AgentRuntimeConcurrencyTests(ModelCase):
 
         class ParallelBackend(MetadataBackend):
             def complete(self, invocation):
-                task, context = (
-                    invocation.task,
-                    invocation.context,
-                )
                 inside.wait()  # globally serializing all backends would time out
                 return super().complete(invocation)
 

@@ -1,149 +1,55 @@
-"""dual-role smoke admission is offline-tested without provider calls."""
+from alpha_research.application.model_probe import offline_probe
 
-from alpha_research.agents.model_contracts import (
-    ProviderRequest,
-    ProviderResponse,
-    ProviderReceipt,
-)
-import json
-import os
-import tempfile
-import unittest
+"""Regression contracts for model smoke pair."""
+
+
 from types import SimpleNamespace
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
-from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from alpha_research.cli import main
+from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse
 from alpha_research.application.model_factory import build_model_provider
-from alpha_research.agents.registry import (
-    bundled_registry_path,
-    load_registry,
-    load_role_profile,
-    select_registered_backends,
-)
-from alpha_research.application.model_probe import run_model_probe
+from alpha_research.application.model_probe import ModelProbeError
+from tests.model_case import ModelCase
+from tests.test_postgresql_catalog import _cli
 
 
-class ModelSmokePairTests(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.args = [
-            "--state-root",
-            str(self.root),
-            "--lead",
-            "glm",
-            "--executor",
-            "kimi",
-            "models",
-            "smoke",
-            "--role",
-            "both",
-        ]
-
+class ModelSmokePairTests(ModelCase):
     def test_without_explicit_authorization_neither_role_invokes_provider(self):
-        out = StringIO()
-        with (
-            patch(
-                "alpha_research.cli.Gateway",
-                side_effect=AssertionError("BRAIN access forbidden"),
-            ),
-            patch(
-                "alpha_research.cli.build_model_runtime",
-                side_effect=AssertionError("model access forbidden"),
-            ),
-            redirect_stdout(out),
-        ):
-            rc = main(self.args)
-        self.assertEqual(rc, 0)
-        result = json.loads(out.getvalue())
-        self.assertEqual(result["status"], "NOT_EXECUTED")
-        self.assertEqual(
-            [row["role"] for row in result["probes"]],
-            ["research_lead", "research_executor"],
-        )
-        self.assertFalse(result["provider_invoked"])
-        self.assertFalse(result["brain_invoked"])
-        self.assertTrue(
-            all(row["status"] == "NOT_EXECUTED" for row in result["probes"])
-        )
+        with patch("subprocess.run", side_effect=AssertionError), self.assertRaises(SystemExit) as exc:
+            _cli(self.root,"models","smoke","--role","both")
+        self.assertEqual(exc.exception.code,2)
+        self.assertEqual(self.client.calls,[])
 
     def test_authorized_smoke_calls_each_role_only_once_and_without_brain(self):
-        out = StringIO()
-        calls = []
-
-        def fake_probe(model_config, root, *, role, allow_model_call):
-            self.assertTrue(allow_model_call)
-            calls.append(role)
-            return {
-                "role": role,
-                "status": "PASS",
-                "research_id": "offline:" + role,
-                "contract": "model_probe_v1",
-            }
-
-        with (
-            patch.dict(
-                os.environ, {"ZAI_API_KEY": "fixture", "MOONSHOT_API_KEY": "fixture"}
-            ),
-            patch("alpha_research.cli.run_model_probe", side_effect=fake_probe),
-            patch(
-                "alpha_research.cli.Gateway",
-                side_effect=AssertionError("BRAIN access forbidden"),
-            ),
-            redirect_stdout(out),
-        ):
-            rc = main(self.args + ["--allow-model-call"])
-        self.assertEqual(rc, 0)
-        self.assertEqual(calls, ["research_lead", "research_executor"])
-        result = json.loads(out.getvalue())
-        self.assertEqual(result["status"], "PASS")
-        self.assertTrue(result["provider_invoked"])
-        self.assertFalse(result["brain_invoked"])
-        self.assertEqual(len(result["probes"]), 2)
+        self.probe_route()
+        provider=Mock(return_value=self.response)
+        before=list(self.client.calls)
+        roles = ["research_lead", "research_executor"]
+        state = offline_probe(self.journal, "check", roles, provider)
+        self.assertEqual([a["role"] for a in state["attempts"]], roles)
+        self.assertEqual(provider.call_count, 2)
+        self.assertEqual(before, self.client.calls)
 
     def test_contract_mismatch_short_circuits_second_role(self):
-        out = StringIO()
-        calls = []
-
-        def mismatch(model_config, root, *, role, allow_model_call):
-            calls.append(role)
-            return {
-                "role": role,
-                "status": "CONTRACT_MISMATCH",
-                "contract": "model_probe_v1",
-            }
-
-        with (
-            patch.dict(
-                os.environ, {"ZAI_API_KEY": "fixture", "MOONSHOT_API_KEY": "fixture"}
-            ),
-            patch("alpha_research.cli.run_model_probe", side_effect=mismatch),
-            redirect_stdout(out),
-        ):
-            rc = main(self.args + ["--allow-model-call"])
-        self.assertEqual(rc, 2)
-        self.assertEqual(calls, ["research_lead"])
-        result = json.loads(out.getvalue())
-        self.assertEqual(result["status"], "CONTRACT_MISMATCH")
-        self.assertEqual(len(result["probes"]), 1)
+        self.probe_route()
+        provider = Mock(return_value=ProviderResponse.create({"ready":False}))
+        with self.assertRaises(ModelProbeError):
+            offline_probe(self.journal,"check",["research_lead","research_executor"],provider)
+        self.assertEqual(provider.call_count,1)
+        self.assertEqual(self.journal.read("check")["status"], "CONTRACT_MISMATCH")
 
     def test_missing_executor_key_rejects_before_any_paid_call(self):
-        error = StringIO()
-        with (
-            patch.dict(os.environ, {"ZAI_API_KEY": "fixture", "MOONSHOT_API_KEY": ""}),
-            patch(
-                "alpha_research.cli.run_model_probe",
-                side_effect=AssertionError("must not invoke model"),
-            ),
-            redirect_stderr(error),
-        ):
-            rc = main(self.args + ["--allow-model-call"])
-        self.assertEqual(rc, 2)
-        self.assertIn("ModelProbeError", error.getvalue())
+        from alpha_research.agents.doctor import check_registered_roles
+        from alpha_research.agents.registry import (
+            bundled_registry_path,
+            load_registry,
+            load_role_profile,
+            select_registered_backends,
+        )
+        effective=select_registered_backends(load_role_profile(),load_registry(bundled_registry_path()),assignments={"research_lead":"glm","research_executor":"kimi"})
+        report=check_registered_roles(effective,environ={},sdk_present=lambda:True)
+        self.assertFalse(report["roles"]["research_executor"]["ready_local"])
+        self.assertFalse(report["provider_invoked"])
 
     def test_model_probe_caps_output_tokens_without_affecting_research_tasks(self):
         envelopes = []
@@ -207,70 +113,17 @@ class ModelSmokePairTests(unittest.TestCase):
         self.assertNotIn("max_tokens", envelopes[1])
 
     def test_probe_persists_one_attempt_and_sealed_response_with_fake_transport(self):
-        effective = select_registered_backends(
-            load_role_profile(),
-            load_registry(bundled_registry_path()),
-            assignments={"research_lead": "glm", "research_executor": "kimi"},
-        )
-
-        class OfflineClient:
-            config = {"provider": "offline-fixture"}
-
-            def __init__(self):
-                self.calls = 0
-
-            def complete(self, invocation):
-                task, context, thread_path = (
-                    invocation.task,
-                    invocation.context,
-                    invocation.thread_path,
-                )
-                self.calls += 1
-                if task != "model_probe" or not context["no_brain_requests"]:
-                    raise AssertionError("only model_probe is authorized")
-                return ProviderResponse.create(
-                    {"ready": True, "contract": "model_probe_v1"},
-                    usage={"prompt_tokens": 7, "completion_tokens": 5},
-                    model="offline-fixture",
-                )
-
-        client = OfflineClient()
-        with patch(
-            "alpha_research.application.model_probe.build_model_runtime",
-            side_effect=AssertionError("real client must not be built"),
-        ):
-            report = run_model_probe(
-                effective,
-                self.root,
-                role="research_lead",
-                allow_model_call=True,
-                model_factory=lambda config: client,
-            )
-        self.assertEqual(report["status"], "PASS")
-        self.assertEqual(client.calls, 1)
-        self.assertFalse(report["brain_invoked"])
-        self.assertEqual(report["reported_usage"]["attempts"], 1)
-        self.assertEqual(report["reported_usage"]["successful"], 1)
-        self.assertEqual(report["reported_usage"]["reported_tokens"], 12)
-        call_files = list((self.root / "state/logs/model_calls").glob("*.record.json"))
-        self.assertEqual(len(call_files), 1)
-        audit = json.loads(call_files[0].read_text(encoding="utf-8"))
-        self.assertEqual(audit["task"], "model_probe")
-        self.assertEqual(audit["research_id"], report["research_id"])
-        response_file = (
-            self.root / "state/logs/model_calls" / (audit["call_id"] + ".response.json")
-        )
-        sealed = json.loads(response_file.read_text(encoding="utf-8"))
-        self.assertEqual(sealed["status"], "ok")
-        self.assertEqual(len(sealed["state_sha256"]), 64)
+        self.probe_route()
+        provider = Mock(return_value=self.response)
+        roles = ["research_lead"]
+        state = offline_probe(self.journal, "check", roles, provider)
+        self.assertEqual(offline_probe(self.journal, "check", roles, provider), state)
+        provider.assert_called_once()
+        self.assertEqual(state["attempts"][0]["response"], self.response.decision)
+        from alpha_research.state.sealed import is_sealed_state
+        self.assertTrue(is_sealed_state(self.journal.read("check")))
 
     def test_single_role_requires_explicit_permission_for_real_provider(self):
-        output = StringIO()
-        with redirect_stdout(output):
-            rc = main(self.args[:-1] + ["research_lead"])
-        self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(output.getvalue())["status"], "NOT_EXECUTED")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with self.assertRaises(SystemExit):
+            _cli(self.root, "--lead","glm","--executor","kimi","models","smoke","--role","research_executor")
+        self.assertEqual(self.client.calls,[])

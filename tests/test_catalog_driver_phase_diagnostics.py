@@ -1,17 +1,17 @@
 """Offline proof that driver-level Catalog failures expose only safe metadata."""
 
-from tests.runtime_fixture import query_resources
 import io
 import json
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from alpha_research.application import brain_driver as driver
 from alpha_research.integrations.brain.catalog_error_codes import (
     safe_catalog_error_source,
 )
-from alpha_research.integrations.brain.gateway import Gateway, GatewayError
+from alpha_research.integrations.brain.gateway import GatewayError
 from alpha_research.workflows.regular.scope import discover_regular_scope
 
 
@@ -44,7 +44,7 @@ class DriverBoundaryDiagnostics(unittest.TestCase):
         requests = io.StringIO('{"cmd":"get_datasets"}\\n{"cmd":"shutdown"}\\n'.replace("\\n", "\n"))
         with (patch.object(sys, "argv", ["driver"]),
               patch.object(sys, "stdin", requests),
-              patch.object(driver, "build_platform_query", return_value=query_resources(runtime)),
+              patch.object(driver, "build_platform_query", return_value=SimpleNamespace(runtime=runtime, close=runtime.close)),
               patch.object(driver, "write", side_effect=safe_write)):
             result = driver.main()
         self.assertEqual(result, 0)
@@ -86,17 +86,10 @@ class DriverBoundaryDiagnostics(unittest.TestCase):
         self.assertEqual(parsed["result"][0]["description"], "中文" + chr(0xD800))
 
     def test_gateway_rejects_untrusted_error_source_values(self):
-        gateway = Gateway()
-        gateway.proc = type("P", (), {"poll": lambda self: None})()
-        gateway._send = lambda _: {
-            "ok": False, "error_code": "CATALOG_UNKNOWN",
-            "error_phase": "FRAME_WRITE", "error_kind": "DATA_SHAPE",
-            "error_source": {"module": "private-secret", "function": "secret", "line": 9},
-        }
-        with self.assertRaises(GatewayError) as caught:
-            gateway.call("get_datasets")
-        self.assertEqual(caught.exception.phase, "FRAME_WRITE")
-        self.assertIsNone(caught.exception.source)
+        error = GatewayError("private-sentinel", code="CATALOG_UNKNOWN", phase="FRAME_WRITE",
+                             source={"module":"private-secret", "function":"secret","line":9})
+        self.assertIsNone(safe_catalog_error_source(error))
+        self.assertEqual(error.phase, "FRAME_WRITE")
 
     def test_scope_preserves_only_valid_phase(self):
         class Stub:

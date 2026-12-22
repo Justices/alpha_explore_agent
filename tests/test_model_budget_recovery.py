@@ -48,7 +48,7 @@ class BudgetRecoveryTests(ModelCase):
 
     def test_backend_change_is_rejected_during_budget_recovery(self):
         self.route()
-        ticket = self.reserve()
+        self.reserve()
         other = self.reopen(dict(self.config, route_revision=2))
         with self.assertRaises(TaskStorageError):
             self.reserve(model=other)

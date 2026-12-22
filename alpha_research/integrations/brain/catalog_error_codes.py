@@ -48,6 +48,8 @@ def classify_catalog_failure(exc):
     from alpha_research.domain.catalog_storage import CatalogStorageError
 
     if isinstance(exc, CatalogStorageError):
+        if exc.sqlstate == "55P03":
+            return "CATALOG_LOCK_UNAVAILABLE"
         if exc.code in {"INVALID_CATALOG_SCOPE", "INVALID_CATALOG_IDENTITY"}:
             return "CATALOG_REQUEST_REJECTED"
         if exc.code in {"DATABASE_NOT_CONFIGURED", "DATABASE_UNAVAILABLE", "DATABASE_ACCESS_DENIED"}:
@@ -108,6 +110,9 @@ def catalog_failure_stage(exc):
 def catalog_exception_kind(exc):
     """Optional fixed code for unknown failures, never raw exception text."""
     from alpha_research.integrations.brain.common import PlatformError
+    from alpha_research.domain.catalog_storage import CatalogStorageError
+    if isinstance(exc, CatalogStorageError) and exc.sqlstate == "55P03":
+        return "LOCK"
     if isinstance(exc, PermissionError):
         return "PERMISSION"
     if isinstance(exc, OSError):
@@ -133,8 +138,7 @@ def safe_catalog_error_source(exc):
         if (isinstance(name, str)
                 and (name.startswith("alpha_research.integrations.brain.")
                      or name in {"alpha_research.application.brain_driver",
-                                 "alpha_research.state.writer_lock",
-                                 "alpha_research.state.store",
+                                 "alpha_research.state.postgresql.catalog",
                                  "alpha_research.progress"})):
             # Modules and function names are from running project code, but
             # enforce a conservative character/length whitelist regardless.

@@ -1,20 +1,18 @@
-"""Network retries must distinguish an unconnected POST from a lost response."""
+"""Regression contracts for brain network recovery."""
+
 
 import json
-import unittest
-from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
 
 import requests
-from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import Mock
 
-from alpha_research.integrations.brain.client import BrainHttpClient
-from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.integrations.brain.runtime.transport import BrainTransport
-from alpha_research.integrations.brain.common import PlatformNetworkError
 from alpha_research.domain.platform_failures import CatalogRateLimitError
-from alpha_research.integrations.brain.runtime.collector import SimulationCollector
+from alpha_research.integrations.brain.client import BrainHttpClient
+from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 from alpha_research.integrations.brain.runtime.jobs import SimulationJobs
+from alpha_research.integrations.brain.runtime.transport import BrainTransport
+from tests.simulation_case import SimulationCase
 
 
 class Session:
@@ -37,7 +35,7 @@ def response(status=201):
     return result
 
 
-class NetworkRecoveryTests(unittest.TestCase):
+class NetworkRecoveryTests(SimulationCase):
     def transport(self, outcomes):
         session = Session(outcomes)
         client = BrainHttpClient(session=session)
@@ -173,28 +171,23 @@ class NetworkRecoveryTests(unittest.TestCase):
                 self.assertEqual(len(session.calls), 1)
                 sleep.assert_not_called()
 
-    def test_poll_failure_keeps_readback_classification(self):
-        transport = Mock()
-        transport.request.side_effect = PlatformNetworkError("CONNECTION_UNAVAILABLE")
-        collector = SimulationCollector(transport=transport, workspace=Mock(), tags=Mock(),
-                                        history=Mock(), poll_timeout=10)
-        with self.assertRaises(PlatformError) as caught:
-            collector.poll("/simulations/original")
-        self.assertEqual(getattr(caught.exception, "code", None), "SIMULATION_READBACK_PENDING")
-        self.assertEqual(getattr(caught.exception, "recovery_code", None), "CONNECTION_UNAVAILABLE")
-        transport.request.assert_called_once_with("GET", "/simulations/original")
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_poll_failure_keeps_readback_classification(self,sleep):
+        self.submit()
+        with patch.object(self.client,"request",side_effect=requests.ReadTimeout()):
+            with self.assertRaises(PlatformError):
+                self.again()
+        self.assertEqual(self.current()["attempt_status"],"SUBMITTED")
 
-    def test_sustained_read_outage_survives_job_boundary(self):
-        transport = Mock()
-        transport.request.side_effect = PlatformNetworkError("NETWORK_READ_UNAVAILABLE")
-        collector = SimulationCollector(transport=transport, workspace=Mock(), tags=Mock(),
-                                        history=Mock(), poll_timeout=10)
-        request = {"case_key": "case", "run_id": "run", "batch_id": "batch", "label": "production"}
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            jobs = SimulationJobs(executor, 1)
-            job = jobs.enqueue(collector, request, {}, {"resume_url": "/simulations/original"})
-            receipt = jobs.collect({"job_ids": [job["job_id"]], "wait_seconds": 1})
-        self.assertEqual(receipt.get("error_code"), "NETWORK_READ_UNAVAILABLE")
+    @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
+    def test_sustained_read_outage_survives_job_boundary(self,sleep):
+        self.submit()
+        self.reopen()
+        with patch.object(self.client,"request",side_effect=requests.ConnectionError()):
+            with self.assertRaises(PlatformError):
+                self.again()
+        self.assertEqual(self.current()["location"],"/simulations/one")
+        self.assertEqual(len(self.posts),1)
 
     def test_collector_failure_code_survives_job_boundary(self):
         collector = Mock()
@@ -214,7 +207,3 @@ class NetworkRecoveryTests(unittest.TestCase):
         with self.assertRaises(PlatformNetworkError):
             transport.request("POST", "/simulations", retry_stop=lambda: stopped[0])
         self.assertEqual(len(session.calls), 1)
-
-
-if __name__ == "__main__":
-    unittest.main()

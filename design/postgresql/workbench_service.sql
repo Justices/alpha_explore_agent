@@ -30,7 +30,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
                status IN ('BUDGET_EXHAUSTED','BUDGET_SKIPPED') AS skipped,
                status IN ('CANCELLED_UNSENT','STOPPED_BEFORE_SUBMISSION') OR
                    coalesce(attempt='TERMINAL_FAILURE',false) AS stopped,
-               status<>'READ_BACK' AND (attempt IN ('SUBMITTED','SUBMITTING','COMPLETE')
+               status<>'READ_BACK' AND (attempt IN ('SUBMITTED','COMPLETE')
                    OR status='RESPONSE_RECEIVED') AS submitted
         FROM units
     ), counted AS (

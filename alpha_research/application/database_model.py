@@ -106,7 +106,7 @@ class RecordedDecisions:
                                                              "request_metadata": receipt.request_metadata})
         refuse_inline_secrets(payload)
         return self._journal.settle(ticket, payload, {
-            "call_id": ticket["call_id"], "invocation_sha": ticket["invocation_sha"],
+            "call_id": ticket.get("call_id"), "invocation_sha": ticket.get("invocation_sha"),
             "response_sha": fingerprint_json(payload), "status": payload["status"].upper(),
             "duration_ms": duration_ms,
         })
@@ -115,7 +115,7 @@ class RecordedDecisions:
         if len(required_id(reason).strip()) < 8:
             raise ValueError("An explicit reason for the unknown model outcome is required")
         return self._journal.settle(ticket, None, {
-            "call_id": ticket["call_id"], "invocation_sha": ticket["invocation_sha"],
+            "call_id": ticket.get("call_id"), "invocation_sha": ticket.get("invocation_sha"),
             "status": "UNKNOWN", "unknown_reason": reason,
         })
 

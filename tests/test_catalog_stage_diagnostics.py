@@ -1,32 +1,22 @@
-"""Complete Dataset read failures are classified at a fixed redacted stage."""
-import tempfile
-import unittest
-from pathlib import Path
+"""Regression contracts for catalog stage diagnostics."""
+
+
 from unittest.mock import patch
 
+from alpha_research.domain.catalog_storage import CatalogStorageError
+from alpha_research.domain.platform_failures import GatewayError, PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import (
-    CATALOG_FAILURE_STAGES, catalog_stage, catalog_failure_stage,
-    catalog_exception_kind, classify_catalog_failure,
+    CATALOG_FAILURE_STAGES,
+    catalog_exception_kind,
+    catalog_failure_stage,
+    catalog_stage,
+    classify_catalog_failure,
 )
-from tests.runtime_fixture import RuntimeFixture
-from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.integrations.brain.gateway import GatewayError
-from alpha_research.state.writer_lock import WriterLockError
 from alpha_research.workflows.regular.scope import discover_regular_scope
+from tests.catalog_case import DATASETS, OPERATORS, SETTINGS, CatalogCase
 
 
-class DummyClient:
-    base_url = "https://api.worldquantbrain.com"
-    catalog_account = "test-user"
-
-    def request(self, method, path, *, params=None, json=None):
-        raise PlatformError("platform request returned HTTP 400")
-
-    def close(self):
-        pass
-
-
-class CatalogStageDiagnosticTests(unittest.TestCase):
+class CatalogStageDiagnosticTests(CatalogCase):
     def test_inner_stage_wins_and_retains_exception(self):
         with self.assertRaises(PlatformError) as ctx:
             with catalog_stage("CATALOG_LOCK"):
@@ -39,37 +29,22 @@ class CatalogStageDiagnosticTests(unittest.TestCase):
         self.assertIn("CATALOG_LOCK", CATALOG_FAILURE_STAGES)
 
     def test_lock_failure_is_distinct_from_unexpected_exception(self):
-        exc = WriterLockError("secret-sentinel")
-        self.assertEqual(classify_catalog_failure(exc), "CATALOG_LOCK_UNAVAILABLE")
-        self.assertEqual(catalog_exception_kind(exc), "LOCK")
+        error=CatalogStorageError("DATABASE_UNAVAILABLE","55P03")
+        self.assertEqual(classify_catalog_failure(error),"CATALOG_LOCK_UNAVAILABLE")
+        self.assertEqual(catalog_exception_kind(error),"LOCK")
 
     def test_live_runtime_failure_marks_pagination_without_network(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            runtime = RuntimeFixture(root / "state", client=DummyClient(), snapshot_root=root / "knowledge")
-            runtime.bind_case("case", "run")
-            with self.assertRaises(PlatformError) as ctx:
-                runtime.prepare_catalog("get_datasets", {
-                    "instrument_type": "EQUITY", "region": "USA",
-                    "delay": 1, "universe": "TOP3000"})
-            self.assertEqual(catalog_failure_stage(ctx.exception), "CATALOG_REMOTE_PAGINATION")
-            self.assertEqual(classify_catalog_failure(ctx.exception), "CATALOG_REQUEST_REJECTED")
-            self.assertFalse((root / "knowledge" / "datasets" / "USA" / "1" /
-                              "TOP3000" / "datasets.json").exists())
+        self.refresh(SETTINGS)
+        exc=self.fail_fetch(DATASETS)
+        self.assertEqual(catalog_failure_stage(exc),"CATALOG_REMOTE_PAGINATION")
+        self.assertFalse(self.page(DATASETS)["complete"])
 
     def test_full_read_unexpected_platform_error_carries_stage(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            runtime = RuntimeFixture(root / "state", client=DummyClient(), snapshot_root=root / "knowledge")
-            runtime.bind_case("case", "run")
-            with patch.object(runtime.services.catalog.snapshots, "cached",
-                              side_effect=TypeError("secret-sentinel")):
-                with self.assertRaises(TypeError) as ctx:
-                    runtime.dispatch("get_datasets", {
-                        "region": "USA", "delay": 1, "universe": "TOP3000"})
-            self.assertEqual(catalog_failure_stage(ctx.exception), "CATALOG_SNAPSHOT_READ")
-            self.assertEqual(catalog_exception_kind(ctx.exception), "DATA_SHAPE")
-            self.assertEqual(classify_catalog_failure(ctx.exception), "CATALOG_UNKNOWN")
+        with patch.object(self.client,"request",side_effect=TypeError("hidden")):
+            with self.assertRaises(PlatformError) as ctx:
+                self.refresh(OPERATORS)
+        self.assertEqual(catalog_failure_stage(ctx.exception),"CATALOG_REMOTE_OPERATORS")
+        self.assertEqual(catalog_exception_kind(ctx.exception),"PLATFORM")
 
     def test_scope_propagates_only_allowlisted_fields(self):
         class GatewayStub:
@@ -91,7 +66,3 @@ class CatalogStageDiagnosticTests(unittest.TestCase):
         self.assertFalse(result["coverage_complete"])
         self.assertEqual(result["datasets"], [])
         self.assertNotIn("secret-sentinel", str(result))
-
-
-if __name__ == "__main__":
-    unittest.main()

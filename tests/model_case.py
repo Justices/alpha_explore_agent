@@ -216,7 +216,13 @@ with open_database_calls(configuration=config) as calls:
 
     def competing_account(self):
         other = ModelCase()
+        other.dsn, other.admin = self.dsn, self.admin
         self.addCleanup(other.doCleanups)
         other.setUp()
         other.route()
         return other
+
+    def probe_route(self):
+        from tests.postgresql_instance import offline_checkpoints
+        self.journal = self.enterContext(offline_checkpoints(self.dsn, self.admin))
+        self.response = ProviderResponse.create({"ready": True, "contract": "model_probe_v1"})

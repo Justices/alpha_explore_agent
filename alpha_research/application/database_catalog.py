@@ -1,5 +1,8 @@
 """Use a single PostgreSQL catalog for planning, browsing and execution."""
 
+from threading import Lock
+from weakref import WeakValueDictionary
+
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
 from alpha_research.workflows.optimization.source import validate_source_details
 from alpha_research.workflows.regular.field_catalog import _admissible_field_rows, _passes_field_prefilter
@@ -11,6 +14,8 @@ class DatabaseCatalog:
         self._queries = queries
         self._maintenance = maintenance
         self.account = account
+        self._guard = Lock()
+        self._preparing = WeakValueDictionary()
 
     def refresh(self, key):
         with self._maintenance() as service:
@@ -22,10 +27,14 @@ class DatabaseCatalog:
                 self.document(CatalogKey("settings"), prepare=True, choice=True)
             if key.kind == "fields":
                 self.document(CatalogKey("datasets", key.region, key.delay, key.universe), prepare=True, choice=True)
-            with self._queries() as reader:
-                _, status = reader.status(key)
-            if not status["catalog_fresh" if choice else "catalog_snapshot_fresh"]:
-                self.refresh(key)
+            # Do not keep a transaction open across the external read. Other keys remain independent.
+            with self._guard:
+                lock = self._preparing.setdefault(key, Lock())
+            with lock:
+                with self._queries() as reader:
+                    _, status = reader.status(key)
+                if not status["catalog_fresh" if choice else "catalog_snapshot_fresh"]:
+                    self.refresh(key)
         with self._queries() as reader:
             return reader.document(key, choice=choice)
 

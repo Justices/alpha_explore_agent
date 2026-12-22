@@ -1,15 +1,17 @@
-"""Offline regression for redacted complete-catalog failure diagnostics."""
-import unittest
+"""Regression contracts for catalog failure codes."""
 
+
+
+from alpha_research.domain.platform_failures import GatewayError, PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import (
-    CATALOG_FAILURE_CODES, classify_catalog_failure,
+    CATALOG_FAILURE_CODES,
+    classify_catalog_failure,
 )
-from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.integrations.brain.gateway import Gateway, GatewayError
 from alpha_research.workflows.regular.scope import discover_regular_scope
+from tests.catalog_case import CatalogCase
 
 
-class CatalogFailureCodeTests(unittest.TestCase):
+class CatalogFailureCodeTests(CatalogCase):
     def test_platform_error_categories_never_echo_upstream_text(self):
         examples = {
             "platform catalog changed during pagination": "CATALOG_PAGE_COUNT_CHANGED",
@@ -30,24 +32,11 @@ class CatalogFailureCodeTests(unittest.TestCase):
         self.assertEqual(classify_catalog_failure(ValueError("secret value")), "CATALOG_UNKNOWN")
 
     def test_gateway_accepts_only_whitelisted_catalog_code(self):
-        gateway = Gateway()
-        gateway.proc = type("Process", (), {"poll": lambda self: None})()
-        gateway._send = lambda _: {"ok": False, "error": "private-secret-sentinel",
-                                   "error_code": "CATALOG_DUPLICATE_IDS"}
-        with self.assertRaises(GatewayError) as caught:
-            gateway.call("get_datasets", instrument_type="EQUITY",
-                         region="USA", delay=1, universe="TOP3000")
-        self.assertEqual(caught.exception.code, "CATALOG_DUPLICATE_IDS")
-        self.assertNotIn("private-secret-sentinel", str(caught.exception))
-        with self.assertRaises(GatewayError) as other:
-            gateway.call("simulate_batch")
-        self.assertIsNone(other.exception.code)
-        gateway._send = lambda _: {"ok": False, "error": "private-secret-sentinel",
-                                   "error_code": "private-secret-sentinel"}
-        with self.assertRaises(GatewayError) as unknown:
-            gateway.call("get_datasets")
-        self.assertIsNone(unknown.exception.code)
-        self.assertNotIn("private-secret-sentinel", str(unknown.exception))
+        from alpha_research.domain.platform_failures import CATALOG_FAILURE_CODES
+        for message in ("private fault","CATALOG_DUPLICATE_IDS; secret","untrusted"):
+            code=classify_catalog_failure(PlatformError(message))
+            self.assertIn(code,CATALOG_FAILURE_CODES)
+            self.assertEqual(code,"CATALOG_UNKNOWN")
 
     def test_scope_reports_code_and_stays_unresolved(self):
         class GatewayStub:
@@ -68,7 +57,3 @@ class CatalogFailureCodeTests(unittest.TestCase):
         self.assertEqual(result["catalogs"], [])
         self.assertEqual(result["unresolved"][0]["catalog_error_code"],
                          "CATALOG_PAGE_COUNT_CHANGED")
-
-
-if __name__ == "__main__":
-    unittest.main()

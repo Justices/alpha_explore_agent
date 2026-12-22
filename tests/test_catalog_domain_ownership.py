@@ -1,21 +1,23 @@
 """Catalog identity and failure diagnostics are domain-owned contracts."""
+
+
 import unittest
 
-from alpha_research.domain.catalog import (
-    category_matches as domain_category_matches,
-    dataset_category as domain_dataset_category,
-)
+from alpha_research.domain.catalog import category_matches as domain_category_matches
+from alpha_research.domain.catalog import dataset_category as domain_dataset_category
 from alpha_research.domain.platform_failures import (
     CATALOG_DRIVER_PHASES,
     CATALOG_FAILURE_STAGES,
-    GatewayError as DomainGatewayError,
 )
+from alpha_research.domain.platform_failures import GatewayError as DomainGatewayError
 from alpha_research.integrations.brain.catalog_discovery import (
     category_matches,
     dataset_category,
 )
 from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_DRIVER_PHASES as AdapterDriverPhases,
+)
+from alpha_research.integrations.brain.catalog_error_codes import (
     CATALOG_FAILURE_STAGES as AdapterFailureStages,
 )
 from alpha_research.integrations.brain.gateway import GatewayError
@@ -32,7 +34,3 @@ class CatalogDomainOwnershipTests(unittest.TestCase):
         self.assertIs(GatewayError, DomainGatewayError)
         self.assertIs(AdapterFailureStages, CATALOG_FAILURE_STAGES)
         self.assertIs(AdapterDriverPhases, CATALOG_DRIVER_PHASES)
-
-
-if __name__ == "__main__":
-    unittest.main()

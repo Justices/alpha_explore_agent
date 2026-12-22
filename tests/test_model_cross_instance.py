@@ -10,9 +10,25 @@ from tests.model_case import ModelCase
 class CrossInstanceModelTests(ModelCase):
     def test_same_batch_contender_cannot_issue_duplicate_call(self):
         self.route()
-        provider = Mock(return_value=self.response)
-        outcomes = self.concurrent(lambda i: self.invoke(provider, model=self.reopen()))
-        self.assertEqual(outcomes[0], outcomes[1])
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        entered, release = Event(), Event()
+
+        def wait_for_reply(request, call_id):
+            entered.set()
+            self.assertTrue(release.wait(15))
+            return self.response
+
+        provider = Mock(side_effect=wait_for_reply)
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            first = workers.submit(self.invoke, provider)
+            try:
+                self.assertTrue(entered.wait(10))
+                with self.assertRaisesRegex(TaskStorageError, "MODEL_RECONCILIATION_REQUIRED"):
+                    self.invoke(provider, model=self.reopen())
+            finally:
+                release.set()
+            self.assertEqual(first.result(), self.invoke(provider, model=self.reopen()))
         self.assertEqual(provider.call_count, 1)
 
     def test_same_research_id_across_different_batches_is_serialized(self):

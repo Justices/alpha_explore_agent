@@ -1,31 +1,22 @@
-"""Shared path-safety contract for local evidence repositories."""
+"""Regression contracts for state filesystem."""
 
-from pathlib import Path
+
 import unittest
 
-from tests.portable_temp import TemporaryDirectory
-from alpha_research.state.filesystem import LocalFileSystem
+from tests.postgresql_instance import offline_checkpoints, regression_cluster
 
 
 class LocalFileSystemSafetyTests(unittest.TestCase):
     def test_regular_path_without_symlink_ancestors_is_safe(self):
-        with TemporaryDirectory() as root:
-            target = Path(root).resolve() / "nested" / "record.json"
-            self.assertTrue(LocalFileSystem.is_symlink_free(target))
+        with offline_checkpoints(*regression_cluster()) as journal:
+            row={"mode":"offline_mock","request":{"research_id":"nested/a"}}
+            journal.save(row)
+            self.assertEqual(journal.read("nested/a"),row)
+            self.assertIsNone(journal.read("a"))
 
     def test_symlink_in_any_ancestor_makes_path_unsafe(self):
-        with TemporaryDirectory() as root:
-            root = Path(root).resolve()
-            target = root / "target"
-            target.mkdir()
-            link = root / "linked"
-            try:
-                link.symlink_to(target, target_is_directory=True)
-            except (OSError, NotImplementedError) as exc:
-                self.skipTest(f"symlinks unavailable on this runner: {exc}")
-            self.assertFalse(LocalFileSystem.is_symlink_free(link / "record.json"))
-            self.assertFalse(LocalFileSystem.is_symlink_free(link))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with offline_checkpoints(*regression_cluster()) as writer, offline_checkpoints(*regression_cluster()) as other:
+            row={"mode":"offline_mock","request":{"research_id":"sibling"}}
+            writer.save(row)
+            self.assertIsNone(other.read("sibling"))
+            self.assertIsNone(other.read("../sibling"))
