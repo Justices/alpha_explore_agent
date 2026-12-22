@@ -5,14 +5,12 @@ negative outcome is injected to isolate the BRAIN frame/supervisor logic.
 No BRAIN session, Provider SDK, admin stop, or Simulation is invoked.
 """
 import copy
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import patch
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.control.service import ControlTaskService
+from tests.grant_case import GrantCase
 from alpha_research.orchestration.governance.billing import (inspect_provider_invoice_batch,
 )
 from alpha_research.orchestration.evidence.read_session import (inspect_brain_read_session,
@@ -60,15 +58,10 @@ def _monitor(*, stop=False, unknown=0, committed=0, consumed=1,
     }
 
 
-class IntegratedOfflineTests(unittest.TestCase):
+class IntegratedOfflineTests(GrantCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.orch = ControlTaskService(Path(temporary.name))
-        self.task_id = self.orch.create("super", {
-            "objective": "offline scoped audit",
-            "region": "USA", "delay": 1, "universe": "TOP3000",
-        },)["task_id"]
+        super().setUp()
+        self.orch = self.runner
         self.monitor = _monitor()
         self.frames = [{"cmd": "get_datasets", **_SCOPE}]
         self.billing = inspect_provider_invoice_batch(

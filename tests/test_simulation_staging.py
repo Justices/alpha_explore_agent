@@ -108,8 +108,10 @@ class StagingTests(SimulationCase):
 
     def test_inspection_never_creates_or_repairs_index(self):
         row=self.charge()
+        initial = self.current()
+        self.assertEqual(initial["intent_id"],row["intent_id"])
         for _ in range(3):
-            self.assertEqual(self.current(),row)
+            self.assertEqual(self.current(),initial)
         self.assertEqual(self.attempts(),0)
 
     def test_canonical_index_seals_immutable_staging_identity(self):

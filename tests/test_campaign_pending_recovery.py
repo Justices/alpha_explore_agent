@@ -65,7 +65,7 @@ class CampaignPendingRecoveryTests(CampaignCase):
     def test_bound_probe_only_batch_resumes_original_diagnostic_intent(self):
         self.scenario()
         row=self.publish("z",diagnostic=True)
-        self.assertEqual(row["group"]["kind"],"diagnostic")
+        self.assertEqual(row["kind"],"diagnostic")
         self.reopen()
         self.assertEqual(self.current()["unit_id"],row["unit_id"])
 

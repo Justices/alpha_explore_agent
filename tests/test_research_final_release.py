@@ -1,32 +1,23 @@
+from tests.grant_case import GrantCase, _pub
 """offline trust-boundary integration and negative-permission tests."""
 
 import os
-from uuid import uuid4
-from tests.postgresql_instance import isolated_authority, temporary_postgres
-from alpha_research.application.task_composition import open_database_supervisor
-from alpha_research.domain.task_execution import TaskRegistration
-from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+from tests.postgresql_instance import temporary_postgres
 
 from alpha_research.orchestration.evidence.driver_gate import (
     inspect_evidence_bound_driver_frame,
 )
 import base64
 import copy
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from alpha_research.agents.registry import bundled_registry_path
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.evidence.attestation import (
     inspect_signed_research_evidence,
-)
-from alpha_research.orchestration.authorization.consumption import (
-    _CONTEXT as CONSUMER_CONTEXT,
 )
 from alpha_research.orchestration.authorization.consumption import (
     build_global_consumption_request,
@@ -47,270 +38,22 @@ from alpha_research.orchestration.recovery.remote import (
     inspect_research_remote_reconciliation,
 )
 from alpha_research.orchestration.release.research import inspect_research_release_gate
-from alpha_research.orchestration.admission.research import _CONTEXT as GRANT_CONTEXT
-from alpha_research.orchestration.admission.research import (
-    build_research_issuer_request,
-)
 from alpha_research.orchestration.governance.provider import (
     build_research_sdk_request_plan,
 )
-from alpha_research.application.model_setup import prepare_registered_model_runtime
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 
-def _pub(private):
-    return base64.b64encode(
-        private.public_key().public_bytes(
-            serialization.Encoding.Raw, serialization.PublicFormat.Raw
-        )
-    ).decode()
-
-
 @unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"), "isolated PostgreSQL binaries not configured")
-class ResearchP4FinalModulesTests(unittest.TestCase):
+class ResearchP4FinalModulesTests(GrantCase):
     @classmethod
     def setUpClass(cls):
         cls.dsn, cls.admin = cls.enterClassContext(temporary_postgres(task_services=True))
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.authority = isolated_authority(self)
-        project, account = uuid4(), uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
-        self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
-                              runtime_id,reconciled) VALUES(%s,'https://fixture.invalid',%s,'LIVE','test-runtime',true)""",
-                           (account, account.hex*2))
-        env = {"ALPHA_RESEARCH_DB_PROJECT": project.hex, "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": account.hex*2,
-               "ALPHA_RESEARCH_DB_ORIGIN": "https://fixture.invalid", "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
-               "ALPHA_RESEARCH_DB_SUPERVISOR_DSN": self.dsn + " user=task_supervisor"}
-        self.runner = self.enterContext(open_database_supervisor(environment=env))
-        prepared = prepare_registered_model_runtime(
-            {
-                "model_governance": {
-                    "max_calls": 2,
-                    "max_reported_tokens": 6000,
-                    "failover": "manual",
-                }
-            },
-            {"research_lead": "deepseek", "research_executor": "deepseek"},
-            bundled_registry_path(),
-        )
-        self.model = prepared["model"]
-        self.policy = prepared["model_governance"]
-        spec = dict(operation_id=uuid4().hex, workspace_id=str(uuid4()), layout="isolated", slots=1,
-                    contract_version=RESEARCH_CONTRACT_VERSION, business_research_id=uuid4().hex, region="USA")
-        request = dict(workflow="super", objective="offline final", region="USA", delay=1, universe="TOP3000",
-                       max_simulations=1, max_iterations=1)
-        task = self.runner.register(TaskRegistration(spec, request, prepared, self.policy))
-        self.task_id = task["task_id"]
-        self.now = datetime.now(timezone.utc)
-        self.operator_private = Ed25519PrivateKey.generate()
-        self.operator_trust = {
-            "schema_version": 1,
-            "revoked_grants": [],
-            "issuers": {
-                "operator": {
-                    "key_id": "operator-key",
-                    "public_key_b64": _pub(self.operator_private),
-                    "enabled": True,
-                    "operations": ["research_prepare_model_readonly"],
-                }
-            },
-        }
-        fixed = build_research_issuer_request(
-            self.runner, self.task_id, self.model, self.policy
-        )["fixed_claims"]
-        self.tariff = {
-            "currency": "USD",
-            "input_rate_micros_per_million": 2_000_000,
-            "output_rate_micros_per_million": 4_000_000,
-            "billing_unit": "TOKENS_PER_MILLION",
-        }
-        self.claims = {
-            **fixed,
-            "grant_id": "a" * 32,
-            "issuer_id": "operator",
-            "key_id": "operator-key",
-            "operator_approval_id": "b" * 32,
-            "issued_at": (self.now - timedelta(seconds=10)).isoformat(),
-            "expires_at": (self.now + timedelta(minutes=10)).isoformat(),
-            "price_evidence_sha256": fingerprint_json(self.tariff),
-            "currency": "USD",
-            "input_rate_micros_per_million": 2_000_000,
-            "output_rate_micros_per_million": 4_000_000,
-            "max_input_tokens_per_call": 1000,
-            "max_output_tokens_per_call": 1000,
-            "max_total_cost_usd_micros": 15_000,
-        }
-        self.receipt = {
-            "claims": self.claims,
-            "signature": base64.b64encode(
-                self.operator_private.sign(
-                    GRANT_CONTEXT + canonical_json_bytes(self.claims)
-                )
-            ).decode(),
-        }
-        self.consumer_private = Ed25519PrivateKey.generate()
-        self.consumer_trust = {
-            "schema_version": 1,
-            "consumers": {
-                "consumer": {
-                    "key_id": "consumer-key",
-                    "public_key_b64": _pub(self.consumer_private),
-                    "enabled": True,
-                    "operation": "consume_research_grant_once",
-                }
-            },
-            "revoked_consumptions": [],
-        }
-        fixed_consumer = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )["fixed_claims"]
-        self.ack_claims = {
-            **fixed_consumer,
-            "consumer_id": "consumer",
-            "key_id": "consumer-key",
-            "consumption_id": "d" * 32,
-            "ledger_id": "remote-ledger",
-            "ledger_sequence": 1,
-            "consumed_at": (self.now - timedelta(seconds=10)).isoformat(),
-            "expires_at": (self.now + timedelta(seconds=60)).isoformat(),
-            "outcome": "CONSUMED_ONCE",
-        }
-        self.ack = {
-            "claims": self.ack_claims,
-            "signature": base64.b64encode(
-                self.consumer_private.sign(
-                    CONSUMER_CONTEXT + canonical_json_bytes(self.ack_claims)
-                )
-            ).decode(),
-        }
-
-    def external(self, domain, operation, fields):
-        private = Ed25519PrivateKey.generate()
-        claims = {
-            "schema_version": 1,
-            "operation": operation,
-            "evidence_id": "e" * 32,
-            "task_id": self.task_id,
-            "research_receipt_sha256": fingerprint_json(self.receipt),
-            "issuer_id": "external-auditor",
-            "key_id": "external-key",
-            "issued_at": (self.now - timedelta(seconds=10)).isoformat(),
-            "expires_at": (self.now + timedelta(minutes=1)).isoformat(),
-            **fields,
-        }
-        evidence = {
-            "claims": claims,
-            "signature": base64.b64encode(
-                private.sign(
-                    ("alpha_research/" + domain + "/v1:").encode()
-                    + canonical_json_bytes(claims)
-                )
-            ).decode(),
-        }
-        trust = {
-            "schema_version": 1,
-            "revoked_evidence": [],
-            "issuers": {
-                "external-auditor": {
-                    "key_id": "external-key",
-                    "public_key_b64": _pub(private),
-                    "enabled": True,
-                    "operations": [operation],
-                }
-            },
-        }
-        return evidence, trust
-
-    def ledger(self):
-        return self.external(
-            "research-grant-ledger",
-            "read_research_grant_ledger",
-            {
-                "grant_id": "a" * 32,
-                "consumption_id": "d" * 32,
-                "ack_sha256": fingerprint_json(self.ack),
-                "ledger_id": "remote-ledger",
-                "ledger_sequence": 1,
-                "consumer_id": "consumer",
-                "remote_grant_state": "CONSUMED_ONCE",
-                "readback_source": "REMOTE_LEDGER",
-            },
-        )
-
-    def driver(self):
-        from alpha_research.integrations.brain.catalog_contract import (
-            inspect_catalog_read_contract,
-        )
-
-        catalog = inspect_catalog_read_contract(self.runner, self.task_id)
-        return self.external(
-            "research-driver-session",
-            "observe_research_driver_session",
-            {
-                "scope": catalog["scope"],
-                "source_alpha_id": None,
-                "allowed_read_actions": catalog["allowed_read_actions"],
-                "session_id": "read-only-session",
-                "platform_account_sha256": "1" * 64,
-                "driver_build_sha256": "2" * 64,
-                "grant_ack_sha256": fingerprint_json(self.ack),
-                "session_status": "AUTHENTICATED_READ_ONLY",
-            },
-        )
-
-    def price(self):
-        sdk = build_research_sdk_request_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        evidence, trust = self.external(
-            "research-model-price",
-            "observe_research_model_tariff",
-            {
-                "tariff": self.tariff,
-                "tariff_sha256": fingerprint_json(self.tariff),
-                "backend_model": sdk["fixed_sdk_options"]["model"],
-                "model_profile_sha256": self.claims["model_profile_sha256"],
-                "sdk_request_sha256": fingerprint_json(sdk["fixed_sdk_options"]),
-                "price_status": "PUBLISHED_TARIFF",
-            },
-        )
-        return evidence, trust
-
-    def readback(self, status="SETTLED", *, completion=800):
-        return self.external(
-            "research-model-readback",
-            "observe_research_model_outcome",
-            {
-                "grant_ack_sha256": fingerprint_json(self.ack),
-                "model_attempt_id": "f" * 32,
-                "provider_operation_id": "remote-provider-op",
-                "remote_status": status,
-                "prompt_tokens": 700,
-                "completion_tokens": completion,
-                "total_tokens": 700 + completion,
-                "charged_usd_micros": 4_600,
-                "readback_source": "REMOTE_PROVIDER_READBACK",
-            },
-        )
+        super().setUp()
+        # Deployment tests may resolve the authority through the isolated environment.
+        self.authority
 
     def test_second_source_ledger_audit_never_dispatches(self):
         before = sorted(str(p) for p in self.root.rglob("*"))
